@@ -216,9 +216,7 @@ pub(crate) struct Releases {
     pub(crate) at: HashMap<String, i64>,
 }
 
-/// A total is published when at least this many rows went into it.
-const DECLASSIFY_MIN: usize = 5;
-/// And no sooner after the last release of its collection than this.
+/// A total is published no sooner after the last release of its collection than this.
 const DECLASSIFY_EVERY: i64 = 60_000;
 
 /// What only the server does, for an evaluation.
@@ -482,7 +480,7 @@ impl Hooks for Server<'_> {
         self.rel.aggregates.insert(total.site.id, (total.collection.clone(), counted));
     }
 
-    fn declassify(&mut self, site: &Site, value: Value) -> Result<Value, Stop> {
+    fn declassify(&mut self, site: &Site, least: usize, value: Value) -> Result<Value, Stop> {
         if !self.inside {
             return Err(Stop::said("declassify is only available inside an effect"));
         }
@@ -500,12 +498,12 @@ impl Hooks for Server<'_> {
             }
         }
         let rows = rows_seen;
-        if rows.len() < DECLASSIFY_MIN {
+        if rows.len() < least {
             return Err(halt("too_few"));
         }
         for before in self.rel.past.get(&key).into_iter().flatten() {
             let differ = rows.difference(before).count() + before.difference(&rows).count();
-            if differ < DECLASSIFY_MIN {
+            if differ < least {
                 return Err(halt("too_few"));
             }
         }

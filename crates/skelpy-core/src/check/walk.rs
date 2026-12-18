@@ -14,7 +14,7 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
         | ExprKind::Field { a, .. }
         | ExprKind::Is { a, .. }
         | ExprKind::Currency { a, .. }
-        | ExprKind::Declassify(a)
+        | ExprKind::Declassify { expr: a, .. }
         | ExprKind::Forgotten(a)
         | ExprKind::Some(a) => out.push(a),
         ExprKind::Binop { a, b, .. } => out.extend([&**a, &**b]),
@@ -60,7 +60,7 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
         | ExprKind::Field { a, .. }
         | ExprKind::Is { a, .. }
         | ExprKind::Currency { a, .. }
-        | ExprKind::Declassify(a)
+        | ExprKind::Declassify { expr: a, .. }
         | ExprKind::Forgotten(a)
         | ExprKind::Some(a) => out.push(a),
         ExprKind::Binop { a, b, .. } => out.extend([&mut **a, &mut **b]),

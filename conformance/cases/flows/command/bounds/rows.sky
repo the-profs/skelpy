@@ -1,0 +1,14 @@
+record Order {
+  id: Id
+  total: Int
+}
+
+view OrderRow(Order) {
+  allow anyone
+  id
+  total
+}
+
+shared orders: List[Order] = []
+
+flow all(orders) as OrderRow limit 1001

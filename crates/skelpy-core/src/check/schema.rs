@@ -257,7 +257,10 @@ pub fn expr_json<S: std::hash::BuildHasher>(
         ExprKind::If { cond, then, els } => {
             node("if", vec![("cond", sub(cond)), ("then", sub(then)), ("else", sub(els))])
         }
-        ExprKind::Declassify(inner) => node("declassify", vec![("expr", sub(inner))]),
+        ExprKind::Declassify { expr, rows: None } => node("declassify", vec![("expr", sub(expr))]),
+        ExprKind::Declassify { expr, rows: Some(rows) } => {
+            node("declassify", vec![("expr", sub(expr)), ("rows", Json::Int(*rows))])
+        }
         ExprKind::Pending(name) => node("pending", vec![("name", text(name))]),
         ExprKind::Refusal(name) => node("refusal", vec![("name", text(name))]),
         ExprKind::Phrase { set, key, args } => {

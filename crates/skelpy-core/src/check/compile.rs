@@ -21,6 +21,7 @@ use super::shapes::check_shapes;
 use super::tenant::{check_tenant_screens, settle_tenant};
 use super::typecheck::check_types;
 use super::walk::{each_stmt, inner_blocks, stmt_exprs, walk_expr, walk_item, walk_stmts};
+use crate::bounds;
 use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
 use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::parse;
@@ -121,6 +122,9 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     found.attempt(check_was(&mut prog));
     found.attempt(check_retired(&mut prog));
     found.attempt(settle_log_keep(&mut prog));
+    for item in &prog.items {
+        found.attempt(check_bounds(item));
+    }
     found.settle()?;
     let screens: Vec<usize> = prog.screens.values().copied().collect();
     for at in screens {
@@ -287,9 +291,63 @@ fn check_was(prog: &mut Program) -> Result<()> {
     Ok(())
 }
 
-/// The least time a log keeps its events, as long as the ids of calls and the keys of gates are kept, so a call sent
-/// again finds its answer in the log.
-pub const LOG_KEEP_LEAST: f64 = 30.0 * 86_400_000.0;
+// The bounds an effect or a secret says, each within the line no program crosses: `commits 256.kib`, `waits 5.s`.
+fn check_bounds(item: &Item) -> Result<()> {
+    let span = &item.span;
+    match &item.kind {
+        ItemKind::Effect(effect) => {
+            if let Some(bytes) = effect.commits
+                && !(bounds::COMMIT_BYTES_LEAST..=bounds::COMMIT_BYTES_MOST).contains(&bytes)
+            {
+                return fail_help(
+                    span,
+                    format!(
+                        "effect {} commits from {} to {}, as one commit is one event sent to every window it reaches",
+                        effect.name,
+                        bounds::written_size(bounds::COMMIT_BYTES_LEAST),
+                        bounds::written_size(bounds::COMMIT_BYTES_MOST)
+                    ),
+                    format!("effect {}(...) commits {}", effect.name, bounds::written_size(bounds::COMMIT_BYTES_MOST)),
+                );
+            }
+            if let Some(ms) = effect.waits
+                && !(1..=bounds::WAIT_MS_MOST).contains(&ms)
+            {
+                return fail_help(
+                    span,
+                    format!(
+                        "a call of effect {} waits from 1.ms to {}, as a call that waits holds its caller's window",
+                        effect.name,
+                        bounds::written_duration(bounds::WAIT_MS_MOST)
+                    ),
+                    format!("effect {}(...) waits {}", effect.name, bounds::written_duration(bounds::WAIT_MS_MOST)),
+                );
+            }
+        }
+        ItemKind::Secret(secret) => {
+            let (most, what) = if secret.source == ast::Source::Model {
+                (bounds::MODEL_WAIT_MS_MOST, "model")
+            } else {
+                (bounds::SERVICE_WAIT_MS_MOST, "service")
+            };
+            if let Some(ms) = secret.waits
+                && !(1..=most).contains(&ms)
+            {
+                let most = bounds::written_duration(most);
+                return fail_help(
+                    span,
+                    format!(
+                        "secret {} waits for its {what} from 1.ms to {most}, as a call that waits holds its caller's window",
+                        secret.name
+                    ),
+                    format!("secret {} = ... waits {most}", secret.name),
+                );
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
 
 // `log keep 2.years`, once in a program, for thirty days at least.
 fn settle_log_keep(prog: &mut Program) -> Result<()> {
@@ -304,15 +362,14 @@ fn settle_log_keep(prog: &mut Program) -> Result<()> {
             );
         }
         said = Some(&item.span);
-        if *keep < LOG_KEEP_LEAST {
+        if bounds::whole_ms(*keep) < bounds::LOG_KEEP_MS_LEAST {
             return fail_help(
                 &item.span,
                 "a log keeps its events thirty days at least, as long as the ids of calls and the keys of gates",
                 "log keep 30.days",
             );
         }
-        #[allow(clippy::cast_possible_truncation)]
-        let ms = *keep as i64;
+        let ms = bounds::whole_ms(*keep);
         prog.log_keep = Some(ms);
     }
     Ok(())

@@ -7,12 +7,6 @@ use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Expr, Item, ItemKind, TextTable};
 use std::collections::{HashMap, HashSet};
 
-/// The ceiling of the rows a flow may send, above any limit the program declares.
-pub const FLOW_CAP: i64 = 100;
-
-/// The most items a `for` in an effect walks: each may send a message, and a caller has at most 100 waiting.
-pub const FOR_CAP: i64 = 100;
-
 /// What a pure reads: its arguments alone, what a window sees, or what only the server holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PureKind {
@@ -285,12 +279,30 @@ impl Program {
         }
     }
 
+    /// The effects, in the order the program writes them.
+    pub fn effects(&self) -> impl Iterator<Item = &ast::Effect> {
+        self.effects.values().filter_map(|at| match &self.items[*at].kind {
+            ItemKind::Effect(effect) => Some(effect),
+            _ => None,
+        })
+    }
+
     /// The secrets, in order.
     pub fn secrets(&self) -> impl Iterator<Item = &ast::Secret> {
         self.secrets.iter().filter_map(|at| match &self.items[*at].kind {
             ItemKind::Secret(secret) => Some(&**secret),
             _ => None,
         })
+    }
+
+    /// The longest the program waits for one answer of a model or a service, as their secrets say, and never less than
+    /// a model is waited for when its secret says nothing.
+    #[must_use]
+    pub fn longest_outside_wait_ms(&self) -> i64 {
+        self.secrets()
+            .filter(|secret| matches!(secret.source, ast::Source::Model | ast::Source::Http))
+            .map(ast::Secret::wait_ms)
+            .fold(crate::bounds::MODEL_WAIT_MS, i64::max)
     }
 
     /// A secret by its name.

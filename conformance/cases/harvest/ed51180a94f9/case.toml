@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- shut()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes nothing\n\nState\n- orders: List[Order]\n  changed by: nothing\n  shown on: Page, through rows\n\nFlows\n- rows: rows of orders through the view Line, where every row\n\nViews\n- Line of Order: id; to anyone\n\nWho sees each field\n- Order.id: seen by anyone, through view Line and flow rows on Page\n\nScreens\n- Page, open to: anyone\n  shows: rows\n\nGuarantees\n- Order.id reaches anyone, through flow rows, and no one else\n"
+stdout = "Effects\n- shut()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes nothing\n\nState\n- orders: List[Order]\n  changed by: nothing\n  shown on: Page, through rows\n\nFlows\n- rows: rows of orders through the view Line, where every row, 1 at a time\n\nViews\n- Line of Order: id; to anyone\n\nWho sees each field\n- Order.id: seen by anyone, through view Line and flow rows on Page\n\nScreens\n- Page, open to: anyone\n  shows: rows\n\nGuarantees\n- Order.id reaches anyone, through flow rows, and no one else\n"
 
 [[step]]
 run = ["surface","app.sky"]

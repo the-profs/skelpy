@@ -170,6 +170,7 @@ fn a_server_holds_at_most_a_pool_of_connections_to_a_database_and_waits_for_one_
         model: None,
         keeps_nothing: false,
         forget_path: None,
+        waits: None,
         was: None,
     };
     let pools = Arc::new(Pools::default());

@@ -36,6 +36,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        "bound",
+        r"^limit -?\d+ of a flow is from 1 to |^effect \S+ commits from |^a call of effect \S+ waits from |^secret \S+ waits for its (model|service) from |^a declassify counts \d+ rows at least|^gate \S+ keeps its keys a day at least|^a log keeps its events thirty days at least|^a program says once how long its log is kept|^an effect says once how (much it commits|long a call of it waits)",
+        None,
+    ),
+    (
         "replica-kind",
         r" is a replica of \S+, and it is not (compared|combined) with it$|^a copy that may be old is not (compared|combined|written)|^a replica of \S+ is not written into |, a copy that may be old$|, and Replica\[\.\.\.\] is the kind of a parameter$",
         None,

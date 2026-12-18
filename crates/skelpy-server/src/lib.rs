@@ -136,7 +136,10 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         if opts.at.is_some() { " --at" } else { "" },
     );
     let link = match opts.cluster.clone() {
-        Some(cluster) => Some(Arc::new(cluster::Link::new(cluster)?)),
+        Some(cluster) => {
+            let call_wait = world.program().longest_outside_wait_ms();
+            Some(Arc::new(cluster::Link::new(cluster, call_wait)?))
+        }
         None => None,
     };
     let opts = Arc::new(opts);

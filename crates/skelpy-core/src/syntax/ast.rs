@@ -196,7 +196,12 @@ pub enum ExprKind {
         els: Box<Expr>,
     },
     /// `declassify(a)`.
-    Declassify(Box<Expr>),
+    Declassify {
+        /// The total it publishes.
+        expr: Box<Expr>,
+        /// How many rows it counts at least, when the program says: `declassify(total, 10)`.
+        rows: Option<i64>,
+    },
     /// `pending name`.
     Pending(String),
     /// `refusal name`.
@@ -992,6 +997,24 @@ pub struct Effect {
     pub purposes: Option<Vec<String>>,
     /// Where it runs among the organisations.
     pub place: Option<Place>,
+    /// How many bytes its commit writes at most, when it says: `commits 256.kib`.
+    pub commits: Option<i64>,
+    /// How long a call of it waits behind another, in milliseconds, when it says: `waits 5.s`.
+    pub waits: Option<i64>,
+}
+
+impl Effect {
+    /// How many bytes its commit writes at most, and keeps of what other systems answered it.
+    #[must_use]
+    pub fn commit_bytes(&self) -> i64 {
+        self.commits.unwrap_or(crate::bounds::COMMIT_BYTES)
+    }
+
+    /// How long a call of it waits behind another before it is refused as busy, in milliseconds.
+    #[must_use]
+    pub fn wait_ms(&self) -> i64 {
+        self.waits.unwrap_or(crate::bounds::WAIT_MS)
+    }
 }
 
 /// `flow name(collection, params) as View limit 10 from end where cond sort field desc`.
@@ -1005,8 +1028,8 @@ pub struct Flow {
     pub params: Vec<Param>,
     /// The view it sends.
     pub view: String,
-    /// At most how many rows.
-    pub limit: i64,
+    /// At most how many rows a window holds, when it says.
+    pub limit: Option<i64>,
     /// The last rows.
     pub from_end: bool,
     /// The rows it keeps.
@@ -1015,6 +1038,14 @@ pub struct Flow {
     pub sort: Option<String>,
     /// From the largest.
     pub desc: bool,
+}
+
+impl Flow {
+    /// How many rows a window holds of it at most.
+    #[must_use]
+    pub fn rows(&self) -> i64 {
+        self.limit.unwrap_or(crate::bounds::FLOW_ROWS)
+    }
 }
 
 /// `enum Name { tags }`.
@@ -1205,8 +1236,20 @@ pub struct Secret {
     pub keeps_nothing: bool,
     /// The path where a service deletes a person.
     pub forget_path: Option<String>,
+    /// How long a model or a service is waited for, in milliseconds, when it says: `waits 30.s`.
+    pub waits: Option<i64>,
     /// The names the log knew.
     pub was: Option<Vec<WasName>>,
+}
+
+impl Secret {
+    /// How long a model or a service is waited for, in milliseconds.
+    #[must_use]
+    pub fn wait_ms(&self) -> i64 {
+        let default =
+            if self.source == Source::Model { crate::bounds::MODEL_WAIT_MS } else { crate::bounds::SERVICE_WAIT_MS };
+        self.waits.unwrap_or(default)
+    }
 }
 
 /// An action of a screen.

@@ -141,11 +141,12 @@ pub trait Hooks {
     /// A sum, a count, or a mean read these rows, and each gave this.
     fn on_aggregate(&mut self, _total: &Totalled, _rows: &[Value], _each: &[Value]) {}
 
-    /// What `declassify(value)` gives of what the expression at `site` computed.
+    /// What `declassify(value)` gives of what the expression at `site` computed, which counts at least `rows` rows, and
+    /// differs by as many from each release before it.
     ///
     /// # Errors
     /// When it may not be published, or there is no server to publish it.
-    fn declassify(&mut self, _site: &Site, _value: Value) -> Result<Value, Stop> {
+    fn declassify(&mut self, _site: &Site, _rows: usize, _value: Value) -> Result<Value, Stop> {
         Err(Stop::said("declassify is only available inside an effect"))
     }
 

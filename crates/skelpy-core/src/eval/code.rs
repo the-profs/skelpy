@@ -66,8 +66,8 @@ pub(crate) enum Op {
     Bin(Bin),
     /// Stops with the text when the code does not run on the server.
     Server(u32),
-    /// `declassify` of the top, worked out at the site.
-    Declassify(u32),
+    /// `declassify` of the top, worked out at the site, of at least so many rows.
+    Declassify(u32, u32),
     /// A field of the top; what the code that follows, up to `end`, gives when it is forgotten and there is such code.
     Field { name: u32, blank: bool, end: u32 },
     /// A field of a name of the frame, as `Field` reads one of the top.
@@ -574,13 +574,14 @@ impl Builder<'_> {
                 self.expr(els);
                 self.patch(to_end);
             }
-            ExprKind::Declassify(inner) => {
+            ExprKind::Declassify { expr: inner, rows } => {
                 let text = self.code.str("declassify is only available inside an effect");
                 self.op(Op::Server(text));
                 self.released.insert(inner.id);
                 self.expr(inner);
                 let site = self.site(inner);
-                self.op(Op::Declassify(site));
+                let rows = u32::try_from(rows.unwrap_or(crate::bounds::DECLASSIFY_ROWS)).unwrap_or(u32::MAX);
+                self.op(Op::Declassify(site, rows));
             }
             ExprKind::Fold { list, init, acc, item, body } => self.fold(list, init, acc, item, body),
             ExprKind::Map { list, item, body, agg, init, by, where_ } => {

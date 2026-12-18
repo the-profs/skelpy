@@ -232,7 +232,7 @@ pub fn check_personal(prog: &mut Program) -> Result<()> {
         });
         super::walk::walk_stmts_mut(&mut effect.body, &mut |e| {
             if let Some(total) = published.get(&e.id)
-                && let ExprKind::Declassify(inner) = &mut e.kind
+                && let ExprKind::Declassify { expr: inner, .. } = &mut e.kind
             {
                 **inner = total.clone();
             }
@@ -739,8 +739,20 @@ fn check_declassify(prog: &Program, effect: &ast::Effect, published: &mut HashMa
     });
     let mut found = Ok(());
     walk_stmts(&effect.body, &mut |expr| {
-        let ExprKind::Declassify(inner) = &expr.kind else { return };
+        let ExprKind::Declassify { expr: inner, rows } = &expr.kind else { return };
         if found.is_err() {
+            return;
+        }
+        // Fewer rows than three can be read back to one of them, whatever the program says.
+        if rows.is_some_and(|rows| rows < crate::bounds::DECLASSIFY_ROWS_LEAST) {
+            found = fail_help(
+                &expr.span,
+                format!(
+                    "a declassify counts {} rows at least, as fewer can be read back to one of them",
+                    crate::bounds::DECLASSIFY_ROWS_LEAST
+                ),
+                format!("declassify(..., {})", crate::bounds::DECLASSIFY_ROWS),
+            );
             return;
         }
         let candidate = match &inner.kind {

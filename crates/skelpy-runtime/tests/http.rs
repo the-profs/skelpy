@@ -81,6 +81,7 @@ fn secret(source: Source, address: &str) -> Secret {
         model: (source == Source::Model).then(|| "claude-test".to_string()),
         keeps_nothing: true,
         forget_path: None,
+        waits: None,
         was: None,
     }
 }

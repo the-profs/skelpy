@@ -1,4 +1,5 @@
 {"file":"flows/command/again/app.sky","records":[{"name":"Line","version":1,"hash":"","fields":["id: Id","price: Int"],"legacy":""}]}
+{"file":"flows/command/bounds/app.sky","records":[{"name":"Guest","version":1,"hash":"","fields":["id: Id","personal name: Text","seats: Int"],"legacy":""}]}
 {"file":"flows/command/call/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","name: Text","qty: Int"],"legacy":""}]}
 {"file":"flows/command/checkdb/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","name: Text","price: Money[eur]","fresh: Bool","note: Option[Text]"],"legacy":""}]}
 {"file":"flows/command/domains/app.sky","records":[{"name":"Line","version":1,"hash":"","fields":["id: Id","product: Text","price: Int","order: Id"],"legacy":""},{"name":"Order","version":1,"hash":"","fields":["id: Id","owner: Id","total: Int"],"legacy":""}]}

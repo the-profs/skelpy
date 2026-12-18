@@ -17,9 +17,6 @@ use skelpy_core::value::{Personal, Rec, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-/// The rows a window shows of a flow at most, whatever its limit.
-pub(crate) const FLOW_CAP: i64 = 100;
-
 /// What a window reads: the shared state as windows read it, by its places, and the window's own names over it.
 #[derive(Clone, Default)]
 pub(crate) struct Env {
@@ -597,10 +594,10 @@ pub(crate) fn window(
     env: &Env,
     over: &[(Arc<str>, Value)],
     offset: Option<i64>,
-    cap: i64,
 ) -> Result<(Value, i64), Stop> {
     let (prog, c) = (r.prog, r.c);
-    let take = flow.decl.limit.min(cap).max(0);
+    // The rows its limit says, which the checker holds to what a window holds at once.
+    let take = flow.decl.rows().clamp(0, skelpy_core::bounds::FLOW_ROWS_MOST);
     if let Some((rows, start)) = paged(r, flow, env, over, offset, usize::try_from(take).unwrap_or(0))? {
         let shown: Vec<Value> = rows.iter().map(|row| project(prog, c, flow, row, env)).collect();
         return Ok((Value::List(shown.into()), start));

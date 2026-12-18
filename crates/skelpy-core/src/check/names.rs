@@ -144,7 +144,7 @@ pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -
                     );
                 }
                 // Another system sends a message again for days, so a gate keeps its keys a day at least.
-                if gate.keep.is_some_and(|keep| keep < GATE_KEEP_LEAST) {
+                if gate.keep.is_some_and(|keep| crate::bounds::whole_ms(keep) < crate::bounds::GATE_KEEP_MS_LEAST) {
                     return fail_help(
                         &item.span,
                         format!(
@@ -164,9 +164,6 @@ pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -
     }
     Ok(())
 }
-
-/// The least time a gate keeps the keys it took, a day.
-pub const GATE_KEEP_LEAST: f64 = 86_400_000.0;
 
 fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
     let mut tests: HashMap<&str, &Span> = HashMap::new();

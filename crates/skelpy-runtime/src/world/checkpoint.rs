@@ -89,7 +89,7 @@ impl World {
     /// What a checkpoint keeps now: what the world works out from its events, at its last.
     pub(crate) fn checkpoint_data(&self) -> CheckpointData {
         let base = self.base.clone().unwrap_or_default();
-        // The calls answered in the last `ANSWERED_MS`, which the world keeps, those before the checkpoint it stands on
+        // The calls answered in the last `CALL_IDS_KEPT_MS`, which the world keeps, those before the checkpoint it stands on
         // and those of its events alike.
         let mut answered: Vec<(String, i64)> =
             self.answers.answered.iter().map(|(key, seq)| (key.clone(), *seq)).collect();

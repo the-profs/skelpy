@@ -11,9 +11,6 @@ use std::collections::{HashMap, HashSet};
 /// The time a bucket takes to fill again.
 const QUOTA_WINDOW_MS: f64 = 3_600_000.0;
 
-/// How long a call waits behind another before it is told the queue is busy.
-const WAIT_MS: i64 = 1000;
-
 /// What holds a key: calls alone, calls beside others, and pins, since when, by the world's time and the wall's.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Slot {
@@ -83,6 +80,7 @@ pub(crate) fn acquire(
     cap: u32,
     depth: usize,
     time: i64,
+    wait: i64,
     forced: &HashSet<String>,
 ) -> Taken {
     let now = wall_clock();
@@ -105,7 +103,7 @@ pub(crate) fn acquire(
         }
         let waited = time - if slot.since == 0 { time } else { slot.since };
         let walled = if slot.wall == 0 { 0 } else { now - slot.wall };
-        if depth > 1 || waited > WAIT_MS || walled > WAIT_MS {
+        if depth > 1 || waited > wait || walled > wait {
             return Taken::Busy;
         }
         return Taken::Wait;
@@ -138,14 +136,15 @@ pub(crate) fn touch(slots: &mut Slots, needs: &[QueueNeed], time: i64) {
     }
 }
 
-/// When a call that began to wait at this time of the wall has waited too long, on the wall's clock.
-pub(crate) fn wait_ends(walled: i64) -> i64 {
-    walled + WAIT_MS + 1
+/// When a call that began to wait at this time of the wall has waited as long as its effect lets it, on the wall's
+/// clock.
+pub(crate) fn wait_ends(walled: i64, wait: i64) -> i64 {
+    walled + wait + 1
 }
 
-/// Whether a call that waits has waited too long, a second by the world's time or the wall's.
-pub(crate) fn wait_expired(at: i64, walled: i64, time: i64) -> bool {
-    time - at > WAIT_MS || wall_clock() - walled > WAIT_MS
+/// Whether a call that waits has waited longer than its effect lets it, by the world's time or the wall's.
+pub(crate) fn wait_expired(at: i64, walled: i64, time: i64, wait: i64) -> bool {
+    time - at > wait || wall_clock() - walled > wait
 }
 
 /// The needs let go of.

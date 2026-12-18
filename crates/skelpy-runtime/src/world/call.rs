@@ -5,7 +5,7 @@
 use super::queue::{self, Taken};
 use super::scope::Mode;
 use super::surface::{Changes, merged, put};
-use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, PATCH_MAX, Tell, Thrown, Touched, Turn, World};
+use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, Tell, Thrown, Touched, Turn, World};
 use skelpy_core::check::program::QueueNeed;
 use skelpy_core::check::value_kind::argument_error;
 use skelpy_core::log::event::{CROSS, Event, apply_schedule, call_key, foreign_deliveries, record, text_of};
@@ -82,6 +82,8 @@ pub(crate) struct Waiter {
     tenant: super::tenant::Given,
     at: i64,
     wall: i64,
+    // How long it waits at most, as its effect says.
+    wait: i64,
 }
 
 /// The most answers of other systems a call waits for, run again with each, before it is refused as busy.
@@ -135,7 +137,7 @@ pub(crate) struct Answers {
     order: BTreeMap<u64, String>,
     stamp: u64,
     pub(crate) answered: HashMap<String, i64>,
-    // When each call was answered, the oldest first, so the ids of calls older than `ANSWERED_MS` are let go of.
+    // When each call was answered, the oldest first, so the ids of calls older than `CALL_IDS_KEPT_MS` are let go of.
     pub(crate) answered_at: std::collections::VecDeque<(i64, String, i64)>,
     key: Option<String>,
     id: Option<String>,
@@ -146,12 +148,6 @@ const CALL_ID_MAX: usize = 64;
 
 /// The answers kept in memory for the ids of calls; the oldest go first.
 const MEMO_MAX: usize = 10_000;
-
-/// How long the id of a call that committed is kept, so the call is answered again and not run again when its window
-/// sends it once more: thirty days, longer than a window stays away with a call it did not hear the answer of. Past
-/// it, the id is let go of, so the memory and the checkpoints of a server that runs long do not hold every call it
-/// ever answered.
-pub(crate) const ANSWERED_MS: i64 = 30 * 24 * 3_600_000;
 
 impl World {
     /// A call of an effect as a window, a test, or the clock makes it: `as_` is the window, and `caller` the person when
@@ -441,6 +437,7 @@ impl World {
                 tenant: self.given_tenant.clone(),
                 at: self.st.time,
                 wall: super::serve::wall_clock(),
+                wait: self.wait_of(effect),
             };
             self.suspended.insert(self.tickets, Suspended { key, call, answers, origin, gate_key });
             self.asks.push((self.tickets, ask));
@@ -457,6 +454,7 @@ impl World {
                 tenant: self.given_tenant.clone(),
                 at: self.st.time,
                 wall: super::serve::wall_clock(),
+                wait: self.wait_of(effect),
             });
         }
         Ok(answer)
@@ -485,9 +483,9 @@ impl World {
         outcome
     }
 
-    /// The ids of the calls answered more than `ANSWERED_MS` ago let go of.
+    /// The ids of the calls answered more than `CALL_IDS_KEPT_MS` ago let go of.
     pub(crate) fn let_go_of_old_answers(&mut self) {
-        let old = self.st.time - ANSWERED_MS;
+        let old = self.st.time - skelpy_core::bounds::CALL_IDS_KEPT_MS;
         while let Some((at, _, _)) = self.answers.answered_at.front()
             && *at < old
         {
@@ -519,12 +517,17 @@ impl World {
         }
     }
 
-    /// The calls that waited a second and were not run, refused as busy, as a call that waits is even when nothing it
-    /// waits for is given back; a server's clock wakes for them.
+    // How long a call of an effect waits behind another, as it says.
+    fn wait_of(&self, effect: &str) -> i64 {
+        self.c.effect_at.get(effect).map_or(skelpy_core::bounds::WAIT_MS, |at| self.c.effects[*at].wait_ms)
+    }
+
+    /// The calls that waited as long as their effects let them and were not run, refused as busy, as a call that waits
+    /// is even when nothing it waits for is given back; a server's clock wakes for them.
     pub(crate) fn expire_waits(&mut self) {
         let (expired, waiting): (Vec<Waiter>, Vec<Waiter>) = std::mem::take(&mut self.waiters)
             .into_iter()
-            .partition(|job| queue::wait_expired(job.at, job.wall, self.st.time));
+            .partition(|job| queue::wait_expired(job.at, job.wall, self.st.time, job.wait));
         self.waiters = waiting;
         for job in expired {
             let outcome = Outcome::Failed("busy".into());
@@ -535,17 +538,18 @@ impl World {
         }
     }
 
-    /// When the first call that waits has waited a second, on the wall's clock.
+    /// When the first call that waits has waited as long as its effect lets it, on the wall's clock.
     pub(crate) fn first_wait_ends(&self) -> Option<i64> {
-        self.waiters.iter().map(|job| queue::wait_ends(job.wall)).min()
+        self.waiters.iter().map(|job| queue::wait_ends(job.wall, job.wait)).min()
     }
 
-    // The calls that waited are run again, each as it was made, or refused as busy once it waited a second.
+    // The calls that waited are run again, each as it was made, or refused as busy once it waited as long as its effect
+    // lets it.
     fn pump(&mut self) {
         let queued = std::mem::take(&mut self.waiters);
         for job in queued {
             let answer = job.asked.id.clone().map(|id| (job.as_.clone(), id));
-            let outcome = if queue::wait_expired(job.at, job.wall, self.st.time) {
+            let outcome = if queue::wait_expired(job.at, job.wall, self.st.time, job.wait) {
                 Outcome::Failed("busy".into())
             } else {
                 let outer = std::mem::replace(&mut self.given_tenant, job.tenant);
@@ -670,7 +674,7 @@ impl World {
             args.iter().zip(&code.params).filter(|(_, param)| !param.secret).map(|(arg, _)| arg.clone()).collect();
         let arg_bytes = codec::size(&Value::List(sent.into())).unwrap_or(usize::MAX);
         self.depth += 1;
-        match queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, &self.forced_full) {
+        match queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, code.wait_ms, &self.forced_full) {
             Taken::Held => {}
             Taken::Wait if self.is_clock(caller) || self.is_gate(caller) => {
                 self.depth -= 1;
@@ -925,21 +929,22 @@ impl World {
             self.server_log(format!("a value written nests deeper than {}", codec::VALUE_DEPTH));
             return Outcome::Rejected("unavailable".into());
         }
-        // The cap is on what one commit writes: the changed rows of a collection, not the collection.
+        // The cap is on what one commit writes: the changed rows of a collection, not the collection, as its effect says.
+        let most = code.commit_bytes;
         let bytes = codec::size(&written).unwrap_or(usize::MAX);
-        if bytes > PATCH_MAX {
+        if bytes > most {
             self.tells.truncate(tells_before);
-            self.server_log(format!("patch is {bytes} bytes, above {PATCH_MAX}"));
+            self.server_log(format!("patch is {bytes} bytes, above {most}, as {} commits", code.name));
             return Outcome::Rejected("unavailable".into());
         }
         // What came back from the systems the call asked is kept in its event, which is bounded as what it writes is.
         let answers = std::mem::take(&mut self.turn.answers);
         let answers = if answers.is_empty() { Value::None } else { Value::List(answers.into()) };
         let kept = codec::size(&answers).unwrap_or(usize::MAX);
-        if kept > PATCH_MAX && !rewritten.is_empty() {
+        if kept > most && !rewritten.is_empty() {
             self.tells.truncate(tells_before);
             self.server_log(format!(
-                "what came back to {} is {kept} bytes, above {PATCH_MAX}, and an event keeps it: ask for less",
+                "what came back to {} is {kept} bytes, above {most}, and an event keeps it: ask for less",
                 code.name
             ));
             return Outcome::Rejected("unavailable".into());
@@ -1174,7 +1179,7 @@ impl World {
         let arg_bytes = codec::size(&Value::List(sent.into())).unwrap_or(usize::MAX);
         self.depth += 1;
         let saved_result = std::mem::take(&mut self.turn.result);
-        match queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, &self.forced_full) {
+        match queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, code.wait_ms, &self.forced_full) {
             Taken::Held => {}
             Taken::Wait | Taken::Busy => {
                 self.turn.result = saved_result;

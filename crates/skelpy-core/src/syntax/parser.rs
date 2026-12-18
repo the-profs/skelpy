@@ -217,6 +217,19 @@ fn stmt(span: Span, kind: StmtKind) -> Stmt {
     Stmt { span, kind }
 }
 
+// What an effect's header says: what it holds, what it reads that may be old, what it uses a person's data for, where
+// it runs among the organisations, the domain it works in, and its bounds.
+#[derive(Default)]
+struct EffectHeader {
+    locks: Vec<String>,
+    reads: Vec<Read>,
+    purposes: Option<Vec<String>>,
+    place: Option<ast::Place>,
+    domain: Option<ast::DomainLock>,
+    commits: Option<i64>,
+    waits: Option<i64>,
+}
+
 /// The kind of an item, as a mistake names it.
 #[must_use]
 pub fn item_kind(item: &ItemKind) -> &'static str {
@@ -1059,33 +1072,76 @@ impl Parser {
             self.eat_sym("->")?;
             ret = Some(self.ty()?);
         }
-        let (mut locks, mut reads) = (Vec::new(), Vec::new());
-        let mut purposes = None;
-        let mut place = None;
-        let mut domain = None;
-        // What the effect holds, what it reads that may be old, what it uses a person's data for, and where it runs
-        // among the organisations, in any order.
+        let EffectHeader { locks, reads, purposes, place, domain, commits, waits } = self.effect_header()?;
+        let was = self.was()?;
+        let secrets = params.iter().filter(|param| param.secret).map(|param| param.name.clone()).collect();
+        let outer = std::mem::replace(&mut self.secret_params, secrets);
+        let body = self.stmts();
+        self.secret_params = outer;
+        let body = body?;
+        Ok(item(
+            span,
+            ItemKind::Effect(ast::Effect {
+                name,
+                params,
+                ret,
+                locks,
+                domain,
+                reads,
+                body,
+                was,
+                purposes,
+                place,
+                commits,
+                waits,
+            }),
+        ))
+    }
+
+    // What an effect's header says after its parameters, in any order.
+    fn effect_header(&mut self) -> Result<EffectHeader> {
+        let mut h = EffectHeader::default();
+        // What the effect holds, what it reads that may be old, what it uses a person's data for, where it runs among
+        // the organisations, and how much it commits and how long it waits, in any order.
         while self.is_id("locks")
             || self.is_id("reads")
             || self.is_kw("for")
             || self.is_id("outside")
             || self.is_id("across")
+            || self.is_id("commits")
+            || self.is_id("waits")
         {
+            if self.is_id("commits") {
+                if h.commits.is_some() {
+                    return fail(&self.peek().span, "an effect says once how much it commits");
+                }
+                self.i += 1;
+                h.commits = Some(self.size()?);
+                continue;
+            }
+            if self.is_id("waits") {
+                if h.waits.is_some() {
+                    return fail(&self.peek().span, "an effect says once how long a call of it waits");
+                }
+                self.i += 1;
+                h.waits = Some(crate::bounds::whole_ms(self.duration()?));
+                continue;
+            }
             if self.is_id("outside") || self.is_id("across") {
-                if place.is_some() {
+                if h.place.is_some() {
                     return fail(&self.peek().span, "an effect says once where it runs among the organisations");
                 }
-                place = Some(self.tenant_place()?);
+                h.place = Some(self.tenant_place()?);
                 continue;
             }
             if self.is_kw("for") {
-                if purposes.is_some() {
+                if h.purposes.is_some() {
                     return fail(
                         &self.peek().span,
                         "an effect says for once, with every purpose it uses a person's data for",
                     );
                 }
-                purposes = Some(self.purposes()?);
+                h.purposes = Some(self.purposes()?);
                 continue;
             }
             if self.eat_id()? == "locks" {
@@ -1096,13 +1152,13 @@ impl Parser {
                     self.eat_sym("[")?;
                     let param = self.eat_id()?;
                     self.eat_sym("]")?;
-                    if domain.is_some() {
+                    if h.domain.is_some() {
                         return fail(&at, "an effect works in one domain, and says it once");
                     }
-                    domain = Some(ast::DomainLock { collection: name, param, span: at });
+                    h.domain = Some(ast::DomainLock { collection: name, param, span: at });
                     continue;
                 }
-                locks.push(name);
+                h.locks.push(name);
                 continue;
             }
             let at = self.peek().span.clone();
@@ -1113,18 +1169,9 @@ impl Parser {
                 key = Some(self.expr()?);
                 self.eat_sym("]")?;
             }
-            reads.push(Read { name: read, key, span: at });
+            h.reads.push(Read { name: read, key, span: at });
         }
-        let was = self.was()?;
-        let secrets = params.iter().filter(|param| param.secret).map(|param| param.name.clone()).collect();
-        let outer = std::mem::replace(&mut self.secret_params, secrets);
-        let body = self.stmts();
-        self.secret_params = outer;
-        let body = body?;
-        Ok(item(
-            span,
-            ItemKind::Effect(ast::Effect { name, params, ret, locks, domain, reads, body, was, purposes, place }),
-        ))
+        Ok(h)
     }
 
     // `outside tenant` or `across tenants`.
@@ -1237,16 +1284,25 @@ impl Parser {
         }
         self.eat_kw("as")?;
         let view = self.qname()?;
-        self.eat_word("limit")?;
-        let limit = self.eat_num()?;
+        // How many rows a window holds: the program's, or the default.
+        let limit = if self.is_id("limit") {
+            self.i += 1;
+            Some(self.eat_num()?)
+        } else {
+            None
+        };
         let mut from_end = false;
         if self.is_id("from") {
             self.i += 1;
             if !self.is_id("end") {
+                let shown = limit.map_or(String::new(), |limit| format!(" limit {limit}"));
                 return fail_help(
                     &self.peek().span,
-                    format!("limit {limit} from end shows the last rows"),
-                    format!("flow {name}({collection}) as {view} limit {limit} from end"),
+                    format!(
+                        "{}from end shows the last rows",
+                        limit.map_or(String::new(), |limit| format!("limit {limit} "))
+                    ),
+                    format!("flow {name}({collection}) as {view}{shown} from end"),
                 );
             }
             self.i += 1;
@@ -1364,6 +1420,7 @@ impl Parser {
             model: None,
             keeps_nothing: false,
             forget_path: None,
+            waits: None,
             was,
         };
         // A file of SQLite has no password, so its path may be written in the program, or read from the environment.
@@ -1471,53 +1528,20 @@ impl Parser {
             env = self.env_call()?;
         }
         self.eat_sym(")")?;
-        let mut keeps_nothing = false;
-        let mut forget_path = None;
-        let word = if model_kind { "model" } else { "http" };
-        if self.is_id("keeps") && self.on_line() {
-            self.i += 1;
-            if !self.is_id("nothing") {
-                return fail_help(
-                    &self.peek().span,
-                    "a model or a service keeps nothing of what it is sent, or the program does not say it",
-                    format!("secret {name} = {word}(...) keeps nothing"),
-                );
-            }
-            self.i += 1;
-            keeps_nothing = true;
-        } else if self.is_kw("forget") && self.on_line() {
-            // `forget "/people/{id}"`: the path of the service where a person is deleted, the person's Id in it.
-            let at = self.eat_kw("forget")?;
-            if model_kind {
-                return fail_help(
-                    &at,
-                    "a model forgets nothing on request: it is sent a person's data only if it keeps nothing",
-                    format!("secret {name} = model(...) keeps nothing"),
-                );
-            }
-            let t = self.peek().clone();
-            let TokKind::Str { parts, .. } = &t.kind else { return fail(&t.span, "expected a string") };
-            self.i += 1;
-            let holes = parts.iter().filter(|part| matches!(part, StrPart::Hole { .. })).count();
-            let path: String = parts
-                .iter()
-                .map(|part| match part {
-                    StrPart::Hole { src, .. } => format!("{{{}}}", js_trim(src)),
-                    StrPart::Lit(s) => s.clone(),
-                })
-                .collect();
-            if !path.starts_with('/') || holes != 1 || path.split("{id}").count() != 2 || path.contains(['?', '#']) {
-                return fail_help(
-                    &at,
-                    "the path where a service deletes a person starts with / and holds {id} once, where the person's Id goes",
-                    format!("secret {name} = http(...) forget \"/people/{{id}}\""),
-                );
-            }
-            forget_path = Some(path);
-        }
+        let (keeps_nothing, forget_path, waits) = self.outside_clauses(&name, model_kind)?;
         let was = self.was()?;
-        let secret =
-            Secret { name, env, source, file: None, address: Some(address), model, keeps_nothing, forget_path, was };
+        let secret = Secret {
+            name,
+            env,
+            source,
+            file: None,
+            address: Some(address),
+            model,
+            keeps_nothing,
+            forget_path,
+            waits,
+            was,
+        };
         Ok(item(span, ItemKind::Secret(Box::new(secret))))
     }
 
@@ -2708,8 +2732,15 @@ impl Parser {
             let span = self.eat_kw("declassify")?;
             self.eat_sym("(")?;
             let expr = self.expr()?;
+            // `declassify(total, 10)`: how many rows it counts at least.
+            let rows = if self.is_sym(",") {
+                self.eat_sym(",")?;
+                Some(self.eat_num()?)
+            } else {
+                None
+            };
             self.eat_sym(")")?;
-            return Ok(plain(span, ExprKind::Declassify(Box::new(expr))));
+            return Ok(plain(span, ExprKind::Declassify { expr: Box::new(expr), rows }));
         }
         if self.is_kw("if") {
             return self.if_expr();
@@ -3042,6 +3073,80 @@ impl Parser {
         // A map takes no start.
         let init = if agg == Some(Aggregate::Sum) { init } else { None };
         Ok(plain(span, ExprKind::Map { list, item, body, agg, init, by: None, where_ }))
+    }
+
+    // What a model's or a service's secret says after its address: that it keeps nothing of what it is sent, or the
+    // path where a service deletes a person, and how long it is waited for.
+    fn outside_clauses(&mut self, name: &str, model_kind: bool) -> Result<(bool, Option<String>, Option<i64>)> {
+        let mut keeps_nothing = false;
+        let mut forget_path = None;
+        let word = if model_kind { "model" } else { "http" };
+        if self.is_id("keeps") && self.on_line() {
+            self.i += 1;
+            if !self.is_id("nothing") {
+                return fail_help(
+                    &self.peek().span,
+                    "a model or a service keeps nothing of what it is sent, or the program does not say it",
+                    format!("secret {name} = {word}(...) keeps nothing"),
+                );
+            }
+            self.i += 1;
+            keeps_nothing = true;
+        } else if self.is_kw("forget") && self.on_line() {
+            // `forget "/people/{id}"`: the path of the service where a person is deleted, the person's Id in it.
+            let at = self.eat_kw("forget")?;
+            if model_kind {
+                return fail_help(
+                    &at,
+                    "a model forgets nothing on request: it is sent a person's data only if it keeps nothing",
+                    format!("secret {name} = model(...) keeps nothing"),
+                );
+            }
+            let t = self.peek().clone();
+            let TokKind::Str { parts, .. } = &t.kind else { return fail(&t.span, "expected a string") };
+            self.i += 1;
+            let holes = parts.iter().filter(|part| matches!(part, StrPart::Hole { .. })).count();
+            let path: String = parts
+                .iter()
+                .map(|part| match part {
+                    StrPart::Hole { src, .. } => format!("{{{}}}", js_trim(src)),
+                    StrPart::Lit(s) => s.clone(),
+                })
+                .collect();
+            if !path.starts_with('/') || holes != 1 || path.split("{id}").count() != 2 || path.contains(['?', '#']) {
+                return fail_help(
+                    &at,
+                    "the path where a service deletes a person starts with / and holds {id} once, where the person's Id goes",
+                    format!("secret {name} = http(...) forget \"/people/{{id}}\""),
+                );
+            }
+            forget_path = Some(path);
+        }
+        // `waits 30.s`: how long the model or the service is waited for.
+        let waits = if self.is_id("waits") && self.on_line() {
+            self.i += 1;
+            Some(crate::bounds::whole_ms(self.duration()?))
+        } else {
+            None
+        };
+        Ok((keeps_nothing, forget_path, waits))
+    }
+
+    // A size, `256.kib`, in bytes.
+    fn size(&mut self) -> Result<i64> {
+        let n = self.eat_num()?;
+        self.eat_sym(".")?;
+        let at = self.peek().span.clone();
+        let unit = self.eat_id()?;
+        let shift = match unit.as_str() {
+            "kib" => 10,
+            "mib" => 20,
+            _ => return fail_help(&at, format!("unknown size {unit}"), "a size is written in kib or mib, 256.kib"),
+        };
+        match n.checked_mul(1 << shift) {
+            Some(bytes) => Ok(bytes),
+            None => fail(&at, format!("{n}.{unit} is too large")),
+        }
     }
 
     // A duration, `5.min`, in milliseconds, worked out as JavaScript's numbers are.

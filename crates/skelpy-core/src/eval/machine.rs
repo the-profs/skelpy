@@ -290,9 +290,9 @@ impl Machine {
                         return Err(Stop::said(&*code.strs[text as usize]));
                     }
                 }
-                Op::Declassify(site) => {
+                Op::Declassify(site, rows) => {
                     let value = self.pop();
-                    let value = run.hooks.declassify(&code.sites[site as usize], value)?;
+                    let value = run.hooks.declassify(&code.sites[site as usize], rows as usize, value)?;
                     self.stack.push(value);
                 }
                 Op::Field { name, blank, end } => {

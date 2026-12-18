@@ -5,9 +5,10 @@
 use super::effects::reachable_pures;
 use super::expr::reject_id_new;
 use super::personal::show_owned;
-use super::program::{FLOW_CAP, Program, PureKind, Total};
+use super::program::{Program, PureKind, Total};
 use super::pure::pure_reads;
 use super::walk::{children_mut, each_ui, free_names, inner_uis_mut, ui_exprs_mut, walk_expr, walk_ui};
+use crate::bounds::FLOW_ROWS_MOST;
 use crate::errors::{Result, fail, fail_help};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Aggregate, Expr, ExprKind, ItemKind, Pattern, Stmt, StmtKind, Ui, UiKind};
@@ -167,8 +168,21 @@ fn read_in_screen(prog: &Program, e: &Expr, own: &HashSet<String>, hidden: &Hash
 /// The first thing it filters or sorts by that a window may not learn.
 #[allow(clippy::too_many_lines)]
 pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) -> Result<()> {
-    if flow.limit > FLOW_CAP {
-        return fail(span, format!("limit {} is above the server ceiling {FLOW_CAP}", flow.limit));
+    // A window holds the rows of a flow it says, and never a whole table.
+    if let Some(limit) = flow.limit
+        && !(1..=FLOW_ROWS_MOST).contains(&limit)
+    {
+        return fail_help(
+            span,
+            format!("limit {limit} of a flow is from 1 to {FLOW_ROWS_MOST}, as many rows as a window holds at once"),
+            format!(
+                "flow {}({}) as {} limit {}",
+                flow.name,
+                flow.collection,
+                flow.view,
+                limit.clamp(1, FLOW_ROWS_MOST)
+            ),
+        );
     }
     if !prog.shared.contains(&flow.collection) {
         return fail(span, format!("unknown collection {}", flow.collection));

@@ -5,9 +5,6 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-/// How long a gate keeps the keys it took when it does not say, as long as the ids of calls are kept.
-pub(crate) const GATE_KEPT_MS: i64 = super::call::ANSWERED_MS;
-
 /// The keys taken, and when each gate took its own, the oldest first.
 #[derive(Default)]
 pub(crate) struct GateKeys {
@@ -29,8 +26,7 @@ impl GateKeys {
     pub(crate) fn new(prog: &skelpy_core::check::program::Program) -> GateKeys {
         let mut kept = HashMap::new();
         for (_, gate) in prog.gates() {
-            #[allow(clippy::cast_possible_truncation)]
-            let keep = gate.keep.map_or(GATE_KEPT_MS, |keep| keep as i64);
+            let keep = gate.keep.map_or(skelpy_core::bounds::GATE_KEEP_MS, skelpy_core::bounds::whole_ms);
             kept.insert(gate.name.clone(), (keep, VecDeque::new()));
         }
         GateKeys { taken: HashSet::new(), kept }
@@ -47,7 +43,10 @@ impl GateKeys {
             return;
         }
         if let Some(gate) = gate_of(&key) {
-            let (_, order) = self.kept.entry(gate.to_string()).or_insert_with(|| (GATE_KEPT_MS, VecDeque::new()));
+            let (_, order) = self
+                .kept
+                .entry(gate.to_string())
+                .or_insert_with(|| (skelpy_core::bounds::GATE_KEEP_MS, VecDeque::new()));
             order.push_back((at, key));
         }
     }

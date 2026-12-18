@@ -1,0 +1,9 @@
+shared last = ""
+
+secret crm = http("https://crm.example", env("CRM_TOKEN")) keeps nothing waits 61.s
+
+effect status() {
+  allow anyone
+  let said = crm.get("/status")
+  last <- said
+}

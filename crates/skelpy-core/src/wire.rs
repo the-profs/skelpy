@@ -251,7 +251,7 @@ pub fn expr_value(e: &Expr) -> Value {
         }
         ExprKind::Currency { a, cur } => node("currency", vec![("a", expr_value(a)), ("cur", text(cur))]),
         // What a window never evaluates is sent as what it is.
-        ExprKind::Declassify(_) => node("declassify", Vec::new()),
+        ExprKind::Declassify { .. } => node("declassify", Vec::new()),
         ExprKind::Record { .. } => node("record", Vec::new()),
     }
 }

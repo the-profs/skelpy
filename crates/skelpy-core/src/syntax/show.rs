@@ -149,7 +149,8 @@ pub fn show_expr(expr: &Expr) -> String {
         ExprKind::If { cond, then, els } => {
             format!("if {} {{ {} }} else {{ {} }}", show_expr(cond), show_expr(then), show_expr(els))
         }
-        ExprKind::Declassify(e) => format!("declassify {}", operand(e, None, false)),
+        ExprKind::Declassify { expr, rows: None } => format!("declassify {}", operand(expr, None, false)),
+        ExprKind::Declassify { expr, rows: Some(rows) } => format!("declassify({}, {rows})", show_expr(expr)),
         ExprKind::Forgotten(subject) => format!("forgotten {}", show_expr(subject)),
         ExprKind::Related { who, row, relation, roles, .. } => {
             let roles = roles.as_ref().map_or_else(String::new, |roles| {

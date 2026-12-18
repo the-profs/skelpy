@@ -11,4 +11,4 @@ stdout = "app.sky: \"a key is kept thirty days, unless its gate says\" holds in 
 [[step]]
 run = ["check", "short.sky"]
 exit = 1
-stderr = "error: gate bank keeps its keys a day at least, as another system sends a message again for days\n --> short.sky:8:6\n  |\n8 | gate bank secret bank_key key transfer: Text keep 1.min {\n  |      ^^^^\n  = help: gate bank ... keep 30.days\n"
+stderr = "error: gate bank keeps its keys a day at least, as another system sends a message again for days\n --> short.sky:8:6\n  |\n8 | gate bank secret bank_key key transfer: Text keep 1.min {\n  |      ^^^^\n  = help: gate bank ... keep 30.days\n  = see: skelpy explain bound\n"

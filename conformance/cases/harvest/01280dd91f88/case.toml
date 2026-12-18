@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n\nState\n- gs: List[G]\n  changed by: nothing\n  shown on: Page, through f\n\nFlows\n- f: rows of gs through the view V, where every row\n\nViews\n- V of G: id; to anyone\n\nWho sees each field\n- G.id: seen by anyone, through view V and flow f on Page\n- G.n: no window sees it\n\nScreens\n- Page, open to: anyone\n  shows: f\n\nGuarantees\n- G.id reaches anyone, through flow f, and no one else\n- G.n reaches no window and no other effect\n"
+stdout = "Effects\n\nState\n- gs: List[G]\n  changed by: nothing\n  shown on: Page, through f\n\nFlows\n- f: rows of gs through the view V, where every row, 10 at a time\n\nViews\n- V of G: id; to anyone\n\nWho sees each field\n- G.id: seen by anyone, through view V and flow f on Page\n- G.n: no window sees it\n\nScreens\n- Page, open to: anyone\n  shows: f\n\nGuarantees\n- G.id reaches anyone, through flow f, and no one else\n- G.n reaches no window and no other effect\n"
 
 [[step]]
 run = ["surface","app.sky"]

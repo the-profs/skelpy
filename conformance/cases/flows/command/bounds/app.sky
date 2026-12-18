@@ -1,0 +1,64 @@
+record Guest {
+  id: Id
+  personal name of id: Text
+  seats: Int
+}
+
+view GuestRow(Guest) {
+  allow anyone
+  id
+  seats
+}
+
+shared guests: List[Guest] = []
+shared total = 0
+shared sent = ""
+
+secret crm = http("https://crm.example", env("CRM_TOKEN")) keeps nothing waits 30.s
+
+flow front(guests) as GuestRow
+flow many(guests) as GuestRow limit 500 sort seats
+
+effect book(name: Text, seats: Int) commits 256.kib waits 5.s {
+  allow anyone
+  guests[caller] <- Guest { id: caller, name: name, seats: seats }
+}
+
+effect sum_up() locks guests {
+  allow caller == operator
+  total <- declassify(sum(guests) { g in g.name.length() }, 10)
+}
+
+effect status() {
+  allow anyone
+  let said = crm.get("/status")
+  sent <- said
+}
+
+test "a declassify of ten rows is refused with nine and published with ten" {
+  session p1
+  session p2
+  session p3
+  session p4
+  session p5
+  session p6
+  session p7
+  session p8
+  session p9
+  session p10
+  book("Anna", 1) as p1
+  book("Luigi", 2) as p2
+  book("Marta", 1) as p3
+  book("Paolo", 3) as p4
+  book("Sara", 1) as p5
+  book("Ugo", 2) as p6
+  book("Elena", 1) as p7
+  book("Carlo", 4) as p8
+  book("Rita", 1) as p9
+  sum_up() as operator
+  expect failure too_few
+  expect total == 0
+  book("Bruno", 2) as p10
+  sum_up() as operator
+  expect total == 45
+}

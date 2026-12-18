@@ -1,0 +1,6 @@
+shared n = 0
+
+effect bump() commits 2.mib {
+  allow anyone
+  n <- n + 1
+}
