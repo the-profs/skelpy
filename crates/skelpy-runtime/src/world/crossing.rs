@@ -513,6 +513,7 @@ impl World {
             declassify: Value::None,
             next: i64::from(self.next_id),
             call: String::new(),
+            answers: Value::None,
         };
         self.st.log.push(event);
         self.note_event(None);

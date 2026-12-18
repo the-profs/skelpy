@@ -1,0 +1,24 @@
+about = "an effect asks a model or a database and then writes, in one transaction that opens after the wait; an ask after a write does not compile"
+
+[[step]]
+run = ["check", "app.sky"]
+stdout = "app.sky: ok (0 screens, 4 effects)\n"
+
+[[step]]
+run = ["test", "app.sky"]
+stdout = "app.sky: ok\n1 tests in 1 program\n"
+
+[[step]]
+run = ["test", "app.sky", "--simulate", "--runs", "30"]
+exit = 1
+stdout = "1 tests in 1 program, 1 failed\n"
+stderr = "app.sky: \"an effect asks and then writes\" breaks with seed 2: expected found == 2 at seq 5\n  the last steps:\n    line 44\n    line 45\n    line 46\n    line 47\n    line 48\n    the clock moves on 683 ms\n    the server stops and starts again from its log\n    line 49\n    line 50\n    deliver shop.exec (shop.exec|i:1)\n    deliver shop.exec (shop.exec|i:2)\n    line 51\n  replay it: skelpy test app.sky --simulate --seed 2\n"
+
+[[step]]
+run = ["map", "app.sky"]
+stdout = "Effects\n- ask_help(personal question of caller: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: answers (a row); asked\n  sends to another system: helper, a model at memory://helper, which keeps nothing of it, as the program says: ask, a person's data for support\n- count_products()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: found\n  reads from a database: shop: select id, name from products\n- stock(id: Int, name: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  writes to a database: shop: insert into products (id, name) values ($1, $2) once by id else failed\n- failed(id: Int)\n  allowed when: caller == clock\n  run by: else, from stock\n  changes: found\n\nState\n- answers: List[Answer]\n  changed by: ask_help\n  shown on: no screen\n- found: Int\n  changed by: count_products, failed\n  shown on: no screen\n- asked: Int\n  changed by: ask_help\n  shown on: no screen\n\nPersonal data\n- Answer: text of id\n\nWho sees each field\n- Answer.id: no window sees it\n- Answer.text: personal data of id; no window sees it\n- Product.id: no window sees it\n- Product.name: no window sees it\n\nScreens\n\nDatabases\n- helper: model\n- shop: connect\n\nGuarantees\n- Answer.id reaches no window and no other effect\n- Answer.text is personal data of id, kept for support, which forget clears; it reaches no window and no other effect\n- Product.id reaches no window and no other effect\n- Product.name reaches no window and no other effect\n- found reaches no window\n- asked reaches no window\n- ask_help sends a person's data it is given to helper, a model at memory://helper, which keeps nothing of it, as the program says, for support\n- secret helper reaches no window and no log\n- secret shop reaches no window and no log\n"
+
+[[step]]
+run = ["check", "wrong.sky"]
+exit = 1
+stderr = "error: effect late asks helper after it writes, and the wait comes before the transaction\n --> wrong.sky:8:14\n  |\n8 |   let said = helper.ask(q)\n  |              ^^^^^^\n  = help: ask first, keep the answer with let, and write after\n  = see: skelpy explain effect-in-place\n"

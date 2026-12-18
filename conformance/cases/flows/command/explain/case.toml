@@ -86,7 +86,7 @@ stdout = "## test-state\n\nA test says what the state starts from on its first l
 
 [[step]]
 run = ["explain","effect-in-place"]
-stdout = "## effect-in-place\n\nAn effect changes the state, so it is not called where a value is read: in an `allow`, a pure, or the middle of an expression. It is called on a line of its own, from a button, or by a message. An effect that waits for a database is run by a window, `skelpy call`, `after` without a key, or `every`, which can wait for it.\n\n```sky wrong\nshared n = 0\n\neffect bump() -> Int {\n  allow anyone\n  n <- n + 1\n  n\n}\n\neffect twice() {\n  allow anyone\n  n <- bump() + 1\n}\n```\n\n```sky\nshared n = 0\n\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\n\neffect twice() {\n  allow anyone\n  bump()\n  bump()\n}\n```\n"
+stdout = "## effect-in-place\n\nAn effect changes the state, so it is not called where a value is read: in an `allow`, a pure, or the middle of an expression. It is called on a line of its own, from a button, or by a message. An effect that waits for a database is run by a window, `skelpy call`, `after` without a key, or `every`, which can wait for it. Such an effect asks before it writes, since the wait comes before its transaction: an ask of a database, a model, or a service after a write, a drop, or a call of another effect does not compile. Ask first, keep the answer with `let`, and write after.\n\n```sky wrong\nshared n = 0\n\neffect bump() -> Int {\n  allow anyone\n  n <- n + 1\n  n\n}\n\neffect twice() {\n  allow anyone\n  n <- bump() + 1\n}\n```\n\n```sky\nshared n = 0\n\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\n\neffect twice() {\n  allow anyone\n  bump()\n  bump()\n}\n```\n"
 
 [[step]]
 run = ["explain","statement"]

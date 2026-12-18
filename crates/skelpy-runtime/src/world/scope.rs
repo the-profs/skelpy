@@ -288,6 +288,16 @@ impl Server<'_> {
     }
 }
 
+impl Server<'_> {
+    // What a system answered, kept for the event of the call: who was asked, and what came back. An answer to a call
+    // that was sent a person's data is not kept here: a value in an effect does not say whose it is, so no key would
+    // seal it and no forget clear it; it reaches the log where the program writes it, in a field of its person.
+    fn keep_answer(&mut self, from: &str, personal: bool, answer: &Value) {
+        let kept = if personal { Value::None } else { answer.clone() };
+        self.turn.answers.push(skelpy_core::log::event::record(vec![("from", Value::text(from)), ("answer", kept)]));
+    }
+}
+
 impl Hooks for Server<'_> {
     fn server(&self) -> bool {
         self.inside
@@ -335,7 +345,9 @@ impl Hooks for Server<'_> {
             return Err(Stop::said(format!("connection {name} is down")));
         }
         if secret.source != Reached::Connect {
-            return self.read_link(name, secret, sql, &params, read);
+            let rows = self.read_link(name, secret, sql, &params, read)?;
+            self.keep_answer(name, read.personal, &rows);
+            return Ok(rows);
         }
         let rows = self.outside.databases().query(name, sql, &params).map_err(Stop::said)?;
         let rows: Vec<Vec<(String, Cell)>> = rows
@@ -348,10 +360,19 @@ impl Hooks for Server<'_> {
                 _ => Vec::new(),
             })
             .collect();
-        checked_rows(prog, name, read, &rows, Cells::default())
+        let rows = checked_rows(prog, name, read, &rows, Cells::default())?;
+        self.keep_answer(name, read.personal, &rows);
+        Ok(rows)
     }
 
-    fn outside(&mut self, system: &Value, method: &str, args: Vec<Value>, kind: Option<&SType>) -> Result<Value, Stop> {
+    fn outside(
+        &mut self,
+        system: &Value,
+        method: &str,
+        args: Vec<Value>,
+        kind: Option<&SType>,
+        personal: bool,
+    ) -> Result<Value, Stop> {
         if !self.inside {
             return Err(Stop::said(format!("{method} is only available on the server")));
         }
@@ -395,9 +416,13 @@ impl Hooks for Server<'_> {
         } else {
             self.outside.answer(secret, key, &asked).map_err(|why| unavailable(format!("{name}: {}", why.message)))?
         };
-        let Some(kind) = kind else { return Ok(Value::text(answer)) };
-        answer_value(prog, kind, &answer, &format!("the answer of {name}"))
-            .map_err(|why| unavailable(format!("{name}: {why}")))
+        let read = match kind {
+            None => Value::text(answer),
+            Some(kind) => answer_value(prog, kind, &answer, &format!("the answer of {name}"))
+                .map_err(|why| unavailable(format!("{name}: {why}")))?,
+        };
+        self.keep_answer(name, personal, &read);
+        Ok(read)
     }
 
     fn verify(&mut self, secret: &Value, text: &str) -> Result<bool, Stop> {

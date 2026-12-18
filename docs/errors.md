@@ -1010,7 +1010,7 @@ test "a buy is refused when nothing is left" {
 
 ## effect-in-place
 
-An effect changes the state, so it is not called where a value is read: in an `allow`, a pure, or the middle of an expression. It is called on a line of its own, from a button, or by a message. An effect that waits for a database is run by a window, `skelpy call`, `after` without a key, or `every`, which can wait for it.
+An effect changes the state, so it is not called where a value is read: in an `allow`, a pure, or the middle of an expression. It is called on a line of its own, from a button, or by a message. An effect that waits for a database is run by a window, `skelpy call`, `after` without a key, or `every`, which can wait for it. Such an effect asks before it writes, since the wait comes before its transaction: an ask of a database, a model, or a service after a write, a drop, or a call of another effect does not compile. Ask first, keep the answer with `let`, and write after.
 
 ```sky wrong
 shared n = 0

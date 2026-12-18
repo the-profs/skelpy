@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":4,\"reason\":\"effect e queries a secret and writes shared state\",\"help\":\"a call that waits does not hold a transaction: write in another effect, run with after\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":10,\"reason\":\"a query of db names the kind of its rows, which are checked against it\",\"help\":\"db.query[Row](\\\"select ...\\\"), with a record Row of a field for each column\",\"kind\":\"kind-unknown\"}]}\n"

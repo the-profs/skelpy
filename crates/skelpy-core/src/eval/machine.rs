@@ -402,11 +402,11 @@ impl Machine {
                         return Err(Stop::said(&*code.strs[text as usize]));
                     }
                 }
-                Op::Outside { method, kind, n } => {
+                Op::Outside { method, kind, n, personal } => {
                     let args = self.pop_n(n);
                     let system = self.pop();
                     let kind = code.kinds[kind as usize].as_ref();
-                    let value = run.hooks.outside(&system, &code.strs[method as usize], args, kind)?;
+                    let value = run.hooks.outside(&system, &code.strs[method as usize], args, kind, personal)?;
                     self.stack.push(value);
                 }
                 Op::Verify => {

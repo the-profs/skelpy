@@ -574,9 +574,14 @@ impl World {
                 out.len() - 1
             };
             let event = &mut out[place].1;
-            for part in
-                [&mut event.writes, &mut event.args, &mut event.result, &mut event.declassify, &mut event.schedule]
-            {
+            for part in [
+                &mut event.writes,
+                &mut event.args,
+                &mut event.result,
+                &mut event.declassify,
+                &mut event.schedule,
+                &mut event.answers,
+            ] {
                 *part = redact(part.clone(), id);
             }
         }
