@@ -24,6 +24,19 @@ const LATENCY: Duration = Duration::from_millis(300);
 const BAND_BYTES: usize = 256;
 const TICK: Duration = Duration::from_millis(250);
 
+/// How many windows' sockets are open: a server that hands its log over ends once each has answered its close, so the
+/// close reaches the window and not a connection cut under it.
+pub(crate) static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+// One socket counted among the open, until it is let go of.
+struct Counted;
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        OPEN.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// A window's socket, from its upgrade until it closes.
 pub(crate) async fn run(
     ws: WebSocketStream<TokioIo<Upgraded>>,
@@ -32,6 +45,8 @@ pub(crate) async fn run(
     address: String,
     slow: bool,
 ) {
+    OPEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let _counted = Counted;
     let (sink, mut stream) = ws.split();
     let (out, frames) = tokio::sync::mpsc::unbounded_channel();
     let Some(name) = handle.ask(move |host| host.open(out, token, address)).await else { return };

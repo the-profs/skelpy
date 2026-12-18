@@ -105,11 +105,16 @@ async fn step(shared: &Arc<Shared>, req: Request<Incoming>) -> Answer {
             shared.hand.send_replace(Hand::Done);
             // Each window connects again, to the new version, and sends again what it had not been answered.
             shared.handle.tell(super::host::Host::close_all);
-            // It ends once what it held has been sent on, and a moment after, so a reply on its way leaves.
+            // It ends once what it held has been sent on, and a moment after, so a reply on its way leaves; and once
+            // each window has answered its close, or two seconds on, so no window finds its connection cut instead.
             let passing = shared.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 while passing.passing.load(Ordering::SeqCst) > 0 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                let until = tokio::time::Instant::now() + Duration::from_secs(2);
+                while super::live::OPEN.load(Ordering::SeqCst) > 0 && tokio::time::Instant::now() < until {
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
                 std::process::exit(0);
