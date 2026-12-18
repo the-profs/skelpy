@@ -39,5 +39,5 @@ stdout = "{{code}}\nGive it at /account in the window that is to be the operator
 [[step]]
 send = { window = "anna", frame = "{k: \"scroll\", flow: \"lines\", offset: 0}" }
 frames = [
-  "{bytes: 170, changed: {lines: [{body: \"first\", id: #{{id}}, n: 1}]}, effects: [], fields: [], flows: [\"lines\"], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {lines: 0}, seq: 1, slow: false}",
+  "{bytes: 170, changed: {}, effects: [], fields: [], flows: [\"lines\"], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {lines: 0}, seq: 1, slow: false}",
 ]

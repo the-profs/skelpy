@@ -1,6 +1,7 @@
 //! The name a person probably meant, out of the names the program has.
 
 use super::{Replace, Span};
+use crate::syntax::show::written_name;
 
 // Edits to turn one word into the other, where two letters swapped count as one slip.
 fn distance(a: &str, b: &str) -> usize {
@@ -26,14 +27,16 @@ fn distance(a: &str, b: &str) -> usize {
     table[a.len()][b.len()]
 }
 
-/// The nearest of `names` when it is close enough to be a slip of the keys and not another word.
+/// The nearest of `names` when it is close enough to be a slip of the keys and not another word, as the program wrote
+/// it: a local bound again is its name as written (`show::written_name`), one name with the local it was bound again
+/// over, so `t` and the `t` bound again are one name and not two as near.
 pub fn nearest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     // JavaScript rounds a half up: a word of 4 letters takes 1, one of 5 takes 2.
     let limit = ((word.chars().count() * 2 + 3) / 6).max(1);
     let lower = word.to_lowercase();
     let mut best = None;
     let mut best_distance = limit + 1;
-    for name in names {
+    for name in names.into_iter().map(written_name) {
         if name == word {
             continue;
         }
@@ -63,7 +66,7 @@ pub struct Slip {
 /// A slip of the keys the compiler is sure of: one name nearest, and no other as near. The help says it, and the edit
 /// makes it, the word for the name at the place of the mistake.
 pub fn slip<'a>(span: &Span, word: &str, names: impl IntoIterator<Item = &'a str>) -> Slip {
-    let all: Vec<&str> = names.into_iter().collect();
+    let all: Vec<&str> = names.into_iter().map(written_name).collect();
     let Some(found) = nearest(word, all.iter().copied()) else { return Slip::default() };
     let help = Some(format!("did you mean `{found}`?"));
     let lower = word.to_lowercase();
@@ -115,5 +118,15 @@ mod tests {
         let span = Span::default();
         assert_eq!(slip(&span, "lable", ["label"]).replace.len(), 1);
         assert!(slip(&span, "cat", ["bat", "rat"]).replace.is_empty());
+    }
+
+    #[test]
+    fn a_local_bound_again_is_one_name_with_the_one_before_and_is_said_as_written() {
+        let again = format!("total{}1", crate::syntax::show::AGAIN);
+        let span = Span::default();
+        let found = slip(&span, "totl", ["total", again.as_str()]);
+        assert_eq!(found.help.as_deref(), Some("did you mean `total`?"));
+        assert_eq!(found.replace.len(), 1, "the two are one name, so no other is as near");
+        assert_eq!(nearest("totl", [again.as_str()]), Some("total"));
     }
 }

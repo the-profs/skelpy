@@ -204,13 +204,17 @@ fn a_segment_or_a_record_of_the_archive_changed_or_a_chain_cut_back_is_told() {
     assert!(why.contains("the root counts"), "{why}");
     let why = World::reading(&prog, &path).err().expect("refused").join("\n");
     assert!(why.contains("the root counts"), "{why}");
-    // A record changed: its hash.
+    // A record changed: its hash. A server reads only the end of the chain as it opens, and the rest, its links
+    // checked, the first time it asks of a segment: before it reads or removes anything of the archive.
     let mut changed = held.clone();
     changed[4 + 80] ^= 1;
     std::fs::write(&chain, &changed).expect("written");
-    let why = World::open(&prog, &path, Ids::Seeded(5)).err().expect("refused").join("\n");
+    let world = World::open(&prog, &path, Ids::Seeded(5)).expect("a server opens from the end of the chain");
+    let why = world.history().expect_err("refused as the archive is read");
     assert!(why.contains("does not follow"), "{why}");
-    assert!(World::reading(&prog, &path).is_err());
+    drop(world);
+    let why = World::reading(&prog, &path).err().expect("refused").join("\n");
+    assert!(why.contains("does not follow"), "{why}");
     std::fs::write(&chain, &held).expect("put back");
     let again = World::open(&prog, &path, Ids::Seeded(5)).expect("it opens");
     assert_eq!(count(&again), Some(Value::Int(200)));
@@ -466,5 +470,52 @@ fn a_forget_of_an_archived_event_still_in_memory_has_it_removed_from_a_log_kept_
     drop(world);
     let looked = World::reading(&prog, &path).expect("it reads");
     assert!(!looked.history().expect("the history").iter().any(|event| event.seq == note), "the note's event is gone");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A forget takes the checkpoints away, as they hold what it cleared, and writes one of the state after it first: a
+// stop right after it leaves a log that opens from a checkpoint of its own, and never from its archive.
+#[test]
+fn a_forget_leaves_a_checkpoint_of_the_state_after_it() {
+    let base = folder("forget-checkpoint");
+    let path = base.join("app.sky.log");
+    let prog = compiled(PROGRAM);
+    let mut world = opened(&prog, &path);
+    let anna = world.session("anna", None);
+    for n in 0..200 {
+        assert!(world.call("keep", "anna", vec![Value::text(format!("note {n}").as_str())], None).ok());
+    }
+    drop(world);
+    let mut world = opened(&prog, &path);
+    assert!(world.call("forget_me", "anna", Vec::new(), Some(anna)).ok());
+    let held = files_in(&path.join("checkpoints"), "ckp");
+    assert_eq!(held.len(), 1, "the checkpoint of the state after the forget, and no other");
+    drop(world);
+    let (_, opened) =
+        skelpy_runtime::log::store::Store::open(&path, skelpy_runtime::log::store::Reading::FromCheckpoint)
+            .expect("it opens");
+    assert!(opened.checkpoint.is_some_and(|checkpoint| checkpoint.seq == 201));
+    let again = World::open(&prog, &path, Ids::Seeded(5)).expect("it opens");
+    assert_eq!(seqs(&again).len(), 201);
+    drop(again);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The archive of a log kept for a time keeps a checkpoint a day at most, named by its frame and its time, so it is never
+// read to learn when it was.
+#[test]
+fn the_archive_keeps_a_checkpoint_a_day_at_most_named_by_its_time() {
+    let base = folder("spaced");
+    let (_, path, _, _) = kept_log(&base);
+    let kept = files_in(&path.join("archive"), "ckp");
+    assert!(kept.len() >= 2, "{} checkpoints in the archive", kept.len());
+    let times: Vec<i64> = kept
+        .iter()
+        .map(|file| {
+            let stem = file.file_stem().and_then(|stem| stem.to_str()).expect("a name");
+            stem.split_once('.').and_then(|(_, time)| time.parse().ok()).expect("its time in its name")
+        })
+        .collect();
+    assert!(times.windows(2).all(|pair| pair[1] - pair[0] >= DAY), "{times:?}");
     let _ = std::fs::remove_dir_all(&base);
 }

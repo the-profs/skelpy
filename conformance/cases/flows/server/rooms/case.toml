@@ -16,7 +16,7 @@ frames = [
 [[step]]
 send = { window = "anna", frame = "{k: \"assign\", name: \"title\", value: \"Reading room\"}" }
 frames = [
-  "{bytes: 0, changed: {all_rooms: [], title: \"Reading room\"}, effects: [], fields: [\"title\"], flows: [\"all_rooms\"], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Rooms\", scrolls: {}, seq: 0, slow: false}",
+  "{bytes: 0, changed: {title: \"Reading room\"}, effects: [], fields: [\"title\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Rooms\", scrolls: {}, seq: 0, slow: false}",
 ]
 
 [[step]]

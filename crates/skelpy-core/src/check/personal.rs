@@ -737,22 +737,38 @@ fn check_declassify(prog: &Program, effect: &ast::Effect, published: &mut HashMa
             sums.insert(name.clone(), expr);
         }
     });
+    // Fewer rows than three can be read back to one of them, whatever the program says; and a number past the most is
+    // never reached, so the total would never be let out. Each such number is said, at the number.
+    let (least, most) = (crate::bounds::DECLASSIFY_ROWS_LEAST, crate::bounds::DECLASSIFY_ROWS_MOST);
+    let mut wrong: Vec<CompileError> = effect
+        .declassify_rows
+        .iter()
+        .filter(|(_, rows)| !(least..=most).contains(&rows.value))
+        .map(|(_, rows)| {
+            let nearest = rows.value.clamp(least, most);
+            super::compile::bound_error(
+                rows,
+                if rows.value < least {
+                    format!("a declassify counts {least} rows at least, as fewer can be read back to one of them")
+                } else {
+                    format!(
+                        "a declassify counts {least} rows at least and {most} at most, as a total of more is never let out"
+                    )
+                },
+                format!("declassify(..., {nearest})"),
+                &nearest.to_string(),
+            )
+        })
+        .collect();
+    match wrong.len() {
+        0 => {}
+        1 => return Err(wrong.remove(0)),
+        _ => return Err(CompileError::many(wrong)),
+    }
     let mut found = Ok(());
     walk_stmts(&effect.body, &mut |expr| {
-        let ExprKind::Declassify { expr: inner, rows } = &expr.kind else { return };
+        let ExprKind::Declassify { expr: inner, .. } = &expr.kind else { return };
         if found.is_err() {
-            return;
-        }
-        // Fewer rows than three can be read back to one of them, whatever the program says.
-        if rows.is_some_and(|rows| rows < crate::bounds::DECLASSIFY_ROWS_LEAST) {
-            found = fail_help(
-                &expr.span,
-                format!(
-                    "a declassify counts {} rows at least, as fewer can be read back to one of them",
-                    crate::bounds::DECLASSIFY_ROWS_LEAST
-                ),
-                format!("declassify(..., {})", crate::bounds::DECLASSIFY_ROWS),
-            );
             return;
         }
         let candidate = match &inner.kind {

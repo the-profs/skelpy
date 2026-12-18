@@ -152,10 +152,13 @@ fn a_person_who_is_not_there_is_deleted_too() {
 
 #[test]
 fn an_answer_over_the_bound_fails_the_call() {
-    let server = serve(vec![(200, "x".repeat(64 * 1024 + 1)), (200, "x".repeat(64 * 1024))]);
+    // An answer holds what an effect may commit at most, which an event keeps of it.
+    let most = usize::try_from(skelpy_core::bounds::ANSWER_BYTES).unwrap();
+    assert_eq!(most, 1 << 20);
+    let server = serve(vec![(200, "x".repeat(most + 1)), (200, "x".repeat(most))]);
     let crm = Client::new(&secret(Source::Http, &server.address), "token").unwrap();
-    assert_eq!(crm.answer(&Asked::Get("/big".into())).unwrap_err().message, "the answer is over 65536 bytes");
-    assert_eq!(crm.answer(&Asked::Get("/big".into())).unwrap().len(), 64 * 1024);
+    assert_eq!(crm.answer(&Asked::Get("/big".into())).unwrap_err().message, format!("the answer is over {most} bytes"));
+    assert_eq!(crm.answer(&Asked::Get("/big".into())).unwrap().len(), most);
 }
 
 #[test]

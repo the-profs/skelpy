@@ -8,7 +8,7 @@ use skelpy_core::check::program::{Program, QueueNeed};
 use skelpy_core::check::walk::{walk_expr, walk_item};
 use skelpy_core::eval::code::Code;
 use skelpy_core::syntax::ast::{self, CallRef, Expr, ExprKind, ItemKind, Param, Path, Step, Stmt, StmtKind};
-use skelpy_core::syntax::show::show_written;
+use skelpy_core::syntax::show::{show_written, written_name};
 use skelpy_core::value::personal::Mark;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -393,6 +393,7 @@ impl Compiled {
         let body = self.block(prog, &effect.body, &mut scope, false);
         let mut needs = analyze_effect(prog, effect).needs;
         needs.extend(personal_locks(prog, effect));
+        needs.extend(skelpy_core::check::domain::nested_domain_needs(prog, effect));
         // Each key once, the first of it kept, as a call takes them.
         let mut seen: Vec<String> = Vec::new();
         needs.retain(|need| {
@@ -509,7 +510,8 @@ impl Compiled {
                     let value = self.ex(expr, scope);
                     let shared = if in_test { self.shared_at.get(name.as_str()).copied() } else { None };
                     let slot = if shared.is_some() { None } else { Some(scope.bind(name)) };
-                    Sk::Assign { name: name.as_str().into(), slot, value, shared }
+                    // The window keeps its local by the name the program wrote; the frame, by the checker's.
+                    Sk::Assign { name: written_name(name).into(), slot, value, shared }
                 }
                 StmtKind::Forget(expr) => Sk::Forget(self.ex(expr, scope)),
                 StmtKind::Write { path, expr, files } => {
@@ -528,7 +530,7 @@ impl Compiled {
                         (Some(key), None) if path.steps.len() == 1 => Shape::Row { key: self.ex(key, scope) },
                         _ if path.steps.is_empty() => Shape::Whole,
                         (None, Some(field)) if path.steps.len() == 1 => Shape::Field { field: field.as_str().into() },
-                        _ => Shape::Other(skelpy_core::syntax::show::show_path(path)),
+                        _ => Shape::Other(skelpy_core::syntax::show::show_path_written(path)),
                     };
                     let value = self.ex(expr, scope);
                     Sk::Write(Box::new(Write { root: self.root(path), shape, value, files: files.clone() }))
@@ -590,7 +592,7 @@ impl Compiled {
                     scope.unbind(mark, 1);
                     Sk::For {
                         item: slot,
-                        name: item.clone(),
+                        name: written_name(item).to_string(),
                         list: list_ex,
                         limit: *limit,
                         shown: show_written(list),
@@ -643,20 +645,17 @@ fn migrates_of(prog: &Program, code: &mut Code) -> Vec<MigrateCode> {
     for at in &prog.migrates {
         if let ItemKind::Migrate(step) = &prog.item(*at).kind {
             // The names a step reads are the fields of the row it is given: those the first says, or those it reads that
-            // are not a tag.
+            // are not a tag, nor a name it binds itself, as a map binds its item or `is some(found)` what it found.
             let mut fields: Vec<String> = match &step.reads {
                 Some(reads) => reads.iter().map(|param| param.name.clone()).collect(),
                 None => Vec::new(),
             };
             if step.reads.is_none() {
-                walk_expr(&step.body, &mut |e| {
-                    if let ExprKind::Name(name) = &e.kind
-                        && !prog.tags.contains(name)
-                        && !fields.contains(name)
-                    {
-                        fields.push(name.clone());
+                for name in skelpy_core::check::walk::free_names(&step.body, &std::collections::BTreeSet::new()) {
+                    if !prog.tags.contains(&name) && !fields.contains(&name) {
+                        fields.push(name);
                     }
-                });
+                }
             }
             let params: Vec<&str> = fields.iter().map(String::as_str).collect();
             let func = code.add(&step.body, &params);

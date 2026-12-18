@@ -9,7 +9,7 @@ use skelpy_core::value::{Currency, Rec, Value};
 use std::sync::Arc;
 
 /// The most rows a query gives, and the most items a list of an answer holds.
-pub const QUERY_ROWS: usize = 1000;
+use skelpy_core::bounds::QUERY_ROWS;
 
 /// What a column holds as a database gives it: a value of the language from the memory stand-in, or what JSON holds.
 #[derive(Clone, Debug)]

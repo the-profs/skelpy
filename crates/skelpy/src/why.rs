@@ -9,7 +9,6 @@ use crate::map::{field_owner, program_map, tied_readers};
 use crate::surface::{open_to, screen_surface};
 use skelpy_core::check::program::{Program, Relation};
 use skelpy_core::check::walk::{each_ui, walk_expr};
-use skelpy_core::log::why::why_history;
 use skelpy_core::syntax::ast::{Expr, ExprKind, ForHead, UiKind};
 use skelpy_core::syntax::show::show_written;
 use skelpy_runtime::world::World;
@@ -168,16 +167,13 @@ pub fn run(args: &Parsed) -> End {
     if !Path::new(&log).exists() {
         return End::Failed(format!("{log} is not there: the program has no events yet"));
     }
-    // Read as a server opens it, without its lock, also while a server holds it.
-    let world = match World::reading(&prog, Path::new(&log)) {
+    // Read as a server opens it, from its last checkpoint, without its lock, also while a server holds it: of the events
+    // before, only those that wrote the value are read.
+    let world = match World::looking_up(&prog, Path::new(&log)) {
         Ok(world) => world,
         Err(why) => return End::Failed(why.join("\n")),
     };
-    let events = match world.history() {
-        Ok(events) => events,
-        Err(why) => return End::Failed(why),
-    };
-    match why_history(&prog, &events, &args.pos[1], &world.named()) {
+    match world.why(&args.pos[1]) {
         Ok(lines) => {
             println!("{}", lines.join("\n"));
             End::Code(0)

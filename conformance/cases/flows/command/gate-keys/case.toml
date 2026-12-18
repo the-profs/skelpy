@@ -1,4 +1,4 @@
-about = "a gate keeps the keys of the messages it took thirty days, or as long as it says with keep, so a message sent again in that time is not run again and one sent after it is; a gate keeps them a day at least"
+about = "a gate keeps the keys of the messages it took thirty days, or as long as it says with keep, so a message sent again in that time is not run again and one sent after it is; a gate keeps them a day at least and a year at most"
 
 [[step]]
 run = ["test", "app.sky"]
@@ -12,3 +12,8 @@ stdout = "app.sky: \"a key is kept thirty days, unless its gate says\" holds in 
 run = ["check", "short.sky"]
 exit = 1
 stderr = "error: gate bank keeps its keys a day at least, as another system sends a message again for days\n --> short.sky:8:6\n  |\n8 | gate bank secret bank_key key transfer: Text keep 1.min {\n  |      ^^^^\n  = help: gate bank ... keep 30.days\n  = see: skelpy explain bound\n"
+
+[[step]]
+run = ["check", "long.sky"]
+exit = 1
+stderr = "error: gate bank keeps its keys a year at most, as a server holds each key as long as it is kept\n --> long.sky:8:6\n  |\n8 | gate bank secret bank_key key transfer: Text keep 400.days {\n  |      ^^^^\n  = help: gate bank ... keep 365.days\n  = see: skelpy explain bound\n"

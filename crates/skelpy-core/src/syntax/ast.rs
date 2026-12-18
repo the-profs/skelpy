@@ -998,23 +998,43 @@ pub struct Effect {
     /// Where it runs among the organisations.
     pub place: Option<Place>,
     /// How many bytes its commit writes at most, when it says: `commits 256.kib`.
-    pub commits: Option<i64>,
+    pub commits: Option<Bound>,
     /// How long a call of it waits behind another, in milliseconds, when it says: `waits 5.s`.
-    pub waits: Option<i64>,
+    pub waits: Option<Bound>,
+    /// The rows each `declassify` of its body says it counts, by where the `declassify` is: `declassify(total, 10)`.
+    pub declassify_rows: Vec<(Span, Bound)>,
 }
 
 impl Effect {
     /// How many bytes its commit writes at most, and keeps of what other systems answered it.
     #[must_use]
     pub fn commit_bytes(&self) -> i64 {
-        self.commits.unwrap_or(crate::bounds::COMMIT_BYTES)
+        self.commits.as_ref().map_or(crate::bounds::COMMIT_BYTES, |bound| bound.value)
     }
 
     /// How long a call of it waits behind another before it is refused as busy, in milliseconds.
     #[must_use]
     pub fn wait_ms(&self) -> i64 {
-        self.waits.unwrap_or(crate::bounds::WAIT_MS)
+        self.waits.as_ref().map_or(crate::bounds::WAIT_MS, |bound| bound.value)
     }
+
+    /// Where the number a `declassify` of its body says is, by where the `declassify` is.
+    #[must_use]
+    pub fn declassify_rows_at(&self, declassify: &Span) -> Option<&Bound> {
+        self.declassify_rows.iter().find(|(at, _)| at == declassify).map(|(_, bound)| bound)
+    }
+}
+
+/// A number a program writes as a bound, in the unit the language keeps it in, bytes or milliseconds, and where it is
+/// written, so a mistake points at it and `check --fix` writes another there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bound {
+    /// The number.
+    pub value: i64,
+    /// Where it is written.
+    pub span: Span,
+    /// How it is written, `256.kib`.
+    pub written: String,
 }
 
 /// `flow name(collection, params) as View limit 10 from end where cond sort field desc`.
@@ -1029,7 +1049,7 @@ pub struct Flow {
     /// The view it sends.
     pub view: String,
     /// At most how many rows a window holds, when it says.
-    pub limit: Option<i64>,
+    pub limit: Option<Bound>,
     /// The last rows.
     pub from_end: bool,
     /// The rows it keeps.
@@ -1044,7 +1064,7 @@ impl Flow {
     /// How many rows a window holds of it at most.
     #[must_use]
     pub fn rows(&self) -> i64 {
-        self.limit.unwrap_or(crate::bounds::FLOW_ROWS)
+        self.limit.as_ref().map_or(crate::bounds::FLOW_ROWS, |bound| bound.value)
     }
 }
 
@@ -1237,7 +1257,7 @@ pub struct Secret {
     /// The path where a service deletes a person.
     pub forget_path: Option<String>,
     /// How long a model or a service is waited for, in milliseconds, when it says: `waits 30.s`.
-    pub waits: Option<i64>,
+    pub waits: Option<Bound>,
     /// The names the log knew.
     pub was: Option<Vec<WasName>>,
 }
@@ -1248,7 +1268,7 @@ impl Secret {
     pub fn wait_ms(&self) -> i64 {
         let default =
             if self.source == Source::Model { crate::bounds::MODEL_WAIT_MS } else { crate::bounds::SERVICE_WAIT_MS };
-        self.waits.unwrap_or(default)
+        self.waits.as_ref().map_or(default, |bound| bound.value)
     }
 }
 

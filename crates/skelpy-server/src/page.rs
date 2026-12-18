@@ -23,9 +23,8 @@ pub const ASSETS: &str = "/assets";
 /// A message of another system.
 pub const GATES: &str = "/gates";
 
-/// A window sends calls, values it keeps, and where it is, each a few kilobytes at most: a frame larger is not from a
-/// window of this program, and closes it before it is read.
-pub const WINDOW_FRAME_BYTES: usize = 1 << 20;
+/// A window sends calls, values it keeps, and where it is: a frame holds the largest call a window may make, and a
+/// frame larger is not from a window of this program, and closes it before it is read.
 /// The most the operator's route takes: a call, with its arguments.
 pub const OPERATOR_BYTES: usize = 1 << 20;
 /// The most a post of `/account` takes: a code, or a device.

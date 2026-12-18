@@ -1,19 +1,17 @@
-//! What a window is sent of a list of rows that changed: the rows new or changed, the keys of those gone, and the
-//! order when it is not the one the window would keep, `{drop, k: "delta", order?, upsert}`.
+//! What a window is sent of a list of rows that changed: the rows new or changed, the keys of those gone, and where the
+//! rows go when it is not where the window would keep them, `{at?, drop, k: "delta", order?, place?, upsert}`.
+//!
+//! A window keeps its rows where they were, puts a new row last, and drops the rows of `drop`. A row put elsewhere, as
+//! a row that comes first in a flow sorted down, is said by `place`, its key, and `at`, its index among the rows the
+//! window holds after: the new rows that do not go last, and of the rows it kept only those that moved, the fewest that
+//! put the others back in order (those outside the longest run of rows that kept their order). When most rows moved,
+//! `order` says the key of every row instead. A key is a row's `id`, or the row itself when it has none, sent as the
+//! value it is (docs/spec/protocols.md, "What a window is sent").
 
 use super::list::List;
 use super::{Rec, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-
-/// The key a row answers to: its `id` as it is shown, or the row itself shown when it has none.
-#[must_use]
-pub fn row_key(row: &Value) -> String {
-    match row.field("id") {
-        Some(id) if *id != Value::None => id.show(),
-        _ => row.show(),
-    }
-}
 
 /// Whether a value is a delta.
 #[must_use]
@@ -21,8 +19,15 @@ pub fn is_delta(value: &Value) -> bool {
     matches!(value.field("k"), Some(Value::Text(k)) if &**k == "delta")
 }
 
-// What a row answers to in a delta, as `row_key` shows it: its `id`, or the row itself when it has none, compared and
-// hashed as a value, so a delta makes no text of a key but those it sends.
+/// Whether a delta leaves the rows as they are: it drops, sends, and moves none.
+#[must_use]
+pub fn changes_nothing(delta: &Value) -> bool {
+    let empty = |name: &str| delta.field(name).is_none_or(|list| list.items().is_empty());
+    empty("drop") && empty("upsert") && delta.field("order").is_none() && delta.field("place").is_none()
+}
+
+// What a row answers to in a delta: its `id`, or the row itself when it has none, compared and hashed as a value, as a
+// delta sends it, so neither side makes a text of any key.
 #[derive(Clone, Copy)]
 struct Key<'v>(&'v Value);
 
@@ -34,8 +39,8 @@ impl<'v> Key<'v> {
         }
     }
 
-    fn shown(self) -> Value {
-        Value::text(self.0.show())
+    fn sent(self) -> Value {
+        self.0.clone()
     }
 }
 
@@ -56,84 +61,276 @@ impl std::hash::Hash for Key<'_> {
     }
 }
 
+fn delta_of(drop: Vec<Value>, upsert: Vec<Value>, moves: Moves) -> Value {
+    let mut fields: Vec<(Arc<str>, Value)> = Vec::with_capacity(6);
+    if let Moves::Place(_, at) = &moves {
+        fields.push(("at".into(), Value::List(at.iter().map(|at| Value::Int(*at)).collect())));
+    }
+    fields.push(("drop".into(), Value::List(drop.into())));
+    fields.push(("k".into(), Value::text("delta")));
+    match moves {
+        Moves::None => {}
+        Moves::Order(order) => fields.push(("order".into(), Value::List(order.into()))),
+        Moves::Place(place, _) => fields.push(("place".into(), Value::List(place.into()))),
+    }
+    fields.push(("upsert".into(), Value::List(upsert.into())));
+    Value::Rec(Rec::new(fields, None))
+}
+
+// Where the rows of a delta go besides where the window keeps them.
+enum Moves {
+    None,
+    Order(Vec<Value>),
+    Place(Vec<Value>, Vec<i64>),
+}
+
+/// The places, among `seq`, of a longest run of numbers that rise: O(n log n), patience sorting.
+fn rising(seq: &[usize]) -> Vec<bool> {
+    // `tails[k]`: the place in `seq` of the least number that ends a rising run of k + 1; `back`: the place before.
+    let mut tails: Vec<usize> = Vec::new();
+    let mut back: Vec<usize> = vec![usize::MAX; seq.len()];
+    for (at, value) in seq.iter().enumerate() {
+        let k = tails.partition_point(|&tail| seq[tail] < *value);
+        if k > 0 {
+            back[at] = tails[k - 1];
+        }
+        if k == tails.len() {
+            tails.push(at);
+        } else {
+            tails[k] = at;
+        }
+    }
+    let mut kept = vec![false; seq.len()];
+    let mut at = tails.last().copied().unwrap_or(usize::MAX);
+    while at != usize::MAX {
+        kept[at] = true;
+        at = back[at];
+    }
+    kept
+}
+
+/// So many rows, at most, a delta finds come and gone by walking both lists side by side, before it looks every row up
+/// by its key.
+const WALKED: usize = 16;
+
+type Hashed<K, V> = HashMap<K, V, foldhash::fast::RandomState>;
+type HashedSet<K> = HashSet<K, foldhash::fast::RandomState>;
+
+fn hashed<K, V>(capacity: usize) -> Hashed<K, V> {
+    Hashed::with_capacity_and_hasher(capacity, foldhash::fast::RandomState::default())
+}
+
+/// What a delta says of the rows: those it sends, the keys of those gone, and of the rows the window holds after, those
+/// it puts elsewhere than it keeps them, by their places, and how many it holds.
+struct Found<'v> {
+    drop: Vec<Value>,
+    upsert: Vec<Value>,
+    keys: Vec<Key<'v>>,
+    moved: Vec<usize>,
+    added: usize,
+}
+
+impl Found<'_> {
+    // What the window holds after, said as the window keeps rows: a new row last, unless it is placed.
+    fn delta(self) -> Value {
+        let Found { drop, upsert, keys, moved, added } = self;
+        let rows = keys.len();
+        // New rows that come last, after every row kept in its order, go where the window puts them.
+        let appended = moved.len() == added && moved.iter().enumerate().all(|(nth, at)| *at == rows - added + nth);
+        let moves = if moved.is_empty() || appended {
+            Moves::None
+        } else if moved.len() * 2 > rows {
+            Moves::Order(keys.iter().map(|key| key.sent()).collect())
+        } else {
+            let place = moved.iter().map(|at| keys[*at].sent()).collect();
+            Moves::Place(place, moved.iter().map(|at| i64::try_from(*at).unwrap_or(i64::MAX)).collect())
+        };
+        delta_of(drop, upsert, moves)
+    }
+}
+
 /// The delta from the rows a window holds, `before`, to the rows it is to hold, `after`.
+///
+/// Both lists are walked side by side, a row that answers to the same key in both compared where it is: a row changed,
+/// come, gone, or moved by a few places costs the rows of the window read once, and no hash of any. Past a few rows
+/// come and gone, each row is looked up by its key, and of the rows kept the window is told where those go that are not
+/// in the longest run of rows that kept their order.
 #[must_use]
 pub fn row_delta(before: Option<&Value>, after: &Value) -> Value {
-    let delta = |drop: Vec<Value>, order: Option<Vec<Value>>, upsert: Vec<Value>| {
-        let mut fields: Vec<(Arc<str>, Value)> =
-            vec![("drop".into(), Value::List(drop.into())), ("k".into(), Value::text("delta"))];
-        if let Some(order) = order {
-            fields.push(("order".into(), Value::List(order.into())));
-        }
-        fields.push(("upsert".into(), Value::List(upsert.into())));
-        Value::Rec(Rec::new(fields, None))
-    };
     // The same rows, as a window that nothing reached holds them: nothing to send.
     if let (Some(Value::List(held)), Value::List(asked)) = (before, after)
         && held.same(asked)
     {
-        return delta(Vec::new(), None, Vec::new());
+        return delta_of(Vec::new(), Vec::new(), Moves::None);
     }
-    let before = before.map_or(List::empty(), Value::items);
-    let after = after.items();
-    let previous: HashMap<Key, &Value> = before.iter().map(|row| (Key::of(row), row)).collect();
-    // The rows of `after` by their keys, the last of a key the one kept, in the order of their first place.
-    let mut keys: Vec<Key> = Vec::new();
-    let mut current: HashMap<Key, &Value> = HashMap::new();
-    for row in after {
-        let key = Key::of(row);
-        if current.insert(key, row).is_none() {
-            keys.push(key);
-        }
-    }
-    let upsert: Vec<Value> = keys
-        .iter()
-        .filter(|key| previous.get(*key).is_none_or(|old| *old != current[*key]))
-        .map(|key| current[key].clone())
-        .collect();
-    let mut seen = HashSet::new();
-    let old_keys: Vec<Key> = before.iter().map(Key::of).filter(|key| seen.insert(*key)).collect();
-    let drop: Vec<Value> = old_keys.iter().filter(|key| !current.contains_key(*key)).map(|key| key.shown()).collect();
-    // The rows a window keeps stay where they were and a new one goes last; when the list holds them in another order,
-    // as a row put among the others, the delta says the order too.
-    let kept = old_keys.iter().filter(|key| current.contains_key(*key));
-    let added = keys.iter().filter(|key| !previous.contains_key(*key));
-    let moved = kept.chain(added).zip(&keys).any(|(one, other)| one != other);
-    delta(drop, moved.then(|| keys.iter().map(|key| key.shown()).collect()), upsert)
+    let before: Vec<&Value> = before.map_or(List::empty(), Value::items).iter().collect();
+    let after: Vec<&Value> = after.items().iter().collect();
+    walked(&before, &after).unwrap_or_else(|| keyed(&before, &after)).delta()
 }
 
-/// The rows a window holds after a delta.
-#[must_use]
-pub fn apply_delta(current: Option<&Value>, delta: &Value) -> Value {
-    let dropped: HashSet<&str> = delta
-        .field("drop")
-        .map_or(List::empty(), Value::items)
-        .iter()
-        .filter_map(|item| if let Value::Text(key) = item { Some(&**key) } else { None })
-        .collect();
-    let mut kept: Vec<Value> = current
-        .map_or(List::empty(), Value::items)
-        .iter()
-        .filter(|row| !dropped.contains(row_key(row).as_str()))
-        .cloned()
-        .collect();
-    for row in delta.field("upsert").map_or(List::empty(), Value::items) {
-        let key = row_key(row);
-        match kept.iter().position(|item| row_key(item) == key) {
-            Some(at) => kept[at] = row.clone(),
-            None => kept.push(row.clone()),
+// The delta of two lists walked side by side: at a row whose key differs, the nearest place where the keys meet again,
+// the rows between come and gone. None past `WALKED` rows come and gone, or when a key comes twice.
+fn walked<'v>(before: &[&'v Value], after: &[&'v Value]) -> Option<Found<'v>> {
+    let old: Vec<Key> = before.iter().map(|row| Key::of(row)).collect();
+    let new: Vec<Key> = after.iter().map(|row| Key::of(row)).collect();
+    let (mut i, mut j, mut spent) = (0, 0, 0);
+    let mut found = Found { drop: Vec::new(), upsert: Vec::new(), keys: new.clone(), moved: Vec::new(), added: 0 };
+    let mut gone: Vec<Key> = Vec::new();
+    while i < old.len() || j < new.len() {
+        if i < old.len() && j < new.len() && old[i] == new[j] {
+            if before[i] != after[j] {
+                found.upsert.push(after[j].clone());
+            }
+            i += 1;
+            j += 1;
+            continue;
+        }
+        // The fewest rows gone, `a`, and come, `b`, after which the keys meet again; past the end of either list, the
+        // rest of the other, as rows that come last as a window scrolls or grows, or leave the end.
+        let meet = if i == old.len() || j == new.len() {
+            (old.len() - i, new.len() - j)
+        } else {
+            let meet = (1..=WALKED - spent).find_map(|d| {
+                (0..=d).map(|a| (a, d - a)).find(|(a, b)| {
+                    let (at, to) = (i + a, j + b);
+                    (at < old.len() && to < new.len() && old[at] == new[to]) || (at == old.len() && to == new.len())
+                })
+            })?;
+            spent += meet.0 + meet.1;
+            meet
+        };
+        for key in &old[i..i + meet.0] {
+            gone.push(*key);
+            found.drop.push(key.sent());
+        }
+        for (to, row) in after.iter().enumerate().skip(j).take(meet.1) {
+            found.upsert.push((*row).clone());
+            found.moved.push(to);
+            found.added += 1;
+        }
+        i += meet.0;
+        j += meet.1;
+    }
+    // A key gone and come again, or come twice, is a row that moved, or rows a window keeps as one: looked up by key.
+    let come = found.moved.iter().map(|at| new[*at]);
+    let mut seen: HashedSet<Key> =
+        HashedSet::with_capacity_and_hasher(gone.len() + found.added, foldhash::fast::RandomState::default());
+    for key in gone.iter().copied().chain(come) {
+        if !seen.insert(key) {
+            return None;
         }
     }
-    if let Some(Value::List(order)) = delta.field("order") {
-        let at: HashMap<&str, usize> = order
-            .iter()
-            .enumerate()
-            .map(|(index, key)| (if let Value::Text(key) = key { &**key } else { "" }, index))
-            .collect();
-        // A row the order does not name goes last, and rows keep their order among themselves.
-        kept.sort_by_key(|row| at.get(row_key(row).as_str()).copied().unwrap_or(usize::MAX));
+    Some(found)
+}
+
+// The delta of two lists by the keys of their rows: of `before` each key's first place, of `after` each key in the order
+// of its first place, with the last row of it.
+fn keyed<'v>(before: &[&'v Value], after: &[&'v Value]) -> Found<'v> {
+    let mut was: Hashed<Key, (usize, &Value)> = hashed(before.len());
+    for (at, row) in before.iter().enumerate() {
+        was.entry(Key::of(row)).or_insert((at, *row));
     }
-    Value::List(kept.into())
+    let mut rows: Vec<(Key, &Value)> = Vec::with_capacity(after.len());
+    let mut is: Hashed<Key, usize> = hashed(after.len());
+    for row in after {
+        let key = Key::of(row);
+        if let Some(at) = is.get(&key) {
+            rows[*at].1 = row;
+        } else {
+            is.insert(key, rows.len());
+            rows.push((key, row));
+        }
+    }
+    let drop: Vec<Value> = before
+        .iter()
+        .enumerate()
+        .filter(|(at, row)| {
+            let key = Key::of(row);
+            was.get(&key).is_some_and(|(first, _)| first == at) && !is.contains_key(&key)
+        })
+        .map(|(_, row)| Key::of(row).sent())
+        .collect();
+    // Of the rows kept, their places before, in their order after: those of a longest rising run stay.
+    let mut upsert = Vec::new();
+    let mut places: Vec<usize> = Vec::new();
+    let mut from: Vec<Option<usize>> = Vec::with_capacity(rows.len());
+    for (key, row) in &rows {
+        if let Some((at, held)) = was.get(key) {
+            if *held != *row {
+                upsert.push((*row).clone());
+            }
+            from.push(Some(places.len()));
+            places.push(*at);
+        } else {
+            upsert.push((*row).clone());
+            from.push(None);
+        }
+    }
+    let stays = rising(&places);
+    let moved: Vec<usize> = (0..rows.len()).filter(|at| from[*at].is_none_or(|kept| !stays[kept])).collect();
+    let added = from.iter().filter(|from| from.is_none()).count();
+    Found { drop, upsert, keys: rows.into_iter().map(|(key, _)| key).collect(), moved, added }
+}
+
+/// The rows a window holds after a delta: each row's key read once, and each row of the delta found by it.
+#[must_use]
+pub fn apply_delta(current: Option<&Value>, delta: &Value) -> Value {
+    let held = current.map_or(List::empty(), Value::items);
+    let empty = List::empty();
+    let list = |name: &str| delta.field(name).map_or(empty, Value::items);
+    let (upsert, drop, order, place) = (list("upsert"), list("drop"), delta.field("order"), delta.field("place"));
+    if upsert.is_empty() && drop.is_empty() && order.is_none() && place.is_none() {
+        return current.cloned().unwrap_or_else(|| Value::List(List::new()));
+    }
+    let dropped: HashedSet<Key> = drop.iter().map(Key).collect();
+    let mut keys: Vec<Key> = Vec::with_capacity(held.len() + upsert.len());
+    let mut rows: Vec<Value> = Vec::with_capacity(held.len() + upsert.len());
+    for row in held {
+        let key = Key::of(row);
+        if dropped.is_empty() || !dropped.contains(&key) {
+            keys.push(key);
+            rows.push(row.clone());
+        }
+    }
+    // Each key's first row.
+    let mut index: Hashed<Key, usize> = hashed(rows.len() + upsert.len());
+    for (at, key) in keys.iter().enumerate() {
+        index.entry(*key).or_insert(at);
+    }
+    for row in upsert {
+        let key = Key::of(row);
+        if let Some(at) = index.get(&key) {
+            rows[*at] = row.clone();
+        } else {
+            index.insert(key, rows.len());
+            keys.push(key);
+            rows.push(row.clone());
+        }
+    }
+    if let Some(order) = order {
+        let rank: Hashed<Key, usize> = order.items().iter().enumerate().map(|(at, key)| (Key(key), at)).collect();
+        // A row the order does not name goes last, and rows keep their order among themselves.
+        let mut ranked: Vec<(usize, usize)> =
+            keys.iter().enumerate().map(|(at, key)| (rank.get(key).copied().unwrap_or(usize::MAX), at)).collect();
+        ranked.sort_unstable();
+        return Value::List(ranked.into_iter().map(|(_, at)| rows[at].clone()).collect());
+    }
+    if let Some(place) = place {
+        let mut slots: Vec<Option<Value>> = vec![None; rows.len()];
+        let mut placed = vec![false; rows.len()];
+        for (key, at) in place.items().iter().zip(list("at").iter()) {
+            let (Some(row), Value::Int(at)) = (index.get(&Key(key)).copied(), at) else { continue };
+            let Some(slot) = usize::try_from(*at).ok().and_then(|at| slots.get_mut(at)) else { continue };
+            if slot.is_none() && !placed[row] {
+                *slot = Some(rows[row].clone());
+                placed[row] = true;
+            }
+        }
+        // The other rows fill the places left, in the order they have: as many as the places left.
+        let mut others = rows.into_iter().zip(placed).filter(|(_, placed)| !placed).map(|(row, _)| row);
+        return Value::List(slots.into_iter().filter_map(|slot| slot.or_else(|| others.next())).collect());
+    }
+    Value::List(rows.into())
 }
 
 #[cfg(test)]
@@ -150,7 +347,7 @@ mod tests {
         let after = Value::List(vec![row(1, 1), row(3, 4), row(5, 5)].into());
         let delta = row_delta(Some(&before), &after);
         assert!(is_delta(&delta));
-        assert_eq!(delta.field("drop").unwrap().items(), &[Value::text("2")]);
+        assert_eq!(delta.field("drop").unwrap().items(), &[Value::Int(2)]);
         assert_eq!(delta.field("upsert").unwrap().items(), &[row(3, 4), row(5, 5)]);
         assert_eq!(delta.field("order"), None);
         assert_eq!(apply_delta(Some(&before), &delta), after);
@@ -161,7 +358,7 @@ mod tests {
         let before = Value::List(vec![row(1, 1), row(2, 2)].into());
         let after = Value::List(vec![row(3, 3), row(2, 2), row(1, 1)].into());
         let delta = row_delta(Some(&before), &after);
-        assert_eq!(delta.field("order").unwrap().items(), &[Value::text("3"), Value::text("2"), Value::text("1")]);
+        assert_eq!(delta.field("order").unwrap().items(), &[Value::Int(3), Value::Int(2), Value::Int(1)]);
         assert_eq!(apply_delta(Some(&before), &delta), after);
         assert_eq!(apply_delta(None, &row_delta(None, &after)), after);
     }

@@ -15,7 +15,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::outside::Asked;
-use crate::outside::rows::{Cell, Cells, QUERY_ROWS, answer_value, row_value};
+use crate::outside::rows::{Cell, Cells, answer_value, row_value};
+use skelpy_core::bounds::QUERY_ROWS;
 use skelpy_core::syntax::ast::{SType, Source as Reached};
 use skelpy_core::value::json::{Json, json_of};
 
@@ -47,6 +48,64 @@ fn open(value: &Value) -> Result<Json, String> {
     };
     let json = json_of(value, &mut opened);
     if sealed { Err("a sealed value is not sent".into()) } else { Ok(json) }
+}
+
+// The answer of a model or a service as the call reads it: its text, or the kind it asks for.
+fn read_answer(prog: &Program, name: &str, kind: Option<&SType>, answer: &str) -> Result<Value, Stop> {
+    match kind {
+        None => Ok(Value::text(answer)),
+        Some(kind) => answer_value(prog, kind, answer, &format!("the answer of {name}"))
+            .map_err(|why| unavailable(format!("{name}: {why}"))),
+    }
+}
+
+// A kind as an answer is read as, `List[Item]`.
+fn kind_text(kind: &SType) -> String {
+    match &kind.arg {
+        Some(arg) => format!("{}[{}]", kind.name, kind_text(arg)),
+        None => kind.name.clone(),
+    }
+}
+
+/// What a call run again with the answers of other systems holds of one: what it read it as, why it was not answered,
+/// or nothing yet.
+enum Held {
+    Value(Value),
+    Failed(String),
+    Missing,
+}
+
+// The answer a call is run again with, by its key, read as `how` says: read once for the call, and kept read beside the
+// answer as it came, so a call run again with every earlier answer does not read each again. An answer of another
+// shape than the ask, which `read` gives none for, is none yet.
+fn held_answer(
+    answers: &mut HashMap<String, Result<crate::outside::Answer, String>>,
+    key: &str,
+    how: &str,
+    read: impl FnOnce(&crate::outside::Answer) -> Result<Option<Value>, Stop>,
+) -> Result<Held, Stop> {
+    use crate::outside::Answer;
+    let Some(entry) = answers.get_mut(key) else { return Ok(Held::Missing) };
+    let answer = match entry {
+        Err(why) => return Ok(Held::Failed(why.clone())),
+        Ok(answer) => answer,
+    };
+    if let Answer::Read { how: done, value, .. } = answer
+        && done == how
+    {
+        return Ok(Held::Value(value.clone()));
+    }
+    let raw: &Answer = match &*answer {
+        Answer::Read { answer, .. } => answer,
+        other => other,
+    };
+    let Some(value) = read(raw)? else { return Ok(Held::Missing) };
+    let raw = match std::mem::replace(answer, Answer::Text(String::new())) {
+        Answer::Read { answer, .. } => *answer,
+        other => other,
+    };
+    *answer = Answer::Read { answer: Box::new(raw), how: how.to_string(), value: value.clone() };
+    Ok(Held::Value(value))
 }
 
 // The rows a query gave, each checked against the record it names, and no more than a query gives.
@@ -208,7 +267,8 @@ fn history(st: &State) -> Value {
 }
 
 /// What `declassify` keeps: the rows each aggregate read, by the expression, the rows of each release by its line,
-/// and when each collection was last released.
+/// each `key:value`, the hash of the key the row answers to and of its value, and when each collection was last
+/// released.
 #[derive(Default)]
 pub(crate) struct Releases {
     pub(crate) aggregates: HashMap<u32, (String, Vec<Value>)>,
@@ -216,8 +276,80 @@ pub(crate) struct Releases {
     pub(crate) at: HashMap<String, i64>,
 }
 
-/// A total is published no sooner after the last release of its collection than this.
-const DECLASSIFY_EVERY: i64 = 60_000;
+impl Releases {
+    /// A release committed, at its event's time: its collection is released again no sooner than
+    /// `DECLASSIFY_EVERY_MS` after. A log read again from its events notes each the same way.
+    pub(crate) fn released_at(&mut self, declassify: &Value, time: i64) {
+        let Some(Value::Text(collection)) = declassify.field("collection") else { return };
+        let at = self.at.entry(collection.to_string()).or_insert(time);
+        *at = (*at).max(time);
+    }
+
+    /// The releases a checkpoint kept, of the time it was written: each of their collections was last released then at
+    /// the latest, so it is held as released then, and a server started again does not release sooner than it would
+    /// have run on.
+    pub(crate) fn restored(&mut self, key: &str, checkpoint_time: i64) {
+        let Some((collection, _)) = key.rsplit_once('@') else { return };
+        let at = self.at.entry(collection.to_string()).or_insert(checkpoint_time);
+        *at = (*at).max(checkpoint_time);
+    }
+}
+
+// The hashes a row is counted by in a release, each of 128 bits: the key it answers to, its `id` or itself, and its
+// value. A person's value is sealed by their key in both, so neither is read back to them once they are forgotten.
+fn contribution(keys: &mut Keys, row: &Value) -> (String, String) {
+    let held = hash_args(keys, std::slice::from_ref(row));
+    let identity = match row.field("id") {
+        Some(id) if matches!(row, Value::Rec(_)) => {
+            // The key of a row that holds a person's values is sealed with each of their keys.
+            let mut subjects: Vec<Value> = Vec::new();
+            if let Value::Rec(rec) = row {
+                for (_, field) in rec.iter() {
+                    if let Value::Personal(personal) = field
+                        && !subjects.contains(&personal.subject)
+                    {
+                        subjects.push(personal.subject.clone());
+                    }
+                }
+            }
+            let mut parts = vec![id.reveal().clone()];
+            parts.extend(subjects.into_iter().map(|subject| {
+                Value::Personal(Arc::new(Personal { subject, value: Value::None, until: None, readers: Vec::new() }))
+            }));
+            hash_args(keys, &[Value::List(parts.into())])
+        }
+        _ => held.clone(),
+    };
+    (identity[..32].to_string(), held[..32].to_string())
+}
+
+// By how many rows a release differs from one before it: the rows only in one of them, and those in both whose value
+// changed, each once. A release written before rows were counted by their keys holds the hash of each row's value
+// alone; against it, a row that changed is only known as one gone and one come, so the larger of the two sides is
+// taken, which counts no row that did not change and is never more than the rows that differ.
+fn differ(now: &HashMap<&str, &str>, before: &HashSet<String>) -> usize {
+    let (mut same, mut both) = (0, 0);
+    let mut legacy: Option<HashSet<&str>> = None;
+    for row in before {
+        let Some((identity, held)) = row.split_once(':') else {
+            legacy.get_or_insert_with(HashSet::new).insert(row.get(..32).unwrap_or(row));
+            continue;
+        };
+        if let Some(value) = now.get(identity) {
+            both += 1;
+            if *value == held {
+                same += 1;
+            }
+        }
+    }
+    if let Some(legacy) = legacy {
+        let values: HashSet<&str> = now.values().copied().collect();
+        let gone = legacy.iter().filter(|held| !values.contains(*held)).count();
+        let come = values.iter().filter(|held| !legacy.contains(*held)).count();
+        return gone.max(come);
+    }
+    (before.len() - same) + (now.len() - both)
+}
 
 /// What only the server does, for an evaluation.
 pub(crate) struct Server<'a> {
@@ -257,12 +389,16 @@ impl Server<'_> {
         if self.outside.waits && matches!(secret.source, Reached::Postgres | Reached::Mysql) {
             let bytes = skelpy_core::value::codec::encode(&Value::List(params.to_vec().into())).unwrap_or_default();
             let key = format!("{name}\0{sql}\0{}", skelpy_core::value::hex(&bytes));
-            return match self.outside.answers.get(&key) {
-                Some(Ok(crate::outside::Answer::Rows(rows, cells))) => {
-                    checked_rows(self.prog, name, read, rows, *cells)
-                }
-                Some(Err(why)) => Err(unavailable(format!("{name}: {why}"))),
-                _ => {
+            let how = format!("{}{}", read.kind, if read.one { "?" } else { "" });
+            let prog = self.prog;
+            let held = held_answer(&mut self.outside.answers, &key, &how, |answer| match answer {
+                crate::outside::Answer::Rows(rows, cells) => checked_rows(prog, name, read, rows, *cells).map(Some),
+                _ => Ok(None),
+            })?;
+            return match held {
+                Held::Value(rows) => Ok(rows),
+                Held::Failed(why) => Err(unavailable(format!("{name}: {why}"))),
+                Held::Missing => {
                     let ask = crate::outside::Ask::Read {
                         pools: self.outside.pools.clone(),
                         secret: secret.clone(),
@@ -291,7 +427,15 @@ impl Server<'_> {
     // that was sent a person's data is not kept here: a value in an effect does not say whose it is, so no key would
     // seal it and no forget clear it; it reaches the log where the program writes it, in a field of its person.
     fn keep_answer(&mut self, from: &str, personal: bool, answer: &Value) {
-        let kept = if personal { Value::None } else { answer.clone() };
+        // The rows of a record with a person's field keep that field marked with its person, so the event seals it with
+        // their key and a forget clears it, as a write of the row would.
+        let c = self.c;
+        let mark = |record: &str, field: &str| -> skelpy_core::value::personal::Mark { c.mark(record, field) };
+        let kept = if personal {
+            Value::None
+        } else {
+            skelpy_core::value::personal::seal_value(answer.clone(), &mark, Some(self.st.time))
+        };
         self.turn.answers.push(skelpy_core::log::event::record(vec![("from", Value::text(from)), ("answer", kept)]));
     }
 }
@@ -397,12 +541,17 @@ impl Hooks for Server<'_> {
         let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
         let key = at.and_then(|at| self.st.material.get(at)).map_or("", String::as_str);
         // A server's call waits for a model or a service off the world, as for a database.
-        let answer = if self.outside.waits && crate::outside::Outside::reached(secret) {
+        let read = if self.outside.waits && crate::outside::Outside::reached(secret) {
             let asking = format!("{name}\0{}", asked.json().line());
-            match self.outside.answers.get(&asking) {
-                Some(Ok(crate::outside::Answer::Text(text))) => text.clone(),
-                Some(Err(why)) => return Err(unavailable(format!("{name}: {why}"))),
-                _ => {
+            let how = kind.map_or_else(String::new, kind_text);
+            let held = held_answer(&mut self.outside.answers, &asking, &how, |answer| match answer {
+                crate::outside::Answer::Text(text) => read_answer(prog, name, kind, text).map(Some),
+                _ => Ok(None),
+            })?;
+            match held {
+                Held::Value(read) => read,
+                Held::Failed(why) => return Err(unavailable(format!("{name}: {why}"))),
+                Held::Missing => {
                     let client = self
                         .outside
                         .client(secret, key)
@@ -412,12 +561,11 @@ impl Hooks for Server<'_> {
                 }
             }
         } else {
-            self.outside.answer(secret, key, &asked).map_err(|why| unavailable(format!("{name}: {}", why.message)))?
-        };
-        let read = match kind {
-            None => Value::text(answer),
-            Some(kind) => answer_value(prog, kind, &answer, &format!("the answer of {name}"))
-                .map_err(|why| unavailable(format!("{name}: {why}")))?,
+            let answer = self
+                .outside
+                .answer(secret, key, &asked)
+                .map_err(|why| unavailable(format!("{name}: {}", why.message)))?;
+            read_answer(prog, name, kind, &answer)?
         };
         self.keep_answer(name, personal, &read);
         Ok(read)
@@ -485,35 +633,41 @@ impl Hooks for Server<'_> {
             return Err(Stop::said("declassify is only available inside an effect"));
         }
         let halt = |failure: &str| Stop::Halt { failure: failure.to_string(), detail: None };
+        // An event keeps one release: a call that let one out lets out no other.
+        if !matches!(self.turn.declassify, Value::None) {
+            return Err(halt("quota"));
+        }
         let Some((collection, counted)) = self.rel.aggregates.get(&site.id) else { return Err(halt("forbidden")) };
         let collection = collection.clone();
-        let rows: Vec<String> = counted.iter().map(|row| hash_args(self.keys, std::slice::from_ref(row))).collect();
         let key = format!("{collection}@{}:{}", site.span.line, site.span.col);
-        // Each row once, in the order the aggregate read them.
-        let mut order: Vec<String> = Vec::new();
-        let mut rows_seen: HashSet<String> = HashSet::new();
-        for row in rows {
-            if rows_seen.insert(row.clone()) {
-                order.push(row.clone());
+        // Each row once, by the key it answers to, with the hash of its value, in the order the aggregate read them.
+        let mut contributors: Vec<String> = Vec::with_capacity(counted.len());
+        let mut seen: HashMap<String, usize> = HashMap::with_capacity(counted.len());
+        for row in counted {
+            let (mut identity, held) = contribution(self.keys, row);
+            // Two rows that answer to one key are two rows, each counted once.
+            let twins = seen.entry(identity.clone()).or_insert(0);
+            *twins += 1;
+            if *twins > 1 {
+                identity = format!("{identity}#{twins}");
             }
+            contributors.push(format!("{identity}:{held}"));
         }
-        let rows = rows_seen;
-        if rows.len() < least {
+        if contributors.len() < least {
             return Err(halt("too_few"));
         }
-        for before in self.rel.past.get(&key).into_iter().flatten() {
-            let differ = rows.difference(before).count() + before.difference(&rows).count();
-            if differ < least {
+        if let Some(earlier) = self.rel.past.get(&key) {
+            let now: HashMap<&str, &str> = contributors.iter().filter_map(|row| row.split_once(':')).collect();
+            if earlier.iter().any(|before| differ(&now, before) < least) {
                 return Err(halt("too_few"));
             }
         }
         if let Some(last) = self.rel.at.get(&collection)
-            && self.st.time - last < DECLASSIFY_EVERY
+            && self.st.time - last < skelpy_core::bounds::DECLASSIFY_EVERY_MS
         {
             return Err(halt("quota"));
         }
-        self.rel.at.insert(collection.clone(), self.st.time);
-        let contributors = order;
+        // When the collection was released is noted once the call commits, as what it let out is.
         self.turn.declassify = record(vec![
             ("collection", Value::text(collection)),
             ("rows", Value::Int(i64::try_from(contributors.len()).unwrap_or(i64::MAX))),

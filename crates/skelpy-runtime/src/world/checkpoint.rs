@@ -22,6 +22,12 @@ pub(crate) struct Base {
     pub(crate) every_last: HashMap<String, i64>,
 }
 
+/// The event a place of a person's value in the log is in, `log:<seq>` and the rows under it; none for a place that is
+/// not in the log.
+pub(crate) fn log_seq(place: &str) -> Option<i64> {
+    place.strip_prefix("log:")?.split(':').next()?.parse().ok()
+}
+
 /// A checkpoint's state under the names the program gives now: each job and message renamed with what it calls.
 pub(crate) fn renamed(prog: &Program, start: &CheckpointData) -> CheckpointData {
     let renames = &prog.renames;
@@ -69,6 +75,9 @@ pub(crate) fn renamed(prog: &Program, start: &CheckpointData) -> CheckpointData 
         out.cross_hash.insert(rename_cross_key(renames, key), hash.clone());
     }
     out.gate_keys = start.gate_keys.iter().map(|key| rename_gate_key(renames, key)).collect();
+    for hour in &mut out.gate_hours {
+        hour.gate = name(&hour.gate);
+    }
     out.answered = Ordered::default();
     for (key, seq) in start.answered.iter() {
         out.answered.insert(rename_answered(renames, key), *seq);
@@ -124,7 +133,7 @@ impl World {
         for (key, hash) in cross_hash {
             hashes.insert(key.as_str(), hash.clone());
         }
-        let mut gate_keys: Vec<String> = self.gate_keys.iter().cloned().collect();
+        let mut gate_keys: Vec<String> = self.gate_keys.texts().cloned().collect();
         gate_keys.sort_unstable();
         CheckpointData {
             seq: self.st.seq,
@@ -140,6 +149,7 @@ impl World {
             pending: self.st.pending.clone(),
             outbox: self.st.outbox.iter().map(|(_, job)| job.clone()).collect(),
             cross_hash: hashes,
+            gate_hours: self.gate_keys.hours(),
             gate_keys,
             released: self.released_rows(),
             deliveries: self.deliveries.clone(),
@@ -149,14 +159,19 @@ impl World {
         }
     }
 
-    // The places in the log that hold each person's values.
+    // The places in the log that hold each person's values, of the events the archive does not hold: a forget clears
+    // those it holds by deleting the people's keys, so the checkpoint does not grow with the history.
     fn log_marks(&self) -> Ordered<Vec<String>> {
+        let archived = self.archived_until();
         let mut marks = Ordered::default();
         let mut subjects: Vec<&String> = self.st.marks.keys().collect();
         subjects.sort_unstable();
         for subject in subjects {
-            let mut in_log: Vec<String> =
-                self.st.marks[subject].iter().filter(|place| place.starts_with("log:")).cloned().collect();
+            let mut in_log: Vec<String> = self.st.marks[subject]
+                .iter()
+                .filter(|place| log_seq(place).is_some_and(|seq| seq > archived))
+                .cloned()
+                .collect();
             in_log.sort_unstable();
             if !in_log.is_empty() {
                 marks.insert(subject.as_str(), in_log);

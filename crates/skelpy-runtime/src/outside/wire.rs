@@ -5,8 +5,10 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 /// How long a connection is waited for, and how long the server is waited for an answer.
-const CONNECT: Duration = Duration::from_secs(5);
-const ANSWER: Duration = Duration::from_mins(1);
+#[allow(clippy::cast_sign_loss)]
+const CONNECT: Duration = Duration::from_millis(skelpy_core::bounds::DATABASE_CONNECT_MS as u64);
+#[allow(clippy::cast_sign_loss)]
+const ANSWER: Duration = Duration::from_millis(skelpy_core::bounds::DATABASE_ANSWER_MS as u64);
 
 /// A connection to the server of an address, which answers in time or fails: each place the name of its host gives is
 /// tried in turn, as `localhost` may be `::1` and `127.0.0.1` and the server listen on one of them.

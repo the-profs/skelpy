@@ -13,7 +13,7 @@ use skelpy_core::check::replica::replica_record;
 use skelpy_core::check::walk::{each_ui, inner_blocks, ui_actions, walk_expr, walk_stmts};
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, ItemKind, Place, Source, Stmt, StmtKind, UiKind};
-use skelpy_core::syntax::show::{show_duration, show_type, show_written};
+use skelpy_core::syntax::show::{show_duration, show_type, show_written, written_name};
 use skelpy_core::value::json::{Json, js_number};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -578,7 +578,7 @@ fn statements(stmts: &[Stmt], each: &str, done: &mut Statements) {
         }
         let inner = match &stmt.kind {
             StmtKind::For { item, list, limit, .. } => {
-                format!(", for each {item} in {}, at most {limit}", show_written(list))
+                format!(", for each {} in {}, at most {limit}", written_name(item), show_written(list))
             }
             _ => each.to_string(),
         };
@@ -588,27 +588,72 @@ fn statements(stmts: &[Stmt], each: &str, done: &mut Statements) {
     }
 }
 
+// Each `declassify` of an effect's body, in the order it is written, named by what it is written to, `the declassify
+// written to total`, or by its place among them when it is written to nothing the effect names, and when two are
+// written to one name; with the rows it counts at least.
+fn declassify_names(body: &[Stmt]) -> Vec<(String, i64)> {
+    fn walk(stmts: &[Stmt], out: &mut Vec<(Option<String>, i64)>) {
+        for stmt in stmts {
+            let target = match &stmt.kind {
+                StmtKind::Write { path, .. } => Some(skelpy_core::syntax::show::show_path(path)),
+                StmtKind::Let { name, .. } | StmtKind::Assign { name, .. } => Some(name.clone()),
+                _ => None,
+            };
+            for expr in skelpy_core::check::walk::stmt_exprs(stmt) {
+                walk_expr(expr, &mut |e| {
+                    if let ExprKind::Declassify { rows, .. } = &e.kind {
+                        out.push((target.clone(), rows.unwrap_or(skelpy_core::bounds::DECLASSIFY_ROWS)));
+                    }
+                });
+            }
+            for block in inner_blocks(stmt) {
+                walk(block, out);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(body, &mut found);
+    let named = |at: usize| found[at].0.as_ref();
+    (0..found.len())
+        .map(|at| {
+            let name = match named(at) {
+                Some(target) if (0..found.len()).filter(|other| named(*other) == Some(target)).count() == 1 => {
+                    format!("the declassify written to {target}")
+                }
+                Some(target) => {
+                    let nth = (0..at).filter(|other| named(*other) == Some(target)).count() + 1;
+                    format!("declassify {nth} of those written to {target}")
+                }
+                None => format!("declassify {} of the effect", at + 1),
+            };
+            (name, found[at].1)
+        })
+        .collect()
+}
+
 // What one effect does, as the map says it; who runs it is filled in after.
 fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
     let mut done = Statements::default();
     statements(&effect.body, "", &mut done);
     let Statements { changes, calls, schedules, writes, forgets } = done;
     let (mut reads, mut sends) = (Vec::new(), Vec::new());
+    // The bounds it says, by what they are and not by how or where they are written: a bound written as its default is
+    // the default, which the map does not say, so writing it changes nothing; and a declassify is named by what it is
+    // written to, so a line moved changes nothing either.
     let mut bounds = Vec::new();
-    if let Some(bytes) = effect.commits {
-        bounds.push(format!("commits {}", skelpy_core::bounds::written_size(bytes)));
+    if effect.commit_bytes() != skelpy_core::bounds::COMMIT_BYTES {
+        bounds.push(format!("commits {}", skelpy_core::bounds::written_size(effect.commit_bytes())));
     }
-    if let Some(ms) = effect.waits {
-        bounds.push(format!("waits {}", skelpy_core::bounds::written_duration(ms)));
+    if effect.wait_ms() != skelpy_core::bounds::WAIT_MS {
+        bounds.push(format!("waits {}", skelpy_core::bounds::written_duration(effect.wait_ms())));
     }
-    let mut declassifies = false;
+    let released = declassify_names(&effect.body);
+    let declassifies = !released.is_empty();
+    for (name, rows) in released {
+        bounds.push(format!("{name} counts {rows} rows at least"));
+    }
     walk_stmts(&effect.body, &mut |e| {
         let ExprKind::Method { recv, name, args, purpose, .. } = &e.kind else {
-            if let ExprKind::Declassify { rows, .. } = &e.kind {
-                declassifies = true;
-                let rows = rows.unwrap_or(skelpy_core::bounds::DECLASSIFY_ROWS);
-                bounds.push(format!("a declassify at line {} counts {rows} rows at least", e.span.line));
-            }
             return;
         };
         if (name == "query" || name == "one")

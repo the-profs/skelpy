@@ -63,13 +63,8 @@ fn material(secret: &skelpy_core::syntax::ast::Secret) -> String {
 /// When a world without a clock starts, as the first build's does: 14 November 2023.
 const START: i64 = 1_700_000_000_000;
 
-/// The most jobs of `after` a caller may have waiting.
-pub const AFTER_QUOTA: usize = 100;
-
-/// The calls a caller may make in an hour.
-pub const CALL_QUOTA: i64 = 10_000;
-/// The bytes of arguments a caller may send in an hour.
-pub const BYTE_QUOTA: i64 = 1_000_000;
+/// The quotas of a caller: the jobs of `after` waiting, the calls an hour, and the bytes of arguments an hour.
+use skelpy_core::bounds::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA};
 
 /// The most lines of the server's log a world keeps.
 const LOGS_KEPT: usize = 1000;
@@ -312,17 +307,30 @@ impl State {
     /// A shared value as the call now running reads it: what it wrote, or what is there, of a kept collection only
     /// the rows of the organisation it runs in.
     pub(crate) fn read(&self, at: usize) -> &Value {
+        // Inside a domain, a collection of its rows is the rows of its root, found when first read after a write.
+        if let Some((field, key)) = self.domain_rows(at) {
+            return self.in_domain[at]
+                .get_or_init(|| tenant::view_of(field, self.whole(at), &tenant::Place::Inside(key.clone())));
+        }
+        self.whole(at)
+    }
+
+    /// A shared value as the call now running writes it: what it wrote, or what is there, of a kept collection only the
+    /// rows of the organisation it runs in; of a collection of a domain's rows, every domain's.
+    pub(crate) fn whole(&self, at: usize) -> &Value {
         if let Some(written) = self.draft.as_ref().and_then(|draft| draft[at].as_ref()) {
             return written;
         }
-        // Inside a domain, a collection of its rows is the rows of its root.
-        if let (Some((roots, key)), Some((of, field))) = (&self.domain, &self.domain_of[at])
-            && roots == of
-        {
-            return self.in_domain[at]
-                .get_or_init(|| tenant::view_of(field, self.placed(at), &tenant::Place::Inside(key.clone())));
-        }
         self.placed(at)
+    }
+
+    /// Of a collection of the rows of the domain the call now running works in, the field its rows name their root by,
+    /// and the root.
+    pub(crate) fn domain_rows(&self, at: usize) -> Option<(&Arc<str>, &Value)> {
+        match (&self.domain, &self.domain_of[at]) {
+            (Some((roots, key)), Some((of, field))) if roots == of => Some((field, key)),
+            _ => None,
+        }
     }
 
     // A shared value as the place of the call now running reads it: of a kept collection, the organisation's rows.
@@ -391,6 +399,9 @@ pub struct World {
     // What the call now running wrote, in order, and what it touched of each name; none outside a call.
     writes: Option<Vec<(usize, Value)>>,
     touched: Vec<Option<Touched>>,
+    // Of each collection of the rows of a domain, how many of the rows the call now running touched are known to be its
+    // own to write: those a call it made in a domain put back, and those it wrote outside any domain that were checked.
+    domain_checked: Vec<usize>,
     depth: usize,
     slots: Slots,
     forced_full: HashSet<String>,
@@ -409,6 +420,9 @@ pub struct World {
     // The organisations taken away whose rows are still there: found once from the state, and then from each write
     // that takes one away.
     closing: Option<Vec<Value>>,
+    // The roots of domains taken away whose rows are still there, each by the place of its collection: found once from
+    // the state, and then from each write that takes one away.
+    dropping: Option<Vec<(usize, Value)>>,
     // How many times each job of `after` that could not run was tried.
     retries: HashMap<String, u32>,
     // The job of `every` at a time of day that the clock is running now, so its event says which job it is.
@@ -432,14 +446,19 @@ pub struct World {
     writing: crossing::Flying,
     written: HashMap<String, Result<crate::outside::Written, (String, bool)>>,
     rerun: Option<HashMap<String, Result<crate::outside::Answer, String>>>,
+    // While the log is let go of for a new version, what other systems answered meanwhile, given to the world once it
+    // takes the log back: a call that committed then would be answered and never be on the disk.
+    answered_meanwhile: Option<Vec<(u64, Result<crate::outside::Answer, String>)>>,
     // Of a log read whose archive no longer holds every event, what the state at an instant is worked out from.
     rewinding: Option<journal::Rewinding>,
     // Whether the call now running is one run again with an answer.
     again: bool,
-    // What makes the call about to run, should it wait off the world; the ticket of the last call that did; and the jobs
-    // of `after` whose call waits, by their keys, which are not run again meanwhile.
+    // What makes the call about to run, should it wait off the world; whether the call just run is parked, waiting off
+    // the world for what it asked of another system or, run again with the answers of other systems, waiting behind
+    // another call with them, so it ends later and not now; and the jobs of `after` whose call waits, by their keys,
+    // which are not run again meanwhile.
     made_by: call::Origin,
-    last_suspended: Option<u64>,
+    parked: Option<call::Parked>,
     in_flight: HashSet<String>,
     /// How the messages a commit sends are delivered.
     pub delivery: Delivery,
@@ -486,6 +505,9 @@ pub struct World {
     redacted_base: Vec<(i64, Value)>,
     // What a world opened from a checkpoint keeps of the events before it, and where its messages stood.
     base: Option<checkpoint::Base>,
+    // Of a world that only looks a few events of its log up, as `why` and `person` do, the store it reads the events
+    // before its checkpoint from, which it writes nothing to.
+    looked: Option<crate::log::store::Store>,
     // The node of a cluster this world is, with what it reaches of the others: none for a server alone.
     node: Option<Box<node::Node>>,
     /// The databases, models, and services the program reaches, with the folder a file of SQLite is read from; a test
@@ -540,6 +562,7 @@ impl World {
             spare: Machine::new(),
             writes: None,
             touched: vec![None; count],
+            domain_checked: vec![0; count],
             depth: 0,
             slots: Slots::default(),
             forced_full: HashSet::new(),
@@ -554,6 +577,7 @@ impl World {
             every: Vec::new(),
             given_tenant: tenant::Given::Not,
             closing: None,
+            dropping: None,
             retries: HashMap::new(),
             running_every: None,
             carrying: false,
@@ -567,10 +591,11 @@ impl World {
             writing: crossing::Flying::default(),
             written: HashMap::new(),
             rerun: None,
+            answered_meanwhile: None,
             rewinding: None,
             again: false,
             made_by: call::Origin::Reply,
-            last_suspended: None,
+            parked: None,
             in_flight: HashSet::new(),
             delivery: Delivery { auto: true, running: false },
             last_crossing: None,
@@ -595,6 +620,7 @@ impl World {
             redacted: Vec::new(),
             redacted_base: Vec::new(),
             base: None,
+            looked: None,
             node,
             outside: crate::outside::Outside::default(),
         };

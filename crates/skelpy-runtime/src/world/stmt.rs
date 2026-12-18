@@ -108,11 +108,14 @@ impl World {
             Sk::Drop { root, key } => {
                 let Some(key) = key else { return Ok(()) };
                 let key = self.eval(key, frame, mode, caller)?;
-                let current = self.st.read(*root).items().clone();
-                let mut next = current.clone();
+                let mut next = self.st.whole(*root).items().clone();
                 let mut slots = Vec::new();
-                // Every row that answers to the key goes, as two rows of one key are one row to a key.
+                // Every row that answers to the key goes, as two rows of one key are one row to a key; in a domain, of
+                // its own rows only.
                 while let Some(slot) = next.find_to_write(&key) {
+                    if !self.of_domain(*root, next.row(slot)) {
+                        break;
+                    }
                     slots.push(slot);
                     next = next.remove(slot);
                 }
@@ -127,7 +130,6 @@ impl World {
                 let now = self.st.now();
                 self.gate_keys.let_go(now);
                 if !self.gate_keys.contains(&token) {
-                    let before = self.st.seq;
                     let gate = self.st.gates.iter().find(|(gate, _)| gate == name).map(|(_, id)| id.clone());
                     let gate = gate.unwrap_or_else(|| self.st.clock_id.clone());
                     let prev_caller = self.forced_caller.replace(gate.clone());
@@ -138,10 +140,6 @@ impl World {
                     self.forced_caller = prev_caller;
                     self.forced_as = prev_as;
                     self.turn.gate_key = prev_key;
-                    if self.st.seq > before {
-                        let now = self.st.now();
-                        self.gate_keys.take(token, now);
-                    }
                 }
             }
             Sk::Expect { value, shown, rows } => {
@@ -316,6 +314,8 @@ impl World {
         if let Some(draft) = &mut self.st.draft {
             draft[at] = Some(value);
         }
+        // What a call in a domain reads of its rows is found again from what it wrote.
+        self.st.in_domain[at] = std::cell::OnceCell::new();
     }
 
     fn write(&mut self, write: &Write, frame: &[Value], caller: &Value, mode: Mode) -> Result<(), Thrown> {
@@ -325,9 +325,10 @@ impl World {
         match &write.shape {
             Shape::RowField { key, field } => {
                 let key = self.eval(key, frame, mode, caller)?;
-                let rows = self.st.read(root).items().clone();
-                // A field is written on a row that is there. A row is made whole, with `rows[id] <- Record { ... }`.
-                let Some(slot) = rows.find_to_write(&key) else {
+                let rows = self.st.whole(root).items().clone();
+                // A field is written on a row that is there, in a domain one of its own. A row is made whole, with
+                // `rows[id] <- Record { ... }`.
+                let Some(slot) = rows.find_to_write(&key).filter(|slot| self.of_domain(root, rows.row(*slot))) else {
                     return Err(Thrown::Halt {
                         failure: "unavailable".into(),
                         detail: Some(format!("{name} has no row at that key, so its {field} is not written")),
@@ -335,6 +336,7 @@ impl World {
                 };
                 let row = rows.row(slot).cloned().unwrap_or_default();
                 let next_row = keep_type(&row, set_field(&row, field, value));
+                self.own_row(root, &next_row)?;
                 if let Some(files) = &write.files {
                     self.file(files, &next_row);
                 }
@@ -349,8 +351,13 @@ impl World {
                 if matches!(value, Value::Rec(_)) && value.field("id").is_some() && !same_row(&value, &key) {
                     return Err(Thrown::halt("unavailable"));
                 }
-                let rows = self.st.read(root).items().clone();
+                // In a domain, the row is its own, and over a row of that key only when that one is too.
+                self.own_row(root, &value)?;
+                let rows = self.st.whole(root).items().clone();
                 let (next, slot) = if let Some(slot) = rows.find_to_write(&key) {
+                    if !self.of_domain(root, rows.row(slot)) {
+                        return Err(self.not_own(root, "has a row of that Id in another domain"));
+                    }
                     (rows.set(slot, value), slot)
                 } else {
                     let next = rows.push(value);
@@ -362,6 +369,11 @@ impl World {
             Shape::Whole => {
                 if let Some(files) = &write.files {
                     self.file(files, &value);
+                }
+                // In a domain, its rows are written whole, and put back among the others'.
+                if let Some((merged, slots)) = self.whole_in_domain(root, &value)? {
+                    self.written(root, merged, Touched::Rows(slots));
+                    return Ok(());
                 }
                 self.written(root, value, Touched::Whole);
             }

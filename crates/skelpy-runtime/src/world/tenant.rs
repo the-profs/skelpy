@@ -53,22 +53,16 @@ fn belongs(by: &str, row: &Value, id: &Value) -> bool {
     row.field(by).unwrap_or(&Value::None) == id
 }
 
-/// A kept collection as a call in this place reads it, its rows belonging by the field `by`: inside an organisation,
-/// its rows, found by the index of that field, so a call costs the rows of its organisation and not every
-/// organisation's; outside any, none; across them, all.
+/// A kept collection as a call in this place reads it, its rows belonging by the field `by`: inside an organisation or
+/// a domain, its rows, which the index of that field keeps as a list of their own, so a call costs the finding of them
+/// and not the rows of every organisation, nor a copy of its own, and a `sum` or a `for` over them walks them as they
+/// are kept; outside any, none; across them, all.
 pub(crate) fn view_of(by: &str, value: &Value, place: &Place) -> Value {
     let Value::List(rows) = value else { return value.clone() };
     match place {
         Place::Across => value.clone(),
         Place::Outside => Value::List(List::new()),
-        Place::Inside(id) => Value::List(
-            rows.rows_with(by, id)
-                .into_iter()
-                .filter_map(|slot| rows.row(slot))
-                .filter(|row| belongs(by, row, id))
-                .cloned()
-                .collect(),
-        ),
+        Place::Inside(id) => Value::List(rows.holding(by, id)),
     }
 }
 
@@ -89,12 +83,12 @@ fn holds(rows: &List, row: &Value, pointers: &HashSet<usize>) -> bool {
 }
 
 fn pointers(rows: &List) -> HashSet<usize> {
-    rows.iter()
-        .filter_map(|row| match row {
-            Value::Rec(rec) => Some(rec.addr()),
-            _ => None,
-        })
-        .collect()
+    let mut out = HashSet::with_capacity(rows.len());
+    out.extend(rows.iter().filter_map(|row| match row {
+        Value::Rec(rec) => Some(rec.addr()),
+        _ => None,
+    }));
+    out
 }
 
 /// What a call in this place wrote of a collection, put back among the rows it did not see: each row it changed or made
@@ -130,7 +124,7 @@ pub(crate) fn merge_into(
         Place::Inside(id) => belongs(by, held, id),
         _ => false,
     };
-    merge_rows(whole, before, after, &own, &ours).map_err(|why| {
+    merge_rows(whole, before, after, &own, &ours).map(|(merged, slots)| (merged, Touched::Rows(slots))).map_err(|why| {
         if why.is_empty() { format!("{name} has a row of that Id in another organisation") } else { why }
     })
 }
@@ -145,7 +139,7 @@ pub(crate) fn merge_domain(
     before: &Value,
     after: &Value,
     key: &Value,
-) -> Result<(Value, Touched), String> {
+) -> Result<(Value, Vec<Slot>), String> {
     let own = |row: &Value| -> Result<(), String> {
         if belongs(by, row, key) { Ok(()) } else { Err(format!("a row of {name} of another domain")) }
     };
@@ -162,7 +156,7 @@ fn merge_rows(
     after: &Value,
     own: &dyn Fn(&Value) -> Result<(), String>,
     ours: &dyn Fn(&Value) -> bool,
-) -> Result<(Value, Touched), String> {
+) -> Result<(Value, Vec<Slot>), String> {
     let read = before.items().clone();
     let wrote = after.items().clone();
     let (read_at, wrote_at) = (pointers(&read), pointers(&wrote));
@@ -194,7 +188,7 @@ fn merge_rows(
             touched.push(rows.slot_at(rows.len() - 1).expect("the row just put in"));
         }
     }
-    Ok((Value::List(rows), Touched::Rows(touched)))
+    Ok((Value::List(rows), touched))
 }
 
 /// The organisations a call outside any made: those it wrote that were not there before it.
@@ -302,8 +296,9 @@ impl World {
             .collect()
     }
 
-    // What a call wrote of the collections of an organisation, put back among the rows it did not see. One that wrote a
-    // row that is not its own is refused, and the server log says which.
+    // What a call wrote of the collections of an organisation, put back among the rows it did not see, each collection
+    // once, from the last value the call wrote of it. One that wrote a row that is not its own is refused, and the
+    // server log says which.
     pub(crate) fn put_back(&mut self) -> Result<(), Thrown> {
         self.put_back_domain()?;
         let (Some(tenant), Some(place)) = (self.prog.tenant.clone(), self.st.place.clone()) else { return Ok(()) };
@@ -317,6 +312,7 @@ impl World {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
+        last_of_each(&mut writes);
         for (at, value) in &mut writes {
             let name = self.c.shared[*at].clone();
             let whole = &self.st.shared[*at];
@@ -345,75 +341,308 @@ impl World {
     }
 }
 
+// The writes of a call, each name once with the last value written of it, in the order the names were first written:
+// each value is the whole of what the call reads of the name, so the last holds what the others did.
+fn last_of_each(writes: &mut Vec<(usize, Value)>) {
+    if writes.len() < 2 {
+        return;
+    }
+    let mut kept: Vec<(usize, Value)> = Vec::with_capacity(writes.len());
+    for (at, value) in writes.drain(..) {
+        match kept.iter_mut().find(|(held, _)| *held == at) {
+            Some(held) => held.1 = value,
+            None => kept.push((at, value)),
+        }
+    }
+    *writes = kept;
+}
+
+/// A domain that a call of none entered by calling an effect of one: the place of its roots, its root, and how many
+/// rows of each collection of the domain's rows the call had touched when it entered.
+pub(crate) struct Entered {
+    roots: usize,
+    key: Value,
+    touched: Vec<(usize, usize)>,
+}
+
+// How many rows a call touched of a name, every one when it wrote it whole.
+fn count(touched: Option<&Touched>) -> usize {
+    match touched {
+        None => 0,
+        Some(Touched::Rows(rows)) => rows.len(),
+        Some(Touched::Whole) => usize::MAX,
+    }
+}
+
 impl World {
-    // What a call in a domain wrote of the collections of its rows, put back among the rows of the other domains, as
-    // the place of the call reads them; and, when it dropped its root, its rows dropped with it.
+    // The collections of the rows of the domains of a collection of roots.
+    fn rows_of_domains(&self, roots: usize) -> Vec<usize> {
+        (0..self.c.shared.len())
+            .filter(|at| self.st.domain_of[*at].as_ref().is_some_and(|(of, _)| *of == roots))
+            .collect()
+    }
+
+    /// Whether a row is one a call reaches by its key: in a domain, of a collection of its rows, a row of its root;
+    /// anywhere else, any.
+    pub(crate) fn of_domain(&self, at: usize, row: Option<&Value>) -> bool {
+        match (self.st.domain_rows(at), row) {
+            (Some((by, key)), Some(row)) => belongs(by, row, key),
+            _ => true,
+        }
+    }
+
+    /// A write that is not the call's own, refused, as the server log says.
+    pub(crate) fn not_own(&self, at: usize, why: &str) -> Thrown {
+        Thrown::Halt {
+            failure: "forbidden".into(),
+            detail: Some(format!("{} {why}, which the call does not write", self.c.shared[at])),
+        }
+    }
+
+    /// A row written in a domain is its root's, which the compiler filled, and one of another domain is refused.
+    pub(crate) fn own_row(&self, at: usize, row: &Value) -> Result<(), Thrown> {
+        if matches!(row, Value::Rec(_)) && !self.of_domain(at, Some(row)) {
+            return Err(self.not_own(at, "is given a row of another domain"));
+        }
+        Ok(())
+    }
+
+    /// A collection of a domain's rows written whole in the domain: its rows as written, put back among the other
+    /// domains', with the slots of the whole it touched; none outside a domain.
+    pub(crate) fn whole_in_domain(&self, at: usize, value: &Value) -> Result<Option<(Value, Vec<Slot>)>, Thrown> {
+        let Some((by, key)) = self.st.domain_rows(at) else { return Ok(None) };
+        let name = self.c.shared[at].clone();
+        merge_domain(&name, by, self.st.whole(at), self.st.read(at), value, key).map(Some).map_err(|why| Thrown::Halt {
+            failure: "forbidden".into(),
+            detail: Some(format!("{why}, which the call does not write")),
+        })
+    }
+
+    /// A call of no domain enters the domain of an effect it calls: what it wrote outside any domain is checked first.
+    pub(crate) fn enter_rows(&mut self) -> Result<Option<Entered>, Thrown> {
+        let Some((roots, key)) = self.st.domain.clone() else { return Ok(None) };
+        self.check_outside()?;
+        let touched =
+            self.rows_of_domains(roots).into_iter().map(|at| (at, count(self.touched[at].as_ref()))).collect();
+        Ok(Some(Entered { roots, key, touched }))
+    }
+
+    /// The call inside a domain ended: each row it wrote was its root's, checked as it was written, so none is checked
+    /// again outside the domain; and a root that is not there when it ends has none of its rows written.
+    pub(crate) fn leave_rows(&mut self, entered: Entered) -> Result<(), Thrown> {
+        let Entered { roots, key, touched } = entered;
+        let mut wrote = false;
+        for (at, before) in touched {
+            let now = count(self.touched[at].as_ref());
+            wrote |= now > before;
+            self.domain_checked[at] = now;
+        }
+        self.root_there(roots, &key, wrote)
+    }
+
+    // A call in a domain: its rows were written in their place, each checked; what is left is whether its root is
+    // there. With the call outside any domain, what it wrote of the domains' rows is checked.
     fn put_back_domain(&mut self) -> Result<(), Thrown> {
-        let Some((roots, key)) = self.st.domain.clone() else { return Ok(()) };
-        let Some(mut writes) = self.writes.take() else { return Ok(()) };
-        let tenant = self.prog.tenant.clone();
-        for (at, value) in &mut writes {
-            let Some((of, by)) = self.st.domain_of[*at].clone() else { continue };
-            if of != roots {
-                continue;
+        match self.st.domain.clone() {
+            Some((roots, key)) => {
+                let wrote = self.rows_of_domains(roots).into_iter().any(|at| count(self.touched[at].as_ref()) > 0);
+                self.root_there(roots, &key, wrote)
             }
-            let name = self.c.shared[*at].clone();
-            let base = self.st.placed(*at).clone();
-            let before = view_of(&by, &base, &Place::Inside(key.clone()));
-            match merge_domain(&name, &by, &base, &before, value, &key) {
-                Ok((merged, touched)) => {
-                    *value = merged;
-                    if !tenant.as_ref().is_some_and(|tenant| kept(tenant, &name)) {
-                        self.touched[*at] = Some(touched);
-                    }
-                }
-                Err(why) => {
-                    self.writes = Some(writes);
+            None => self.check_outside(),
+        }
+    }
+
+    // A call that wrote rows of the domain of a root that is not there when it ends, never made or taken away, is
+    // refused: its rows would be of no root, which nothing reaches or takes away.
+    fn root_there(&self, roots: usize, key: &Value, wrote: bool) -> Result<(), Thrown> {
+        if !wrote || self.st.whole(roots).items().find(key).is_some() {
+            return Ok(());
+        }
+        let name = &self.c.shared[roots];
+        Err(Thrown::Halt {
+            failure: "unavailable".into(),
+            detail: Some(format!(
+                "a call in the domain of {name}[{}] writes rows of it, and that row of {name} is not there",
+                key.short().unwrap_or_else(|| key.show())
+            )),
+        })
+    }
+
+    // The rows of the collections of domains a call wrote outside any domain since they were last checked: each is a
+    // first row of a root the call made, which names it. A call outside a domain reaches no row of a domain that was
+    // there before it, nor the rows of a domain whole.
+    fn check_outside(&mut self) -> Result<(), Thrown> {
+        for at in 0..self.c.shared.len() {
+            let Some((roots, by)) = self.st.domain_of[at].clone() else { continue };
+            let from = self.domain_checked[at];
+            let slots = match &self.touched[at] {
+                None => continue,
+                Some(Touched::Rows(slots)) if slots.len() <= from => continue,
+                Some(Touched::Rows(slots)) => slots[from..].to_vec(),
+                Some(Touched::Whole) => {
                     return Err(Thrown::Halt {
                         failure: "forbidden".into(),
-                        detail: Some(format!("{why}, which the call does not write")),
+                        detail: Some(format!(
+                            "{} written whole outside any domain, which the call does not write",
+                            self.c.shared[at]
+                        )),
+                    });
+                }
+            };
+            let total = from + slots.len();
+            let written = self.st.whole(at).items().clone();
+            let there = self.st.placed(at).items().clone();
+            for slot in slots {
+                // A row taken away was there before the call, of a root it did not make.
+                let row = written.row(slot).or_else(|| there.row(slot));
+                let Some(row) = row else { continue };
+                let root = row.field(&by).unwrap_or(&Value::None);
+                let made = written.row(slot).is_some()
+                    && self.st.whole(roots).items().find(root).is_some()
+                    && self.st.placed(roots).items().find(root).is_none();
+                if !made {
+                    return Err(Thrown::Halt {
+                        failure: "forbidden".into(),
+                        detail: Some(format!(
+                            "a row of {} of a {by} the call did not make, written outside its domain, which the call does not write",
+                            self.c.shared[at]
+                        )),
                     });
                 }
             }
+            self.domain_checked[at] = total;
         }
-        // A root dropped takes the rows of its domain: each collection of them, as it is now, without them.
-        let dropped = writes
-            .iter()
-            .rev()
-            .find(|(at, _)| *at == roots)
-            .is_some_and(|(_, value)| value.items().find(&key).is_none());
-        if dropped {
-            for at in 0..self.c.shared.len() {
-                let Some((of, by)) = self.st.domain_of[at].clone() else { continue };
-                if of != roots {
-                    continue;
+        Ok(())
+    }
+
+    /// An event that took away roots of domains: their rows are cleared after it.
+    fn note_dropped(&mut self, rewritten: &[super::call::Rewritten]) {
+        if self.dropping.is_none() {
+            return;
+        }
+        let mut gone: Vec<(usize, Value)> = Vec::new();
+        for write in rewritten {
+            if !self.st.domain_of.iter().flatten().any(|(roots, _)| *roots == write.at) {
+                continue;
+            }
+            let ids = match write.rows.as_ref().and_then(|patch| patch.field("rows")) {
+                Some(rows) => rows
+                    .items()
+                    .iter()
+                    .filter(|item| {
+                        item.field("after").is_none_or(|after| *after == Value::None)
+                            && item.field("before").is_some_and(|before| *before != Value::None)
+                    })
+                    .filter_map(|item| item.field("id").cloned())
+                    .collect(),
+                None => closed_by(&write.before, &write.after),
+            };
+            gone.extend(ids.into_iter().map(|id| (write.at, id)));
+        }
+        if let Some(dropping) = &mut self.dropping {
+            for one in gone {
+                if !dropping.contains(&one) {
+                    dropping.push(one);
                 }
-                let name = self.c.shared[at].clone();
-                let base = match writes.iter().rev().find(|(one, _)| *one == at) {
-                    Some((_, value)) => value.clone(),
-                    None => self.st.placed(at).clone(),
-                };
-                let before = view_of(&by, &base, &Place::Inside(key.clone()));
-                if before.items().is_empty() {
-                    continue;
-                }
-                let empty = Value::List(List::new());
-                let (merged, touched) = merge_domain(&name, &by, &base, &before, &empty, &key)
-                    .map_err(|why| Thrown::Halt { failure: "forbidden".into(), detail: Some(why) })?;
-                if !tenant.as_ref().is_some_and(|tenant| kept(tenant, &name)) {
-                    self.touched[at] = Some(touched);
-                }
-                writes.push((at, merged));
             }
         }
-        self.writes = Some(writes);
-        Ok(())
+    }
+
+    // The roots whose rows stay when they are not there, as after a log was read that a crash cut between the event
+    // that took a root away and those that cleared its rows: each value of the field rows name their root by that no
+    // root is.
+    fn orphaned_rows(&self) -> Vec<(usize, Value)> {
+        let mut found: Vec<(usize, Value)> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for at in 0..self.c.shared.len() {
+            let Some((roots, by)) = self.st.domain_of[at].clone() else { continue };
+            let there = self.st.shared[roots].items();
+            for row in self.st.shared[at].items().iter() {
+                if let Some(id @ Value::Id(_)) = row.field(&by)
+                    && there.find(id).is_none()
+                    && seen.insert(format!("{roots}:{}", id.key()))
+                {
+                    found.push((roots, id.clone()));
+                }
+            }
+        }
+        found
+    }
+
+    /// The rows of each root taken away cleared, as events `close` of the clock of a bounded number of rows each, one
+    /// after the other until none is left: so a commit stays bounded however many rows a root had, and nothing reads
+    /// them in between, since they follow the event that took the root at once.
+    pub(crate) fn clear_dropped(&mut self) {
+        if self.prog.domains.roots.is_empty() {
+            return;
+        }
+        if self.dropping.is_none() {
+            self.dropping = Some(self.orphaned_rows());
+        }
+        while let Some((roots, key)) = self.dropping.as_ref().and_then(|dropping| dropping.first().cloned()) {
+            // A root made again under its Id keeps what is there.
+            let gone = self.st.shared[roots].items().find(&key).is_none();
+            let mut after: Vec<Cleared> = Vec::new();
+            let mut room = CLOSE_ROWS;
+            for at in self.rows_of_domains(roots) {
+                if room == 0 || !gone {
+                    break;
+                }
+                let Some((_, by)) = self.st.domain_of[at].clone() else { continue };
+                if let Some(cleared) = cleared(&self.st.shared[at], at, &by, &key, &mut room) {
+                    after.push(cleared);
+                }
+            }
+            if after.is_empty() {
+                if let Some(dropping) = &mut self.dropping {
+                    dropping.retain(|held| *held != (roots, key.clone()));
+                }
+                continue;
+            }
+            self.clock_event("close", vec![key], after);
+        }
+    }
+
+    /// The rows of the roots a commit took away cleared right after it, as part of the same change to the people
+    /// watching, which stays the call's.
+    pub(crate) fn clear_dropped_now(&mut self) {
+        if self.prog.domains.roots.is_empty() || self.dropping.as_ref().is_some_and(Vec::is_empty) {
+            return;
+        }
+        let carrying = std::mem::replace(&mut self.carrying, true);
+        let caller = self.surf.cause_caller.clone();
+        let before = std::mem::take(&mut self.surf.cause_before);
+        let bytes = self.surf.last_patch_bytes;
+        self.clear_dropped();
+        self.surf.cause_caller = caller;
+        self.surf.cause_before = before;
+        self.surf.last_patch_bytes = bytes;
+        self.carrying = carrying;
     }
 }
 
 /// The most rows of an organisation taken away that one event of the clock clears, so a commit stays bounded however
 /// many rows the organisation had.
 const CLOSE_ROWS: usize = 500;
+
+/// A collection with rows of a root taken away cleared: its place, its rows after, and the slots it cleared.
+pub(crate) type Cleared = (usize, Value, Option<Vec<Slot>>);
+
+// A collection with at most `room` rows of a root taken away cleared, found through the index of the field they belong
+// by, so an event of the clock costs the rows it clears and not the rows the collection holds; none when it has none.
+fn cleared(value: &Value, at: usize, by: &str, owner: &Value, room: &mut usize) -> Option<Cleared> {
+    let rows = value.items();
+    let slots = rows.slots_holding(by, owner, *room);
+    if slots.is_empty() {
+        return None;
+    }
+    *room -= slots.len();
+    let mut next = rows.clone();
+    for slot in &slots {
+        next = next.remove(*slot);
+    }
+    Some((at, Value::List(next), Some(slots)))
+}
 
 /// The organisations a write took away: those of the list before that the list after does not hold.
 pub(crate) fn closed_by(before: &Value, after: &Value) -> Vec<Value> {
@@ -455,6 +684,7 @@ impl World {
 
     /// An event that wrote the organisations: those it took away have their rows cleared by the clock.
     pub(crate) fn note_closed(&mut self, rewritten: &[super::call::Rewritten]) {
+        self.note_dropped(rewritten);
         let Some(tenant) = self.prog.tenant.clone() else { return };
         let Some(write) = rewritten.iter().find(|write| *self.c.shared[write.at] == *tenant.collection) else { return };
         // Before they are first found from the state, they are found then with the others.
@@ -470,6 +700,7 @@ impl World {
     /// The rows of an organisation that is not there cleared by the clock, as events `close` of a bounded number of
     /// rows each, one after the other, until none is left; a window that was in it goes to the first screen.
     pub(crate) fn clear_closed(&mut self) -> Result<(), Thrown> {
+        self.clear_dropped();
         if self.prog.tenant.is_none() {
             return Ok(());
         }
@@ -490,28 +721,15 @@ impl World {
                 self.go(&name, &home, Vec::new(), false, None)?;
             }
             let mut room = CLOSE_ROWS;
-            let mut after: Vec<(usize, Value)> = Vec::new();
+            let mut after: Vec<Cleared> = Vec::new();
             for at in self.kept_rows() {
                 if room == 0 {
                     break;
                 }
                 let Some(by) = self.st.by[at].clone() else { continue };
-                let rows = self.st.shared[at].items().clone();
-                let mut gone: Vec<Slot> = rows
-                    .rows_with(&by, &id)
-                    .into_iter()
-                    .filter(|slot| rows.row(*slot).is_some_and(|row| belongs(&by, row, &id)))
-                    .collect();
-                gone.truncate(room);
-                if gone.is_empty() {
-                    continue;
+                if let Some(cleared) = cleared(&self.st.shared[at], at, &by, &id, &mut room) {
+                    after.push(cleared);
                 }
-                room -= gone.len();
-                let mut next = rows;
-                for slot in gone {
-                    next = next.remove(slot);
-                }
-                after.push((at, Value::List(next)));
             }
             if after.is_empty() {
                 if let Some(closing) = &mut self.closing {

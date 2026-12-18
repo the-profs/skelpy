@@ -2,6 +2,7 @@
 //! taken over ([design](../../../../docs/design/storage.md#the-store-of-the-rust-build)).
 
 pub mod archive;
+pub mod find;
 pub mod keyfile;
 pub mod keys;
 pub mod lock;

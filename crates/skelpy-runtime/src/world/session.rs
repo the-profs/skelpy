@@ -217,7 +217,8 @@ impl World {
                 skelpy_core::log::event::record(vec![("count", Value::Int(0))]),
             );
         }
-        self.publish_session(session, vec![(name.into(), value)])
+        self.publish_session(session, vec![(name.into(), value)]);
+        Ok(())
     }
 
     // A name a window keeps set, and whether it is a presence; none when its screen keeps no such name.

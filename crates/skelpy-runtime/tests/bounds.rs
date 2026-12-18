@@ -464,3 +464,148 @@ fn a_bound_past_its_line_does_not_compile_and_its_kind_is_bound() {
         compiled(&source);
     }
 }
+
+// One effect holds `count`, another `other`: a call of the second gives back what it held while a call of the first
+// waits, which runs the waiting call again.
+const WAITS_AND_OTHER: &str = "shared count = 0
+shared other = 0
+effect add() {
+  allow anyone
+  count <- count + 1
+}
+effect bump() {
+  allow anyone
+  other <- other + 1
+}
+";
+
+// The clock of the test of a wait that goes on through calls run meanwhile, which only that test moves.
+static AGAIN_CLOCK: AtomicI64 = AtomicI64::new(1_700_000_000_000);
+
+fn again_now() -> i64 {
+    AGAIN_CLOCK.load(Ordering::Relaxed)
+}
+
+// Rule 18: a call is refused as long after it began to wait as its effect says, a second here, whatever else runs
+// meanwhile. A call that gives back what it held runs the waiting call again, which waits again: its wait goes on from
+// when it began, and does not start again.
+#[test]
+fn a_call_that_waits_is_refused_a_second_after_it_began_to_wait_whatever_else_runs_meanwhile() {
+    let mut world = world_of(compiled(WAITS_AND_OTHER));
+    world.start_clock(again_now);
+    AGAIN_CLOCK.fetch_add(1000, Ordering::Relaxed);
+    let moved = |world: &mut World, ms: i64| {
+        AGAIN_CLOCK.fetch_add(ms, Ordering::Relaxed);
+        world.tick().expect("the clock moves");
+        world.take_woken().into_iter().map(|woken| (woken.id, woken.outcome)).collect::<Vec<_>>()
+    };
+    for who in ["anna", "bruno", "carla"] {
+        world.session(who, None);
+    }
+    let (first, _kept) = world.window_call("add", "anna", Vec::new(), Some("a1"));
+    assert!(first.ok());
+    let (second, _) = world.window_call("add", "bruno", Vec::new(), Some("b1"));
+    assert_eq!(second, Outcome::Waiting);
+    assert_eq!(moved(&mut world, 900), Vec::new());
+    // Carla's call gives back `other`: Bruno's call is run again, and waits again behind Anna's.
+    assert!(world.call("bump", "carla", Vec::new(), None).ok());
+    assert_eq!(world.take_woken().len(), 0);
+    assert_eq!(world.next_due().map(|due| due - skelpy_runtime::world::serve::wall_clock() <= 1001), Some(true));
+    assert_eq!(moved(&mut world, 100), Vec::new(), "at 1000 ms it has waited a second, and no more");
+    assert_eq!(moved(&mut world, 1), vec![("b1".to_string(), Outcome::Failed("busy".into()))]);
+    assert_eq!(world.read("count"), Some(&Value::Int(1)), "only Anna's call ran");
+}
+
+// Rule 8: a new release only when as many rows differ from each before it as the declassify says, five here. A row is
+// known by its key: two people who change what they spent and one who comes are three rows that differ, once each, and
+// not five, a row that changed counted as one gone and one come.
+#[test]
+fn a_release_that_differs_from_the_last_by_two_rows_changed_and_one_come_differs_by_three() {
+    let mut world = world_of(compiled(TOTALS));
+    world.session("anna", None);
+    for who in 1..=5 {
+        spends(&mut world, who, 10);
+    }
+    assert!(world.call("publish", "anna", Vec::new(), None).ok(), "five rows counted");
+    assert_eq!(world.read("total"), Some(&Value::Int(50)));
+    world.advance(60_000).expect("the clock moves");
+    spends(&mut world, 1, 17);
+    spends(&mut world, 2, 30);
+    spends(&mut world, 6, 4);
+    assert_eq!(world.call("publish", "anna", Vec::new(), None), too_few(), "three rows differ");
+    assert_eq!(world.read("total"), Some(&Value::Int(50)));
+    // Two more that change are five rows that differ.
+    spends(&mut world, 3, 11);
+    spends(&mut world, 4, 12);
+    assert!(world.call("publish", "anna", Vec::new(), None).ok(), "five rows differ");
+    assert_eq!(world.read("total"), Some(&Value::Int(17 + 30 + 11 + 12 + 10 + 4)));
+}
+
+// A release is spaced a minute from the last one that committed: one counted by a call that then did not commit holds
+// nothing back.
+#[test]
+fn a_release_of_a_call_that_did_not_commit_does_not_hold_back_the_next() {
+    let program = format!(
+        "{TOTALS}effect publish_and_refuse() locks customers {{\n  allow anyone\n  total <- declassify(sum(customers, 0) {{ c in c.spent }})\n  reject \"not now\"\n}}\n"
+    );
+    let mut world = world_of(compiled(&program));
+    world.session("anna", None);
+    for who in 1..=5 {
+        spends(&mut world, who, 10);
+    }
+    assert_eq!(world.call("publish_and_refuse", "anna", Vec::new(), None), Outcome::Rejected("not now".into()));
+    assert!(world.call("publish", "anna", Vec::new(), None).ok(), "the release refused let nothing out");
+    assert_eq!(world.read("total"), Some(&Value::Int(50)));
+    // The one that committed holds the next a minute.
+    for who in 6..=10 {
+        spends(&mut world, who, 10);
+    }
+    assert_eq!(world.call("publish", "anna", Vec::new(), None), Outcome::Failed("quota".into()));
+    world.advance(60_000).expect("the clock moves");
+    assert!(world.call("publish", "anna", Vec::new(), None).ok());
+}
+
+// The bounds no program sets are in step with those it sets: a call that writes all its effect may commit is one a
+// caller can make, within its quota of bytes, and one a window and a gate can send.
+#[test]
+fn a_call_that_writes_all_its_effect_may_commit_is_within_what_a_caller_and_a_window_may_send() {
+    let program = "shared note = \"\"\neffect store(text: Text) commits 1.mib {\n  allow anyone\n  note <- text\n}\n";
+    let mut world = world_of(compiled(program));
+    world.session("anna", None);
+    let text = "x".repeat(1_000_000);
+    let outcome = world.call("store", "anna", vec![Value::text(text)], None);
+    assert!(outcome.ok(), "{outcome:?}: {}", last_log(&world));
+}
+
+// Every bound out of its range in an item is said, each at its number, with the edit `check --fix` makes there; and a
+// declassify of more rows than any collection holds is refused, as it would never let its total out.
+#[test]
+fn every_bound_past_its_line_is_said_at_its_number_with_the_edit_that_mends_it() {
+    use skelpy_core::errors::Replace;
+    let edits = |err: &CompileError| -> Vec<(u32, u32, String, String)> {
+        let all = if err.all.is_empty() { vec![err.clone()] } else { err.all.clone() };
+        all.iter()
+            .flat_map(|one| one.replace.iter())
+            .map(|replace| match replace {
+                Replace::Text { span, old, text, .. } => (span.line, span.col, old.clone(), text.clone()),
+                Replace::Line(_) => panic!("an edit of the number"),
+            })
+            .collect()
+    };
+    let effect = "shared count = 0\neffect add() commits 2.mib waits 11.s {\n  allow anyone\n  count <- count + 1\n}\n";
+    assert_eq!(
+        edits(&refused(effect)),
+        vec![(2, 22, "2.mib".into(), "1.mib".into()), (2, 34, "11.s".into(), "10.s".into())]
+    );
+    let flow = "record Item {\n  id: Id\n}\nview Card(Item) {\n  allow anyone\n  id\n}\nshared items: List[Item] = []\nexport flow all(items) as Card limit 1001\n";
+    assert_eq!(edits(&refused(flow)), vec![(9, 38, "1001".into(), "1000".into())]);
+    let two = TOTALS.replace(
+        "c.spent }, 10)\n",
+        "c.spent }, 2)\n  total <- declassify(sum(customers, 0) { c in c.spent }, 2000000)\n",
+    );
+    let err = refused(&two);
+    assert_eq!(err.all.len(), 2, "{err:?}");
+    assert_eq!(kind_of(&err.all[1].reason), Some("bound"), "{}", err.all[1].reason);
+    let mended: Vec<String> = edits(&err).into_iter().map(|(_, _, old, text)| format!("{old}->{text}")).collect();
+    assert_eq!(mended, vec!["2->3", "2000000->1000000"]);
+}

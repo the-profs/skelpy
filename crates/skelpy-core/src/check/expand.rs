@@ -24,10 +24,11 @@ impl Made {
         Made::default()
     }
 
-    // A name made for a copy, with a quote that a program cannot write.
+    // A name made for a copy, with the mark of a name the compiler makes, which a program cannot write and which every
+    // mistake and report takes away (`show::as_written`).
     fn fresh(&self, name: &str) -> String {
         self.0.set(self.0.get() + 1);
-        format!("{name}'{}", self.0.get())
+        format!("{name}{}{}", crate::syntax::show::AGAIN, self.0.get())
     }
 }
 

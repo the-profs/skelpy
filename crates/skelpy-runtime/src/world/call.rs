@@ -2,13 +2,12 @@
 //! statements run on the state as it is, and what it wrote committed as one event, sealed and written as the rows it
 //! changed, or nothing at all.
 
-use super::queue::{self, Taken};
+use super::queue::{self, Began, Need, Taken};
 use super::scope::Mode;
 use super::surface::{Changes, merged, put};
 use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, Tell, Thrown, Touched, Turn, World};
-use skelpy_core::check::program::QueueNeed;
 use skelpy_core::check::value_kind::argument_error;
-use skelpy_core::log::event::{CROSS, Event, apply_schedule, call_key, foreign_deliveries, record, text_of};
+use skelpy_core::log::event::{Event, apply_schedule, call_key, foreign_deliveries, record, text_of};
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::syntax::ast::ItemKind;
@@ -64,12 +63,14 @@ pub(crate) struct Asked {
     /// Whether the call waits off the world for a database over the network, a model, or a service, as a server's call
     /// does, and is run again with the answer.
     pub(crate) waits: bool,
+    /// When the call began to wait behind another, when it waited and is run again: its wait goes on from then.
+    pub(crate) began: Option<Began>,
 }
 
 /// What a call a window made still holds of its queue, which the caller gives back to `unlock` once the call's answer
 /// is sent.
 #[derive(Debug, Default)]
-pub struct Kept(Vec<QueueNeed>);
+pub struct Kept(Vec<Need>);
 
 /// A call that waits behind another, run when the queue lets it.
 #[derive(Clone, Debug)]
@@ -80,19 +81,38 @@ pub(crate) struct Waiter {
     caller: Option<Value>,
     asked: Asked,
     tenant: super::tenant::Given,
-    at: i64,
-    wall: i64,
+    // When it began to wait behind another: the first time, however often it is run again and waits again.
+    began: Began,
     // How long it waits at most, as its effect says.
     wait: i64,
+    // Of a call run again with what other systems answered it, which then waited behind another: those answers, what
+    // made it, and its gate's key, so it is run again with them and never asks or is charged twice.
+    resumed: Option<Box<Resumed>>,
 }
 
-/// The most answers of other systems a call waits for, run again with each, before it is refused as busy.
-const QUERY_WAITS: usize = 32;
+/// What a call run just now waits for, when it ends later: another system, by the ticket of what it asked, or another
+/// call it waits behind with the answers it was run again with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Parked {
+    Asked(u64),
+    Queued,
+}
+
+/// What a call run again with the answers of other systems keeps while it waits behind another.
+#[derive(Clone, Debug)]
+pub(crate) struct Resumed {
+    answers: std::collections::HashMap<String, Result<crate::outside::Answer, String>>,
+    origin: Origin,
+    gate_key: String,
+}
 
 /// A call that waits off the world for what it asked of another system: the call, as it is run again, what it waits
 /// for, and what the systems answered it so far.
 pub(crate) struct Suspended {
     key: String,
+    // The key the call's answer is kept by, when its window gave it an id, and who made it.
+    memo: Option<String>,
+    by: Value,
     call: Waiter,
     answers: std::collections::HashMap<String, Result<crate::outside::Answer, String>>,
     origin: Origin,
@@ -113,7 +133,7 @@ pub(crate) enum Origin {
         args: Vec<Value>,
         key: String,
     },
-    Gate(String),
+    Gate,
 }
 
 /// A call of a window that waited behind another and has run since: the window, the id it gave the call, and how it
@@ -159,7 +179,13 @@ impl World {
     /// A call a window makes, with the id it gave it: answered again with what it gave when the window sends it again,
     /// and holding what its queue took until the answer is sent, when the caller gives it back to `unlock`.
     pub fn window_call(&mut self, effect: &str, as_: &str, args: Vec<Value>, id: Option<&str>) -> (Outcome, Kept) {
-        self.call_asked(effect, as_, args, None, Asked { id: id.map(str::to_string), keep: true, waits: true })
+        self.call_asked(
+            effect,
+            as_,
+            args,
+            None,
+            Asked { id: id.map(str::to_string), keep: true, waits: true, began: None },
+        )
     }
 
     /// A server does off the world what is asked of other systems over the network: a call's reads, as a call that waits
@@ -177,6 +203,10 @@ impl World {
     /// What another system answered a call that waits for it: the call is run again with every answer it has, and is
     /// answered once it ends, as a call that waited behind another is; or it asks again.
     pub fn answered(&mut self, ticket: u64, answer: Result<crate::outside::Answer, String>) {
+        if let Some(meanwhile) = &mut self.answered_meanwhile {
+            meanwhile.push((ticket, answer));
+            return;
+        }
         // A write is delivered with what it came to when the outbox is next delivered.
         if let Some(key) = self.writing.answered(ticket) {
             let written = match answer {
@@ -192,13 +222,24 @@ impl World {
             }
             return;
         }
-        let Some(Suspended { key, call, mut answers, origin, gate_key }) = self.suspended.remove(&ticket) else {
+        let Some(Suspended { key, call, mut answers, origin, gate_key, .. }) = self.suspended.remove(&ticket) else {
             return;
         };
         answers.insert(key, answer);
+        self.resume_call(call, answers, origin, gate_key);
+    }
+
+    // A call run again with what other systems answered it: it asks again, waits behind another with its answers, or
+    // ends as what made it says.
+    fn resume_call(
+        &mut self,
+        call: Waiter,
+        answers: std::collections::HashMap<String, Result<crate::outside::Answer, String>>,
+        origin: Origin,
+        gate_key: String,
+    ) {
         let reply = call.asked.id.clone().map(|id| (call.as_.clone(), id));
         let (effect, args) = (call.effect.clone(), call.args.clone());
-        let before = self.st.seq;
         // It is run again as it was run: with the gate's key, or as the day's run of `every`, and in its organisation;
         // one that waits again keeps what made it.
         let outer = std::mem::replace(&mut self.given_tenant, call.tenant);
@@ -210,7 +251,7 @@ impl World {
         let outer_every = std::mem::replace(&mut self.running_every, every);
         self.made_by = origin.clone();
         self.rerun = Some(answers);
-        self.last_suspended = None;
+        self.parked = None;
         let (outcome, _) =
             self.call_asked(&call.effect, &call.as_, call.args, call.caller, Asked { keep: false, ..call.asked });
         self.rerun = None;
@@ -218,10 +259,10 @@ impl World {
         self.running_every = outer_every;
         self.turn.gate_key = outer_gate;
         self.given_tenant = outer;
-        if self.last_suspended.take().is_some() {
+        if self.parked.take().is_some() {
             return;
         }
-        self.ended(origin, &effect, args, &outcome, before);
+        self.ended(origin, &effect, args, &outcome);
         if let Some((window, id)) = reply
             && !matches!(outcome, Outcome::Waiting)
         {
@@ -230,11 +271,19 @@ impl World {
     }
 
     // What is done when a call that waited off the world ends, by what made it.
-    fn ended(&mut self, origin: Origin, effect: &str, args: Vec<Value>, outcome: &Outcome, before: i64) {
+    fn ended(&mut self, origin: Origin, effect: &str, args: Vec<Value>, outcome: &Outcome) {
         match origin {
-            Origin::Reply => {}
+            // A window or the operator is answered by the caller; a gate's key was taken with its event.
+            Origin::Reply | Origin::Gate => {}
             Origin::Job(key) => {
                 self.in_flight.remove(&key);
+                // A job that could not run for now is run again later, as the clock runs one.
+                if let Outcome::Failed(failure) = outcome
+                    && (failure == "busy" || failure == "quota")
+                {
+                    self.retry_job(&key, effect, failure);
+                    return;
+                }
                 if let Some(place) = self.st.pending.iter().position(|job| super::clock::job_key(job) == key) {
                     self.st.pending.remove(place);
                     self.retries.remove(&key);
@@ -246,12 +295,6 @@ impl World {
             Origin::Daily { name, args, key } => {
                 if !outcome.ok() {
                     self.refused(&name, args, outcome, vec![super::clock::every_mark(&key)]);
-                }
-            }
-            Origin::Gate(token) => {
-                if self.st.seq > before {
-                    let now = self.st.now();
-                    self.gate_keys.take(token, now);
                 }
             }
         }
@@ -321,7 +364,18 @@ impl World {
         }
         // An effect reads what its node holds, and a replica with the copy: not what a window of the node sees.
         let seeing = std::mem::replace(&mut self.st.seeing, false);
+        // A call checks the rows of domains it writes from none of them; one the clock runs while another is held keeps
+        // that one's count.
+        let checked = self.domain_checked.iter().any(|count| *count > 0).then(|| {
+            let held = self.domain_checked.clone();
+            self.domain_checked.fill(0);
+            held
+        });
         let answer = self.call_held(effect, as_, args, caller_id, asked);
+        match checked {
+            Some(held) => self.domain_checked = held,
+            None => self.domain_checked.fill(0),
+        }
         self.st.seeing = seeing;
         self.st.unsee();
         answer
@@ -363,6 +417,15 @@ impl World {
         {
             return Ok((saved, Kept::default()));
         }
+        // A call sent again while it waits for another system is the same call: it is answered when that one ends, at
+        // the window that sent it last, and the other system is not asked twice.
+        if !self.again
+            && let Some(key) = &memo_key
+            && let Some(waiting) = self.suspended.values_mut().find(|held| held.memo.as_deref() == Some(key.as_str()))
+        {
+            waiting.call.as_ = as_.into();
+            return Ok((Outcome::Waiting, Kept::default()));
+        }
         // What a window sends is checked against what the effect asks for before anything reads it.
         let prog = self.prog.clone();
         let ItemKind::Effect(decl) = &prog.item(self.c.effects[at].item).kind else {
@@ -401,11 +464,13 @@ impl World {
             _ => false,
         };
         let before = self.st.set_place(place, guest);
+        let kept_by = memo_key.clone();
         let memo = std::mem::replace(&mut self.answers.key, memo_key);
         let id = std::mem::replace(&mut self.answers.id, asked.id.clone());
         // What the systems answered the call so far, when it is run again, and whether what it asks waits off the world.
         // A call run again with an answer was charged when it was first run.
-        let again = std::mem::replace(&mut self.again, self.rerun.is_some());
+        let again_run = self.rerun.is_some();
+        let again = std::mem::replace(&mut self.again, again_run);
         let answered = std::mem::replace(&mut self.outside.answers, self.rerun.take().unwrap_or_default());
         let waits = std::mem::replace(&mut self.outside.waits, asked.waits);
         let answer = self.run(at, as_, &args, &caller, &asked);
@@ -420,41 +485,59 @@ impl World {
         }
         let answer = answer?;
         if let Some((key, ask)) = self.outside.asked.take().filter(|_| matches!(answer.0, Outcome::Waiting)) {
-            // A call that asked as often as it may, and asks again, is refused as busy.
-            if answers.len() >= QUERY_WAITS {
+            // A call that asked as often as it may, and asks again, is refused as busy; and so is one that would wait
+            // beside as many of its caller's, or of all callers, as may wait at once.
+            let mine = self.suspended.values().filter(|held| held.by == caller).count();
+            if answers.len() >= skelpy_core::bounds::CALL_ASKS_MOST
+                || mine >= skelpy_core::bounds::WAITING_CALLS_PER_CALLER
+                || self.suspended.len() >= skelpy_core::bounds::WAITING_CALLS_MOST
+            {
                 return Ok((Outcome::Failed("busy".into()), Kept::default()));
             }
             self.tickets += 1;
-            self.last_suspended = Some(self.tickets);
+            self.parked = Some(Parked::Asked(self.tickets));
             let origin = std::mem::take(&mut self.made_by);
             let gate_key = self.turn.gate_key.clone();
+            // A call that waits behind another once it has its answer begins to wait then.
             let call = Waiter {
                 effect: effect.to_string(),
                 as_: as_.into(),
                 args: given,
                 caller: caller_id,
-                asked,
+                asked: Asked { began: None, ..asked },
                 tenant: self.given_tenant.clone(),
-                at: self.st.time,
-                wall: super::serve::wall_clock(),
+                began: Began::now(self.st.time),
                 wait: self.wait_of(effect),
+                resumed: None,
             };
-            self.suspended.insert(self.tickets, Suspended { key, call, answers, origin, gate_key });
+            self.suspended
+                .insert(self.tickets, Suspended { key, memo: kept_by, by: caller, call, answers, origin, gate_key });
             self.asks.push((self.tickets, ask));
             return Ok(answer);
         }
         if matches!(answer.0, Outcome::Waiting) {
-            // It is called again later as the caller sent it, so without the secrets the server gives.
+            // A call run again with answers keeps them while it waits, with what made it.
+            let resumed = again_run.then(|| {
+                self.parked = Some(Parked::Queued);
+                Box::new(Resumed {
+                    answers,
+                    origin: std::mem::take(&mut self.made_by),
+                    gate_key: self.turn.gate_key.clone(),
+                })
+            });
+            // It is called again later as the caller sent it, so without the secrets the server gives; and it waits from
+            // when it first began to, when it waited before and waits again.
+            let began = asked.began.unwrap_or_else(|| Began::now(self.st.time));
             self.waiters.push(Waiter {
                 effect: effect.to_string(),
                 as_: as_.into(),
                 args: given,
                 caller: caller_id,
-                asked,
+                asked: Asked { began: Some(began), ..asked },
                 tenant: self.given_tenant.clone(),
-                at: self.st.time,
-                wall: super::serve::wall_clock(),
+                began,
                 wait: self.wait_of(effect),
+                resumed,
             });
         }
         Ok(answer)
@@ -510,11 +593,16 @@ impl World {
     }
 
     // The queue gives back what a call held, and the calls that waited for it are run.
-    pub(crate) fn release(&mut self, needs: &[QueueNeed]) {
+    pub(crate) fn release(&mut self, needs: &[Need]) {
         queue::release(&mut self.slots, needs);
         if !self.waiters.is_empty() && self.writes.is_none() {
             self.pump();
         }
+    }
+
+    // Whether a test fills what an effect holds, so a call of it is refused as busy.
+    fn forced(&self, needs: &[skelpy_core::check::program::QueueNeed]) -> bool {
+        !self.forced_full.is_empty() && needs.iter().any(|need| self.forced_full.contains(&need.name))
     }
 
     // How long a call of an effect waits behind another, as it says.
@@ -525,12 +613,15 @@ impl World {
     /// The calls that waited as long as their effects let them and were not run, refused as busy, as a call that waits
     /// is even when nothing it waits for is given back; a server's clock wakes for them.
     pub(crate) fn expire_waits(&mut self) {
-        let (expired, waiting): (Vec<Waiter>, Vec<Waiter>) = std::mem::take(&mut self.waiters)
-            .into_iter()
-            .partition(|job| queue::wait_expired(job.at, job.wall, self.st.time, job.wait));
+        let (expired, waiting): (Vec<Waiter>, Vec<Waiter>) =
+            std::mem::take(&mut self.waiters).into_iter().partition(|job| job.began.expired(self.st.time, job.wait));
         self.waiters = waiting;
         for job in expired {
             let outcome = Outcome::Failed("busy".into());
+            // A call run again with answers ends as what made it says.
+            if let Some(resumed) = &job.resumed {
+                self.ended(resumed.origin.clone(), &job.effect, job.args.clone(), &outcome);
+            }
             if let Some(id) = job.asked.id.clone() {
                 self.woken.push(Woken { window: job.as_.clone(), id, outcome: outcome.clone() });
             }
@@ -540,16 +631,28 @@ impl World {
 
     /// When the first call that waits has waited as long as its effect lets it, on the wall's clock.
     pub(crate) fn first_wait_ends(&self) -> Option<i64> {
-        self.waiters.iter().map(|job| queue::wait_ends(job.wall, job.wait)).min()
+        self.waiters.iter().map(|job| job.began.ends(job.wait)).min()
     }
 
     // The calls that waited are run again, each as it was made, or refused as busy once it waited as long as its effect
     // lets it.
     fn pump(&mut self) {
         let queued = std::mem::take(&mut self.waiters);
-        for job in queued {
+        for mut job in queued {
+            // A call that waited with the answers it was run again with is run again with them, and ends as what made it
+            // says.
+            if let Some(resumed) = job.resumed.take() {
+                if job.began.expired(self.st.time, job.wait) {
+                    self.waiters.push(Waiter { resumed: Some(resumed), ..job });
+                    self.expire_waits();
+                } else {
+                    let Resumed { answers, origin, gate_key } = *resumed;
+                    self.resume_call(job, answers, origin, gate_key);
+                }
+                continue;
+            }
             let answer = job.asked.id.clone().map(|id| (job.as_.clone(), id));
-            let outcome = if queue::wait_expired(job.at, job.wall, self.st.time, job.wait) {
+            let outcome = if job.began.expired(self.st.time, job.wait) {
                 Outcome::Failed("busy".into())
             } else {
                 let outer = std::mem::replace(&mut self.given_tenant, job.tenant);
@@ -674,9 +777,16 @@ impl World {
             args.iter().zip(&code.params).filter(|(_, param)| !param.secret).map(|(arg, _)| arg.clone()).collect();
         let arg_bytes = codec::size(&Value::List(sent.into())).unwrap_or(usize::MAX);
         self.depth += 1;
-        match queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, code.wait_ms, &self.forced_full) {
+        let taken = if self.forced(&code.needs) {
+            Taken::Busy
+        } else {
+            queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, code.wait_ms, asked.began)
+        };
+        match taken {
             Taken::Held => {}
-            Taken::Wait if self.is_clock(caller) || self.is_gate(caller) => {
+            // The clock and a gate do not wait behind a window, but a call of theirs run again with the answers of other
+            // systems does, so it does not ask them again.
+            Taken::Wait if (self.is_clock(caller) || self.is_gate(caller)) && !self.again => {
                 self.depth -= 1;
                 return Ok((Outcome::Failed("busy".into()), Kept::default()));
             }
@@ -696,8 +806,7 @@ impl World {
         self.depth -= 1;
         // A window's call that committed holds what it took until its answer is sent.
         if asked.keep && matches!(outcome, Ok(Outcome::Done(_))) {
-            queue::touch(&mut self.slots, &needs, self.st.time);
-            return outcome.map(|outcome| (outcome, Kept(needs.into_owned())));
+            return outcome.map(|outcome| (outcome, Kept(needs)));
         }
         self.release(&needs);
         // What a call that committed sent is delivered once it is on disk.
@@ -940,11 +1049,21 @@ impl World {
         // What came back from the systems the call asked is kept in its event, which is bounded as what it writes is.
         let answers = std::mem::take(&mut self.turn.answers);
         let answers = if answers.is_empty() { Value::None } else { Value::List(answers.into()) };
+        // A call that changed nothing has no event: the log holds what changed. What still needs an event is anything
+        // done once: a job of the clock, a call through a gate, and a call that handed out an identity.
+        let no_event = rewritten.is_empty()
+            && schedule.is_empty()
+            && forgets.is_empty()
+            && matches!(declassify, Value::None)
+            && gate_key.is_empty()
+            && self.next_id == ids_from
+            && !self.is_clock(caller);
+        // An event keeps what the call writes and what came back to it, within what its effect commits.
         let kept = codec::size(&answers).unwrap_or(usize::MAX);
-        if kept > most && !rewritten.is_empty() {
+        if !no_event && kept > most.saturating_sub(bytes) {
             self.tells.truncate(tells_before);
             self.server_log(format!(
-                "what came back to {} is {kept} bytes, above {most}, and an event keeps it: ask for less",
+                "what came back to {} is {kept} bytes, and with the {bytes} it writes above {most}, which an event keeps: ask for less",
                 code.name
             ));
             return Outcome::Rejected("unavailable".into());
@@ -954,16 +1073,7 @@ impl World {
             // A collection written by its rows was known by its ids before, and its new rows are too.
             self.st.keyed[item.at] = patched.contains(&item.at).then_some(true);
         }
-        // A call that changed nothing has no event: the log holds what changed. What still needs an event is anything
-        // done once: a job of the clock, a call through a gate, and a call that handed out an identity.
-        if rewritten.is_empty()
-            && schedule.is_empty()
-            && forgets.is_empty()
-            && matches!(declassify, Value::None)
-            && gate_key.is_empty()
-            && self.next_id == ids_from
-            && !self.is_clock(caller)
-        {
+        if no_event {
             if !self.carrying {
                 self.surf.last_changed = Vec::new();
                 self.surf.cause_caller = Some(caller.clone());
@@ -1032,6 +1142,8 @@ impl World {
         }
         self.surf.cause_caller = Some(caller.clone());
         self.surf.last_patch_bytes = bytes;
+        // The rows of a root of a domain this commit took away go with it, in events that follow it at once.
+        self.clear_dropped_now();
         self.note_session(&code.name, None);
         if let Some(state) = self.st.sessions.get_mut(as_) {
             state.cursor = self.st.seq;
@@ -1123,19 +1235,22 @@ impl World {
     pub(crate) fn note_event(&mut self, rewritten: Option<&[Rewritten]>) {
         self.st.unsee();
         let Some(event) = self.st.log.last().cloned() else { return };
+        // The key of a gate's message or of a crossing is taken with the event that holds it, before any checkpoint
+        // can follow, so a restart finds it in one or the other and the message never runs twice.
+        if !event.gate_key.is_empty() {
+            self.gate_keys.take(event.gate_key.clone(), event.time);
+        }
         self.persist();
         let found = foreign_deliveries(std::slice::from_ref(&event), &[]);
         self.deliveries.extend(found);
         if let Some(rewritten) = rewritten {
             self.note_closed(rewritten);
         }
+        // A release is spaced from the one before it once it committed, and not when it was only tried.
         self.note_release(&event);
         let outbox = std::mem::take(&mut self.st.outbox);
         self.st.outbox =
             fold_crossings(std::slice::from_ref(&event), outbox, &mut self.done_cross, &mut self.cross_hash, true);
-        if event.gate_key.starts_with(CROSS) {
-            self.gate_keys.take(event.gate_key.clone(), event.time);
-        }
         self.reindex_event(rewritten);
     }
 
@@ -1150,7 +1265,16 @@ impl World {
         let Some(&at) = self.c.effect_at.get(effect) else { return Err(Thrown::halt("unavailable")) };
         let args = self.with_secrets(at, args);
         let outer = self.enter_domain(at, &args);
-        let ran = self.nested_in_domain(at, as_, &args, caller_id);
+        // A call of no domain that calls one in a domain: inside, the domain's rows are read alone and written in their
+        // place among the others', so what the call around it writes is always the whole.
+        let entered = if outer.is_none() { self.enter_rows() } else { Ok(None) };
+        let ran = entered.and_then(|entered| {
+            let ran = self.nested_in_domain(at, as_, &args, caller_id);
+            match entered {
+                Some(entered) if ran.is_ok() => self.leave_rows(entered).and(ran),
+                _ => ran,
+            }
+        });
         self.st.set_domain(outer);
         ran
     }
@@ -1179,7 +1303,12 @@ impl World {
         let arg_bytes = codec::size(&Value::List(sent.into())).unwrap_or(usize::MAX);
         self.depth += 1;
         let saved_result = std::mem::take(&mut self.turn.result);
-        match queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, code.wait_ms, &self.forced_full) {
+        let taken = if self.forced(&code.needs) {
+            Taken::Busy
+        } else {
+            queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, code.wait_ms, None)
+        };
+        match taken {
             Taken::Held => {}
             Taken::Wait | Taken::Busy => {
                 self.turn.result = saved_result;

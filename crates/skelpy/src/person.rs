@@ -121,17 +121,18 @@ pub fn run(args: &Parsed) -> End {
         Ok(prog) => Arc::new(prog),
         Err(end) => return end,
     };
-    // Read as the server would read it after a restart, with the keys that open the person's values.
+    // Read as the server would read it after a restart, with the keys that open the person's values: of the events
+    // before its last checkpoint, only those the person called are read.
     let log = format!("{file}.log");
     let world = if Path::new(&log).exists() {
-        match World::reading(&prog, Path::new(&log)) {
+        match World::looking_up(&prog, Path::new(&log)) {
             Ok(world) => world,
             Err(why) => return End::Failed(why.join("\n")),
         }
     } else {
         World::new(prog.clone(), skelpy_runtime::world::Ids::Random)
     };
-    let events = match world.history() {
+    let events = match world.calls_of(&id) {
         Ok(events) => events,
         Err(why) => return End::Failed(why),
     };

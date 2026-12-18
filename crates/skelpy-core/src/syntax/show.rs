@@ -8,19 +8,20 @@ use std::fmt::Write as _;
 
 // An operand of an operator, in parentheses when it binds less tightly: on the right, when it binds as tightly too,
 // since the operators group to the left. An operand of a field, an index, or a method is an operation in parentheses.
-fn operand(expr: &Expr, around: Option<u8>, right: bool) -> String {
-    let shown = show_expr(expr);
+fn operand(expr: &Expr, around: Option<u8>, right: bool, written: bool) -> String {
+    let shown = show(expr, written);
     let ExprKind::Binop { op, .. } = &expr.kind else { return shown };
     let mine = prec(op).unwrap_or(0);
     let tighter = around.is_none_or(|around| mine < around || (right && mine == around));
     if tighter { format!("({shown})") } else { shown }
 }
 
-fn all(exprs: &[Expr]) -> String {
-    exprs.iter().map(show_expr).collect::<Vec<_>>().join(", ")
+fn all(exprs: &[Expr], written: bool) -> String {
+    exprs.iter().map(|expr| show(expr, written)).collect::<Vec<_>>().join(", ")
 }
 
-/// A text as JavaScript's `JSON.stringify` writes it.
+/// A text as JavaScript's `JSON.stringify` writes it; the marker of a name declared again (`AGAIN`) is escaped as
+/// `\ue000`, so no text a program wrote is read as such a name.
 #[must_use]
 pub fn quoted(text: &str) -> String {
     let mut out = String::from("\"");
@@ -33,7 +34,7 @@ pub fn quoted(text: &str) -> String {
             '\t' => out.push_str("\\t"),
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
-            ch if u32::from(ch) < 0x20 => {
+            ch if u32::from(ch) < 0x20 || ch == AGAIN => {
                 let _ = write!(out, "\\u{:04x}", u32::from(ch));
             }
             ch => out.push(ch),
@@ -43,46 +44,60 @@ pub fn quoted(text: &str) -> String {
     out
 }
 
-/// What marks a name a local was declared again under, after the name the program wrote: `total'1`, which no program
-/// can write (`check/fresh.rs`).
-pub const AGAIN: char = '\'';
+/// What marks a name a local was bound again under, after the name the program wrote and before a number: `total`, the
+/// marker, and `1` (`check/fresh.rs`). It is a character of Unicode's private use, which no name can hold and which
+/// every text shown here escapes, so a text a program wrote, `"5'11"`, is never read as a name declared again.
+pub const AGAIN: char = '\u{e000}';
 
-/// A text with each name a local was declared again under said as the program wrote it, `total'1` as `total`.
+/// A name as the program wrote it: `total` of the name `total` was bound again under.
+#[must_use]
+pub fn written_name(name: &str) -> &str {
+    name.split_once(AGAIN).map_or(name, |(written, _)| written)
+}
+
+/// A text with each name a local was bound again under said as the program wrote it, the marker and the number after
+/// it taken away. A text a program wrote is shown with the marker escaped (`quoted`), so it is said as it is.
 #[must_use]
 pub fn as_written(text: &str) -> String {
     if !text.contains(AGAIN) {
         return text.to_string();
     }
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.char_indices().peekable();
-    let mut last: Option<char> = None;
-    while let Some((_, c)) = chars.next() {
-        let after_name = last.is_some_and(|last| last.is_alphanumeric() || last == '_');
-        if c == AGAIN && after_name && chars.peek().is_some_and(|(_, next)| next.is_ascii_digit()) {
-            while chars.peek().is_some_and(|(_, next)| next.is_ascii_digit()) {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == AGAIN {
+            while chars.peek().is_some_and(char::is_ascii_digit) {
                 chars.next();
             }
             continue;
         }
         out.push(c);
-        last = Some(c);
     }
     out
 }
 
-/// An expression as the program wrote it, each local declared again under the name the program gave it, for a person
-/// to read; `show_expr` keeps them apart, for what compares expressions.
+/// An expression as the program wrote it, each local bound again under the name the program gave it, for a person to
+/// read; `show_expr` keeps them apart, for what compares expressions.
 #[must_use]
 pub fn show_written(expr: &Expr) -> String {
-    as_written(&show_expr(expr))
+    show(expr, true)
 }
 
 /// An expression as a program writes it, each name as the checker holds it.
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub fn show_expr(expr: &Expr) -> String {
+    show(expr, false)
+}
+
+// An expression as a program writes it: each name as the checker holds it, or as the program wrote it.
+#[allow(clippy::too_many_lines)]
+fn show(expr: &Expr, written: bool) -> String {
+    let name = |name: &str| if written { written_name(name).to_string() } else { name.to_string() };
+    let show_expr = |expr: &Expr| show(expr, written);
+    let operand = |expr: &Expr, around: Option<u8>, right: bool| operand(expr, around, right, written);
+    let all = |exprs: &[Expr]| all(exprs, written);
     match &expr.kind {
-        ExprKind::Name(n) => n.clone(),
+        ExprKind::Name(n) => name(n),
         ExprKind::Int(n) => n.to_string(),
         ExprKind::Text(s) => quoted(s),
         ExprKind::Interp(parts) => {
@@ -93,7 +108,11 @@ pub fn show_expr(expr: &Expr) -> String {
                         if matches!(c, '"' | '\\' | '{' | '}') {
                             out.push('\\');
                         }
-                        out.push(c);
+                        if c == AGAIN {
+                            let _ = write!(out, "\\u{:04x}", u32::from(c));
+                        } else {
+                            out.push(c);
+                        }
                         out
                     }),
                     Part::Expr(e) => format!("{{{}}}", show_expr(e)),
@@ -129,7 +148,7 @@ pub fn show_expr(expr: &Expr) -> String {
         ExprKind::Is { a, pattern } => {
             let asked = match pattern {
                 Pattern::Some(name) if name.is_empty() => "some".to_string(),
-                Pattern::Some(name) => format!("some({name})"),
+                Pattern::Some(held) => format!("some({})", name(held)),
                 Pattern::Tag(name) => name.clone(),
                 Pattern::None => "none".to_string(),
             };
@@ -149,7 +168,8 @@ pub fn show_expr(expr: &Expr) -> String {
         ExprKind::If { cond, then, els } => {
             format!("if {} {{ {} }} else {{ {} }}", show_expr(cond), show_expr(then), show_expr(els))
         }
-        ExprKind::Declassify { expr, rows: None } => format!("declassify {}", operand(expr, None, false)),
+        // As the parser reads it: in parentheses, which it always takes.
+        ExprKind::Declassify { expr, rows: None } => format!("declassify({})", show_expr(expr)),
         ExprKind::Declassify { expr, rows: Some(rows) } => format!("declassify({}, {rows})", show_expr(expr)),
         ExprKind::Forgotten(subject) => format!("forgotten {}", show_expr(subject)),
         ExprKind::Related { who, row, relation, roles, .. } => {
@@ -161,7 +181,14 @@ pub fn show_expr(expr: &Expr) -> String {
         }
         ExprKind::Currency { a, cur } => format!("{} {}", operand(a, None, false), cur.to_lowercase()),
         ExprKind::Fold { list, init, acc, item, body } => {
-            format!("fold({}, {}) {{ {acc}, {item} in {} }}", show_expr(list), show_expr(init), show_expr(body))
+            format!(
+                "fold({}, {}) {{ {}, {} in {} }}",
+                show_expr(list),
+                show_expr(init),
+                name(acc),
+                name(item),
+                show_expr(body)
+            )
         }
         ExprKind::Map { list, item, body, agg, init, by, where_ } => {
             let mut args = show_expr(list);
@@ -169,8 +196,9 @@ pub fn show_expr(expr: &Expr) -> String {
                 args = format!("{args}, {}", show_expr(init));
             }
             format!(
-                "{}({args}) {{ {item} in {}{} }}{}",
+                "{}({args}) {{ {} in {}{} }}{}",
                 agg.map_or("map", |agg| agg.name()),
+                name(item),
                 show_expr(body),
                 where_.as_ref().map_or_else(String::new, |cond| format!(" where {}", show_expr(cond))),
                 by.as_ref().map_or_else(String::new, |by| format!(" by {by}"))
@@ -189,12 +217,22 @@ pub fn show_expr(expr: &Expr) -> String {
     }
 }
 
-/// A path as it is written: `notes[id].text`.
+/// A path as it is written: `notes[id].text`, each name as the checker holds it.
 #[must_use]
 pub fn show_path(path: &Path) -> String {
+    path_shown(path, false)
+}
+
+/// A path as the program wrote it, for a person to read.
+#[must_use]
+pub fn show_path_written(path: &Path) -> String {
+    path_shown(path, true)
+}
+
+fn path_shown(path: &Path, written: bool) -> String {
     path.steps.iter().fold(path.root.clone(), |out, step| match step {
         Step::Field { name, .. } => format!("{out}.{name}"),
-        Step::Index(i) => format!("{out}[{}]", show_expr(i)),
+        Step::Index(i) => format!("{out}[{}]", show(i, written)),
     })
 }
 
@@ -235,12 +273,47 @@ pub fn show_duration(ms: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::as_written;
+    use super::{AGAIN, as_written, quoted, show_expr, show_written, written_name};
+    use crate::syntax::parser::parse_expr_at;
 
     #[test]
     fn a_name_declared_again_is_said_as_written() {
-        assert_eq!(as_written("total'2 is Int, found Text"), "total is Int, found Text");
+        let a = AGAIN;
+        assert_eq!(as_written(&format!("total{a}2 is Int, found Text")), "total is Int, found Text");
         assert_eq!(as_written("a text 'quoted' and it's 3"), "a text 'quoted' and it's 3");
-        assert_eq!(as_written("x'1 + y'12"), "x + y");
+        assert_eq!(as_written(&format!("x{a}1 + y{a}12")), "x + y");
+        assert_eq!(written_name(&format!("total{a}3")), "total");
+        assert_eq!(written_name("total"), "total");
+    }
+
+    #[test]
+    fn a_text_the_program_wrote_keeps_what_it_holds_also_the_marker_itself() {
+        let a = AGAIN;
+        assert_eq!(as_written(&format!("x{a}1 == \"5'11\"")), "x == \"5'11\"");
+        let held = quoted(&format!("item{a}2"));
+        assert_eq!(held, "\"item\\ue0002\"");
+        assert_eq!(as_written(&held), held);
+    }
+
+    #[test]
+    fn an_expression_is_shown_with_its_names_as_written_and_its_texts_as_they_are() {
+        let a = AGAIN;
+        let file: std::sync::Arc<str> = "app.sky".into();
+        let source = "total == \"5'11\" and sum(xs) { x in x } > 0";
+        let mut expr = parse_expr_at(source, &file, &crate::errors::Span::default()).expect("it parses");
+        crate::check::walk::walk_expr_mut(&mut expr, &mut |e| {
+            if let crate::syntax::ast::ExprKind::Name(name) = &mut e.kind
+                && name == "total"
+            {
+                name.push(a);
+                name.push('1');
+            }
+            if let crate::syntax::ast::ExprKind::Map { item, .. } = &mut e.kind {
+                item.push(a);
+                item.push('4');
+            }
+        });
+        assert_eq!(show_written(&expr), "total == \"5'11\" and sum(xs) { x in x } > 0");
+        assert!(show_expr(&expr).contains(&format!("total{a}1")));
     }
 }

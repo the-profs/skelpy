@@ -352,6 +352,12 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
         Iter { stack: self.root.iter().map(|root| (&**root, 0)).collect(), left: self.len }
     }
 
+    /// The values in the order of their keys, a leaf's at a time: a loop over each runs as fast as over a slice.
+    #[must_use]
+    pub fn leaves(&self) -> Leaves<'_, K, V> {
+        Leaves { stack: self.root.iter().map(|root| (&**root, 0)).collect() }
+    }
+
     /// Whether two trees are the same nodes, which makes them equal without reading them.
     #[must_use]
     pub fn same(&self, other: &Tree<K, V>) -> bool {
@@ -472,6 +478,35 @@ impl<'a, K, V> Iterator for Iter<'a, K, V> {
 
 impl<K, V> ExactSizeIterator for Iter<'_, K, V> {}
 
+/// The values of a tree in the order of their keys, the values of a leaf at a time.
+pub struct Leaves<'a, K, V> {
+    stack: Vec<(&'a Node<K, V>, usize)>,
+}
+
+impl<'a, K, V> Iterator for Leaves<'a, K, V> {
+    type Item = &'a [V];
+
+    fn next(&mut self) -> Option<&'a [V]> {
+        loop {
+            let (node, at) = self.stack.last_mut()?;
+            match node {
+                Node::Leaf { values, .. } => {
+                    self.stack.pop();
+                    return Some(values);
+                }
+                Node::Branch { children, .. } => {
+                    if let Some(child) = children.get(*at) {
+                        *at += 1;
+                        self.stack.push((child, 0));
+                    } else {
+                        self.stack.pop();
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Tree;
@@ -484,6 +519,21 @@ mod tests {
             state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             (state >> 33) % below
         }
+    }
+
+    #[test]
+    fn the_leaves_of_a_tree_are_its_values_in_order() {
+        let mut draw = numbers(3);
+        let mut tree: Tree<u64, u64> = Tree::new();
+        for _ in 0..5_000 {
+            let key = draw(4_000);
+            tree = if draw(4) == 0 { tree.remove(&key) } else { tree.insert(key, key * 2) };
+            if draw(50) == 0 {
+                let read: Vec<u64> = tree.leaves().flatten().copied().collect();
+                assert_eq!(read, tree.iter().map(|(_, value)| *value).collect::<Vec<_>>());
+            }
+        }
+        assert_eq!(Tree::<u64, u64>::new().leaves().count(), 0);
     }
 
     #[test]

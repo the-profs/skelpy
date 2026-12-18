@@ -7,7 +7,7 @@ use super::scope::Mode;
 use super::{Outcome, Thrown, World};
 use crate::world::call::Rewritten;
 use skelpy_core::log::event::{Event, PendingJob, record};
-use skelpy_core::log::rows::row_patch;
+use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::value::personal::clear_ended;
 use skelpy_core::value::{Rec, Value};
 use skelpy_core::zones::next_at;
@@ -176,16 +176,7 @@ impl World {
             if let Outcome::Failed(failure) = &outcome
                 && (failure == "busy" || failure == "quota")
             {
-                let tries = self.retries.entry(job_key(&job)).or_insert(0);
-                *tries += 1;
-                let wait = (1000_i64 << (*tries).min(32)).min(RETRY_MAX);
-                let at = self.st.time + wait;
-                if let Some(place) = place {
-                    self.st.pending[place].at = at;
-                }
-                #[allow(clippy::cast_precision_loss)]
-                let seconds = wait as f64 / 1000.0;
-                self.server_log(format!("{} could not run ({failure}), and runs again in {seconds} s", job.name));
+                self.retry_job(&job_key(&job), &job.name, failure);
                 continue;
             }
             if let Some(place) = place {
@@ -242,6 +233,20 @@ impl World {
         Ok(())
     }
 
+    /// A job of `after` that could not run for now, busy or over its quota, run again later, each time twice as late.
+    pub(crate) fn retry_job(&mut self, key: &str, name: &str, failure: &str) {
+        let tries = self.retries.entry(key.to_string()).or_insert(0);
+        *tries += 1;
+        let wait = (1000_i64 << (*tries).min(32)).min(RETRY_MAX);
+        let at = self.st.time + wait;
+        if let Some(job) = self.st.pending.iter_mut().find(|job| job_key(job) == key) {
+            job.at = at;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let seconds = wait as f64 / 1000.0;
+        self.server_log(format!("{name} could not run ({failure}), and runs again in {seconds} s"));
+    }
+
     // A call of the clock: none when, on a server, it waits off the world for another system, and ends later as what
     // made it says.
     fn clock_call(
@@ -255,11 +260,11 @@ impl World {
             return self.call_in(name, "clock", args, Some(clock)).map(Some);
         }
         self.made_by = origin;
-        self.last_suspended = None;
+        self.parked = None;
         let asked = super::call::Asked { waits: true, ..super::call::Asked::default() };
         let (outcome, _) = self.call_asked(name, "clock", args, Some(clock), asked);
         self.made_by = super::call::Origin::Reply;
-        Ok(if self.last_suspended.take().is_some() { None } else { Some(outcome) })
+        Ok(if self.parked.take().is_some() { None } else { Some(outcome) })
     }
 
     // The event of a job the clock ran that was refused: it writes nothing and says why, and a replay of the log reads
@@ -317,6 +322,7 @@ impl World {
             }
         }
         if !after.is_empty() {
+            let after = after.into_iter().map(|(at, value)| (at, value, None)).collect();
             self.clock_event("keep", vec![Value::Int(now)], after);
         }
         self.expire_keys();
@@ -338,13 +344,20 @@ impl World {
         }
     }
 
-    // One event of the clock that writes `after`, as `keep` is.
-    pub(crate) fn clock_event(&mut self, name: &str, args: Vec<Value>, after: Vec<(usize, Value)>) {
+    // One event of the clock that writes `after`, as `keep` is: each value, with the slots of the rows it changed when
+    // it says them, whose patch then costs those rows and not the rows the collection holds.
+    pub(crate) fn clock_event(&mut self, name: &str, args: Vec<Value>, after: Vec<super::tenant::Cleared>) {
         let mut logged: Vec<(Arc<str>, Value)> = Vec::new();
         let mut rewritten = Vec::new();
-        for (at, value) in after {
+        for (at, value, slots) in after {
             let before = self.st.shared[at].clone();
-            let rows = row_patch(&before, &value);
+            let rows = match (&before, &value, slots) {
+                (Value::List(was), Value::List(now), Some(slots)) => {
+                    let known = *self.st.keyed[at].get_or_insert_with(|| rows_known(was));
+                    if known { row_patch_at(was, now, &slots) } else { None }
+                }
+                _ => row_patch(&before, &value),
+            };
             let entry =
                 rows.clone().unwrap_or_else(|| record(vec![("before", before.clone()), ("after", value.clone())]));
             logged.push((self.c.shared[at].clone(), entry));
@@ -370,7 +383,8 @@ impl World {
         };
         for item in &rewritten {
             self.st.shared[item.at] = item.after.clone();
-            self.st.keyed[item.at] = None;
+            // The rows of a collection patched are each known by an id still, as a commit's are.
+            self.st.keyed[item.at] = item.rows.is_some().then_some(true);
         }
         self.st.log.push(event);
         self.note_event(Some(&rewritten));

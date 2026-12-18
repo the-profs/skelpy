@@ -19,8 +19,10 @@ pub struct Machine {
     walks: Vec<Cursor<u64, Value>>,
     depth: usize,
     // For each name of a field the code reads, the shape of the record it was last read of and its place there: a
-    // loop over rows of one kind finds each field where it found it the row before, without comparing names.
+    // loop over rows of one kind finds each field where it found it the row before, without comparing names. They are
+    // of the code it ran last, by its serial, whose names are at their places.
     places: Vec<Option<(Arc<Shape>, usize)>>,
+    serial: u64,
 }
 
 // What a run reads: the code, the hooks, and the names.
@@ -57,6 +59,10 @@ impl Machine {
         self.gathered.clear();
         self.walks.clear();
         self.depth = 0;
+        if self.serial != code.serial {
+            self.places.clear();
+            self.serial = code.serial;
+        }
         let mut run = Run { code, hooks, names };
         let f = &code.funcs[func];
         let base = self.enter(f, args);
@@ -530,6 +536,41 @@ impl Machine {
                         *n += 1;
                     }
                 }
+                Op::FieldTotal { name, sum } => {
+                    let start = self.pop();
+                    let Value::List(rows) = self.pop() else { unreachable!("a list totalled") };
+                    let mut fields = Fields::new(&code.strs[name as usize], name);
+                    let mut total = start;
+                    for row in rows.runs().flatten() {
+                        let held = fields.of(&mut self.places, row)?;
+                        if !sum {
+                            if held.is_truthy()
+                                && let Value::Int(n) = &mut total
+                            {
+                                *n += 1;
+                            }
+                            continue;
+                        }
+                        // Two whole numbers, as most totals are, are added in place.
+                        if let (Value::Int(x), Value::Int(y)) = (&mut total, held)
+                            && let Some(n) = x.checked_add(*y)
+                        {
+                            *x = n;
+                            continue;
+                        }
+                        total = bin(Bin::Add, &total, held)?;
+                    }
+                    self.stack.push(total);
+                }
+                Op::FieldsOf(name) => {
+                    let Value::List(rows) = self.pop() else { unreachable!("a list mapped") };
+                    let mut fields = Fields::new(&code.strs[name as usize], name);
+                    let mut each = Vec::with_capacity(rows.len());
+                    for row in rows.runs().flatten() {
+                        each.push(fields.of(&mut self.places, row)?.clone());
+                    }
+                    self.stack.push(Value::List(each.into()));
+                }
                 Op::AddTo(total) => {
                     let value = self.pop();
                     let held = self.slot(base, total);
@@ -558,31 +599,69 @@ fn field_of(
     at: u32,
     blank: bool,
 ) -> Result<Option<Value>, Stop> {
-    let value = match value {
-        Value::Some(inner) => inner,
-        other => other,
-    };
-    if matches!(value, Value::None) {
-        return Ok(Some(Value::None));
-    }
-    let found = match value {
-        Value::Rec(rec) => place_in(places, rec, name, at as usize).map(|place| &rec.values()[place]),
-        other => other.field(name),
-    };
-    let Some(field) = found.map(Value::reveal) else {
-        return Err(Stop::said(format!("missing field {name}")));
-    };
+    let field = field_ref(places, value, name, at)?;
     if blank && matches!(field, Value::Forgotten) {
         return Ok(None);
     }
     Ok(Some(field.clone()))
 }
 
+// A field of each row of a list read one after another: the place of the field in the shape of the row before, which
+// the rows of one kind share, is where it is in the next, found without a look at the machine's places. The list read
+// holds the shape, so one at its address is it.
+struct Fields<'n> {
+    name: &'n str,
+    at: u32,
+    last: Option<(*const Shape, usize)>,
+}
+
+impl<'n> Fields<'n> {
+    fn new(name: &'n str, at: u32) -> Fields<'n> {
+        Fields { name, at, last: None }
+    }
+
+    fn of<'v>(&mut self, places: &mut Vec<Option<(Arc<Shape>, usize)>>, row: &'v Value) -> Result<&'v Value, Stop> {
+        if let Value::Rec(rec) = row
+            && let Some((shape, place)) = self.last
+            && std::ptr::eq(shape, Arc::as_ptr(rec.shape()))
+        {
+            return Ok(rec.values()[place].reveal());
+        }
+        let held = field_ref(places, row, self.name, self.at)?;
+        if let Value::Rec(rec) = row
+            && let Some(Some((_, place))) = places.get(self.at as usize)
+        {
+            self.last = Some((Arc::as_ptr(rec.shape()), *place));
+        }
+        Ok(held)
+    }
+}
+
+// A field of a value, and of what an Option holds, where the value keeps it: none of none.
+fn field_ref<'v>(
+    places: &mut Vec<Option<(Arc<Shape>, usize)>>,
+    value: &'v Value,
+    name: &str,
+    at: u32,
+) -> Result<&'v Value, Stop> {
+    static NONE: Value = Value::None;
+    let value = match value {
+        Value::Some(inner) => inner,
+        other => other,
+    };
+    let found = match value {
+        Value::None => return Ok(&NONE),
+        Value::Rec(rec) => place_in(places, rec, name, at as usize).map(|place| &rec.values()[place]),
+        other => other.field(name),
+    };
+    found.map(Value::reveal).ok_or_else(|| Stop::said(format!("missing field {name}")))
+}
+
 // The place of a field in a record: where it was in the last record of the same shape, or found by its name and kept.
 fn place_in(places: &mut Vec<Option<(Arc<Shape>, usize)>>, rec: &Rec, name: &str, at: usize) -> Option<usize> {
+    // The shape kept is held here, so one at its address is it, and the name of the code run is where it was.
     if let Some(Some((shape, place))) = places.get(at)
         && Arc::ptr_eq(shape, rec.shape())
-        && rec.names().get(*place).is_some_and(|held| **held == *name)
     {
         return Some(*place);
     }
@@ -794,6 +873,45 @@ mod tests {
         let func = code.add(&pure.body, &["t"]);
         let ran = Machine::new().run(&code, func, vec![Value::text("a".repeat(2049))], &mut NoHooks, &NoNames);
         assert_eq!(ran, Err(Stop::said("text is over the byte ceiling")));
+    }
+
+    // What a body gives of each row, run in one step when it reads a field of the row and nothing else, and step by
+    // step when it reads more: `x.n` and `(x).n`, which the compiler does not take for a field of the row.
+    fn both(rows: &Value, what: &str) -> (Result<Value, Stop>, Result<Value, Stop>) {
+        let run = |body: &str| {
+            let items = parse(&format!("pure p(xs: List[Int]) -> Int {{ {} }}", what.replace("BODY", body)), None)
+                .expect("it parses");
+            let ItemKind::Pure(pure) = &items[0].kind else { panic!("a pure") };
+            let mut code = nothing();
+            let func = code.add(&pure.body, &["xs"]);
+            Machine::new().run(&code, func, vec![rows.clone()], &mut NoHooks, &NoNames)
+        };
+        (run("x.n"), run("if true { x.n } else { x.n }"))
+    }
+
+    #[test]
+    fn a_sum_a_count_and_a_map_of_a_field_of_each_row_give_what_the_rows_read_one_by_one_give() {
+        let row = |n: Value| Value::Rec(Rec::sorted(vec![("id".into(), Value::Int(1)), ("n".into(), n)]));
+        let eur = |amount: i64| Value::Money { amount, currency: Currency::of("EUR").expect("a currency") };
+        let lists = [
+            vec![row(Value::Int(1)), row(Value::Int(2)), row(Value::Int(-7))],
+            vec![row(eur(150)), row(eur(250))],
+            vec![row(Value::Int(1)), row(eur(250))],
+            vec![row(Value::Bool(true)), row(Value::Bool(false)), Value::Some(Arc::new(row(Value::Bool(true))))],
+            vec![row(Value::Int(i64::MAX)), row(Value::Int(1))],
+            vec![row(Value::Int(1)), Value::Rec(Rec::sorted(vec![("m".into(), Value::Int(2))]))],
+            vec![row(Value::Int(3)), Value::None],
+            Vec::new(),
+        ];
+        for list in lists {
+            let rows = Value::List(list.into());
+            for what in ["sum(xs, 0) { x in BODY }", "sum(xs, 5 eur) { x in BODY }", "count(xs) { x in BODY }"] {
+                let (one, steps) = both(&rows, what);
+                assert_eq!(one, steps, "{what} of {}", rows.show());
+            }
+            let (one, steps) = both(&rows, "map(xs) { x in BODY }");
+            assert_eq!(one, steps, "map of {}", rows.show());
+        }
     }
 
     #[test]
