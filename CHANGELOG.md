@@ -19,6 +19,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- A server that handed its log to a new version could end before its windows had read that it restarts, which on Windows cut their connections instead of closing them; it ends once each window has answered its close, or two seconds on.
 - A call run again with the answer of a database, a model, or a service was charged to its caller's quota at each run; it is charged once.
 - `surface` said a name the compiler made for a total of a screen, `count(all) { b'1 in true }`, where the program wrote `b`; it says it as written.
 - An effect, a pure, or a view that read `history` or `presence` compiled and failed when it ran; it does not compile. A line of a test reads the history, the sessions, and the names of effects, which only an `expect` could.
