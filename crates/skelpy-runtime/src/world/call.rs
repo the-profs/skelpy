@@ -408,10 +408,13 @@ impl World {
         let memo = std::mem::replace(&mut self.answers.key, memo_key);
         let id = std::mem::replace(&mut self.answers.id, asked.id.clone());
         // What the systems answered the call so far, when it is run again, and whether what it asks waits off the world.
+        // A call run again with an answer was charged when it was first run.
+        let again = std::mem::replace(&mut self.again, self.rerun.is_some());
         let answered = std::mem::replace(&mut self.outside.answers, self.rerun.take().unwrap_or_default());
         let waits = std::mem::replace(&mut self.outside.waits, asked.waits);
         let answer = self.run(at, as_, &args, &caller, &asked);
         let answers = std::mem::replace(&mut self.outside.answers, answered);
+        self.again = again;
         self.outside.waits = waits;
         self.answers.key = memo;
         self.answers.id = id;
@@ -711,7 +714,7 @@ impl World {
         ids_from: u32,
         arg_bytes: usize,
     ) -> Result<Outcome, Thrown> {
-        if !self.charge(caller, arg_bytes) {
+        if !self.again && !self.charge(caller, arg_bytes) {
             return Ok(Outcome::Failed("quota".into()));
         }
         let (saved, gate_key, then) = self.push_turn();
@@ -929,6 +932,18 @@ impl World {
             self.server_log(format!("patch is {bytes} bytes, above {PATCH_MAX}"));
             return Outcome::Rejected("unavailable".into());
         }
+        // What came back from the systems the call asked is kept in its event, which is bounded as what it writes is.
+        let answers = std::mem::take(&mut self.turn.answers);
+        let answers = if answers.is_empty() { Value::None } else { Value::List(answers.into()) };
+        let kept = codec::size(&answers).unwrap_or(usize::MAX);
+        if kept > PATCH_MAX && !rewritten.is_empty() {
+            self.tells.truncate(tells_before);
+            self.server_log(format!(
+                "what came back to {} is {kept} bytes, above {PATCH_MAX}, and an event keeps it: ask for less",
+                code.name
+            ));
+            return Outcome::Rejected("unavailable".into());
+        }
         for item in &planned {
             self.st.shared[item.at] = item.sealed.clone();
             // A collection written by its rows was known by its ids before, and its new rows are too.
@@ -971,6 +986,7 @@ impl World {
             declassify,
             next: i64::from(self.next_id),
             call: self.answers.id.clone().unwrap_or_default(),
+            answers,
         };
         self.st.log.push(event);
         if let Some(key) = self.answers.key.clone() {

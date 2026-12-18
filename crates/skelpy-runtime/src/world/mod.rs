@@ -141,6 +141,8 @@ pub(crate) struct Turn {
     declassify: Value,
     forgets: Vec<Value>,
     filed: Vec<(String, Value)>,
+    // What came back from each system the call asked, in the order it asked, which its event keeps.
+    answers: Vec<Value>,
     result: Value,
     gate_key: String,
     forced_gate_key: String,
@@ -433,6 +435,8 @@ pub struct World {
     writing: crossing::Flying,
     written: HashMap<String, Result<crate::outside::Written, (String, bool)>>,
     rerun: Option<HashMap<String, Result<crate::outside::Answer, String>>>,
+    // Whether the call now running is one run again with an answer.
+    again: bool,
     // What makes the call about to run, should it wait off the world; the ticket of the last call that did; and the jobs
     // of `after` whose call waits, by their keys, which are not run again meanwhile.
     made_by: call::Origin,
@@ -564,6 +568,7 @@ impl World {
             writing: crossing::Flying::default(),
             written: HashMap::new(),
             rerun: None,
+            again: false,
             made_by: call::Origin::Reply,
             last_suspended: None,
             in_flight: HashSet::new(),

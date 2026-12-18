@@ -101,7 +101,7 @@ pub(crate) enum Op {
     /// Stops with the text when the top is not a secret.
     SecretOr(u32),
     /// A model or a service of the values on top.
-    Outside { method: u32, kind: u32, n: u32 },
+    Outside { method: u32, kind: u32, n: u32, personal: bool },
     /// `secret.verify(text)`.
     Verify,
     /// `Id.new()`.
@@ -673,7 +673,9 @@ impl Builder<'_> {
                     self.fail(format!("unknown pure {name}"));
                 }
             }
-            ExprKind::Method { recv, name, args, kind, .. } => self.method(recv, name, args, kind.as_ref()),
+            ExprKind::Method { recv, name, args, kind, purpose, .. } => {
+                self.method(recv, name, args, kind.as_ref(), purpose.is_some());
+            }
         }
     }
 
@@ -834,7 +836,7 @@ impl Builder<'_> {
         self.patch(to_end);
     }
 
-    fn method(&mut self, recv: &Expr, name: &str, args: &[Expr], kind: Option<&SType>) {
+    fn method(&mut self, recv: &Expr, name: &str, args: &[Expr], kind: Option<&SType>, personal: bool) {
         let unknown = format!("{name} is not a value expression");
         let recv_name = match &recv.kind {
             ExprKind::Name(n) => Some(n.as_str()),
@@ -852,7 +854,7 @@ impl Builder<'_> {
             self.expr(recv);
             let n = self.all(&args[1..]);
             let sql = self.code.str(sql.clone());
-            self.code.reads.push(Read { kind: kind.name.clone(), one: name == "one" });
+            self.code.reads.push(Read { kind: kind.name.clone(), one: name == "one", personal });
             let read = place(self.code.reads.len() - 1);
             self.op(Op::Query { sql, read, n });
             return;
@@ -867,7 +869,7 @@ impl Builder<'_> {
             let method = self.code.str(name.to_string());
             self.code.kinds.push(kind.cloned());
             let kind = place(self.code.kinds.len() - 1);
-            self.op(Op::Outside { method, kind, n });
+            self.op(Op::Outside { method, kind, n, personal });
             return;
         }
         match (name, args, recv_name) {

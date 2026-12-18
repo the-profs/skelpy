@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Added
 
+- An effect asks another system and then writes, in one effect ([reference](docs/reference.md#models-and-services), design limits rule 6): a database with `query` or `one`, a model, or a service, where what it read went to a second effect with `after`. The wait comes before its transaction, so every ask comes before the first write, and an ask after one does not compile. While it waits it holds no row and nothing of the queue; it is run again with the answers, reads the state as it is then, and commits once. What came back is kept in the event of the call, `answers` ([the log](docs/spec/log.md)), at most 64 KiB: the answer to a call that was sent a person's data is not kept there, and reaches the log only where the program writes it under its person.
 - Rows that are one thing are one domain, written in one transaction ([design](docs/design/domains.md#domains-of-several-rows), [reference](docs/reference.md#crossing), design limits rule 1): `record Line of Order` adds the field `order`, and `effect add_line(order: Id, ...) locks orders[order]` reads that order's lines as the collection, fills the field of each line it makes, and writes them with the order. An effect that makes an order makes its first lines with it, dropping the order drops its lines, and the domain is placed on the node of its order. What reaches a domain's rows from outside it does not compile ([domain](docs/errors.md#domain)).
 - A local is declared again by a `let`, as in Rust, `let total = total + line.price` ([reference](docs/reference.md#names), design limits rule 11): a parameter, a `let`, a row of a `for`, or a name a test of `if` holds, from its line to the end of its block. A declaration of the program, a session, `caller`, `operator`, and `clock` still mean one thing, and every rule read from names, a key made with `Id.new()` among them, reads the local each line means.
 
@@ -18,6 +19,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- A call run again with the answer of a database, a model, or a service was charged to its caller's quota at each run; it is charged once.
 - `surface` said a name the compiler made for a total of a screen, `count(all) { b'1 in true }`, where the program wrote `b`; it says it as written.
 - An effect, a pure, or a view that read `history` or `presence` compiled and failed when it ran; it does not compile. A line of a test reads the history, the sessions, and the names of effects, which only an `expect` could.
 - A step of `migrate` that named a tag, `state: Open`, read it as a field of the row and made the field empty; it is the tag. A step that failed on a row, as a division by zero, left the row as it was and the log opened; the log is refused, saying the step and why. A log written before its header kept the fields of records opened with rows that were not the record of the program, which then read fields they did not have; it is refused.

@@ -20,9 +20,9 @@ use super::screen::{check_flow, check_screen};
 use super::shapes::check_shapes;
 use super::tenant::{check_tenant_screens, settle_tenant};
 use super::typecheck::check_types;
-use super::walk::{each_stmt, inner_blocks, walk_item, walk_stmts};
+use super::walk::{each_stmt, inner_blocks, stmt_exprs, walk_expr, walk_item, walk_stmts};
 use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
-use crate::syntax::ast::{self, Item, ItemKind, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::parse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -435,20 +435,47 @@ fn check_records(prog: &Program) -> Result<()> {
     Ok(())
 }
 
-// A secret parameter asks for a declared secret, which the server gives; it is not an argument. And a query waits on
-// something outside, so an effect that queries does not also hold a transaction on shared state.
-fn check_secrets(prog: &Program) -> Result<()> {
-    fn first_write(stmts: &[Stmt]) -> Option<&Span> {
-        for stmt in stmts {
-            if matches!(stmt.kind, StmtKind::Write { .. } | StmtKind::Drop(_)) {
-                return Some(&stmt.span);
-            }
-            if let Some(found) = inner_blocks(stmt).into_iter().find_map(|block| first_write(block)) {
+// What an effect asks of another system after it wrote, if anything: the place, and the system. The wait comes before
+// the transaction, so every ask comes before the first write, the call of an effect among them, on each way through
+// the body: a branch of an `if` that writes does not keep the other from asking.
+fn asks_after_write<'p>(prog: &'p Program, stmts: &'p [Stmt], wrote: &mut bool) -> Option<(&'p Span, &'p str)> {
+    for stmt in stmts {
+        let mut calls = matches!(&stmt.kind, StmtKind::Call { name, .. } if prog.effects.contains(name));
+        let mut found = None;
+        for e in stmt_exprs(stmt) {
+            walk_expr(e, &mut |e| {
+                if let Some(secret) = waits_on(prog, e)
+                    && *wrote
+                    && found.is_none()
+                {
+                    found = Some((&e.span, secret.name.as_str()));
+                }
+                calls |= matches!(&e.kind, ExprKind::Call { name, .. } if prog.effects.contains(name));
+            });
+        }
+        if found.is_some() {
+            return found;
+        }
+        if calls || matches!(stmt.kind, StmtKind::Write { .. } | StmtKind::Drop(_)) {
+            *wrote = true;
+        }
+        let before = *wrote;
+        let mut after = before;
+        for block in inner_blocks(stmt) {
+            let mut inside = before;
+            if let Some(found) = asks_after_write(prog, block, &mut inside) {
                 return Some(found);
             }
+            after |= inside;
         }
-        None
+        *wrote = after;
     }
+    None
+}
+
+// A secret parameter asks for a declared secret, which the server gives; it is not an argument. And an effect that asks
+// another system waits for it before its transaction opens: it asks, and then it writes.
+fn check_secrets(prog: &Program) -> Result<()> {
     // Each effect that waits, and what it waits for, said in its errors.
     let mut waiting: HashMap<String, String> = HashMap::new();
     for name in prog.effects.keys() {
@@ -469,12 +496,11 @@ fn check_secrets(prog: &Program) -> Result<()> {
             }
         });
         let Some((on, database)) = waits.into_iter().next() else { continue };
-        if let Some(writes) = first_write(&effect.body) {
-            let waits_for = if database { "queries a secret".to_string() } else { format!("waits for {on}") };
+        if let Some((at, asked)) = asks_after_write(prog, &effect.body, &mut false) {
             return fail_help(
-                writes,
-                format!("effect {name} {waits_for} and writes shared state"),
-                "a call that waits does not hold a transaction: write in another effect, run with after",
+                at,
+                format!("effect {name} asks {asked} after it writes, and the wait comes before the transaction"),
+                "ask first, keep the answer with let, and write after",
             );
         }
         waiting.insert(name.to_string(), if database { "a database".into() } else { on });

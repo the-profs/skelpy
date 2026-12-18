@@ -99,6 +99,9 @@ pub struct Event {
     pub next: i64,
     /// The id the window gave the call; empty when there is none.
     pub call: String,
+    /// What came back from the systems the effect asked before it wrote, in the order it asked, a list of
+    /// `{from, answer}`; none when it asked nothing.
+    pub answers: Value,
 }
 
 /// An event read back from its value. Of two fields with one name the first is the one read.
@@ -119,6 +122,7 @@ pub fn event_from(value: &Value) -> Event {
         declassify: Value::None,
         next: -1,
         call: String::new(),
+        answers: Value::None,
     };
     let empty = Rec::empty();
     let fields = match value {
@@ -142,6 +146,7 @@ pub fn event_from(value: &Value) -> Event {
             ("declassify", _) => event.declassify = item.clone(),
             ("next", Value::Int(n)) => event.next = *n,
             ("call", Value::Text(text)) => event.call = text.to_string(),
+            ("answers", _) => event.answers = item.clone(),
             _ => {}
         }
     }
@@ -185,6 +190,9 @@ pub fn event_value(event: &Event) -> Value {
     ];
     if !event.call.is_empty() {
         fields.push(("call", Value::text(event.call.as_str())));
+    }
+    if !matches!(event.answers, Value::None) {
+        fields.push(("answers", event.answers.clone()));
     }
     record(fields)
 }

@@ -66,6 +66,8 @@ pub struct Read {
     pub kind: String,
     /// Whether it gives one row or none, `one[Kind]`.
     pub one: bool,
+    /// Whether it is sent a person's data, as a call that says what for is.
+    pub personal: bool,
 }
 
 /// The names an evaluation reads that it did not make: the shared state, and what the server or the window gives,
@@ -188,6 +190,7 @@ pub trait Hooks {
         method: &str,
         _args: Vec<Value>,
         _kind: Option<&SType>,
+        _personal: bool,
     ) -> Result<Value, Stop> {
         Err(Stop::said(format!("{method} is only available on the server")))
     }

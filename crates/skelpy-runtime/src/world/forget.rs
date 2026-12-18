@@ -137,7 +137,8 @@ impl World {
         }
         for event in &st.log {
             let domain = format!("log:{}", event.seq);
-            for value in [&event.writes, &event.args, &event.schedule, &event.result, &event.declassify] {
+            for value in [&event.writes, &event.args, &event.schedule, &event.result, &event.declassify, &event.answers]
+            {
                 index_marks(&mut st.marks, &mut st.forget_done, value, &domain);
             }
         }
@@ -187,7 +188,7 @@ impl World {
         let st = &mut self.st;
         let Some(event) = st.log.last() else { return };
         let domain = format!("log:{}", event.seq);
-        for value in [&event.writes, &event.args, &event.schedule, &event.result, &event.declassify] {
+        for value in [&event.writes, &event.args, &event.schedule, &event.result, &event.declassify, &event.answers] {
             index_marks(&mut st.marks, &mut st.forget_done, value, &domain);
         }
     }
@@ -266,6 +267,7 @@ impl World {
             event.result = walk(&event.result);
             event.declassify = walk(&event.declassify);
             event.schedule = walk(&event.schedule);
+            event.answers = walk(&event.answers);
         }
         // A place in the state is the collection, and the row after it when the marks sit in a row.
         let mut held: Vec<(String, Option<Vec<String>>)> = Vec::new();

@@ -103,6 +103,7 @@ today's.
 | `declassify` | What `declassify` let out of a person's values, or none |
 | `next` | The next identity to hand out after it, so that none is handed out twice after a restart; -1 in an event written before it was kept |
 | `call` | The id the window gave the call, so that a call sent again after a restart is answered and not run again; absent when there is none |
+| `answers` | What came back to an effect that asked a database, a model, or a service and then wrote, a list in the order asked of `{from, answer}`: the name of the secret, and the answer as the program read it, none for a call that was sent a person's data, whose answer the log holds only where the program wrote it under its person; absent when the effect asked nothing |
 
 A field a build does not know is kept, and read as nothing. Of two fields with one name, the first is the one read.
 

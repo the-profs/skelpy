@@ -109,7 +109,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("secret", r"^a secret (cannot|is never|is not)|is a secret, and a screen cannot read it", None),
     (
         "effect-in-place",
-        r" is an effect, and | waits for (a database|\S+), and (an effect|a message with a key|a gate) does not | is a pure, and ",
+        r" is an effect, and | waits for (a database|\S+), and (an effect|a message with a key|a gate) does not | is a pure, and | after it writes, and the wait comes before the transaction$",
         None,
     ),
     (
