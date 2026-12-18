@@ -279,8 +279,10 @@ each at the `first + frames` of the one before, the last segment of the archive 
 segment whose file is in the archive with no record is one a stop moved before its record was written, and its record is
 written when the log is next opened to be written; a file of no frame is damage. What a removal left half done is
 finished from the records the root does not count, the only ones a stop can leave unfinished: a segment whose last
-record says no bytes is deleted with its index, and one beside which `<n>.seg.tmp` is what the record seals takes its
-place, its index deleted before and written after; any other file ending `.tmp` is taken away. A log only looked at, by
+record says no bytes is deleted with its index, and one for which `pending/<n>.seg` is what the record seals takes its
+place, its index deleted before and written after; any other file of `pending` is taken away. Every file of the archive
+is written in its folder `pending`, made durable, and moved to its place, so what a stop left half written is found by
+listing that folder alone, empty when nothing stopped, and opening costs nothing more as the archive grows. A log only looked at, by
 `check --log`, `why`, `person`, `--at`, finishes the same in memory and writes nothing. A record of a segment whose file
 is not there, while its `bytes` say one is, is damage.
 
@@ -290,8 +292,8 @@ deletes, so nothing of them is read. The chain holds as it was.
 A program that says how long its log is kept, `log keep 2.years`, has the events of the archive that are older removed,
 and only those that hold nothing of a person's that still opens: no sealed value whose key the log still holds. Once the
 last event of an archived segment is older than that, the segment, held first to the length and hash its last record
-says, is written again without those events, its frames other than events kept, to its name and `.tmp`, made durable and
-renamed over it, with its index; the record of kind 2 says what it holds now. A segment that changed in the archive is
+says, is written again without those events, its frames other than events kept, to `pending/<n>.seg`, made durable and
+moved over it, with its index; the record of kind 2 says what it holds now. A segment that changed in the archive is
 damage, and is never sealed again. A segment from which every frame is removed is deleted with its index. Removing events breaks
 the count of frames inside a segment, and nothing reads it there: the chain says where each segment begins. A
 segment from which a retention removed nothing is not read again until what its kept events depend on changes: a key of

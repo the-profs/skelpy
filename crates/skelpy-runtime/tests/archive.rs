@@ -262,9 +262,11 @@ fn what_a_stop_left_half_done_in_the_archive_is_finished_when_the_log_opens() {
     let looked = World::reading(&prog, &path).expect("it reads");
     assert_eq!(seqs(&looked), (1..=201).collect::<Vec<_>>());
     // What is beside a segment that no record seals is taken away.
-    let beside = archive.join(format!("{:016}.seg.tmp", now[0].first));
+    let pending = archive.join("pending");
+    std::fs::create_dir_all(&pending).expect("a folder");
+    let beside = pending.join(format!("{:016}.seg", now[0].first));
     std::fs::write(&beside, b"SKS1 half written").expect("written");
-    let stray = archive.join(format!("{:016}.seg.tmp", 999_999));
+    let stray = pending.join(format!("{:016}.idx", 999_999));
     std::fs::write(&stray, b"SKS1 half written").expect("written");
     let world = opened(&prog, &path);
     assert!(!beside.exists(), "what no record seals is taken away");

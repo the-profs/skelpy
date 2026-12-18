@@ -16,6 +16,7 @@
 {"file":"flows/examples/notes/notes.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","n: Int","body: Text"],"legacy":""}]}
 {"file":"flows/examples/register/register.sky","records":[{"name":"Order","version":1,"hash":"","fields":["id: Id","customer: Text","total: Money[eur]","internal_cost: Money[eur]"],"legacy":""}]}
 {"file":"flows/examples/rooms/rooms.sky","records":[{"name":"Room","version":1,"hash":"","fields":["id: Id","title: Text","seats: Int"],"legacy":""}]}
+{"file":"flows/logs/archive-found/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","personal body: Text"],"legacy":""}]}
 {"file":"flows/logs/archive/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","personal body: Text"],"legacy":""}]}
 {"file":"flows/logs/checkpoint/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal text: Text"],"legacy":""}]}
 {"file":"flows/logs/file/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal text: Text"],"legacy":""}]}
