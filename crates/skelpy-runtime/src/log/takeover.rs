@@ -8,7 +8,7 @@ use super::keys::{Keys, lock_value, subject_of};
 use super::old::{Form, read_old};
 use super::store::{Checkpoint, Store};
 use crate::world::serve::token_key;
-use skelpy_core::log::event::LOG_FORMAT;
+use skelpy_core::log::event::STORE_FORMAT;
 use skelpy_core::log::frame::{Damage, Found, frame_kind, framed, legacy_frames, read_value_frame, scan_frames};
 use skelpy_core::value::{Rec, Value, hex};
 use std::path::{Path, PathBuf};
@@ -247,7 +247,7 @@ fn today(root: &Value, frames: &[Value], keys: &mut Keys, gone: &impl Fn(&str) -
         Some(Value::Int(format)) => *format,
         _ => 1,
     };
-    let again = format < LOG_FORMAT;
+    let again = format < STORE_FORMAT;
     let mut accounts: Vec<(Arc<str>, Value)> = match root.field("accounts") {
         Some(Value::Rec(accounts)) => {
             accounts.iter().map(|(token, id)| (Arc::from(hashed(token)), id.clone())).collect()
@@ -288,7 +288,7 @@ fn today(root: &Value, frames: &[Value], keys: &mut Keys, gone: &impl Fn(&str) -
         ("events", Value::List(Vec::new().into())),
     ];
     if again {
-        set.extend([("format", Value::Int(LOG_FORMAT)), ("salt", Value::text(hex(&salt())))]);
+        set.extend([("format", Value::Int(STORE_FORMAT)), ("salt", Value::text(hex(&salt())))]);
     }
     let old = match root {
         Value::Rec(rec) => rec.fields(),

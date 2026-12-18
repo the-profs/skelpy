@@ -121,7 +121,7 @@ A `.sky` file is a module: its declarations, each on a line of its own.
 module := bom? space? (items space?)? end_comment?
 items = item (/ item)*
 item = "export"? declaration | "export"? import | use | test | migrate | every | tenant | relation | retired
-  | invariant
+  | invariant | log_keep
 declaration = shared | replica | record_declaration | enum | view_declaration | message | pure | effect | flow | secret
   | gate | purpose
 import = "import" module_path imported?
@@ -163,6 +163,7 @@ relation = "relation" ~ name "of" qname "in" qname "by" name ("across" "tenants"
 retired = "retired" ~ qname ("," qname)*
 purpose = "purpose" ~ name plain
 invariant = "invariant" ~ value
+log_keep = "log" ~ "keep" duration
 ```
 
 What runs:

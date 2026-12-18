@@ -275,7 +275,7 @@ A row of `memberships` ties its `person` to the project its `project` names, wit
 
 ## What gets committed
 
-The log is append-only. A successful effect adds one event. A call of another effect stays in that same event: a `reject` anywhere in the chain appends nothing. A write of a row records that row, not the rest of the collection. Commits that are ready in the same turn share one `fsync`, and the acknowledgement is sent after it. Compaction rewrites the file, and so does `forget`, because both change bytes that were already written. The folded state, the patches, and `skelpy dev --at` read that log. The device does not download it.
+The log is append-only. A successful effect adds one event. A call of another effect stays in that same event: a `reject` anywhere in the chain appends nothing. A write of a row records that row, not the rest of the collection. Commits that are ready in the same turn share one `fsync`, and the acknowledgement is sent after it. Nothing compacts it. A `forget` rewrites only the segments that hold the person's events. Old segments move to an archive beside the log, each sealed by the hash of its file and the record before it, and a program that says `log keep 2.years` has the events of the archive older than that removed, when they hold nothing of a person's. The folded state, the patches, and `skelpy dev --at` read that log. The device does not download it.
 
 ## Brackets
 

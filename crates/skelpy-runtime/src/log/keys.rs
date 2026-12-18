@@ -223,6 +223,21 @@ pub fn subject_of(whose: &Value, until: Option<i64>) -> Option<String> {
     })
 }
 
+/// Whether a value as the log keeps it holds a person's value that still opens: one sealed with a key the log still
+/// holds, and, of one kept for a time, whose day has not ended by `now`. An event that holds none holds nothing of a
+/// person's, which a retention may remove.
+#[must_use]
+pub fn opens_personal(value: &Value, keys: &Keys, now: i64) -> bool {
+    value.any(&|item| match item {
+        Value::Locked(locked) => {
+            locked.until.is_none_or(|until| until > now)
+                && subject_of(&locked.subject, locked.until).is_some_and(|subject| keys.get(&subject).is_some())
+        }
+        Value::Personal(_) => true,
+        _ => false,
+    })
+}
+
 // A nonce of 12 bytes, never one given before: the system's randomness, asked for 4 KiB at a time and given out in
 // pieces that are never given again, so sealing a person's value does not ask the system each time.
 fn nonce() -> [u8; 12] {

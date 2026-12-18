@@ -9,8 +9,9 @@ use super::store::read_root;
 use super::takeover::{key_bytes, take_over, take_over_copy};
 use std::path::{Path, PathBuf};
 
-// The parts of a store a copy replaces: what it holds, and not its keys, its lock, or who holds it.
-const PARTS: [&str; 3] = ["root", "segments", "checkpoints"];
+// The parts of a store a copy replaces: what it holds, and not its keys, its lock, or who holds it. A copy without an
+// archive leaves the log without one.
+const PARTS: [&str; 4] = ["root", "segments", "checkpoints", "archive"];
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
@@ -108,7 +109,9 @@ pub fn restore(log: &Path, copy: &Path) -> Result<(), String> {
         }
     }
     for part in PARTS {
-        swap(&made.join(part), &log.join(part))?;
+        if made.join(part).exists() {
+            swap(&made.join(part), &log.join(part))?;
+        }
     }
     for part in PARTS {
         let old = with_suffix(&log.join(part), ".old");

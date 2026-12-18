@@ -435,6 +435,8 @@ pub struct World {
     writing: crossing::Flying,
     written: HashMap<String, Result<crate::outside::Written, (String, bool)>>,
     rerun: Option<HashMap<String, Result<crate::outside::Answer, String>>>,
+    // Of a log read whose archive no longer holds every event, what the state at an instant is worked out from.
+    rewinding: Option<journal::Rewinding>,
     // Whether the call now running is one run again with an answer.
     again: bool,
     // What makes the call about to run, should it wait off the world; the ticket of the last call that did; and the jobs
@@ -568,6 +570,7 @@ impl World {
             writing: crossing::Flying::default(),
             written: HashMap::new(),
             rerun: None,
+            rewinding: None,
             again: false,
             made_by: call::Origin::Reply,
             last_suspended: None,

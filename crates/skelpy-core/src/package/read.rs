@@ -602,6 +602,7 @@ fn assert_package(items: &[Item]) -> Out<()> {
                 | ItemKind::Flow(_)
                 | ItemKind::Gate(_)
                 | ItemKind::Every(_)
+                | ItemKind::LogKeep(_)
         ) {
             return fail(&item.span, format!("a package cannot declare {kind}"));
         }

@@ -11,7 +11,7 @@ _module_3: (items _module_2)?
 _module_4: END_COMMENT?
 items: item _items_1
 _items_1: (NEW_LINE item)*
-item: "export" SPACE declaration | declaration | "export" SPACE import | import | use | test | migrate | every | tenant | relation | retired | invariant
+item: "export" SPACE declaration | declaration | "export" SPACE import | import | use | test | migrate | every | tenant | relation | retired | invariant | log_keep
 declaration: shared | replica | record_declaration | enum | view_declaration | message | pure | effect | flow | secret | gate | purpose
 shared: "shared" SPACE NAME _shared_1 _module_2 "=" _module_2 value _shared_2
 _shared_1: (_module_2 ":" _module_2 type)?
@@ -451,6 +451,7 @@ relation: "relation" LINE_SPACE NAME SPACE "of" SPACE qname SPACE "in" SPACE qna
 _relation_1: (SPACE "across" SPACE "tenants")?
 retired: "retired" LINE_SPACE qname _was_1
 invariant: "invariant" LINE_SPACE value
+log_keep: "log" LINE_SPACE "keep" SPACE DURATION
 view: _module_1 _view_1 _view_2 _view_1
 _view_1: view_space?
 _view_2: setup _view_1 template_slot | screen_setup _view_1 template_nothing | template_slot _view_1 setup | template_nothing _view_1 screen_setup

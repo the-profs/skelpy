@@ -9,7 +9,7 @@ bom ::= "\uFEFF"
 space ::= ([\t-\n\r ] | comment)+
 comment ::= "//" [^\n\r]* [\n\r]
 items ::= item (new-line item)*
-item ::= "export" space declaration | declaration | "export" space import | import | use | test | migrate | every | tenant | relation | retired | invariant
+item ::= "export" space declaration | declaration | "export" space import | import | use | test | migrate | every | tenant | relation | retired | invariant | log-keep
 declaration ::= shared | replica | record-declaration | enum | view-declaration | message | pure | effect | flow | secret | gate | purpose
 shared ::= "shared" space name (space? ":" space? type)? space? "=" space? value (space was)?
 name ::= [A-Z_j-kqw-z] name-1 | [a] name-2 | [b] name-3 | [c] name-4 | [d] name-5 | [e] name-6 | [f] name-7 | [g] name-8 | [h] name-9 | [i] name-10 | [l] name-11 | [m] name-12 | [n] name-13 | [o] name-14 | [p] name-15 | [r] name-16 | [s] name-17 | [t] name-18 | [u] name-19 | [v] name-20
@@ -1505,4 +1505,5 @@ tenant ::= "tenant" line-space capital-name (space? "." space? name)* space "mem
 relation ::= "relation" line-space name space "of" space qname space "in" space qname space "by" space name (space "across" space "tenants")?
 retired ::= "retired" line-space qname (space? "," space? qname)*
 invariant ::= "invariant" line-space value
+log-keep ::= "log" line-space "keep" space duration
 end-comment ::= "//" [^\n\r]*

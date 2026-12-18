@@ -231,6 +231,33 @@ impl World {
         let events: Vec<Event> = self.history()?.into_iter().take_while(|event| event.time <= until).collect();
         let fresh = World::new(self.prog.clone(), super::Ids::Random);
         self.st.shared = fresh.st.shared;
+        // A log whose archive no longer holds every event is worked out from the newest checkpoint at or before the
+        // instant, when no event between was removed.
+        if let Some(rewinding) = self.rewinding.take() {
+            let start = rewinding.points.iter().find(|point| point.time <= until).cloned();
+            let gap = start.as_ref().is_none_or(|start| {
+                rewinding.removed.iter().any(|(last, first_time)| {
+                    i64::try_from(*last).unwrap_or(i64::MAX) > start.seq && *first_time <= until
+                })
+            });
+            self.rewinding = Some(rewinding);
+            let Some(start) = start.filter(|_| !gap) else {
+                return Err(
+                    "the log no longer holds every event before that instant, as its program keeps events with nothing of a person's in them for a time".into(),
+                );
+            };
+            let schema: HashMap<&str, i64> = start.schema.iter().map(|(name, version)| (name, *version)).collect();
+            for (name, value) in start.shared.iter() {
+                if let Some(&at) = self.c.shared_at.get(name) {
+                    self.st.shared[at] = self.migrate(value.clone(), &schema);
+                }
+            }
+            let after: Vec<Event> = events.into_iter().filter(|event| event.seq > start.seq).collect();
+            self.fold(&after);
+            self.reindex();
+            self.st.unsee();
+            return Ok(());
+        }
         self.fold(&events);
         self.reindex();
         self.st.unsee();
@@ -511,6 +538,18 @@ fn waiting(prog: &Program, effect: &str, args: &[Value], what: &str) -> Option<S
     })
 }
 
+/// Of a log read whose archive no longer holds every event: the checkpoints it may be worked out from, the newest
+/// first, and each segment events were removed from, by its last event and the time of its first.
+pub(crate) struct Rewinding {
+    points: Vec<CheckpointData>,
+    removed: Vec<(u64, i64)>,
+}
+
+// The time of the first event of a segment of the archive, as its first record says.
+fn archive_first_time(archive: &crate::log::archive::Archive, first: u64) -> i64 {
+    archive.records().iter().find(|record| record.first == first).map_or(i64::MIN, |record| record.first_time)
+}
+
 impl World {
     /// A program reading a log as a server opens it, without its lock and without running what waits in it: the world
     /// it makes, or each thing of the log the program refuses, a line each.
@@ -554,18 +593,54 @@ impl World {
         Ok(world)
     }
 
-    // A store read as `reading` reads a log: every event, opened with the keys beside it, and nothing written.
+    // A store read as `reading` reads a log: every event, opened with the keys beside it, and nothing written; its
+    // archive held to its seal, each segment to its hash. A log whose archive no longer holds every event is folded
+    // from the newest checkpoint after which none was removed, and every event it holds is its history.
     fn looking(prog: &Arc<Program>, path: &std::path::Path) -> Result<World, Vec<String>> {
         let shown = |err: &dyn std::fmt::Display| vec![format!("{}: {err}", path.display())];
-        let (_, opened) =
+        let (store, opened) =
             crate::log::store::Store::open(path, crate::log::store::Reading::Look).map_err(|err| shown(&err))?;
         readable(prog, &opened.root)?;
+        if let Some(archive) = store.archive() {
+            archive.check_files().map_err(|err| shown(&err))?;
+        }
         let keys = crate::log::keyfile::KeyFile::open(&path.join("keys")).map_err(|err| shown(&err))?;
-        let events = events_of(prog, &opened.frames, keys.keys())?;
+        let mut events = events_of(prog, &opened.frames, keys.keys())?;
         let mut world = World::new(prog.clone(), super::Ids::Random);
         world.delivery.auto = false;
         world.keys = keys.keys().clone();
-        world.read_whole(&opened.root, None, events)?;
+        let Some(archive) = store.archive().filter(|archive| archive.removed_any()) else {
+            world.read_whole(&opened.root, None, events)?;
+            return Ok(world);
+        };
+        let removed: Vec<(u64, i64)> = archive
+            .segments()
+            .iter()
+            .filter(|one| one.removed)
+            .map(|one| (one.last_seq, archive_first_time(archive, one.first)))
+            .collect();
+        let mut points: Vec<CheckpointData> = Vec::new();
+        for one in store.checkpoints().map_err(|err| shown(&err))? {
+            let Ok(value) = open_value(&one.value, keys.keys()) else { continue };
+            let Some(start) = skelpy_core::log::checkpoint::checkpoint_of(&value) else { continue };
+            if u64::try_from(start.seq).ok() == Some(one.seq) {
+                points.push(super::checkpoint::renamed(prog, &start));
+            }
+        }
+        points.sort_by_key(|point| std::cmp::Reverse(point.seq));
+        let after_removed = |seq: i64| removed.iter().any(|(last, _)| i64::try_from(*last).unwrap_or(i64::MAX) > seq);
+        let Some(start) = points.iter().find(|point| !after_removed(point.seq)).cloned() else {
+            return Err(shown(
+                &"no checkpoint of the log reads, and its archive no longer holds every event, as the program keeps them for a time: put back a copy with skelpy restore",
+            ));
+        };
+        let before: Vec<Event> = events.iter().filter(|event| event.seq <= start.seq).cloned().collect();
+        events.retain(|event| event.seq > start.seq);
+        world.read_whole(&opened.root, Some(&start), events)?;
+        let mut log = before;
+        log.append(&mut world.st.log);
+        world.st.log = log;
+        world.rewinding = Some(Rewinding { points, removed });
         Ok(world)
     }
 

@@ -587,6 +587,8 @@
 {"file":"flows/examples/stock/stock.sky","pure":"after_buy","args":[],"value":"020400000000000000"}
 {"file":"flows/examples/stock/stock.sky","pure":"after_buy","args":[],"value":"020400000000000000"}
 {"file":"flows/examples/stock/stock.sky","pure":"after_buy","args":[],"value":"020400000000000000"}
+{"file":"flows/logs/archive/app.sky","shared":"notes","value":"0600000000"}
+{"file":"flows/logs/archive/app.sky","shared":"n","value":"020000000000000000"}
 {"file":"flows/logs/checkpoint/app.sky","shared":"notes","value":"0600000000"}
 {"file":"flows/logs/checkpoint/app.sky","shared":"count","value":"020000000000000000"}
 {"file":"flows/logs/file/app.sky","shared":"notes","value":"0600000000"}

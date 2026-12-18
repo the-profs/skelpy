@@ -84,6 +84,7 @@ today's.
 | `forgotten` | The people forgotten, each as the 32 small hex digits of their `Id` |
 | `keys` | In a log of format 3, the people's keys by the hex of their `Id`; in no other |
 | `snapshot` | In a log of 0.1, `none`. One that holds a value is a log compacted, which no command made, and is not read |
+| `archive` | In a store with an archive, `{records, link}`: how many records its chain held, and the link of the last, as 64 small hex digits, when the root was last written ([the archive](#the-archive)); in no other |
 
 ## An event
 
@@ -189,7 +190,8 @@ is damage, and the log is not read. A `forget`, once its event is on disk, takes
 segment that holds an event it clears again, whole, to the segment's name and `.tmp`, made durable and renamed over it:
 the index of a full one is deleted before and written after, and an index that is not there, or does not say where an
 event is, is made again from its segment. A copy is
-the root, the checkpoints, and the segments, the last up to its last frame that reads.
+the root, the checkpoints, the segments, the last up to its last frame that reads, and the archive, whose chain it
+holds and whose links a reader checks.
 
 A log in another form is taken over when it is opened: its frames, its checkpoints, and its keys are written to a store
 in `app.sky.log.new`, which is then renamed into its place. The people who came after it was last written whole go into
@@ -201,6 +203,59 @@ its checkpoints, which hold its values as they were; the old log is kept beside 
 key of a person whose forget the log holds is not taken. A store left half made, as when the process stopped, is made
 again from the old log, which stays where it was until the store is whole; a store whole whose old log was set aside, or
 old keys that were not yet deleted, are finished by the next process that opens the log.
+
+## The archive
+
+A store whose log grew past its checkpoints moves its old segments to `archive/`, where nothing appends to them. A
+segment is archived once each of its frames comes before the oldest checkpoint kept, so a server that opens the log, from
+either checkpoint, reads none of it; and once it is full, never the last. It is moved whole, `archive/<n>.seg` beside
+`archive/<n>.idx`, the same bytes, made durable, and its record is appended to the chain.
+
+`archive/chain` is `SKA1`, `53 4B 41 31`, then records of 144 bytes, one for each archiving of a segment and one for each
+time a retention removed events from it, in the order they were made:
+
+| Bytes | What |
+| --- | --- |
+| 0 | `kind`: 1, a segment archived; 2, events removed from one |
+| 1–7 | Zeros |
+| 8 | `first`, the number of the segment's first frame, a `u64` |
+| 16 | `frames`, how many frames it held when it was archived, a `u64`: the next segment begins at `first + frames` |
+| 24, 32 | The `seq` of its first and of its last event when it was archived, `u64`s; 0 when it held none |
+| 40, 48 | The `time` of its first and of its last event when it was archived, `i64`s |
+| 56 | `events`, how many events it held when it was archived, a `u64` |
+| 64 | `kept`, how many it holds now, a `u64`: `events` in a record of kind 1 |
+| 72 | `bytes`, the length of its file now, a `u64`; 0 when every frame was removed, and the files are deleted |
+| 80 | `hash`, the SHA-256 of its file now, 32 bytes; of no bytes when the files are deleted |
+| 112 | `link`, the SHA-256 of the link of the record before, 32 zeros for the first, then bytes 0 to 111 of this record |
+
+The link of the last record seals the archive: each record holds the hash of its segment and the link of the one before
+it, so a segment changed, removed, or put back in another order, and a record changed or taken away, are told by the
+links. The root holds the link of the last record and how many there were when it was last written, so a chain cut back
+is told too: the records the root counts must be there, and the last of them have its link. A record after them is one
+whose root a stop did not write, and is kept. The segments of the records follow each other, the first at frame 1 and
+each at the `first + frames` of the one before, the last segment of the archive followed by the first of `segments/`. A
+segment whose file is in the archive with no record is one a stop moved before its record was written, and its record is
+written when the log is next opened to be written. A record of a segment whose file is not there, while its `bytes` say
+one is, is damage.
+
+A `forget` does not write an archived segment again: a person's values there are sealed with their keys, which it
+deletes, so nothing of them is read. The chain holds as it was.
+
+A program that says how long its log is kept, `log keep 2.years`, has the events of the archive that are older removed,
+and only those that hold nothing of a person's that still opens: no sealed value whose key the log still holds. Once the
+last event of an archived segment is older than that, the segment is written again without those events, its frames
+other than events kept, to its name and `.tmp`, made durable and renamed over it, with its index; the record of kind 2
+says what it holds now. A segment from which every frame is removed is deleted with its index. Removing events breaks
+the count of frames inside a segment, and nothing reads it there: the chain says where each segment begins. A
+`forget` makes the segments that held the person's events, when they are that old, have their events removed again.
+
+Such a program keeps a checkpoint in the archive too: when segments are archived, the oldest checkpoint kept is copied
+to `archive/<n>.ckp`, as it is, and stands after them. The checkpoints of the archive that are older than the newest one
+older than the time the log keeps are deleted. A log is read from the newest checkpoint that reads, of `checkpoints/` and
+then of the archive, and the frames after it; from no checkpoint only when no event was ever removed. A checkpoint after
+which events were removed is not read from, and the log of such a program whose checkpoints do not read is refused,
+with what to do. The state at an instant is worked out from the newest checkpoint at or before it, and is refused when
+events between were removed.
 
 ## A checkpoint
 
@@ -270,3 +325,4 @@ only, and took over a lock whose process was gone.
 | 2 | The people of the devices, the ids of calls, and the tokens hashed |
 | 3 | The salt, which makes a frame sum right in its place only; the people's keys kept in the log, and their values as they are |
 | 4 | Each person's value sealed with their key, which is kept apart, in the keys; a value kept for a time sealed with the key of its day |
+| 5 | The archive of a store, sealed by its chain, which the root anchors; a store without one is still written in format 4 |

@@ -210,6 +210,8 @@ pub struct Program {
     pub renames: Ordered<String>,
     /// The names the log knew that the program gave up.
     pub retired: Ordered<()>,
+    /// How long the log keeps the events that hold nothing of a person's, in milliseconds, when the program says.
+    pub log_keep: Option<i64>,
     /// The names each screen keeps for its window.
     pub windows: Ordered<Ordered<WindowName>>,
     /// The shared names and flows a screen reads, and of a shared record the fields it reads, or none for all.

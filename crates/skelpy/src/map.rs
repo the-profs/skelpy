@@ -906,6 +906,14 @@ pub fn program_map(prog: &Program) -> ProgramMap {
 // when where a value can go changes, so `--diff` shows a review exactly that.
 fn guarantees_of(prog: &Program, screens: &[ScreenMap], state: &[StateMap]) -> Vec<String> {
     let mut out = tenant_guarantees(prog);
+    // How long the log keeps what it holds, which a review reads with the records of processing.
+    if let Some(keep) = prog.log_keep {
+        #[allow(clippy::cast_precision_loss)]
+        let keep = show_duration(keep as f64);
+        out.push(format!(
+            "the log keeps the events that hold nothing of a person's for {keep}, and then removes them from its archive; a person's are kept until their forget"
+        ));
+    }
     // Who a relation lets in changes as its rows do, so a review reads which effects write them.
     for relation in prog.relations.values() {
         let by = state.iter().find(|one| one.name == relation.collection).map(|one| one.changed_by.clone());

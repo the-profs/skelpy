@@ -225,6 +225,7 @@ pub fn item_kind(item: &ItemKind) -> &'static str {
         ItemKind::Record(ast::Record { .. }) => "record",
         ItemKind::Purpose(ast::Purpose { .. }) => "purpose",
         ItemKind::Retired(_) => "retired",
+        ItemKind::LogKeep(_) => "log keep",
         ItemKind::Migrate(ast::Migrate { .. }) => "migrate",
         ItemKind::View(ast::View { .. }) => "view",
         ItemKind::Message(ast::Message { .. }) => "message",
@@ -582,6 +583,12 @@ impl Parser {
             }
         }
         let word = self.word_at(0).map(str::to_string);
+        // `log keep 2.years`: words only where an item starts.
+        if word.as_deref() == Some("log") && self.is_id_at(1, "keep") && self.on_line_at(1) {
+            self.i += 2;
+            let keep = self.duration()?;
+            return Ok(item(t.span, ItemKind::LogKeep(keep)));
+        }
         // `tenant Company members Member`: a word only where an item starts.
         if word.as_deref() == Some("tenant")
             && self.is_id_tok(1)

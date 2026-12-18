@@ -120,6 +120,7 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     found.attempt(check_components(&prog));
     found.attempt(check_was(&mut prog));
     found.attempt(check_retired(&mut prog));
+    found.attempt(settle_log_keep(&mut prog));
     found.settle()?;
     let screens: Vec<usize> = prog.screens.values().copied().collect();
     for at in screens {
@@ -282,6 +283,37 @@ fn check_was(prog: &mut Program) -> Result<()> {
     }
     for (old, now) in renames {
         prog.renames.insert(old, now);
+    }
+    Ok(())
+}
+
+/// The least time a log keeps its events, as long as the ids of calls and the keys of gates are kept, so a call sent
+/// again finds its answer in the log.
+pub const LOG_KEEP_LEAST: f64 = 30.0 * 86_400_000.0;
+
+// `log keep 2.years`, once in a program, for thirty days at least.
+fn settle_log_keep(prog: &mut Program) -> Result<()> {
+    let mut said: Option<&Span> = None;
+    for item in &prog.items {
+        let ItemKind::LogKeep(keep) = &item.kind else { continue };
+        if let Some(first) = said {
+            return fail_help(
+                &item.span,
+                "a program says once how long its log is kept",
+                format!("the first is on line {}", first.line),
+            );
+        }
+        said = Some(&item.span);
+        if *keep < LOG_KEEP_LEAST {
+            return fail_help(
+                &item.span,
+                "a log keeps its events thirty days at least, as long as the ids of calls and the keys of gates",
+                "log keep 30.days",
+            );
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let ms = *keep as i64;
+        prog.log_keep = Some(ms);
     }
     Ok(())
 }

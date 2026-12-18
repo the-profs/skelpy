@@ -10,11 +10,12 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::Path;
 
-// The format of the log a store holds.
+// The format of the log a store holds, and of one that holds an archive too.
 const FORMAT: i64 = 4;
+const ARCHIVED: i64 = 5;
 
-/// The text of a store: a line for its root, each frame after it in order, each checkpoint, each key, and each forget
-/// begun and not ended, as a case says them; or what in it does not read.
+/// The text of a store: a line for its root, its archive when it has one, each frame after it in order, each
+/// checkpoint, each key, and each forget begun and not ended, as a case says them; or what in it does not read.
 pub fn read(folder: &Path) -> Result<String, String> {
     let keys = keys(&folder.join("keys"))?;
     let mut out = String::new();
@@ -27,12 +28,21 @@ pub fn read(folder: &Path) -> Result<String, String> {
         return Err("root: its k is not skelpy-log".to_string());
     }
     sorted(&root, "root")?;
-    if int_field(&root, "format") != Some(FORMAT) {
-        return Err(format!(
-            "root: a log of format {}, and a store is of format {FORMAT}",
-            root.field("format").map_or_else(|| "none".to_string(), Value::text)
-        ));
+    // A store with an archive is of format 5 and its root holds the archive's anchor; one without is of format 4.
+    match (int_field(&root, "format"), root.field("archive").is_some()) {
+        (Some(FORMAT), false) | (Some(ARCHIVED), true) => {}
+        (Some(FORMAT), true) => {
+            return Err(format!("root: an archive in a log of format {FORMAT}, which is of format {ARCHIVED}"));
+        }
+        (Some(ARCHIVED), false) => return Err(format!("root: a log of format {ARCHIVED} without its archive")),
+        _ => {
+            return Err(format!(
+                "root: a log of format {}, and a store is of format {FORMAT}, or {ARCHIVED} with an archive",
+                root.field("format").map_or_else(|| "none".to_string(), Value::text)
+            ));
+        }
     }
+    let anchor = anchor(&root)?;
     // Each device by the hash of its token, never the token, and each person forgotten by their `Id`.
     if let Some(Value::Rec(_, accounts)) = root.field("accounts") {
         for (hash, id) in accounts {
@@ -51,15 +61,25 @@ pub fn read(folder: &Path) -> Result<String, String> {
         return Err(format!("root: {} is forgotten, and is not an Id", person.text()));
     }
     let salt = salt(&root)?;
-    let mut reader = Events { keys: &keys, seq: 0, time: i64::MIN, frames: 0 };
+    let mut reader = Events { keys: &keys, seq: 0, time: i64::MIN, frames: 0, gap: false, removed: false };
     let _ = writeln!(out, "root {}", root.text());
+    let archived = if anchor.is_some() || folder.join("archive").is_dir() {
+        archive(&folder.join("archive"), anchor, &salt, &mut reader, &mut out)?
+    } else {
+        Vec::new()
+    };
     segments(&folder.join("segments"), &salt, &mut reader, &mut out)?;
     // The root says where the log stood when it was last written whole, and its frames are all still after it.
     let whole = int_field(&root, "seq").ok_or("root: it has no seq")?;
     if whole > reader.seq {
         return Err(format!("root: written whole at event {whole}, and the log has {}", reader.seq));
     }
-    checkpoints(&folder.join("checkpoints"), reader.frames, reader.seq, &mut out)?;
+    let kept = names(&folder.join("checkpoints"))?;
+    if kept.len() > 2 {
+        return Err(format!("checkpoints: {} of them, and two are kept", kept.len()));
+    }
+    checkpoints(&folder.join("checkpoints"), &kept, "", reader.frames, reader.seq, &mut out)?;
+    checkpoints(&folder.join("archive"), &archived, "archived ", reader.frames, reader.seq, &mut out)?;
     for (subject, _) in sorted_keys(&keys) {
         let _ = writeln!(out, "key {subject}");
     }
@@ -135,8 +155,12 @@ struct Events<'a> {
     // The last event read, and its time.
     seq: i64,
     time: i64,
-    // How many frames after the root were read.
+    // How many frames after the root were read, or, after a segment of the archive, where the chain says it ends.
     frames: u64,
+    // Whether the next event may come after a gap, as it may after events removed; and whether the segment being read
+    // is one they were removed from.
+    gap: bool,
+    removed: bool,
 }
 
 impl Events<'_> {
@@ -150,7 +174,8 @@ impl Events<'_> {
             Some(other) => Err(format!("frame {at}: a frame whose k is {other}")),
             None => {
                 let seq = int_field(value, "seq").ok_or_else(|| format!("frame {at}: an event without its seq"))?;
-                if seq != self.seq + 1 {
+                let follows = if self.gap { seq > self.seq } else { seq == self.seq + 1 };
+                if !follows {
                     return Err(format!("frame {at}: event {seq} after event {}", self.seq));
                 }
                 let time = int_field(value, "time").ok_or_else(|| format!("event {seq}: no time"))?;
@@ -162,6 +187,7 @@ impl Events<'_> {
                 }
                 self.seq = seq;
                 self.time = time;
+                self.gap = self.removed;
                 let opened = self.opened(value).map_err(|why| format!("event {seq}: {why}"))?;
                 Ok((format!("#{seq} {}", opened.text()), Some(seq)))
             }
@@ -243,48 +269,347 @@ fn segments(folder: &Path, salt: &[u8; 16], events: &mut Events, out: &mut Strin
         let last = at + 1 == count;
         let number = &name[..name.len() - ".seg".len()];
         let bytes = std::fs::read(folder.join(name)).map_err(|err| format!("{name}: {err}"))?;
-        let body = framed(&bytes, *b"SKS1", name)?;
-        let first = u64_at(body, 0).ok_or_else(|| format!("{name}: no number"))?;
-        if number.len() != 16 || number.parse::<u64>() != Ok(first) {
-            return Err(format!("{name}: its first frame is {first}"));
-        }
-        if first != events.frames + 1 {
-            return Err(format!("{name}: it begins at frame {first}, after frame {}", events.frames));
-        }
-        let mut place = 12;
-        let mut index = Vec::new();
-        while place < bytes.len() {
-            match frame(&bytes[place..], Some(salt)) {
-                Ok((value, length)) => {
-                    let (line, seq) = events.line(&value)?;
-                    out.push_str(&line);
-                    out.push('\n');
-                    if let Some(seq) = seq.and_then(|seq| u64::try_from(seq).ok()) {
-                        index.push((seq, place as u64));
-                    }
-                    place += length;
-                }
-                // A write a crash cut, never answered, at the end of the last segment: nothing reads after it.
-                Err(why) if last && !reads_after(&bytes[place..], salt) => {
-                    let _ = writeln!(out, "cut {} bytes, {why}", bytes.len() - place);
-                    break;
-                }
-                Err(why) => return Err(format!("{name}: frame {}: {why}", events.frames + 1)),
-            }
-        }
+        let held = segment(name, number, &bytes, salt, events, last, out)?;
         if !last {
-            let idx =
-                std::fs::read(folder.join(format!("{number}.idx"))).map_err(|err| format!("{number}.idx: {err}"))?;
-            let written: Vec<(u64, u64)> = idx
-                .chunks(16)
-                .map(|pair| (u64_at(pair, 0).unwrap_or(u64::MAX), u64_at(pair, 8).unwrap_or(u64::MAX)))
-                .collect();
-            if idx.len() % 16 != 0 || written != index {
-                return Err(format!("{number}.idx: it is not the events of its segment and their places"));
-            }
+            indexed(folder, number, number, &held)?;
         }
     }
     Ok(())
+}
+
+// The frames of one segment, which begins at the frame after the last read, each read and its line written; and the
+// events it holds, each its `seq`, the place of its frame, and its `time`. Only the last segment may be cut at its end.
+fn segment(
+    name: &str,
+    number: &str,
+    bytes: &[u8],
+    salt: &[u8; 16],
+    events: &mut Events,
+    last: bool,
+    out: &mut String,
+) -> Result<Vec<(u64, u64, i64)>, String> {
+    let body = framed(bytes, *b"SKS1", name)?;
+    let first = u64_at(body, 0).ok_or_else(|| format!("{name}: no number"))?;
+    if number.len() != 16 || number.parse::<u64>() != Ok(first) {
+        return Err(format!("{name}: its first frame is {first}"));
+    }
+    if first != events.frames + 1 {
+        return Err(format!("{name}: it begins at frame {first}, after frame {}", events.frames));
+    }
+    let mut place = 12;
+    let mut held = Vec::new();
+    while place < bytes.len() {
+        match frame(&bytes[place..], Some(salt)) {
+            Ok((value, length)) => {
+                let (line, seq) = events.line(&value)?;
+                out.push_str(&line);
+                out.push('\n');
+                if let Some(seq) = seq.and_then(|seq| u64::try_from(seq).ok()) {
+                    held.push((seq, place as u64, events.time));
+                }
+                place += length;
+            }
+            // A write a crash cut, never answered, at the end of the last segment: nothing reads after it.
+            Err(why) if last && !reads_after(&bytes[place..], salt) => {
+                let _ = writeln!(out, "cut {} bytes, {why}", bytes.len() - place);
+                break;
+            }
+            Err(why) => return Err(format!("{name}: frame {}: {why}", events.frames + 1)),
+        }
+    }
+    Ok(held)
+}
+
+// The index of a segment: for each event it holds, in order, its `seq` and the place of its frame, two `u64`s.
+fn indexed(folder: &Path, number: &str, what: &str, held: &[(u64, u64, i64)]) -> Result<(), String> {
+    let idx = std::fs::read(folder.join(format!("{number}.idx"))).map_err(|err| format!("{what}.idx: {err}"))?;
+    let written: Vec<(u64, u64)> =
+        idx.chunks(16).map(|pair| (u64_at(pair, 0).unwrap_or(u64::MAX), u64_at(pair, 8).unwrap_or(u64::MAX))).collect();
+    let index: Vec<(u64, u64)> = held.iter().map(|&(seq, place, _)| (seq, place)).collect();
+    if idx.len() % 16 != 0 || written != index {
+        return Err(format!("{what}.idx: it is not the events of its segment and their places"));
+    }
+    Ok(())
+}
+
+// The anchor of the archive in the root, `{records, link}`: how many records the chain held, and the link of the last.
+fn anchor(root: &Value) -> Result<Option<(u64, [u8; 32])>, String> {
+    let Some(archive) = root.field("archive") else { return Ok(None) };
+    sorted(archive, "root: its archive")?;
+    let records = int_field(archive, "records")
+        .and_then(|records| u64::try_from(records).ok())
+        .ok_or_else(|| format!("root: an archive of {} records", archive.text()))?;
+    let link = text_field(archive, "link")
+        .and_then(unhex)
+        .ok_or_else(|| format!("root: an archive whose link is not 64 small hex digits, {}", archive.text()))?;
+    Ok(Some((records, link)))
+}
+
+// One record of the chain, of 144 bytes, as its table says it.
+#[derive(Clone, Debug)]
+struct Record {
+    kind: u8,
+    first: u64,
+    frames: u64,
+    seqs: (u64, u64),
+    times: (i64, i64),
+    events: u64,
+    kept: u64,
+    bytes: u64,
+    hash: [u8; 32],
+    link: [u8; 32],
+}
+
+// The records of `archive/chain`, after its magic, each checked against the link of the one before it.
+fn chain(bytes: &[u8]) -> Result<Vec<Record>, String> {
+    let body = framed(bytes, *b"SKA1", "archive/chain")?;
+    if body.len() % 144 != 0 {
+        return Err("archive/chain: a record cut short".to_string());
+    }
+    let mut records: Vec<Record> = Vec::new();
+    for (at, bytes) in body.chunks_exact(144).enumerate() {
+        let number = at + 1;
+        if bytes[1..8].iter().any(|byte| *byte != 0) {
+            return Err(format!("archive/chain: record {number} has other than zeros in its bytes 1 to 7"));
+        }
+        if !matches!(bytes[0], 1 | 2) {
+            return Err(format!("archive/chain: record {number} is of kind {}", bytes[0]));
+        }
+        let before = records.last().map_or([0; 32], |record| record.link);
+        let link = sha256(&[&before, &bytes[..112]].concat());
+        if link != bytes[112..144] {
+            return Err(format!("archive/chain: record {number} does not hold its link"));
+        }
+        let word = |at| u64_at(bytes, at).unwrap_or_default();
+        let (mut hash, mut written) = ([0; 32], [0; 32]);
+        hash.copy_from_slice(&bytes[80..112]);
+        written.copy_from_slice(&bytes[112..144]);
+        records.push(Record {
+            kind: bytes[0],
+            first: word(8),
+            frames: word(16),
+            seqs: (word(24), word(32)),
+            times: (word(40).cast_signed(), word(48).cast_signed()),
+            events: word(56),
+            kept: word(64),
+            bytes: word(72),
+            hash,
+            link: written,
+        });
+    }
+    Ok(records)
+}
+
+// The records the root counts are there, and the last of them has the link the root holds; a record after them is one
+// whose root a stop did not write. A root of no archive counts none.
+fn anchored(records: &[Record], anchor: Option<(u64, [u8; 32])>) -> Result<(), String> {
+    let (count, link) = anchor.unwrap_or((0, [0; 32]));
+    let Some(at) = count.checked_sub(1) else {
+        return if link == [0; 32] {
+            Ok(())
+        } else {
+            Err(format!("root: an archive of no records, whose link is {}", hex(&link)))
+        };
+    };
+    let record = usize::try_from(at)
+        .ok()
+        .and_then(|at| records.get(at))
+        .ok_or_else(|| format!("root: an archive of {count} records, and its chain holds {}", records.len()))?;
+    if record.link != link {
+        return Err(format!(
+            "root: an archive whose record {count} has the link {}, not {}",
+            hex(&record.link),
+            hex(&link)
+        ));
+    }
+    Ok(())
+}
+
+// A segment of the archive, as its records say it: its kind 1 record, and its latest.
+struct Archived {
+    then: Record,
+    now: Record,
+    removed: bool,
+}
+
+// The segments of the chain in order, the first at frame 1 and each at the `first + frames` of the one before; a
+// record of kind 2 is of a segment already archived, and holds as many events and frames as it did, and no more now.
+fn archived(records: &[Record]) -> Result<Vec<Archived>, String> {
+    let mut segments: Vec<Archived> = Vec::new();
+    let mut next = 1;
+    for (at, record) in records.iter().enumerate() {
+        let number = at + 1;
+        if record.kind == 1 {
+            if record.first != next {
+                return Err(format!(
+                    "archive/chain: record {number} archives frame {}, and frame {next} is next",
+                    record.first
+                ));
+            }
+            if record.frames == 0 {
+                return Err(format!("archive/chain: record {number} archives a segment of no frames"));
+            }
+            if record.kept != record.events {
+                return Err(format!(
+                    "archive/chain: record {number} archives {} events and keeps {}",
+                    record.events, record.kept
+                ));
+            }
+            next = record
+                .first
+                .checked_add(record.frames)
+                .ok_or_else(|| format!("archive/chain: record {number} has too many frames"))?;
+            segments.push(Archived { then: record.clone(), now: record.clone(), removed: false });
+        } else {
+            let segment = segments.iter_mut().find(|segment| segment.then.first == record.first).ok_or_else(|| {
+                format!(
+                    "archive/chain: record {number} removes events from frame {}, which is not archived",
+                    record.first
+                )
+            })?;
+            if record.events != segment.then.events || record.frames != segment.then.frames {
+                return Err(format!(
+                    "archive/chain: record {number} is not of the segment archived at frame {}",
+                    record.first
+                ));
+            }
+            if record.kept > record.events {
+                return Err(format!(
+                    "archive/chain: record {number} keeps {} of {} events",
+                    record.kept, record.events
+                ));
+            }
+            segment.now = record.clone();
+            segment.removed = true;
+        }
+    }
+    Ok(segments)
+}
+
+// The archive: its chain, checked against the root; a line for it and one for each record; then the frames of its
+// segments in order, each file what its latest record says; and the names of its checkpoints.
+fn archive(
+    folder: &Path,
+    anchor: Option<(u64, [u8; 32])>,
+    salt: &[u8; 16],
+    events: &mut Events,
+    out: &mut String,
+) -> Result<Vec<String>, String> {
+    let records = match std::fs::read(folder.join("chain")) {
+        Ok(bytes) => chain(&bytes)?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(err) => return Err(format!("archive/chain: {err}")),
+    };
+    anchored(&records, anchor)?;
+    let segments = archived(&records)?;
+    let (mut files, mut indexes, mut checkpoints) = (Vec::new(), Vec::new(), Vec::new());
+    for name in names(folder)? {
+        let (number, extension) = name.split_once('.').unwrap_or((&name, ""));
+        let numbered = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+        match extension {
+            _ if name == "chain" => {}
+            "seg" if numbered => files.push(name),
+            "idx" if numbered => indexes.push(number.to_string()),
+            "ckp" if numbered => checkpoints.push(name),
+            _ => return Err(format!("archive: a file {name}")),
+        }
+    }
+    let link = records.last().map_or([0; 32], |record| record.link);
+    let _ = writeln!(out, "archive {} records, {} segments, sealed {}", records.len(), segments.len(), hex(&link));
+    for (at, record) in records.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "archive record {}: kind {}, frames {}..{}, events {} of {}, {} bytes",
+            at + 1,
+            record.kind,
+            record.first,
+            record.first + record.frames - 1,
+            record.kept,
+            record.events,
+            record.bytes
+        );
+    }
+    for Archived { then: archived, now, removed } in &segments {
+        let number = format!("{:016}", archived.first);
+        let name = format!("archive/{number}.seg");
+        let at = files.iter().position(|file| *file == format!("{number}.seg"));
+        let indexed_too = indexes.iter().position(|index| *index == number);
+        events.frames = archived.first - 1;
+        events.removed = *removed && now.kept < now.events;
+        events.gap |= events.removed;
+        let held = if now.bytes == 0 {
+            if at.is_some() || indexed_too.is_some() {
+                return Err(format!("{name}: there, and its record says its files are deleted"));
+            }
+            if now.hash != sha256(&[]) {
+                return Err(format!("{name}: deleted, and its record holds a hash of bytes"));
+            }
+            Vec::new()
+        } else {
+            let at =
+                at.ok_or_else(|| format!("{name}: not there, and its record says it holds {} bytes", now.bytes))?;
+            files.remove(at);
+            let bytes = std::fs::read(folder.join(format!("{number}.seg"))).map_err(|err| format!("{name}: {err}"))?;
+            if bytes.len() as u64 != now.bytes {
+                return Err(format!("{name}: {} bytes, and its record says {}", bytes.len(), now.bytes));
+            }
+            if sha256(&bytes) != now.hash {
+                return Err(format!("{name}: its hash is not the one its record holds"));
+            }
+            let held = segment(&name, &number, &bytes, salt, events, false, out)?;
+            let index = indexed_too.ok_or_else(|| format!("archive/{number}.idx: not there"))?;
+            indexes.remove(index);
+            indexed(folder, &number, &format!("archive/{number}"), &held)?;
+            held
+        };
+        events.removed = false;
+        // Removing events breaks the count of frames inside a segment, and the chain says where the next begins.
+        let end = archived.first + archived.frames - 1;
+        if !removed && events.frames != end {
+            return Err(format!("{name}: it ends at frame {}, and its record says {end}", events.frames));
+        }
+        events.frames = end;
+        if held.len() as u64 != now.kept {
+            return Err(format!("{name}: {} events, and its record says {}", held.len(), now.kept));
+        }
+        let seqs = (held.first().map_or(0, |event| event.0), held.last().map_or(0, |event| event.0));
+        let times = held.first().zip(held.last()).map(|(first, last)| (first.2, last.2));
+        if !removed && (seqs != archived.seqs || times.is_some_and(|times| times != archived.times)) {
+            return Err(format!("{name}: its events are not the ones its record says"));
+        }
+    }
+    if let Some(file) = files.first() {
+        return Err(format!("archive/{file}: a segment with no record"));
+    }
+    if let Some(index) = indexes.first() {
+        return Err(format!("archive/{index}.idx: an index with no segment"));
+    }
+    Ok(checkpoints)
+}
+
+fn sha256(bytes: &[u8]) -> [u8; 32] {
+    let mut hash = [0; 32];
+    hash.copy_from_slice(digest(&SHA256, bytes).as_ref());
+    hash
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
+}
+
+// 64 small hex digits, as 32 bytes.
+fn unhex(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 || !text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut bytes = [0; 32];
+    for (at, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[at * 2..at * 2 + 2], 16).ok()?;
+    }
+    Some(bytes)
 }
 
 // Whether a frame reads anywhere after the first byte: then what does not read before it is damage, not a cut.
@@ -292,15 +617,20 @@ fn reads_after(bytes: &[u8], salt: &[u8; 16]) -> bool {
     (1..bytes.len()).any(|at| frame(&bytes[at..], Some(salt)).is_ok())
 }
 
-// The checkpoints, each of a frame and an event the log has, its value a checkpoint of that event; two at most.
-fn checkpoints(folder: &Path, frames: u64, seq: i64, out: &mut String) -> Result<(), String> {
-    let names = names(folder)?;
-    if names.len() > 2 {
-        return Err(format!("checkpoints: {} of them, and two are kept", names.len()));
-    }
+// The checkpoints of a folder, each of a frame and an event the log has, its value a checkpoint of that event; each
+// line after the word that tells those of the archive from the others.
+fn checkpoints(
+    folder: &Path,
+    names: &[String],
+    word: &str,
+    frames: u64,
+    seq: i64,
+    out: &mut String,
+) -> Result<(), String> {
     for name in names {
-        let bytes = std::fs::read(folder.join(&name)).map_err(|err| format!("{name}: {err}"))?;
-        let body = framed(&bytes, *b"SKC1", &name)?;
+        let name = name.as_str();
+        let bytes = std::fs::read(folder.join(name)).map_err(|err| format!("{name}: {err}"))?;
+        let body = framed(&bytes, *b"SKC1", name)?;
         let (Some(last), Some(event)) = (u64_at(body, 0), u64_at(body, 8)) else {
             return Err(format!("{name}: no frame and event"));
         };
@@ -318,7 +648,7 @@ fn checkpoints(folder: &Path, frames: u64, seq: i64, out: &mut String) -> Result
         if last > frames || event_seq > seq {
             return Err(format!("{name}: a checkpoint of frame {last}, event {event}, which the log does not have"));
         }
-        let _ = writeln!(out, "checkpoint of frame {last}, event {event}");
+        let _ = writeln!(out, "{word}checkpoint of frame {last}, event {event}");
     }
     Ok(())
 }
@@ -465,6 +795,238 @@ impl Crc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A frame of the value a text writes, summed with the salt when there is one.
+    fn framed_text(text: &str, salt: Option<&[u8; 16]>) -> Vec<u8> {
+        let value = value::bytes_of(text).unwrap();
+        let mut bytes = u32::try_from(value.len()).unwrap().to_le_bytes().to_vec();
+        bytes.extend_from_slice(&value);
+        let mut crc = Crc::new();
+        if let Some(salt) = salt {
+            crc.add(salt);
+        }
+        crc.add(&bytes);
+        bytes.extend_from_slice(&crc.end().to_le_bytes());
+        bytes
+    }
+
+    const SALT: [u8; 16] = [7; 16];
+
+    // A segment whose first frame is `first`, of the events given as their `seq` and `time`, and its index.
+    fn segment_of(first: u64, held: &[(i64, i64)]) -> (Vec<u8>, Vec<u8>) {
+        let mut bytes = b"SKS1".to_vec();
+        bytes.extend_from_slice(&first.to_le_bytes());
+        let mut index = Vec::new();
+        for (seq, time) in held {
+            index.extend_from_slice(&u64::try_from(*seq).unwrap().to_le_bytes());
+            index.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(&framed_text(&format!("{{seq: {seq}, time: {time}}}"), Some(&SALT)));
+        }
+        (bytes, index)
+    }
+
+    // A record of the chain after the link given, and its bytes.
+    fn record_of(
+        before: &[u8; 32],
+        kind: u8,
+        first: u64,
+        frames: u64,
+        held: &[(i64, i64)],
+        kept: u64,
+        file: &[u8],
+    ) -> Vec<u8> {
+        let mut bytes = vec![kind, 0, 0, 0, 0, 0, 0, 0];
+        let seqs = held.first().zip(held.last()).map_or((0, 0), |(a, b)| (a.0, b.0));
+        let times = held.first().zip(held.last()).map_or((0, 0), |(a, b)| (a.1, b.1));
+        for word in [
+            first,
+            frames,
+            seqs.0.cast_unsigned(),
+            seqs.1.cast_unsigned(),
+            times.0.cast_unsigned(),
+            times.1.cast_unsigned(),
+            held.len() as u64,
+            kept,
+            file.len() as u64,
+        ] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        bytes.extend_from_slice(&sha256(file));
+        let link = sha256(&[before.as_slice(), &bytes].concat());
+        bytes.extend_from_slice(&link);
+        bytes
+    }
+
+    // The root of a store whose archive has as many records as given, the last of that link.
+    fn root_of(link: &str, records: u64) -> Vec<u8> {
+        let salt = hex(&SALT);
+        let mut root = b"SKR1".to_vec();
+        root.extend_from_slice(&framed_text(
+            &format!(
+                "{{archive: {{link: \"{link}\", records: {records}}}, format: 5, k: \"skelpy-log\", salt: \"{salt}\", seq: 0}}"
+            ),
+            None,
+        ));
+        root
+    }
+
+    // A store of five events: two segments archived, of events 1 and 2 and of event 3, and the last, of 4 and 5.
+    fn store(name: &str) -> std::path::PathBuf {
+        let folder = std::env::temp_dir().join(format!("skelpy-log-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        for sub in ["segments", "archive", "checkpoints"] {
+            std::fs::create_dir_all(folder.join(sub)).unwrap();
+        }
+        let (one, one_idx) = segment_of(1, &[(1, 10), (2, 20)]);
+        let (two, two_idx) = segment_of(3, &[(3, 30)]);
+        let (last, _) = segment_of(4, &[(4, 40), (5, 50)]);
+        let first = record_of(&[0; 32], 1, 1, 2, &[(1, 10), (2, 20)], 2, &one);
+        let second = record_of(first[112..].try_into().unwrap(), 1, 3, 1, &[(3, 30)], 1, &two);
+        let link = hex(&second[112..]);
+        let mut chain = b"SKA1".to_vec();
+        chain.extend_from_slice(&first);
+        chain.extend_from_slice(&second);
+        let root = root_of(&link, 2);
+        let files: [(&str, &[u8]); 7] = [
+            ("root", &root),
+            ("archive/chain", &chain),
+            ("archive/0000000000000001.seg", &one),
+            ("archive/0000000000000001.idx", &one_idx),
+            ("archive/0000000000000003.seg", &two),
+            ("archive/0000000000000003.idx", &two_idx),
+            ("segments/0000000000000004.seg", &last),
+        ];
+        for (path, bytes) in files {
+            std::fs::write(folder.join(path), bytes).unwrap();
+        }
+        folder
+    }
+
+    #[test]
+    fn an_archive_is_read_before_the_segments() {
+        let folder = store("read");
+        let read = read(&folder).unwrap();
+        let lines: Vec<&str> = read.lines().skip(1).collect();
+        let record = |at: usize| {
+            hex(&std::fs::read(folder.join("archive/chain")).unwrap()[4 + 144 * at + 112..4 + 144 * (at + 1)])
+        };
+        assert_eq!(lines[0], format!("archive 2 records, 2 segments, sealed {}", record(1)));
+        assert_eq!(lines[1], "archive record 1: kind 1, frames 1..2, events 2 of 2, 104 bytes");
+        assert_eq!(lines[2], "archive record 2: kind 1, frames 3..3, events 1 of 1, 58 bytes");
+        assert_eq!(
+            lines[3..],
+            [
+                "#1 {seq: 1, time: 10}",
+                "#2 {seq: 2, time: 20}",
+                "#3 {seq: 3, time: 30}",
+                "#4 {seq: 4, time: 40}",
+                "#5 {seq: 5, time: 50}"
+            ]
+        );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_byte_changed_in_the_archive_is_told() {
+        let folder = store("segment");
+        let path = folder.join("archive/0000000000000003.seg");
+        let mut bytes = std::fs::read(&path).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            read(&folder).unwrap_err(),
+            "archive/0000000000000003.seg: its hash is not the one its record holds"
+        );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_record_changed_cut_or_taken_away_is_told() {
+        let folder = store("chain");
+        let path = folder.join("archive/chain");
+        let chain = std::fs::read(&path).unwrap();
+        let mut changed = chain.clone();
+        changed[4 + 56] = 3;
+        std::fs::write(&path, &changed).unwrap();
+        assert_eq!(read(&folder).unwrap_err(), "archive/chain: record 1 does not hold its link");
+        std::fs::write(&path, &chain[..chain.len() - 1]).unwrap();
+        assert_eq!(read(&folder).unwrap_err(), "archive/chain: a record cut short");
+        std::fs::write(&path, &chain[..4 + 144]).unwrap();
+        assert_eq!(read(&folder).unwrap_err(), "root: an archive of 2 records, and its chain holds 1");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_segment_with_no_record_is_told() {
+        let folder = store("stray");
+        std::fs::write(folder.join("archive/0000000000000009.seg"), b"SKS1").unwrap();
+        assert_eq!(read(&folder).unwrap_err(), "archive/0000000000000009.seg: a segment with no record");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn events_removed_leave_a_gap_the_chain_says() {
+        let (one, _) = segment_of(1, &[(1, 10), (2, 20)]);
+        let (kept, _) = segment_of(1, &[(2, 20)]);
+        let first = record_of(&[0; 32], 1, 1, 2, &[(1, 10), (2, 20)], 2, &one);
+        let mut second = record_of(first[112..].try_into().unwrap(), 2, 1, 2, &[(1, 10), (2, 20)], 1, &kept);
+        let records = chain(&[b"SKA1".as_slice(), &first, &second].concat()).unwrap();
+        let segments = archived(&records).unwrap();
+        assert!(segments[0].removed && segments[0].now.kept == 1 && segments[0].now.bytes == kept.len() as u64);
+        // A record of kind 2 of a segment not archived, sealed with a link of its own, is still refused.
+        second[8] = 5;
+        let link = sha256(&[&first[112..], &second[..112]].concat());
+        second[112..].copy_from_slice(&link);
+        let records = chain(&[b"SKA1".as_slice(), &first, &second].concat()).unwrap();
+        assert_eq!(
+            archived(&records).err().unwrap(),
+            "archive/chain: record 2 removes events from frame 5, which is not archived"
+        );
+    }
+
+    #[test]
+    fn a_segment_events_were_removed_from_is_read_by_its_chain() {
+        let folder = store("removed");
+        let mut chain = std::fs::read(folder.join("archive/chain")).unwrap();
+        let (kept, kept_idx) = segment_of(1, &[(2, 20)]);
+        let third = record_of(chain[chain.len() - 32..].try_into().unwrap(), 2, 1, 2, &[(1, 10), (2, 20)], 1, &kept);
+        chain.extend_from_slice(&third);
+        std::fs::write(folder.join("archive/chain"), &chain).unwrap();
+        std::fs::write(folder.join("archive/0000000000000001.seg"), &kept).unwrap();
+        std::fs::write(folder.join("archive/0000000000000001.idx"), &kept_idx).unwrap();
+        std::fs::write(folder.join("root"), root_of(&hex(&third[112..]), 3)).unwrap();
+        let read = read(&folder).unwrap();
+        let lines: Vec<&str> = read.lines().skip(4).collect();
+        assert_eq!(lines[0], "archive record 3: kind 2, frames 1..2, events 1 of 2, 58 bytes");
+        assert_eq!(lines[1..3], ["#2 {seq: 2, time: 20}", "#3 {seq: 3, time: 30}"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_gap_is_let_only_where_events_were_removed() {
+        let keys = HashMap::new();
+        let mut events = Events { keys: &keys, seq: 1, time: 0, frames: 1, gap: false, removed: false };
+        let event = value::decode(&value::bytes_of("{seq: 3, time: 0}").unwrap()).unwrap();
+        assert_eq!(events.line(&event).unwrap_err(), "frame 2: event 3 after event 1");
+        events.gap = true;
+        assert!(events.line(&event).is_ok());
+        assert_eq!(events.line(&event).unwrap_err(), "frame 4: event 3 after event 3");
+    }
+
+    #[test]
+    fn a_format_and_an_archive_go_together() {
+        let folder = store("format");
+        let path = folder.join("root");
+        let salt = hex(&SALT);
+        let mut root = b"SKR1".to_vec();
+        root.extend_from_slice(&framed_text(
+            &format!("{{format: 5, k: \"skelpy-log\", salt: \"{salt}\", seq: 0}}"),
+            None,
+        ));
+        std::fs::write(&path, root).unwrap();
+        assert_eq!(read(&folder).unwrap_err(), "root: a log of format 5 without its archive");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn the_sum_is_the_crc_of_zlib() {
