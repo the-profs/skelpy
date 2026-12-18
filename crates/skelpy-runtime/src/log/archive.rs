@@ -10,7 +10,7 @@
 
 use super::keys::subject_of;
 use super::store::{SEGMENT, Trouble};
-use crate::disk::{replace_file, sync_dir};
+use crate::disk::sync_dir;
 use skelpy_core::hash::Sha256;
 use skelpy_core::log::frame::{Found, Skimmed, frame_into, frame_kind, read_frame, skim_frame};
 use skelpy_core::value::{Value, hex};
@@ -410,6 +410,27 @@ fn damage<T>(why: impl Into<String>) -> Result<T, Trouble> {
 
 fn name(first: u64, ext: &str) -> String {
     format!("{first:016}.{ext}")
+}
+
+/// The folder of the archive where a file is written before it takes its place, so what a stop leaves half written is
+/// found by listing it alone, which holds nothing but what a stop left, and not the whole archive.
+const PENDING: &str = "pending";
+
+// Where a segment's new bytes are written before they take its place.
+fn pending_segment(dir: &Path, first: u64) -> PathBuf {
+    dir.join(PENDING).join(name(first, "seg"))
+}
+
+// A file of the archive replaced whole, durably: written in `pending` and made durable, then moved to its place.
+fn replace_in_archive(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), Trouble> {
+    let pending = dir.join(PENDING);
+    fs::create_dir_all(&pending)?;
+    let beside = pending.join(path.file_name().unwrap_or_default());
+    write_durably(&beside, bytes)?;
+    fs::rename(&beside, path)?;
+    sync_dir(&pending)?;
+    sync_dir(dir)?;
+    Ok(())
 }
 
 // Bytes written to a file and made durable, not yet in anyone's place.
@@ -900,7 +921,7 @@ impl Archive {
                 one.left = dir.join(name(first, "seg")).exists() || dir.join(name(first, "idx")).exists();
                 continue;
             }
-            let beside = dir.join(name(first, "seg.tmp"));
+            let beside = pending_segment(&dir, first);
             if let Ok(held) = fs::read(&beside)
                 && held.len() as u64 == one.bytes
                 && sha(&held) == one.hash
@@ -1000,7 +1021,7 @@ impl Archive {
     // beside it put in its place with its index, when it is what the record seals, and taken away otherwise.
     fn finish_one(&self, record: &Record, index: Option<Vec<u8>>, salt: Option<&[u8]>) -> Result<(), Trouble> {
         let path = self.dir.join(name(record.first, "seg"));
-        let beside = self.dir.join(name(record.first, "seg.tmp"));
+        let beside = pending_segment(&self.dir, record.first);
         let idx = self.dir.join(name(record.first, "idx"));
         if record.bytes == 0 {
             let mut changed = false;
@@ -1021,34 +1042,39 @@ impl Archive {
             // The index goes before the segment and comes back after it, so one out of date is never beside it.
             remove_if_there(&idx)?;
             fs::rename(&beside, &path)?;
+            sync_dir(&self.dir.join(PENDING))?;
             sync_dir(&self.dir)?;
             let index = match index {
                 Some(index) => index,
                 None => index_bytes(&held, record.first, salt)?,
             };
-            replace_file(&idx, &index)?;
+            replace_in_archive(&self.dir, &idx, &index)?;
         } else {
             fs::remove_file(&beside)?;
-            sync_dir(&self.dir)?;
+            sync_dir(&self.dir.join(PENDING))?;
         }
         Ok(())
     }
 
-    /// What a stop left that no record finishes, taken away: files written beside others, ending `.tmp`, whose record
-    /// was never appended. It lists the folder's names, and reads none of its files.
+    /// What a stop left that no record finishes, taken away: the files of `pending`, written before they took their
+    /// place, whose record was never appended. It lists that folder alone, which a log that did not stop holds empty,
+    /// and reads none of its files.
     ///
     /// # Errors
     /// When the disk refuses.
     pub fn sweep(&self) -> Result<(), Trouble> {
+        let pending = self.dir.join(PENDING);
+        let entries = match fs::read_dir(&pending) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err.into()),
+        };
         let mut changed = false;
-        for entry in fs::read_dir(&self.dir)? {
-            let path = entry?.path();
-            if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tmp")) {
-                changed |= remove_if_there(&path)?;
-            }
+        for entry in entries {
+            changed |= remove_if_there(&entry?.path())?;
         }
         if changed {
-            sync_dir(&self.dir)?;
+            sync_dir(&pending)?;
         }
         Ok(())
     }
@@ -1187,8 +1213,9 @@ impl Archive {
         if empty {
             out.clear();
         } else {
-            write_durably(&self.dir.join(name(first, "seg.tmp")), &out)?;
-            sync_dir(&self.dir)?;
+            fs::create_dir_all(self.dir.join(PENDING))?;
+            write_durably(&pending_segment(&self.dir, first), &out)?;
+            sync_dir(&self.dir.join(PENDING))?;
         }
         let record = one.removal(kept, &out);
         self.append(record.clone())?;
@@ -1349,7 +1376,7 @@ impl Archive {
         }
         if !self.look {
             if bytes.len() < KEPT.len() || !bytes.starts_with(&KEPT) {
-                replace_file(&path, &KEPT)?;
+                replace_in_archive(&self.dir, &path, &KEPT)?;
                 retained.written = 0;
                 retained.length = KEPT.len() as u64;
             } else {
@@ -1388,7 +1415,7 @@ impl Archive {
             frame_into(&note_value(*first, &retained.settled[first]), None, &mut bytes)
                 .map_err(|_| Trouble::Damage("a note of the archive too long to write".into()))?;
         }
-        replace_file(&self.dir.join("kept"), &bytes)?;
+        replace_in_archive(&self.dir, &self.dir.join("kept"), &bytes)?;
         retained.written = retained.settled.len();
         retained.length = bytes.len() as u64;
         Ok(())
@@ -1430,7 +1457,7 @@ impl Archive {
         };
         let to = self.dir.join(&file);
         if fs::hard_link(from, &to).is_err() {
-            replace_file(&to, &fs::read(from)?)?;
+            replace_in_archive(&self.dir, &to, &fs::read(from)?)?;
         }
         sync_dir(&self.dir)?;
         let kept = self.kept_checkpoints()?;

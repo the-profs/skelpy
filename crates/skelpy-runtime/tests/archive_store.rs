@@ -154,7 +154,9 @@ fn a_removal_a_stop_left_before_its_rename_is_not_damage_to_what_looks() {
     drop(store);
     let after = std::fs::read(&seg).expect("the segment");
     // The state of the stop: the record appended, the new bytes beside, the old ones in place.
-    std::fs::write(seg.with_extension("seg.tmp"), &after).expect("beside");
+    let pending = path.join("archive").join("pending");
+    std::fs::create_dir_all(&pending).expect("a folder");
+    std::fs::write(pending.join(format!("{first:016}.seg")), &after).expect("beside");
     std::fs::write(&seg, &before).expect("as it was");
     let (looked, _) = Store::open(&path, Reading::Look).expect("looks");
     let checked = looked.archive().expect("an archive").check_files();
@@ -312,9 +314,10 @@ fn opening_a_log_does_not_grow_with_its_archive() {
     let large = base.join("large.sky.log");
     long_store(&small, 4_000);
     long_store(&large, 16_000);
-    let _ = time_open(&small);
-    let a = time_open(&small);
-    let b = time_open(&large);
+    // The best of several opens of each, so what the machine does meanwhile does not count.
+    let best = |path: &Path| (0..7).map(|_| time_open(path)).fold(f64::INFINITY, f64::min);
+    let a = best(&small);
+    let b = best(&large);
     eprintln!("open with 4000 archived segments: {:.0} µs; with 16000: {:.0} µs; ratio {:.1}", a * 1e6, b * 1e6, b / a);
     assert!(b < a * 2.0, "opening grows with the archive: {a:.4}s for 4000 segments, {b:.4}s for 16000");
     let _ = std::fs::remove_dir_all(&base);

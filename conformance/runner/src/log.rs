@@ -261,6 +261,7 @@ fn segments(folder: &Path, salt: &[u8; 16], events: &mut Events, out: &mut Strin
         match Path::new(&name).extension().and_then(|extension| extension.to_str()) {
             Some("seg") => segments.push(name),
             Some("idx") => {}
+            Some("find") => finder(&folder.join(&name), &format!("segments/{name}"))?,
             _ => return Err(format!("segments: a file {name}")),
         }
     }
@@ -513,6 +514,9 @@ fn archive(
         match extension {
             _ if name == "chain" => {}
             _ if name == "kept" => kept(&folder.join("kept"))?,
+            // What a stop left half written, which the log finishes when it next opens to be written.
+            _ if name == "pending" => {}
+            "find" if numbered => finder(&folder.join(&name), &format!("archive/{name}"))?,
             "seg" if numbered => files.push(name),
             "idx" if numbered => indexes.push(number.to_string()),
             "ckp" if numbered => checkpoints.push(name),
@@ -754,6 +758,26 @@ fn sorted_keys(keys: &HashMap<String, [u8; 32]>) -> Vec<(&String, &[u8; 32])> {
 }
 
 // The names of the files of a folder, in order; none when it is not there.
+// A finder (docs/spec/log.md, "A finder"): its magic, the segment it is of, and a length that is what its count says.
+fn finder(path: &Path, name: &str) -> Result<(), String> {
+    let bytes = std::fs::read(path).map_err(|err| format!("{name}: {err}"))?;
+    let number: u64 = name.rsplit('/').next().and_then(|file| file.split('.').next()?.parse().ok()).unwrap_or(0);
+    let word = |at: usize| bytes.get(at..at + 8).map(|b| u64::from_le_bytes(b.try_into().expect("eight bytes")));
+    if !bytes.starts_with(b"SKN1") {
+        return Err(format!("{name}: not a finder"));
+    }
+    let (Some(first), Some(count)) = (word(4), word(12)) else { return Err(format!("{name}: cut short")) };
+    if first != number {
+        return Err(format!("{name}: of the segment at frame {first}"));
+    }
+    let stretches = count.div_ceil(256);
+    let length = usize::try_from(20 + stretches * 8 + count * 16).unwrap_or(usize::MAX);
+    if bytes.len() != length {
+        return Err(format!("{name}: {} bytes, and {count} entries are {length}", bytes.len()));
+    }
+    Ok(())
+}
+
 fn names(folder: &Path) -> Result<Vec<String>, String> {
     let Ok(entries) = std::fs::read_dir(folder) else { return Ok(Vec::new()) };
     let mut names = Vec::new();
