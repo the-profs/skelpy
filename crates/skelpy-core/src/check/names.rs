@@ -193,7 +193,8 @@ fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
             | ItemKind::Sheet { .. }
             | ItemKind::Texts { .. }
             | ItemKind::Tenant { .. }
-            | ItemKind::Retired(_) => continue,
+            | ItemKind::Retired(_)
+            | ItemKind::LogKeep(_) => continue,
             ItemKind::Test(test) => {
                 if let Some(first) = tests.get(test.name.as_str()) {
                     return fail(

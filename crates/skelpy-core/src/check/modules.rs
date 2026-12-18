@@ -926,6 +926,7 @@ impl Resolver<'_> {
             ItemKind::Use { .. }
             | ItemKind::Import { .. }
             | ItemKind::Retired(_)
+            | ItemKind::LogKeep(_)
             | ItemKind::Sheet { .. }
             | ItemKind::Texts { .. }
             | ItemKind::OldScreen(_)

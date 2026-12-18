@@ -781,6 +781,8 @@ pub enum ItemKind {
     Purpose(Purpose),
     /// `retired a, B`.
     Retired(Vec<Named>),
+    /// `log keep 2.years`: how long the log keeps the events that hold nothing of a person's, in milliseconds.
+    LogKeep(f64),
     /// `migrate Record 1 -> 2 { body }`.
     Migrate(Migrate),
     /// `view Name(Record) for p { allow ..., fields }`.

@@ -5,6 +5,7 @@
 //! What it `expect`s is its own: a store always has a segment, and a value of the log always has bytes.
 #![allow(clippy::missing_panics_doc)]
 
+use super::archive::Archive;
 use crate::disk::{replace_file, sync_dir};
 use skelpy_core::log::frame::{
     Found, Skimmed, frame_into, frame_kind, read_frame, read_value_frame, salt_of, skim_frame,
@@ -78,6 +79,8 @@ pub struct Cut {
 pub enum Reading {
     /// The last checkpoint that reads, and the frames after it.
     FromCheckpoint,
+    /// The frames after this one, as a checkpoint of it stands for those before.
+    After(u64),
     /// Every frame after the root, whatever the checkpoints keep: for what reads the whole history.
     Whole,
     /// Every frame, as `Whole`, and a write a crash cut left where it is: for what only looks at the log.
@@ -117,6 +120,10 @@ pub struct Store {
     index: Vec<(u64, u64)>,
     // How many bytes a segment takes before the next is begun.
     segment_bytes: u64,
+    // The segments moved out of `segments/`, sealed in their chain.
+    archive: Option<Archive>,
+    // The time of each checkpoint of the archive, read once.
+    archived_times: std::collections::HashMap<PathBuf, i64>,
 }
 
 fn segment_name(first: u64) -> String {
@@ -190,6 +197,8 @@ impl Store {
             next: 1,
             index: Vec::new(),
             segment_bytes: SEGMENT_BYTES,
+            archive: None,
+            archived_times: std::collections::HashMap::new(),
         })
     }
 
@@ -203,19 +212,19 @@ impl Store {
             return damage(format!("the root of {} is unreadable", dir.display()));
         };
         let salt = salt_of(&root);
-        let checkpoint = match reading {
-            Reading::FromCheckpoint => last_checkpoint(dir)?,
-            Reading::Whole | Reading::Look => None,
-        };
+        let (checkpoint, from) = starting(dir, reading)?;
+        let archive = open_archive(dir, &root, reading, salt.as_deref())?;
         let mut segments = segments_of(dir)?;
         if segments.is_empty() {
             return damage(format!("{} has no segment", dir.display()));
         }
-        let from = checkpoint.as_ref().map_or(0, |checkpoint| checkpoint.n);
         let mut frames = Vec::new();
+        if let Some(archive) = &archive {
+            archived_frames(archive, from, salt.as_deref(), &mut frames)?;
+        }
         let mut index = Vec::new();
         let mut cut = None;
-        let mut expected = segments[0].first;
+        let mut expected = archive.as_ref().map_or(1, Archive::end);
         let firsts: Vec<u64> = segments.iter().map(|segment| segment.first).collect();
         let count = segments.len();
         for (at, segment) in segments.iter_mut().enumerate() {
@@ -228,7 +237,9 @@ impl Store {
             }
             let last = at + 1 == count;
             // A full segment whose frames all come before the checkpoint is not read: opening reads what is after it.
+            // Its length is its file's, since only the last segment can be cut short.
             if !last && firsts[at + 1] <= from + 1 {
+                segment.len = fs::metadata(&segment.path)?.len();
                 expected = firsts[at + 1];
                 continue;
             }
@@ -291,8 +302,17 @@ impl Store {
         }
         let path = segments.last().expect("a segment").path.clone();
         let last = OpenOptions::new().append(true).open(&path)?;
-        let store =
-            Store { dir: dir.to_path_buf(), salt, segments, last, next: expected, index, segment_bytes: SEGMENT_BYTES };
+        let store = Store {
+            dir: dir.to_path_buf(),
+            salt,
+            segments,
+            last,
+            next: expected,
+            index,
+            segment_bytes: SEGMENT_BYTES,
+            archive,
+            archived_times: std::collections::HashMap::new(),
+        };
         Ok((store, Opened { root, checkpoint, frames, cut }))
     }
 
@@ -301,6 +321,11 @@ impl Store {
     pub fn with_segment_bytes(mut self, bytes: u64) -> Store {
         self.segment_bytes = bytes;
         self
+    }
+
+    /// Segments of this many bytes from now on, as a test of many segments asks of a store that is open.
+    pub fn set_segment_bytes(&mut self, bytes: u64) {
+        self.segment_bytes = bytes;
     }
 
     /// The salt its frames are summed with, which its root says.
@@ -394,7 +419,39 @@ impl Store {
             let index = self.make_index(segment)?;
             return self.at_index(segment, &index, seq);
         }
+        // An event older than every segment is in the archive, if it is still kept.
+        for archived in self.archived_segments().into_iter().rev() {
+            let index = self.index_of(&archived)?;
+            if index.first().is_none_or(|(first, _)| *first > seq) {
+                continue;
+            }
+            return self.at_index(&archived, &index, seq);
+        }
         Ok(None)
+    }
+
+    // The segments of the archive that have a file, as segments to read.
+    fn archived_segments(&self) -> Vec<Segment> {
+        self.archive.as_ref().map_or_else(Vec::new, |archive| {
+            archive
+                .segments()
+                .into_iter()
+                .filter_map(|one| one.path.map(|path| Segment { first: one.first, path, len: u64::MAX }))
+                .collect()
+        })
+    }
+
+    /// The archive, when the store has one.
+    #[must_use]
+    pub fn archive(&self) -> Option<&Archive> {
+        self.archive.as_ref()
+    }
+
+    /// The last event the archive held when its segments were archived: an event at or before it is not in
+    /// `segments/`.
+    #[must_use]
+    pub fn archived_until(&self) -> u64 {
+        self.archive.as_ref().map_or(0, |archive| archive.segments().iter().map(|one| one.last_seq).max().unwrap_or(0))
     }
 
     // The event of a number at the place an index says, when it is there.
@@ -415,18 +472,7 @@ impl Store {
 
     // The index of a full segment made from its frames, and written beside it.
     fn make_index(&self, segment: &Segment) -> Result<Vec<(u64, u64)>, Trouble> {
-        let bytes = fs::read(&segment.path)?;
-        let mut index = Vec::new();
-        let mut place = 12;
-        while place < bytes.len() {
-            let Skimmed::Frame(seq, next) = skim_frame(&bytes, place, self.salt.as_deref()) else {
-                return damage(format!("unreadable log record at byte {place} of {}", segment.path.display()));
-            };
-            if let Some(seq) = seq {
-                index.push((seq, place as u64));
-            }
-            place = next;
-        }
+        let index = make_index_of(&segment.path, self.salt.as_deref())?;
         replace_file(&segment.path.with_extension("idx"), &index_bytes(&index))?;
         Ok(index)
     }
@@ -437,7 +483,7 @@ impl Store {
     /// When a segment does not read.
     pub fn events_until(&self, seq: u64) -> Result<Vec<Value>, Trouble> {
         let mut out = Vec::new();
-        for segment in &self.segments {
+        for segment in self.archived_segments().iter().chain(&self.segments) {
             let bytes = fs::read(&segment.path)?;
             let end = usize::try_from(segment.len).unwrap_or(usize::MAX).min(bytes.len());
             let mut place = 12;
@@ -553,6 +599,134 @@ impl Store {
         Ok(())
     }
 
+    /// The full segments whose frames all come at or before the oldest checkpoint kept moved into the archive, each
+    /// sealed in its chain, so opening the log from either checkpoint reads none of them; with `keep_checkpoint`, that
+    /// checkpoint copied into the archive first, where it stands after them. Whether any was moved.
+    ///
+    /// # Errors
+    /// When a segment does not read, or the disk refuses.
+    pub fn archive_old(&mut self, keep_checkpoint: bool) -> Result<bool, Trouble> {
+        let paths = checkpoint_paths(&self.dir.join("checkpoints"))?;
+        let Some(oldest) = paths.first() else { return Ok(false) };
+        let Some(n) = oldest.file_stem().and_then(|stem| stem.to_str()?.parse::<u64>().ok()) else { return Ok(false) };
+        // A segment goes once the next begins after the checkpoint's last frame; the last is never moved.
+        let count = self.segments.len();
+        let moving = (0..count.saturating_sub(1)).take_while(|at| self.segments[at + 1].first <= n + 1).count();
+        if moving == 0 {
+            return Ok(false);
+        }
+        if self.archive.is_none() {
+            self.archive = Some(Archive::create(&self.dir)?);
+        }
+        let archive = self.archive.as_mut().expect("an archive");
+        if keep_checkpoint {
+            archive.keep_checkpoint(oldest)?;
+        }
+        // One at a time, each out of the list once it is in the archive, so a refusal of the disk leaves the store as
+        // its files are.
+        for _ in 0..moving {
+            let segment = self.segments[0].clone();
+            // Its index goes with it, made when it is not there.
+            let idx = segment.path.with_extension("idx");
+            if !idx.exists() {
+                let made = make_index_of(&segment.path, self.salt.as_deref())?;
+                replace_file(&idx, &index_bytes(&made))?;
+            }
+            let archive = self.archive.as_mut().expect("an archive");
+            archive.take(segment.first, &segment.path, &idx, self.salt.as_deref())?;
+            self.segments.remove(0);
+        }
+        Ok(true)
+    }
+
+    /// The events of the archive's segments whose last event is older than `before` that `remove` says go, removed:
+    /// of those `only` holds an event of, or of those none was removed from yet. Whether any was.
+    ///
+    /// # Errors
+    /// When a segment does not read, or the disk refuses.
+    pub fn remove_old(
+        &mut self,
+        before: i64,
+        only: Option<&[u64]>,
+        remove: &mut dyn FnMut(&Value) -> bool,
+    ) -> Result<bool, Trouble> {
+        let salt = self.salt.clone();
+        let Some(archive) = &mut self.archive else { return Ok(false) };
+        let mut any = false;
+        for segment in archive.segments() {
+            if segment.path.is_none() || segment.last_time >= before {
+                continue;
+            }
+            let wanted = match only {
+                Some(seqs) => seqs.iter().any(|seq| (segment.first_seq..=segment.last_seq).contains(seq)),
+                None => !segment.removed,
+            };
+            if wanted {
+                any |= archive.remove(segment.first, salt.as_deref(), remove)?;
+            }
+        }
+        Ok(any)
+    }
+
+    /// The checkpoints of the archive that are older than the newest one older than `before` deleted: the state at an
+    /// instant the log still holds the events of is worked out from that one or a later one.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn forget_old_checkpoints(&mut self, before: i64) -> Result<(), Trouble> {
+        let Some(archive) = &self.archive else { return Ok(()) };
+        let mut older: Vec<PathBuf> = Vec::new();
+        for path in archive.checkpoint_paths()? {
+            let time = if let Some(time) = self.archived_times.get(&path) {
+                *time
+            } else {
+                let time = one_frame(&fs::read(&path)?, CHECKPOINT, 16)
+                    .and_then(|value| match value.field("time") {
+                        Some(Value::Int(time)) => Some(*time),
+                        _ => None,
+                    })
+                    .unwrap_or(i64::MIN);
+                self.archived_times.insert(path.clone(), time);
+                time
+            };
+            if time < before {
+                older.push(path);
+            }
+        }
+        older.pop();
+        for path in &older {
+            fs::remove_file(path)?;
+            self.archived_times.remove(path);
+        }
+        if !older.is_empty() {
+            sync_dir(archive.dir())?;
+        }
+        Ok(())
+    }
+
+    /// The checkpoints a log may be read from, the newest first: those of `checkpoints/`, and then those of the archive,
+    /// each that reads.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn checkpoints(&self) -> Result<Vec<Checkpoint>, Trouble> {
+        let mut paths = checkpoint_paths(&self.dir.join("checkpoints"))?;
+        paths.reverse();
+        if let Some(archive) = &self.archive {
+            let mut kept = archive.checkpoint_paths()?;
+            kept.reverse();
+            paths.extend(kept);
+        }
+        let mut out = Vec::new();
+        for path in paths {
+            let bytes = fs::read(&path)?;
+            if let Some(value) = one_frame(&bytes, CHECKPOINT, 16) {
+                out.push(Checkpoint { n: u64_at(&bytes, 4), seq: u64_at(&bytes, 12), value });
+            }
+        }
+        Ok(out)
+    }
+
     /// A copy of the store in a folder that is not there: the root, the checkpoints, and the segments up to the last
     /// frame that reads, which a store that is written only appends to.
     ///
@@ -577,10 +751,37 @@ pub fn copy_dir(from: &Path, to: &Path) -> Result<(), Trouble> {
     for path in checkpoint_paths(&from.join("checkpoints"))? {
         fs::copy(&path, to.join("checkpoints").join(path.file_name().expect("a name")))?;
     }
+    // The archive after the root, so its chain holds at least the records the root counts; a segment archived while
+    // the copy is made is found in the archive when it is no longer among the segments.
+    let archived = from.join("archive");
+    if archived.is_dir() {
+        fs::create_dir(to.join("archive"))?;
+        for entry in fs::read_dir(&archived)? {
+            let path = entry?.path();
+            let name = path.file_name().expect("a name").to_string_lossy().into_owned();
+            let beside = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"));
+            if path.is_file() && !beside {
+                fs::copy(&path, to.join("archive").join(&name))?;
+            }
+        }
+    }
     let segments = segments_of(from)?;
     for (at, segment) in segments.iter().enumerate() {
         let name = segment.path.file_name().expect("a name");
-        let mut bytes = fs::read(&segment.path)?;
+        let mut bytes = match fs::read(&segment.path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == io::ErrorKind::NotFound && archived.join(name).is_file() => {
+                fs::create_dir_all(to.join("archive"))?;
+                for ext in ["seg", "idx"] {
+                    let moved = archived.join(name).with_extension(ext);
+                    if moved.is_file() {
+                        fs::copy(&moved, to.join("archive").join(moved.file_name().expect("a name")))?;
+                    }
+                }
+                continue;
+            }
+            Err(err) => return Err(err.into()),
+        };
         if at + 1 == segments.len() {
             // The last is copied up to the last frame that reads: what follows is a commit being written.
             let mut place = 12;
@@ -593,7 +794,10 @@ pub fn copy_dir(from: &Path, to: &Path) -> Result<(), Trouble> {
         }
         fs::write(to.join("segments").join(name), &bytes)?;
     }
-    for dir in [to.join("segments"), to.join("checkpoints"), to.to_path_buf()] {
+    for dir in [to.join("segments"), to.join("checkpoints"), to.join("archive"), to.to_path_buf()] {
+        if !dir.is_dir() {
+            continue;
+        }
         for entry in fs::read_dir(&dir)? {
             let path = entry?.path();
             if path.is_file() {
@@ -602,6 +806,71 @@ pub fn copy_dir(from: &Path, to: &Path) -> Result<(), Trouble> {
             }
         }
         sync_dir(&dir)?;
+    }
+    Ok(())
+}
+
+// Where opening reads from: the last checkpoint that reads, and the frame after which frames are read.
+fn starting(dir: &Path, reading: Reading) -> Result<(Option<Checkpoint>, u64), Trouble> {
+    Ok(match reading {
+        Reading::FromCheckpoint => {
+            let checkpoint = last_checkpoint(dir)?;
+            let from = checkpoint.as_ref().map_or(0, |checkpoint| checkpoint.n);
+            (checkpoint, from)
+        }
+        Reading::After(n) => (None, n),
+        Reading::Whole | Reading::Look => (None, 0),
+    })
+}
+
+// The archive of a store, held to what its root seals of it; what a stop left half done in it is finished, unless
+// the log is only looked at.
+fn open_archive(dir: &Path, root: &Value, reading: Reading, salt: Option<&[u8]>) -> Result<Option<Archive>, Trouble> {
+    let mut archive = Archive::read(dir)?;
+    if let Some(archive) = &mut archive {
+        archive.check_anchor(root)?;
+        if reading != Reading::Look {
+            archive.trim()?;
+            archive.finish(salt)?;
+            archive.seal_moved(salt)?;
+        }
+    } else if root.field("archive").is_some() {
+        return damage(format!("the root of {} seals an archive that is not there", dir.display()));
+    }
+    Ok(archive)
+}
+
+// The frames of the archive after one, in order: a segment whose frames all come at or before it is not read, and one
+// it falls inside is read from it, which a segment events were removed from cannot be, since its frames are no longer
+// where they were counted.
+fn archived_frames(archive: &Archive, from: u64, salt: Option<&[u8]>, frames: &mut Vec<Value>) -> Result<(), Trouble> {
+    for segment in archive.segments() {
+        if segment.first + segment.frames <= from + 1 {
+            continue;
+        }
+        let Some(path) = &segment.path else { continue };
+        if segment.removed && from >= segment.first {
+            return damage(format!(
+                "the log is read from frame {from}, inside the archive's segment at frame {}, whose events were removed",
+                segment.first
+            ));
+        }
+        let bytes = fs::read(path)?;
+        if !bytes.starts_with(&SEGMENT) || bytes.len() < 12 || u64_at(&bytes, 4) != segment.first {
+            return damage(format!("{} is not a segment", path.display()));
+        }
+        let mut place = 12;
+        let mut n = segment.first;
+        while place < bytes.len() {
+            let Found::Frame(value, next) = read_frame(&bytes, place, salt) else {
+                return damage(format!("unreadable log record at byte {place} of {}", path.display()));
+            };
+            if n > from {
+                frames.push(value);
+            }
+            n += 1;
+            place = next;
+        }
     }
     Ok(())
 }
@@ -631,6 +900,23 @@ fn frame_at(path: &Path, place: u64, salt: Option<&[u8]>) -> Result<Option<Value
         Found::Frame(value, _) => Some(value),
         _ => None,
     })
+}
+
+// The index of a segment, made from its frames.
+fn make_index_of(path: &Path, salt: Option<&[u8]>) -> Result<Vec<(u64, u64)>, Trouble> {
+    let bytes = fs::read(path)?;
+    let mut index = Vec::new();
+    let mut place = 12;
+    while place < bytes.len() {
+        let Skimmed::Frame(seq, next) = skim_frame(&bytes, place, salt) else {
+            return damage(format!("unreadable log record at byte {place} of {}", path.display()));
+        };
+        if let Some(seq) = seq {
+            index.push((seq, place as u64));
+        }
+        place = next;
+    }
+    Ok(index)
 }
 
 fn index_bytes(index: &[(u64, u64)]) -> Vec<u8> {

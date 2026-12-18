@@ -7,9 +7,13 @@ use crate::value::list::List;
 use crate::value::{Rec, Value};
 use std::sync::Arc;
 
-/// The format of the log this build writes: 1, a log of 0.2.0, which says none; 2, the people of the devices, the ids
-/// of calls, and the tokens hashed; 3, the salt; 4, each person's value sealed with their key, kept apart.
-pub const LOG_FORMAT: i64 = 4;
+/// The newest format of the log this build reads and writes: 1, a log of 0.2.0, which says none; 2, the people of the
+/// devices, the ids of calls, and the tokens hashed; 3, the salt; 4, each person's value sealed with their key, kept
+/// apart; 5, the archive of a store, sealed by its chain.
+pub const LOG_FORMAT: i64 = 5;
+
+/// The format of a log that has no archive, which this build writes as it was written before there was one.
+pub const STORE_FORMAT: i64 = 4;
 
 /// What the key of a gate's call of an event that took a message begins with.
 pub const CROSS: &str = "cross\0";

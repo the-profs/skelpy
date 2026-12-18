@@ -44,6 +44,7 @@ fn name_of(item: &ItemKind) -> String {
         ItemKind::Use { package, .. } => package.clone(),
         ItemKind::Import { module, .. } => module.clone(),
         ItemKind::Retired(_)
+        | ItemKind::LogKeep(_)
         | ItemKind::Sheet { .. }
         | ItemKind::Texts { .. }
         | ItemKind::Invariant(ast::Invariant { .. }) => String::new(),
