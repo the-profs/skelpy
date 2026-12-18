@@ -21,11 +21,11 @@ effect all(shop: secret) -> List[Item] {
 }
 effect misnamed(shop: secret) -> List[Item] {
   allow anyone
-  shop.query[Item]("select id, nam, price_cents as price, note from skelpy_cases.items")
+  shop.query[Item]("select id, nam as name, price_cents as price, note from skelpy_cases.items")
 }
 effect loose(shop: secret) -> List[Item] {
   allow anyone
-  shop.query[Item]("select id, note as name, price, note, flag from skelpy_cases.items")
+  shop.query[Item]("select id, note as name, price, note from skelpy_cases.items")
 }
 effect rich(shop: secret, m: Mood, t: Time) -> List[Rich] {
   allow anyone
@@ -37,7 +37,7 @@ effect add(shop: secret, id: Int, name: Text, t: Time) {
 }
 effect faraway(far: secret) -> List[Item] {
   allow anyone
-  far.query[Item]("select 1 as id")
+  far.query[Item]("select 1 as id, '' as name, 0 as price")
 }
 effect no(id: Int) {
   allow caller == clock

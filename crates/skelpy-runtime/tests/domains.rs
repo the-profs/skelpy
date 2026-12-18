@@ -7,8 +7,12 @@ use skelpy_runtime::world::{Ids, Outcome, World};
 use std::sync::Arc;
 use std::time::Instant;
 
+// A folder of its own for each program, also when tests run at once.
+static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn program(name: &str, source: &str, page: Option<&str>) -> Arc<Program> {
-    let dir = std::env::temp_dir().join(format!("skelpy-domains-{name}-{}", std::process::id()));
+    let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("skelpy-domains-{name}-{made}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#).unwrap();

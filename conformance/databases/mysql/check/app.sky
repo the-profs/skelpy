@@ -20,11 +20,11 @@ effect all(shop: secret) -> List[Item] {
 }
 effect misnamed(shop: secret) -> List[Item] {
   allow anyone
-  shop.query[Item]("select id, nam, price_cents as price, note from skelpy_items")
+  shop.query[Item]("select id, nam as name, price_cents as price, note from skelpy_items")
 }
 effect loose(shop: secret) -> List[Item] {
   allow anyone
-  shop.query[Item]("select id, note as name, price, note, flag from skelpy_items")
+  shop.query[Item]("select id, note as name, price, note from skelpy_items")
 }
 effect rich(shop: secret, m: Mood, t: Time) -> List[Rich] {
   allow anyone
