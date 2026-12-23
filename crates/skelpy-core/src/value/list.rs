@@ -39,6 +39,15 @@ impl RowKey {
             Value::Id(bytes) => hashed(0, bytes),
             Value::Int(n) => hashed(1, &n.to_le_bytes()),
             Value::Text(text) => hashed(2, text.as_bytes()),
+            Value::Fixed(n) => hashed(6, n.bytes()),
+            Value::Decimal(n) => {
+                let (units, scale) = n.parts();
+                let mut bytes = [0u8; 17];
+                bytes[..16].copy_from_slice(&units.to_le_bytes());
+                bytes[16] = scale;
+                hashed(7, &bytes)
+            }
+            Value::Float(n) => hashed(8, &n.get().to_le_bytes()),
             Value::Money { amount, currency } => {
                 let mut bytes = [0u8; 11];
                 bytes[..8].copy_from_slice(&amount.to_le_bytes());

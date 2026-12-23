@@ -1,7 +1,11 @@
 //! Types, checked before a program runs. A name whose kind the program does not fix is `any`, and `any` fits wherever
 //! it is put, so a program that is right is never refused for what the checker could not tell.
 
+use crate::value::number::Number;
 use std::collections::BTreeSet;
+
+/// The kinds of the language besides the numbers, as a program names them.
+pub const KINDS: [&str; 9] = ["Text", "Bool", "Id", "Time", "Money", "List", "Option", "Replica", "Personal"];
 
 /// A copy whose source is not known: what an effect takes as `Replica[T]`.
 pub const ANY_SOURCE: &str = "*";
@@ -41,8 +45,8 @@ pub struct Ty {
 pub enum TyKind {
     /// Any kind: the checker does not know it.
     Any,
-    /// `Int`.
-    Int,
+    /// A number of one kind, `Int`, `u8`, `Decimal`, `Float`.
+    Number(Number),
     /// `Text`.
     Text,
     /// `Bool`.
@@ -87,10 +91,6 @@ impl Ty {
         out
     }
 }
-
-/// How a share of an amount is rounded to its smallest unit: to the nearer, and the even one when halfway; to the
-/// nearer, and up when halfway; toward zero; away from zero.
-pub const ROUNDINGS: [&str; 4] = ["half_even", "half_up", "down", "up"];
 
 impl Ty {
     /// Any kind.
@@ -138,7 +138,7 @@ impl Ty {
 pub fn show(t: &Ty) -> String {
     match &t.kind {
         TyKind::Any => "a value".into(),
-        TyKind::Int => "Int".into(),
+        TyKind::Number(number) => number.name().into(),
         TyKind::Text => "Text".into(),
         TyKind::Bool => "Bool".into(),
         TyKind::Id => "Id".into(),
@@ -208,8 +208,9 @@ pub fn fits(got: &Ty, want: &Ty) -> bool {
     match (&got.kind, &want.kind) {
         (K::Money(a), K::Money(b)) | (K::Tag(a), K::Tag(b)) => a.is_none() || b.is_none() || a == b,
         (K::Rec(a), K::Rec(b)) => a == b,
+        (K::Number(a), K::Number(b)) => a == b,
         (K::List(a), K::List(b)) => fits(a, b),
-        (K::Money(_) | K::Tag(_) | K::Rec(_) | K::List(_), _) => false,
+        (K::Number(_) | K::Money(_) | K::Tag(_) | K::Rec(_) | K::List(_), _) => false,
         (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
 }

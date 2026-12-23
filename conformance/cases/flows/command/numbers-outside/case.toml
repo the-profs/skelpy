@@ -1,0 +1,68 @@
+about = "the kinds of numbers in a file of SQLite and in the answers of a service: each comes back as it went, one a kind does not hold or a column would keep as a float is refused with what it is, and check --db says the columns a kind is not read from"
+
+[[step]]
+run = ["test", "app.sky"]
+stdout = "app.sky: ok\n4 tests in 1 program\n"
+stderr = "shop: size of row 1 of a query of shop is the number 300, which u8 does not hold, where u8 is asked for\nshop: level of row 1 of a query of shop is Infinity, which is not finite, where Float is asked for\nshop: rate of row 1 of a query of shop is \"NaN\", where Decimal is asked for\nshop: serial of row 1 of a query of shop is the number 9223372036854776000, a float, which is not exact, where u64 is asked for\nshop: rate of row 1 of a query of shop is the number 0.12345678901234568, a float, which is not exact, where Decimal is asked for\nshop: serial of loose would keep 9223372036854775809 as a float, which changes it; keep it in a text column (SQLITE_CONSTRAINT_TRIGGER)\nshop: rate of loose would keep 0.1234567890123456789 as a float, which changes it; keep it in a text column (SQLITE_CONSTRAINT_TRIGGER)\ncrm: the answer of crm is the number 300, which u8 does not hold, where u8 is asked for\ncrm: the answer of crm is the number 2.5, which u8 does not hold, where u8 is asked for\n"
+
+[[step]]
+run = ["check", "app.sky", "--db"]
+exit = 1
+stdout = "app.sky: ok (0 screens, 11 effects)\nshop: 6 statements, 5 mistakes\n"
+stderr = "app.sky:43:3: shop: SQLite keeps rate, a NUMERIC, as a float; keep a Decimal in a text column\napp.sky:48:3: shop: level is double precision, which is not exact; read it as a Float\napp.sky:48:3: shop: a Float is read from a double precision, and rate is text\napp.sky:48:3: shop: size is bigint, which a Float holds only nearly; read it as a Decimal, or as cast(size as real)\napp.sky:48:3: shop: a u8 is read from an integer, and serial is text\n"
+
+[[step]]
+run = ["call", "good", "app.sky", "1"]
+stdout = "ok\nsome({ hash: none, id: 1, level: 0.1, rate: 12.5, serial: 18446744073709551615, size: 200 })\n"
+
+[[step]]
+run = ["call", "good", "app.sky", "3"]
+exit = 1
+stderr = "shop: size of row 1 of a query of shop is the number 300, which u8 does not hold, where u8 is asked for\nunavailable\n"
+
+[[step]]
+run = ["call", "good", "app.sky", "4"]
+exit = 1
+stderr = "shop: level of row 1 of a query of shop is Infinity, which is not finite, where Float is asked for\nunavailable\n"
+
+[[step]]
+run = ["call", "good", "app.sky", "5"]
+exit = 1
+stderr = "shop: rate of row 1 of a query of shop is \"NaN\", where Decimal is asked for\nunavailable\n"
+
+[[step]]
+run = ["call", "loose", "app.sky", "1"]
+exit = 1
+stderr = "shop: serial of row 1 of a query of shop is the number 9223372036854776000, a float, which is not exact, where u64 is asked for\nunavailable\n"
+
+[[step]]
+run = ["call", "loose", "app.sky", "2"]
+exit = 1
+stderr = "shop: rate of row 1 of a query of shop is the number 0.12345678901234568, a float, which is not exact, where Decimal is asked for\nunavailable\n"
+
+[[step]]
+run = ["call", "add_loose", "app.sky", "3", "9223372036854775809", "1.5"]
+stdout = "ok\n"
+stderr = "shop: serial of loose would keep 9223372036854775809 as a float, which changes it; keep it in a text column (SQLITE_CONSTRAINT_TRIGGER)\n"
+
+[[step]]
+run = ["call", "add_loose", "app.sky", "4", "5", "0.1234567890123456789"]
+stdout = "ok\n"
+stderr = "shop: rate of loose would keep 0.1234567890123456789 as a float, which changes it; keep it in a text column (SQLITE_CONSTRAINT_TRIGGER)\n"
+
+[[step]]
+run = ["call", "add_loose", "app.sky", "5", "9223372036854775807", "12.50"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "loose", "app.sky", "5"]
+stdout = "ok\nsome({ id: 5, rate: 12.5, serial: 9223372036854775807 })\n"
+
+[[step]]
+run = ["call", "as_u8", "app.sky", "300"]
+exit = 1
+stderr = "crm: the answer of crm is the number 300, which u8 does not hold, where u8 is asked for\nunavailable\n"
+
+[[step]]
+run = ["call", "sent", "app.sky"]
+stdout = "ok\n{\"hash\":null,\"id\":9007199254740991,\"level\":1e+21,\"rate\":\"12.5\",\"serial\":\"9007199254740993\",\"size\":7}\n"

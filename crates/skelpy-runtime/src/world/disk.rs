@@ -16,7 +16,9 @@ use crate::log::takeover::{key_bytes, take_over};
 use skelpy_core::check::program::Program;
 use skelpy_core::check::schema::schema_header;
 use skelpy_core::log::checkpoint::{checkpoint_of, checkpoint_value};
-use skelpy_core::log::event::{Event, LOG_FORMAT, STORE_FORMAT, event_from, event_value, record};
+use skelpy_core::log::event::{
+    ARCHIVE_FORMAT, Event, LOG_FORMAT, STORE_FORMAT, event_from, event_value, int_of, record,
+};
 use skelpy_core::log::rename::rename_event;
 use skelpy_core::log::why::{value_path, why_history};
 use skelpy_core::value::codec;
@@ -102,6 +104,21 @@ fn io_trouble(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |err| format!("{}: {err}", path.display())
 }
 
+// A forget the log holds whose keys were not deleted, as when the process stopped between the two, deletes them now;
+// one the log does not hold was never answered, and its people keep their keys. Whether there was one of the first.
+fn forgets_finished(path: &Path, keys: &mut KeyFile, last: i64) -> std::io::Result<bool> {
+    let forgets = read_forgets(&path.join("forgets"))?;
+    if forgets.is_empty() {
+        return Ok(false);
+    }
+    let held: Vec<&str> = forgets.iter().filter(|(_, seq)| *seq <= last).map(|(subject, _)| subject.as_str()).collect();
+    let subjects = people_keys(keys, &held);
+    let subjects: Vec<&str> = subjects.iter().map(String::as_str).collect();
+    keys.delete(&subjects)?;
+    write_forgets(&path.join("forgets"), &[])?;
+    Ok(!held.is_empty())
+}
+
 impl World {
     /// A world on its log at a path: a store, made when there is none, or a log of the first build, taken over into one;
     /// with identities handed out as `ids` says.
@@ -132,6 +149,7 @@ impl World {
     fn open_as(prog: &Arc<Program>, path: &Path, made: World) -> Result<World, Vec<String>> {
         take_over(path).map_err(|why| vec![why])?;
         let mut world = made;
+        world.least_format = if prog.has_numbers() { LOG_FORMAT } else { STORE_FORMAT };
         if !path.exists() {
             let mut salt = [0u8; 16];
             ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt)
@@ -196,20 +214,8 @@ impl World {
         let counted = crate::log::archive::anchor_of(&opened.root).ok().flatten().map_or(0, |(count, _)| count);
         let unsealed = store.archive().is_some_and(|archive| archive.head().0 != counted);
         let events = events_of(prog, &opened.frames, keys.keys())?;
-        // A forget the log holds whose keys were not deleted, as when the process stopped between the two, deletes them
-        // now; one the log does not hold was never answered, and its people keep their keys.
         let last = events.iter().map(|event| event.seq).max().unwrap_or(0);
-        let forgets = read_forgets(&path.join("forgets")).map_err(|err| vec![io_trouble(path)(err)])?;
-        let mut recovered = false;
-        if !forgets.is_empty() {
-            let held: Vec<&str> =
-                forgets.iter().filter(|(_, seq)| *seq <= last).map(|(subject, _)| subject.as_str()).collect();
-            recovered = !held.is_empty();
-            let subjects = people_keys(&keys, &held);
-            let subjects: Vec<&str> = subjects.iter().map(String::as_str).collect();
-            keys.delete(&subjects).map_err(|err| vec![io_trouble(path)(err)])?;
-            write_forgets(&path.join("forgets"), &[]).map_err(|err| vec![io_trouble(path)(err)])?;
-        }
+        let recovered = forgets_finished(path, &mut keys, last).map_err(|err| vec![io_trouble(path)(err)])?;
         world.keys = keys.keys().clone();
         world.read_whole(&opened.root, start.as_ref(), events)?;
         // The people of the devices, as the root holds them.
@@ -227,7 +233,11 @@ impl World {
         world.disk = Some(Disk::new(path, lock, store, keys, durable));
         // The checkpoint may hold where people's values are in events archived after it was written.
         world.drop_archived_marks();
-        if gates_new || unsealed {
+        // A log is of the last format from the first number of a kind an earlier build does not read, said before it is
+        // written, and stays so, as its events may hold them.
+        let format = int_of(&opened.root, "format");
+        world.least_format = world.least_format.max(if format >= LOG_FORMAT { format } else { STORE_FORMAT });
+        if gates_new || unsealed || format < world.least_format {
             let root = world.log_root(&salt);
             world.write_root(&root).map_err(|why| vec![why])?;
         }
@@ -260,9 +270,10 @@ impl World {
             .collect();
         let mut forgotten: Vec<&String> = self.st.forget_done.iter().collect();
         forgotten.sort_unstable();
-        // A store with an archive is of the format that has one, and its root seals the archive's chain.
+        // A store with an archive is of the format that has one, and its root seals the archive's chain; one with numbers
+        // of the kinds an earlier build does not read is of the last, whose root says whether there is an archive.
         let archive = self.disk.as_ref().and_then(|disk| disk.store.archive());
-        let format = if archive.is_some() { LOG_FORMAT } else { STORE_FORMAT };
+        let format = self.least_format.max(if archive.is_some() { ARCHIVE_FORMAT } else { STORE_FORMAT });
         let mut fields = vec![
             ("k", Value::text("skelpy-log")),
             ("salt", Value::text(salt)),
@@ -281,6 +292,8 @@ impl World {
         ];
         if let Some(archive) = archive {
             fields.push(("archive", archive.anchor()));
+        } else if format == LOG_FORMAT {
+            fields.push(("archive", Value::None));
         }
         record(fields)
     }

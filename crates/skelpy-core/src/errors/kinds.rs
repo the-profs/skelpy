@@ -135,7 +135,12 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$",
         None,
     ),
-    ("wrong-kind", r", found |^cannot (add|subtract|compare|order|[a-z]+) .+ and | wants a Bool", None),
+    (
+        "number",
+        r" is (larger|less) than (an? \S+|any whole number) holds, |^\S+ has more digits than a Decimal holds|^a \S+ has no sign|^cannot \S+ (Int|Decimal|Float|[iu]\d+) (and|with) (Int|Decimal|Float|[iu]\d+)$|is not exact, and (says|does not say) how it rounds$|^an amount times a Decimal says how it rounds$|^an amount is written in the smallest unit of its currency|^the start of \S+ stops: |^i64 is Int$|^f64 is Float$|^0\S* is not a number: | says how it rounds, as one of | is of the bits of whole numbers, |^~ (turns|wants) |^(Int|Decimal|Float|[iu]\d+) (has|is a kind, )|^(Int|Decimal|Float|[iu]\d+)\.\S+ takes ",
+        None,
+    ),
+    ("wrong-kind", r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and | wants a Bool", None),
 ];
 
 type Compiled = Vec<(&'static str, Regex, Option<Regex>)>;

@@ -17,6 +17,12 @@ pub enum Value {
     Bool(bool),
     /// A whole number.
     Int(i64),
+    /// A whole number of a fixed size: how many bytes it has, whether it has a sign, and its digits.
+    Fixed(usize, bool, String),
+    /// An exact decimal: its units, and how many of their digits are after the point.
+    Decimal(i128, u8),
+    /// The bits of a finite number of 64 bits.
+    Float(u64),
     /// A text.
     Text(String),
     /// An `Id`.
@@ -50,6 +56,17 @@ impl Value {
         }
     }
 
+    /// Whether the value is a number of a kind besides `int`, or holds one.
+    pub fn has_numbers(&self) -> bool {
+        match self {
+            Value::Fixed(..) | Value::Decimal(..) | Value::Float(_) => true,
+            Value::List(items) => items.iter().any(Value::has_numbers),
+            Value::Rec(_, fields) => fields.iter().any(|(_, value)| value.has_numbers()),
+            Value::Some(inner) | Value::Personal(_, inner, _) => inner.has_numbers(),
+            _ => false,
+        }
+    }
+
     /// The text of a value, as a case writes it.
     pub fn text(&self) -> String {
         let mut out = String::new();
@@ -63,6 +80,18 @@ impl Value {
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Int(n) => {
                 let _ = write!(out, "{n}");
+            }
+            Value::Fixed(bytes, sign, digits) => {
+                let _ = write!(out, "{}{}({digits})", if *sign { 'i' } else { 'u' }, bytes * 8);
+            }
+            Value::Decimal(units, scale) => {
+                let digits = format!("{:0>width$}", units.unsigned_abs(), width = usize::from(*scale) + 1);
+                let (whole, part) = digits.split_at(digits.len() - usize::from(*scale));
+                let (sign, point) = (if *units < 0 { "-" } else { "" }, if part.is_empty() { "" } else { "." });
+                let _ = write!(out, "decimal({sign}{whole}{point}{part})");
+            }
+            Value::Float(bits) => {
+                let _ = write!(out, "float({})", shortest(f64::from_bits(*bits)));
             }
             Value::Text(text) => out.push_str(&quoted(text)),
             Value::Id(bytes) => {
@@ -129,6 +158,17 @@ impl Value {
             }
         }
     }
+}
+
+// A finite number as JavaScript writes one: its shortest digits, with an exponent from 10 to the 21st and below 10 to
+// the minus 6th.
+fn shortest(n: f64) -> String {
+    let size = n.abs();
+    if size != 0.0 && !(1e-6..1e21).contains(&size) {
+        let text = format!("{n:e}");
+        return if size < 1.0 { text } else { text.replace('e', "e+") };
+    }
+    n.to_string()
 }
 
 /// The one value the bytes hold; what is left after it is refused.
@@ -233,6 +273,41 @@ impl Reader<'_> {
                 Value::Rec(Some((name, version)), self.fields()?)
             }
             13 => Value::Sealed,
+            17 => {
+                let code = self.u8()?;
+                let (n, sign) = (usize::from(code & 0x7f), code & 0x80 == 0);
+                if !matches!(n, 1 | 2 | 4 | 8 | 16) || (n == 8 && sign) {
+                    return Err(NotAValue(format!("no width is the byte {code}")));
+                }
+                let bytes = self.take(n)?;
+                // The bytes above those it has are its sign.
+                let fill = if sign && bytes[n - 1] & 0x80 != 0 { 0xff } else { 0 };
+                let mut wide = [fill; 16];
+                wide[..n].copy_from_slice(bytes);
+                let digits =
+                    if sign { i128::from_le_bytes(wide).to_string() } else { u128::from_le_bytes(wide).to_string() };
+                Value::Fixed(n, sign, digits)
+            }
+            18 => {
+                let scale = self.u8()?;
+                let mut units = [0; 16];
+                units.copy_from_slice(self.take(16)?);
+                let units = i128::from_le_bytes(units);
+                let digits = units.unsigned_abs().to_string();
+                if digits.len() > 38 || scale > 38 || (scale > 0 && digits.ends_with('0')) {
+                    return Err(NotAValue(format!("{units} with {scale} digits after its point is not a form of one")));
+                }
+                Value::Decimal(units, scale)
+            }
+            19 => {
+                let mut bits = [0; 8];
+                bits.copy_from_slice(self.take(8)?);
+                let bits = u64::from_le_bytes(bits);
+                if !f64::from_bits(bits).is_finite() || bits == 1 << 63 {
+                    return Err(NotAValue("a float that is not finite, or a zero with a sign".into()));
+                }
+                Value::Float(bits)
+            }
             14 | 16 => {
                 let until = if kind == 16 { Some(self.i64()?) } else { None };
                 let owner = self.value()?;
@@ -422,10 +497,44 @@ impl Writer<'_> {
         Ok(())
     }
 
+    // What is between the parenthesis after a word and the one that closes it.
+    fn inside(&mut self) -> Result<String, NotAValue> {
+        self.eat("(")?;
+        let end = self.rest().find(')').ok_or_else(|| self.mistake("a )"))?;
+        let inside = self.rest()[..end].to_string();
+        self.at += end + 1;
+        Ok(inside)
+    }
+
     fn word(&mut self) -> Result<(), NotAValue> {
         let word = self.name()?;
         match word.as_str() {
             "none" => self.out.push(0),
+            "decimal" => {
+                let digits = self.inside()?;
+                let (whole, part) = digits.split_once('.').unwrap_or((&digits, ""));
+                let units: i128 = format!("{whole}{part}").parse().map_err(|_| self.mistake("a decimal"))?;
+                self.out.extend_from_slice(&[18, u8::try_from(part.len()).map_err(|_| self.mistake("a decimal"))?]);
+                self.out.extend_from_slice(&units.to_le_bytes());
+            }
+            "float" => {
+                let n: f64 = self.inside()?.parse().map_err(|_| self.mistake("a float"))?;
+                self.out.push(19);
+                self.out.extend_from_slice(&n.to_le_bytes());
+            }
+            "i8" | "i16" | "i32" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" => {
+                let digits = self.inside()?;
+                let bytes = word[1..].parse::<u8>().unwrap_or(8) / 8;
+                let signed = word.starts_with('i');
+                let wide = if signed {
+                    digits.parse::<i128>().map(i128::to_le_bytes)
+                } else {
+                    digits.parse::<u128>().map(u128::to_le_bytes)
+                };
+                let wide = wide.map_err(|_| self.mistake("a whole number"))?;
+                self.out.extend_from_slice(&[17, if signed { bytes } else { bytes | 0x80 }]);
+                self.out.extend_from_slice(&wide[..usize::from(bytes)]);
+            }
             "true" | "false" => self.out.extend_from_slice(&[1, u8::from(word == "true")]),
             "forgotten" => self.out.push(11),
             "sealed" => self.out.push(13),

@@ -135,8 +135,13 @@ fn timed(source: &str) -> Duration {
 // about nothing.
 #[test]
 fn one_open_shared_value_does_not_read_the_whole_program_again() {
-    let typed = timed(&many(600, 0));
-    let one_open = timed(&many(600, 1));
+    // One after the other, more than once, so what else the machine does falls on both.
+    let (all_typed, open) = (many(600, 0), many(600, 1));
+    let (mut typed, mut one_open) = (Duration::MAX, Duration::MAX);
+    for _ in 0..4 {
+        typed = typed.min(timed(&all_typed));
+        one_open = one_open.min(timed(&open));
+    }
     assert!(one_open.as_secs_f64() < typed.as_secs_f64() * 1.3, "all typed {typed:?}, one open {one_open:?}");
 }
 

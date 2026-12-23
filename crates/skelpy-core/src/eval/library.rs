@@ -4,6 +4,10 @@
 use super::Stop;
 use crate::text;
 use crate::value::list::List;
+use crate::value::number::{
+    BitsOp, DIGITS, Decimal, Float, FloatOp, Number, OneOp, Rounding, Whole, WholeOp, bits_of, bits_op, one_op,
+    whole_op,
+};
 use crate::value::{Currency, Value};
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -22,6 +26,11 @@ pub(crate) enum Bin {
     Mul,
     Div,
     Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    ShiftLeft,
+    ShiftRight,
     And,
     Or,
 }
@@ -41,6 +50,11 @@ impl Bin {
             "*" => Bin::Mul,
             "/" => Bin::Div,
             "%" => Bin::Rem,
+            "&" => Bin::BitAnd,
+            "|" => Bin::BitOr,
+            "^" => Bin::BitXor,
+            "<<" => Bin::ShiftLeft,
+            ">>" => Bin::ShiftRight,
             "and" => Bin::And,
             "or" => Bin::Or,
             _ => return None,
@@ -60,9 +74,29 @@ impl Bin {
             Bin::Mul => "*",
             Bin::Div => "/",
             Bin::Rem => "%",
+            Bin::BitAnd => "&",
+            Bin::BitOr => "|",
+            Bin::BitXor => "^",
+            Bin::ShiftLeft => "<<",
+            Bin::ShiftRight => ">>",
             Bin::And => "and",
             Bin::Or => "or",
         }
+    }
+
+    // The operator of two whole numbers of one kind that it is.
+    fn whole(self) -> Option<WholeOp> {
+        Some(match self {
+            Bin::Add => WholeOp::Add,
+            Bin::Sub => WholeOp::Sub,
+            Bin::Mul => WholeOp::Mul,
+            Bin::Div => WholeOp::Div,
+            Bin::Rem => WholeOp::Rem,
+            Bin::BitAnd => WholeOp::And,
+            Bin::BitOr => WholeOp::Or,
+            Bin::BitXor => WholeOp::Xor,
+            _ => return None,
+        })
     }
 
     fn order(self, ordering: Ordering) -> Option<bool> {
@@ -88,7 +122,16 @@ pub(crate) enum Lib {
     First,
     Last,
     Percent,
+    Times,
     Split,
+    Abs,
+    One(OneOp),
+    Wrapping(WholeOp),
+    Rotate(BitsOp),
+    Divide,
+    Round,
+    Fixed,
+    Float(FloatOp),
 }
 
 impl Lib {
@@ -105,7 +148,20 @@ impl Lib {
             "last" => Lib::Last,
             "percent" => Lib::Percent,
             "split" => Lib::Split,
-            _ => return None,
+            "times" => Lib::Times,
+            "abs" => Lib::Abs,
+            "count_ones" => Lib::One(OneOp::CountOnes),
+            "leading_zeros" => Lib::One(OneOp::LeadingZeros),
+            "trailing_zeros" => Lib::One(OneOp::TrailingZeros),
+            "wrapping_add" => Lib::Wrapping(WholeOp::WrappingAdd),
+            "wrapping_sub" => Lib::Wrapping(WholeOp::WrappingSub),
+            "wrapping_mul" => Lib::Wrapping(WholeOp::WrappingMul),
+            "rotate_left" => Lib::Rotate(BitsOp::RotateLeft),
+            "rotate_right" => Lib::Rotate(BitsOp::RotateRight),
+            "divide" => Lib::Divide,
+            "round" => Lib::Round,
+            "fixed" => Lib::Fixed,
+            _ => Lib::Float(FloatOp::of(name)?),
         })
     }
 }
@@ -114,6 +170,9 @@ impl Lib {
 pub(crate) fn kind(value: &Value) -> &'static str {
     match value {
         Value::Int(_) => "int",
+        Value::Fixed(n) => n.width().name(),
+        Value::Decimal(_) => "decimal",
+        Value::Float(_) => "float",
         Value::Text(_) => "text",
         Value::Bool(_) => "bool",
         Value::Money { .. } => "money",
@@ -135,8 +194,115 @@ pub(crate) fn checked(n: Option<i64>, op: &str) -> Result<i64, Stop> {
     n.ok_or_else(|| Stop::said(format!("{op} gives a number outside 64 bits")))
 }
 
-fn wide(n: i128, op: &str) -> Result<i64, Stop> {
-    checked(i64::try_from(n).ok(), op)
+/// What a kind of number asks and gives of one, `K.of(x)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asks {
+    Of,
+    Holds,
+    Parse,
+    Wrap,
+}
+
+impl Asks {
+    /// What a program asks by this name.
+    pub(crate) fn of(name: &str) -> Option<Asks> {
+        Some(match name {
+            "of" => Asks::Of,
+            "holds" => Asks::Holds,
+            "parse" => Asks::Parse,
+            "wrap" => Asks::Wrap,
+            _ => return None,
+        })
+    }
+}
+
+/// A kind of number asked of a value.
+pub(crate) fn of_kind(kind: Number, asks: Asks, value: &Value) -> Result<Value, Stop> {
+    let name = kind.name();
+    match asks {
+        Asks::Parse => {
+            let Value::Text(text) = value else { return Err(Stop::said(format!("{name}.parse takes a Text"))) };
+            Ok(kind.parse(text).map_or(Value::None, |n| Value::Some(Arc::new(n))))
+        }
+        _ if Number::of_value(value).is_none() => Err(Stop::said(format!("{name} is asked of a number"))),
+        Asks::Holds => Ok(Value::Bool(kind.convert(value).is_some())),
+        Asks::Of => kind
+            .convert(value)
+            .ok_or_else(|| Stop::said(format!("{} is not held by {name}, which holds {}", value.show(), kind.range()))),
+        Asks::Wrap => kind.wrap(value).ok_or_else(|| Stop::said(format!("{name}.wrap takes a whole number"))),
+    }
+}
+
+// A result its kind does not hold, which stops the effect.
+fn held(n: Option<Value>, op: &str, kind: Number) -> Result<Value, Stop> {
+    n.ok_or_else(|| {
+        Stop::said(match kind {
+            Number::Int => format!("{op} gives a number outside 64 bits"),
+            Number::Fixed(_) => format!("{op} gives a number outside {}, {}", kind.name(), kind.range()),
+            Number::Decimal => format!("{op} gives a Decimal of more than {DIGITS} digits"),
+            Number::Float => format!("{op} gives no Float: one is a number, and finite"),
+        })
+    })
+}
+
+// An operator of two numbers of one kind, and of a whole number and the count of a shift; none when it is not of them.
+fn numbers(op: Bin, a: &Value, b: &Value) -> Option<Result<Value, Stop>> {
+    let kind = Number::of_value(a)?;
+    let text = op.text();
+    if let (Bin::ShiftLeft | Bin::ShiftRight, Value::Int(count)) = (op, b) {
+        let bits = bits_of(a)?;
+        let shift = if op == Bin::ShiftLeft { BitsOp::Left } else { BitsOp::Right };
+        return Some(bits_op(shift, a, *count).ok_or_else(|| {
+            Stop::said(format!("{text} moves the bits of {} by 0 to {}, and not by {count}", kind.name(), bits - 1))
+        }));
+    }
+    if Number::of_value(b)? != kind {
+        return None;
+    }
+    if op.order(Ordering::Equal).is_some() {
+        return order(a, b).ok().and_then(|ordering| op.order(ordering)).map(|held| Ok(Value::Bool(held)));
+    }
+    if matches!(op, Bin::Div | Bin::Rem) && *b == kind.zero() {
+        return Some(Err(Stop::said("division by zero")));
+    }
+    let result = match (a, b) {
+        (Value::Float(x), Value::Float(y)) => {
+            let (x, y) = (x.get(), y.get());
+            Float::of(match op {
+                Bin::Add => x + y,
+                Bin::Sub => x - y,
+                Bin::Mul => x * y,
+                Bin::Div => x / y,
+                Bin::Rem => x % y,
+                _ => return None,
+            })
+            .map(Value::Float)
+        }
+        (Value::Decimal(x), Value::Decimal(y)) => match op {
+            Bin::Add => x.add(y),
+            Bin::Sub => x.add(&y.neg()),
+            Bin::Mul => x.mul(y),
+            _ => return None,
+        }
+        .map(Value::Decimal),
+        _ => whole_op(op.whole()?, a, b),
+    };
+    Some(held(result, text, kind))
+}
+
+/// A number with its sign turned, or every bit of it.
+pub(crate) fn one(op: OneOp, value: &Value) -> Result<Value, Stop> {
+    let text = if op == OneOp::Not { "~" } else { "-" };
+    let result = match value {
+        Value::Float(n) if op == OneOp::Neg => Float::of(-n.get()).map(Value::Float),
+        Value::Decimal(n) if op == OneOp::Neg => Some(Value::Decimal(n.neg())),
+        Value::Money { amount, currency } if op == OneOp::Neg => {
+            return Ok(Value::Money { amount: checked(amount.checked_neg(), text)?, currency: *currency });
+        }
+        Value::Int(_) | Value::Fixed(_) => one_op(op, value),
+        _ => return Err(Stop::said(format!("cannot {text} {}", kind(value)))),
+    };
+    held(result, text, Number::of_value(value).unwrap_or(Number::Int))
 }
 
 /// Two values of one kind in their order: numbers, amounts of one currency, and texts by their characters.
@@ -149,6 +315,9 @@ pub(crate) fn order(a: &Value, b: &Value) -> Result<Ordering, Stop> {
             Ok(left.cmp(right))
         }
         (Value::Text(left), Value::Text(right)) => Ok(text::order(left, right)),
+        (Value::Fixed(left), Value::Fixed(right)) if left.width() == right.width() => Ok(left.cmp(right)),
+        (Value::Decimal(left), Value::Decimal(right)) => Ok(left.cmp(right)),
+        (Value::Float(left), Value::Float(right)) => Ok(left.cmp(right)),
         _ => Err(Stop::said(format!("cannot order {} and {}", kind(a), kind(b)))),
     }
 }
@@ -172,32 +341,10 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
         Bin::Or => return Ok(Value::Bool(a.is_truthy() || b.is_truthy())),
         _ => {}
     }
+    if let Some(result) = numbers(op, a, b) {
+        return result;
+    }
     match (a, b) {
-        (Value::Int(x), Value::Int(y)) => {
-            let (x, y) = (*x, *y);
-            match op {
-                Bin::Add => return Ok(Value::Int(checked(x.checked_add(y), text)?)),
-                Bin::Sub => return Ok(Value::Int(checked(x.checked_sub(y), text)?)),
-                Bin::Mul => return Ok(Value::Int(checked(x.checked_mul(y), text)?)),
-                Bin::Div => {
-                    if y == 0 {
-                        return Err(Stop::said("division by zero"));
-                    }
-                    return Ok(Value::Int(checked(x.checked_div(y), text)?));
-                }
-                Bin::Rem => {
-                    if y == 0 {
-                        return Err(Stop::said("division by zero"));
-                    }
-                    // The remainder has the sign of what is divided; of the least number by -1 it is 0.
-                    return Ok(Value::Int(x.wrapping_rem(y)));
-                }
-                _ => {}
-            }
-            if let Some(held) = op.order(x.cmp(&y)) {
-                return Ok(Value::Bool(held));
-            }
-        }
         (Value::Money { amount: x, currency }, Value::Money { amount: y, currency: other }) if currency == other => {
             if let Some(held) = op.order(x.cmp(y)) {
                 return Ok(Value::Bool(held));
@@ -227,26 +374,46 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
     Err(Stop::said(format!("cannot {text} {} and {}", kind(a), kind(b))))
 }
 
-/// The mean of `Int`s or of amounts of one currency, to the nearest unit, a half up; none of no values.
+/// The mean of whole numbers of one kind or of amounts of one currency, to the nearest unit, a half up, or of `Float`s;
+/// none of no values.
 pub(crate) fn mean(values: &[Value]) -> Result<Value, Stop> {
     let Some(first) = values.first() else { return Ok(Value::None) };
-    let mut total: i128 = 0;
-    for value in values {
-        total += i128::from(match value {
-            Value::Int(n) => *n,
-            Value::Money { amount, .. } => *amount,
-            _ => return Err(Stop::said("mean expects Int or Money")),
-        });
+    let of_wrong = || Stop::said("mean expects numbers or Money");
+    if let Value::Float(_) = first {
+        let mut total = 0.0;
+        for value in values {
+            let Value::Float(n) = value else { return Err(of_wrong()) };
+            total += n.get();
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let n = Float::of(total / values.len() as f64).map(Value::Float);
+        return Ok(Value::Some(Arc::new(held(n, "mean", Number::Float)?)));
     }
-    let n = i128::try_from(values.len()).unwrap_or(i128::MAX);
-    // The floor of (2 total + n) / 2n, which goes down for a total below zero too.
-    let quotient = (2 * total + n).div_euclid(2 * n);
-    let unit = wide(quotient, "mean")?;
-    let value = match first {
-        Value::Money { currency, .. } => Value::Money { amount: unit, currency: *currency },
-        _ => Value::Int(unit),
+    let kind = Number::of_value(first).unwrap_or(Number::Int);
+    // The sizes above zero and below it apart, which 128 bits hold for all but the largest kinds.
+    let (mut above, mut below) = (0u128, 0u128);
+    for value in values {
+        let whole = match value {
+            Value::Money { amount, .. } => Whole::of(i128::from(*amount)),
+            other => Whole::of_value(other).ok_or_else(of_wrong)?,
+        };
+        let side = if whole.minus { &mut below } else { &mut above };
+        *side = side.checked_add(whole.size).ok_or_else(|| Stop::said("mean adds up more than 128 bits hold"))?;
+    }
+    let n = values.len() as u128;
+    let (minus, total) = if above >= below { (false, above - below) } else { (true, below - above) };
+    let (size, left) = (total / n, total % n);
+    // To the nearer, and up at a half: away from zero above it, and toward it below.
+    let away = if minus { left > n - left } else { left > 0 && left >= n - left };
+    let whole = Whole { minus: minus && (size > 0 || away), size: size + u128::from(away) };
+    let result = match first {
+        Value::Money { currency, .. } => match Number::Int.of_whole(whole) {
+            Some(Value::Int(amount)) => Some(Value::Money { amount, currency: *currency }),
+            _ => None,
+        },
+        _ => kind.of_whole(whole),
     };
-    Ok(Value::Some(Arc::new(value)))
+    Ok(Value::Some(Arc::new(held(result, "mean", kind)?)))
 }
 
 /// The row of `first` or `last`: of the rows whose body holds, the one with the smallest field `by` (or the largest),
@@ -274,40 +441,6 @@ pub(crate) fn chosen(rows: &[Value], held: &[Value], last: bool, by: Option<&str
         }
     }
     Ok(best.map_or(Value::None, |(row, _)| Value::Some(Arc::new(row.clone()))))
-}
-
-/// The number a text writes: digits, with a minus before them, and nothing else; none for anything else, and for a
-/// number beyond the 64 bits an `Int` holds.
-pub(crate) fn parse_int(text: &str) -> Value {
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    if digits.is_empty() || digits.len() > 19 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Value::None;
-    }
-    text.parse::<i64>().map_or(Value::None, |n| Value::Some(Arc::new(Value::Int(n))))
-}
-
-/// A whole number divided, rounded as it says: `down` toward zero, `up` away from it, `half_up` to the nearer and
-/// away from zero at a half, and anything else to the nearer and the even one at a half.
-fn divide(n: i128, d: i128, rounding: &str) -> i128 {
-    let q = n / d;
-    let r = n % d;
-    if r == 0 {
-        return q;
-    }
-    let away = if (n < 0) == (d < 0) { q + 1 } else { q - 1 };
-    match rounding {
-        "down" => return q,
-        "up" => return away,
-        _ => {}
-    }
-    let twice = r.abs() * 2;
-    let half = d.abs();
-    let up = match twice.cmp(&half) {
-        Ordering::Less => false,
-        Ordering::Greater => true,
-        Ordering::Equal => rounding == "half_up" || q % 2 != 0,
-    };
-    if up { away } else { q }
 }
 
 /// A method of the library asked of a value with these arguments, each revealed; none when the value is not of a
@@ -339,19 +472,101 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<V
         (Value::List(items), Lib::Last) => {
             Some(items.last().map_or(Value::None, |item| Value::Some(Arc::new(item.clone()))))
         }
-        (Value::Money { amount, currency }, Lib::Percent) => match (int(0), text(1)) {
-            (Some(p), Some(rounding)) => Some(Value::Money {
-                amount: wide(divide(i128::from(*amount) * i128::from(p), 100, rounding), "percent")?,
-                currency: *currency,
-            }),
-            _ => None,
-        },
+        (Value::Money { amount, currency }, Lib::Percent | Lib::Times) => {
+            let rate = match (args.first(), lib) {
+                (Some(Value::Decimal(rate)), Lib::Times) => Some(*rate),
+                (Some(Value::Decimal(share)), _) => share.hundredth(),
+                (Some(Value::Int(share)), Lib::Percent) => {
+                    Decimal::of_parts(i128::from(*share), 0).and_then(|n| n.hundredth())
+                }
+                _ => return Ok(None),
+            };
+            let Some(rounding) = text(1).and_then(Rounding::of) else { return Ok(None) };
+            let name = if lib == Lib::Times { "times" } else { "percent" };
+            let amount = rate.and_then(|rate| rate.of_amount(*amount, rounding));
+            Some(Value::Money { amount: checked(amount, name)?, currency: *currency })
+        }
         (Value::Money { amount, currency }, Lib::Split) => match int(0) {
             Some(n) => Some(split(*amount, *currency, n)?),
             None => None,
         },
-        _ => None,
+        _ => return number_library(recv, lib, args),
     })
+}
+
+// A method of the library asked of a number.
+fn number_library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<Value>, Stop> {
+    let Some(kind) = Number::of_value(recv) else { return Ok(None) };
+    let int = |at: usize| match args.get(at) {
+        Some(Value::Int(n)) => Some(*n),
+        _ => None,
+    };
+    let places = |at: usize| {
+        let Some(n) = int(at) else { return Ok(None) };
+        match u32::try_from(n) {
+            Ok(n) if n <= DIGITS => Ok(Some(n)),
+            _ => Err(Stop::said(format!("a number has 0 to {DIGITS} digits after its point, and not {n}"))),
+        }
+    };
+    let rounding = |at: usize| match args.get(at) {
+        Some(Value::Text(text)) => Rounding::of(text),
+        _ => None,
+    };
+    let result = match (recv, lib) {
+        (Value::Float(n), Lib::Abs) => Float::of(n.get().abs()).map(Value::Float),
+        (Value::Float(n), Lib::Round) => Float::of(n.get().round_ties_even()).map(Value::Float),
+        (Value::Float(n), Lib::Fixed) => {
+            let Some(places) = places(0)? else { return Ok(None) };
+            n.fixed_text(places).map(Value::text)
+        }
+        (Value::Float(n), Lib::Float(op)) => {
+            let other = match args.first() {
+                Some(Value::Float(other)) => other.get(),
+                Some(_) => return Ok(None),
+                None => 0.0,
+            };
+            return held(Float::of(op.of_these(n.get(), other)).map(Value::Float), op.name(), kind).map(Some);
+        }
+        (Value::Decimal(n), Lib::Abs) => Some(Value::Decimal(n.abs())),
+        (Value::Decimal(n), Lib::Round) => {
+            let (Some(places), Some(rounding)) = (places(0)?, rounding(1)) else { return Ok(None) };
+            n.round(places, rounding).map(Value::Decimal)
+        }
+        (Value::Decimal(n), Lib::Fixed) => {
+            let Some(places) = places(0)? else { return Ok(None) };
+            n.fixed_text(places).map(Value::text)
+        }
+        (Value::Decimal(n), Lib::Divide) => {
+            let (Some(Value::Decimal(by)), Some(places), Some(rounding)) = (args.first(), places(1)?, rounding(2))
+            else {
+                return Ok(None);
+            };
+            if *by == Decimal::ZERO {
+                return Err(Stop::said("division by zero"));
+            }
+            n.divide(by, places, rounding).map(Value::Decimal)
+        }
+        (Value::Int(_) | Value::Fixed(_), Lib::Abs) => one_op(OneOp::Abs, recv),
+        (Value::Int(_) | Value::Fixed(_), Lib::One(op)) => one_op(op, recv),
+        (Value::Int(_) | Value::Fixed(_), Lib::Wrapping(op)) => match args.first() {
+            Some(other) if Number::of_value(other) == Some(kind) => whole_op(op, recv, other),
+            _ => return Ok(None),
+        },
+        (Value::Int(_) | Value::Fixed(_), Lib::Rotate(op)) => {
+            let (Some(count), Some(bits)) = (int(0), bits_of(recv)) else { return Ok(None) };
+            // A turn of as many bits as there are is none, and one the other way is a turn of the rest.
+            bits_op(op, recv, count.rem_euclid(i64::from(bits)))
+        }
+        _ => return Ok(None),
+    };
+    let name = match lib {
+        Lib::Abs => "abs",
+        Lib::Round => "round",
+        Lib::Fixed => "fixed",
+        Lib::Divide => "divide",
+        _ => "a method",
+    };
+    held(result, name, kind).map(Some)
 }
 
 // An amount in `n` parts that sum back to it: each the amount divided toward zero, and the smallest units left given
@@ -378,19 +593,10 @@ fn split(amount: i64, currency: Currency, n: i64) -> Result<Value, Stop> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Bin, bin, divide, mean, parse_int};
+    use super::{Asks, Bin, bin, mean, of_kind};
     use crate::value::Value;
+    use crate::value::number::Number;
     use std::sync::Arc;
-
-    #[test]
-    fn a_number_is_rounded_as_it_says() {
-        assert_eq!(divide(250, 100, "half_even"), 2);
-        assert_eq!(divide(350, 100, "half_even"), 4);
-        assert_eq!(divide(250, 100, "half_up"), 3);
-        assert_eq!(divide(-250, 100, "half_up"), -3);
-        assert_eq!(divide(-251, 100, "down"), -2);
-        assert_eq!(divide(-251, 100, "up"), -3);
-    }
 
     #[test]
     fn a_mean_is_to_the_nearest_unit_a_half_up() {
@@ -405,11 +611,12 @@ mod tests {
 
     #[test]
     fn a_number_parses_within_64_bits() {
-        assert_eq!(parse_int("-42"), Value::Some(Arc::new(Value::Int(-42))));
-        assert_eq!(parse_int("9223372036854775808"), Value::None);
-        assert_eq!(parse_int("+1"), Value::None);
-        assert_eq!(parse_int("-"), Value::None);
-        assert_eq!(parse_int("١"), Value::None);
+        let parse = |text: &str| of_kind(Number::Int, Asks::Parse, &Value::text(text)).expect("a text");
+        assert_eq!(parse("-42"), Value::Some(Arc::new(Value::Int(-42))));
+        assert_eq!(parse("9223372036854775808"), Value::None);
+        assert_eq!(parse("+1"), Value::None);
+        assert_eq!(parse("-"), Value::None);
+        assert_eq!(parse("١"), Value::None);
     }
 
     #[test]

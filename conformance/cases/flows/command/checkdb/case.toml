@@ -5,4 +5,4 @@ run = ["check","app.sky","--db"]
 env = { SKELPY_FAR = "postgres://skelpy:skelpy@127.0.0.1:1/skelpy" }
 exit = 1
 stdout = "app.sky: ok (0 screens, 7 effects)\nshop: 4 statements, 3 mistakes\n"
-stderr = "app.sky:18:3: shop: no such column: nope (1)\napp.sky:22:3: shop: an amount is read as whole cents; read price as round(price * 100)::bigint, or keep cents in the table\napp.sky:26:3: shop: the statement asks for 2 values, and is given 1\nunset: not checked, since SKELPY_NOT_SET is not set\ngone: not checked, since gone.db is not there\nfar: not checked, since Failed to connect\n"
+stderr = "app.sky:18:3: shop: no such column: nope (1)\napp.sky:22:3: shop: an amount is read as whole cents; read price as cast(round(price * 100) as integer), or keep cents in the table\napp.sky:26:3: shop: the statement asks for 2 values, and is given 1\nunset: not checked, since SKELPY_NOT_SET is not set\ngone: not checked, since gone.db is not there\nfar: not checked, since Failed to connect\n"

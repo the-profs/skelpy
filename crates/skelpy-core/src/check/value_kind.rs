@@ -5,6 +5,7 @@
 use super::program::Program;
 use super::types::{Ty, TyKind};
 use crate::syntax::ast::{Param, SType};
+use crate::value::number::Number;
 use crate::value::{Currency, Value};
 
 fn mismatch(ty: &SType, value: &Value) -> String {
@@ -23,8 +24,11 @@ pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
         _ => {}
     }
     let fits = |fine: bool| if fine { None } else { Some(mismatch(ty, value)) };
+    if let Some(number) = Number::of(&ty.name) {
+        return fits(Number::of_value(value) == Some(number));
+    }
     match ty.name.as_str() {
-        "Int" | "Time" => return fits(matches!(value, Value::Int(_))),
+        "Time" => return fits(matches!(value, Value::Int(_))),
         "Text" => return fits(matches!(value, Value::Text(_))),
         "Bool" => return fits(matches!(value, Value::Bool(_))),
         "Id" => return fits(matches!(value, Value::Id(_))),
@@ -125,7 +129,7 @@ pub fn type_of(ty: &Ty, span: &crate::errors::Span) -> Option<SType> {
     let plain = |name: &str| Some(SType { name: name.into(), arg: None, span: span.clone() });
     match &ty.kind {
         TyKind::Any | TyKind::Secret => None,
-        TyKind::Int => plain("Int"),
+        TyKind::Number(number) => plain(number.name()),
         TyKind::Text => plain("Text"),
         TyKind::Bool => plain("Bool"),
         TyKind::Id => plain("Id"),
@@ -168,8 +172,8 @@ fn big(word: &str) -> String {
     if digits.is_empty() { "0".into() } else { format!("{minus}{digits}") }
 }
 
-/// Words read as an effect's arguments, one word each, by the kind of each parameter: `Text` as it is, `Int` and
-/// `Money` as whole numbers (`Money` in minor units), `Id` as 32 hex digits. What `skelpy call` is given on its command
+/// Words read as an effect's arguments, one word each, by the kind of each parameter: `Text` as it is, a
+/// number as a program writes one, `Money` as a whole number (`Money` in minor units), `Id` as 32 hex digits. What `skelpy call` is given on its command
 /// line, and a gate in its message.
 ///
 /// # Errors
@@ -187,14 +191,29 @@ pub fn words_args(effect: &str, all: &[Param], words: &[String]) -> Result<Vec<V
     let mut out = Vec::with_capacity(params.len());
     for (param, word) in params.iter().zip(words) {
         let bad = |why: String| Err(format!("{} is {}: {why}", param.name, param.ty.name));
+        if let Some(number) = Number::of(&param.ty.name) {
+            match number.parse(word) {
+                Some(n) => out.push(n),
+                None if number.is_whole() && !whole(word) => return bad(format!("\"{word}\" is not a whole number")),
+                // A whole number outside the kind is read, and then refused as any argument of that kind is.
+                None if number == Number::Int => {
+                    return Err(format!("{} of {effect} is {}, which is outside 64 bits", param.name, big(word)));
+                }
+                None if number.is_whole() => {
+                    return Err(format!(
+                        "{} of {effect} is {}, which is outside {}, {}",
+                        param.name,
+                        big(word),
+                        number.name(),
+                        number.range()
+                    ));
+                }
+                None => return bad(format!("\"{word}\" is not a number it holds, {}", number.range())),
+            }
+            continue;
+        }
         match param.ty.name.as_str() {
             "Text" => out.push(Value::text(word.as_str())),
-            "Int" => match word.parse::<i64>() {
-                Ok(n) if whole(word) => out.push(Value::Int(n)),
-                _ if !whole(word) => return bad(format!("\"{word}\" is not a whole number")),
-                // A whole number outside 64 bits is read, and then refused as any argument of that kind is.
-                _ => return Err(format!("{} of {effect} is {}, which is outside 64 bits", param.name, big(word))),
-            },
             "Money" => match word.parse::<i64>() {
                 Ok(amount) if whole(word) => {
                     let code = param.ty.arg.as_ref().map_or_else(|| "EUR".to_string(), |arg| arg.name.to_uppercase());
@@ -225,6 +244,7 @@ mod tests {
     use crate::errors::Span;
     use crate::syntax::ast::SType;
     use crate::syntax::parser::parse;
+    use crate::value::number::Number;
     use crate::value::{Currency, Rec, Value};
 
     const NOTES: &str = "record Note {\n  id: Id\n  body: Text\n}\n\nmessage Brief(Note) {\n  allow anyone\n  body\n}\n\nshared notes: List[Note] = []\n\neffect write(body: Text, n: Int, price: Money[eur]) {\n  allow anyone\n}\n";
@@ -292,7 +312,7 @@ mod tests {
         );
         assert_eq!(argument_error(&prog, "write", params, &[Value::Forgotten, Value::Int(1), money(1)], false), None);
         assert_eq!(
-            window_value_error(&prog, &Value::text("x"), &Ty::of(TyKind::Int)).as_deref(),
+            window_value_error(&prog, &Value::text("x"), &Ty::of(TyKind::Number(Number::Int))).as_deref(),
             Some("Text where Int is asked for")
         );
         assert_eq!(
@@ -327,5 +347,39 @@ mod tests {
             words_args("write", params, &words(&["a"])).err().as_deref(),
             Some("write takes 3 arguments, 1 given")
         );
+    }
+
+    #[test]
+    fn a_number_is_of_its_kind_and_a_word_is_read_as_it() {
+        let numbers = "effect read(level: Float, rate: Decimal, flags: u8, wide: u128) {\n  allow anyone\n}\n";
+        let prog = compile(parse(numbers, None).expect("it parses")).expect("it compiles");
+        let params = &prog.effect("read").expect("an effect").params;
+        let words = |words: [&str; 4]| words_args("read", params, &words.map(String::from));
+        let most = u128::MAX.to_string();
+        let args = words(["1.5e3", "-0.10", "255", &most]).expect("they read");
+        assert_eq!(args.iter().map(Value::show).collect::<Vec<_>>(), ["1500", "-0.1", "255", &most]);
+        assert_eq!(argument_error(&prog, "read", params, &args, true), None);
+        // An `Int` from outside is not taken for a number of another kind, nor one kind for another.
+        for at in 0..4 {
+            let mut other = args.clone();
+            other[at] = Value::Int(1);
+            assert!(
+                argument_error(&prog, "read", params, &other, true).is_some_and(|why| why.contains("is Int where"))
+            );
+        }
+        assert_eq!(kind_error(&prog, &args[2], &named("i8")).as_deref(), Some("u8 where i8 is asked for"));
+        for wrong in [
+            ["nan", "1", "1", "1"],
+            ["1", "1e3", "1", "1"],
+            ["1", "1", "256", "1"],
+            ["1", "1", "-1", "1"],
+            ["1", "1", "1.0", "1"],
+            ["1", "1", "1", "340282366920938463463374607431768211456"],
+        ] {
+            assert!(words(wrong).is_err(), "{wrong:?}");
+        }
+        let float = Ty::of(TyKind::Number(Number::Float));
+        assert_eq!(window_value_error(&prog, &args[0], &float), None);
+        assert_eq!(window_value_error(&prog, &Value::Int(1), &float).as_deref(), Some("Int where Float is asked for"));
     }
 }

@@ -1,0 +1,27 @@
+// What the compiler says of numbers: each line is a mistake of its own.
+shared past: u8 = 256
+shared below: u16 = -1
+shared whole: Int = 1.5
+shared other: i64 = 1
+shared long: Decimal = 123456789012345678901234567890123456789
+shared large: Int = 9223372036854775808
+shared far: Float = 1e999
+
+pure mixed(a: u8, b: Int) -> u8 { a + b }
+pure compared(a: Float, b: Decimal) -> Bool { a < b }
+pure over(a: Decimal, b: Decimal) -> Decimal { a / b }
+pure rest(a: Decimal) -> Decimal { a % 2 }
+pure bits(a: Float) -> Float { a & 1 }
+pure turned(a: Decimal) -> Decimal { ~a }
+pure sign(a: u32) -> u32 { -a }
+pure moved(a: u8, n: u8) -> u8 { a << n }
+pure taxed(a: Money[eur]) -> Money[eur] { a * 0.22 }
+pure scaled(a: Money[eur], r: Float) -> Money[eur] { a * r }
+pure middle(rates: List[Decimal]) -> Option[Decimal] { mean(rates) { r in r } }
+pure near(a: Decimal) -> Decimal { a.round(2, "nearest") }
+pure asked(a: Float) -> Float { a.sine() }
+pure read(a: Text) -> Option[u8] { u8.read(a) }
+pure given(a: Text) -> u8 { u8.of(a) }
+pure cut(a: Decimal) -> u8 { u8.wrap(a) }
+pure kind() -> Float { Float }
+pure list(x: Float) -> List[Float] { [x, 1, "two"] }

@@ -27,8 +27,8 @@ static RECOGNIZER: LazyLock<Recognizer> = LazyLock::new(|| Recognizer::new(&CORE
 static RULES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
     [
         ("end-tag", r"^</\S+> closes <\S+>$"),
-        ("once", r" says .+ once\b|^\S+ is already set$| is written twice in <| is given twice$"),
-        ("int", r" is larger than an Int holds, "),
+        ("once", r" says (.+ )?once\b|^\S+ is already set$| is written twice in <| is given twice$"),
+        ("int", r" is larger than (an Int|an amount|any whole number) holds, "),
         ("depth", r" is nested deeper than \d+ levels$"),
         (
             "address",
@@ -285,7 +285,8 @@ fn says_the_words_of_the_language_and_the_other_lists_as_the_lexer_and_the_parse
     for m in row.captures_iter(table) {
         let level: u8 = m[2].parse().expect("a level");
         for o in op.captures_iter(&m[1]) {
-            binds.insert(o[1].to_string(), level);
+            // A `|` in a table of Markdown is written `\|`.
+            binds.insert(o[1].replace("\\|", "|"), level);
         }
     }
     let mut held: BTreeMap<String, u8> = PREC.iter().map(|(op, level)| ((*op).to_string(), *level)).collect();

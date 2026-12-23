@@ -3,11 +3,13 @@
 //! there: not a declared one, not one made before it, and not one the language binds. So `caller` is always the caller,
 //! and `n <- n + 1` is always the shared `n`.
 
+use super::types::KINDS;
 use super::walk::{children, inner_blocks, inner_uis, stmt_exprs, ui_exprs};
 use crate::errors::{CompileError, Result, Span};
 use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, Param, Pattern, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::item_kind;
 use crate::syntax::show::written_name;
+use crate::value::number::Number;
 use std::collections::{HashMap, HashSet};
 
 // The names the runtime binds before a program runs. `tenant` is one in a program that keeps organisations apart, and
@@ -268,6 +270,13 @@ fn add(names: &mut Names, name: &str, kind: &str, span: &Span) -> Result<()> {
         return fail_help(
             span,
             format!("{name} is a form of the language, and an effect cannot take its name"),
+            "choose another name",
+        );
+    }
+    if matches!(kind, "record" | "enum" | "view" | "message") && (KINDS.contains(&name) || Number::of(name).is_some()) {
+        return fail_help(
+            span,
+            format!("{name} is a kind of the language, and no {kind} takes its name"),
             "choose another name",
         );
     }

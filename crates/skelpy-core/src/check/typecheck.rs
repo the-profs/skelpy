@@ -5,7 +5,7 @@
 //!
 //! The checker reads the program and changes nothing while it reads. What it finds is kept and written on the program
 //! once it is done: the kind of each expression, by its id; the record each field read is read from, and the empty
-//! value it is read as once forgotten; the record of each field a write names; the inputs that hold an Int; and what
+//! value it is read as once forgotten; the record of each field a write names; the inputs that hold a number; and what
 //! each screen keeps for its window. A step of a path and an element, which have no id, are named by where they are
 //! while the checker reads, which nothing moves until what it found is written.
 
@@ -15,7 +15,7 @@ use super::program::{Program, WindowName};
 use super::pure::pure_reads;
 use super::replica::replica_record;
 use super::types::{
-    ANY_SOURCE, Marks, ROUNDINGS, Ty, TyKind, Whose, fits, join, mixed_source, show, show_marked, unpersonal,
+    ANY_SOURCE, KINDS, Marks, Ty, TyKind, Whose, fits, join, mixed_source, show, show_marked, unpersonal,
 };
 use super::walk::{any_stmt, children, each_stmt, inner_blocks, inner_uis_mut, walk_expr, walk_stmts, walk_ui};
 use crate::bounds::FOR_ITEMS_MOST;
@@ -23,16 +23,21 @@ use crate::errors::suggest::{did_you_mean, slip, slip_in_file};
 use crate::errors::{CompileError, Found, Replace, Result, Span};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    self, Action, Aggregate, El, Expr, ExprKind, ItemKind, Param, Part, Path, Pattern, SType, Source, Step, Stmt,
+    self, Action, Aggregate, El, Expr, ExprKind, Form, ItemKind, Param, Part, Path, Pattern, SType, Source, Step, Stmt,
     StmtKind, Ui, UiKind, Unop,
 };
 use crate::syntax::show::{show_expr, show_type};
+use crate::value::Value;
+use crate::value::number::{DIGITS, NUMBERS, Number, ROUNDINGS, Width, an};
 use crate::zones::known_zone;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
+fn number(kind: Number) -> Ty {
+    Ty::of(TyKind::Number(kind))
+}
 fn int() -> Ty {
-    Ty::of(TyKind::Int)
+    number(Number::Int)
 }
 fn text() -> Ty {
     Ty::of(TyKind::Text)
@@ -52,7 +57,7 @@ fn rec(name: &str) -> Ty {
 
 // The kinds a row is ordered by, in `first ... by` and `min` and `max`.
 fn ordered(t: &Ty) -> bool {
-    matches!(t.kind, TyKind::Int | TyKind::Money(_) | TyKind::Time | TyKind::Text | TyKind::Any)
+    matches!(t.kind, TyKind::Number(_) | TyKind::Money(_) | TyKind::Time | TyKind::Text | TyKind::Any)
 }
 
 // The operators that order two values.
@@ -60,8 +65,8 @@ fn order(op: &str) -> bool {
     matches!(op, "<" | ">" | "<=" | ">=")
 }
 
-/// The kinds a screen's address holds, beside a tag.
-pub const ADDRESS_KINDS: [&str; 5] = ["Id", "Int", "Text", "Bool", "Money"];
+/// The kinds a screen's address holds, beside a number and a tag.
+pub const ADDRESS_KINDS: [&str; 4] = ["Id", "Text", "Bool", "Money"];
 
 // What a method of the library takes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,6 +74,11 @@ enum Takes {
     Int,
     Text,
     Rounding,
+    // A value of the kind it is asked of.
+    Same,
+    Decimal,
+    // A share in whole parts of a hundred, or a `Decimal` of them.
+    Share,
 }
 
 impl Takes {
@@ -77,6 +87,9 @@ impl Takes {
             Takes::Int => "Int",
             Takes::Text => "Text",
             Takes::Rounding => "rounding",
+            Takes::Same => "a number of its kind",
+            Takes::Decimal => "Decimal",
+            Takes::Share => "Int or Decimal",
         }
     }
 }
@@ -107,14 +120,63 @@ fn library(kind: &TyKind) -> Option<&'static [Method]> {
     ];
     const LIST: &[Method] =
         &[("length", &[], Gives::Int), ("first", &[], Gives::OptOfItem), ("last", &[], Gives::OptOfItem)];
-    const MONEY: &[Method] =
-        &[("percent", &[Takes::Int, Takes::Rounding], Gives::Same), ("split", &[Takes::Int], Gives::ListOfSame)];
+    const MONEY: &[Method] = &[
+        ("percent", &[Takes::Share, Takes::Rounding], Gives::Same),
+        ("times", &[Takes::Decimal, Takes::Rounding], Gives::Same),
+        ("split", &[Takes::Int], Gives::ListOfSame),
+    ];
+    const WHOLE: &[Method] = &[
+        ("abs", &[], Gives::Same),
+        ("count_ones", &[], Gives::Int),
+        ("leading_zeros", &[], Gives::Int),
+        ("trailing_zeros", &[], Gives::Int),
+        ("rotate_left", &[Takes::Int], Gives::Same),
+        ("rotate_right", &[Takes::Int], Gives::Same),
+        ("wrapping_add", &[Takes::Same], Gives::Same),
+        ("wrapping_sub", &[Takes::Same], Gives::Same),
+        ("wrapping_mul", &[Takes::Same], Gives::Same),
+    ];
+    const DECIMAL: &[Method] = &[
+        ("abs", &[], Gives::Same),
+        ("divide", &[Takes::Same, Takes::Int, Takes::Rounding], Gives::Same),
+        ("round", &[Takes::Int, Takes::Rounding], Gives::Same),
+        ("fixed", &[Takes::Int], Gives::Text),
+    ];
+    const FLOAT: &[Method] = &[
+        ("abs", &[], Gives::Same),
+        ("floor", &[], Gives::Same),
+        ("ceil", &[], Gives::Same),
+        ("trunc", &[], Gives::Same),
+        ("round", &[], Gives::Same),
+        ("sqrt", &[], Gives::Same),
+        ("cbrt", &[], Gives::Same),
+        ("pow", &[Takes::Same], Gives::Same),
+        ("exp", &[], Gives::Same),
+        ("ln", &[], Gives::Same),
+        ("log2", &[], Gives::Same),
+        ("log10", &[], Gives::Same),
+        ("sin", &[], Gives::Same),
+        ("cos", &[], Gives::Same),
+        ("tan", &[], Gives::Same),
+        ("asin", &[], Gives::Same),
+        ("acos", &[], Gives::Same),
+        ("atan", &[], Gives::Same),
+        ("atan2", &[Takes::Same], Gives::Same),
+        ("sinh", &[], Gives::Same),
+        ("cosh", &[], Gives::Same),
+        ("tanh", &[], Gives::Same),
+        ("hypot", &[Takes::Same], Gives::Same),
+        ("fixed", &[Takes::Int], Gives::Text),
+    ];
     const ID: &[Method] = &[("short", &[], Gives::Text)];
     match kind {
         TyKind::Text => Some(TEXT),
         TyKind::List(_) => Some(LIST),
         TyKind::Money(_) => Some(MONEY),
         TyKind::Id => Some(ID),
+        TyKind::Number(Number::Decimal) => Some(DECIMAL),
+        TyKind::Number(Number::Float) => Some(FLOAT),
+        TyKind::Number(_) => Some(WHOLE),
         _ => None,
     }
 }
@@ -135,7 +197,8 @@ fn gives(what: Gives, recv: &Ty) -> Ty {
 fn blank_of(ty: &Ty, span: &Span) -> Option<Expr> {
     let kind = match &ty.kind {
         TyKind::Text => ExprKind::Text(String::new()),
-        TyKind::Int => ExprKind::Int(0),
+        TyKind::Number(Number::Int) => ExprKind::Int(0),
+        TyKind::Number(kind) => ExprKind::Number(kind.zero()),
         TyKind::Money(Some(cur)) => ExprKind::Money { cents: 0, cur: cur.clone() },
         TyKind::Bool => ExprKind::Bool(false),
         TyKind::Opt(_) => ExprKind::None,
@@ -143,6 +206,73 @@ fn blank_of(ty: &Ty, span: &Span) -> Option<Expr> {
         _ => return None,
     };
     Some(Expr::new(span.clone(), kind))
+}
+
+// Whether an expression is numbers written in the program and nothing else, whose kind the place they are in says.
+fn is_literal(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Literal(_) => true,
+        ExprKind::Unop { op, a } => *op != Unop::Not && is_literal(a),
+        ExprKind::Binop { op, a, b } => {
+            matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>")
+                && is_literal(a)
+                && is_literal(b)
+        }
+        ExprKind::Some(value) => is_literal(value),
+        ExprKind::List(items) => !items.is_empty() && items.iter().all(is_literal),
+        ExprKind::If { then, els, .. } => is_literal(then) && is_literal(els),
+        _ => false,
+    }
+}
+
+// How a number is written: its digits, and their form.
+fn written(e: &Expr) -> (String, Form) {
+    match &e.kind {
+        ExprKind::Literal(literal) => (literal.text.clone(), literal.form),
+        ExprKind::Int(n) => (n.to_string(), Form::Whole),
+        _ => unreachable!("a number written"),
+    }
+}
+
+// Whether a kind takes a number written so: any takes a whole one, and the next ones only what has a point.
+fn holds_form(kind: Number, form: Form) -> bool {
+    match form {
+        Form::Whole => true,
+        Form::Point => !kind.is_whole(),
+        Form::Exponent => kind == Number::Float,
+    }
+}
+
+// A value as it is written before a method: in parentheses when it is worked out by an operator.
+fn asked_of(e: &Expr) -> String {
+    let shown = show_expr(e);
+    if matches!(e.kind, ExprKind::Binop { .. } | ExprKind::Unop { .. } | ExprKind::If { .. }) {
+        format!("({shown})")
+    } else {
+        shown
+    }
+}
+
+// A call that says no rounding, with one, as its help writes it.
+fn rounded_call(recv: &Expr, name: &str, args: &[Expr]) -> String {
+    let given: Vec<String> = args.iter().take(args.len().saturating_sub(1)).map(show_expr).collect();
+    format!("{}.{name}({}, \"half_even\")", asked_of(recv), given.join(", "))
+}
+
+// How two numbers of two kinds are brought to one, as a mistake says it.
+fn into_one(x: Number, y: Number) -> String {
+    format!("both sides are of one kind: {}.of(...) or {}.of(...) gives a number in the other's", x.name(), y.name())
+}
+
+// Of kinds of numbers written, the one that takes them all: a `Float`, then a `Decimal`, then an `Int`.
+fn widest(kinds: &[Ty]) -> Option<Ty> {
+    let rank = |t: &Ty| match t.kind {
+        TyKind::Number(Number::Float) => Some(2),
+        TyKind::Number(Number::Decimal) => Some(1),
+        TyKind::Number(_) => Some(0),
+        _ => None,
+    };
+    kinds.iter().filter(|t| rank(t).is_some()).max_by_key(|t| rank(t)).cloned()
 }
 
 // What each shared value's own name gives a value read from it: a copy of its source, for a replica, and the source as
@@ -241,7 +371,11 @@ struct Notes {
     rec: HashMap<u32, Option<String>>,
     blank: HashMap<u32, Expr>,
     step_rec: HashMap<usize, Option<String>>,
-    model_int: HashSet<usize>,
+    model_number: HashMap<usize, Number>,
+    // The value of each number written whose kind is not `Int`, and of a sum without a start the zero it starts from.
+    number: HashMap<u32, Value>,
+    // What is wrong with the numbers written, by the expression: said once every place has said its kind.
+    unheld: HashMap<u32, TypeError>,
 }
 
 fn place_of<T>(node: &T) -> usize {
@@ -283,7 +417,7 @@ struct Checker<'a> {
     // The own values of the screen being checked, which its actions set as they set a local.
     owns: Ordered<Ty>,
     // What an effect gives to a window name with `=`, checked when every screen has said what it keeps.
-    assigns: Vec<(String, Ty, Span, String)>,
+    assigns: Vec<(String, Ty, &'a Expr, String)>,
     // The pures being typed, so that one that calls itself, which does not compile, does not type itself again.
     typing: HashSet<String>,
     // What each step of a migration made, by its place among the items.
@@ -396,6 +530,9 @@ impl<'a> Checker<'a> {
         }
         self.window_assigns();
         self.open_shared();
+        let mut unheld: Vec<TypeError> = std::mem::take(&mut self.found.unheld).into_values().collect();
+        unheld.sort_by_key(|error| (error.span.line, error.span.col));
+        self.errors.extend(unheld);
     }
 
     // What each effect that says its result gives, known before any body that calls it is read. A mistake in the kind
@@ -628,9 +765,11 @@ impl<'a> Checker<'a> {
                 Some(format!("{}[Kind], with the kind it holds", ty.name)),
             );
         }
+        if let Some(kind) = Number::of(&ty.name) {
+            return number(kind);
+        }
         let arg = |checker: &mut Self| ty.arg.as_deref().map_or_else(Ty::any, |arg| checker.declared(arg));
         match ty.name.as_str() {
-            "Int" => return int(),
             "Text" => return text(),
             "Bool" => return boolean(),
             "Id" => return id(),
@@ -670,8 +809,19 @@ impl<'a> Checker<'a> {
         if prog.records.contains(&ty.name) || prog.messages.contains(&ty.name) {
             return rec(&ty.name);
         }
-        let known = ["Int", "Text", "Bool", "Id", "Time", "Money", "List", "Option", "Replica", "Personal"];
-        let names = prog.records.keys().chain(prog.enums.keys()).chain(prog.messages.keys()).chain(known);
+        // The names other languages give two of the kinds.
+        let same = match ty.name.as_str() {
+            "i64" => Some("Int"),
+            "f64" => Some("Float"),
+            _ => None,
+        };
+        if let Some(same) = same {
+            let edit = Replace::Text { span: ty.span.clone(), old: ty.name.clone(), text: same.into(), short: None };
+            self.err_edit(&ty.span, format!("{} is {same}", ty.name), Some(format!("write {same}")), vec![edit]);
+            return number(if same == "Int" { Number::Int } else { Number::Float });
+        }
+        let names =
+            prog.records.keys().chain(prog.enums.keys()).chain(prog.messages.keys()).chain(KINDS).chain(NUMBERS);
         self.err_name(&ty.span, format!("unknown type {}", ty.name), &ty.name, names);
         Ty::any()
     }
@@ -755,14 +905,18 @@ impl<'a> Checker<'a> {
     }
 
     fn window_assigns(&mut self) {
-        for (name, got, span, at) in std::mem::take(&mut self.assigns) {
-            for (screen, names) in self.windows.iter() {
-                if let Some(want) = names.get(&name).map(|kept| &kept.ty)
-                    && !fits(&got, want)
-                {
+        for (name, mut got, expr, at) in std::mem::take(&mut self.assigns) {
+            let kept: Vec<(String, Ty)> = self
+                .windows
+                .iter()
+                .filter_map(|(screen, names)| Some((screen.to_string(), names.get(&name)?.ty.clone())))
+                .collect();
+            for (screen, want) in kept {
+                got = self.settle(expr, got, &want);
+                if !fits(&got, &want) {
                     self.errors.push(TypeError {
-                        span: span.clone(),
-                        message: format!("{name} is {} on screen {screen}, found {}", show(want), show(&got)),
+                        span: expr.span.clone(),
+                        message: format!("{name} is {} on screen {screen}, found {}", show(&want), show(&got)),
                         help: None,
                         replace: Vec::new(),
                         in_: at.clone(),
@@ -867,6 +1021,7 @@ impl<'a> Checker<'a> {
         }
         if let Some(ty) = &item.ty {
             let want = self.unmarked(ty, &item.name);
+            t = self.settle(&item.init, t, &want);
             if !fits(&t, &want) {
                 self.err(&item.init.span, format!("{} is {}, found {}", item.name, show(&want), show(&t)), None);
             }
@@ -1182,6 +1337,7 @@ impl<'a> Checker<'a> {
         let want = self.declared(&pure.ret);
         let got = self.expr(&pure.body, &mut scope);
         self.typing.remove(&pure.name);
+        let got = self.settle(&pure.body, got, &want);
         self.bare_result(&pure.ret, Some(&got));
         if !fits(&got, &want) {
             self.err(&pure.body.span, format!("{} returns {}, found {}", pure.name, show(&want), show(&got)), None);
@@ -1540,13 +1696,14 @@ impl<'a> Checker<'a> {
                 }
                 match scope.get(name).cloned() {
                     Some(want) => {
+                        let got = self.settle(expr, got, &want);
                         if !fits(&got, &want) {
                             self.err(&expr.span, format!("{name} is {}, found {}", show(&want), show(&got)), None);
                         }
                     }
                     None => {
                         if ctx.effect.is_some() {
-                            self.assigns.push((name.clone(), got, expr.span.clone(), self.at.clone()));
+                            self.assigns.push((name.clone(), got, expr, self.at.clone()));
                         }
                     }
                 }
@@ -1600,11 +1757,12 @@ impl<'a> Checker<'a> {
                 self.stmts(body, &mut scope.clone(), ctx);
             }
             StmtKind::Result(expr) => {
-                let got = self.expr(expr, scope);
+                let mut got = self.expr(expr, scope);
                 if let Some(effect) = ctx.effect
                     && let Some(ret) = &effect.ret
                 {
                     let want = self.declared(ret);
+                    got = self.settle(expr, got, &want);
                     if !fits(&got, &want) {
                         self.err(
                             &expr.span,
@@ -1682,6 +1840,7 @@ impl<'a> Checker<'a> {
         if want.kind == TyKind::Bool && matches!(got.kind, TyKind::Opt(_)) {
             return;
         }
+        let got = self.settle(expr, got, want);
         if !fits(&got, want) {
             self.err(&expr.span, format!("expected {}, found {}", show(want), show(&got)), None);
         }
@@ -1765,6 +1924,7 @@ impl<'a> Checker<'a> {
                 Some("a replica may be old; the current value is written from what is current".into()),
             );
         }
+        let got = self.settle(expr, got, &want);
         if got.kind == TyKind::Secret {
             self.err(&expr.span, "a secret cannot be stored", None);
         } else if !fits(&got, &want) {
@@ -1818,7 +1978,7 @@ impl<'a> Checker<'a> {
         if let Some(key) = &after.key {
             // A key is written in the log as text, and only these kinds are: a field of a for's item may be another.
             let t = self.expr(key, scope);
-            if !matches!(t.kind, TyKind::Any | TyKind::Text | TyKind::Int | TyKind::Id) {
+            if !matches!(t.kind, TyKind::Any | TyKind::Text | TyKind::Number(Number::Int) | TyKind::Id) {
                 self.err(&key.span, format!("a crossing key is a Text, an Int, or an Id, found {}", show(&t)), None);
             }
         }
@@ -1878,7 +2038,7 @@ impl<'a> Checker<'a> {
         fn takes(t: &Ty) -> bool {
             match &t.kind {
                 TyKind::Any
-                | TyKind::Int
+                | TyKind::Number(_)
                 | TyKind::Text
                 | TyKind::Bool
                 | TyKind::Money(_)
@@ -1896,7 +2056,7 @@ impl<'a> Checker<'a> {
                     &param.span,
                     format!("a {} is not a parameter of a statement", show(&t)),
                     Some(
-                        "a parameter is an Int, a Text, a Bool, an amount, an Id, a Time, a tag, or an Option of one"
+                        "a parameter is a number, a Text, a Bool, an amount, an Id, a Time, a tag, or an Option of one"
                             .into(),
                     ),
                 );
@@ -1919,6 +2079,7 @@ impl<'a> Checker<'a> {
         for (param, arg) in params.into_iter().zip(args) {
             let got = self.expr(arg, scope);
             let want = self.declared(&param.ty);
+            let got = self.settle(arg, got, &want);
             if !fits(&got, &want) {
                 self.err(&arg.span, format!("{} of {name} is {}, found {}", param.name, show(&want), show(&got)), None);
             } else if effect && !got.marks.copies.is_empty() && want.marks.copies.is_empty() {
@@ -2045,7 +2206,19 @@ impl<'a> Checker<'a> {
     fn kind_of(&mut self, e: &'a Expr, scope: &mut Scope) -> Ty {
         let prog = self.prog;
         match &e.kind {
-            ExprKind::Int(_) => int(),
+            ExprKind::Int(_) => {
+                self.found.number.remove(&e.id);
+                int()
+            }
+            ExprKind::Literal(literal) => {
+                let kind = match literal.form {
+                    Form::Whole => Number::Int,
+                    Form::Point => Number::Decimal,
+                    Form::Exponent => Number::Float,
+                };
+                self.literal(e, false, &literal.text, kind)
+            }
+            ExprKind::Number(value) => Number::of_value(value).map_or_else(Ty::any, number),
             ExprKind::Text(_) => text(),
             ExprKind::Interp(parts) => {
                 for part in parts {
@@ -2096,14 +2269,40 @@ impl<'a> Checker<'a> {
                     }
                     return boolean();
                 }
-                // A refund is an amount below zero, as `-75 eur`.
-                if matches!(t.kind, TyKind::Money(_)) {
-                    return t;
+                self.found.number.remove(&e.id);
+                match &t.kind {
+                    TyKind::Any => t,
+                    TyKind::Number(kind) if *op == Unop::Bits => {
+                        if !kind.is_whole() {
+                            self.err(&a.span, format!("~ turns the bits of a whole number, found {}", show(&t)), None);
+                        }
+                        t
+                    }
+                    TyKind::Number(kind) => {
+                        // A number an `Int` does not hold may be held with its sign, as its least one is.
+                        if let ExprKind::Literal(literal) = &a.kind {
+                            self.found.unheld.remove(&a.id);
+                            return self.literal(e, true, &literal.text, *kind);
+                        }
+                        if let Number::Fixed(width) = kind
+                            && !width.is_signed()
+                        {
+                            self.err(&e.span, format!("{} has no sign, and is not below zero", an(*kind)), None);
+                        }
+                        t
+                    }
+                    // A refund is an amount below zero, as `-75 eur`.
+                    TyKind::Money(_) if *op == Unop::Neg => t,
+                    _ => {
+                        let wants = if *op == Unop::Bits {
+                            "~ wants a whole number"
+                        } else {
+                            "a minus wants a number or an amount"
+                        };
+                        self.err(&a.span, format!("{wants}, found {}", show(&t)), None);
+                        int()
+                    }
                 }
-                if !fits(&t, &int()) {
-                    self.err(&a.span, format!("a minus wants an Int or an amount, found {}", show(&t)), None);
-                }
-                int()
             }
             ExprKind::Binop { op, a, b } => self.binop(e, op, a, b, scope),
             ExprKind::Field { a, name, at, .. } => {
@@ -2131,9 +2330,17 @@ impl<'a> Checker<'a> {
                 self.indexed(&base, &key, &i.span, shared)
             }
             ExprKind::List(items) => {
+                // The numbers written in a list are of the kind of the first item that is not one written.
+                let given: Vec<Ty> = items.iter().map(|x| self.expr(x, scope)).collect();
+                let kind =
+                    items.iter().zip(&given).find(|(x, t)| !is_literal(x) && !t.is_any()).map(|(_, t)| t.clone());
+                let kind = kind.or_else(|| widest(&given));
                 let mut of = Ty::any();
-                for x in items {
-                    let t = self.expr(x, scope);
+                for (x, t) in items.iter().zip(given) {
+                    let t = match &kind {
+                        Some(kind) => self.settle(x, t, kind),
+                        None => t,
+                    };
                     match join(&of, &t) {
                         Some(joined) => of = joined,
                         None => self.err(&x.span, format!("a list holds {}, found {}", show(&of), show(&t)), None),
@@ -2148,6 +2355,7 @@ impl<'a> Checker<'a> {
                 self.bind_pattern(cond, &mut inner);
                 let a = self.expr(then, &mut inner);
                 let b = self.expr(els, scope);
+                let (a, b) = self.settle_pair((then, &a), (els, &b));
                 join(&a, &b).unwrap_or_else(|| {
                     self.err(&els.span, format!("the branches of an if are {} and {}", show(&a), show(&b)), None);
                     Ty::any()
@@ -2155,12 +2363,23 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Fold { list, init, acc, item, body } => {
                 let t = self.expr(list, scope);
-                let start = self.expr(init, scope);
+                let mut start = self.expr(init, scope);
                 let each = self.item_of(&t, &list.span);
                 let mut inner = scope.clone();
-                inner.set(acc.clone(), start.clone());
                 inner.set(item.clone(), each);
+                // A number written as the start is of the kind the body goes on with, which is read once for it alone.
+                if is_literal(init) {
+                    inner.set(acc.clone(), Ty::any());
+                    let quiet = std::mem::replace(&mut self.quiet, true);
+                    let goes = self.expr(body, &mut inner);
+                    self.quiet = quiet;
+                    if !is_literal(body) {
+                        start = self.settle(init, start, &goes);
+                    }
+                }
+                inner.set(acc.clone(), start.clone());
                 let got = self.expr(body, &mut inner);
+                let got = self.settle(body, got, &start);
                 if !fits(&got, &start) && !fits(&start, &got) {
                     self.err(
                         &body.span,
@@ -2229,7 +2448,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             &e.span,
                             format!(
-                                "{name} orders by a field that is an Int, an amount, a Time, or a Text, and {by} is {}",
+                                "{name} orders by a field that is a number, an amount, a Time, or a Text, and {by} is {}",
                                 show(&field)
                             ),
                             None,
@@ -2239,19 +2458,37 @@ impl<'a> Checker<'a> {
                 Ty::opt(each)
             }
             Some(Aggregate::Mean) => {
-                if !matches!(got.kind, TyKind::Any | TyKind::Int | TyKind::Money(_)) {
-                    self.err(&body.span, format!("mean is of Int or Money, and this is {}", show(&got)), None);
+                match got.kind {
+                    TyKind::Any | TyKind::Money(_) => {}
+                    TyKind::Number(kind) if kind != Number::Decimal => {}
+                    TyKind::Number(_) => self.err(
+                        &body.span,
+                        "a mean of Decimals is not exact, and does not say how it rounds",
+                        Some("divide the sum by the count: sum(rows) { r in r.rate }.divide(Decimal.of(rows.length()), 4, \"half_even\")".into()),
+                    ),
+                    _ => self.err(&body.span, format!("mean is of numbers or Money, and this is {}", show(&got)), None),
                 }
                 // There is no mean of no rows.
                 Ty::opt(got)
             }
             Some(Aggregate::Sum) => {
-                let start = match init {
-                    Some(init) => self.expr(init, scope),
-                    None => int(),
+                // A sum without a start starts from the zero of the kind it adds.
+                self.found.number.remove(&e.id);
+                let (start, got) = match (init, &got.kind) {
+                    (Some(init), _) => {
+                        let start = self.expr(init, scope);
+                        self.settle_pair((init, &start), (body, &got))
+                    }
+                    (None, TyKind::Number(kind)) => {
+                        if *kind != Number::Int {
+                            self.found.number.insert(e.id, kind.zero());
+                        }
+                        (number(*kind), got)
+                    }
+                    (None, _) => (int(), got),
                 };
-                if !matches!(got.kind, TyKind::Any | TyKind::Int | TyKind::Money(_)) {
-                    self.err(&body.span, format!("sum adds Int or Money, and this is {}", show(&got)), None);
+                if !matches!(got.kind, TyKind::Any | TyKind::Number(_) | TyKind::Money(_)) {
+                    self.err(&body.span, format!("sum adds numbers or Money, and this is {}", show(&got)), None);
                 }
                 if !fits(&got, &start) {
                     let help = matches!(got.kind, TyKind::Money(_))
@@ -2294,12 +2531,12 @@ impl<'a> Checker<'a> {
         if n == "Id" {
             return Ty::any();
         }
-        // `Int` names the kind only in `Int.parse(text)`, which method() reads.
-        if n == "Int" {
+        // A kind of number is named only before `of`, `holds`, `parse`, and `wrap`, which method() reads.
+        if Number::of(n).is_some() {
             self.err(
                 &e.span,
-                "Int is a kind, and is not a value; Int.parse(text) reads one",
-                Some("Int.parse(typed)".into()),
+                format!("{n} is a kind, and is not a value; {n}.parse(text) reads one"),
+                Some(format!("{n}.parse(typed)")),
             );
             return Ty::any();
         }
@@ -2421,7 +2658,7 @@ impl<'a> Checker<'a> {
                 format!("{shared} is shared, and a position in it moves when someone else writes it"),
                 Some("keep the values as rows with an id, and find one by its id".into()),
             );
-        } else if !of.is_any() && !matches!(key.kind, TyKind::Any | TyKind::Int) {
+        } else if !of.is_any() && !matches!(key.kind, TyKind::Any | TyKind::Number(Number::Int)) {
             self.err(span, format!("a list is read by a position, an Int, and this is {}", show(key)), None);
         }
         Ty::opt((**of).clone())
@@ -2444,6 +2681,12 @@ impl<'a> Checker<'a> {
         // A copy that may be old is never taken for the value it copies: no operator has one on one side and that value,
         // as it is now, on the other. A test may compare them, since it says what the program should have done.
         let compares = op == "==" || op == "!=" || order(op);
+        // A number written on one side is of the kind of the other; the count of a shift is an Int by itself.
+        let (a, b) = if op == "<<" || op == ">>" || op == "and" || op == "or" {
+            (a, b)
+        } else {
+            self.settle_pair((left, &a), (right, &b))
+        };
         let mixed = if op == "and" || op == "or" || self.at.starts_with("test ") {
             None
         } else {
@@ -2495,7 +2738,11 @@ impl<'a> Checker<'a> {
                 return boolean();
             }
             if !fits(&a, &b) && !fits(&b, &a) {
-                self.err(&e.span, format!("cannot compare {} with {}", show(&a), show(&b)), None);
+                let help = match (ka, kb) {
+                    (TyKind::Number(kind), TyKind::Number(other)) => Some(into_one(*kind, *other)),
+                    _ => None,
+                };
+                self.err(&e.span, format!("cannot compare {} with {}", show(&a), show(&b)), help);
             }
             // Two values compared whole are compared in all they hold, a personal field too.
             return if carries_personal(prog, &a) || carries_personal(prog, &b) {
@@ -2510,13 +2757,11 @@ impl<'a> Checker<'a> {
             if order(op) {
                 return boolean();
             }
-            if op == "%" {
-                return int();
-            }
-            if matches!(known.kind, TyKind::Int | TyKind::Text | TyKind::Money(_)) {
-                return known.clone();
-            }
-            return Ty::any();
+            return match &known.kind {
+                TyKind::Number(_) if (op == "<<" || op == ">>") && a.is_any() => Ty::any(),
+                TyKind::Number(_) | TyKind::Text | TyKind::Money(_) => known.clone(),
+                _ => Ty::any(),
+            };
         }
         if matches!(ka, TyKind::Opt(_)) || matches!(kb, TyKind::Opt(_)) {
             let missing = if matches!(ka, TyKind::Opt(_)) { &a } else { &b };
@@ -2525,19 +2770,26 @@ impl<'a> Checker<'a> {
         }
         if order(op) {
             match (ka, kb) {
-                (TyKind::Int, TyKind::Int) | (TyKind::Time, TyKind::Time) => return boolean(),
+                (TyKind::Number(kind), TyKind::Number(other)) if kind == other => return boolean(),
+                (TyKind::Time, TyKind::Time) => return boolean(),
                 (TyKind::Money(_), TyKind::Money(_)) if fits(&a, &b) => return boolean(),
                 _ => {}
             }
-            self.err(&e.span, format!("cannot order {} and {}", show(&a), show(&b)), None);
+            let help = match (ka, kb) {
+                (TyKind::Number(kind), TyKind::Number(other)) => Some(into_one(*kind, *other)),
+                _ => None,
+            };
+            self.err(&e.span, format!("cannot order {} and {}", show(&a), show(&b)), help);
             return boolean();
         }
         match (ka, kb, op) {
-            (TyKind::Int, TyKind::Int, "+" | "-" | "*" | "/" | "%") | (TyKind::Time, TyKind::Time, "-") => {
-                return int();
-            }
+            (TyKind::Number(kind), TyKind::Number(other), _) => return self.arithmetic(e, op, *kind, *other),
+            (TyKind::Time, TyKind::Time, "-") => return int(),
             // A Time moves by an Int of milliseconds, and two Times are that many milliseconds apart.
-            (TyKind::Time, TyKind::Int, "+" | "-") | (TyKind::Int, TyKind::Time, "+") => return time(),
+            (TyKind::Time, TyKind::Number(Number::Int), "+" | "-")
+            | (TyKind::Number(Number::Int), TyKind::Time, "+") => {
+                return time();
+            }
             (TyKind::Money(cur), TyKind::Money(_), "+" | "-") => {
                 if !fits(&a, &b) {
                     let verb = if op == "+" { "add" } else { "subtract" };
@@ -2545,7 +2797,19 @@ impl<'a> Checker<'a> {
                 }
                 return if cur.is_some() { a } else { b };
             }
-            (TyKind::Money(_), TyKind::Int, "*") => return a,
+            (TyKind::Money(_), TyKind::Number(Number::Int), "*") => return a,
+            // An amount times a rate is not a whole number of its smallest units: `times` says how it rounds.
+            (TyKind::Money(_), TyKind::Number(Number::Decimal), "*")
+            | (TyKind::Number(Number::Decimal), TyKind::Money(_), "*") => {
+                let turned = matches!(kb, TyKind::Money(_));
+                let (price, rate) = if turned { (right, left) } else { (left, right) };
+                self.err(
+                    &e.span,
+                    "an amount times a Decimal says how it rounds",
+                    Some(format!("{}.times({}, \"half_even\")", asked_of(price), show_expr(rate))),
+                );
+                return if turned { b } else { a };
+            }
             (TyKind::Text, TyKind::Text, "+") => return text(),
             // Two lists of one kind are one list, the first then the second: `cart.lines + [line]`.
             (TyKind::List(of), TyKind::List(_), "+") => {
@@ -2560,8 +2824,155 @@ impl<'a> Checker<'a> {
             self.err(&e.span, "money cannot be divided", None);
             return a;
         }
-        self.err(&e.span, format!("cannot {op} {} and {}", show(&a), show(&b)), None);
+        let help = match (ka, kb) {
+            (TyKind::Money(_), TyKind::Number(Number::Float)) | (TyKind::Number(Number::Float), TyKind::Money(_)) => {
+                Some("an amount is exact and a Float is not: a rate is a Decimal, a.times(rate, \"half_even\")".into())
+            }
+            _ => None,
+        };
+        self.err(&e.span, format!("cannot {op} {} and {}", show(&a), show(&b)), help);
         Ty::any()
+    }
+
+    // An operator of two numbers: both of one kind, but for the count of a shift, an Int.
+    fn arithmetic(&mut self, e: &Expr, op: &str, x: Number, y: Number) -> Ty {
+        let shift = op == "<<" || op == ">>";
+        let bits = shift || matches!(op, "&" | "|" | "^");
+        let same = if shift { y == Number::Int } else { x == y };
+        self.found.unheld.remove(&e.id);
+        if !same {
+            // The mistake is said once: what it gives is not known.
+            let help = if shift { "the count of a shift is an Int".to_string() } else { into_one(x, y) };
+            self.unheld(e, format!("cannot {op} {} and {}", x.name(), y.name()), Some(help));
+            return if shift { number(x) } else { Ty::any() };
+        } else if bits && !x.is_whole() {
+            self.unheld(e, format!("{op} is of the bits of whole numbers, and this is {}", x.name()), None);
+        } else if x == Number::Decimal && (op == "/" || op == "%") {
+            let help = match &e.kind {
+                ExprKind::Binop { a, b, .. } if op == "/" => {
+                    format!("{}.divide({}, 4, \"half_even\"), with 4 digits after the point", asked_of(a), show_expr(b))
+                }
+                _ => "a.divide(b, 0, \"down\") is the whole part, and what is left is a - that * b".into(),
+            };
+            self.unheld(e, "a division of Decimals is not exact, and says how it rounds".into(), Some(help));
+        }
+        number(x)
+    }
+
+    // What is wrong with an expression of numbers: said at once, but for numbers written, whose place may still say
+    // another kind for them.
+    fn unheld(&mut self, e: &Expr, message: String, help: Option<String>) {
+        if !is_literal(e) {
+            self.err(&e.span, message, help);
+            return;
+        }
+        let error = TypeError { span: e.span.clone(), message, help, replace: Vec::new(), in_: self.at.clone() };
+        self.found.unheld.insert(e.id, error);
+    }
+
+    // A number written in the program, of this kind: noted for the program, or said when the kind does not hold it.
+    fn literal(&mut self, e: &Expr, minus: bool, text: &str, kind: Number) -> Ty {
+        let written = if minus { format!("-{text}") } else { text.to_string() };
+        self.found.number.remove(&e.id);
+        self.found.unheld.remove(&e.id);
+        if let Some(value) = kind.parse(&written) {
+            self.found.number.insert(e.id, value);
+        } else {
+            let message = match kind.ends() {
+                Some((least, _)) if minus => format!("{written} is less than {} holds, {least}", an(kind)),
+                Some((_, most)) => format!("{written} is larger than {} holds, {most}", an(kind)),
+                None if kind == Number::Decimal => format!("{written} has more digits than a Decimal holds, {DIGITS}"),
+                None => format!("{written} is larger than a Float holds, about 1.8e308"),
+            };
+            self.unheld(e, message, None);
+        }
+        number(kind)
+    }
+
+    // The kind of a value put where `want` is asked for, when it is numbers written in the program: they are then of the
+    // kind asked for. Any other value is of the kind it is, whatever the place asks for.
+    fn settle(&mut self, e: &'a Expr, got: Ty, want: &Ty) -> Ty {
+        if fits(&got, want) || !is_literal(e) {
+            return got;
+        }
+        let kind = match (&e.kind, &want.kind) {
+            (ExprKind::Some(value), TyKind::Opt(of)) => {
+                let inner = got.inner().cloned().unwrap_or_else(Ty::any);
+                TyKind::Opt(Box::new(self.settle(value, inner, of)))
+            }
+            (ExprKind::List(items), TyKind::List(of)) => {
+                let mut inner = got.inner().cloned().unwrap_or_else(Ty::any);
+                for item in items {
+                    let kind = self.types.get(&item.id).cloned().unwrap_or_else(Ty::any);
+                    inner = self.settle(item, kind, of);
+                    if !fits(&inner, of) {
+                        break;
+                    }
+                }
+                TyKind::List(Box::new(inner))
+            }
+            (_, TyKind::Opt(of)) => return self.settle(e, got, of),
+            (ExprKind::Int(_) | ExprKind::Literal(_), TyKind::Number(kind)) => {
+                let (text, form) = written(e);
+                if !holds_form(*kind, form) {
+                    return got;
+                }
+                self.literal(e, false, &text, *kind);
+                want.kind.clone()
+            }
+            (ExprKind::Unop { op, a }, TyKind::Number(kind)) => {
+                if *op == Unop::Neg && matches!(a.kind, ExprKind::Int(_) | ExprKind::Literal(_)) {
+                    let (text, form) = written(a);
+                    if !holds_form(*kind, form) {
+                        return got;
+                    }
+                    self.found.unheld.remove(&a.id);
+                    self.literal(e, true, &text, *kind);
+                    want.kind.clone()
+                } else {
+                    let of = self.types.get(&a.id).cloned().unwrap_or_else(Ty::any);
+                    self.settle(a, of, want).kind
+                }
+            }
+            (ExprKind::Binop { op, a, b }, TyKind::Number(kind)) => {
+                let of = |checker: &Self, e: &Expr| checker.types.get(&e.id).cloned().unwrap_or_else(Ty::any);
+                let (left, right) = (of(self, a), of(self, b));
+                let left = self.settle(a, left, want);
+                let shift = op == "<<" || op == ">>";
+                let right = if shift { right } else { self.settle(b, right, want) };
+                if !fits(&left, want) || (!shift && !fits(&right, want)) {
+                    return got;
+                }
+                self.arithmetic(e, op, *kind, if shift { Number::Int } else { *kind }).kind
+            }
+            (ExprKind::If { then, els, .. }, _) => {
+                let of = |checker: &Self, e: &Expr| checker.types.get(&e.id).cloned().unwrap_or_else(Ty::any);
+                let (a, b) = (of(self, then), of(self, els));
+                let (a, b) = (self.settle(then, a, want), self.settle(els, b, want));
+                match join(&a, &b) {
+                    Some(both) => both.kind,
+                    None => return got,
+                }
+            }
+            _ => return got,
+        };
+        let settled = Ty { kind, marks: got.marks };
+        self.types.insert(e.id, settled.clone());
+        settled
+    }
+
+    // Two values that are to be of one kind, each with its expression: a number written is of the kind of the other,
+    // and of two written, both are of the kind that holds both.
+    fn settle_pair(&mut self, (left, a): (&'a Expr, &Ty), (right, b): (&'a Expr, &Ty)) -> (Ty, Ty) {
+        match (is_literal(left), is_literal(right)) {
+            (true, true) => {
+                let Some(kind) = widest(&[a.clone(), b.clone()]) else { return (a.clone(), b.clone()) };
+                (self.settle(left, a.clone(), &kind), self.settle(right, b.clone(), &kind))
+            }
+            (true, false) => (self.settle(left, a.clone(), b), b.clone()),
+            (false, true) => (a.clone(), self.settle(right, b.clone(), a)),
+            (false, false) => (a.clone(), b.clone()),
+        }
     }
 
     // `who in row.members as Owner`: a person, and a row of the relation's record or its Id; each role is a tag of the
@@ -2676,6 +3087,7 @@ impl<'a> Checker<'a> {
                 self.err(&field.value.span, format!("{} is given twice", field.name), None);
             }
             let want = self.declared(&declared.ty);
+            let got = self.settle(&field.value, got, &want);
             if !fits(&got, &want) {
                 self.err(
                     &field.value.span,
@@ -2727,6 +3139,7 @@ impl<'a> Checker<'a> {
             let t = self.expr(list, scope);
             let value = self.expr(item, scope);
             let of = self.item_of(&t, &list.span);
+            let value = self.settle(item, value, &of);
             if !fits(&value, &of) {
                 self.err(&item.span, format!("a list of {} cannot take {}", show(&of), show(&value)), None);
             }
@@ -2744,11 +3157,12 @@ impl<'a> Checker<'a> {
                 );
                 return Ty::any();
             };
+            let (a, b) = &self.settle_pair((&args[0], a), (&args[1], b));
             if !ordered(a) || !fits(a, b) || !fits(b, a) {
                 self.err(
                     &e.span,
                     format!(
-                        "{name} takes two Ints, two amounts of one currency, two Times, or two Texts, found {} and {}",
+                        "{name} takes two numbers of one kind, two amounts of one currency, two Times, or two Texts, found {} and {}",
                         show(a),
                         show(b)
                     ),
@@ -2884,7 +3298,8 @@ impl<'a> Checker<'a> {
             return self.answer_kind(arg, seen);
         }
         let prog = self.prog;
-        if ["Int", "Text", "Bool", "Money", "Id", "Time"].contains(&kind.name.as_str())
+        if Number::of(&kind.name).is_some()
+            || ["Text", "Bool", "Money", "Id", "Time"].contains(&kind.name.as_str())
             || prog.enums.contains(&kind.name)
         {
             return;
@@ -2912,7 +3327,9 @@ impl<'a> Checker<'a> {
             if ty.name == "Option" {
                 return ty.arg.as_deref().is_some_and(|arg| arg.name != "Option" && column(prog, arg));
             }
-            ["Int", "Text", "Bool", "Money", "Id", "Time"].contains(&ty.name.as_str()) || prog.enums.contains(&ty.name)
+            Number::of(&ty.name).is_some()
+                || ["Text", "Bool", "Money", "Id", "Time"].contains(&ty.name.as_str())
+                || prog.enums.contains(&ty.name)
         }
         let prog = self.prog;
         let Some(record) = prog.record(&kind.name) else {
@@ -2929,13 +3346,55 @@ impl<'a> Checker<'a> {
                     &kind.span,
                     format!("{} of {} cannot be a column of a row", field.name, record.name),
                     Some(
-                        "a row holds an Int, a Text, a Bool, an amount, an Id, a Time, a tag, or an Option of one"
+                        "a row holds a number, a Text, a Bool, an amount, an Id, a Time, a tag, or an Option of one"
                             .into(),
                     ),
                 );
             }
         }
         self.declared(kind)
+    }
+
+    // `K.of(x)`, `K.holds(x)`, `K.parse(text)`, and `K.wrap(x)`, of a kind of number `K`: a number in the kind, whether
+    // the kind holds it, the number a text writes, which a person may type anything in, and the bits that fit.
+    fn of_kind(&mut self, e: &'a Expr, kind: Number, name: &str, args: &'a [Expr], scope: &mut Scope) -> Ty {
+        let mut given: Vec<Ty> = args.iter().map(|arg| self.expr(arg, scope)).collect();
+        let shown = kind.name();
+        // A number written to be brought into a kind is of that kind at once; one that is asked about, or cut to its
+        // bits, is of the kind it has by itself, or of the largest when an Int does not hold it.
+        if let ([arg], [one]) = (args, given.as_mut_slice()) {
+            if name == "of" {
+                *one = self.settle(arg, one.clone(), &number(kind));
+            } else if self.found.unheld.contains_key(&arg.id) {
+                *one = self.settle(arg, one.clone(), &number(Number::Fixed(Width::U128)));
+            }
+        }
+        let one = match given.as_slice() {
+            [one] => Some(one.kind.clone()),
+            _ => None,
+        };
+        let is_number = matches!(one, Some(TyKind::Any | TyKind::Number(_)));
+        let is_whole = match one {
+            Some(TyKind::Any) => true,
+            Some(TyKind::Number(one)) => one.is_whole(),
+            _ => false,
+        };
+        let (fine, takes, result) = match name {
+            "parse" => (matches!(one, Some(TyKind::Any | TyKind::Text)), "the Text to read", Ty::opt(number(kind))),
+            "of" => (is_number, "one number", number(kind)),
+            "holds" => (is_number, "one number", boolean()),
+            "wrap" if kind.is_whole() => (is_whole, "one whole number", number(kind)),
+            _ => {
+                let has = if kind.is_whole() { "of, holds, parse, and wrap" } else { "of, holds, and parse" };
+                self.err(&e.span, format!("{shown} has {has}, and not {name}"), Some(format!("{shown}.parse(text)")));
+                return Ty::any();
+            }
+        };
+        if !fine {
+            let example = if name == "parse" { "typed" } else { "n" };
+            self.err(&e.span, format!("{shown}.{name} takes {takes}"), Some(format!("{shown}.{name}({example})")));
+        }
+        result
     }
 
     #[allow(clippy::too_many_lines)]
@@ -2971,17 +3430,8 @@ impl<'a> Checker<'a> {
             }
             return Ty::opt(id());
         }
-        // `Int.parse(text)`: the number a text writes, or none, since a person may type anything.
-        if recv_name == Some("Int") && !scope.has("Int") {
-            if name != "parse" {
-                self.err(&e.span, format!("Int has parse, and not {name}"), Some("Int.parse(text)".into()));
-                return Ty::any();
-            }
-            let given: Vec<Ty> = args.iter().map(|arg| self.expr(arg, scope)).collect();
-            if given.len() != 1 || !fits(&given[0], &text()) {
-                self.err(&e.span, "Int.parse takes the Text to read", Some("Int.parse(typed)".into()));
-            }
-            return Ty::opt(int());
+        if let Some(kind) = recv_name.filter(|name| !scope.has(name)).and_then(Number::of) {
+            return self.of_kind(e, kind, name, args, scope);
         }
         let t = self.expr(recv, scope);
         let secret = t.kind == TyKind::Secret;
@@ -2990,7 +3440,8 @@ impl<'a> Checker<'a> {
             self.expr(sql, scope);
             self.sql_params(params, scope);
         }
-        let given: Vec<Ty> = if query { Vec::new() } else { args.iter().map(|arg| self.expr(arg, scope)).collect() };
+        let mut given: Vec<Ty> =
+            if query { Vec::new() } else { args.iter().map(|arg| self.expr(arg, scope)).collect() };
         let outside = if secret {
             recv_name.and_then(|n| prog.secret(n)).filter(|one| matches!(one.source, Source::Model | Source::Http))
         } else {
@@ -3037,7 +3488,8 @@ impl<'a> Checker<'a> {
             }
             return boolean();
         }
-        if name == "of" {
+        // How many times the history of a test has a name.
+        if name == "of" && (t.is_any() || t.kind == TyKind::Rec("History".into())) {
             return int();
         }
         if name == "short" {
@@ -3054,7 +3506,17 @@ impl<'a> Checker<'a> {
         if let Some((_, wants, result)) = methods.and_then(|all| all.iter().find(|(one, _, _)| one == name)) {
             if given.len() == wants.len() {
                 for (i, want) in wants.iter().enumerate() {
+                    let asked = match want {
+                        Takes::Same => Some(Ty::of(t.kind.clone())),
+                        Takes::Decimal => Some(number(Number::Decimal)),
+                        _ => None,
+                    };
+                    if let Some(asked) = &asked {
+                        given[i] = self.settle(&args[i], given[i].clone(), asked);
+                    }
                     let ok = match want {
+                        Takes::Same | Takes::Decimal => asked.is_some_and(|asked| fits(&given[i], &asked)),
+                        Takes::Share => fits(&given[i], &int()) || given[i].kind == TyKind::Number(Number::Decimal),
                         Takes::Int => fits(&given[i], &int()),
                         Takes::Text => fits(&given[i], &text()),
                         Takes::Rounding => {
@@ -3069,7 +3531,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             &args[i].span,
                             format!("{name} says how it rounds, as one of {}", all.join(", ")),
-                            Some("total.percent(22, \"half_even\")".into()),
+                            Some(rounded_call(recv, name, args)),
                         );
                     } else {
                         let all: Vec<&str> = wants.iter().map(|one| one.name()).collect();
@@ -3199,12 +3661,12 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let name = &param.ty.name;
-            if ADDRESS_KINDS.contains(&name.as_str()) || self.prog.enums.contains(name) {
+            if Number::of(name).is_some() || ADDRESS_KINDS.contains(&name.as_str()) || self.prog.enums.contains(name) {
                 continue;
             }
             self.err(
                 &param.ty.span,
-                format!("screen {} takes {}: {}, and a screen's address holds only an Id, an Int, a Text, a Bool, a Money, or a tag", screen.name, param.name, show_type(&param.ty)),
+                format!("screen {} takes {}: {}, and a screen's address holds only an Id, a number, a Text, a Bool, a Money, or a tag", screen.name, param.name, show_type(&param.ty)),
                 Some(format!("take the Id of the row, and read the row on the screen: {}: Id", param.name)),
             );
         }
@@ -3264,6 +3726,7 @@ impl<'a> Checker<'a> {
                     for prop in props {
                         let got = self.expr(&prop.expr, scope);
                         let want = self.declared(&prop.ty);
+                        let got = self.settle(&prop.expr, got, &want);
                         if !fits(&got, &want) {
                             self.err(
                                 &prop.expr.span,
@@ -3289,6 +3752,7 @@ impl<'a> Checker<'a> {
                     for prop in &widget.props {
                         let got = self.expr(&prop.expr, scope);
                         let want = self.declared(&prop.ty);
+                        let got = self.settle(&prop.expr, got, &want);
                         if !fits(&got, &want) {
                             self.err(
                                 &prop.expr.span,
@@ -3300,11 +3764,13 @@ impl<'a> Checker<'a> {
                     for on in &widget.on {
                         let mut inner = scope.clone();
                         for param in &on.params {
-                            if !["Int", "Text", "Bool", "Id"].contains(&param.ty.name.as_str()) {
+                            if Number::of(&param.ty.name).is_none()
+                                && !["Text", "Bool", "Id"].contains(&param.ty.name.as_str())
+                            {
                                 self.err(
                                     &param.span,
                                     format!(
-                                        "{} of the event {} is {}, and a widget gives an Int, a Text, a Bool, or an Id",
+                                        "{} of the event {} is {}, and a widget gives a number, a Text, a Bool, or an Id",
                                         param.name,
                                         on.event,
                                         show_type(&param.ty)
@@ -3362,11 +3828,11 @@ impl<'a> Checker<'a> {
                     format!("{model} is not a local or an own value of screen {}", self.screen_name),
                     Some("s-model binds an input to one of them".into()),
                 ),
-                Some(kept) if fits(&kept, &int()) && !fits(&kept, &text()) => {
-                    self.found.model_int.insert(place_of(el));
+                Some(Ty { kind: TyKind::Number(kind), .. }) => {
+                    self.found.model_number.insert(place_of(el), kind);
                 }
                 Some(kept) if !fits(&kept, &text()) => {
-                    self.err(at, format!("{model} is {}, and an input holds Text or an Int", show(&kept)), None);
+                    self.err(at, format!("{model} is {}, and an input holds a Text or a number", show(&kept)), None);
                 }
                 Some(_) => {}
             }
@@ -3407,6 +3873,7 @@ impl<'a> Checker<'a> {
                         );
                     }
                     Some(kept) => {
+                        let got = self.settle(expr, got, &kept);
                         if !fits(&got, &kept) {
                             self.err(&expr.span, format!("{name} is {}, found {}", show(&kept), show(&got)), None);
                         }
@@ -3528,9 +3995,21 @@ pub fn check_types(prog: &mut Program) -> Result<()> {
     found.settle()
 }
 
-// What the checker found of a field read: the record it is read from, and what it is read as once forgotten.
+// What the checker found of an expression: the value of a number written, the start of a sum that has none, and of a
+// field read the record it is read from, and what it is read as once forgotten.
 fn note(e: &mut Expr, notes: &Notes) {
     let id = e.id;
+    if let Some(value) = notes.number.get(&id) {
+        if let ExprKind::Map { init, .. } = &mut e.kind {
+            *init = Some(Box::new(Expr::new(e.span.clone(), ExprKind::Number(value.clone()))));
+        } else {
+            e.kind = match value {
+                Value::Int(n) => ExprKind::Int(i128::from(*n)),
+                other => ExprKind::Number(other.clone()),
+            };
+        }
+        return;
+    }
     if let ExprKind::Field { rec, blank, .. } = &mut e.kind {
         if let Some(found) = notes.rec.get(&id) {
             rec.clone_from(found);
@@ -3544,9 +4023,9 @@ fn note(e: &mut Expr, notes: &Notes) {
 fn mark_inputs(ui: &mut [Ui], notes: &Notes) {
     for node in ui {
         if let UiKind::El(el) = &mut node.kind
-            && notes.model_int.contains(&place_of(&**el))
+            && let Some(kind) = notes.model_number.get(&place_of(&**el))
         {
-            el.model_int = true;
+            el.model_number = Some(*kind);
         }
         for inner in inner_uis_mut(node) {
             mark_inputs(inner, notes);

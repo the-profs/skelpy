@@ -64,7 +64,7 @@ effect add(text: Text) {
 
 ## wrong-kind
 
-A value of one kind where another is asked for: a `Text` into an `Int`, an amount of one currency into another, a condition that is not a `Bool`. The message says what was asked and what was found. Mend the value, not the declaration, unless the declaration is what is wrong.
+A value of one kind where another is asked for: a `Text` into an `Int`, an `Int` into a `Float`, an amount of one currency into another, a condition that is not a `Bool`. The message says what was asked and what was found. Mend the value, not the declaration, unless the declaration is what is wrong.
 
 ```sky wrong
 shared stock = 5
@@ -83,6 +83,35 @@ effect restock(n: Int) {
   stock <- n
 }
 ```
+
+## number
+
+A number that does not fit its place: one its kind does not hold, two of two kinds, or one that would be rounded without a word of how. Each kind of number is its own ([the reference](reference.md#numbers)), and a value never becomes another kind by itself, so what a program loses, and where, is written in it.
+
+- **`256 is larger than a u8 holds, 255`.** A number written takes the kind of its place, and that kind does not hold it. Write a number it holds, or declare a larger kind.
+- **`cannot * Decimal and Int`.** Both sides of an operator are of one kind. `Decimal.of(n)` gives an `Int` as a `Decimal`, and `Int.of(x)` stops the effect when `x` has digits after its point. A number written, `rate * 2`, needs neither. The count of a shift is an `Int`, whatever it shifts.
+- **`a division of Decimals is not exact, and says how it rounds`.** Ten over three has no last digit: `a.divide(b, 4, "half_even")` says how many digits are kept after the point and how the last is rounded. So does a mean, `sum(rows) { r in r.rate }.divide(Decimal.of(rows.length()), 4, "half_even")`.
+- **`an amount times a Decimal says how it rounds`.** An amount is a whole number of cents: `price.times(rate, "half_even")`, or `price.percent(22, "half_even")`. An amount is written so too, `1050 eur` and not `10.50 eur`, and it never meets a `Float`.
+- **`& is of the bits of whole numbers, and this is Decimal`.** `&`, `|`, `^`, `~`, `<<`, and `>>` work on an `Int` or a kind of a fixed size, and a kind without a sign takes no minus.
+- **`i64 is Int`.** One kind has one name, and `f64` is `Float`. `check --fix` writes it.
+
+```sky wrong
+shared rate = 0.22
+
+pure tax(price: Money[eur]) -> Money[eur] { price * rate }
+pure hourly(day: Decimal, hours: Int) -> Decimal { day / hours }
+pure mask() -> u8 { 256 }
+```
+
+```sky
+shared rate = 0.22
+
+pure tax(price: Money[eur]) -> Money[eur] { price.times(rate, "half_even") }
+pure hourly(day: Decimal, hours: Int) -> Decimal { day.divide(Decimal.of(hours), 2, "half_even") }
+pure mask() -> u8 { 255 }
+```
+
+A number that is no mistake here may still not be held when the program runs, `u8.of(n)` of 300: the effect stops, and nothing is written. `u8.holds(n)` asks first, and `u8.parse(text)` gives an `Option` of what a person typed. A value of another kind given where one is asked for, an `Int` to a parameter that is a `Float`, is a [wrong-kind](#wrong-kind).
 
 ## kind-unknown
 
@@ -565,7 +594,7 @@ effect open(pin: secret, typed: Text) {
 
 ## screen-address
 
-A screen has an address, which the browser shows and keeps in its history: `go Detail(id)` is at `/Detail/<id>`, and a reload or a link opens it. What a screen takes is written in its address, so it takes only what an address holds: an `Id`, an `Int`, a `Text`, a `Bool`, a `Money`, or a tag of an enum. It takes nothing that is a person's or a secret, since a browser keeps its history and sends it on. Its address is never a path the server answers itself, since a screen's name starts with a capital letter and those paths in lower case.
+A screen has an address, which the browser shows and keeps in its history: `go Detail(id)` is at `/Detail/<id>`, and a reload or a link opens it. What a screen takes is written in its address, so it takes only what an address holds: an `Id`, a number of any kind, a `Text`, a `Bool`, a `Money`, or a tag of an enum. It takes nothing that is a person's or a secret, since a browser keeps its history and sends it on. Its address is never a path the server answers itself, since a screen's name starts with a capital letter and those paths in lower case.
 
 A screen that would take a row takes its `Id`, and finds the row in a flow it reads.
 

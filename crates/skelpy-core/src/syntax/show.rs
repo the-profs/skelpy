@@ -99,6 +99,8 @@ fn show(expr: &Expr, written: bool) -> String {
     match &expr.kind {
         ExprKind::Name(n) => name(n),
         ExprKind::Int(n) => n.to_string(),
+        ExprKind::Literal(n) => n.text.clone(),
+        ExprKind::Number(n) => n.show(),
         ExprKind::Text(s) => quoted(s),
         ExprKind::Interp(parts) => {
             let inner: String = parts
@@ -123,7 +125,12 @@ fn show(expr: &Expr, written: bool) -> String {
         ExprKind::Bool(v) => v.to_string(),
         ExprKind::Money { cents, cur } => format!("{cents} {}", cur.to_lowercase()),
         ExprKind::Unop { op, a } => {
-            format!("{}{}", if *op == Unop::Not { "not " } else { "-" }, operand(a, None, false))
+            let sign = match op {
+                Unop::Not => "not ",
+                Unop::Neg => "-",
+                Unop::Bits => "~",
+            };
+            format!("{sign}{}", operand(a, None, false))
         }
         ExprKind::Binop { op, a, b } => {
             let mine = prec(op).unwrap_or(0);
@@ -192,7 +199,8 @@ fn show(expr: &Expr, written: bool) -> String {
         }
         ExprKind::Map { list, item, body, agg, init, by, where_ } => {
             let mut args = show_expr(list);
-            if let Some(init) = init {
+            // The zero the checker gives a sum that says no start is at the place of the sum, and no program wrote it.
+            if let Some(init) = init.as_deref().filter(|init| init.span != expr.span) {
                 args = format!("{args}, {}", show_expr(init));
             }
             format!(

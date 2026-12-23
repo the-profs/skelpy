@@ -620,6 +620,47 @@ effect report(g: Int) -> Int locks items {
     bench.ratio("a row of a report got dearer as the rows grew", many / few.max(0.05), 40.0);
 }
 
+// A report over each kind of number, the same work over the same rows: what a kind costs over an `Int`.
+fn numbers(bench: &mut Bench) {
+    println!("numbers");
+    let source = "record Item {
+  id: Id
+  n: Int
+  f: Float
+  d: Decimal
+  w: u32
+}
+shared items: List[Item] = []
+effect add(k: Int) {
+  allow anyone
+  let id = Id.new()
+  let tenth = Decimal.of(k).divide(10, 1, \"down\")
+  items[id] <- Item { id: id, n: k, f: Float.of(tenth), d: tenth, w: u32.of(k) }
+}
+effect whole() -> Int locks items { allow anyone  fold(items, 0) { acc, i in acc + i.n * 3 - 7 } }
+effect floats() -> Float locks items { allow anyone  fold(items, 0) { acc, i in acc + i.f * 3 - 7 } }
+effect decimals() -> Decimal locks items { allow anyone  fold(items, 0) { acc, i in acc + i.d * 3 - 7 } }
+effect bits() -> u32 locks items { allow anyone  fold(items, 0) { acc, i in acc ^ i.w * 3 + 7 } }
+effect sines() -> Float locks items { allow anyone  fold(items, 0) { acc, i in acc + i.f.sin() } }
+export shared seen = 0
+";
+    let mut world = world(with_page("numbers", source, "<p>{app.seen}</p>"));
+    for k in 0..10_000 {
+        call(&mut world, "add", "anna", vec![Value::Int(k)]);
+    }
+    let mut cost =
+        |effect: &str| median((0..21).map(|_| timed(|| call(&mut world, effect, "anna", Vec::new()))).collect());
+    let whole = cost("whole");
+    println!("  a fold of Int over 10000 rows: {whole:.2} ms");
+    for (effect, kind, limit) in
+        [("floats", "Float", 2.0), ("bits", "u32", 3.0), ("decimals", "Decimal", 4.0), ("sines", "sines", 3.0)]
+    {
+        let ms = cost(effect);
+        println!("  a fold of {kind} over 10000 rows: {ms:.2} ms");
+        bench.ratio(&format!("a fold of {kind} got dearer beside one of Int"), ms / whole.max(0.05), limit);
+    }
+}
+
 const SHOP: &str = "record Product {
   id: Int
   name: Text
@@ -827,7 +868,7 @@ fn domains(bench: &mut Bench) {
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 12] = [
+    let all: [Named; 13] = [
         ("commit", commit),
         ("fanout", fanout),
         ("outbox", outbox),
@@ -839,6 +880,7 @@ fn main() {
         ("people", people),
         ("open", open),
         ("compute", compute),
+        ("numbers", numbers),
         ("query", query),
     ];
     for (name, run) in all {

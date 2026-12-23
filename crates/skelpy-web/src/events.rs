@@ -9,6 +9,7 @@ use crate::window::Window;
 use skelpy_client::holes::Binding;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, parse_json};
+use skelpy_core::value::number::Number;
 use std::sync::Arc;
 
 fn text_of<'v>(value: Option<&'v Value>, name: &str) -> &'v str {
@@ -22,20 +23,18 @@ fn list_of(value: Option<&Value>, name: &str) -> Vec<Value> {
     value.and_then(|value| value.field(name)).map(|list| list.items().iter().cloned().collect()).unwrap_or_default()
 }
 
-// Whether a text is a whole number an `Int` input holds: a sign, and one to eighteen digits.
-fn whole(text: &str) -> Option<i64> {
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    if digits.is_empty() || digits.len() > 18 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    text.parse().ok()
-}
-
-// A value a widget gave for a parameter of a kind: a whole number a double holds, a text of at most 4096 characters, a
+// A value a widget gave for a parameter of a kind: a number, by its digits where a double does not hold it, a text of at most 4096 characters, a
 // `Bool`, or an `Id` as its 32 hex digits; anything else is not one.
 fn widget_value(kind: &str, raw: &Json) -> Option<Value> {
+    if let Some(kind) = Number::of(kind) {
+        return match raw {
+            Json::Int(n) => kind.convert(&Value::Int(*n)),
+            Json::Number(_) | Json::Digits(_) => kind.read(&raw.line()),
+            Json::Text(digits) => kind.parse(digits),
+            _ => None,
+        };
+    }
     match (kind, raw) {
-        ("Int", Json::Int(n)) => Some(Value::Int(*n)),
         ("Text", Json::Text(text)) if text.encode_utf16().count() <= 4096 => Some(Value::text(text.as_str())),
         ("Bool", Json::Bool(b)) => Some(Value::Bool(*b)),
         ("Id", Json::Text(text)) if text.len() == 32 => Value::id_of_hex(text),
@@ -50,8 +49,8 @@ impl Window {
         let Some(node) = self.page.nodes.get(&id) else { return true };
         let Some(model @ Value::Rec(_)) = node.spec.field("model") else { return true };
         let name = text_of(Some(model), "name").to_string();
-        let value = if text_of(Some(model), "kind") == "Int" {
-            let Some(n) = whole(typed.trim()) else {
+        let value = if let Some(kind) = Number::of(text_of(Some(model), "kind")) {
+            let Some(n) = kind.parse(typed.trim()) else {
                 if let Some(node) = self.page.nodes.get_mut(&id)
                     && !node.invalid
                 {
@@ -60,7 +59,7 @@ impl Window {
                 }
                 return false;
             };
-            Value::Int(n)
+            n
         } else {
             Value::text(typed)
         };

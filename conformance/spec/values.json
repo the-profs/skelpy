@@ -115,12 +115,160 @@
     {
       "text": "locked(#0123456789abcdef0123456789abcdef, 0 bytes, until 1767225600000)",
       "hex": "1000a8da769b010000040123456789abcdef0123456789abcdef00000000"
+    },
+    {
+      "text": "i8(-128)",
+      "hex": "110180"
+    },
+    {
+      "text": "i8(-1)",
+      "hex": "1101ff"
+    },
+    {
+      "text": "i8(127)",
+      "hex": "11017f"
+    },
+    {
+      "text": "i16(-32768)",
+      "hex": "11020080"
+    },
+    {
+      "text": "i16(-1)",
+      "hex": "1102ffff"
+    },
+    {
+      "text": "i16(32767)",
+      "hex": "1102ff7f"
+    },
+    {
+      "text": "i32(-2147483648)",
+      "hex": "110400000080"
+    },
+    {
+      "text": "i32(-1)",
+      "hex": "1104ffffffff"
+    },
+    {
+      "text": "i32(2147483647)",
+      "hex": "1104ffffff7f"
+    },
+    {
+      "text": "i128(-170141183460469231731687303715884105728)",
+      "hex": "111000000000000000000000000000000080"
+    },
+    {
+      "text": "i128(-1)",
+      "hex": "1110ffffffffffffffffffffffffffffffff"
+    },
+    {
+      "text": "i128(170141183460469231731687303715884105727)",
+      "hex": "1110ffffffffffffffffffffffffffffff7f"
+    },
+    {
+      "text": "u8(0)",
+      "hex": "118100"
+    },
+    {
+      "text": "u8(255)",
+      "hex": "1181ff"
+    },
+    {
+      "text": "u16(0)",
+      "hex": "11820000"
+    },
+    {
+      "text": "u16(65535)",
+      "hex": "1182ffff"
+    },
+    {
+      "text": "u32(0)",
+      "hex": "118400000000"
+    },
+    {
+      "text": "u32(4294967295)",
+      "hex": "1184ffffffff"
+    },
+    {
+      "text": "u64(0)",
+      "hex": "11880000000000000000"
+    },
+    {
+      "text": "u64(18446744073709551615)",
+      "hex": "1188ffffffffffffffff"
+    },
+    {
+      "text": "u128(0)",
+      "hex": "119000000000000000000000000000000000"
+    },
+    {
+      "text": "u128(340282366920938463463374607431768211455)",
+      "hex": "1190ffffffffffffffffffffffffffffffff"
+    },
+    {
+      "text": "decimal(0)",
+      "hex": "120000000000000000000000000000000000"
+    },
+    {
+      "text": "decimal(1.5)",
+      "hex": "12010f000000000000000000000000000000"
+    },
+    {
+      "text": "decimal(-0.01)",
+      "hex": "1202ffffffffffffffffffffffffffffffff"
+    },
+    {
+      "text": "decimal(12)",
+      "hex": "12000c000000000000000000000000000000"
+    },
+    {
+      "text": "decimal(99999999999999999999999999999999999999)",
+      "hex": "1200ffffffff3f228a097ac4865aa84c3b4b"
+    },
+    {
+      "text": "decimal(-99999999999999999999999999999999999999)",
+      "hex": "120001000000c0dd75f6853b79a557b3c4b4"
+    },
+    {
+      "text": "decimal(0.00000000000000000000000000000000000001)",
+      "hex": "122601000000000000000000000000000000"
+    },
+    {
+      "text": "float(0)",
+      "hex": "130000000000000000"
+    },
+    {
+      "text": "float(0.1)",
+      "hex": "139a9999999999b93f"
+    },
+    {
+      "text": "float(-1.5)",
+      "hex": "13000000000000f8bf"
+    },
+    {
+      "text": "float(1000)",
+      "hex": "130000000000408f40"
+    },
+    {
+      "text": "float(1e+21)",
+      "hex": "1350efe2d6e41a4b44"
+    },
+    {
+      "text": "float(5e-324)",
+      "hex": "130100000000000000"
+    },
+    {
+      "text": "float(1.7976931348623157e+308)",
+      "hex": "13ffffffffffffef7f"
+    },
+    {
+      "text": "float(1.5e-7)",
+      "hex": "1376830df4f521843e"
     }
   ],
   "refused": [
     {
       "why": "a kind byte no kind has",
-      "hex": "11"
+      "hex": "14"
     },
     {
       "why": "nothing",
@@ -153,6 +301,42 @@
     {
       "why": "a currency that is not three capital letters",
       "hex": "05e20400000000000003000000657572"
+    },
+    {
+      "why": "no whole number of a fixed size is of 8 bytes with a sign, which is an int",
+      "hex": "11080000000000000000"
+    },
+    {
+      "why": "no whole number of a fixed size is of 3 bytes",
+      "hex": "1183000000"
+    },
+    {
+      "why": "a decimal with a zero at its end after the point",
+      "hex": "120296000000000000000000000000000000"
+    },
+    {
+      "why": "a zero with a digit after its point",
+      "hex": "120100000000000000000000000000000000"
+    },
+    {
+      "why": "a decimal of 39 digits",
+      "hex": "12000000000040228a097ac4865aa84c3b4b"
+    },
+    {
+      "why": "a decimal with 39 digits after its point",
+      "hex": "122701000000000000000000000000000000"
+    },
+    {
+      "why": "a float that is not a number",
+      "hex": "13000000000000f87f"
+    },
+    {
+      "why": "a float without an end",
+      "hex": "13000000000000f07f"
+    },
+    {
+      "why": "a float that is a zero with a sign",
+      "hex": "130000000000000080"
     }
   ]
 }

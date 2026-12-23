@@ -51,7 +51,7 @@ The restated rules are written in [design limits](../design-limits.md) as decide
 
 What a programmer reaches for and Skelpy does not have, added so that the guarantees hold over it:
 
-- **Kinds of numbers.** `Float`, a 64-bit number whose arithmetic is the same on every machine, so a replay gives the same result; its functions, a square root, a sine, are Skelpy's own and the same everywhere. `Decimal`, exact, for a rate or a quantity that is not money. Integers of a fixed size, `i8` to `i128` and `u8` to `u128`, for what a device or a protocol says, where a result outside the range fails as `Int`'s does.
+- **Kinds of numbers.** `Float`, a 64-bit number whose arithmetic is the same on every machine, so a replay gives the same result; its functions, a square root, a sine, are Skelpy's own and the same everywhere. `Decimal`, exact, for a rate or a quantity that is not money. Integers of a fixed size, `i8` to `i128` and `u8` to `u128`, for what a device or a protocol says, where a result outside the range fails as `Int`'s does. Built with D1 of the [foundation roadmap](../foundation-roadmap.md): [numbers](numbers.md).
 - **Kinds of data.** `Map[K, V]`, `Set[T]`, `Bytes`, tuples `(Int, Text)`, `Date` for a day of the calendar, `Duration`, and a time in a zone, with the zones' data inside the binary, so a replay does not depend on the machine.
 - **Results.** `Result[T, E]` beside `Option`, and `?`, which gives back a missing value or a mistake to whoever called.
 - **Pattern matching.** `match`, over an enum, a record, a tuple, an `Option`, or a `Result`, which does not compile when a case is missing.

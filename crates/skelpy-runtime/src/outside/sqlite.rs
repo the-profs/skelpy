@@ -4,11 +4,12 @@
 //! refused by SQLite itself; the handle that writes runs each write in a transaction with its key.
 
 use super::Written;
-use super::rows::Cell;
+use super::rows::{Cell, exact};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use skelpy_core::value::Value;
-use skelpy_core::value::json::Json;
+use skelpy_core::value::number::Number;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -183,6 +184,13 @@ pub fn param(value: &Value) -> Result<rusqlite::types::Value, String> {
     use rusqlite::types::Value as Sql;
     Ok(match value {
         Value::Int(n) => Sql::Integer(*n),
+        Value::Float(n) => Sql::Real(n.get()),
+        // SQLite has whole numbers of 64 bits and doubles: an exact number it does not hold is its digits.
+        Value::Fixed(n) => match Number::Int.convert(value) {
+            Some(Value::Int(n)) => Sql::Integer(n),
+            _ => Sql::Text(n.show()),
+        },
+        Value::Decimal(n) => Sql::Text(n.show()),
         Value::Text(text) => Sql::Text(text.to_string()),
         Value::Bool(truth) => Sql::Integer(i64::from(*truth)),
         Value::Money { amount, .. } => Sql::Integer(*amount),
@@ -198,6 +206,76 @@ fn params(values: &[Value]) -> Result<Vec<rusqlite::types::Value>, String> {
     values.iter().map(param).collect()
 }
 
+// The values given by their digits that a column of numbers would change: SQLite takes such a text for a number there,
+// an integer where 64 bits hold it, and a float where they do not.
+fn changed_by_a_float(values: &[Value]) -> Vec<String> {
+    let mut out = Vec::new();
+    for value in values {
+        let mut value = value;
+        while let Value::Some(held) = value {
+            value = held;
+        }
+        let digits = match value {
+            Value::Fixed(n) => n.show(),
+            Value::Decimal(n) => n.show(),
+            _ => continue,
+        };
+        let kept = Number::Int.parse(&digits).is_some()
+            || digits.parse().ok().and_then(exact).is_some_and(|shown| shown == digits);
+        if !kept {
+            out.push(digits);
+        }
+    }
+    out
+}
+
+// What refuses a write that would keep one of these numbers as a float, which changes it: two triggers of this
+// connection on each table with a column that makes one, which look at each row as it is written, by whatever statement
+// or trigger wrote it. They are made in the transaction of the write and dropped in it, and only a write of such a
+// number makes them.
+fn guards(tx: &rusqlite::Transaction<'_>, digits: &[String]) -> Result<Vec<String>, rusqlite::Error> {
+    let named = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+    let columns: Vec<(String, String, Option<String>)> = tx
+        .prepare_cached(
+            "select t.name, c.name, c.type from pragma_table_list as t, pragma_table_xinfo(t.name) as c where t.schema = 'main' and t.type = 'table' and t.name not like 'sqlite\\_%' escape '\\' order by t.name, c.cid",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut made = Vec::new();
+    for table in columns.chunk_by(|a, b| a.0 == b.0) {
+        let mut body = String::new();
+        for (table, column, type_) in table {
+            if !matches!(kind_of(type_.as_deref()).as_str(), "bigint" | "boolean" | "uuid" | "numeric") {
+                continue;
+            }
+            let held = format!("new.{}", named(column));
+            for number in digits {
+                let why = format!(
+                    "{column} of {table} would keep {number} as a float, which changes it; keep it in a text column"
+                )
+                .replace('\'', "''");
+                let _ = write!(
+                    body,
+                    "select raise(abort, '{why}') where typeof({held}) = 'real' and {held} = cast('{number}' as real); "
+                );
+            }
+        }
+        let [(name, _, _), ..] = table else { continue };
+        if body.is_empty() {
+            continue;
+        }
+        for event in ["insert", "update"] {
+            let trigger = format!("temp.skelpy_exact_{}", made.len());
+            tx.execute_batch(&format!(
+                "create trigger {trigger} after {event} on main.{} begin {body}end",
+                named(name)
+            ))?;
+            made.push(trigger);
+        }
+    }
+    Ok(made)
+}
+
 // A statement without the `;` it may end with.
 fn plain(sql: &str) -> &str {
     let text = sql.trim();
@@ -206,13 +284,10 @@ fn plain(sql: &str) -> &str {
 
 // What a column holds, as the program reads it.
 fn cell(value: ValueRef<'_>) -> Cell {
-    const SAFE: f64 = 9_007_199_254_740_991.0;
     match value {
         ValueRef::Null => Cell::Null,
         ValueRef::Integer(n) => Cell::Integer(n),
-        #[allow(clippy::cast_possible_truncation)]
-        ValueRef::Real(n) if n.fract() == 0.0 && n.abs() <= SAFE => Cell::Number(Json::Int(n as i64)),
-        ValueRef::Real(n) => Cell::Number(Json::Number(n)),
+        ValueRef::Real(n) => Cell::Float(n),
         ValueRef::Text(text) => Cell::Text(String::from_utf8_lossy(text).into_owned()),
         ValueRef::Blob(bytes) => Cell::Bytes(bytes.to_vec()),
     }
@@ -291,6 +366,7 @@ impl Sqlite {
             (code.map_or_else(|| message.clone(), |code| format!("{message} ({code})")), may_retry(code))
         };
         let bound = params(values).map_err(|why| (why, false))?;
+        let wide = changed_by_a_float(values);
         if self.writer.is_none() {
             self.writer = Some(self.open(false).map_err(|err| failure(&err))?);
         }
@@ -323,7 +399,11 @@ impl Sqlite {
                     .ok();
                 if known.as_deref() == Some(hash) { Written::Done } else { Written::Conflict }
             } else {
+                let guards = if wide.is_empty() { Vec::new() } else { guards(&tx, &wide)? };
                 tx.prepare_cached(plain(sql))?.execute(rusqlite::params_from_iter(bound.iter()))?;
+                for guard in guards {
+                    tx.execute_batch(&format!("drop trigger {guard}"))?;
+                }
                 Written::Done
             };
             tx.commit()?;
@@ -405,8 +485,7 @@ impl Sqlite {
             params: vec![String::new(); statement.parameter_count()],
             columns,
             enums: Vec::new(),
-            bool_from_int: true,
-            mysql: false,
+            dialect: super::check::Dialect::Sqlite,
         })
     }
 }

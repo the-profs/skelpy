@@ -45,7 +45,17 @@ fn one(
     if let Some(text) = text {
         let shown = text.replace('\t', " ").trim_end().to_string();
         let from: String = shown.chars().skip(error.span.col as usize - 1).collect();
-        let word = from.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').count().max(1);
+        // The point of a number is part of it, `1.5`.
+        let number = from.starts_with(|c: char| c.is_ascii_digit());
+        let word = from
+            .char_indices()
+            .take_while(|(at, c)| {
+                c.is_ascii_alphanumeric()
+                    || *c == '_'
+                    || (number && *c == '.' && from[at + 1..].starts_with(|c: char| c.is_ascii_digit()))
+            })
+            .count()
+            .max(1);
         out.push(format!("{pad} |"));
         out.push(format!("{} | {shown}", error.span.line));
         out.push(format!("{pad} | {}{}", " ".repeat(error.span.col as usize - 1), "^".repeat(word)));

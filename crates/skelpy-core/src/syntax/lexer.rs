@@ -1,5 +1,6 @@
 //! The words, numbers, texts, and symbols of a program, each at its place.
 
+use super::ast::{Form, Literal};
 use crate::errors::{CompileError, Result, Span};
 use std::sync::Arc;
 
@@ -21,6 +22,8 @@ pub enum TokKind {
     Kw(String),
     /// A whole number, at most what an `Int` holds.
     Num(i64),
+    /// Any other number.
+    Literal(Literal),
     /// A text: as written, its parts, and the line it ends on, as a text may run over lines.
     Str {
         /// The text with its holes written back.
@@ -118,7 +121,7 @@ pub const UI_WORDS: &[&str] = &["column", "row", "text", "button", "input", "scr
 /// # Errors
 ///
 /// A text that is not closed, an escape that is not one, a brace of a text that does not pair, or a number larger
-/// than an `Int` holds.
+/// than any kind of whole number holds.
 #[allow(clippy::too_many_lines)]
 pub fn lex(source: &str, file: Option<&Arc<str>>, at: Option<&Span>) -> Result<Vec<Tok>> {
     let chars: Vec<char> = source.chars().collect();
@@ -255,17 +258,12 @@ pub fn lex(source: &str, file: Option<&Arc<str>>, at: Option<&Span>) -> Result<V
             continue;
         }
         if ch.is_ascii_digit() {
-            let from = i;
-            while i < chars.len() && chars[i].is_ascii_digit() {
-                bump(chars[i], &mut line, &mut col);
-                i += 1;
+            let (kind, end) = number(&chars, i).map_err(|message| CompileError::new(start.clone(), message))?;
+            for c in &chars[i..end] {
+                bump(*c, &mut line, &mut col);
             }
-            let digits: String = chars[from..i].iter().collect();
-            let Ok(n) = digits.parse::<i64>() else {
-                let shown = digits.trim_start_matches('0');
-                return Err(CompileError::new(start, format!("{shown} is larger than an Int holds, {}", i64::MAX)));
-            };
-            out.push(Tok { span: start, kind: TokKind::Num(n) });
+            i = end;
+            out.push(Tok { span: start, kind });
             continue;
         }
         if ch.is_ascii_alphabetic() || ch == '_' {
@@ -280,7 +278,7 @@ pub fn lex(source: &str, file: Option<&Arc<str>>, at: Option<&Span>) -> Result<V
             continue;
         }
         let two: String = chars[i..(i + 2).min(chars.len())].iter().collect();
-        if matches!(two.as_str(), "<-" | "->" | "==" | "!=" | "<=" | ">=") {
+        if matches!(two.as_str(), "<-" | "->" | "==" | "!=" | "<=" | ">=" | "<<") {
             bump(chars[i], &mut line, &mut col);
             bump(chars[i + 1], &mut line, &mut col);
             i += 2;
@@ -293,6 +291,61 @@ pub fn lex(source: &str, file: Option<&Arc<str>>, at: Option<&Span>) -> Result<V
     }
     out.push(Tok { span: span(line, col), kind: TokKind::Eof });
     Ok(out)
+}
+
+// The number at a place, and where it ends: digits, `0x` and hex digits, or `0b` and bits, with a `_` between two of
+// them where the program likes one; and after decimal digits a point with digits after it, an exponent, or both. A point
+// before a word is not the number's: `10.min`.
+fn number(chars: &[char], from: usize) -> std::result::Result<(TokKind, usize), String> {
+    let at = |i: usize| chars.get(i).copied().unwrap_or(' ');
+    // The digits from a place, without what stands between them, and where they end.
+    let digits = |mut i: usize, radix: u32| {
+        let mut out = String::new();
+        while at(i).is_digit(radix) || (at(i) == '_' && !out.is_empty() && at(i + 1).is_digit(radix)) {
+            if at(i) != '_' {
+                out.push(at(i));
+            }
+            i += 1;
+        }
+        (out, i)
+    };
+    let whole = |n: Option<u128>, written: &str| match n.map(|n| (n, i64::try_from(n))) {
+        Some((_, Ok(n))) => Ok(TokKind::Num(n)),
+        Some((n, Err(_))) => Ok(TokKind::Literal(Literal { text: n.to_string(), form: Form::Whole })),
+        None => Err(format!("{written} is larger than any whole number holds, {}", u128::MAX)),
+    };
+    let radix = match (at(from), at(from + 1)) {
+        ('0', 'x' | 'X') => 16,
+        ('0', 'b' | 'B') => 2,
+        _ => 10,
+    };
+    if radix != 10 {
+        let (text, end) = digits(from + 2, radix);
+        let last = (end..chars.len()).find(|i| !at(*i).is_ascii_alphanumeric() && at(*i) != '_').unwrap_or(chars.len());
+        let written: String = chars[from..last].iter().collect();
+        if text.is_empty() || last != end {
+            let of = if radix == 16 { "0x is followed by hex digits, 0xff" } else { "0b is followed by bits, 0b101" };
+            return Err(format!("{written} is not a number: {of}"));
+        }
+        return Ok((whole(u128::from_str_radix(&text, radix).ok(), &written)?, end));
+    }
+    let (mut text, mut end) = digits(from, 10);
+    let mut form = Form::Whole;
+    if at(end) == '.' && at(end + 1).is_ascii_digit() {
+        let (part, after) = digits(end + 1, 10);
+        text = format!("{text}.{part}");
+        (form, end) = (Form::Point, after);
+    }
+    let sign = usize::from(matches!(at(end + 1), '+' | '-'));
+    if matches!(at(end), 'e' | 'E') && at(end + 1 + sign).is_ascii_digit() {
+        let (power, after) = digits(end + 1 + sign, 10);
+        text = format!("{text}e{}{power}", if at(end + 1) == '-' { "-" } else { "" });
+        (form, end) = (Form::Exponent, after);
+    }
+    if form == Form::Whole {
+        return Ok((whole(text.parse().ok(), text.trim_start_matches('0'))?, end));
+    }
+    Ok((TokKind::Literal(Literal { text, form }), end))
 }
 
 /// The text of a file as the compiler and a package's hash read it: without a byte order mark, and with every line
@@ -310,8 +363,12 @@ pub fn prec(op: &str) -> Option<u8> {
         "or" => 1,
         "and" => 2,
         "==" | "!=" | "<" | ">" | "<=" | ">=" => 3,
-        "+" | "-" => 4,
-        "*" | "/" | "%" => 5,
+        "|" => 4,
+        "^" => 5,
+        "&" => 6,
+        "<<" | ">>" => 7,
+        "+" | "-" => 8,
+        "*" | "/" | "%" => 9,
         _ => return None,
     })
 }
@@ -326,9 +383,69 @@ pub const PREC: &[(&str, u8)] = &[
     (">", 3),
     ("<=", 3),
     (">=", 3),
-    ("+", 4),
-    ("-", 4),
-    ("*", 5),
-    ("/", 5),
-    ("%", 5),
+    ("|", 4),
+    ("^", 5),
+    ("&", 6),
+    ("<<", 7),
+    (">>", 7),
+    ("+", 8),
+    ("-", 8),
+    ("*", 9),
+    ("/", 9),
+    ("%", 9),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::{TokKind, lex};
+    use crate::syntax::ast::Form;
+
+    // The tokens of a text, each number by its digits and its form.
+    fn read(text: &str) -> Vec<String> {
+        let toks = lex(text, None, None).expect("it reads");
+        toks.iter()
+            .filter_map(|tok| match &tok.kind {
+                TokKind::Num(n) => Some(n.to_string()),
+                TokKind::Literal(n) => Some(match n.form {
+                    Form::Whole => format!("{} whole", n.text),
+                    Form::Point => format!("{} point", n.text),
+                    Form::Exponent => format!("{} exponent", n.text),
+                }),
+                TokKind::Id(word) | TokKind::Kw(word) | TokKind::Sym(word) => Some(word.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_number_is_read_to_its_end_and_no_further() {
+        assert_eq!(read("1_000 0xFF 0b1010_1010 007"), ["1000", "255", "170", "7"]);
+        assert_eq!(read("1.50 1e9 2.5E-3 1e+2"), ["1.50 point", "1e9 exponent", "2.5e-3 exponent", "1e2 exponent"]);
+        // A point before a word is a unit's or a method's, and a letter that is no exponent is a word.
+        assert_eq!(
+            read("10.min 1.5.abs() 5 eur 2em 3e"),
+            ["10", ".", "min", "1.5 point", ".", "abs", "(", ")", "5", "eur", "2", "em", "3", "e"]
+        );
+        assert_eq!(read("1_ 2__3 4_a"), ["1", "_", "2", "__3", "4", "_a"]);
+        assert_eq!(
+            read("9223372036854775807 9223372036854775808"),
+            ["9223372036854775807", "9223372036854775808 whole"]
+        );
+        assert_eq!(read("a<-1 a<<1 a>>1"), ["a", "<-", "1", "a", "<<", "1", "a", ">", ">", "1"]);
+    }
+
+    #[test]
+    fn what_is_no_number_is_said() {
+        for (text, said) in [
+            ("0x", "0x is not a number: 0x is followed by hex digits, 0xff"),
+            ("0xfg", "0xfg is not a number: 0x is followed by hex digits, 0xff"),
+            ("0b12", "0b12 is not a number: 0b is followed by bits, 0b101"),
+            (
+                "340282366920938463463374607431768211456",
+                "340282366920938463463374607431768211456 is larger than any whole number holds, 340282366920938463463374607431768211455",
+            ),
+        ] {
+            assert_eq!(lex(text, None, None).expect_err("no number").reason, said);
+        }
+    }
+}

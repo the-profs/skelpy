@@ -3,8 +3,13 @@
 //! a world started again without its memory does not do twice, a refused one that goes to `else`, a file another
 //! writer holds tried again, and one that is not there failing the read.
 
+#[path = "common/numbers.rs"]
+mod numbers;
+
+use numbers::{number, number_read};
 use skelpy_core::check::program::Program;
 use skelpy_core::value::{Currency, Value};
+use skelpy_runtime::outside::Written;
 use skelpy_runtime::outside::sqlite::Sqlite;
 use skelpy_runtime::world::{Ids, Outcome, World};
 use std::path::{Path, PathBuf};
@@ -152,6 +157,134 @@ fn a_file_held_by_another_writer_is_tried_again_and_a_missing_one_fails_the_read
     assert_eq!(lost.call("all", "anna", Vec::new(), None), Outcome::Failed("unavailable".into()));
     assert!(lost.logs.lines.join("\n").contains("shop:"), "{:?}", lost.logs.lines);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// A database of one table and nothing in it.
+fn table(columns: &str) -> Sqlite {
+    Sqlite::for_test(&format!("create table t ({columns})")).expect("a database")
+}
+
+#[test]
+fn a_number_written_is_read_back_the_same_from_the_column_that_keeps_its_kind() {
+    for (column, kind, numbers) in [
+        (
+            "n text",
+            "Decimal",
+            ["12.5", "0.12345678901234567890123456789012345678", "-99999999999999999999999999999999999999"],
+        ),
+        ("n text", "u64", ["5", "9223372036854775809", "18446744073709551615"]),
+        ("n text", "u128", ["0", "18446744073709551616", "340282366920938463463374607431768211455"]),
+        ("n text", "i128", ["-1", "-9223372036854775809", "-170141183460469231731687303715884105728"]),
+        // A column of no type keeps what it is given.
+        ("n", "u64", ["5", "9223372036854775809", "18446744073709551615"]),
+        ("n", "Decimal", ["5", "12.5", "0.12345678901234567890123456789012345678"]),
+        ("n integer", "u64", ["5", "9007199254740993", "9223372036854775807"]),
+        ("n integer", "i8", ["-128", "0", "127"]),
+        ("n real", "Float", ["0.1", "0.30000000000000004", "1.7976931348623157e308"]),
+        // A NUMERIC column keeps what an integer or the digits a double always keeps hold.
+        ("n numeric", "Decimal", ["12.5", "9223372036854775807", "-0.123456789012345"]),
+    ] {
+        let mut db = table(column);
+        for (at, digits) in numbers.iter().enumerate() {
+            let given = number(kind, digits);
+            let done = db.exec("insert into t values ($1)", std::slice::from_ref(&given), &format!("k{at}"), "h");
+            assert_eq!(done, Ok(Written::Done), "{digits} of {kind} into {column}");
+            let read = number_read(
+                kind,
+                &db.read("select n from t where n = $1", std::slice::from_ref(&given), 10).expect("it reads"),
+            );
+            assert_eq!(read, Ok(given), "{digits} of {kind} from {column}");
+        }
+    }
+}
+
+#[test]
+fn fifteen_digits_are_kept_by_a_column_of_numbers_wherever_their_point_is() {
+    let mut db = table("n numeric");
+    let mut held = Vec::new();
+    for digits in ["123456789012345", "999999999999999", "100000000000001", "7", "3"] {
+        for places in 1..=30 {
+            let digits = format!("{digits:0>width$}", width = places + 1);
+            let (whole, part) = digits.split_at(digits.len() - places);
+            held.push(number("Decimal", &format!("{whole}.{part}")));
+        }
+    }
+    for (at, given) in held.into_iter().enumerate() {
+        let done = db.exec("insert into t values ($1)", std::slice::from_ref(&given), &format!("k{at}"), "h");
+        assert_eq!(done, Ok(Written::Done), "{}", given.show());
+        let rows = db.read("select n from t order by rowid desc limit 1", &[], 10).expect("it reads");
+        assert_eq!(number_read("Decimal", &rows), Ok(given));
+    }
+}
+
+#[test]
+fn a_write_that_would_keep_a_number_as_a_float_is_refused_and_leaves_nothing() {
+    let wide = number("u64", "9223372036854775809");
+    let long = number("Decimal", "12345678901234567890.123");
+    let refused = |column: &str, digits: &str| {
+        let why = format!("{column} of t would keep {digits} as a float, which changes it; keep it in a text column");
+        Err((format!("{why} (SQLITE_CONSTRAINT_TRIGGER)"), false))
+    };
+    for column in ["n integer", "n numeric", "n decimal(10, 2)", "n bigint unsigned"] {
+        let mut db = table(&format!("id integer primary key, {column}, \"it's \"\"q\"\"\" integer"));
+        for (at, sql) in [
+            "insert into t (n) values ($1)",
+            "insert or ignore into t (n) values ($1)",
+            "replace into t (id, n) values (1, $1)",
+        ]
+        .iter()
+        .enumerate()
+        {
+            for (value, digits) in [(&wide, "9223372036854775809"), (&long, "12345678901234567890.123")] {
+                let some = Value::Some(value.clone().into());
+                assert_eq!(db.exec(sql, &[some], &format!("k{at}"), "h"), refused("n", digits), "{sql} into {column}");
+            }
+        }
+        // The key went with the write that was refused, so the same key is free, and no trigger is left behind.
+        assert_eq!(db.exec("insert into t (id, n) values (1, $1)", &[Value::Int(1)], "k0", "h"), Ok(Written::Done));
+        assert_eq!(
+            db.exec("update t set n = $1", std::slice::from_ref(&wide), "u", "h"),
+            refused("n", "9223372036854775809")
+        );
+        let quoted = db.exec("update t set \"it's \"\"q\"\"\" = $1", std::slice::from_ref(&wide), "q", "h");
+        assert_eq!(quoted, refused("it's \"q\"", "9223372036854775809"));
+        assert_eq!(number_read("u64", &db.read("select n from t", &[], 10).expect("it reads")), Ok(number("u64", "1")));
+    }
+    // A trigger of the database that copies the number into a column of numbers is held to it too.
+    let mut db = Sqlite::for_test(
+        "create table t (n text); create table copies (n integer);
+         create trigger copy after insert on t begin insert into copies values (new.n); end;",
+    )
+    .expect("a database");
+    let copied = db.exec("insert into t values ($1)", std::slice::from_ref(&wide), "k", "h");
+    assert!(matches!(&copied, Err((why, false)) if why.starts_with("n of copies would keep")), "{copied:?}");
+    assert_eq!(db.read("select n from t", &[], 10).map(|rows| rows.len()), Ok(0));
+    // A column of floats is one that rounds, as a double of any database, and a text beside it keeps the number.
+    let mut db = table("n text, near real");
+    let both = [wide.clone(), number("Float", "9223372036854775808")];
+    assert_eq!(db.exec("insert into t values ($1, $2)", &both, "k", "h"), Ok(Written::Done));
+    assert_eq!(number_read("u64", &db.read("select n from t", &[], 10).expect("it reads")), Ok(wide));
+}
+
+#[test]
+fn a_float_another_program_wrote_is_not_read_as_the_number_it_was() {
+    let mut db = Sqlite::for_test(
+        "create table t (n integer, r real);
+         insert into t values ('9223372036854775809', 9e999), (null, null);",
+    )
+    .expect("a database");
+    let read = |db: &mut Sqlite, kind: &str, column: &str| {
+        let sql = format!("select {column} as n from t where n is not null");
+        number_read(kind, &db.read(&sql, &[], 10).expect("it reads"))
+    };
+    for kind in ["u64", "Decimal", "Int"] {
+        let wrong =
+            format!("n is the number 9223372036854776000, a float, which is not exact, where {kind} is asked for");
+        assert_eq!(read(&mut db, kind, "n"), Err(wrong));
+    }
+    assert_eq!(read(&mut db, "Float", "r"), Err("n is Infinity, which is not finite, where Float is asked for".into()));
+    let nulls = number_read("Option[Decimal]", &db.read("select n from t where n is null", &[], 10).expect("it reads"));
+    assert_eq!(nulls, Ok(Value::None));
 }
 
 #[test]

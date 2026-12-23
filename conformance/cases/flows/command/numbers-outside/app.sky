@@ -1,0 +1,135 @@
+// The kinds of numbers in a file of SQLite and in the answers of a service: each comes back as it went, and what a
+// kind does not hold is refused.
+record Good {
+  id: Int
+  level: Float
+  rate: Decimal
+  size: u8
+  serial: u64
+  hash: Option[u128]
+}
+
+record Loose {
+  id: Int
+  serial: u64
+  rate: Decimal
+}
+
+record Wrong {
+  id: Decimal
+  level: Decimal
+  rate: Float
+  size: Float
+  serial: u8
+}
+
+secret shop = sqlite("shop.db")
+secret crm = http("memory://crm") keeps nothing
+shared done = 0
+shared refused = 0
+
+effect good(shop: secret, id: Int) -> Option[Good] {
+  allow anyone
+  shop.one[Good]("select id, level, rate, size, serial, hash from goods where id = $1", id)
+}
+
+effect by_numbers(shop: secret, level: Float, rate: Decimal, size: u8, serial: u64) -> List[Good] {
+  allow anyone
+  shop.query[Good]("select id, level, rate, size, serial, hash from goods where level = $1 and rate = $2 and size = $3 and serial = $4", level, rate, size, serial)
+}
+
+effect loose(shop: secret, id: Int) -> Option[Loose] {
+  allow anyone
+  shop.one[Loose]("select id, serial, rate from loose where id = $1", id)
+}
+
+effect wrong(shop: secret) -> List[Wrong] {
+  allow anyone
+  shop.query[Wrong]("select id, level, rate, size, serial from goods")
+}
+
+effect add(shop: secret, id: Int, level: Float, rate: Decimal, size: u8, serial: u64, hash: Option[u128]) {
+  allow anyone
+  after 0.ms shop.exec("insert into goods values ($1, $2, $3, $4, $5, $6)", id, level, rate, size, serial, hash) key id then added(id) else lost(id)
+}
+
+effect add_loose(shop: secret, id: Int, serial: u64, rate: Decimal) {
+  allow anyone
+  after 0.ms shop.exec("insert into loose values ($1, $2, $3)", id, serial, rate) key id then added(id) else lost(id)
+}
+
+effect added(id: Int) {
+  allow caller == clock
+  done <- done + 1
+}
+
+effect lost(id: Int) {
+  allow caller == clock
+  refused <- refused + 1
+}
+
+effect echo(crm: secret, item: Good) -> Good {
+  allow anyone
+  crm.post[Good]("/goods", item)
+}
+
+effect sent(crm: secret) -> Text {
+  allow anyone
+  crm.post("/goods", Good { id: 9007199254740991, level: 1e21, rate: 12.50, size: 7, serial: 9007199254740993, hash: none })
+}
+
+effect as_u8(crm: secret, n: Decimal) -> u8 {
+  allow anyone
+  crm.post[u8]("/n", n)
+}
+
+test "a row of each kind is read, and one a kind does not hold is not" {
+  database shop from "shop.sql"
+  let one = good(1) as operator
+  expect one is some(g) and g.level == 0.1 and g.rate == 12.5 and g.size == 200 and g.serial == 18446744073709551615 and g.hash is none
+  let two = good(2) as operator
+  expect two is some(g) and g.level == 3 and g.rate == 4 and g.serial == 5 and g.hash is some(h) and h == 340282366920938463463374607431768211455
+  good(3) as operator
+  expect failure unavailable
+  good(4) as operator
+  expect failure unavailable
+  good(5) as operator
+  expect failure unavailable
+}
+
+test "a number written comes back the same, and a query finds it" {
+  database shop from "shop.sql"
+  add(9, 0.30000000000000004, 0.12345678901234567890123456789012345678, 255, 9223372036854775809, some(18446744073709551616)) as operator
+  expect done == 1
+  let found = by_numbers(0.30000000000000004, 0.12345678901234567890123456789012345678, 255, 9223372036854775809) as operator
+  expect sum(found) { g in g.id } == 9
+  let nine = good(9) as operator
+  expect nine is some(g) and g.serial == 9223372036854775809 and g.rate == 0.12345678901234567890123456789012345678 and g.hash is some(h) and h == 18446744073709551616
+}
+
+test "a number that a column would keep as a float is refused, written or read" {
+  database shop from "shop.sql"
+  loose(1) as operator
+  expect failure unavailable
+  loose(2) as operator
+  expect failure unavailable
+  add_loose(3, 9223372036854775809, 1.5) as operator
+  add_loose(4, 5, 0.1234567890123456789) as operator
+  expect refused == 2 and done == 0
+  add_loose(5, 9223372036854775807, 12.50) as operator
+  expect done == 1
+  let kept = loose(5) as operator
+  expect kept is some(l) and l.serial == 9223372036854775807 and l.rate == 12.5
+}
+
+test "a service gives back each number it was sent" {
+  let item = Good { id: 1, level: 0.1, rate: 12.50, size: 7, serial: 9007199254740993, hash: none }
+  let given = echo(item) as operator
+  expect given == item
+  let small = as_u8(42.0) as operator
+  expect small == 42
+  as_u8(300) as operator
+  expect failure unavailable
+  as_u8(2.5) as operator
+  expect failure unavailable
+}

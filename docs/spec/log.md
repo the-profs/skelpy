@@ -271,7 +271,7 @@ The link of the last record seals the archive: each record holds the hash of its
 it, so a segment changed, removed, or put back in another order, and a record changed or taken away, are told by the
 links. The root holds the link of the last record and how many there were when it was last written, so a chain cut back
 is told too: the records the root counts must be there, and the last of them have its link. A record after them is one
-whose root a stop did not write, and is kept. A root of format 5 holds the anchor; one of format 4 holds none, and its
+whose root a stop did not write, and is kept. A root of format 5 holds the anchor, and one of format 6 the anchor or `none`; one of format 4 holds none, and its
 chain's records are all of them unsealed. A server that opens the log reads only the last record the root counts and
 those after it, each held to the link of the one before; the rest of the chain is read, its links checked, when it first
 asks of a segment. What looks at the log as evidence reads the chain whole. The segments of the records follow each other, the first at frame 1 and
@@ -389,3 +389,4 @@ only, and took over a lock whose process was gone.
 | 3 | The salt, which makes a frame sum right in its place only; the people's keys kept in the log, and their values as they are |
 | 4 | Each person's value sealed with their key, which is kept apart, in the keys; a value kept for a time sealed with the key of its day |
 | 5 | The archive of a store, sealed by its chain, which the root anchors; a store without one is still written in format 4 |
+| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md); the root of one says its archive, or `none` when it has none. A program without them still writes format 4 or 5, and a store that once held one stays of format 6 |

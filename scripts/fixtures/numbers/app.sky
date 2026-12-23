@@ -1,0 +1,34 @@
+// The program of scripts/numbers.ts: a Float worked out by the window and by the server, which give the same bits.
+record Reading {
+  id: Id
+  level: Float
+  rate: Decimal
+  flags: u8
+  wave: Text
+}
+
+export view Row(Reading) {
+  allow anyone
+  id
+  level
+  rate
+  flags
+  wave
+}
+
+shared readings: List[Reading] = []
+
+export flow all(readings) as Row limit 40 sort level
+
+// Every function of a Float, one after another, so a digit that differs anywhere is seen at the end.
+export pure waves(x: Float) -> Text {
+  "{x.sin()} {x.cos()} {x.tan()} {x.atan()} {x.atan2(2)} {(x % 700).exp()} {(x % 700).sinh()} {(x % 700).cosh()} {x.tanh()} {x.cbrt()} {x.hypot(3)} {(x.abs() + 1).ln()} {(x.abs() + 1).log2()} {(x.abs() + 1).log10()} {x.abs().sqrt()} {x.abs().pow(0.37)} {x.tanh().asin()} {x.tanh().acos()} {x / 3} {x % 0.7}"
+}
+
+export pure taxed(price: Money[eur], rate: Decimal) -> Money[eur] { price.times(rate, "half_even") }
+
+export effect read(level: Float, rate: Decimal, flags: u8) {
+  allow anyone
+  let id = Id.new()
+  readings[id] <- Reading { id: id, level: level, rate: rate, flags: flags, wave: waves(level) }
+}

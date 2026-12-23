@@ -40,7 +40,7 @@ _or_text_nothing_nothing_1: (SPACE "or" SPACE and_text_nothing_nothing)*
 and_text_nothing_nothing: compare_text_nothing_nothing _and_text_nothing_nothing_1
 _and_text_nothing_nothing_1: (SPACE "and" SPACE compare_text_nothing_nothing)*
 # compare(text, NOTHING, NOTHING)
-compare_text_nothing_nothing: sum_text_nothing_nothing _compare_text_nothing_nothing_9
+compare_text_nothing_nothing: bits_or_text_nothing_nothing _compare_text_nothing_nothing_9
 _compare_text_nothing_nothing_1: "==" _module_2 | "!=" _module_2 | "<=" _module_2 | ">=" _module_2 | "<" SPACE | ">" _module_2
 _compare_text_nothing_nothing_2: NAME | "history" | "presence"
 _compare_text_nothing_nothing_3: "." _module_2 NAME | "[" _module_2 expr_text_nothing_nothing _module_2 "]"
@@ -49,7 +49,20 @@ _compare_text_nothing_nothing_5: SPACE _compare_text_nothing_nothing_2 _compare_
 _compare_text_nothing_nothing_6: (_module_2 "," _module_2 NAME)*
 _compare_text_nothing_nothing_7: SPACE NAME | _module_2 "(" _module_2 NAME _compare_text_nothing_nothing_6 _module_2 ")"
 _compare_text_nothing_nothing_8: (SPACE "as" _compare_text_nothing_nothing_7)?
-_compare_text_nothing_nothing_9: (_module_2 _compare_text_nothing_nothing_1 sum_text_nothing_nothing | SPACE "is" SPACE pattern | SPACE "in" _compare_text_nothing_nothing_5 _compare_text_nothing_nothing_8)*
+_compare_text_nothing_nothing_9: (_module_2 _compare_text_nothing_nothing_1 bits_or_text_nothing_nothing | SPACE "is" SPACE pattern | SPACE "in" _compare_text_nothing_nothing_5 _compare_text_nothing_nothing_8)*
+# bits_or(text, NOTHING, NOTHING)
+bits_or_text_nothing_nothing: bits_xor_text_nothing_nothing _bits_or_text_nothing_nothing_1
+_bits_or_text_nothing_nothing_1: (_module_2 "|" _module_2 bits_xor_text_nothing_nothing)*
+# bits_xor(text, NOTHING, NOTHING)
+bits_xor_text_nothing_nothing: bits_and_text_nothing_nothing _bits_xor_text_nothing_nothing_1
+_bits_xor_text_nothing_nothing_1: (_module_2 "^" _module_2 bits_and_text_nothing_nothing)*
+# bits_and(text, NOTHING, NOTHING)
+bits_and_text_nothing_nothing: shift_text_nothing_nothing _bits_and_text_nothing_nothing_1
+_bits_and_text_nothing_nothing_1: (_module_2 "&" _module_2 shift_text_nothing_nothing)*
+# shift(text, NOTHING, NOTHING)
+shift_text_nothing_nothing: sum_text_nothing_nothing _shift_text_nothing_nothing_2
+_shift_text_nothing_nothing_1: "<<" SPACE | ">>" _module_2
+_shift_text_nothing_nothing_2: (_module_2 _shift_text_nothing_nothing_1 sum_text_nothing_nothing)*
 # sum(text, NOTHING, NOTHING)
 sum_text_nothing_nothing: product_text_nothing_nothing _sum_text_nothing_nothing_2
 _sum_text_nothing_nothing_1: "+" | "-"
@@ -60,22 +73,24 @@ _product_text_nothing_nothing_1: "*" | "/" | "%"
 _product_text_nothing_nothing_2: SPACE_AFTER_SLASH?
 _product_text_nothing_nothing_3: (_module_2 _product_text_nothing_nothing_1 _product_text_nothing_nothing_2 unary_text_nothing_nothing)*
 # unary(text, NOTHING, NOTHING)
-unary_text_nothing_nothing: "not" _unary_text_nothing_nothing_1 | "-" _module_2 unary_text_nothing_nothing | prefixed_text_nothing_nothing | postfix_text_nothing_nothing
-_unary_text_nothing_nothing_1: SPACE "not" SPACE unary_text_nothing_nothing | _module_2 "-" _module_2 unary_text_nothing_nothing | SPACE prefixed_text_nothing_nothing | SPACE postfix_text_nothing_nothing
+unary_text_nothing_nothing: "not" _unary_text_nothing_nothing_1 | "-" _module_2 unary_text_nothing_nothing | "~" _module_2 unary_text_nothing_nothing | prefixed_text_nothing_nothing | postfix_text_nothing_nothing
+_unary_text_nothing_nothing_1: SPACE "not" SPACE unary_text_nothing_nothing | _module_2 "-" _module_2 unary_text_nothing_nothing | _module_2 "~" _module_2 unary_text_nothing_nothing | SPACE prefixed_text_nothing_nothing | SPACE postfix_text_nothing_nothing
 # prefixed(text, NOTHING, NOTHING)
 prefixed_text_nothing_nothing: "forgotten" _unary_text_nothing_nothing_1 | "preview" SPACE qname _prefixed_text_nothing_nothing_1 | "refusal" LINE_SPACE qname | "pending" SPACE qname | "declassify" _module_2 "(" _module_2 expr_text_nothing_nothing _prefixed_text_nothing_nothing_2 _module_2 ")"
 _prefixed_text_nothing_nothing_1: (_module_2 arguments_text)?
 _prefixed_text_nothing_nothing_2: (_module_2 "," _module_2 INT)?
 # postfix(text, NOTHING, NOTHING)
-postfix_text_nothing_nothing: number_text_nothing_nothing | atom_text_nothing_nothing _postfix_text_nothing_nothing_5
+postfix_text_nothing_nothing: number_text_nothing_nothing | atom_text_nothing_nothing _postfix_text_nothing_nothing_6
 _postfix_text_nothing_nothing_1: LINE_SPACE?
 _postfix_text_nothing_nothing_2: (_postfix_text_nothing_nothing_1 "for" SPACE NAME)?
 _postfix_text_nothing_nothing_3: "query" | "one" | "get" | "post" | "ask"
 _postfix_text_nothing_nothing_4: (_module_2 NAME _module_2 ".")*
-_postfix_text_nothing_nothing_5: (_module_2 "." _module_2 NAME | _module_2 "." _module_2 NAME _module_2 arguments_text _postfix_text_nothing_nothing_2 | _module_2 "." _module_2 _postfix_text_nothing_nothing_3 _module_2 "[" _postfix_text_nothing_nothing_4 _module_2 CAPITAL_NAME _type_1 _module_2 "]" _module_2 arguments_text _postfix_text_nothing_nothing_2 | _module_2 "[" _module_2 expr_text_nothing_nothing _module_2 "]" | LINE_SPACE CURRENCY)*
+_postfix_text_nothing_nothing_5: NAME _module_2 "." _postfix_text_nothing_nothing_4 _module_2 CAPITAL_NAME _type_1 | CAPITAL_NAME _type_1 | SIZED
+_postfix_text_nothing_nothing_6: (_module_2 "." _module_2 NAME | _module_2 "." _module_2 NAME _module_2 arguments_text _postfix_text_nothing_nothing_2 | _module_2 "." _module_2 _postfix_text_nothing_nothing_3 _module_2 "[" _module_2 _postfix_text_nothing_nothing_5 _module_2 "]" _module_2 arguments_text _postfix_text_nothing_nothing_2 | _module_2 "[" _module_2 expr_text_nothing_nothing _module_2 "]" | LINE_SPACE CURRENCY)*
 # number(text, NOTHING, NOTHING)
-number_text_nothing_nothing: INT _number_text_nothing_nothing_1 | DURATION _postfix_text_nothing_nothing_5
-_number_text_nothing_nothing_1: (LINE_SPACE CURRENCY _postfix_text_nothing_nothing_5 | _module_2 after_int_text_nothing_nothing _postfix_text_nothing_nothing_5)?
+number_text_nothing_nothing: INT _number_text_nothing_nothing_1 | DURATION _postfix_text_nothing_nothing_6 | FRACTION _number_text_nothing_nothing_2
+_number_text_nothing_nothing_1: (LINE_SPACE CURRENCY _postfix_text_nothing_nothing_6 | _module_2 after_int_text_nothing_nothing _postfix_text_nothing_nothing_6)?
+_number_text_nothing_nothing_2: (_module_2 after_int_text_nothing_nothing _postfix_text_nothing_nothing_6)?
 # arguments(text)
 arguments_text: "(" _arguments_text_2 _module_2 ")"
 _arguments_text_1: (_module_2 "," _module_2 full_text)*
@@ -107,7 +122,7 @@ _or_hole_text_nothing_nothing_inline_1: (INLINE_SPACE "or" INLINE_SPACE and_hole
 and_hole_text_nothing_nothing_inline: compare_hole_text_nothing_nothing_inline _and_hole_text_nothing_nothing_inline_1
 _and_hole_text_nothing_nothing_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_hole_text_nothing_nothing_inline)*
 # compare(hole_text, NOTHING, NOTHING), inline
-compare_hole_text_nothing_nothing_inline: sum_hole_text_nothing_nothing_inline _compare_hole_text_nothing_nothing_inline_8
+compare_hole_text_nothing_nothing_inline: bits_or_hole_text_nothing_nothing_inline _compare_hole_text_nothing_nothing_inline_8
 _compare_hole_text_nothing_nothing_inline_1: "==" _hole_1 | "!=" _hole_1 | "<=" _hole_1 | ">=" _hole_1 | "<" INLINE_SPACE | ">" _hole_1
 _compare_hole_text_nothing_nothing_inline_2: "." _hole_1 NAME | "[" _hole_1 expr_hole_text_nothing_nothing_inline _hole_1 "]"
 _compare_hole_text_nothing_nothing_inline_3: (_hole_1 _compare_hole_text_nothing_nothing_inline_2)*
@@ -115,7 +130,20 @@ _compare_hole_text_nothing_nothing_inline_4: INLINE_SPACE _compare_text_nothing_
 _compare_hole_text_nothing_nothing_inline_5: (_hole_1 "," _hole_1 NAME)*
 _compare_hole_text_nothing_nothing_inline_6: INLINE_SPACE NAME | _hole_1 "(" _hole_1 NAME _compare_hole_text_nothing_nothing_inline_5 _hole_1 ")"
 _compare_hole_text_nothing_nothing_inline_7: (INLINE_SPACE "as" _compare_hole_text_nothing_nothing_inline_6)?
-_compare_hole_text_nothing_nothing_inline_8: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_hole_text_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_hole_text_nothing_nothing_inline_4 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_hole_text_nothing_nothing_inline_8: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_hole_text_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_hole_text_nothing_nothing_inline_4 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(hole_text, NOTHING, NOTHING), inline
+bits_or_hole_text_nothing_nothing_inline: bits_xor_hole_text_nothing_nothing_inline _bits_or_hole_text_nothing_nothing_inline_1
+_bits_or_hole_text_nothing_nothing_inline_1: (_hole_1 "|" _hole_1 bits_xor_hole_text_nothing_nothing_inline)*
+# bits_xor(hole_text, NOTHING, NOTHING), inline
+bits_xor_hole_text_nothing_nothing_inline: bits_and_hole_text_nothing_nothing_inline _bits_xor_hole_text_nothing_nothing_inline_1
+_bits_xor_hole_text_nothing_nothing_inline_1: (_hole_1 "^" _hole_1 bits_and_hole_text_nothing_nothing_inline)*
+# bits_and(hole_text, NOTHING, NOTHING), inline
+bits_and_hole_text_nothing_nothing_inline: shift_hole_text_nothing_nothing_inline _bits_and_hole_text_nothing_nothing_inline_1
+_bits_and_hole_text_nothing_nothing_inline_1: (_hole_1 "&" _hole_1 shift_hole_text_nothing_nothing_inline)*
+# shift(hole_text, NOTHING, NOTHING), inline
+shift_hole_text_nothing_nothing_inline: sum_hole_text_nothing_nothing_inline _shift_hole_text_nothing_nothing_inline_2
+_shift_hole_text_nothing_nothing_inline_1: "<<" INLINE_SPACE | ">>" _hole_1
+_shift_hole_text_nothing_nothing_inline_2: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_hole_text_nothing_nothing_inline)*
 # sum(hole_text, NOTHING, NOTHING), inline
 sum_hole_text_nothing_nothing_inline: product_hole_text_nothing_nothing_inline _sum_hole_text_nothing_nothing_inline_1
 _sum_hole_text_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_hole_text_nothing_nothing_inline)*
@@ -123,21 +151,23 @@ _sum_hole_text_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _h
 product_hole_text_nothing_nothing_inline: unary_hole_text_nothing_nothing_inline _product_hole_text_nothing_nothing_inline_1
 _product_hole_text_nothing_nothing_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_hole_text_nothing_nothing_inline)*
 # unary(hole_text, NOTHING, NOTHING), inline
-unary_hole_text_nothing_nothing_inline: "not" _unary_hole_text_nothing_nothing_inline_1 | "-" _hole_1 unary_hole_text_nothing_nothing_inline | prefixed_hole_text_nothing_nothing_inline | postfix_hole_text_nothing_nothing_inline
-_unary_hole_text_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_hole_text_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_hole_text_nothing_nothing_inline | INLINE_SPACE prefixed_hole_text_nothing_nothing_inline | INLINE_SPACE postfix_hole_text_nothing_nothing_inline
+unary_hole_text_nothing_nothing_inline: "not" _unary_hole_text_nothing_nothing_inline_1 | "-" _hole_1 unary_hole_text_nothing_nothing_inline | "~" _hole_1 unary_hole_text_nothing_nothing_inline | prefixed_hole_text_nothing_nothing_inline | postfix_hole_text_nothing_nothing_inline
+_unary_hole_text_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_hole_text_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_hole_text_nothing_nothing_inline | _hole_1 "~" _hole_1 unary_hole_text_nothing_nothing_inline | INLINE_SPACE prefixed_hole_text_nothing_nothing_inline | INLINE_SPACE postfix_hole_text_nothing_nothing_inline
 # prefixed(hole_text, NOTHING, NOTHING), inline
 prefixed_hole_text_nothing_nothing_inline: "forgotten" _unary_hole_text_nothing_nothing_inline_1 | "preview" INLINE_SPACE qname_inline _prefixed_hole_text_nothing_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_hole_text_nothing_nothing_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 _prefixed_hole_text_nothing_nothing_inline_1: (_hole_1 arguments_hole_text_inline)?
 _prefixed_hole_text_nothing_nothing_inline_2: (_hole_1 "," _hole_1 INT)?
 # postfix(hole_text, NOTHING, NOTHING), inline
-postfix_hole_text_nothing_nothing_inline: number_hole_text_nothing_nothing_inline | atom_hole_text_nothing_nothing_inline _postfix_hole_text_nothing_nothing_inline_4
+postfix_hole_text_nothing_nothing_inline: number_hole_text_nothing_nothing_inline | atom_hole_text_nothing_nothing_inline _postfix_hole_text_nothing_nothing_inline_5
 _postfix_hole_text_nothing_nothing_inline_1: (_postfix_text_nothing_nothing_1 "for" INLINE_SPACE NAME)?
 _postfix_hole_text_nothing_nothing_inline_2: (_hole_1 NAME _hole_1 ".")*
 _postfix_hole_text_nothing_nothing_inline_3: (_hole_1 "[" _hole_1 type_inline _hole_1 "]")?
-_postfix_hole_text_nothing_nothing_inline_4: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_hole_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_hole_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_hole_text_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_hole_text_nothing_nothing_inline_4: NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 | CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 | SIZED
+_postfix_hole_text_nothing_nothing_inline_5: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_hole_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_hole_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_hole_text_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(hole_text, NOTHING, NOTHING), inline
-number_hole_text_nothing_nothing_inline: INT _number_hole_text_nothing_nothing_inline_1 | DURATION _postfix_hole_text_nothing_nothing_inline_4
-_number_hole_text_nothing_nothing_inline_1: (LINE_SPACE CURRENCY _postfix_hole_text_nothing_nothing_inline_4 | _hole_1 after_int_hole_text_nothing_nothing_inline _postfix_hole_text_nothing_nothing_inline_4)?
+number_hole_text_nothing_nothing_inline: INT _number_hole_text_nothing_nothing_inline_1 | DURATION _postfix_hole_text_nothing_nothing_inline_5 | FRACTION _number_hole_text_nothing_nothing_inline_2
+_number_hole_text_nothing_nothing_inline_1: (LINE_SPACE CURRENCY _postfix_hole_text_nothing_nothing_inline_5 | _hole_1 after_int_hole_text_nothing_nothing_inline _postfix_hole_text_nothing_nothing_inline_5)?
+_number_hole_text_nothing_nothing_inline_2: (_hole_1 after_int_hole_text_nothing_nothing_inline _postfix_hole_text_nothing_nothing_inline_5)?
 # arguments(hole_text), inline
 arguments_hole_text_inline: "(" _arguments_hole_text_inline_2 _hole_1 ")"
 _arguments_hole_text_inline_1: (_hole_1 "," _hole_1 full_hole_text_inline)*
@@ -176,9 +206,21 @@ _or_hole_text_record_bare_aggregate_inline_1: (INLINE_SPACE "or" INLINE_SPACE an
 and_hole_text_record_bare_aggregate_inline: compare_hole_text_record_bare_aggregate_inline _and_hole_text_record_bare_aggregate_inline_1
 _and_hole_text_record_bare_aggregate_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_hole_text_record_bare_aggregate_inline)*
 # compare(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-compare_hole_text_record_bare_aggregate_inline: sum_hole_text_record_bare_aggregate_inline _compare_hole_text_record_bare_aggregate_inline_2
+compare_hole_text_record_bare_aggregate_inline: bits_or_hole_text_record_bare_aggregate_inline _compare_hole_text_record_bare_aggregate_inline_2
 _compare_hole_text_record_bare_aggregate_inline_1: INLINE_SPACE _compare_text_nothing_nothing_2 _member_hole_text_record_bare_aggregate_inline_2 _hole_1 "." _hole_1 NAME | _hole_1 "(" _hole_1 member_hole_text_record_bare_aggregate_inline _hole_1 ")"
-_compare_hole_text_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_hole_text_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_hole_text_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_hole_text_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_hole_text_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_hole_text_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
+bits_or_hole_text_record_bare_aggregate_inline: bits_xor_hole_text_record_bare_aggregate_inline _bits_or_hole_text_record_bare_aggregate_inline_1
+_bits_or_hole_text_record_bare_aggregate_inline_1: (_hole_1 "|" _hole_1 bits_xor_hole_text_record_bare_aggregate_inline)*
+# bits_xor(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
+bits_xor_hole_text_record_bare_aggregate_inline: bits_and_hole_text_record_bare_aggregate_inline _bits_xor_hole_text_record_bare_aggregate_inline_1
+_bits_xor_hole_text_record_bare_aggregate_inline_1: (_hole_1 "^" _hole_1 bits_and_hole_text_record_bare_aggregate_inline)*
+# bits_and(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
+bits_and_hole_text_record_bare_aggregate_inline: shift_hole_text_record_bare_aggregate_inline _bits_and_hole_text_record_bare_aggregate_inline_1
+_bits_and_hole_text_record_bare_aggregate_inline_1: (_hole_1 "&" _hole_1 shift_hole_text_record_bare_aggregate_inline)*
+# shift(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
+shift_hole_text_record_bare_aggregate_inline: sum_hole_text_record_bare_aggregate_inline _shift_hole_text_record_bare_aggregate_inline_1
+_shift_hole_text_record_bare_aggregate_inline_1: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_hole_text_record_bare_aggregate_inline)*
 # sum(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 sum_hole_text_record_bare_aggregate_inline: product_hole_text_record_bare_aggregate_inline _sum_hole_text_record_bare_aggregate_inline_1
 _sum_hole_text_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_hole_text_record_bare_aggregate_inline)*
@@ -186,16 +228,17 @@ _sum_hole_text_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_nothin
 product_hole_text_record_bare_aggregate_inline: unary_hole_text_record_bare_aggregate_inline _product_hole_text_record_bare_aggregate_inline_1
 _product_hole_text_record_bare_aggregate_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_hole_text_record_bare_aggregate_inline)*
 # unary(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-unary_hole_text_record_bare_aggregate_inline: "not" _unary_hole_text_record_bare_aggregate_inline_1 | "-" _hole_1 unary_hole_text_record_bare_aggregate_inline | prefixed_hole_text_record_bare_aggregate_inline | postfix_hole_text_record_bare_aggregate_inline
-_unary_hole_text_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_hole_text_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_hole_text_record_bare_aggregate_inline | INLINE_SPACE prefixed_hole_text_record_bare_aggregate_inline | INLINE_SPACE postfix_hole_text_record_bare_aggregate_inline
+unary_hole_text_record_bare_aggregate_inline: "not" _unary_hole_text_record_bare_aggregate_inline_1 | "-" _hole_1 unary_hole_text_record_bare_aggregate_inline | "~" _hole_1 unary_hole_text_record_bare_aggregate_inline | prefixed_hole_text_record_bare_aggregate_inline | postfix_hole_text_record_bare_aggregate_inline
+_unary_hole_text_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_hole_text_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_hole_text_record_bare_aggregate_inline | _hole_1 "~" _hole_1 unary_hole_text_record_bare_aggregate_inline | INLINE_SPACE prefixed_hole_text_record_bare_aggregate_inline | INLINE_SPACE postfix_hole_text_record_bare_aggregate_inline
 # prefixed(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 prefixed_hole_text_record_bare_aggregate_inline: "forgotten" _unary_hole_text_record_bare_aggregate_inline_1 | "preview" INLINE_SPACE qname_inline _prefixed_hole_text_nothing_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_hole_text_record_bare_aggregate_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 # postfix(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 postfix_hole_text_record_bare_aggregate_inline: number_hole_text_record_bare_aggregate_inline | atom_hole_text_record_bare_aggregate_inline _postfix_hole_text_record_bare_aggregate_inline_1
-_postfix_hole_text_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_hole_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_hole_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_hole_text_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_hole_text_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_hole_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_hole_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_hole_text_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-number_hole_text_record_bare_aggregate_inline: INT _number_hole_text_record_bare_aggregate_inline_1 | DURATION _postfix_hole_text_record_bare_aggregate_inline_1
+number_hole_text_record_bare_aggregate_inline: INT _number_hole_text_record_bare_aggregate_inline_1 | DURATION _postfix_hole_text_record_bare_aggregate_inline_1 | FRACTION _number_hole_text_record_bare_aggregate_inline_2
 _number_hole_text_record_bare_aggregate_inline_1: (LINE_SPACE CURRENCY _postfix_hole_text_record_bare_aggregate_inline_1 | _hole_1 after_int_hole_text_record_bare_aggregate_inline _postfix_hole_text_record_bare_aggregate_inline_1)?
+_number_hole_text_record_bare_aggregate_inline_2: (_hole_1 after_int_hole_text_record_bare_aggregate_inline _postfix_hole_text_record_bare_aggregate_inline_1)?
 # after_int(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 after_int_hole_text_record_bare_aggregate_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _hole_1 arguments_hole_text_inline _postfix_hole_text_nothing_nothing_inline_1 | "[" _hole_1 expr_hole_text_record_bare_aggregate_inline _hole_1 "]"
 # atom(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
@@ -240,9 +283,21 @@ _or_text_record_bare_aggregate_1: (SPACE "or" SPACE and_text_record_bare_aggrega
 and_text_record_bare_aggregate: compare_text_record_bare_aggregate _and_text_record_bare_aggregate_1
 _and_text_record_bare_aggregate_1: (SPACE "and" SPACE compare_text_record_bare_aggregate)*
 # compare(text, record(text), bare_aggregate(text))
-compare_text_record_bare_aggregate: sum_text_record_bare_aggregate _compare_text_record_bare_aggregate_2
+compare_text_record_bare_aggregate: bits_or_text_record_bare_aggregate _compare_text_record_bare_aggregate_2
 _compare_text_record_bare_aggregate_1: SPACE _compare_text_nothing_nothing_2 _member_text_record_bare_aggregate_2 _module_2 "." _module_2 NAME | _module_2 "(" _module_2 member_text_record_bare_aggregate _module_2 ")"
-_compare_text_record_bare_aggregate_2: (_module_2 _compare_text_nothing_nothing_1 sum_text_record_bare_aggregate | SPACE "is" SPACE pattern | SPACE "in" _compare_text_record_bare_aggregate_1 _compare_text_nothing_nothing_8)*
+_compare_text_record_bare_aggregate_2: (_module_2 _compare_text_nothing_nothing_1 bits_or_text_record_bare_aggregate | SPACE "is" SPACE pattern | SPACE "in" _compare_text_record_bare_aggregate_1 _compare_text_nothing_nothing_8)*
+# bits_or(text, record(text), bare_aggregate(text))
+bits_or_text_record_bare_aggregate: bits_xor_text_record_bare_aggregate _bits_or_text_record_bare_aggregate_1
+_bits_or_text_record_bare_aggregate_1: (_module_2 "|" _module_2 bits_xor_text_record_bare_aggregate)*
+# bits_xor(text, record(text), bare_aggregate(text))
+bits_xor_text_record_bare_aggregate: bits_and_text_record_bare_aggregate _bits_xor_text_record_bare_aggregate_1
+_bits_xor_text_record_bare_aggregate_1: (_module_2 "^" _module_2 bits_and_text_record_bare_aggregate)*
+# bits_and(text, record(text), bare_aggregate(text))
+bits_and_text_record_bare_aggregate: shift_text_record_bare_aggregate _bits_and_text_record_bare_aggregate_1
+_bits_and_text_record_bare_aggregate_1: (_module_2 "&" _module_2 shift_text_record_bare_aggregate)*
+# shift(text, record(text), bare_aggregate(text))
+shift_text_record_bare_aggregate: sum_text_record_bare_aggregate _shift_text_record_bare_aggregate_1
+_shift_text_record_bare_aggregate_1: (_module_2 _shift_text_nothing_nothing_1 sum_text_record_bare_aggregate)*
 # sum(text, record(text), bare_aggregate(text))
 sum_text_record_bare_aggregate: product_text_record_bare_aggregate _sum_text_record_bare_aggregate_1
 _sum_text_record_bare_aggregate_1: (_module_2 _sum_text_nothing_nothing_1 _module_2 product_text_record_bare_aggregate)*
@@ -250,16 +305,17 @@ _sum_text_record_bare_aggregate_1: (_module_2 _sum_text_nothing_nothing_1 _modul
 product_text_record_bare_aggregate: unary_text_record_bare_aggregate _product_text_record_bare_aggregate_1
 _product_text_record_bare_aggregate_1: (_module_2 _product_text_nothing_nothing_1 _product_text_nothing_nothing_2 unary_text_record_bare_aggregate)*
 # unary(text, record(text), bare_aggregate(text))
-unary_text_record_bare_aggregate: "not" _unary_text_record_bare_aggregate_1 | "-" _module_2 unary_text_record_bare_aggregate | prefixed_text_record_bare_aggregate | postfix_text_record_bare_aggregate
-_unary_text_record_bare_aggregate_1: SPACE "not" SPACE unary_text_record_bare_aggregate | _module_2 "-" _module_2 unary_text_record_bare_aggregate | SPACE prefixed_text_record_bare_aggregate | SPACE postfix_text_record_bare_aggregate
+unary_text_record_bare_aggregate: "not" _unary_text_record_bare_aggregate_1 | "-" _module_2 unary_text_record_bare_aggregate | "~" _module_2 unary_text_record_bare_aggregate | prefixed_text_record_bare_aggregate | postfix_text_record_bare_aggregate
+_unary_text_record_bare_aggregate_1: SPACE "not" SPACE unary_text_record_bare_aggregate | _module_2 "-" _module_2 unary_text_record_bare_aggregate | _module_2 "~" _module_2 unary_text_record_bare_aggregate | SPACE prefixed_text_record_bare_aggregate | SPACE postfix_text_record_bare_aggregate
 # prefixed(text, record(text), bare_aggregate(text))
 prefixed_text_record_bare_aggregate: "forgotten" _unary_text_record_bare_aggregate_1 | "preview" SPACE qname _prefixed_text_nothing_nothing_1 | "refusal" LINE_SPACE qname | "pending" SPACE qname | "declassify" _module_2 "(" _module_2 expr_text_record_bare_aggregate _prefixed_text_nothing_nothing_2 _module_2 ")"
 # postfix(text, record(text), bare_aggregate(text))
 postfix_text_record_bare_aggregate: number_text_record_bare_aggregate | atom_text_record_bare_aggregate _postfix_text_record_bare_aggregate_1
-_postfix_text_record_bare_aggregate_1: (_module_2 "." _module_2 NAME | _module_2 "." _module_2 NAME _module_2 arguments_text _postfix_text_nothing_nothing_2 | _module_2 "." _module_2 _postfix_text_nothing_nothing_3 _module_2 "[" _postfix_text_nothing_nothing_4 _module_2 CAPITAL_NAME _type_1 _module_2 "]" _module_2 arguments_text _postfix_text_nothing_nothing_2 | _module_2 "[" _module_2 expr_text_record_bare_aggregate _module_2 "]" | LINE_SPACE CURRENCY)*
+_postfix_text_record_bare_aggregate_1: (_module_2 "." _module_2 NAME | _module_2 "." _module_2 NAME _module_2 arguments_text _postfix_text_nothing_nothing_2 | _module_2 "." _module_2 _postfix_text_nothing_nothing_3 _module_2 "[" _module_2 _postfix_text_nothing_nothing_5 _module_2 "]" _module_2 arguments_text _postfix_text_nothing_nothing_2 | _module_2 "[" _module_2 expr_text_record_bare_aggregate _module_2 "]" | LINE_SPACE CURRENCY)*
 # number(text, record(text), bare_aggregate(text))
-number_text_record_bare_aggregate: INT _number_text_record_bare_aggregate_1 | DURATION _postfix_text_record_bare_aggregate_1
+number_text_record_bare_aggregate: INT _number_text_record_bare_aggregate_1 | DURATION _postfix_text_record_bare_aggregate_1 | FRACTION _number_text_record_bare_aggregate_2
 _number_text_record_bare_aggregate_1: (LINE_SPACE CURRENCY _postfix_text_record_bare_aggregate_1 | _module_2 after_int_text_record_bare_aggregate _postfix_text_record_bare_aggregate_1)?
+_number_text_record_bare_aggregate_2: (_module_2 after_int_text_record_bare_aggregate _postfix_text_record_bare_aggregate_1)?
 # after_int(text, record(text), bare_aggregate(text))
 after_int_text_record_bare_aggregate: "." _module_2 NAME | "." _module_2 AFTER_INT_WORD _module_2 arguments_text _postfix_text_nothing_nothing_2 | "[" _module_2 expr_text_record_bare_aggregate _module_2 "]"
 # atom(text, record(text), bare_aggregate(text))
@@ -358,13 +414,21 @@ leading_text_record_bare_aggregate_statement_name_text: leading_and_text_record_
 # leading_and(text, record(text), bare_aggregate(text), statement_name, text)
 leading_and_text_record_bare_aggregate_statement_name_text: leading_compare_text_record_bare_aggregate_statement_name_text _and_text_record_bare_aggregate_1
 # leading_compare(text, record(text), bare_aggregate(text), statement_name, text)
-leading_compare_text_record_bare_aggregate_statement_name_text: leading_sum_text_record_bare_aggregate_statement_name_text _compare_text_record_bare_aggregate_2
+leading_compare_text_record_bare_aggregate_statement_name_text: leading_bits_text_record_bare_aggregate_statement_name_text _compare_text_record_bare_aggregate_2
+# leading_bits(text, record(text), bare_aggregate(text), statement_name, text)
+leading_bits_text_record_bare_aggregate_statement_name_text: leading_xor_text_record_bare_aggregate_statement_name_text _bits_or_text_record_bare_aggregate_1
+# leading_xor(text, record(text), bare_aggregate(text), statement_name, text)
+leading_xor_text_record_bare_aggregate_statement_name_text: leading_both_text_record_bare_aggregate_statement_name_text _bits_xor_text_record_bare_aggregate_1
+# leading_both(text, record(text), bare_aggregate(text), statement_name, text)
+leading_both_text_record_bare_aggregate_statement_name_text: leading_shift_text_record_bare_aggregate_statement_name_text _bits_and_text_record_bare_aggregate_1
+# leading_shift(text, record(text), bare_aggregate(text), statement_name, text)
+leading_shift_text_record_bare_aggregate_statement_name_text: leading_sum_text_record_bare_aggregate_statement_name_text _shift_text_record_bare_aggregate_1
 # leading_sum(text, record(text), bare_aggregate(text), statement_name, text)
 leading_sum_text_record_bare_aggregate_statement_name_text: leading_product_text_record_bare_aggregate_statement_name_text _sum_text_record_bare_aggregate_1
 # leading_product(text, record(text), bare_aggregate(text), statement_name, text)
 leading_product_text_record_bare_aggregate_statement_name_text: leading_unary_text_record_bare_aggregate_statement_name_text _product_text_record_bare_aggregate_1
 # leading_unary(text, record(text), bare_aggregate(text), statement_name, text)
-leading_unary_text_record_bare_aggregate_statement_name_text: "not" _unary_text_record_bare_aggregate_1 | prefixed_text_record_bare_aggregate | number_text_record_bare_aggregate | leading_atom_text_record_bare_aggregate_statement_name_text _postfix_text_record_bare_aggregate_1
+leading_unary_text_record_bare_aggregate_statement_name_text: "not" _unary_text_record_bare_aggregate_1 | "~" _module_2 unary_text_record_bare_aggregate | prefixed_text_record_bare_aggregate | number_text_record_bare_aggregate | leading_atom_text_record_bare_aggregate_statement_name_text _postfix_text_record_bare_aggregate_1
 # leading_atom(text, record(text), bare_aggregate(text), statement_name, text)
 leading_atom_text_record_bare_aggregate_statement_name_text: text | literal_text_record_bare_aggregate | record_text | STATEMENT_NAME | "history" | "presence" | call_text_record_bare_aggregate | bare_aggregate_text | aggregate_text_record_bare_aggregate
 # path(statement_name)
@@ -399,13 +463,21 @@ leading_text_record_bare_aggregate_name_on_line_nothing: leading_and_text_record
 # leading_and(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
 leading_and_text_record_bare_aggregate_name_on_line_nothing: leading_compare_text_record_bare_aggregate_name_on_line_nothing _and_text_record_bare_aggregate_1
 # leading_compare(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
-leading_compare_text_record_bare_aggregate_name_on_line_nothing: leading_sum_text_record_bare_aggregate_name_on_line_nothing _compare_text_record_bare_aggregate_2
+leading_compare_text_record_bare_aggregate_name_on_line_nothing: leading_bits_text_record_bare_aggregate_name_on_line_nothing _compare_text_record_bare_aggregate_2
+# leading_bits(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
+leading_bits_text_record_bare_aggregate_name_on_line_nothing: leading_xor_text_record_bare_aggregate_name_on_line_nothing _bits_or_text_record_bare_aggregate_1
+# leading_xor(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
+leading_xor_text_record_bare_aggregate_name_on_line_nothing: leading_both_text_record_bare_aggregate_name_on_line_nothing _bits_xor_text_record_bare_aggregate_1
+# leading_both(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
+leading_both_text_record_bare_aggregate_name_on_line_nothing: leading_shift_text_record_bare_aggregate_name_on_line_nothing _bits_and_text_record_bare_aggregate_1
+# leading_shift(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
+leading_shift_text_record_bare_aggregate_name_on_line_nothing: leading_sum_text_record_bare_aggregate_name_on_line_nothing _shift_text_record_bare_aggregate_1
 # leading_sum(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
 leading_sum_text_record_bare_aggregate_name_on_line_nothing: leading_product_text_record_bare_aggregate_name_on_line_nothing _sum_text_record_bare_aggregate_1
 # leading_product(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
 leading_product_text_record_bare_aggregate_name_on_line_nothing: leading_unary_text_record_bare_aggregate_name_on_line_nothing _product_text_record_bare_aggregate_1
 # leading_unary(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
-leading_unary_text_record_bare_aggregate_name_on_line_nothing: "not" _unary_text_record_bare_aggregate_1 | prefixed_text_record_bare_aggregate | number_text_record_bare_aggregate | leading_atom_text_record_bare_aggregate_name_on_line_nothing _postfix_text_record_bare_aggregate_1
+leading_unary_text_record_bare_aggregate_name_on_line_nothing: "not" _unary_text_record_bare_aggregate_1 | "~" _module_2 unary_text_record_bare_aggregate | prefixed_text_record_bare_aggregate | number_text_record_bare_aggregate | leading_atom_text_record_bare_aggregate_name_on_line_nothing _postfix_text_record_bare_aggregate_1
 # leading_atom(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
 leading_atom_text_record_bare_aggregate_name_on_line_nothing: literal_text_record_bare_aggregate | record_text | NAME_ON_LINE | "history" | "presence" | call_text_record_bare_aggregate | bare_aggregate_text | aggregate_text_record_bare_aggregate
 # acting(name_on_line)
@@ -655,11 +727,23 @@ _or_single_quoted_nothing_nothing_inline_1: (INLINE_SPACE "or" INLINE_SPACE and_
 and_single_quoted_nothing_nothing_inline: compare_single_quoted_nothing_nothing_inline _and_single_quoted_nothing_nothing_inline_1
 _and_single_quoted_nothing_nothing_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_single_quoted_nothing_nothing_inline)*
 # compare(single_quoted, NOTHING, NOTHING), inline
-compare_single_quoted_nothing_nothing_inline: sum_single_quoted_nothing_nothing_inline _compare_single_quoted_nothing_nothing_inline_4
+compare_single_quoted_nothing_nothing_inline: bits_or_single_quoted_nothing_nothing_inline _compare_single_quoted_nothing_nothing_inline_4
 _compare_single_quoted_nothing_nothing_inline_1: "." _hole_1 NAME | "[" _hole_1 expr_single_quoted_nothing_nothing_inline _hole_1 "]"
 _compare_single_quoted_nothing_nothing_inline_2: (_hole_1 _compare_single_quoted_nothing_nothing_inline_1)*
 _compare_single_quoted_nothing_nothing_inline_3: INLINE_SPACE _compare_text_nothing_nothing_2 _compare_single_quoted_nothing_nothing_inline_2 _hole_1 "." _hole_1 NAME | _hole_1 "(" _hole_1 member_single_quoted_record_bare_aggregate_inline _hole_1 ")"
-_compare_single_quoted_nothing_nothing_inline_4: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_single_quoted_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_single_quoted_nothing_nothing_inline_3 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_single_quoted_nothing_nothing_inline_4: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_single_quoted_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_single_quoted_nothing_nothing_inline_3 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(single_quoted, NOTHING, NOTHING), inline
+bits_or_single_quoted_nothing_nothing_inline: bits_xor_single_quoted_nothing_nothing_inline _bits_or_single_quoted_nothing_nothing_inline_1
+_bits_or_single_quoted_nothing_nothing_inline_1: (_hole_1 "|" _hole_1 bits_xor_single_quoted_nothing_nothing_inline)*
+# bits_xor(single_quoted, NOTHING, NOTHING), inline
+bits_xor_single_quoted_nothing_nothing_inline: bits_and_single_quoted_nothing_nothing_inline _bits_xor_single_quoted_nothing_nothing_inline_1
+_bits_xor_single_quoted_nothing_nothing_inline_1: (_hole_1 "^" _hole_1 bits_and_single_quoted_nothing_nothing_inline)*
+# bits_and(single_quoted, NOTHING, NOTHING), inline
+bits_and_single_quoted_nothing_nothing_inline: shift_single_quoted_nothing_nothing_inline _bits_and_single_quoted_nothing_nothing_inline_1
+_bits_and_single_quoted_nothing_nothing_inline_1: (_hole_1 "&" _hole_1 shift_single_quoted_nothing_nothing_inline)*
+# shift(single_quoted, NOTHING, NOTHING), inline
+shift_single_quoted_nothing_nothing_inline: sum_single_quoted_nothing_nothing_inline _shift_single_quoted_nothing_nothing_inline_1
+_shift_single_quoted_nothing_nothing_inline_1: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_single_quoted_nothing_nothing_inline)*
 # sum(single_quoted, NOTHING, NOTHING), inline
 sum_single_quoted_nothing_nothing_inline: product_single_quoted_nothing_nothing_inline _sum_single_quoted_nothing_nothing_inline_1
 _sum_single_quoted_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_single_quoted_nothing_nothing_inline)*
@@ -667,16 +751,17 @@ _sum_single_quoted_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing_
 product_single_quoted_nothing_nothing_inline: unary_single_quoted_nothing_nothing_inline _product_single_quoted_nothing_nothing_inline_1
 _product_single_quoted_nothing_nothing_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_single_quoted_nothing_nothing_inline)*
 # unary(single_quoted, NOTHING, NOTHING), inline
-unary_single_quoted_nothing_nothing_inline: "not" _unary_single_quoted_nothing_nothing_inline_1 | "-" _hole_1 unary_single_quoted_nothing_nothing_inline | prefixed_single_quoted_nothing_nothing_inline | postfix_single_quoted_nothing_nothing_inline
-_unary_single_quoted_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_single_quoted_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_single_quoted_nothing_nothing_inline | INLINE_SPACE prefixed_single_quoted_nothing_nothing_inline | INLINE_SPACE postfix_single_quoted_nothing_nothing_inline
+unary_single_quoted_nothing_nothing_inline: "not" _unary_single_quoted_nothing_nothing_inline_1 | "-" _hole_1 unary_single_quoted_nothing_nothing_inline | "~" _hole_1 unary_single_quoted_nothing_nothing_inline | prefixed_single_quoted_nothing_nothing_inline | postfix_single_quoted_nothing_nothing_inline
+_unary_single_quoted_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_single_quoted_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_single_quoted_nothing_nothing_inline | _hole_1 "~" _hole_1 unary_single_quoted_nothing_nothing_inline | INLINE_SPACE prefixed_single_quoted_nothing_nothing_inline | INLINE_SPACE postfix_single_quoted_nothing_nothing_inline
 # prefixed(single_quoted, NOTHING, NOTHING), inline
 prefixed_single_quoted_nothing_nothing_inline: "forgotten" _unary_single_quoted_nothing_nothing_inline_1 | "preview" INLINE_SPACE qname_inline _for_head_single_quoted_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_single_quoted_nothing_nothing_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 # postfix(single_quoted, NOTHING, NOTHING), inline
 postfix_single_quoted_nothing_nothing_inline: number_single_quoted_nothing_nothing_inline | atom_single_quoted_nothing_nothing_inline _postfix_single_quoted_nothing_nothing_inline_1
-_postfix_single_quoted_nothing_nothing_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_single_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_single_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_single_quoted_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_single_quoted_nothing_nothing_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_single_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_single_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_single_quoted_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(single_quoted, NOTHING, NOTHING), inline
-number_single_quoted_nothing_nothing_inline: INT _number_single_quoted_nothing_nothing_inline_1 | DURATION _postfix_single_quoted_nothing_nothing_inline_1
+number_single_quoted_nothing_nothing_inline: INT _number_single_quoted_nothing_nothing_inline_1 | DURATION _postfix_single_quoted_nothing_nothing_inline_1 | FRACTION _number_single_quoted_nothing_nothing_inline_2
 _number_single_quoted_nothing_nothing_inline_1: (LINE_SPACE CURRENCY _postfix_single_quoted_nothing_nothing_inline_1 | _hole_1 after_int_single_quoted_nothing_nothing_inline _postfix_single_quoted_nothing_nothing_inline_1)?
+_number_single_quoted_nothing_nothing_inline_2: (_hole_1 after_int_single_quoted_nothing_nothing_inline _postfix_single_quoted_nothing_nothing_inline_1)?
 # after_int(single_quoted, NOTHING, NOTHING), inline
 after_int_single_quoted_nothing_nothing_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _hole_1 arguments_single_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | "[" _hole_1 expr_single_quoted_nothing_nothing_inline _hole_1 "]"
 # atom(single_quoted, NOTHING, NOTHING), inline
@@ -702,11 +787,23 @@ _or_nothing_nothing_nothing_inline_1: (INLINE_SPACE "or" INLINE_SPACE and_nothin
 and_nothing_nothing_nothing_inline: compare_nothing_nothing_nothing_inline _and_nothing_nothing_nothing_inline_1
 _and_nothing_nothing_nothing_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_nothing_nothing_nothing_inline)*
 # compare(NOTHING, NOTHING, NOTHING), inline
-compare_nothing_nothing_nothing_inline: sum_nothing_nothing_nothing_inline _compare_nothing_nothing_nothing_inline_4
+compare_nothing_nothing_nothing_inline: bits_or_nothing_nothing_nothing_inline _compare_nothing_nothing_nothing_inline_4
 _compare_nothing_nothing_nothing_inline_1: "." _hole_1 NAME | "[" _hole_1 expr_nothing_nothing_nothing_inline _hole_1 "]"
 _compare_nothing_nothing_nothing_inline_2: (_hole_1 _compare_nothing_nothing_nothing_inline_1)*
 _compare_nothing_nothing_nothing_inline_3: INLINE_SPACE _compare_text_nothing_nothing_2 _compare_nothing_nothing_nothing_inline_2 _hole_1 "." _hole_1 NAME | _hole_1 "(" _hole_1 member_nothing_record_bare_aggregate_inline _hole_1 ")"
-_compare_nothing_nothing_nothing_inline_4: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_nothing_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_nothing_nothing_nothing_inline_3 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_nothing_nothing_nothing_inline_4: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_nothing_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_nothing_nothing_nothing_inline_3 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(NOTHING, NOTHING, NOTHING), inline
+bits_or_nothing_nothing_nothing_inline: bits_xor_nothing_nothing_nothing_inline _bits_or_nothing_nothing_nothing_inline_1
+_bits_or_nothing_nothing_nothing_inline_1: (_hole_1 "|" _hole_1 bits_xor_nothing_nothing_nothing_inline)*
+# bits_xor(NOTHING, NOTHING, NOTHING), inline
+bits_xor_nothing_nothing_nothing_inline: bits_and_nothing_nothing_nothing_inline _bits_xor_nothing_nothing_nothing_inline_1
+_bits_xor_nothing_nothing_nothing_inline_1: (_hole_1 "^" _hole_1 bits_and_nothing_nothing_nothing_inline)*
+# bits_and(NOTHING, NOTHING, NOTHING), inline
+bits_and_nothing_nothing_nothing_inline: shift_nothing_nothing_nothing_inline _bits_and_nothing_nothing_nothing_inline_1
+_bits_and_nothing_nothing_nothing_inline_1: (_hole_1 "&" _hole_1 shift_nothing_nothing_nothing_inline)*
+# shift(NOTHING, NOTHING, NOTHING), inline
+shift_nothing_nothing_nothing_inline: sum_nothing_nothing_nothing_inline _shift_nothing_nothing_nothing_inline_1
+_shift_nothing_nothing_nothing_inline_1: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_nothing_nothing_nothing_inline)*
 # sum(NOTHING, NOTHING, NOTHING), inline
 sum_nothing_nothing_nothing_inline: product_nothing_nothing_nothing_inline _sum_nothing_nothing_nothing_inline_1
 _sum_nothing_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_nothing_nothing_nothing_inline)*
@@ -714,17 +811,18 @@ _sum_nothing_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hol
 product_nothing_nothing_nothing_inline: unary_nothing_nothing_nothing_inline _product_nothing_nothing_nothing_inline_1
 _product_nothing_nothing_nothing_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_nothing_nothing_nothing_inline)*
 # unary(NOTHING, NOTHING, NOTHING), inline
-unary_nothing_nothing_nothing_inline: "not" _unary_nothing_nothing_nothing_inline_1 | "-" _hole_1 unary_nothing_nothing_nothing_inline | prefixed_nothing_nothing_nothing_inline | postfix_nothing_nothing_nothing_inline
-_unary_nothing_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_nothing_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_nothing_nothing_nothing_inline | INLINE_SPACE prefixed_nothing_nothing_nothing_inline | INLINE_SPACE postfix_nothing_nothing_nothing_inline
+unary_nothing_nothing_nothing_inline: "not" _unary_nothing_nothing_nothing_inline_1 | "-" _hole_1 unary_nothing_nothing_nothing_inline | "~" _hole_1 unary_nothing_nothing_nothing_inline | prefixed_nothing_nothing_nothing_inline | postfix_nothing_nothing_nothing_inline
+_unary_nothing_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_nothing_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_nothing_nothing_nothing_inline | _hole_1 "~" _hole_1 unary_nothing_nothing_nothing_inline | INLINE_SPACE prefixed_nothing_nothing_nothing_inline | INLINE_SPACE postfix_nothing_nothing_nothing_inline
 # prefixed(NOTHING, NOTHING, NOTHING), inline
 prefixed_nothing_nothing_nothing_inline: "forgotten" _unary_nothing_nothing_nothing_inline_1 | "preview" INLINE_SPACE qname_inline _prefixed_nothing_nothing_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_nothing_nothing_nothing_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 _prefixed_nothing_nothing_nothing_inline_1: (_hole_1 arguments_nothing_inline)?
 # postfix(NOTHING, NOTHING, NOTHING), inline
 postfix_nothing_nothing_nothing_inline: number_nothing_nothing_nothing_inline | atom_nothing_nothing_nothing_inline _postfix_nothing_nothing_nothing_inline_1
-_postfix_nothing_nothing_nothing_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_nothing_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_nothing_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_nothing_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_nothing_nothing_nothing_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_nothing_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_nothing_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_nothing_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(NOTHING, NOTHING, NOTHING), inline
-number_nothing_nothing_nothing_inline: INT _number_nothing_nothing_nothing_inline_1 | DURATION _postfix_nothing_nothing_nothing_inline_1
+number_nothing_nothing_nothing_inline: INT _number_nothing_nothing_nothing_inline_1 | DURATION _postfix_nothing_nothing_nothing_inline_1 | FRACTION _number_nothing_nothing_nothing_inline_2
 _number_nothing_nothing_nothing_inline_1: (LINE_SPACE CURRENCY _postfix_nothing_nothing_nothing_inline_1 | _hole_1 after_int_nothing_nothing_nothing_inline _postfix_nothing_nothing_nothing_inline_1)?
+_number_nothing_nothing_nothing_inline_2: (_hole_1 after_int_nothing_nothing_nothing_inline _postfix_nothing_nothing_nothing_inline_1)?
 # arguments(NOTHING), inline
 arguments_nothing_inline: "(" _arguments_nothing_inline_2 _hole_1 ")"
 _arguments_nothing_inline_1: (_hole_1 "," _hole_1 full_nothing_inline)*
@@ -752,9 +850,21 @@ _or_nothing_record_bare_aggregate_inline_1: (INLINE_SPACE "or" INLINE_SPACE and_
 and_nothing_record_bare_aggregate_inline: compare_nothing_record_bare_aggregate_inline _and_nothing_record_bare_aggregate_inline_1
 _and_nothing_record_bare_aggregate_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_nothing_record_bare_aggregate_inline)*
 # compare(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
-compare_nothing_record_bare_aggregate_inline: sum_nothing_record_bare_aggregate_inline _compare_nothing_record_bare_aggregate_inline_2
+compare_nothing_record_bare_aggregate_inline: bits_or_nothing_record_bare_aggregate_inline _compare_nothing_record_bare_aggregate_inline_2
 _compare_nothing_record_bare_aggregate_inline_1: INLINE_SPACE _compare_text_nothing_nothing_2 _member_nothing_record_bare_aggregate_inline_2 _hole_1 "." _hole_1 NAME | _hole_1 "(" _hole_1 member_nothing_record_bare_aggregate_inline _hole_1 ")"
-_compare_nothing_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_nothing_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_nothing_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_nothing_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_nothing_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_nothing_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
+bits_or_nothing_record_bare_aggregate_inline: bits_xor_nothing_record_bare_aggregate_inline _bits_or_nothing_record_bare_aggregate_inline_1
+_bits_or_nothing_record_bare_aggregate_inline_1: (_hole_1 "|" _hole_1 bits_xor_nothing_record_bare_aggregate_inline)*
+# bits_xor(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
+bits_xor_nothing_record_bare_aggregate_inline: bits_and_nothing_record_bare_aggregate_inline _bits_xor_nothing_record_bare_aggregate_inline_1
+_bits_xor_nothing_record_bare_aggregate_inline_1: (_hole_1 "^" _hole_1 bits_and_nothing_record_bare_aggregate_inline)*
+# bits_and(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
+bits_and_nothing_record_bare_aggregate_inline: shift_nothing_record_bare_aggregate_inline _bits_and_nothing_record_bare_aggregate_inline_1
+_bits_and_nothing_record_bare_aggregate_inline_1: (_hole_1 "&" _hole_1 shift_nothing_record_bare_aggregate_inline)*
+# shift(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
+shift_nothing_record_bare_aggregate_inline: sum_nothing_record_bare_aggregate_inline _shift_nothing_record_bare_aggregate_inline_1
+_shift_nothing_record_bare_aggregate_inline_1: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_nothing_record_bare_aggregate_inline)*
 # sum(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
 sum_nothing_record_bare_aggregate_inline: product_nothing_record_bare_aggregate_inline _sum_nothing_record_bare_aggregate_inline_1
 _sum_nothing_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_nothing_record_bare_aggregate_inline)*
@@ -762,16 +872,17 @@ _sum_nothing_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_nothing_
 product_nothing_record_bare_aggregate_inline: unary_nothing_record_bare_aggregate_inline _product_nothing_record_bare_aggregate_inline_1
 _product_nothing_record_bare_aggregate_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_nothing_record_bare_aggregate_inline)*
 # unary(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
-unary_nothing_record_bare_aggregate_inline: "not" _unary_nothing_record_bare_aggregate_inline_1 | "-" _hole_1 unary_nothing_record_bare_aggregate_inline | prefixed_nothing_record_bare_aggregate_inline | postfix_nothing_record_bare_aggregate_inline
-_unary_nothing_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_nothing_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_nothing_record_bare_aggregate_inline | INLINE_SPACE prefixed_nothing_record_bare_aggregate_inline | INLINE_SPACE postfix_nothing_record_bare_aggregate_inline
+unary_nothing_record_bare_aggregate_inline: "not" _unary_nothing_record_bare_aggregate_inline_1 | "-" _hole_1 unary_nothing_record_bare_aggregate_inline | "~" _hole_1 unary_nothing_record_bare_aggregate_inline | prefixed_nothing_record_bare_aggregate_inline | postfix_nothing_record_bare_aggregate_inline
+_unary_nothing_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_nothing_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_nothing_record_bare_aggregate_inline | _hole_1 "~" _hole_1 unary_nothing_record_bare_aggregate_inline | INLINE_SPACE prefixed_nothing_record_bare_aggregate_inline | INLINE_SPACE postfix_nothing_record_bare_aggregate_inline
 # prefixed(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
 prefixed_nothing_record_bare_aggregate_inline: "forgotten" _unary_nothing_record_bare_aggregate_inline_1 | "preview" INLINE_SPACE qname_inline _prefixed_nothing_nothing_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_nothing_record_bare_aggregate_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 # postfix(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
 postfix_nothing_record_bare_aggregate_inline: number_nothing_record_bare_aggregate_inline | atom_nothing_record_bare_aggregate_inline _postfix_nothing_record_bare_aggregate_inline_1
-_postfix_nothing_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_nothing_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_nothing_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_nothing_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_nothing_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_nothing_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_nothing_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_nothing_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
-number_nothing_record_bare_aggregate_inline: INT _number_nothing_record_bare_aggregate_inline_1 | DURATION _postfix_nothing_record_bare_aggregate_inline_1
+number_nothing_record_bare_aggregate_inline: INT _number_nothing_record_bare_aggregate_inline_1 | DURATION _postfix_nothing_record_bare_aggregate_inline_1 | FRACTION _number_nothing_record_bare_aggregate_inline_2
 _number_nothing_record_bare_aggregate_inline_1: (LINE_SPACE CURRENCY _postfix_nothing_record_bare_aggregate_inline_1 | _hole_1 after_int_nothing_record_bare_aggregate_inline _postfix_nothing_record_bare_aggregate_inline_1)?
+_number_nothing_record_bare_aggregate_inline_2: (_hole_1 after_int_nothing_record_bare_aggregate_inline _postfix_nothing_record_bare_aggregate_inline_1)?
 # after_int(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
 after_int_nothing_record_bare_aggregate_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _hole_1 arguments_nothing_inline _postfix_hole_text_nothing_nothing_inline_1 | "[" _hole_1 expr_nothing_record_bare_aggregate_inline _hole_1 "]"
 # atom(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
@@ -810,9 +921,21 @@ _or_single_quoted_record_bare_aggregate_inline_1: (INLINE_SPACE "or" INLINE_SPAC
 and_single_quoted_record_bare_aggregate_inline: compare_single_quoted_record_bare_aggregate_inline _and_single_quoted_record_bare_aggregate_inline_1
 _and_single_quoted_record_bare_aggregate_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_single_quoted_record_bare_aggregate_inline)*
 # compare(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
-compare_single_quoted_record_bare_aggregate_inline: sum_single_quoted_record_bare_aggregate_inline _compare_single_quoted_record_bare_aggregate_inline_2
+compare_single_quoted_record_bare_aggregate_inline: bits_or_single_quoted_record_bare_aggregate_inline _compare_single_quoted_record_bare_aggregate_inline_2
 _compare_single_quoted_record_bare_aggregate_inline_1: INLINE_SPACE _compare_text_nothing_nothing_2 _member_single_quoted_record_bare_aggregate_inline_2 _hole_1 "." _hole_1 NAME | _hole_1 "(" _hole_1 member_single_quoted_record_bare_aggregate_inline _hole_1 ")"
-_compare_single_quoted_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_single_quoted_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_single_quoted_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_single_quoted_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_single_quoted_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_single_quoted_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
+bits_or_single_quoted_record_bare_aggregate_inline: bits_xor_single_quoted_record_bare_aggregate_inline _bits_or_single_quoted_record_bare_aggregate_inline_1
+_bits_or_single_quoted_record_bare_aggregate_inline_1: (_hole_1 "|" _hole_1 bits_xor_single_quoted_record_bare_aggregate_inline)*
+# bits_xor(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
+bits_xor_single_quoted_record_bare_aggregate_inline: bits_and_single_quoted_record_bare_aggregate_inline _bits_xor_single_quoted_record_bare_aggregate_inline_1
+_bits_xor_single_quoted_record_bare_aggregate_inline_1: (_hole_1 "^" _hole_1 bits_and_single_quoted_record_bare_aggregate_inline)*
+# bits_and(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
+bits_and_single_quoted_record_bare_aggregate_inline: shift_single_quoted_record_bare_aggregate_inline _bits_and_single_quoted_record_bare_aggregate_inline_1
+_bits_and_single_quoted_record_bare_aggregate_inline_1: (_hole_1 "&" _hole_1 shift_single_quoted_record_bare_aggregate_inline)*
+# shift(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
+shift_single_quoted_record_bare_aggregate_inline: sum_single_quoted_record_bare_aggregate_inline _shift_single_quoted_record_bare_aggregate_inline_1
+_shift_single_quoted_record_bare_aggregate_inline_1: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_single_quoted_record_bare_aggregate_inline)*
 # sum(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
 sum_single_quoted_record_bare_aggregate_inline: product_single_quoted_record_bare_aggregate_inline _sum_single_quoted_record_bare_aggregate_inline_1
 _sum_single_quoted_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_single_quoted_record_bare_aggregate_inline)*
@@ -820,16 +943,17 @@ _sum_single_quoted_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_no
 product_single_quoted_record_bare_aggregate_inline: unary_single_quoted_record_bare_aggregate_inline _product_single_quoted_record_bare_aggregate_inline_1
 _product_single_quoted_record_bare_aggregate_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_single_quoted_record_bare_aggregate_inline)*
 # unary(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
-unary_single_quoted_record_bare_aggregate_inline: "not" _unary_single_quoted_record_bare_aggregate_inline_1 | "-" _hole_1 unary_single_quoted_record_bare_aggregate_inline | prefixed_single_quoted_record_bare_aggregate_inline | postfix_single_quoted_record_bare_aggregate_inline
-_unary_single_quoted_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_single_quoted_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_single_quoted_record_bare_aggregate_inline | INLINE_SPACE prefixed_single_quoted_record_bare_aggregate_inline | INLINE_SPACE postfix_single_quoted_record_bare_aggregate_inline
+unary_single_quoted_record_bare_aggregate_inline: "not" _unary_single_quoted_record_bare_aggregate_inline_1 | "-" _hole_1 unary_single_quoted_record_bare_aggregate_inline | "~" _hole_1 unary_single_quoted_record_bare_aggregate_inline | prefixed_single_quoted_record_bare_aggregate_inline | postfix_single_quoted_record_bare_aggregate_inline
+_unary_single_quoted_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_single_quoted_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_single_quoted_record_bare_aggregate_inline | _hole_1 "~" _hole_1 unary_single_quoted_record_bare_aggregate_inline | INLINE_SPACE prefixed_single_quoted_record_bare_aggregate_inline | INLINE_SPACE postfix_single_quoted_record_bare_aggregate_inline
 # prefixed(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
 prefixed_single_quoted_record_bare_aggregate_inline: "forgotten" _unary_single_quoted_record_bare_aggregate_inline_1 | "preview" INLINE_SPACE qname_inline _for_head_single_quoted_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_single_quoted_record_bare_aggregate_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 # postfix(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
 postfix_single_quoted_record_bare_aggregate_inline: number_single_quoted_record_bare_aggregate_inline | atom_single_quoted_record_bare_aggregate_inline _postfix_single_quoted_record_bare_aggregate_inline_1
-_postfix_single_quoted_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_single_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_single_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_single_quoted_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_single_quoted_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_single_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_single_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_single_quoted_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
-number_single_quoted_record_bare_aggregate_inline: INT _number_single_quoted_record_bare_aggregate_inline_1 | DURATION _postfix_single_quoted_record_bare_aggregate_inline_1
+number_single_quoted_record_bare_aggregate_inline: INT _number_single_quoted_record_bare_aggregate_inline_1 | DURATION _postfix_single_quoted_record_bare_aggregate_inline_1 | FRACTION _number_single_quoted_record_bare_aggregate_inline_2
 _number_single_quoted_record_bare_aggregate_inline_1: (LINE_SPACE CURRENCY _postfix_single_quoted_record_bare_aggregate_inline_1 | _hole_1 after_int_single_quoted_record_bare_aggregate_inline _postfix_single_quoted_record_bare_aggregate_inline_1)?
+_number_single_quoted_record_bare_aggregate_inline_2: (_hole_1 after_int_single_quoted_record_bare_aggregate_inline _postfix_single_quoted_record_bare_aggregate_inline_1)?
 # after_int(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
 after_int_single_quoted_record_bare_aggregate_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _hole_1 arguments_single_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | "[" _hole_1 expr_single_quoted_record_bare_aggregate_inline _hole_1 "]"
 # atom(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
@@ -854,13 +978,21 @@ leading_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline:
 # leading_and(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
 leading_and_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: leading_compare_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline _and_single_quoted_record_bare_aggregate_inline_1
 # leading_compare(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
-leading_compare_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: leading_sum_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline _compare_single_quoted_record_bare_aggregate_inline_2
+leading_compare_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: leading_bits_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline _compare_single_quoted_record_bare_aggregate_inline_2
+# leading_bits(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
+leading_bits_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: leading_xor_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline _bits_or_single_quoted_record_bare_aggregate_inline_1
+# leading_xor(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
+leading_xor_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: leading_both_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline _bits_xor_single_quoted_record_bare_aggregate_inline_1
+# leading_both(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
+leading_both_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: leading_shift_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline _bits_and_single_quoted_record_bare_aggregate_inline_1
+# leading_shift(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
+leading_shift_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: leading_sum_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline _shift_single_quoted_record_bare_aggregate_inline_1
 # leading_sum(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
 leading_sum_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: leading_product_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline _sum_single_quoted_record_bare_aggregate_inline_1
 # leading_product(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
 leading_product_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: leading_unary_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline _product_single_quoted_record_bare_aggregate_inline_1
 # leading_unary(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
-leading_unary_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: "not" _unary_single_quoted_record_bare_aggregate_inline_1 | prefixed_single_quoted_record_bare_aggregate_inline | number_single_quoted_record_bare_aggregate_inline | leading_atom_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline _postfix_single_quoted_record_bare_aggregate_inline_1
+leading_unary_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: "not" _unary_single_quoted_record_bare_aggregate_inline_1 | "~" _hole_1 unary_single_quoted_record_bare_aggregate_inline | prefixed_single_quoted_record_bare_aggregate_inline | number_single_quoted_record_bare_aggregate_inline | leading_atom_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline _postfix_single_quoted_record_bare_aggregate_inline_1
 # leading_atom(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
 leading_atom_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline: single_quoted | literal_single_quoted_record_bare_aggregate_inline | record_single_quoted_inline | STATEMENT_NAME | "history" | "presence" | call_single_quoted_record_bare_aggregate_inline | bare_aggregate_single_quoted_inline | aggregate_single_quoted_record_bare_aggregate_inline
 # sq_value(code_for)
@@ -895,11 +1027,23 @@ _or_double_quoted_nothing_nothing_inline_1: (INLINE_SPACE "or" INLINE_SPACE and_
 and_double_quoted_nothing_nothing_inline: compare_double_quoted_nothing_nothing_inline _and_double_quoted_nothing_nothing_inline_1
 _and_double_quoted_nothing_nothing_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_double_quoted_nothing_nothing_inline)*
 # compare(double_quoted, NOTHING, NOTHING), inline
-compare_double_quoted_nothing_nothing_inline: sum_double_quoted_nothing_nothing_inline _compare_double_quoted_nothing_nothing_inline_4
+compare_double_quoted_nothing_nothing_inline: bits_or_double_quoted_nothing_nothing_inline _compare_double_quoted_nothing_nothing_inline_4
 _compare_double_quoted_nothing_nothing_inline_1: "." _hole_1 NAME | "[" _hole_1 expr_double_quoted_nothing_nothing_inline _hole_1 "]"
 _compare_double_quoted_nothing_nothing_inline_2: (_hole_1 _compare_double_quoted_nothing_nothing_inline_1)*
 _compare_double_quoted_nothing_nothing_inline_3: INLINE_SPACE _compare_text_nothing_nothing_2 _compare_double_quoted_nothing_nothing_inline_2 _hole_1 "." _hole_1 NAME | _hole_1 "(" _hole_1 member_double_quoted_record_bare_aggregate_inline _hole_1 ")"
-_compare_double_quoted_nothing_nothing_inline_4: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_double_quoted_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_double_quoted_nothing_nothing_inline_3 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_double_quoted_nothing_nothing_inline_4: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_double_quoted_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_double_quoted_nothing_nothing_inline_3 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(double_quoted, NOTHING, NOTHING), inline
+bits_or_double_quoted_nothing_nothing_inline: bits_xor_double_quoted_nothing_nothing_inline _bits_or_double_quoted_nothing_nothing_inline_1
+_bits_or_double_quoted_nothing_nothing_inline_1: (_hole_1 "|" _hole_1 bits_xor_double_quoted_nothing_nothing_inline)*
+# bits_xor(double_quoted, NOTHING, NOTHING), inline
+bits_xor_double_quoted_nothing_nothing_inline: bits_and_double_quoted_nothing_nothing_inline _bits_xor_double_quoted_nothing_nothing_inline_1
+_bits_xor_double_quoted_nothing_nothing_inline_1: (_hole_1 "^" _hole_1 bits_and_double_quoted_nothing_nothing_inline)*
+# bits_and(double_quoted, NOTHING, NOTHING), inline
+bits_and_double_quoted_nothing_nothing_inline: shift_double_quoted_nothing_nothing_inline _bits_and_double_quoted_nothing_nothing_inline_1
+_bits_and_double_quoted_nothing_nothing_inline_1: (_hole_1 "&" _hole_1 shift_double_quoted_nothing_nothing_inline)*
+# shift(double_quoted, NOTHING, NOTHING), inline
+shift_double_quoted_nothing_nothing_inline: sum_double_quoted_nothing_nothing_inline _shift_double_quoted_nothing_nothing_inline_1
+_shift_double_quoted_nothing_nothing_inline_1: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_double_quoted_nothing_nothing_inline)*
 # sum(double_quoted, NOTHING, NOTHING), inline
 sum_double_quoted_nothing_nothing_inline: product_double_quoted_nothing_nothing_inline _sum_double_quoted_nothing_nothing_inline_1
 _sum_double_quoted_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_double_quoted_nothing_nothing_inline)*
@@ -907,16 +1051,17 @@ _sum_double_quoted_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing_
 product_double_quoted_nothing_nothing_inline: unary_double_quoted_nothing_nothing_inline _product_double_quoted_nothing_nothing_inline_1
 _product_double_quoted_nothing_nothing_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_double_quoted_nothing_nothing_inline)*
 # unary(double_quoted, NOTHING, NOTHING), inline
-unary_double_quoted_nothing_nothing_inline: "not" _unary_double_quoted_nothing_nothing_inline_1 | "-" _hole_1 unary_double_quoted_nothing_nothing_inline | prefixed_double_quoted_nothing_nothing_inline | postfix_double_quoted_nothing_nothing_inline
-_unary_double_quoted_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_double_quoted_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_double_quoted_nothing_nothing_inline | INLINE_SPACE prefixed_double_quoted_nothing_nothing_inline | INLINE_SPACE postfix_double_quoted_nothing_nothing_inline
+unary_double_quoted_nothing_nothing_inline: "not" _unary_double_quoted_nothing_nothing_inline_1 | "-" _hole_1 unary_double_quoted_nothing_nothing_inline | "~" _hole_1 unary_double_quoted_nothing_nothing_inline | prefixed_double_quoted_nothing_nothing_inline | postfix_double_quoted_nothing_nothing_inline
+_unary_double_quoted_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_double_quoted_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_double_quoted_nothing_nothing_inline | _hole_1 "~" _hole_1 unary_double_quoted_nothing_nothing_inline | INLINE_SPACE prefixed_double_quoted_nothing_nothing_inline | INLINE_SPACE postfix_double_quoted_nothing_nothing_inline
 # prefixed(double_quoted, NOTHING, NOTHING), inline
 prefixed_double_quoted_nothing_nothing_inline: "forgotten" _unary_double_quoted_nothing_nothing_inline_1 | "preview" INLINE_SPACE qname_inline _for_head_double_quoted_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_double_quoted_nothing_nothing_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 # postfix(double_quoted, NOTHING, NOTHING), inline
 postfix_double_quoted_nothing_nothing_inline: number_double_quoted_nothing_nothing_inline | atom_double_quoted_nothing_nothing_inline _postfix_double_quoted_nothing_nothing_inline_1
-_postfix_double_quoted_nothing_nothing_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_double_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_double_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_double_quoted_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_double_quoted_nothing_nothing_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_double_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_double_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_double_quoted_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(double_quoted, NOTHING, NOTHING), inline
-number_double_quoted_nothing_nothing_inline: INT _number_double_quoted_nothing_nothing_inline_1 | DURATION _postfix_double_quoted_nothing_nothing_inline_1
+number_double_quoted_nothing_nothing_inline: INT _number_double_quoted_nothing_nothing_inline_1 | DURATION _postfix_double_quoted_nothing_nothing_inline_1 | FRACTION _number_double_quoted_nothing_nothing_inline_2
 _number_double_quoted_nothing_nothing_inline_1: (LINE_SPACE CURRENCY _postfix_double_quoted_nothing_nothing_inline_1 | _hole_1 after_int_double_quoted_nothing_nothing_inline _postfix_double_quoted_nothing_nothing_inline_1)?
+_number_double_quoted_nothing_nothing_inline_2: (_hole_1 after_int_double_quoted_nothing_nothing_inline _postfix_double_quoted_nothing_nothing_inline_1)?
 # after_int(double_quoted, NOTHING, NOTHING), inline
 after_int_double_quoted_nothing_nothing_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _hole_1 arguments_double_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | "[" _hole_1 expr_double_quoted_nothing_nothing_inline _hole_1 "]"
 # atom(double_quoted, NOTHING, NOTHING), inline
@@ -942,11 +1087,23 @@ _or_quoted_in_hole_nothing_nothing_inline_1: (INLINE_SPACE "or" INLINE_SPACE and
 and_quoted_in_hole_nothing_nothing_inline: compare_quoted_in_hole_nothing_nothing_inline _and_quoted_in_hole_nothing_nothing_inline_1
 _and_quoted_in_hole_nothing_nothing_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_quoted_in_hole_nothing_nothing_inline)*
 # compare(quoted_in_hole, NOTHING, NOTHING), inline
-compare_quoted_in_hole_nothing_nothing_inline: sum_quoted_in_hole_nothing_nothing_inline _compare_quoted_in_hole_nothing_nothing_inline_4
+compare_quoted_in_hole_nothing_nothing_inline: bits_or_quoted_in_hole_nothing_nothing_inline _compare_quoted_in_hole_nothing_nothing_inline_4
 _compare_quoted_in_hole_nothing_nothing_inline_1: "." _hole_1 NAME | "[" _hole_1 expr_quoted_in_hole_nothing_nothing_inline _hole_1 "]"
 _compare_quoted_in_hole_nothing_nothing_inline_2: (_hole_1 _compare_quoted_in_hole_nothing_nothing_inline_1)*
 _compare_quoted_in_hole_nothing_nothing_inline_3: INLINE_SPACE _compare_text_nothing_nothing_2 _compare_quoted_in_hole_nothing_nothing_inline_2 _hole_1 "." _hole_1 NAME | _hole_1 "(" _hole_1 member_quoted_in_hole_record_bare_aggregate_inline _hole_1 ")"
-_compare_quoted_in_hole_nothing_nothing_inline_4: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_quoted_in_hole_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_quoted_in_hole_nothing_nothing_inline_3 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_quoted_in_hole_nothing_nothing_inline_4: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_quoted_in_hole_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_quoted_in_hole_nothing_nothing_inline_3 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(quoted_in_hole, NOTHING, NOTHING), inline
+bits_or_quoted_in_hole_nothing_nothing_inline: bits_xor_quoted_in_hole_nothing_nothing_inline _bits_or_quoted_in_hole_nothing_nothing_inline_1
+_bits_or_quoted_in_hole_nothing_nothing_inline_1: (_hole_1 "|" _hole_1 bits_xor_quoted_in_hole_nothing_nothing_inline)*
+# bits_xor(quoted_in_hole, NOTHING, NOTHING), inline
+bits_xor_quoted_in_hole_nothing_nothing_inline: bits_and_quoted_in_hole_nothing_nothing_inline _bits_xor_quoted_in_hole_nothing_nothing_inline_1
+_bits_xor_quoted_in_hole_nothing_nothing_inline_1: (_hole_1 "^" _hole_1 bits_and_quoted_in_hole_nothing_nothing_inline)*
+# bits_and(quoted_in_hole, NOTHING, NOTHING), inline
+bits_and_quoted_in_hole_nothing_nothing_inline: shift_quoted_in_hole_nothing_nothing_inline _bits_and_quoted_in_hole_nothing_nothing_inline_1
+_bits_and_quoted_in_hole_nothing_nothing_inline_1: (_hole_1 "&" _hole_1 shift_quoted_in_hole_nothing_nothing_inline)*
+# shift(quoted_in_hole, NOTHING, NOTHING), inline
+shift_quoted_in_hole_nothing_nothing_inline: sum_quoted_in_hole_nothing_nothing_inline _shift_quoted_in_hole_nothing_nothing_inline_1
+_shift_quoted_in_hole_nothing_nothing_inline_1: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_quoted_in_hole_nothing_nothing_inline)*
 # sum(quoted_in_hole, NOTHING, NOTHING), inline
 sum_quoted_in_hole_nothing_nothing_inline: product_quoted_in_hole_nothing_nothing_inline _sum_quoted_in_hole_nothing_nothing_inline_1
 _sum_quoted_in_hole_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_quoted_in_hole_nothing_nothing_inline)*
@@ -954,17 +1111,18 @@ _sum_quoted_in_hole_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing
 product_quoted_in_hole_nothing_nothing_inline: unary_quoted_in_hole_nothing_nothing_inline _product_quoted_in_hole_nothing_nothing_inline_1
 _product_quoted_in_hole_nothing_nothing_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_quoted_in_hole_nothing_nothing_inline)*
 # unary(quoted_in_hole, NOTHING, NOTHING), inline
-unary_quoted_in_hole_nothing_nothing_inline: "not" _unary_quoted_in_hole_nothing_nothing_inline_1 | "-" _hole_1 unary_quoted_in_hole_nothing_nothing_inline | prefixed_quoted_in_hole_nothing_nothing_inline | postfix_quoted_in_hole_nothing_nothing_inline
-_unary_quoted_in_hole_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_quoted_in_hole_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_quoted_in_hole_nothing_nothing_inline | INLINE_SPACE prefixed_quoted_in_hole_nothing_nothing_inline | INLINE_SPACE postfix_quoted_in_hole_nothing_nothing_inline
+unary_quoted_in_hole_nothing_nothing_inline: "not" _unary_quoted_in_hole_nothing_nothing_inline_1 | "-" _hole_1 unary_quoted_in_hole_nothing_nothing_inline | "~" _hole_1 unary_quoted_in_hole_nothing_nothing_inline | prefixed_quoted_in_hole_nothing_nothing_inline | postfix_quoted_in_hole_nothing_nothing_inline
+_unary_quoted_in_hole_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_quoted_in_hole_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_quoted_in_hole_nothing_nothing_inline | _hole_1 "~" _hole_1 unary_quoted_in_hole_nothing_nothing_inline | INLINE_SPACE prefixed_quoted_in_hole_nothing_nothing_inline | INLINE_SPACE postfix_quoted_in_hole_nothing_nothing_inline
 # prefixed(quoted_in_hole, NOTHING, NOTHING), inline
 prefixed_quoted_in_hole_nothing_nothing_inline: "forgotten" _unary_quoted_in_hole_nothing_nothing_inline_1 | "preview" INLINE_SPACE qname_inline _prefixed_quoted_in_hole_nothing_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_quoted_in_hole_nothing_nothing_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 _prefixed_quoted_in_hole_nothing_nothing_inline_1: (_hole_1 arguments_quoted_in_hole_inline)?
 # postfix(quoted_in_hole, NOTHING, NOTHING), inline
 postfix_quoted_in_hole_nothing_nothing_inline: number_quoted_in_hole_nothing_nothing_inline | atom_quoted_in_hole_nothing_nothing_inline _postfix_quoted_in_hole_nothing_nothing_inline_1
-_postfix_quoted_in_hole_nothing_nothing_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_quoted_in_hole_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_quoted_in_hole_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_quoted_in_hole_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_quoted_in_hole_nothing_nothing_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_quoted_in_hole_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_quoted_in_hole_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_quoted_in_hole_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(quoted_in_hole, NOTHING, NOTHING), inline
-number_quoted_in_hole_nothing_nothing_inline: INT _number_quoted_in_hole_nothing_nothing_inline_1 | DURATION _postfix_quoted_in_hole_nothing_nothing_inline_1
+number_quoted_in_hole_nothing_nothing_inline: INT _number_quoted_in_hole_nothing_nothing_inline_1 | DURATION _postfix_quoted_in_hole_nothing_nothing_inline_1 | FRACTION _number_quoted_in_hole_nothing_nothing_inline_2
 _number_quoted_in_hole_nothing_nothing_inline_1: (LINE_SPACE CURRENCY _postfix_quoted_in_hole_nothing_nothing_inline_1 | _hole_1 after_int_quoted_in_hole_nothing_nothing_inline _postfix_quoted_in_hole_nothing_nothing_inline_1)?
+_number_quoted_in_hole_nothing_nothing_inline_2: (_hole_1 after_int_quoted_in_hole_nothing_nothing_inline _postfix_quoted_in_hole_nothing_nothing_inline_1)?
 # arguments(quoted_in_hole), inline
 arguments_quoted_in_hole_inline: "(" _arguments_quoted_in_hole_inline_2 _hole_1 ")"
 _arguments_quoted_in_hole_inline_1: (_hole_1 "," _hole_1 full_quoted_in_hole_inline)*
@@ -992,9 +1150,21 @@ _or_quoted_in_hole_record_bare_aggregate_inline_1: (INLINE_SPACE "or" INLINE_SPA
 and_quoted_in_hole_record_bare_aggregate_inline: compare_quoted_in_hole_record_bare_aggregate_inline _and_quoted_in_hole_record_bare_aggregate_inline_1
 _and_quoted_in_hole_record_bare_aggregate_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_quoted_in_hole_record_bare_aggregate_inline)*
 # compare(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
-compare_quoted_in_hole_record_bare_aggregate_inline: sum_quoted_in_hole_record_bare_aggregate_inline _compare_quoted_in_hole_record_bare_aggregate_inline_2
+compare_quoted_in_hole_record_bare_aggregate_inline: bits_or_quoted_in_hole_record_bare_aggregate_inline _compare_quoted_in_hole_record_bare_aggregate_inline_2
 _compare_quoted_in_hole_record_bare_aggregate_inline_1: INLINE_SPACE _compare_text_nothing_nothing_2 _member_quoted_in_hole_record_bare_aggregate_inline_2 _hole_1 "." _hole_1 NAME | _hole_1 "(" _hole_1 member_quoted_in_hole_record_bare_aggregate_inline _hole_1 ")"
-_compare_quoted_in_hole_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_quoted_in_hole_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_quoted_in_hole_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_quoted_in_hole_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_quoted_in_hole_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_quoted_in_hole_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
+bits_or_quoted_in_hole_record_bare_aggregate_inline: bits_xor_quoted_in_hole_record_bare_aggregate_inline _bits_or_quoted_in_hole_record_bare_aggregate_inline_1
+_bits_or_quoted_in_hole_record_bare_aggregate_inline_1: (_hole_1 "|" _hole_1 bits_xor_quoted_in_hole_record_bare_aggregate_inline)*
+# bits_xor(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
+bits_xor_quoted_in_hole_record_bare_aggregate_inline: bits_and_quoted_in_hole_record_bare_aggregate_inline _bits_xor_quoted_in_hole_record_bare_aggregate_inline_1
+_bits_xor_quoted_in_hole_record_bare_aggregate_inline_1: (_hole_1 "^" _hole_1 bits_and_quoted_in_hole_record_bare_aggregate_inline)*
+# bits_and(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
+bits_and_quoted_in_hole_record_bare_aggregate_inline: shift_quoted_in_hole_record_bare_aggregate_inline _bits_and_quoted_in_hole_record_bare_aggregate_inline_1
+_bits_and_quoted_in_hole_record_bare_aggregate_inline_1: (_hole_1 "&" _hole_1 shift_quoted_in_hole_record_bare_aggregate_inline)*
+# shift(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
+shift_quoted_in_hole_record_bare_aggregate_inline: sum_quoted_in_hole_record_bare_aggregate_inline _shift_quoted_in_hole_record_bare_aggregate_inline_1
+_shift_quoted_in_hole_record_bare_aggregate_inline_1: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_quoted_in_hole_record_bare_aggregate_inline)*
 # sum(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
 sum_quoted_in_hole_record_bare_aggregate_inline: product_quoted_in_hole_record_bare_aggregate_inline _sum_quoted_in_hole_record_bare_aggregate_inline_1
 _sum_quoted_in_hole_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_quoted_in_hole_record_bare_aggregate_inline)*
@@ -1002,16 +1172,17 @@ _sum_quoted_in_hole_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_n
 product_quoted_in_hole_record_bare_aggregate_inline: unary_quoted_in_hole_record_bare_aggregate_inline _product_quoted_in_hole_record_bare_aggregate_inline_1
 _product_quoted_in_hole_record_bare_aggregate_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_quoted_in_hole_record_bare_aggregate_inline)*
 # unary(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
-unary_quoted_in_hole_record_bare_aggregate_inline: "not" _unary_quoted_in_hole_record_bare_aggregate_inline_1 | "-" _hole_1 unary_quoted_in_hole_record_bare_aggregate_inline | prefixed_quoted_in_hole_record_bare_aggregate_inline | postfix_quoted_in_hole_record_bare_aggregate_inline
-_unary_quoted_in_hole_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_quoted_in_hole_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_quoted_in_hole_record_bare_aggregate_inline | INLINE_SPACE prefixed_quoted_in_hole_record_bare_aggregate_inline | INLINE_SPACE postfix_quoted_in_hole_record_bare_aggregate_inline
+unary_quoted_in_hole_record_bare_aggregate_inline: "not" _unary_quoted_in_hole_record_bare_aggregate_inline_1 | "-" _hole_1 unary_quoted_in_hole_record_bare_aggregate_inline | "~" _hole_1 unary_quoted_in_hole_record_bare_aggregate_inline | prefixed_quoted_in_hole_record_bare_aggregate_inline | postfix_quoted_in_hole_record_bare_aggregate_inline
+_unary_quoted_in_hole_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_quoted_in_hole_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_quoted_in_hole_record_bare_aggregate_inline | _hole_1 "~" _hole_1 unary_quoted_in_hole_record_bare_aggregate_inline | INLINE_SPACE prefixed_quoted_in_hole_record_bare_aggregate_inline | INLINE_SPACE postfix_quoted_in_hole_record_bare_aggregate_inline
 # prefixed(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
 prefixed_quoted_in_hole_record_bare_aggregate_inline: "forgotten" _unary_quoted_in_hole_record_bare_aggregate_inline_1 | "preview" INLINE_SPACE qname_inline _prefixed_quoted_in_hole_nothing_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_quoted_in_hole_record_bare_aggregate_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 # postfix(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
 postfix_quoted_in_hole_record_bare_aggregate_inline: number_quoted_in_hole_record_bare_aggregate_inline | atom_quoted_in_hole_record_bare_aggregate_inline _postfix_quoted_in_hole_record_bare_aggregate_inline_1
-_postfix_quoted_in_hole_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_quoted_in_hole_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_quoted_in_hole_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_quoted_in_hole_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_quoted_in_hole_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_quoted_in_hole_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_quoted_in_hole_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_quoted_in_hole_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
-number_quoted_in_hole_record_bare_aggregate_inline: INT _number_quoted_in_hole_record_bare_aggregate_inline_1 | DURATION _postfix_quoted_in_hole_record_bare_aggregate_inline_1
+number_quoted_in_hole_record_bare_aggregate_inline: INT _number_quoted_in_hole_record_bare_aggregate_inline_1 | DURATION _postfix_quoted_in_hole_record_bare_aggregate_inline_1 | FRACTION _number_quoted_in_hole_record_bare_aggregate_inline_2
 _number_quoted_in_hole_record_bare_aggregate_inline_1: (LINE_SPACE CURRENCY _postfix_quoted_in_hole_record_bare_aggregate_inline_1 | _hole_1 after_int_quoted_in_hole_record_bare_aggregate_inline _postfix_quoted_in_hole_record_bare_aggregate_inline_1)?
+_number_quoted_in_hole_record_bare_aggregate_inline_2: (_hole_1 after_int_quoted_in_hole_record_bare_aggregate_inline _postfix_quoted_in_hole_record_bare_aggregate_inline_1)?
 # after_int(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
 after_int_quoted_in_hole_record_bare_aggregate_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _hole_1 arguments_quoted_in_hole_inline _postfix_hole_text_nothing_nothing_inline_1 | "[" _hole_1 expr_quoted_in_hole_record_bare_aggregate_inline _hole_1 "]"
 # atom(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
@@ -1050,9 +1221,21 @@ _or_double_quoted_record_bare_aggregate_inline_1: (INLINE_SPACE "or" INLINE_SPAC
 and_double_quoted_record_bare_aggregate_inline: compare_double_quoted_record_bare_aggregate_inline _and_double_quoted_record_bare_aggregate_inline_1
 _and_double_quoted_record_bare_aggregate_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_double_quoted_record_bare_aggregate_inline)*
 # compare(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
-compare_double_quoted_record_bare_aggregate_inline: sum_double_quoted_record_bare_aggregate_inline _compare_double_quoted_record_bare_aggregate_inline_2
+compare_double_quoted_record_bare_aggregate_inline: bits_or_double_quoted_record_bare_aggregate_inline _compare_double_quoted_record_bare_aggregate_inline_2
 _compare_double_quoted_record_bare_aggregate_inline_1: INLINE_SPACE _compare_text_nothing_nothing_2 _member_double_quoted_record_bare_aggregate_inline_2 _hole_1 "." _hole_1 NAME | _hole_1 "(" _hole_1 member_double_quoted_record_bare_aggregate_inline _hole_1 ")"
-_compare_double_quoted_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_double_quoted_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_double_quoted_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_double_quoted_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_double_quoted_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_double_quoted_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
+bits_or_double_quoted_record_bare_aggregate_inline: bits_xor_double_quoted_record_bare_aggregate_inline _bits_or_double_quoted_record_bare_aggregate_inline_1
+_bits_or_double_quoted_record_bare_aggregate_inline_1: (_hole_1 "|" _hole_1 bits_xor_double_quoted_record_bare_aggregate_inline)*
+# bits_xor(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
+bits_xor_double_quoted_record_bare_aggregate_inline: bits_and_double_quoted_record_bare_aggregate_inline _bits_xor_double_quoted_record_bare_aggregate_inline_1
+_bits_xor_double_quoted_record_bare_aggregate_inline_1: (_hole_1 "^" _hole_1 bits_and_double_quoted_record_bare_aggregate_inline)*
+# bits_and(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
+bits_and_double_quoted_record_bare_aggregate_inline: shift_double_quoted_record_bare_aggregate_inline _bits_and_double_quoted_record_bare_aggregate_inline_1
+_bits_and_double_quoted_record_bare_aggregate_inline_1: (_hole_1 "&" _hole_1 shift_double_quoted_record_bare_aggregate_inline)*
+# shift(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
+shift_double_quoted_record_bare_aggregate_inline: sum_double_quoted_record_bare_aggregate_inline _shift_double_quoted_record_bare_aggregate_inline_1
+_shift_double_quoted_record_bare_aggregate_inline_1: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_double_quoted_record_bare_aggregate_inline)*
 # sum(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
 sum_double_quoted_record_bare_aggregate_inline: product_double_quoted_record_bare_aggregate_inline _sum_double_quoted_record_bare_aggregate_inline_1
 _sum_double_quoted_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_double_quoted_record_bare_aggregate_inline)*
@@ -1060,16 +1243,17 @@ _sum_double_quoted_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_no
 product_double_quoted_record_bare_aggregate_inline: unary_double_quoted_record_bare_aggregate_inline _product_double_quoted_record_bare_aggregate_inline_1
 _product_double_quoted_record_bare_aggregate_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_double_quoted_record_bare_aggregate_inline)*
 # unary(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
-unary_double_quoted_record_bare_aggregate_inline: "not" _unary_double_quoted_record_bare_aggregate_inline_1 | "-" _hole_1 unary_double_quoted_record_bare_aggregate_inline | prefixed_double_quoted_record_bare_aggregate_inline | postfix_double_quoted_record_bare_aggregate_inline
-_unary_double_quoted_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_double_quoted_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_double_quoted_record_bare_aggregate_inline | INLINE_SPACE prefixed_double_quoted_record_bare_aggregate_inline | INLINE_SPACE postfix_double_quoted_record_bare_aggregate_inline
+unary_double_quoted_record_bare_aggregate_inline: "not" _unary_double_quoted_record_bare_aggregate_inline_1 | "-" _hole_1 unary_double_quoted_record_bare_aggregate_inline | "~" _hole_1 unary_double_quoted_record_bare_aggregate_inline | prefixed_double_quoted_record_bare_aggregate_inline | postfix_double_quoted_record_bare_aggregate_inline
+_unary_double_quoted_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_double_quoted_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_double_quoted_record_bare_aggregate_inline | _hole_1 "~" _hole_1 unary_double_quoted_record_bare_aggregate_inline | INLINE_SPACE prefixed_double_quoted_record_bare_aggregate_inline | INLINE_SPACE postfix_double_quoted_record_bare_aggregate_inline
 # prefixed(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
 prefixed_double_quoted_record_bare_aggregate_inline: "forgotten" _unary_double_quoted_record_bare_aggregate_inline_1 | "preview" INLINE_SPACE qname_inline _for_head_double_quoted_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_double_quoted_record_bare_aggregate_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 # postfix(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
 postfix_double_quoted_record_bare_aggregate_inline: number_double_quoted_record_bare_aggregate_inline | atom_double_quoted_record_bare_aggregate_inline _postfix_double_quoted_record_bare_aggregate_inline_1
-_postfix_double_quoted_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_double_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_double_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_double_quoted_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_double_quoted_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_double_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_double_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_double_quoted_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
-number_double_quoted_record_bare_aggregate_inline: INT _number_double_quoted_record_bare_aggregate_inline_1 | DURATION _postfix_double_quoted_record_bare_aggregate_inline_1
+number_double_quoted_record_bare_aggregate_inline: INT _number_double_quoted_record_bare_aggregate_inline_1 | DURATION _postfix_double_quoted_record_bare_aggregate_inline_1 | FRACTION _number_double_quoted_record_bare_aggregate_inline_2
 _number_double_quoted_record_bare_aggregate_inline_1: (LINE_SPACE CURRENCY _postfix_double_quoted_record_bare_aggregate_inline_1 | _hole_1 after_int_double_quoted_record_bare_aggregate_inline _postfix_double_quoted_record_bare_aggregate_inline_1)?
+_number_double_quoted_record_bare_aggregate_inline_2: (_hole_1 after_int_double_quoted_record_bare_aggregate_inline _postfix_double_quoted_record_bare_aggregate_inline_1)?
 # after_int(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
 after_int_double_quoted_record_bare_aggregate_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _hole_1 arguments_double_quoted_inline _postfix_hole_text_nothing_nothing_inline_1 | "[" _hole_1 expr_double_quoted_record_bare_aggregate_inline _hole_1 "]"
 # atom(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
@@ -1094,13 +1278,21 @@ leading_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline:
 # leading_and(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
 leading_and_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: leading_compare_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline _and_double_quoted_record_bare_aggregate_inline_1
 # leading_compare(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
-leading_compare_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: leading_sum_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline _compare_double_quoted_record_bare_aggregate_inline_2
+leading_compare_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: leading_bits_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline _compare_double_quoted_record_bare_aggregate_inline_2
+# leading_bits(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
+leading_bits_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: leading_xor_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline _bits_or_double_quoted_record_bare_aggregate_inline_1
+# leading_xor(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
+leading_xor_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: leading_both_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline _bits_xor_double_quoted_record_bare_aggregate_inline_1
+# leading_both(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
+leading_both_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: leading_shift_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline _bits_and_double_quoted_record_bare_aggregate_inline_1
+# leading_shift(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
+leading_shift_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: leading_sum_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline _shift_double_quoted_record_bare_aggregate_inline_1
 # leading_sum(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
 leading_sum_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: leading_product_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline _sum_double_quoted_record_bare_aggregate_inline_1
 # leading_product(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
 leading_product_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: leading_unary_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline _product_double_quoted_record_bare_aggregate_inline_1
 # leading_unary(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
-leading_unary_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: "not" _unary_double_quoted_record_bare_aggregate_inline_1 | prefixed_double_quoted_record_bare_aggregate_inline | number_double_quoted_record_bare_aggregate_inline | leading_atom_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline _postfix_double_quoted_record_bare_aggregate_inline_1
+leading_unary_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: "not" _unary_double_quoted_record_bare_aggregate_inline_1 | "~" _hole_1 unary_double_quoted_record_bare_aggregate_inline | prefixed_double_quoted_record_bare_aggregate_inline | number_double_quoted_record_bare_aggregate_inline | leading_atom_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline _postfix_double_quoted_record_bare_aggregate_inline_1
 # leading_atom(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
 leading_atom_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline: double_quoted | literal_double_quoted_record_bare_aggregate_inline | record_double_quoted_inline | STATEMENT_NAME | "history" | "presence" | call_double_quoted_record_bare_aggregate_inline | bare_aggregate_double_quoted_inline | aggregate_double_quoted_record_bare_aggregate_inline
 # dq_value(code_event)
@@ -1119,13 +1311,21 @@ leading_single_quoted_nothing_nothing_statement_name_single_quoted_inline: leadi
 # leading_and(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
 leading_and_single_quoted_nothing_nothing_statement_name_single_quoted_inline: leading_compare_single_quoted_nothing_nothing_statement_name_single_quoted_inline _and_single_quoted_nothing_nothing_inline_1
 # leading_compare(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
-leading_compare_single_quoted_nothing_nothing_statement_name_single_quoted_inline: leading_sum_single_quoted_nothing_nothing_statement_name_single_quoted_inline _compare_single_quoted_nothing_nothing_inline_4
+leading_compare_single_quoted_nothing_nothing_statement_name_single_quoted_inline: leading_bits_single_quoted_nothing_nothing_statement_name_single_quoted_inline _compare_single_quoted_nothing_nothing_inline_4
+# leading_bits(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
+leading_bits_single_quoted_nothing_nothing_statement_name_single_quoted_inline: leading_xor_single_quoted_nothing_nothing_statement_name_single_quoted_inline _bits_or_single_quoted_nothing_nothing_inline_1
+# leading_xor(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
+leading_xor_single_quoted_nothing_nothing_statement_name_single_quoted_inline: leading_both_single_quoted_nothing_nothing_statement_name_single_quoted_inline _bits_xor_single_quoted_nothing_nothing_inline_1
+# leading_both(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
+leading_both_single_quoted_nothing_nothing_statement_name_single_quoted_inline: leading_shift_single_quoted_nothing_nothing_statement_name_single_quoted_inline _bits_and_single_quoted_nothing_nothing_inline_1
+# leading_shift(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
+leading_shift_single_quoted_nothing_nothing_statement_name_single_quoted_inline: leading_sum_single_quoted_nothing_nothing_statement_name_single_quoted_inline _shift_single_quoted_nothing_nothing_inline_1
 # leading_sum(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
 leading_sum_single_quoted_nothing_nothing_statement_name_single_quoted_inline: leading_product_single_quoted_nothing_nothing_statement_name_single_quoted_inline _sum_single_quoted_nothing_nothing_inline_1
 # leading_product(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
 leading_product_single_quoted_nothing_nothing_statement_name_single_quoted_inline: leading_unary_single_quoted_nothing_nothing_statement_name_single_quoted_inline _product_single_quoted_nothing_nothing_inline_1
 # leading_unary(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
-leading_unary_single_quoted_nothing_nothing_statement_name_single_quoted_inline: "not" _unary_single_quoted_nothing_nothing_inline_1 | prefixed_single_quoted_nothing_nothing_inline | number_single_quoted_nothing_nothing_inline | leading_atom_single_quoted_nothing_nothing_statement_name_single_quoted_inline _postfix_single_quoted_nothing_nothing_inline_1
+leading_unary_single_quoted_nothing_nothing_statement_name_single_quoted_inline: "not" _unary_single_quoted_nothing_nothing_inline_1 | "~" _hole_1 unary_single_quoted_nothing_nothing_inline | prefixed_single_quoted_nothing_nothing_inline | number_single_quoted_nothing_nothing_inline | leading_atom_single_quoted_nothing_nothing_statement_name_single_quoted_inline _postfix_single_quoted_nothing_nothing_inline_1
 # leading_atom(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
 leading_atom_single_quoted_nothing_nothing_statement_name_single_quoted_inline: single_quoted | literal_single_quoted_nothing_nothing_inline | STATEMENT_NAME | "history" | "presence" | call_single_quoted_nothing_nothing_inline | aggregate_single_quoted_nothing_nothing_inline
 # sq_value(code_event)
@@ -1143,13 +1343,21 @@ leading_double_quoted_nothing_nothing_statement_name_double_quoted_inline: leadi
 # leading_and(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
 leading_and_double_quoted_nothing_nothing_statement_name_double_quoted_inline: leading_compare_double_quoted_nothing_nothing_statement_name_double_quoted_inline _and_double_quoted_nothing_nothing_inline_1
 # leading_compare(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
-leading_compare_double_quoted_nothing_nothing_statement_name_double_quoted_inline: leading_sum_double_quoted_nothing_nothing_statement_name_double_quoted_inline _compare_double_quoted_nothing_nothing_inline_4
+leading_compare_double_quoted_nothing_nothing_statement_name_double_quoted_inline: leading_bits_double_quoted_nothing_nothing_statement_name_double_quoted_inline _compare_double_quoted_nothing_nothing_inline_4
+# leading_bits(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
+leading_bits_double_quoted_nothing_nothing_statement_name_double_quoted_inline: leading_xor_double_quoted_nothing_nothing_statement_name_double_quoted_inline _bits_or_double_quoted_nothing_nothing_inline_1
+# leading_xor(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
+leading_xor_double_quoted_nothing_nothing_statement_name_double_quoted_inline: leading_both_double_quoted_nothing_nothing_statement_name_double_quoted_inline _bits_xor_double_quoted_nothing_nothing_inline_1
+# leading_both(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
+leading_both_double_quoted_nothing_nothing_statement_name_double_quoted_inline: leading_shift_double_quoted_nothing_nothing_statement_name_double_quoted_inline _bits_and_double_quoted_nothing_nothing_inline_1
+# leading_shift(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
+leading_shift_double_quoted_nothing_nothing_statement_name_double_quoted_inline: leading_sum_double_quoted_nothing_nothing_statement_name_double_quoted_inline _shift_double_quoted_nothing_nothing_inline_1
 # leading_sum(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
 leading_sum_double_quoted_nothing_nothing_statement_name_double_quoted_inline: leading_product_double_quoted_nothing_nothing_statement_name_double_quoted_inline _sum_double_quoted_nothing_nothing_inline_1
 # leading_product(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
 leading_product_double_quoted_nothing_nothing_statement_name_double_quoted_inline: leading_unary_double_quoted_nothing_nothing_statement_name_double_quoted_inline _product_double_quoted_nothing_nothing_inline_1
 # leading_unary(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
-leading_unary_double_quoted_nothing_nothing_statement_name_double_quoted_inline: "not" _unary_double_quoted_nothing_nothing_inline_1 | prefixed_double_quoted_nothing_nothing_inline | number_double_quoted_nothing_nothing_inline | leading_atom_double_quoted_nothing_nothing_statement_name_double_quoted_inline _postfix_double_quoted_nothing_nothing_inline_1
+leading_unary_double_quoted_nothing_nothing_statement_name_double_quoted_inline: "not" _unary_double_quoted_nothing_nothing_inline_1 | "~" _hole_1 unary_double_quoted_nothing_nothing_inline | prefixed_double_quoted_nothing_nothing_inline | number_double_quoted_nothing_nothing_inline | leading_atom_double_quoted_nothing_nothing_statement_name_double_quoted_inline _postfix_double_quoted_nothing_nothing_inline_1
 # leading_atom(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
 leading_atom_double_quoted_nothing_nothing_statement_name_double_quoted_inline: double_quoted | literal_double_quoted_nothing_nothing_inline | STATEMENT_NAME | "history" | "presence" | call_double_quoted_nothing_nothing_inline | aggregate_double_quoted_nothing_nothing_inline
 bound_attribute: ":" ATTRIBUTE_NAME "=" _bound_attribute_1
@@ -1190,11 +1398,23 @@ _or_view_text_nothing_nothing_inline_1: (INLINE_SPACE "or" INLINE_SPACE and_view
 and_view_text_nothing_nothing_inline: compare_view_text_nothing_nothing_inline _and_view_text_nothing_nothing_inline_1
 _and_view_text_nothing_nothing_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_view_text_nothing_nothing_inline)*
 # compare(view_text, NOTHING, NOTHING), inline
-compare_view_text_nothing_nothing_inline: sum_view_text_nothing_nothing_inline _compare_view_text_nothing_nothing_inline_4
+compare_view_text_nothing_nothing_inline: bits_or_view_text_nothing_nothing_inline _compare_view_text_nothing_nothing_inline_4
 _compare_view_text_nothing_nothing_inline_1: "." _hole_1 NAME | "[" _hole_1 expr_view_text_nothing_nothing_inline _hole_1 "]"
 _compare_view_text_nothing_nothing_inline_2: (_hole_1 _compare_view_text_nothing_nothing_inline_1)*
 _compare_view_text_nothing_nothing_inline_3: INLINE_SPACE _compare_text_nothing_nothing_2 _compare_view_text_nothing_nothing_inline_2 _hole_1 "." _hole_1 NAME | _hole_1 "(" _hole_1 member_view_text_record_bare_aggregate_inline _hole_1 ")"
-_compare_view_text_nothing_nothing_inline_4: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_view_text_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_view_text_nothing_nothing_inline_3 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_view_text_nothing_nothing_inline_4: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_view_text_nothing_nothing_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_view_text_nothing_nothing_inline_3 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(view_text, NOTHING, NOTHING), inline
+bits_or_view_text_nothing_nothing_inline: bits_xor_view_text_nothing_nothing_inline _bits_or_view_text_nothing_nothing_inline_1
+_bits_or_view_text_nothing_nothing_inline_1: (_hole_1 "|" _hole_1 bits_xor_view_text_nothing_nothing_inline)*
+# bits_xor(view_text, NOTHING, NOTHING), inline
+bits_xor_view_text_nothing_nothing_inline: bits_and_view_text_nothing_nothing_inline _bits_xor_view_text_nothing_nothing_inline_1
+_bits_xor_view_text_nothing_nothing_inline_1: (_hole_1 "^" _hole_1 bits_and_view_text_nothing_nothing_inline)*
+# bits_and(view_text, NOTHING, NOTHING), inline
+bits_and_view_text_nothing_nothing_inline: shift_view_text_nothing_nothing_inline _bits_and_view_text_nothing_nothing_inline_1
+_bits_and_view_text_nothing_nothing_inline_1: (_hole_1 "&" _hole_1 shift_view_text_nothing_nothing_inline)*
+# shift(view_text, NOTHING, NOTHING), inline
+shift_view_text_nothing_nothing_inline: sum_view_text_nothing_nothing_inline _shift_view_text_nothing_nothing_inline_1
+_shift_view_text_nothing_nothing_inline_1: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_view_text_nothing_nothing_inline)*
 # sum(view_text, NOTHING, NOTHING), inline
 sum_view_text_nothing_nothing_inline: product_view_text_nothing_nothing_inline _sum_view_text_nothing_nothing_inline_1
 _sum_view_text_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_view_text_nothing_nothing_inline)*
@@ -1202,17 +1422,18 @@ _sum_view_text_nothing_nothing_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _h
 product_view_text_nothing_nothing_inline: unary_view_text_nothing_nothing_inline _product_view_text_nothing_nothing_inline_1
 _product_view_text_nothing_nothing_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_view_text_nothing_nothing_inline)*
 # unary(view_text, NOTHING, NOTHING), inline
-unary_view_text_nothing_nothing_inline: "not" _unary_view_text_nothing_nothing_inline_1 | "-" _hole_1 unary_view_text_nothing_nothing_inline | prefixed_view_text_nothing_nothing_inline | postfix_view_text_nothing_nothing_inline
-_unary_view_text_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_view_text_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_view_text_nothing_nothing_inline | INLINE_SPACE prefixed_view_text_nothing_nothing_inline | INLINE_SPACE postfix_view_text_nothing_nothing_inline
+unary_view_text_nothing_nothing_inline: "not" _unary_view_text_nothing_nothing_inline_1 | "-" _hole_1 unary_view_text_nothing_nothing_inline | "~" _hole_1 unary_view_text_nothing_nothing_inline | prefixed_view_text_nothing_nothing_inline | postfix_view_text_nothing_nothing_inline
+_unary_view_text_nothing_nothing_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_view_text_nothing_nothing_inline | _hole_1 "-" _hole_1 unary_view_text_nothing_nothing_inline | _hole_1 "~" _hole_1 unary_view_text_nothing_nothing_inline | INLINE_SPACE prefixed_view_text_nothing_nothing_inline | INLINE_SPACE postfix_view_text_nothing_nothing_inline
 # prefixed(view_text, NOTHING, NOTHING), inline
 prefixed_view_text_nothing_nothing_inline: "forgotten" _unary_view_text_nothing_nothing_inline_1 | "preview" INLINE_SPACE qname_inline _prefixed_view_text_nothing_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_view_text_nothing_nothing_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 _prefixed_view_text_nothing_nothing_inline_1: (_hole_1 arguments_view_text_inline)?
 # postfix(view_text, NOTHING, NOTHING), inline
 postfix_view_text_nothing_nothing_inline: number_view_text_nothing_nothing_inline | atom_view_text_nothing_nothing_inline _postfix_view_text_nothing_nothing_inline_1
-_postfix_view_text_nothing_nothing_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_view_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_view_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_view_text_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_view_text_nothing_nothing_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_view_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_view_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_view_text_nothing_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(view_text, NOTHING, NOTHING), inline
-number_view_text_nothing_nothing_inline: INT _number_view_text_nothing_nothing_inline_1 | DURATION _postfix_view_text_nothing_nothing_inline_1
+number_view_text_nothing_nothing_inline: INT _number_view_text_nothing_nothing_inline_1 | DURATION _postfix_view_text_nothing_nothing_inline_1 | FRACTION _number_view_text_nothing_nothing_inline_2
 _number_view_text_nothing_nothing_inline_1: (LINE_SPACE CURRENCY _postfix_view_text_nothing_nothing_inline_1 | _hole_1 after_int_view_text_nothing_nothing_inline _postfix_view_text_nothing_nothing_inline_1)?
+_number_view_text_nothing_nothing_inline_2: (_hole_1 after_int_view_text_nothing_nothing_inline _postfix_view_text_nothing_nothing_inline_1)?
 # arguments(view_text), inline
 arguments_view_text_inline: "(" _arguments_view_text_inline_2 _hole_1 ")"
 _arguments_view_text_inline_1: (_hole_1 "," _hole_1 full_view_text_inline)*
@@ -1242,9 +1463,21 @@ _or_view_text_record_bare_aggregate_inline_1: (INLINE_SPACE "or" INLINE_SPACE an
 and_view_text_record_bare_aggregate_inline: compare_view_text_record_bare_aggregate_inline _and_view_text_record_bare_aggregate_inline_1
 _and_view_text_record_bare_aggregate_inline_1: (INLINE_SPACE "and" INLINE_SPACE compare_view_text_record_bare_aggregate_inline)*
 # compare(view_text, record(view_text), bare_aggregate(view_text)), inline
-compare_view_text_record_bare_aggregate_inline: sum_view_text_record_bare_aggregate_inline _compare_view_text_record_bare_aggregate_inline_2
+compare_view_text_record_bare_aggregate_inline: bits_or_view_text_record_bare_aggregate_inline _compare_view_text_record_bare_aggregate_inline_2
 _compare_view_text_record_bare_aggregate_inline_1: INLINE_SPACE _compare_text_nothing_nothing_2 _member_view_text_record_bare_aggregate_inline_2 _hole_1 "." _hole_1 NAME | _hole_1 "(" _hole_1 member_view_text_record_bare_aggregate_inline _hole_1 ")"
-_compare_view_text_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 sum_view_text_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_view_text_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+_compare_view_text_record_bare_aggregate_inline_2: (_hole_1 _compare_hole_text_nothing_nothing_inline_1 bits_or_view_text_record_bare_aggregate_inline | INLINE_SPACE "is" INLINE_SPACE pattern_inline | INLINE_SPACE "in" _compare_view_text_record_bare_aggregate_inline_1 _compare_hole_text_nothing_nothing_inline_7)*
+# bits_or(view_text, record(view_text), bare_aggregate(view_text)), inline
+bits_or_view_text_record_bare_aggregate_inline: bits_xor_view_text_record_bare_aggregate_inline _bits_or_view_text_record_bare_aggregate_inline_1
+_bits_or_view_text_record_bare_aggregate_inline_1: (_hole_1 "|" _hole_1 bits_xor_view_text_record_bare_aggregate_inline)*
+# bits_xor(view_text, record(view_text), bare_aggregate(view_text)), inline
+bits_xor_view_text_record_bare_aggregate_inline: bits_and_view_text_record_bare_aggregate_inline _bits_xor_view_text_record_bare_aggregate_inline_1
+_bits_xor_view_text_record_bare_aggregate_inline_1: (_hole_1 "^" _hole_1 bits_and_view_text_record_bare_aggregate_inline)*
+# bits_and(view_text, record(view_text), bare_aggregate(view_text)), inline
+bits_and_view_text_record_bare_aggregate_inline: shift_view_text_record_bare_aggregate_inline _bits_and_view_text_record_bare_aggregate_inline_1
+_bits_and_view_text_record_bare_aggregate_inline_1: (_hole_1 "&" _hole_1 shift_view_text_record_bare_aggregate_inline)*
+# shift(view_text, record(view_text), bare_aggregate(view_text)), inline
+shift_view_text_record_bare_aggregate_inline: sum_view_text_record_bare_aggregate_inline _shift_view_text_record_bare_aggregate_inline_1
+_shift_view_text_record_bare_aggregate_inline_1: (_hole_1 _shift_hole_text_nothing_nothing_inline_1 sum_view_text_record_bare_aggregate_inline)*
 # sum(view_text, record(view_text), bare_aggregate(view_text)), inline
 sum_view_text_record_bare_aggregate_inline: product_view_text_record_bare_aggregate_inline _sum_view_text_record_bare_aggregate_inline_1
 _sum_view_text_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_nothing_1 _hole_1 product_view_text_record_bare_aggregate_inline)*
@@ -1252,16 +1485,17 @@ _sum_view_text_record_bare_aggregate_inline_1: (_hole_1 _sum_text_nothing_nothin
 product_view_text_record_bare_aggregate_inline: unary_view_text_record_bare_aggregate_inline _product_view_text_record_bare_aggregate_inline_1
 _product_view_text_record_bare_aggregate_inline_1: (_hole_1 _product_text_nothing_nothing_1 _hole_1 unary_view_text_record_bare_aggregate_inline)*
 # unary(view_text, record(view_text), bare_aggregate(view_text)), inline
-unary_view_text_record_bare_aggregate_inline: "not" _unary_view_text_record_bare_aggregate_inline_1 | "-" _hole_1 unary_view_text_record_bare_aggregate_inline | prefixed_view_text_record_bare_aggregate_inline | postfix_view_text_record_bare_aggregate_inline
-_unary_view_text_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_view_text_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_view_text_record_bare_aggregate_inline | INLINE_SPACE prefixed_view_text_record_bare_aggregate_inline | INLINE_SPACE postfix_view_text_record_bare_aggregate_inline
+unary_view_text_record_bare_aggregate_inline: "not" _unary_view_text_record_bare_aggregate_inline_1 | "-" _hole_1 unary_view_text_record_bare_aggregate_inline | "~" _hole_1 unary_view_text_record_bare_aggregate_inline | prefixed_view_text_record_bare_aggregate_inline | postfix_view_text_record_bare_aggregate_inline
+_unary_view_text_record_bare_aggregate_inline_1: INLINE_SPACE "not" INLINE_SPACE unary_view_text_record_bare_aggregate_inline | _hole_1 "-" _hole_1 unary_view_text_record_bare_aggregate_inline | _hole_1 "~" _hole_1 unary_view_text_record_bare_aggregate_inline | INLINE_SPACE prefixed_view_text_record_bare_aggregate_inline | INLINE_SPACE postfix_view_text_record_bare_aggregate_inline
 # prefixed(view_text, record(view_text), bare_aggregate(view_text)), inline
 prefixed_view_text_record_bare_aggregate_inline: "forgotten" _unary_view_text_record_bare_aggregate_inline_1 | "preview" INLINE_SPACE qname_inline _prefixed_view_text_nothing_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_view_text_record_bare_aggregate_inline _prefixed_hole_text_nothing_nothing_inline_2 _hole_1 ")"
 # postfix(view_text, record(view_text), bare_aggregate(view_text)), inline
 postfix_view_text_record_bare_aggregate_inline: number_view_text_record_bare_aggregate_inline | atom_view_text_record_bare_aggregate_inline _postfix_view_text_record_bare_aggregate_inline_1
-_postfix_view_text_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_view_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _postfix_hole_text_nothing_nothing_inline_3 _hole_1 "]" _hole_1 arguments_view_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_view_text_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
+_postfix_view_text_record_bare_aggregate_inline_1: (_hole_1 "." _hole_1 NAME | _hole_1 "." _hole_1 NAME _hole_1 arguments_view_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_nothing_3 _hole_1 "[" _hole_1 _postfix_hole_text_nothing_nothing_inline_4 _hole_1 "]" _hole_1 arguments_view_text_inline _postfix_hole_text_nothing_nothing_inline_1 | _hole_1 "[" _hole_1 expr_view_text_record_bare_aggregate_inline _hole_1 "]" | LINE_SPACE CURRENCY)*
 # number(view_text, record(view_text), bare_aggregate(view_text)), inline
-number_view_text_record_bare_aggregate_inline: INT _number_view_text_record_bare_aggregate_inline_1 | DURATION _postfix_view_text_record_bare_aggregate_inline_1
+number_view_text_record_bare_aggregate_inline: INT _number_view_text_record_bare_aggregate_inline_1 | DURATION _postfix_view_text_record_bare_aggregate_inline_1 | FRACTION _number_view_text_record_bare_aggregate_inline_2
 _number_view_text_record_bare_aggregate_inline_1: (LINE_SPACE CURRENCY _postfix_view_text_record_bare_aggregate_inline_1 | _hole_1 after_int_view_text_record_bare_aggregate_inline _postfix_view_text_record_bare_aggregate_inline_1)?
+_number_view_text_record_bare_aggregate_inline_2: (_hole_1 after_int_view_text_record_bare_aggregate_inline _postfix_view_text_record_bare_aggregate_inline_1)?
 # after_int(view_text, record(view_text), bare_aggregate(view_text)), inline
 after_int_view_text_record_bare_aggregate_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _hole_1 arguments_view_text_inline _postfix_hole_text_nothing_nothing_inline_1 | "[" _hole_1 expr_view_text_record_bare_aggregate_inline _hole_1 "]"
 # atom(view_text, record(view_text), bare_aggregate(view_text)), inline
@@ -1431,7 +1665,7 @@ CALL_WORD: /(?:[A-Z_j-kqw-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-eg-kmo-rt-z][0-9A-Z_a-
 CAPITAL_NAME: /[A-Z][0-9A-Z_a-z]*/
 COMPONENT_TAG: /[A-Z][0-9A-Za-z]*/
 CURRENCY: /(?:[a](?:[a-mo-z][a-z]|[n][a-ce-z])|[b-eg-jmo-tvx-z][a-z][a-z]|[f](?:[a-np-z][a-z]|[o][a-qs-z])|[k](?:[a-df-z][a-z]|[e][a-xz])|[l](?:[a-df-z][a-z]|[e][a-su-z])|[n](?:[a-np-z][a-z]|[o][a-su-z])|[u](?:[a-rt-z][a-z]|[s][a-df-z])|[w](?:[a][a-rt-z]|[b-z][a-z]))/
-DURATION: /[0-9][0-9]*[.](?:[d][a][y](?:[s])?|[m](?:[i][n]|[s])|[s]|[y][e][a][r](?:[s])?)/
+DURATION: /(?:[0](?:[.](?:[d][a][y](?:[s])?|[m](?:[i][n]|[s])|[s]|[y][e][a][r](?:[s])?)|[0-9](?:[0-9]|[_][0-9])*[.](?:[d][a][y](?:[s])?|[m](?:[i][n]|[s])|[s]|[y][e][a][r](?:[s])?)|[Bb][0-1](?:[0-1]|[_][0-1])*[.](?:[d][a][y](?:[s])?|[m](?:[i][n]|[s])|[s]|[y][e][a][r](?:[s])?)|[Xx][0-9A-Fa-f](?:[0-9A-Fa-f]|[_][0-9A-Fa-f])*[.](?:[d][a][y](?:[s])?|[m](?:[i][n]|[s])|[s]|[y][e][a][r](?:[s])?)|[_][0-9](?:[0-9]|[_][0-9])*[.](?:[d][a][y](?:[s])?|[m](?:[i][n]|[s])|[s]|[y][e][a][r](?:[s])?))|[1-9](?:[0-9]|[_][0-9])*[.](?:[d][a][y](?:[s])?|[m](?:[i][n]|[s])|[s]|[y][e][a][r](?:[s])?))/
 END_COMMENT: /[\/][\/][^\n\r]*/
 ENTITY: /[&](?:[^"-#&-';-<A-Za-{}]|[#](?:[0-9][0-9]*[;]|[x][0-9A-Fa-f][0-9A-Fa-f]*[;])|[A-Zb-fh-kmo-ps-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[a](?:[^"-#&-';-<A-Za-{}]|[A-Za-ln-oq-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[m](?:[^"-#&-';-<A-Za-{}]|[A-Za-oq-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[p](?:[^"-#&-'<A-Za-{}]|[A-Za-z][A-Za-z]*[^"-#&-';-<A-Za-{}]))|[p](?:[^"-#&-';-<A-Za-{}]|[A-Za-np-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[o](?:[^"-#&-';-<A-Za-{}]|[A-Za-rt-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[s](?:[^"-#&-'<A-Za-{}]|[A-Za-z][A-Za-z]*[^"-#&-';-<A-Za-{}]))))|[g](?:[^"-#&-';-<A-Za-{}]|[A-Za-su-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[t](?:[^"-#&-'<A-Za-{}]|[A-Za-z][A-Za-z]*[^"-#&-';-<A-Za-{}]))|[l](?:[^"-#&-';-<A-Za-{}]|[A-Zac-su-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[b](?:[^"-#&-';-<A-Za-{}]|[A-Za-qs-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[r](?:[^"-#&-';-<A-Za-{}]|[A-Zb-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[a](?:[^"-#&-';-<A-Za-{}]|[A-Za-bd-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[c](?:[^"-#&-';-<A-Za-{}]|[A-Za-df-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[e](?:[^"-#&-'<A-Za-{}]|[A-Za-z][A-Za-z]*[^"-#&-';-<A-Za-{}])))))|[t](?:[^"-#&-'<A-Za-{}]|[A-Za-z][A-Za-z]*[^"-#&-';-<A-Za-{}]))|[n](?:[^"-#&-';-<A-Za-{}]|[A-Zac-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[b](?:[^"-#&-';-<A-Za-{}]|[A-Za-rt-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[s](?:[^"-#&-';-<A-Za-{}]|[A-Za-oq-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[p](?:[^"-#&-'<A-Za-{}]|[A-Za-z][A-Za-z]*[^"-#&-';-<A-Za-{}]))))|[q](?:[^"-#&-';-<A-Za-{}]|[A-Za-tv-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[u](?:[^"-#&-';-<A-Za-{}]|[A-Za-np-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[o](?:[^"-#&-';-<A-Za-{}]|[A-Za-su-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[t](?:[^"-#&-'<A-Za-{}]|[A-Za-z][A-Za-z]*[^"-#&-';-<A-Za-{}]))))|[r](?:[^"-#&-';-<A-Za-{}]|[A-Zac-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[b](?:[^"-#&-';-<A-Za-{}]|[A-Za-qs-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[r](?:[^"-#&-';-<A-Za-{}]|[A-Zb-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[a](?:[^"-#&-';-<A-Za-{}]|[A-Za-bd-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[c](?:[^"-#&-';-<A-Za-{}]|[A-Za-df-z][A-Za-z]*[^"-#&-';-<A-Za-{}]|[e](?:[^"-#&-'<A-Za-{}]|[A-Za-z][A-Za-z]*[^"-#&-';-<A-Za-{}])))))))/
 ESCAPE: /[\\]["\\nt{}]/
@@ -1439,12 +1673,13 @@ EVENT_NAME: /(?:[c](?:[a][n][c][e][l]|[h][a][n][g][e]|[l][i][c][k])|[e][n][t][e]
 FIELD_TAG: /(?:[s][e][l][e][c][t]|[t][e][x][t][a][r][e][a])/
 FILE_PATH: /["](?:[^"\\{}](?:[^"\\{}]|[\\]["\\nt{}])*["]|[\\]["\\nt{}](?:[^"\\{}]|[\\]["\\nt{}])*["])/
 FORGET_PATH: /["][\/][^"-#?\\{}]*[{][\t-\n\r ]*[i][d][\t-\n\r ]*[}][^"-#?\\{}]*["]/
+FRACTION: /[0-9](?:[0-9]|[_][0-9])*(?:[.][0-9](?:[0-9]|[_][0-9])*(?:[Ee](?:[+\-][0-9](?:[0-9]|[_][0-9])*|[0-9](?:[0-9]|[_][0-9])*))?|[Ee](?:[+\-][0-9](?:[0-9]|[_][0-9])*|[0-9](?:[0-9]|[_][0-9])*))/
 HOLE_TEXT: /[\\]["][^"\\{}]*[\\](?:[nt][^"\\{}]*[\\])*["]/
 HTML_COMMENT: /[<][!][\-][\-](?:[^\->][^\-]*[\-](?:[^\-][^\-]*[\-])*[\-][>]|[\-](?:[^\->][^\-]*[\-](?:[^\-][^\-]*[\-])*[\-][>]|[\-][>]))/
 HTML_TAG: /(?:[a](?:[\-0-9A-Za-oqs-z][\-0-9A-Za-z]*|[p](?:[\-0-9A-Za-oq-z][\-0-9A-Za-z]*|[p](?:[\-0-9A-Za-km-z][\-0-9A-Za-z]*|[l](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Za-su-z][\-0-9A-Za-z]*|[t][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?|[r](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Zb-z][\-0-9A-Za-z]*|[a][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?|[b](?:[\-0-9A-Zb-qs-z][\-0-9A-Za-z]*|[a](?:[\-0-9A-Za-rt-z][\-0-9A-Za-z]*|[s](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?|[r][\-0-9A-Za-z][\-0-9A-Za-z]*)?|[c](?:[\-0-9A-Za-np-z][\-0-9A-Za-z]*|[o](?:[\-0-9A-Za-km-z][\-0-9A-Za-z]*|[l][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?|[dgj-knq-ru-vx-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Za-ln-z][\-0-9A-Za-z]*|[m](?:[\-0-9A-Zac-z][\-0-9A-Za-z]*|[b](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Za-ce-z][\-0-9A-Za-z]*|[d][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?|[f](?:[\-0-9A-Za-qs-z][\-0-9A-Za-z]*|[r](?:[\-0-9A-Zb-z][\-0-9A-Za-z]*|[a](?:[\-0-9A-Za-ln-z][\-0-9A-Za-z]*|[m](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Za-rt-z][\-0-9A-Za-z]*|[s](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Za-su-z][\-0-9A-Za-z]*|[t][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?))?)?)?)?|[h](?:[\-0-9A-Za-qs-z][\-0-9A-Za-z]*|[r][\-0-9A-Za-z][\-0-9A-Za-z]*)?|[i](?:[\-0-9A-Za-eg-lo-z][\-0-9A-Za-z]*|[f](?:[\-0-9A-Za-qs-z][\-0-9A-Za-z]*|[r](?:[\-0-9A-Zb-z][\-0-9A-Za-z]*|[a](?:[\-0-9A-Za-ln-z][\-0-9A-Za-z]*|[m](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?|[m](?:[\-0-9A-Za-fh-z][\-0-9A-Za-z]*|[g][\-0-9A-Za-z][\-0-9A-Za-z]*)?|[n](?:[\-0-9A-Za-oq-z][\-0-9A-Za-z]*|[p](?:[\-0-9A-Za-tv-z][\-0-9A-Za-z]*|[u](?:[\-0-9A-Za-su-z][\-0-9A-Za-z]*|[t][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?|[l](?:[\-0-9A-Za-hj-z][\-0-9A-Za-z]*|[i](?:[\-0-9A-Za-mo-z][\-0-9A-Za-z]*|[n](?:[\-0-9A-Za-jl-z][\-0-9A-Za-z]*|[k][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?|[m](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Za-su-z][\-0-9A-Za-z]*|[t](?:[\-0-9A-Zb-z][\-0-9A-Za-z]*|[a][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?|[o](?:[\-0-9A-Zac-z][\-0-9A-Za-z]*|[b](?:[\-0-9A-Za-ik-z][\-0-9A-Za-z]*|[j](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Za-bd-z][\-0-9A-Za-z]*|[c](?:[\-0-9A-Za-su-z][\-0-9A-Za-z]*|[t][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?)?|[p](?:[\-0-9A-Za-np-z][\-0-9A-Za-z]*|[o](?:[\-0-9A-Za-qs-z][\-0-9A-Za-z]*|[r](?:[\-0-9A-Za-su-z][\-0-9A-Za-z]*|[t](?:[\-0-9A-Zb-z][\-0-9A-Za-z]*|[a](?:[\-0-9A-Za-km-z][\-0-9A-Za-z]*|[l][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?)?|[s](?:[\-0-9A-Za-bdf-km-np-su-z][\-0-9A-Za-z]*|[c](?:[\-0-9A-Za-qs-z][\-0-9A-Za-z]*|[r](?:[\-0-9A-Za-hj-z][\-0-9A-Za-z]*|[i](?:[\-0-9A-Za-oq-z][\-0-9A-Za-z]*|[p](?:[\-0-9A-Za-su-z][\-0-9A-Za-z]*|[t][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?|[e](?:[\-0-9A-Za-km-z][\-0-9A-Za-z]*|[l](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Za-bd-z][\-0-9A-Za-z]*|[c](?:[\-0-9A-Za-su-z][\-0-9A-Za-z]*|[t][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?|[l](?:[\-0-9A-Za-np-z][\-0-9A-Za-z]*|[o](?:[\-0-9A-Za-su-z][\-0-9A-Za-z]*|[t][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?|[o](?:[\-0-9A-Za-tv-z][\-0-9A-Za-z]*|[u](?:[\-0-9A-Za-qs-z][\-0-9A-Za-z]*|[r](?:[\-0-9A-Za-bd-z][\-0-9A-Za-z]*|[c](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?|[t](?:[\-0-9A-Za-xz][\-0-9A-Za-z]*|[y](?:[\-0-9A-Za-km-z][\-0-9A-Za-z]*|[l](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?|[t](?:[\-0-9A-Za-df-qs-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Za-ln-wy-z][\-0-9A-Za-z]*|[m](?:[\-0-9A-Za-oq-z][\-0-9A-Za-z]*|[p](?:[\-0-9A-Za-km-z][\-0-9A-Za-z]*|[l](?:[\-0-9A-Zb-z][\-0-9A-Za-z]*|[a](?:[\-0-9A-Za-su-z][\-0-9A-Za-z]*|[t](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?)?|[x](?:[\-0-9A-Za-su-z][\-0-9A-Za-z]*|[t](?:[\-0-9A-Zb-z][\-0-9A-Za-z]*|[a](?:[\-0-9A-Za-qs-z][\-0-9A-Za-z]*|[r](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Zb-z][\-0-9A-Za-z]*|[a][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?)?)?|[r](?:[\-0-9A-Zb-z][\-0-9A-Za-z]*|[a](?:[\-0-9A-Za-bd-z][\-0-9A-Za-z]*|[c](?:[\-0-9A-Za-jl-z][\-0-9A-Za-z]*|[k][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)?)?|[w](?:[\-0-9A-Zac-z][\-0-9A-Za-z]*|[b](?:[\-0-9A-Za-qs-z][\-0-9A-Za-z]*|[r][\-0-9A-Za-z][\-0-9A-Za-z]*)?)?)/
 INLINE_NEW_LINE: /[\t ]*[\n\r][\t-\n\r ]*/
 INLINE_SPACE: /[\t-\n\r ][\t-\n\r ]*/
-INT: /[0-9][0-9]*/
+INT: /(?:[0](?:[0-9](?:[0-9]|[_][0-9])*|[Bb][0-1](?:[0-1]|[_][0-1])*|[Xx][0-9A-Fa-f](?:[0-9A-Fa-f]|[_][0-9A-Fa-f])*|[_][0-9](?:[0-9]|[_][0-9])*)?|[1-9](?:[0-9]|[_][0-9])*)/
 LINE_SPACE: /[\t ][\t ]*/
 LIVE_ATTRIBUTE: /[s][\-][l][i][v][e][=](?:["][\t-\n\r ]*[0-9][0-9]*[.](?:[m][s][\t-\n\r ]*["]|[s][\t-\n\r ]*["])|['][\t-\n\r ]*[0-9][0-9]*[.](?:[m][s][\t-\n\r ]*[']|[s][\t-\n\r ]*[']))/
 LOWER_NAME: /(?:[a](?:[0-9_a-eg-kmo-rt-z][0-9_a-z]*|[f](?:[0-9_a-su-z][0-9_a-z]*|[t](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-qs-z][0-9_a-z]*|[r][0-9_a-z][0-9_a-z]*)?)?)?|[l](?:[0-9_a-km-z][0-9_a-z]*|[l](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-vx-z][0-9_a-z]*|[w][0-9_a-z][0-9_a-z]*)?)?)?|[n](?:[0-9_a-ce-xz][0-9_a-z]*|[d][0-9_a-z][0-9_a-z]*|[y](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-mo-z][0-9_a-z]*|[n](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?)?)?|[s][0-9_a-z][0-9_a-z]*)?|[b](?:[0-9_b-z][0-9_a-z]*|[a](?:[0-9_a-bd-z][0-9_a-z]*|[c](?:[0-9_a-jl-z][0-9_a-z]*|[k][0-9_a-z][0-9_a-z]*)?)?)?|[c](?:[0-9_a-km-np-z][0-9_a-z]*|[l](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-rt-z][0-9_a-z]*|[s](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?)?|[o](?:[0-9_a-ln-z][0-9_a-z]*|[m](?:[0-9_a-oq-z][0-9_a-z]*|[p](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-mo-z][0-9_a-z]*|[n](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-mo-z][0-9_a-z]*|[n](?:[0-9_a-su-z][0-9_a-z]*|[t][0-9_a-z][0-9_a-z]*)?)?)?)?)?)?)?)?|[d](?:[0-9_a-df-qs-z][0-9_a-z]*|[e](?:[0-9_a-bd-z][0-9_a-z]*|[c](?:[0-9_a-km-z][0-9_a-z]*|[l](?:[0-9_b-z][0-9_a-z]*|[a](?:[0-9_a-rt-z][0-9_a-z]*|[s](?:[0-9_a-rt-z][0-9_a-z]*|[s](?:[0-9_a-hj-z][0-9_a-z]*|[i](?:[0-9_a-eg-z][0-9_a-z]*|[f](?:[0-9_a-xz][0-9_a-z]*|[y][0-9_a-z][0-9_a-z]*)?)?)?)?)?)?)?)?|[r](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-oq-z][0-9_a-z]*|[p][0-9_a-z][0-9_a-z]*)?)?)?|[e](?:[0-9_a-eg-kmo-uwy-z][0-9_a-z]*|[f](?:[0-9_a-eg-z][0-9_a-z]*|[f](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-bd-z][0-9_a-z]*|[c](?:[0-9_a-su-z][0-9_a-z]*|[t][0-9_a-z][0-9_a-z]*)?)?)?)?|[l](?:[0-9_a-rt-z][0-9_a-z]*|[s](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?|[n](?:[0-9_a-tv-z][0-9_a-z]*|[u](?:[0-9_a-ln-z][0-9_a-z]*|[m][0-9_a-z][0-9_a-z]*)?)?|[v](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-qs-z][0-9_a-z]*|[r](?:[0-9_a-xz][0-9_a-z]*|[y][0-9_a-z][0-9_a-z]*)?)?)?|[x](?:[0-9_a-oq-z][0-9_a-z]*|[p](?:[0-9_a-df-np-z][0-9_a-z]*|[e](?:[0-9_a-bd-z][0-9_a-z]*|[c](?:[0-9_a-su-z][0-9_a-z]*|[t][0-9_a-z][0-9_a-z]*)?)?|[o](?:[0-9_a-qs-z][0-9_a-z]*|[r](?:[0-9_a-su-z][0-9_a-z]*|[t][0-9_a-z][0-9_a-z]*)?)?)?)?)?|[f](?:[0-9_b-km-np-z][0-9_a-z]*|[a](?:[0-9_a-hj-km-z][0-9_a-z]*|[i](?:[0-9_a-km-z][0-9_a-z]*|[l](?:[0-9_a-tv-z][0-9_a-z]*|[u](?:[0-9_a-qs-z][0-9_a-z]*|[r](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?)?)?|[l](?:[0-9_a-rt-z][0-9_a-z]*|[s](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?)?|[l](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-vx-z][0-9_a-z]*|[w][0-9_a-z][0-9_a-z]*)?)?|[o](?:[0-9_a-qs-z][0-9_a-z]*|[r](?:[0-9_a-fh-z][0-9_a-z]*|[g](?:[0-9_a-df-np-z][0-9_a-z]*|[e](?:[0-9_a-su-z][0-9_a-z]*|[t][0-9_a-z][0-9_a-z]*)?|[o](?:[0-9_a-su-z][0-9_a-z]*|[t](?:[0-9_a-su-z][0-9_a-z]*|[t](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-mo-z][0-9_a-z]*|[n][0-9_a-z][0-9_a-z]*)?)?)?)?)?))?)?|[g](?:[0-9_b-np-z][0-9_a-z]*|[a](?:[0-9_a-su-z][0-9_a-z]*|[t](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?|[o][0-9_a-z][0-9_a-z]*)?|[h](?:[0-9_a-hj-z][0-9_a-z]*|[i](?:[0-9_a-rt-z][0-9_a-z]*|[s](?:[0-9_a-su-z][0-9_a-z]*|[t](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-qs-z][0-9_a-z]*|[r](?:[0-9_a-xz][0-9_a-z]*|[y][0-9_a-z][0-9_a-z]*)?)?)?)?)?)?|[i](?:[0-9_a-eg-mo-rt-z][0-9_a-z]*|[fns][0-9_a-z][0-9_a-z]*)?|[j-kqw-z][0-9_a-z]*|[l](?:[0-9_a-df-hj-np-z][0-9_a-z]*|[e](?:[0-9_a-su-z][0-9_a-z]*|[t][0-9_a-z][0-9_a-z]*)?|[i](?:[0-9_a-uw-z][0-9_a-z]*|[v](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?|[o](?:[0-9_a-bd-z][0-9_a-z]*|[c](?:[0-9_b-z][0-9_a-z]*|[a](?:[0-9_a-km-z][0-9_a-z]*|[l][0-9_a-z][0-9_a-z]*)?)?)?)?|[m](?:[0-9_a-df-hj-z][0-9_a-z]*|[e](?:[0-9_a-rt-z][0-9_a-z]*|[s](?:[0-9_a-rt-z][0-9_a-z]*|[s](?:[0-9_b-z][0-9_a-z]*|[a](?:[0-9_a-fh-z][0-9_a-z]*|[g](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?)?)?)?|[i](?:[0-9_a-fh-z][0-9_a-z]*|[g](?:[0-9_a-qs-z][0-9_a-z]*|[r](?:[0-9_b-z][0-9_a-z]*|[a](?:[0-9_a-su-z][0-9_a-z]*|[t](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?)?)?)?)?|[n](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-mo-su-z][0-9_a-z]*|[n](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?|[t][0-9_a-z][0-9_a-z]*)?)?|[o](?:[0-9_a-qs-z][0-9_a-z]*|[r][0-9_a-z][0-9_a-z]*)?|[p](?:[0-9_a-df-qs-tv-z][0-9_a-z]*|[e](?:[0-9_a-mo-qs-z][0-9_a-z]*|[n](?:[0-9_a-ce-z][0-9_a-z]*|[d](?:[0-9_a-hj-z][0-9_a-z]*|[i](?:[0-9_a-mo-z][0-9_a-z]*|[n](?:[0-9_a-fh-z][0-9_a-z]*|[g][0-9_a-z][0-9_a-z]*)?)?)?)?|[r](?:[0-9_a-rt-z][0-9_a-z]*|[s](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-mo-z][0-9_a-z]*|[n](?:[0-9_b-z][0-9_a-z]*|[a](?:[0-9_a-km-z][0-9_a-z]*|[l][0-9_a-z][0-9_a-z]*)?)?)?)?)?)?|[r](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-rt-uw-z][0-9_a-z]*|[s](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-mo-z][0-9_a-z]*|[n](?:[0-9_a-bd-z][0-9_a-z]*|[c](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?)?)?|[v](?:[0-9_a-hj-z][0-9_a-z]*|[i](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-vx-z][0-9_a-z]*|[w][0-9_a-z][0-9_a-z]*)?)?)?)?)?|[u](?:[0-9_a-qs-z][0-9_a-z]*|[r](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?)?|[r](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-bd-ik-oq-z][0-9_a-z]*|[c](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-qs-z][0-9_a-z]*|[r](?:[0-9_a-ce-z][0-9_a-z]*|[d][0-9_a-z][0-9_a-z]*)?)?)?|[j](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-bd-z][0-9_a-z]*|[c](?:[0-9_a-su-z][0-9_a-z]*|[t][0-9_a-z][0-9_a-z]*)?)?)?|[p](?:[0-9_a-km-z][0-9_a-z]*|[l](?:[0-9_a-hj-z][0-9_a-z]*|[i](?:[0-9_a-bd-z][0-9_a-z]*|[c](?:[0-9_b-z][0-9_a-z]*|[a][0-9_a-z][0-9_a-z]*)?)?)?)?)?)?|[s](?:[0-9_a-bdf-gi-np-su-z][0-9_a-z]*|[c](?:[0-9_a-qs-z][0-9_a-z]*|[r](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-mo-z][0-9_a-z]*|[n][0-9_a-z][0-9_a-z]*)?)?)?)?|[e](?:[0-9_a-bdf-rt-z][0-9_a-z]*|[c](?:[0-9_a-qs-z][0-9_a-z]*|[r](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-su-z][0-9_a-z]*|[t][0-9_a-z][0-9_a-z]*)?)?)?|[e](?:[0-9_a-rt-z][0-9_a-z]*|[s][0-9_a-z][0-9_a-z]*)?|[s](?:[0-9_a-rt-z][0-9_a-z]*|[s](?:[0-9_a-hj-z][0-9_a-z]*|[i](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-mo-z][0-9_a-z]*|[n][0-9_a-z][0-9_a-z]*)?)?)?)?)?|[h](?:[0-9_b-z][0-9_a-z]*|[a](?:[0-9_a-qs-z][0-9_a-z]*|[r](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-ce-z][0-9_a-z]*|[d][0-9_a-z][0-9_a-z]*)?)?)?)?|[o](?:[0-9_a-ln-z][0-9_a-z]*|[m](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?|[t](?:[0-9_a-np-z][0-9_a-z]*|[o](?:[0-9_a-oq-z][0-9_a-z]*|[p][0-9_a-z][0-9_a-z]*)?)?)?|[t](?:[0-9_a-df-qs-z][0-9_a-z]*|[e](?:[0-9_a-km-rt-z][0-9_a-z]*|[l](?:[0-9_a-km-z][0-9_a-z]*|[l][0-9_a-z][0-9_a-z]*)?|[s](?:[0-9_a-su-z][0-9_a-z]*|[t][0-9_a-z][0-9_a-z]*)?)?|[r](?:[0-9_a-tv-z][0-9_a-z]*|[u](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?)?|[u](?:[0-9_a-rt-z][0-9_a-z]*|[s](?:[0-9_a-df-z][0-9_a-z]*|[e][0-9_a-z][0-9_a-z]*)?)?|[v](?:[0-9_a-hj-z][0-9_a-z]*|[i](?:[0-9_a-df-z][0-9_a-z]*|[e](?:[0-9_a-vx-z][0-9_a-z]*|[w][0-9_a-z][0-9_a-z]*)?)?)?)/
@@ -1459,7 +1694,8 @@ NOT_TO: /(?:[A-Z_j-kqw-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-eg-kmo-rt-z][0-9A-Z_a-z]*
 PLAIN: /["](?:[^"\\{}]|[\\]["\\nt{}])*["]/
 PLAIN_ATTRIBUTE_WORD: /(?:[A-NP-Za-np-rt-ux-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[Oo](?:[\-0-9A-MO-Za-mo-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*)?|[s](?:[0-9A-Za-qs-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*|[r](?:[\-0-9A-Za-bd-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*|[c](?:[\-0-9A-Za-ce-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*|[d](?:[\-0-9A-Za-np-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*|[o](?:[\-0-9A-Za-bd-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*|[c](?:[\-0-9A-Za-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*))?)?)?)?)?|[v](?:[0-9A-Za-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*)?|[w](?:[\-0-9A-Za-gi-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*|[h](?:[\-0-9A-Za-df-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*|[e](?:[\-0-9A-Za-mo-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*|[n](?:[\-0-9A-Za-z][\-0-9A-Za-z]*(?:[:][A-Za-z][\-0-9A-Za-z]*)?|[:][A-Za-z][\-0-9A-Za-z]*))?)?)?)/
 QUOTED_IN_HOLE: /[\\]["][^"'\\{}]*[\\](?:[nt][^"'\\{}]*[\\])*["]/
-SIZE: /[0-9][0-9]*[.][km][i][b]/
+SIZE: /(?:[0](?:[.][km][i][b]|[0-9](?:[0-9]|[_][0-9])*[.][km][i][b]|[Bb][0-1](?:[0-1]|[_][0-1])*[.][km][i][b]|[Xx][0-9A-Fa-f](?:[0-9A-Fa-f]|[_][0-9A-Fa-f])*[.][km][i][b]|[_][0-9](?:[0-9]|[_][0-9])*[.][km][i][b])|[1-9](?:[0-9]|[_][0-9])*[.][km][i][b])/
+SIZED: /(?:[i](?:[1](?:[2][8]|[6])|[3][2]|[8])|[u](?:[1](?:[2][8]|[6])|[3][2]|[6][4]|[8]))/
 SPACE: /(?:[\t-\n\r ](?:[\t-\n\r ]|[\/][\/][^\n\r]*[\n\r])*|[\/][\/][^\n\r]*[\n\r](?:[\t-\n\r ]|[\/][\/][^\n\r]*[\n\r])*)/
 SPACE_AFTER_SLASH: /[\t-\n\r ](?:[\t-\n\r ]|[\/][\/][^\n\r]*[\n\r])*/
 STATEMENT_NAME: /(?:[A-Z_jw-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-eg-kmo-ru-z][0-9A-Z_a-z]*|[f](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[l](?:[0-9A-Z_a-km-z][0-9A-Z_a-z]*|[l](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-vx-z][0-9A-Z_a-z]*|[w][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[n](?:[0-9A-Z_a-ce-xz][0-9A-Z_a-z]*|[d][0-9A-Z_a-z][0-9A-Z_a-z]*|[y](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-mo-z][0-9A-Z_a-z]*|[n](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?|[s-t][0-9A-Z_a-z][0-9A-Z_a-z]*)?|[b](?:[0-9A-Z_b-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-bd-z][0-9A-Z_a-z]*|[c](?:[0-9A-Z_a-jl-z][0-9A-Z_a-z]*|[k][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[c](?:[0-9A-Z_a-km-np-z][0-9A-Z_a-z]*|[l](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[o](?:[0-9A-Z_a-ln-z][0-9A-Z_a-z]*|[m](?:[0-9A-Z_a-oq-z][0-9A-Z_a-z]*|[p](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-mo-z][0-9A-Z_a-z]*|[n](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-mo-z][0-9A-Z_a-z]*|[n](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?)?)?)?|[d](?:[0-9A-Z_b-df-qs-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t](?:[0-9A-Z_b-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_ac-z][0-9A-Z_a-z]*|[b](?:[0-9A-Z_b-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?)?|[e](?:[0-9A-Z_a-bd-z][0-9A-Z_a-z]*|[c](?:[0-9A-Z_a-km-z][0-9A-Z_a-z]*|[l](?:[0-9A-Z_b-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-hj-z][0-9A-Z_a-z]*|[i](?:[0-9A-Z_a-eg-z][0-9A-Z_a-z]*|[f](?:[0-9A-Z_a-xz][0-9A-Z_a-z]*|[y][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?)?)?)?|[r](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-oq-z][0-9A-Z_a-z]*|[p][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[e](?:[0-9A-Z_a-eg-kmo-uwy-z][0-9A-Z_a-z]*|[f](?:[0-9A-Z_a-eg-z][0-9A-Z_a-z]*|[f](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-bd-z][0-9A-Z_a-z]*|[c](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?|[l](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[n](?:[0-9A-Z_a-tv-z][0-9A-Z_a-z]*|[u](?:[0-9A-Z_a-ln-z][0-9A-Z_a-z]*|[m][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[v](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r](?:[0-9A-Z_a-xz][0-9A-Z_a-z]*|[y][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[x](?:[0-9A-Z_a-oq-z][0-9A-Z_a-z]*|[p](?:[0-9A-Z_a-df-np-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-bd-z][0-9A-Z_a-z]*|[c](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[o](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?|[f](?:[0-9A-Z_b-km-np-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-hj-km-z][0-9A-Z_a-z]*|[i](?:[0-9A-Z_a-km-z][0-9A-Z_a-z]*|[l](?:[0-9A-Z_a-tv-z][0-9A-Z_a-z]*|[u](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?|[l](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[l](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-vx-z][0-9A-Z_a-z]*|[w][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[o](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r](?:[0-9A-Z_a-fh-z][0-9A-Z_a-z]*|[g](?:[0-9A-Z_a-df-np-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t][0-9A-Z_a-z][0-9A-Z_a-z]*)?|[o](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-mo-z][0-9A-Z_a-z]*|[n][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?))?)?|[g](?:[0-9A-Z_b-np-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[o][0-9A-Z_a-z][0-9A-Z_a-z]*)?|[h](?:[0-9A-Z_a-hj-z][0-9A-Z_a-z]*|[i](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r](?:[0-9A-Z_a-xz][0-9A-Z_a-z]*|[y][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?)?|[i](?:[0-9A-Z_a-eg-mo-rt-z][0-9A-Z_a-z]*|[fns][0-9A-Z_a-z][0-9A-Z_a-z]*)?|[k](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-xz][0-9A-Z_a-z]*|[y][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[l](?:[0-9A-Z_a-df-hj-np-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t][0-9A-Z_a-z][0-9A-Z_a-z]*)?|[i](?:[0-9A-Z_a-uw-z][0-9A-Z_a-z]*|[v](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[o](?:[0-9A-Z_a-bd-z][0-9A-Z_a-z]*|[c](?:[0-9A-Z_b-jl-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-km-z][0-9A-Z_a-z]*|[l][0-9A-Z_a-z][0-9A-Z_a-z]*)?|[k](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?|[m](?:[0-9A-Z_a-df-hj-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_b-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-fh-z][0-9A-Z_a-z]*|[g](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?|[i](?:[0-9A-Z_a-fh-z][0-9A-Z_a-z]*|[g](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r](?:[0-9A-Z_b-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?)?|[n](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-mo-su-z][0-9A-Z_a-z]*|[n](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?|[t][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[o](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r][0-9A-Z_a-z][0-9A-Z_a-z]*)?|[p](?:[0-9A-Z_a-df-qs-tv-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-mo-qs-z][0-9A-Z_a-z]*|[n](?:[0-9A-Z_a-ce-z][0-9A-Z_a-z]*|[d](?:[0-9A-Z_a-hj-z][0-9A-Z_a-z]*|[i](?:[0-9A-Z_a-mo-z][0-9A-Z_a-z]*|[n](?:[0-9A-Z_a-fh-z][0-9A-Z_a-z]*|[g][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?|[r](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-mo-z][0-9A-Z_a-z]*|[n](?:[0-9A-Z_b-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-km-z][0-9A-Z_a-z]*|[l][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?)?|[r](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-rt-uw-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-mo-z][0-9A-Z_a-z]*|[n](?:[0-9A-Z_a-bd-z][0-9A-Z_a-z]*|[c](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?|[v](?:[0-9A-Z_a-hj-z][0-9A-Z_a-z]*|[i](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-vx-z][0-9A-Z_a-z]*|[w][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?|[u](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[q](?:[0-9A-Z_a-tv-z][0-9A-Z_a-z]*|[u](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-tv-z][0-9A-Z_a-z]*|[u](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?|[r](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-bd-ik-oq-z][0-9A-Z_a-z]*|[c](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r](?:[0-9A-Z_a-ce-z][0-9A-Z_a-z]*|[d][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[j](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-bd-z][0-9A-Z_a-z]*|[c](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[p](?:[0-9A-Z_a-km-z][0-9A-Z_a-z]*|[l](?:[0-9A-Z_a-hj-z][0-9A-Z_a-z]*|[i](?:[0-9A-Z_a-bd-z][0-9A-Z_a-z]*|[c](?:[0-9A-Z_b-z][0-9A-Z_a-z]*|[a][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?)?|[s](?:[0-9A-Z_a-bdf-gi-np-su-z][0-9A-Z_a-z]*|[c](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-mo-z][0-9A-Z_a-z]*|[n][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?|[e](?:[0-9A-Z_a-bdf-rt-z][0-9A-Z_a-z]*|[c](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[e](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s][0-9A-Z_a-z][0-9A-Z_a-z]*)?|[s](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-hj-z][0-9A-Z_a-z]*|[i](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-mo-z][0-9A-Z_a-z]*|[n][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?)?|[h](?:[0-9A-Z_b-z][0-9A-Z_a-z]*|[a](?:[0-9A-Z_a-qs-z][0-9A-Z_a-z]*|[r](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-ce-z][0-9A-Z_a-z]*|[d][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)?|[o](?:[0-9A-Z_a-ln-z][0-9A-Z_a-z]*|[m](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[t](?:[0-9A-Z_a-np-z][0-9A-Z_a-z]*|[o](?:[0-9A-Z_a-oq-z][0-9A-Z_a-z]*|[p][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[t](?:[0-9A-Z_a-df-gi-qs-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-km-rt-z][0-9A-Z_a-z]*|[l](?:[0-9A-Z_a-km-z][0-9A-Z_a-z]*|[l][0-9A-Z_a-z][0-9A-Z_a-z]*)?|[s](?:[0-9A-Z_a-su-z][0-9A-Z_a-z]*|[t][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[h](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-mo-z][0-9A-Z_a-z]*|[n][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[r](?:[0-9A-Z_a-tv-z][0-9A-Z_a-z]*|[u](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?|[u](?:[0-9A-Z_a-rt-z][0-9A-Z_a-z]*|[s](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?|[v](?:[0-9A-Z_a-hj-z][0-9A-Z_a-z]*|[i](?:[0-9A-Z_a-df-z][0-9A-Z_a-z]*|[e](?:[0-9A-Z_a-vx-z][0-9A-Z_a-z]*|[w][0-9A-Z_a-z][0-9A-Z_a-z]*)?)?)?)/

@@ -6,12 +6,14 @@ pub mod codec;
 pub mod delta;
 pub mod json;
 pub mod list;
+pub mod number;
 pub mod order;
 pub mod personal;
 pub mod rec;
 pub mod tree;
 
 use list::List;
+use number::{Decimal, Fixed, Float};
 pub use rec::{Rec, Shape};
 
 use std::sync::Arc;
@@ -30,6 +32,12 @@ pub enum Value {
     Bool(bool),
     /// A whole number of 64 bits.
     Int(i64),
+    /// A whole number of a fixed size, `u8`.
+    Fixed(Fixed),
+    /// An exact decimal.
+    Decimal(Decimal),
+    /// A `Float`.
+    Float(Float),
     /// A text.
     Text(Arc<str>),
     /// An `Id`: 16 bytes.
@@ -118,6 +126,9 @@ impl PartialEq for Value {
             (Value::None, Value::None) | (Value::Forgotten, Value::Forgotten) | (Value::Sealed, Value::Sealed) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Fixed(a), Value::Fixed(b)) => a == b,
+            (Value::Decimal(a), Value::Decimal(b)) => a == b,
+            (Value::Float(a), Value::Float(b)) => a == b,
             (Value::Text(a), Value::Text(b)) | (Value::Tag(a), Value::Tag(b)) => a == b,
             (Value::Id(a), Value::Id(b)) => a == b,
             (Value::Money { amount: a, currency: x }, Value::Money { amount: b, currency: y }) => a == b && x == y,
@@ -292,6 +303,9 @@ impl Value {
     pub fn kind_name(&self) -> String {
         match self {
             Value::Int(_) => "Int".to_string(),
+            Value::Fixed(n) => n.width().name().to_string(),
+            Value::Decimal(_) => "Decimal".to_string(),
+            Value::Float(_) => "Float".to_string(),
             Value::Text(_) => "Text".to_string(),
             Value::Bool(_) => "Bool".to_string(),
             Value::Id(_) => "Id".to_string(),
@@ -331,6 +345,9 @@ impl Value {
     pub fn show(&self) -> String {
         match self {
             Value::Int(n) => n.to_string(),
+            Value::Fixed(n) => n.show(),
+            Value::Decimal(n) => n.show(),
+            Value::Float(n) => n.show(),
             Value::Text(text) => text.to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Money { amount, currency } => {

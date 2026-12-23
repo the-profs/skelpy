@@ -64,6 +64,60 @@
 {"file":"flows/command/move/app.sky","test":"an order","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"5abba96417b4a80a12694c25"}
 {"file":"flows/command/move/app.sky","test":"an order","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"d571d18cdb9b6917148a73f4"}
 {"file":"flows/command/move/app.sky","test":"an order","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"479cf97f39007aec16970aae"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":2,"seed":1,"broken":null,"steps":22,"trace":"a84239aa06a330d8ef76a7fe"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"6d841374faac72271a8c2c1a"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"2aabd8b93b80ebbfa59f11ed"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":3,"seed":1,"broken":null,"steps":31,"trace":"d9e3f56c320ed3603b5faa8d"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"182076ef13632518bc257201"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":3,"seed":3,"broken":null,"steps":20,"trace":"a71b91afc9a4c7d8c26746bd"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":2,"seed":1,"broken":null,"steps":22,"trace":"86470da1e2f2c0fce21fd60d"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":2,"seed":2,"broken":null,"steps":17,"trace":"0725130c9d910c0f714de408"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":2,"seed":3,"broken":null,"steps":18,"trace":"7a6836ac0c7296efdbece783"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":3,"seed":1,"broken":null,"steps":27,"trace":"8527c7ab3378e2b05249b1c5"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"07c6ef58771ab86024f74dd8"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"7a49dcca3ab2540a7d7fa592"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":2,"seed":1,"broken":null,"steps":34,"trace":"156a67ea7feb4e854bd14d4a"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":2,"seed":2,"broken":null,"steps":35,"trace":"512c6e0b0b8661406dfeaff1"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":2,"seed":3,"broken":null,"steps":28,"trace":"e1e0731d83a658cde8efd66c"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":3,"seed":1,"broken":null,"steps":45,"trace":"294dc32b57f683ebf8877a60"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":3,"seed":2,"broken":null,"steps":42,"trace":"3d6f870f73a095d9ddbc5087"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":3,"seed":3,"broken":null,"steps":42,"trace":"3e1d16df6ee9beddc8ccf8bc"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":2,"seed":1,"broken":null,"steps":20,"trace":"af286ac8eb6138b4d545aa7a"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":2,"seed":2,"broken":null,"steps":17,"trace":"f213d64727730ecdcb442f61"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"56c2568b981fa8ffb0dca5aa"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":3,"seed":1,"broken":null,"steps":26,"trace":"5dcaed4d139b51a2e38938cf"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":3,"seed":2,"broken":null,"steps":23,"trace":"080e7dd1b9863217d78b6d53"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"0198eb9f27ed70d3254118df"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"5ca203ee1c370e7d813960bd"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"ed9cf3cbf6f10e9e848194d0"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":2,"seed":3,"broken":null,"steps":10,"trace":"ed9cf3cbf6f10e9e848194d0"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"a211d16e2a225fd8ad5ff798"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"03f49f1f7df8dcc836e9fff9"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"32c14c1f23d314a4afc54cca"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":2,"seed":1,"broken":null,"steps":13,"trace":"6bfdea8f9da652693db02de9"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"932237926ed21b0ed0868c74"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"932237926ed21b0ed0868c74"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":3,"seed":1,"broken":null,"steps":17,"trace":"8def340a23bb2d9fecbe2f3d"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":3,"seed":2,"broken":null,"steps":17,"trace":"4da44e8929ecc35a00c972e0"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"c81b2f780f87b7d07c4b6dcd"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"98e3b2ec2b4b2c37ba964a9a"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"97986adc9924d78450c5b442"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":2,"seed":3,"broken":null,"steps":11,"trace":"97986adc9924d78450c5b442"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"1e3d7ed4307895b9f80b4c95"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"ded7e5a1f03a0d5719024e47"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"af73de275e378599b62abf25"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":2,"seed":1,"broken":null,"steps":12,"trace":"d8b83f619743dd19cd987ff8"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"3b2cd1b76918727ec1ee4e50"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"3b2cd1b76918727ec1ee4e50"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"5504c850870c9169ee5f784d"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"57622112c9adb9c26c2350ad"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"16a98488127037d41f774f91"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"285ec100a95fb7b53663b8be"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"9c515f3627999d2056fa7b0b"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"7dd8f7ed135791059dcf569a"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"9a491687535dd4ce564bb3b8"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"d765826c72a265c6fcab4327"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"2ffb0d4e3d97609939c2dc28"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":1,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":24,"trace":"515b6c5a2b96869e6c1c253b"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":2,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":17,"trace":"bbbf6e4d7c6f0ec44499294f"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":3,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":18,"trace":"68f074a4748c29ed8ebc2b2c"}

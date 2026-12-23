@@ -10,6 +10,7 @@ use super::tls::{Mode, NOT_OFFERED, Stream, Tls, seal};
 use super::wire::{Address, Reader, dial};
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
+use skelpy_core::value::number::Number;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 
@@ -126,10 +127,16 @@ pub enum Param {
     Null,
     /// A whole number.
     Int(i64),
+    /// A whole number past those, of 64 bits without a sign.
+    Unsigned(u64),
     /// A text.
     Text(String),
     /// Bytes.
     Bytes(Vec<u8>),
+    /// A double.
+    Double(f64),
+    /// An exact number, by its digits.
+    Decimal(String),
 }
 
 /// A parameter as MySQL takes it.
@@ -139,6 +146,16 @@ pub enum Param {
 pub fn param(value: &Value) -> Result<Param, String> {
     Ok(match value {
         Value::Int(n) => Param::Int(*n),
+        Value::Float(n) => Param::Double(n.get()),
+        // A whole number is an integer where 64 bits hold it, with a sign or without, and a decimal past them.
+        Value::Fixed(n) => match (Number::Int.convert(value), n.whole()) {
+            (Some(Value::Int(n)), _) => Param::Int(n),
+            (_, whole) => match u64::try_from(whole.size) {
+                Ok(size) if !whole.minus => Param::Unsigned(size),
+                _ => Param::Decimal(n.show()),
+            },
+        },
+        Value::Decimal(n) => Param::Decimal(n.show()),
         Value::Text(text) => Param::Text(text.to_string()),
         Value::Bool(truth) => Param::Int(i64::from(*truth)),
         Value::Money { amount, .. } => Param::Int(*amount),
@@ -280,8 +297,7 @@ impl Mysql {
                 params: vec![String::new(); count],
                 columns: Vec::new(),
                 enums: Vec::new(),
-                bool_from_int: true,
-                mysql: true,
+                dialect: super::check::Dialect::Mysql,
             };
             if write {
                 return Ok(description);
@@ -692,7 +708,11 @@ impl Conn {
                 let kind: [u8; 2] = match one {
                     Param::Null => [6, 0],
                     Param::Int(_) => [8, 0],
+                    // The second byte says it has no sign.
+                    Param::Unsigned(_) => [8, 0x80],
                     Param::Text(_) => [253, 0],
+                    Param::Double(_) => [5, 0],
+                    Param::Decimal(_) => [246, 0],
                     Param::Bytes(_) => [252, 0],
                 };
                 body.extend_from_slice(&kind);
@@ -701,7 +721,9 @@ impl Conn {
                 match one {
                     Param::Null => {}
                     Param::Int(n) => body.extend_from_slice(&n.to_le_bytes()),
-                    Param::Text(text) => {
+                    Param::Unsigned(n) => body.extend_from_slice(&n.to_le_bytes()),
+                    Param::Double(n) => body.extend_from_slice(&n.to_le_bytes()),
+                    Param::Text(text) | Param::Decimal(text) => {
                         put_lenenc(&mut body, text.len());
                         body.extend_from_slice(text.as_bytes());
                     }
@@ -767,8 +789,8 @@ fn fixed<const N: usize>(reader: &mut Reader<'_>) -> Result<[u8; N], Failure> {
     Ok(out)
 }
 
-// A column of a row, as the program reads it: a BIGINT whole, a smaller whole number or a float as a number, a DECIMAL
-// and a text as text, a binary column as bytes, and a time as its milliseconds.
+// A column of a row, as the program reads it: a BIGINT whole, a smaller whole number as a number, a float,
+// a DECIMAL and a text as text, a binary column as bytes, and a time as its milliseconds.
 fn binary_cell(reader: &mut Reader<'_>, column: &Column) -> Result<Cell, Failure> {
     let unsigned = column.flags & 32 != 0;
     let number = |n: i64| Cell::Number(Json::Int(n));
@@ -794,8 +816,8 @@ fn binary_cell(reader: &mut Reader<'_>, column: &Column) -> Result<Cell, Failure
                 Cell::Integer(i64::from_le_bytes(bytes))
             }
         }
-        4 => float(f64::from(f32::from_le_bytes(fixed::<4>(reader)?))),
-        5 => float(f64::from_le_bytes(fixed::<8>(reader)?)),
+        4 => Cell::Float(f64::from(f32::from_le_bytes(fixed::<4>(reader)?))),
+        5 => Cell::Float(f64::from_le_bytes(fixed::<8>(reader)?)),
         7 | 10 | 12 => {
             let length = usize::from(reader.byte().map_err(Failure::Link)?);
             let bytes = reader.take(length).map_err(Failure::Link)?;
@@ -824,15 +846,6 @@ fn binary_cell(reader: &mut Reader<'_>, column: &Column) -> Result<Cell, Failure
             }
         }
     })
-}
-
-fn float(n: f64) -> Cell {
-    #[allow(clippy::cast_possible_truncation)]
-    if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0 {
-        Cell::Number(Json::Int(n as i64))
-    } else {
-        Cell::Number(Json::Number(n))
-    }
 }
 
 // RSA with OAEP (RFC 8017), to seal a password with the public key a server sends, as `caching_sha2_password` asks

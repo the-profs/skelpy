@@ -15,3 +15,18 @@ create table skelpy_cases.items (
   flag boolean,
   uid uuid
 );
+create table skelpy_cases.numbers (
+  id int primary key,
+  rate numeric not null,
+  price numeric(10, 2) not null,
+  level double precision not null,
+  near real not null,
+  small smallint not null,
+  big bigint not null,
+  wide numeric(39, 0)
+);
+insert into skelpy_cases.numbers values
+  (1, 0.12345678901234567890123456789012345678, 12.50, 0.30000000000000004, 0.1, 200, 9007199254740993, 340282366920938463463374607431768211455),
+  (2, 'NaN', 1, 1, 1, 1, 1, null),
+  (3, 1, 1, 'Infinity', 1, 1, 1, null),
+  (4, 1, 1, 1, 1, 300, 1, null);

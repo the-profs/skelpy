@@ -461,6 +461,7 @@ fn init_text(item: &ast::Shared) -> String {
     match &item.init.kind {
         ExprKind::List(_) => "a list".into(),
         ExprKind::Int(_) => "Int".into(),
+        ExprKind::Number(value) => value.kind_name(),
         ExprKind::Text(_) | ExprKind::Interp(_) => "Text".into(),
         ExprKind::Bool(_) => "Bool".into(),
         ExprKind::Money { cur, .. } => format!("Money[{}]", cur.to_lowercase()),

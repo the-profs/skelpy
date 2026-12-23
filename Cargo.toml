@@ -30,6 +30,9 @@ skelpy-server = { path = "crates/skelpy-server" }
 skelpy-client = { path = "crates/skelpy-client" }
 # A hash of keys an order of magnitude cheaper than SipHash, seeded at random in each process.
 foldhash = "0.2"
+# The functions of a `Float`, a sine, a logarithm, computed in the program and never by the system's library, so they are
+# the same on every machine: an exact version, since another may give other last digits, and nothing of the processor's own.
+libm = { version = "=0.2.16", default-features = false }
 sha2 = "0.11"
 # The sum of a frame of the log, with the processor's instructions for CRC-32 where it has them.
 crc32fast = "1.5"

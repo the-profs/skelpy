@@ -5,6 +5,7 @@
 //! read the same, by their characters. What is none of these is put after them by its text.
 
 use super::Value;
+use super::number::{Decimal, Fixed, Float};
 use std::cmp::Ordering;
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
@@ -35,6 +36,9 @@ fn rank(value: &Value) -> u8 {
         Value::Int(_) => 2,
         Value::Money { .. } => 3,
         Value::Text(_) => 4,
+        Value::Fixed(_) => 8,
+        Value::Decimal(_) => 9,
+        Value::Float(_) => 10,
         Value::Tag(_) => 5,
         Value::Id(_) => 6,
         _ => 7,
@@ -68,6 +72,9 @@ pub fn compare_for_sort(a: Option<&Value>, b: Option<&Value>, tags: &[String]) -
     }
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Fixed(x), Value::Fixed(y)) => x.cmp(y),
+        (Value::Decimal(x), Value::Decimal(y)) => x.cmp(y),
+        (Value::Float(x), Value::Float(y)) => x.cmp(y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Money { amount: x, currency: cx }, Value::Money { amount: y, currency: cy }) => {
             cx.as_str().cmp(cy.as_str()).then(x.cmp(y))
@@ -109,6 +116,12 @@ pub enum SortKey {
     Id([u8; 16]),
     /// Anything else, by its text.
     Other(String, String),
+    /// A whole number of a fixed size.
+    Fixed(Fixed),
+    /// A decimal.
+    Decimal(Decimal),
+    /// A `Float`.
+    Float(Float),
 }
 
 /// The key of a value of a field, with the tags of the field's kind in the order it declares them.
@@ -123,6 +136,9 @@ pub fn sort_key(value: Option<&Value>, tags: &[String]) -> SortKey {
         Value::None => SortKey::None,
         Value::Bool(held) => SortKey::Bool(*held),
         Value::Int(n) => SortKey::Int(*n),
+        Value::Fixed(n) => SortKey::Fixed(*n),
+        Value::Decimal(n) => SortKey::Decimal(*n),
+        Value::Float(n) => SortKey::Float(*n),
         Value::Money { amount, currency } => {
             let mut code = [0u8; 3];
             code.copy_from_slice(&currency.as_str().as_bytes()[..3]);

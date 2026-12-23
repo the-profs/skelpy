@@ -2,9 +2,10 @@
 //! frame, and asks the hooks and the names for what the code does not hold.
 
 use super::code::{Code, Func, NO_FIELD, Op};
-use super::library::{Bin, bin, checked, chosen, library, mean, order, parse_int};
+use super::library::{Bin, bin, checked, chosen, library, mean, of_kind, one, order};
 use super::{Global, Hooks, Names, Stop};
 use crate::text;
+use crate::value::number::Float;
 use crate::value::tree::Cursor;
 use crate::value::{Rec, Shape, Value};
 use std::sync::Arc;
@@ -268,14 +269,8 @@ impl Machine {
                     let held = self.pop().is_truthy();
                     self.stack.push(Value::Bool(if matches!(op, Op::Not) { !held } else { held }));
                 }
-                Op::Neg => {
-                    let value = match self.pop() {
-                        Value::Money { amount, currency } => {
-                            Value::Money { amount: checked(amount.checked_neg(), "-")?, currency }
-                        }
-                        Value::Int(n) => Value::Int(checked(n.checked_neg(), "-")?),
-                        _ => return Err(Stop::said("neg expects int")),
-                    };
+                Op::One(op) => {
+                    let value = one(op, &self.pop())?;
                     self.stack.push(value);
                 }
                 Op::Bin(op) => {
@@ -284,6 +279,12 @@ impl Machine {
                     // Two whole numbers, the most of what a program works out, are worked out in place.
                     if let (Value::Int(x), Value::Int(y)) = (&*top, &b)
                         && let Some(n) = int_bin(op, *x, *y)
+                    {
+                        *top = n?;
+                        continue;
+                    }
+                    if let (Value::Float(x), Value::Float(y)) = (&*top, &b)
+                        && let Some(n) = float_bin(op, *x, *y)
                     {
                         *top = n?;
                         continue;
@@ -432,16 +433,9 @@ impl Machine {
                     let id = Value::id_of_hex(&text::trim(&given).to_lowercase());
                     self.stack.push(id.map_or(Value::None, |id| Value::Some(Arc::new(id))));
                 }
-                Op::IntGuard { int, text } => {
-                    if run.names.value(Global { at: int, name: "Int" }).is_some() {
-                        return Err(Stop::said(&*code.strs[text as usize]));
-                    }
-                }
-                Op::IntParse => {
-                    let Value::Text(given) = self.pop().reveal().clone() else {
-                        return Err(Stop::said("Int.parse takes a Text"));
-                    };
-                    self.stack.push(parse_int(&given));
+                Op::OfKind { kind, asks } => {
+                    let value = of_kind(kind, asks, self.pop().reveal())?;
+                    self.stack.push(value);
                 }
                 Op::Short => {
                     let short = self.pop().short().ok_or_else(|| Stop::said("short is asked of an Id"))?;
@@ -558,6 +552,12 @@ impl Machine {
                             *x = n;
                             continue;
                         }
+                        if let (Value::Float(x), Value::Float(y)) = (&mut total, held)
+                            && let Some(n) = Float::of(x.get() + y.get())
+                        {
+                            *x = n;
+                            continue;
+                        }
                         total = bin(Bin::Add, &total, held)?;
                     }
                     self.stack.push(total);
@@ -579,6 +579,12 @@ impl Machine {
                         && let Some(n) = int_bin(Bin::Add, *x, *y)
                     {
                         *held = n?;
+                        continue;
+                    }
+                    if let (Value::Float(x), Value::Float(y)) = (&mut *held, &value)
+                        && let Some(n) = Float::of(x.get() + y.get())
+                    {
+                        *x = n;
                         continue;
                     }
                     let before = std::mem::take(held);
@@ -686,8 +692,33 @@ fn int_bin(op: Bin, x: i64, y: i64) -> Option<Result<Value, Stop>> {
         Bin::Ge => held(x >= y),
         Bin::Eq => held(x == y),
         Bin::Ne => held(x != y),
+        // A division by zero is said by `bin`.
+        Bin::Div if y != 0 => Some(checked(x.checked_div(y), "/").map(Value::Int)),
+        Bin::Rem if y != 0 => Some(Ok(Value::Int(x.wrapping_rem(y)))),
+        Bin::BitAnd => Some(Ok(Value::Int(x & y))),
+        Bin::BitOr => Some(Ok(Value::Int(x | y))),
+        Bin::BitXor => Some(Ok(Value::Int(x ^ y))),
         _ => None,
     }
+}
+
+// An operator of two `Float`s, as `bin` works it out, or none for one it is left to: a division, and a result that is
+// not finite, which it says.
+fn float_bin(op: Bin, x: Float, y: Float) -> Option<Result<Value, Stop>> {
+    let held = |held: bool| Some(Ok(Value::Bool(held)));
+    let result = match op {
+        Bin::Add => x.get() + y.get(),
+        Bin::Sub => x.get() - y.get(),
+        Bin::Mul => x.get() * y.get(),
+        Bin::Lt => return held(x < y),
+        Bin::Gt => return held(x > y),
+        Bin::Le => return held(x <= y),
+        Bin::Ge => return held(x >= y),
+        Bin::Eq => return held(x == y),
+        Bin::Ne => return held(x != y),
+        _ => return None,
+    };
+    Float::of(result).map(|n| Ok(Value::Float(n)))
 }
 
 // Whether a row of the relation ties the person to the row: one whose field `by` names the row, whose `person` is the

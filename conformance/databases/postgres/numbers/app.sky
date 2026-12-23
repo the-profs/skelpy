@@ -1,0 +1,44 @@
+// The kinds of numbers in the columns of a database: each read in the kind it is kept in, and found by its value.
+record Reading {
+  id: Int
+  rate: Decimal
+  price: Decimal
+  level: Float
+  near: Float
+  small: u8
+  big: u64
+  wide: Option[u128]
+}
+record Wrong {
+  id: Text
+  rate: Float
+  price: Int
+  level: Decimal
+  near: u8
+  big: Float
+  wide: u128
+}
+secret shop = postgres(env("SKELPY_TEST_POSTGRES"))
+effect reading(shop: secret, id: Int) -> Option[Reading] {
+  allow anyone
+  shop.one[Reading]("select id, rate, price, level, near, small, big, wide from skelpy_cases.numbers where id = $1", id)
+}
+effect found(shop: secret, rate: Decimal, level: Float, big: u64, wide: u128) -> List[Reading] {
+  allow anyone
+  shop.query[Reading]("select id, rate, price, level, near, small, big, wide from skelpy_cases.numbers where rate = $1 and level = $2 and big = $3 and wide = $4", rate, level, big, wide)
+}
+effect wrong(shop: secret) -> List[Wrong] {
+  allow anyone
+  shop.query[Wrong]("select id, rate, price, level, near, big, wide from skelpy_cases.numbers")
+}
+effect swapped(shop: secret, rate: Decimal, level: Float, big: u64) -> List[Reading] {
+  allow anyone
+  shop.query[Reading]("select id, rate, price, level, near, small, big, wide from skelpy_cases.numbers where rate = $2 and level = $1 and small < $1 and near = $3", rate, level, big)
+}
+effect raise(shop: secret, id: Int, rate: Decimal, level: Float, big: u64, wide: Option[u128]) {
+  allow anyone
+  after 0.ms shop.exec("update skelpy_cases.numbers set rate = $2, level = $3, big = $4, wide = $5 where id = $1", id, rate, level, big, wide) key id else no(id)
+}
+effect no(id: Int) {
+  allow caller == clock
+}

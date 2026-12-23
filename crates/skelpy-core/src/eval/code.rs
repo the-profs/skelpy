@@ -2,10 +2,11 @@
 //! function, a list of operations on a stack of values, whose names are places in the function's frame. The names it
 //! does not make, the shared state and what the server or the window gives, it reads by their names (`Names`).
 
-use super::library::{Bin, Lib};
+use super::library::{Asks, Bin, Lib};
 use super::{Read, Site, Totalled};
 use crate::check::program::Program;
 use crate::syntax::ast::{Aggregate, Expr, ExprKind, Part, Pattern, SType, Unop};
+use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -60,8 +61,8 @@ pub(crate) enum Op {
     Truth,
     /// `not`.
     Not,
-    /// `-`.
-    Neg,
+    /// `-` or `~`.
+    One(OneOp),
     /// An operator of the two values on top.
     Bin(Bin),
     /// Stops with the text when the code does not run on the server.
@@ -108,10 +109,8 @@ pub(crate) enum Op {
     IdNew,
     /// `Id.parse(text)`.
     IdParse,
-    /// Stops with the text when `Int`, the name, names a value.
-    IntGuard { int: u32, text: u32 },
-    /// `Int.parse(text)`.
-    IntParse,
+    /// `K.of(x)`, `K.holds(x)`, `K.parse(text)`, and `K.wrap(x)`, of a kind of number.
+    OfKind { kind: Number, asks: Asks },
     /// `id.short()`.
     Short,
     /// A method of the library, of the values on top; stops with the name when the value is not of its kind.
@@ -496,6 +495,9 @@ impl Builder<'_> {
                 }
                 Err(_) => self.fail(format!("{n} gives a number outside 64 bits")),
             },
+            // A number the checker did not read is one of a program it refused.
+            ExprKind::Literal(literal) => self.fail(format!("{} is of no kind", literal.text)),
+            ExprKind::Number(value) => self.push(value.clone()),
             ExprKind::Text(text) => {
                 let at = self.code.constant(Value::text(text.as_str()));
                 self.op(Op::Text(at));
@@ -613,7 +615,11 @@ impl Builder<'_> {
             }
             ExprKind::Unop { op, a } => {
                 self.expr(a);
-                self.op(if *op == Unop::Not { Op::Not } else { Op::Neg });
+                self.op(match op {
+                    Unop::Not => Op::Not,
+                    Unop::Neg => Op::One(OneOp::Neg),
+                    Unop::Bits => Op::One(OneOp::Not),
+                });
             }
             ExprKind::Binop { op, a, b } => match op.as_str() {
                 "and" => {
@@ -741,6 +747,7 @@ impl Builder<'_> {
         let start = match init {
             None => Some(Value::Int(0)),
             Some(Expr { kind: ExprKind::Int(n), .. }) => i64::try_from(*n).ok().map(Value::Int),
+            Some(Expr { kind: ExprKind::Number(value), .. }) => Some(value.clone()),
             Some(Expr { kind: ExprKind::Money { cents, cur }, .. }) => {
                 Currency::of(cur).map(|currency| Value::Money { amount: *cents, currency })
             }
@@ -919,6 +926,15 @@ impl Builder<'_> {
             self.op(Op::Outside { method, kind, n, personal });
             return;
         }
+        // A kind of number asked of one value, unless a name of the body is called as the kind is.
+        if let [value] = args
+            && let Some(kind) = recv_name.filter(|name| self.local(name).is_none()).and_then(Number::of)
+            && let Some(asks) = Asks::of(name)
+        {
+            self.expr(value);
+            self.op(Op::OfKind { kind, asks });
+            return;
+        }
         match (name, args, recv_name) {
             ("verify", [text], _) => {
                 self.expr(recv);
@@ -931,14 +947,6 @@ impl Builder<'_> {
             ("parse", [text], Some("Id")) => {
                 self.expr(text);
                 self.op(Op::IdParse);
-            }
-            // `Int.parse` unless the program names a value `Int`, which the checker does not let it.
-            ("parse", [text], Some("Int")) if self.local("Int").is_none() => {
-                let unknown = self.code.str(unknown);
-                let int = self.code.global("Int");
-                self.op(Op::IntGuard { int, text: unknown });
-                self.expr(text);
-                self.op(Op::IntParse);
             }
             ("short", [], _) => {
                 self.expr(recv);

@@ -3,6 +3,10 @@
 //! what the server says of a statement it refuses; and, when `SKELPY_TEST_TLS` names the folder of the certificates
 //! `conformance/databases/certs.sh` wrote and the server holds, each mode of TLS.
 
+#[path = "common/numbers.rs"]
+mod numbers;
+
+use numbers::{number, number_read};
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
 use skelpy_runtime::outside::Written;
@@ -60,6 +64,93 @@ fn rows_of_every_kind_come_back_and_a_write_runs_once_by_its_key() {
     assert!(matches!(wrote, Err(Failure::Server { .. })), "{wrote:?}");
     let more = db.read("select n from generate_series(1, 1001) as n", &[], 1000).expect("it reads");
     assert_eq!(more.len(), 1001);
+    assert_eq!(
+        db.exec(&format!("drop schema {schema} cascade"), &[], &format!("{schema}-drop"), "h"),
+        Ok(Written::Done)
+    );
+}
+
+#[test]
+fn a_number_of_each_kind_is_kept_by_the_column_it_is_written_to() {
+    let Some(url) = url() else { return };
+    let schema = format!("skelpy_numbers_{}", std::process::id());
+    let mut db = Postgres::new(&url).expect("the address reads");
+    let columns = "id int primary key, worth numeric, price numeric(10, 2), level double precision, near real, big bigint, wide numeric(39, 0)";
+    for (key, sql) in [
+        ("schema", format!("create schema {schema}")),
+        ("table", format!("create table {schema}.t ({columns})")),
+        (
+            "strange",
+            format!(
+                "insert into {schema}.t (id, worth, level, near) values (2, 'NaN', 'NaN', 'Infinity'), (3, 1e-40, '-0', '-Infinity')"
+            ),
+        ),
+    ] {
+        assert_eq!(db.exec(&sql, &[], &format!("{schema}-{key}"), "h"), Ok(Written::Done));
+    }
+    // What a row holds of a column, read as a kind.
+    let read = |db: &mut Postgres, kind: &str, column: &str, condition: &str, values: &[Value]| {
+        let sql = format!("select {column} as n from {schema}.t where {condition}");
+        number_read(kind, &db.read(&sql, values, 10).expect("it reads"))
+    };
+    let insert = format!("insert into {schema}.t values (1, $1, $2, $3, $4, $5, $6)");
+    let given = [
+        number("Decimal", "0.12345678901234567890123456789012345678"),
+        number("Decimal", "12.50"),
+        number("Float", "0.30000000000000004"),
+        number("Float", "0.1"),
+        number("u64", "9223372036854775807"),
+        number("u128", "340282366920938463463374607431768211455"),
+    ];
+    assert_eq!(db.exec(&insert, &given, &format!("{schema}-row"), "h"), Ok(Written::Done));
+    for (at, (kind, column)) in [
+        ("Decimal", "worth"),
+        ("Decimal", "price"),
+        ("Float", "level"),
+        ("Float", "near"),
+        ("u64", "big"),
+        ("u128", "wide"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // A real is the 32 bits nearest to what it was given, as the database itself widens it.
+        let want = if column == "near" { number("Float", "0.10000000149011612") } else { given[at].clone() };
+        let condition = format!("{column} = $1 and id = 1");
+        let found = read(&mut db, kind, column, &condition, std::slice::from_ref(&given[at]));
+        assert_eq!(found, Ok(want), "{kind} of {column}, found by its value");
+    }
+    // The zeros a numeric of two places writes are no part of the number, and a whole one is whole.
+    assert_eq!(read(&mut db, "Decimal", "sum(price)", "id = 1", &[]), Ok(number("Decimal", "12.5")));
+    assert_eq!(read(&mut db, "u8", "price * 2", "id = 1", &[]), Ok(number("u8", "25")));
+    assert_eq!(read(&mut db, "Decimal", "big", "id = 1", &[]), Ok(number("Decimal", "9223372036854775807")));
+    assert_eq!(read(&mut db, "Option[Decimal]", "price", "id = 2", &[]), Ok(Value::None));
+    for (kind, column, id, said) in [
+        ("Decimal", "worth", 2, "\"NaN\""),
+        ("Float", "level", 2, "NaN, which is no number"),
+        ("Float", "near", 2, "Infinity, which is not finite"),
+        ("Float", "near", 3, "-Infinity, which is not finite"),
+        ("Decimal", "worth", 3, "the number 0.0000000000000000000000000000000000000001, which Decimal does not hold"),
+        ("Float", "big", 1, "the number 9223372036854775807, which Float does not hold"),
+        ("u8", "big", 1, "the number 9223372036854775807, which u8 does not hold"),
+        ("u64", "wide", 1, "the number 340282366920938463463374607431768211455, which u64 does not hold"),
+        ("Decimal", "level", 1, "the number 0.30000000000000004, a float, which is not exact"),
+    ] {
+        let found = read(&mut db, kind, column, &format!("id = {id}"), &[]);
+        assert_eq!(found, Err(format!("n is {said}, where {kind} is asked for")), "{column} of {id}");
+    }
+    assert_eq!(read(&mut db, "Float", "level", "id = 3", &[]), Ok(number("Float", "0")), "there is one zero");
+    // A number a bigint does not hold is refused by the database, for good.
+    let past = db.exec(
+        &format!("update {schema}.t set big = $1"),
+        &[number("u64", "9223372036854775808")],
+        &format!("{schema}-past"),
+        "h",
+    );
+    assert!(matches!(&past, Err((why, false)) if why.ends_with("(22003)")), "{past:?}");
+    // Every digit of a float comes back, whatever the server is set to.
+    let digits = db.read("select current_setting('extra_float_digits') as n", &[], 1).expect("it reads");
+    assert_eq!(number_read("Int", &digits), Ok(Value::Int(3)));
     assert_eq!(
         db.exec(&format!("drop schema {schema} cascade"), &[], &format!("{schema}-drop"), "h"),
         Ok(Written::Done)

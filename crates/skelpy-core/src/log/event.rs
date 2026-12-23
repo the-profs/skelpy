@@ -9,10 +9,13 @@ use std::sync::Arc;
 
 /// The newest format of the log this build reads and writes: 1, a log of 0.2.0, which says none; 2, the people of the
 /// devices, the ids of calls, and the tokens hashed; 3, the salt; 4, each person's value sealed with their key, kept
-/// apart; 5, the archive of a store, sealed by its chain.
-pub const LOG_FORMAT: i64 = 5;
+/// apart; 5, the archive of a store, sealed by its chain; 6, the numbers of the kinds besides `Int`.
+pub const LOG_FORMAT: i64 = 6;
 
-/// The format of a log that has no archive, which this build writes as it was written before there was one.
+/// The format of a log that has an archive and no number of a kind besides `Int`.
+pub const ARCHIVE_FORMAT: i64 = 5;
+
+/// The format of a log that has neither, which this build writes as it was written before there were.
 pub const STORE_FORMAT: i64 = 4;
 
 /// What the key of a gate's call of an event that took a message begins with.

@@ -229,8 +229,7 @@ fn describe_in(conn: &mut Conn, statement: &str, write: bool) -> Result<super::c
         params: params.clone(),
         columns: Vec::new(),
         enums: enums.into_iter().map(|(_, name, _)| name).collect(),
-        bool_from_int: false,
-        mysql: false,
+        dialect: super::check::Dialect::Postgres,
     };
     if write {
         return Ok(description);
@@ -298,7 +297,7 @@ fn plain(sql: &str) -> &str {
 /// A value that is no parameter of a query, a list or a record.
 pub fn param(value: &Value) -> Result<Option<String>, String> {
     Ok(match value {
-        Value::Int(n) => Some(n.to_string()),
+        Value::Int(_) | Value::Fixed(_) | Value::Decimal(_) | Value::Float(_) => Some(value.show()),
         Value::Text(text) => Some(text.to_string()),
         Value::Bool(truth) => Some(truth.to_string()),
         Value::Money { amount, .. } => Some(amount.to_string()),
@@ -334,20 +333,17 @@ mod oid {
     pub const JSONB: u32 = 3802;
 }
 
-// What a column's text holds, as the program reads it: a whole number of 64 bits as one, a smaller one or a float as a
-// number, a truth, bytes, a time as its milliseconds, and anything else, a numeric, a uuid, a text, an enum, as text.
+// What a column's text holds, as the program reads it: a whole number of 64 bits as one, a smaller one as a number, a
+// float, a truth, bytes, a time as its milliseconds, and anything else, a numeric, a uuid, a text, an enum, as text.
 fn cell(kind: u32, text: &[u8]) -> Cell {
     let text = String::from_utf8_lossy(text).into_owned();
     match kind {
         oid::BOOL => Cell::Bool(text == "t"),
         oid::INT8 => text.parse().map_or(Cell::Text(text), Cell::Integer),
         oid::INT2 | oid::INT4 | oid::OID => text.parse().map_or(Cell::Text(text), |n| Cell::Number(Json::Int(n))),
-        oid::FLOAT4 | oid::FLOAT8 => match text.parse::<f64>() {
-            #[allow(clippy::cast_possible_truncation)]
-            Ok(n) if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0 => Cell::Number(Json::Int(n as i64)),
-            Ok(n) => Cell::Number(Json::Number(n)),
-            Err(_) => Cell::Text(text),
-        },
+        // A real is the 32-bit number its text is nearest to, which a double holds whole.
+        oid::FLOAT4 => text.parse::<f32>().map_or(Cell::Text(text), |n| Cell::Float(f64::from(n))),
+        oid::FLOAT8 => text.parse::<f64>().map_or(Cell::Text(text), Cell::Float),
         oid::BYTEA => {
             let digits = text.strip_prefix("\\x").unwrap_or(&text);
             let bytes = (0..digits.len() / 2)
@@ -432,6 +428,8 @@ impl Conn {
             ("DateStyle", "ISO"),
             ("TimeZone", "UTC"),
             ("statement_timeout", statement.as_str()),
+            // Every digit of a float, which a server or its database may be set to round.
+            ("extra_float_digits", "3"),
         ];
         if read_only {
             startup.push(("default_transaction_read_only", "on"));

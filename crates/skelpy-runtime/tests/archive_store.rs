@@ -461,15 +461,19 @@ fn a_segment_of_no_frames_moved_into_the_archive_is_damage_and_not_sealed_foreve
 }
 
 // A root of the format of a log with an archive that says no archive is refused; one of format 4 without one is a root
-// written before its store had an archive.
+// written before its store had an archive, and one of format 6 says that there is none.
 #[test]
-fn a_root_of_format_5_without_its_archive_is_refused() {
+fn a_root_of_a_format_that_says_its_archive_is_refused_without_it() {
     let base = folder("format-5");
     let path = base.join("app.sky.log");
     let mut store = store(&path, 200, true);
-    store.write_root(&record(vec![("k", Value::text("skelpy-log")), ("format", Value::Int(5))])).expect("the root");
+    for format in [5, 6] {
+        store
+            .write_root(&record(vec![("k", Value::text("skelpy-log")), ("format", Value::Int(format))]))
+            .expect("the root");
+        assert!(Store::open(&path, Reading::Look).is_err(), "{format}");
+    }
     drop(store);
     assert!(Store::open(&path, Reading::FromCheckpoint).is_err());
-    assert!(Store::open(&path, Reading::Look).is_err());
     let _ = std::fs::remove_dir_all(&base);
 }

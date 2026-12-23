@@ -138,9 +138,52 @@ record Order {
 
 `caller` is the identity of whoever is calling. A window has a cookie, and the cookie is who it is: the same cookie is the same `Id` today, tomorrow, and after the server restarts. The log keeps a hash of the cookie, not the cookie, so a copy of the log is not a way into anyone's account. The cookie is set by the first answer a window gets, the page or the socket, and it is `Secure` when that request came over https, directly or through a proxy that the server trusts (`SKELPY_TRUST_PROXY=1`) and that says so in `x-forwarded-proto`. A server reached by a name over plain http says once that its cookie cannot be `Secure`. A second browser, or a cleared cookie, is a new person, unless the person says otherwise at `/account`: one device shows a code, and the other types it and is the same person from then on. A code works once and runs out in five minutes. `/account` lists the person's devices, with when the server last saw each, and signs out one, or all the others at once. An `Id` is never given twice, not to two people and not to two rows made with `Id.new()`, and a restart does not change that.
 
-`Money` is an integer number of minor units. `120 eur` is 1.20 EUR. There is no float literal: money that cannot be written as cents cannot be written.
+`Money` is an integer number of minor units. `120 eur` is 1.20 EUR, and `1.5 eur` does not compile: money that cannot be written as cents cannot be written.
 
-`Int` is a 64-bit integer. On the device it is a `BigInt`, not a JavaScript number.
+A number that is not money is of the kind that holds it:
+
+- `Int`, a 64-bit integer, is for what is counted: seats, stock, a turn. On the device it is the same 64 bits, not a JavaScript number.
+- `Decimal` is for what a person writes with a point and expects back as written: a tax rate, a weight, a quantity. `0.1 + 0.2` is `0.3`. It has up to 38 digits, and nothing rounds it but a method that says how.
+- `Float` is for what is measured or worked out with a root or a sine: a temperature, a position, a distance. It is fast and holds very large and very small numbers, each to the nearest it has, so `1e-1 + 2e-1` is `0.30000000000000004`. An amount never meets one.
+- `u8`, `i32`, `u64`, and the others of a fixed size are for what comes in that many bits: a register of a device, a field of a protocol, a hash. `&`, `|`, `^`, `~`, `<<`, and `>>` work on their bits, and on an `Int`'s.
+
+```sky
+record Weighing {
+  id: Id
+  grams: Decimal
+  total: Money[eur]
+}
+
+shared weighings: List[Weighing] = []
+shared vat = 0.22
+
+pure price(per_kilo: Money[eur], grams: Decimal) -> Money[eur] {
+  per_kilo.times(grams.divide(1000, 6, "half_even"), "half_even")
+}
+pure with_vat(net: Money[eur]) -> Money[eur] { net + net.times(vat, "half_even") }
+
+// The scale sends its state in one byte: bit 0 says that the weight is still, bit 1 that it is too much.
+pure steady(state: u8) -> Bool { state & 1 == 1 and state >> 1 & 1 == 0 }
+
+effect weigh(state: u8, grams: Decimal) {
+  allow anyone
+  if not steady(state) {
+    reject "wait for the scale"
+  }
+  let id = Id.new()
+  weighings[id] <- Weighing { id: id, grams: grams, total: with_vat(price(1250 eur, grams)) }
+}
+
+test "a weight is priced to the cent, once it is still" {
+  session anna
+  weigh(0b10, 200) as anna
+  expect reject "wait for the scale"
+  weigh(1, 312.5) as anna
+  expect sum(weighings, 0 eur) { w in w.total } == 477 eur
+}
+```
+
+At 12.50 EUR a kilo, 312.5 grams are 3.90625 EUR, and `times` says how that is rounded to the cent. A number written takes the kind of its place, so `weigh(1, 312.5)` gives a `u8` and a `Decimal`, and `divide(1000, ...)` a `Decimal`. A value never changes its kind so: `grams * count`, with `count` an `Int`, does not compile, and `grams * Decimal.of(count)` does. A result that its kind does not hold stops the effect, and nothing is written. [The reference](reference.md#numbers) has every operator and method.
 
 The kinds are checked when the program loads. `count <- "a"` where `count` is an `Int`, `Item { id: caller }` where `Item` has more fields, `price: 1 usd` where the field is `Money[eur]`, `if count { ... }`, and `buy("x")` where `buy` takes an `Id` do not compile, and the message gives the line and the two kinds. What the program does not fix, such as the rows of a collection that nothing writes into, is left open and is not refused. [The reference](reference.md#what-the-compiler-checks) lists what is checked and what is not.
 
@@ -175,7 +218,7 @@ export effect open_room(title: Text, seats: Int) {
 </template>
 ```
 
-The form sends `open_room` once a press, and Enter in either input presses it. `seats` is an `Int`, so what is typed is read as a whole number; "twelve" marks the input `aria-invalid` and is never sent. When the room is opened, the inputs go back to `""` and `1`; when it is refused, they keep what was typed and the reason appears. `examples/rooms` is a form of this kind.
+The form sends `open_room` once a press, and Enter in either input presses it. `seats` is an `Int`, as its start `1` is, so what is typed is read as a whole number, and one that started at `0.5` would read a `Decimal`; "twelve" marks the input `aria-invalid` and is never sent. When the room is opened, the inputs go back to `""` and `1`; when it is refused, they keep what was typed and the reason appears. `examples/rooms` is a form of this kind.
 
 ## Tests
 

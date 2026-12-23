@@ -4,13 +4,14 @@
 use super::ast;
 use super::ast::next_id;
 use super::ast::{
-    Action, Aggregate, Alias, Arg, CallPurpose, CallRef, Daily, Expr, ExprKind, Field, FieldValue, ForHead, GateCall,
-    Item, ItemKind, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param, Part, Path, Pattern,
-    Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName, WidgetEvent,
+    Action, Aggregate, Alias, Arg, CallPurpose, CallRef, Daily, Expr, ExprKind, Field, FieldValue, ForHead, Form,
+    GateCall, Item, ItemKind, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param, Part, Path,
+    Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName, WidgetEvent,
 };
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, lex, prec, read_source};
 use super::show::{quoted, show_expr, show_type};
 use crate::errors::{CompileError, Replace, Result, Span};
+use crate::value::number::Number;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -437,6 +438,7 @@ impl Parser {
             TokKind::Eof => "end of file".to_string(),
             TokKind::Id(s) | TokKind::Kw(s) | TokKind::Sym(s) => s.clone(),
             TokKind::Num(n) => n.to_string(),
+            TokKind::Literal(n) => n.text.clone(),
             TokKind::Str { s, .. } => format!("\"{s}\""),
         }
     }
@@ -492,6 +494,10 @@ impl Parser {
                 self.i += 1;
                 Ok(n)
             }
+            TokKind::Literal(ref n) => match n.form {
+                Form::Whole => fail(&self.peek().span, format!("{} is larger than an Int holds, {}", n.text, i64::MAX)),
+                _ => fail(&self.peek().span, format!("expected a whole number, found {}", n.text)),
+            },
             _ => fail(&self.peek().span, "expected a number"),
         }
     }
@@ -838,7 +844,8 @@ impl Parser {
         }
         self.eat_sym("[")?;
         let kind = self.type_in()?;
-        let named = starts_upper(kind.name.rsplit('.').next().unwrap_or(&kind.name));
+        let own = kind.name.rsplit('.').next().unwrap_or(&kind.name);
+        let named = starts_upper(own) || Number::of(own).is_some();
         if !named || !self.is_sym("]") || !self.sym_at(1, "(") {
             self.i = start;
             return Ok(None);
@@ -2693,12 +2700,18 @@ impl Parser {
                 left = Expr { span: op.span, kind, level, id: next_id() };
                 continue;
             }
+            // Two `>` side by side shift bits; apart, or in a kind, each is its own.
+            let shifts = op.kind == TokKind::Sym(">".into())
+                && self.sym_at(1, ">")
+                && self.peek_at(1).span.line == op.span.line
+                && self.peek_at(1).span.col == op.span.col + 1;
             let text = match &op.kind {
+                _ if shifts => ">>".to_string(),
                 TokKind::Sym(s) | TokKind::Kw(s) => s.clone(),
                 _ => String::new(),
             };
             let Some(p) = prec(&text).filter(|p| *p >= min) else { break };
-            self.i += 1;
+            self.i += if shifts { 2 } else { 1 };
             let right = self.bin(p + 1)?;
             let level = deeper(op.span.clone(), ExprKind::None, &[&left, &right])?.level;
             left = Expr {
@@ -2712,8 +2725,12 @@ impl Parser {
     }
 
     fn unary(&mut self) -> Result<Expr> {
-        if self.is_kw("not") || self.is_sym("-") {
-            let op = if self.is_kw("not") { Unop::Not } else { Unop::Neg };
+        if self.is_kw("not") || self.is_sym("-") || self.is_sym("~") {
+            let op = match self.is_kw("not") {
+                true => Unop::Not,
+                false if self.is_sym("-") => Unop::Neg,
+                false => Unop::Bits,
+            };
             let span = self.peek().span.clone();
             self.i += 1;
             let a = self.enter(Parser::unary)?;
@@ -2897,6 +2914,27 @@ impl Parser {
             }
             return Ok(plain(t.span, ExprKind::Int(i128::from(n))));
         }
+        if let TokKind::Literal(literal) = &t.kind {
+            self.i += 1;
+            if let Some(word) = self.word_at(0)
+                && three_letters(word)
+                && !NOT_CURRENCIES.contains(&word)
+                && self.on_line()
+                && !["(", "=", "<-", ".", "{"].iter().any(|s| self.sym_at(1, s))
+            {
+                return match literal.form {
+                    Form::Whole => {
+                        fail(&t.span, format!("{} is larger than an amount holds, {}", literal.text, i64::MAX))
+                    }
+                    _ => fail_help(
+                        &t.span,
+                        "an amount is written in the smallest unit of its currency, a whole number",
+                        format!("1050 {word} is 10.50 of it"),
+                    ),
+                };
+            }
+            return Ok(plain(t.span, ExprKind::Literal(literal.clone())));
+        }
         if matches!(t.kind, TokKind::Str { .. }) {
             return self.text_expr();
         }
@@ -2995,7 +3033,8 @@ impl Parser {
     fn continues_expr(&self) -> bool {
         match &self.peek().kind {
             TokKind::Sym(s) => {
-                ["+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">=", ".", "["].contains(&s.as_str())
+                ["+", "-", "*", "/", "%", "&", "|", "^", "<<", "==", "!=", "<", ">", "<=", ">=", ".", "["]
+                    .contains(&s.as_str())
             }
             TokKind::Kw(k) => k == "and" || k == "or" || k == "is",
             _ => false,
@@ -3157,6 +3196,7 @@ impl Parser {
             .iter()
             .map(|tok| match &tok.kind {
                 TokKind::Num(n) => n.to_string(),
+                TokKind::Literal(n) => n.text.clone(),
                 TokKind::Id(word) | TokKind::Kw(word) | TokKind::Sym(word) => word.clone(),
                 _ => String::new(),
             })

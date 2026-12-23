@@ -4,6 +4,7 @@
 //! values when it has some, which the window keeps for it.
 
 use crate::syntax::ast::{Action, Attr, Expr, ExprKind, Part, Pattern, Ui, UiKind, Unop};
+use crate::value::number::Number;
 use crate::value::{Rec, Value};
 use std::sync::Arc;
 
@@ -88,7 +89,7 @@ pub fn one_ui(node: &Ui) -> Value {
             (
                 "model",
                 el.model.as_ref().map_or(Value::None, |(name, _)| {
-                    rec(vec![("name", text(name)), ("kind", text(if el.model_int { "Int" } else { "Text" }))])
+                    rec(vec![("name", text(name)), ("kind", text(el.model_number.map_or("Text", Number::name)))])
                 }),
             ),
             ("scroll", text(el.scroll.as_deref().unwrap_or(""))),
@@ -171,6 +172,9 @@ pub fn expr_value(e: &Expr) -> Value {
     match &e.kind {
         // The checker holds a number to 64 bits.
         ExprKind::Int(n) => node("int", vec![("n", i64::try_from(*n).map_or(Value::None, Value::Int))]),
+        // The checker says the kind of every number a program writes.
+        ExprKind::Literal(n) => node("number", vec![("n", text(&n.text))]),
+        ExprKind::Number(n) => node("number", vec![("n", n.clone())]),
         ExprKind::Text(s) => node("text", vec![("s", text(s))]),
         ExprKind::Interp(parts) => node("interp", vec![("parts", parts_value(parts))]),
         ExprKind::Bool(v) => node("bool", vec![("v", Value::Bool(*v))]),
@@ -195,6 +199,7 @@ pub fn expr_value(e: &Expr) -> Value {
             let op = match op {
                 Unop::Not => "not",
                 Unop::Neg => "neg",
+                Unop::Bits => "bits",
             };
             node("unop", vec![("op", text(op)), ("a", expr_value(a))])
         }
@@ -279,6 +284,7 @@ pub fn expr_of(v: &Value) -> Expr {
             Some(Value::Int(n)) => i128::from(*n),
             _ => 0,
         }),
+        "number" => ExprKind::Number(v.field("n").cloned().unwrap_or_default()),
         "text" => ExprKind::Text(text_at("s", "")),
         "interp" => ExprKind::Interp(parts_of(v.field("parts"))),
         "bool" => ExprKind::Bool(matches!(v.field("v"), Some(Value::Bool(true)))),
@@ -295,7 +301,14 @@ pub fn expr_of(v: &Value) -> Expr {
         "offline" => ExprKind::Offline,
         "phrase" => ExprKind::Phrase { set: text_at("set", ""), key: text_at("key", ""), args: args("args") },
         "forgotten" => ExprKind::Forgotten(boxed("subject")),
-        "unop" => ExprKind::Unop { op: if text_at("op", "") == "neg" { Unop::Neg } else { Unop::Not }, a: boxed("a") },
+        "unop" => {
+            let op = match text_at("op", "").as_str() {
+                "neg" => Unop::Neg,
+                "bits" => Unop::Bits,
+                _ => Unop::Not,
+            };
+            ExprKind::Unop { op, a: boxed("a") }
+        }
         "binop" => ExprKind::Binop { op: text_at("op", "+"), a: boxed("a"), b: boxed("b") },
         "preview" => ExprKind::Preview { name: text_at("name", ""), args: args("args") },
         "field" => ExprKind::Field { a: boxed("a"), name: text_at("name", ""), at: None, rec: None, blank: None },

@@ -1,5 +1,6 @@
 //! The bytes of a value (docs/spec/values.md): a byte that says its kind, then what the kind holds, little-endian.
 
+use super::number::{Decimal, Fixed, Float, Width};
 use super::{Currency, Locked, Personal, Rec, Value};
 use std::sync::Arc;
 
@@ -20,6 +21,9 @@ const SEALED: u8 = 13;
 const LOCKED: u8 = 14;
 const PERSONAL_UNTIL: u8 = 15;
 const LOCKED_UNTIL: u8 = 16;
+const FIXED: u8 = 17;
+const DECIMAL: u8 = 18;
+const FLOAT: u8 = 19;
 
 /// How deep the bytes of a value may nest, each list, record, `some`, and person's value one level: deeper bytes are
 /// not a value, and a value deeper has no bytes. It bounds what a window, a node, or a file can make a reader walk, so
@@ -200,6 +204,19 @@ fn written(value: &Value, out: &mut impl Sink, depth: usize) -> Result<(), TooLo
             out.byte(INT);
             out.put(&n.to_le_bytes());
         }
+        Value::Fixed(n) => {
+            out.put(&[FIXED, n.width().code()]);
+            out.put(n.bytes());
+        }
+        Value::Decimal(n) => {
+            let (units, scale) = n.parts();
+            out.put(&[DECIMAL, scale]);
+            out.put(&units.to_le_bytes());
+        }
+        Value::Float(n) => {
+            out.byte(FLOAT);
+            out.put(&n.get().to_le_bytes());
+        }
         Value::Text(s) => {
             out.byte(TEXT);
             text(s, out)?;
@@ -360,6 +377,12 @@ impl<'a> Reader<'a> {
         Ok(fields)
     }
 
+    // The width of a whole number of a fixed size.
+    fn width(&mut self) -> Result<Width, NotAValue> {
+        let code = self.u8()?;
+        Width::of_code(code).ok_or_else(|| NotAValue(format!("{code} is not the width of a whole number")))
+    }
+
     // A value passed over: its bytes, as far as its kind and its lengths say, and nothing made of them.
     fn skip(&mut self) -> Result<(), NotAValue> {
         self.enter()?;
@@ -384,8 +407,15 @@ impl<'a> Reader<'a> {
             BOOL => {
                 self.take(1)?;
             }
-            INT => {
+            INT | FLOAT => {
                 self.take(8)?;
+            }
+            DECIMAL => {
+                self.take(17)?;
+            }
+            FIXED => {
+                let width = self.width()?;
+                self.take(width.bytes())?;
             }
             ID => {
                 self.take(16)?;
@@ -450,6 +480,26 @@ impl<'a> Reader<'a> {
             // A byte other than 1 is false.
             BOOL => Value::Bool(self.u8()? == 1),
             INT => Value::Int(self.i64()?),
+            FIXED => {
+                let width = self.width()?;
+                let bytes = self.take(width.bytes())?;
+                Value::Fixed(Fixed::of_bytes(width, bytes).expect("as many bytes as the width has"))
+            }
+            DECIMAL => {
+                let scale = self.u8()?;
+                let mut units = [0; 16];
+                units.copy_from_slice(self.take(16)?);
+                Decimal::of_parts(i128::from_le_bytes(units), scale)
+                    .map(Value::Decimal)
+                    .ok_or_else(|| NotAValue("a decimal that is not in its one form".to_string()))?
+            }
+            FLOAT => {
+                let n = f64::from_bits(self.i64()?.cast_unsigned());
+                Float::of(n)
+                    .filter(|kept| kept.get().to_bits() == n.to_bits())
+                    .map(Value::Float)
+                    .ok_or_else(|| NotAValue("a Float that is not finite, or a zero with a sign".to_string()))?
+            }
             TEXT => Value::Text(self.text()?.into()),
             ID => {
                 let mut bytes = [0; 16];

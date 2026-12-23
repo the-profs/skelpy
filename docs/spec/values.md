@@ -15,6 +15,9 @@ are `int` and `money` here.
 | `none` | Nothing: a missing value, an `Option` that is empty |
 | `bool` | True or false |
 | `int` | A whole number from −2⁶³ to 2⁶³ − 1 |
+| `fixed` | A whole number of 8, 16, 32, or 128 bits with its sign, or of 8, 16, 32, 64, or 128 bits without one |
+| `decimal` | An exact decimal: a whole number of units of at most 38 digits, and how many of them are after the point, 0 to 38, in its one form: without a zero at the end after the point, and zero with none after it |
+| `float` | A 64-bit number of IEEE 754 that is finite, and whose zero has no sign |
 | `text` | A text, of Unicode scalar values |
 | `id` | An `Id`: 16 bytes |
 | `money` | An amount in the smallest unit of its currency, an `int`, and the currency's code, a text of three capital letters, A to Z |
@@ -52,11 +55,17 @@ at its start is part of it.
 | 14 | `locked` | a value, whose it is, a `u32`, how many bytes are sealed, then those bytes |
 | 15 | `personal`, kept for a time | an `i64`, the day after which it is cleared, then as byte 10 |
 | 16 | `locked`, kept for a time | an `i64`, the day, then as byte 14 |
+| 17 | `fixed` | a byte, how many bytes the number has, 1, 2, 4, or 16, with 128 added for one without a sign, 1, 2, 4, 8, or 16, then those bytes, in two's complement for one with a sign |
+| 18 | `decimal` | a byte, how many digits are after the point, then the units in 16 bytes, in two's complement |
+| 19 | `float` | the 8 bytes of its IEEE 754 form |
+
+Bytes 17 to 19 are of the log's format 6 ([the formats](log.md#the-formats)); a store holds none before its root says it.
 
 A `bool` written with a byte other than 0 or 1 reads as false. Bytes are read as one value or as values one after
 another, a frame of the log or a message, and what is read must end where the bytes end. A reader refuses, and does
 not guess at, a kind byte it does not know, a length longer than the bytes left, a text that is not UTF-8, a
-currency that is not three capital letters, and a value nested more than 512 deep, each value one level and each value
+currency that is not three capital letters, a width of a `fixed` that is none of those above, a `decimal` that is not in
+its one form, a `float` that is not finite or a zero with a sign, and a value nested more than 512 deep, each value one level and each value
 inside a `list`, a `rec`, a `some`, a `personal`, or a `locked` one more, so bytes from a window or a file cannot run a
 reader out of its stack; a value nested deeper has no bytes. A program's value is held to 448 levels, when a call
 commits it and when a call is given it, so what carries one, an event, a frame to a window, or a checkpoint, is read.
@@ -71,6 +80,9 @@ expects in words and with placeholders. This is that text, the same for every bu
 | `none` | `none` |
 | `bool` | `true`, `false` |
 | `int` | its digits, with `-` when below zero |
+| `fixed` | its kind, `i8` to `u128`, `(` its digits, with `-` when below zero `)` |
+| `decimal` | `decimal(` its digits, with a point when some are after it `)` |
+| `float` | `float(` its shortest digits that read back to it, as JavaScript writes a number `)` |
 | `text` | in double quotes, with `"`, `\`, and the control characters escaped as JSON escapes them |
 | `id` | `#` and its 32 hex digits, small |
 | `money` | `money(` its amount `, ` its currency in quotes `)` |

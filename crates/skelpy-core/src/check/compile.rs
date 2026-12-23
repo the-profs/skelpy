@@ -23,6 +23,9 @@ use super::typecheck::check_types;
 use super::walk::{each_stmt, inner_blocks, stmt_exprs, walk_expr, walk_item, walk_stmts};
 use crate::bounds;
 use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
+use crate::eval::code::Code;
+use crate::eval::machine::Machine;
+use crate::eval::{NoHooks, NoNames, Stop};
 use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::parse;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -57,6 +60,22 @@ pub fn compile(items: Vec<Item>) -> Result<Program> {
 /// Every mistake of the program.
 pub fn compile_units(units: Vec<Unit>) -> Result<Program> {
     link_modules(units).and_then(compile_linked).map_err(written)
+}
+
+// Each start of a shared, worked out as the program will when it starts: one that stops there, as a number its kind does
+// not hold does, is a mistake of the program, and not a value it could begin with.
+fn check_starts(prog: &Program) -> Result<()> {
+    let mut found = Found::default();
+    let mut code = Code::new(prog);
+    for name in prog.shared.keys() {
+        let shared = prog.shared_of(name).expect("a shared");
+        let start = code.add(&shared.init, &[]);
+        if let Err(Stop::Said(why)) = Machine::new().run(&code, start, Vec::new(), &mut NoHooks, &NoNames) {
+            let reason = format!("the start of {name} stops: {why}");
+            found.push(CompileError::new(shared.init.span.clone(), reason));
+        }
+    }
+    found.settle()
 }
 
 // A mistake said with each local declared again under the name the program wrote.
@@ -203,6 +222,7 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     }
     found.settle()?;
     check_types(&mut prog)?;
+    check_starts(&prog)?;
     // What an effect says it reads of a copy is checked once a copy mixed with what it copies has been refused.
     for name in prog.effects.keys() {
         found.attempt(check_reads(&prog, prog.effect(name).expect("an effect")));

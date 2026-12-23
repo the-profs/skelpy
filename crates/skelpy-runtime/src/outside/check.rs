@@ -8,6 +8,7 @@ use skelpy_core::check::types::TyKind;
 use skelpy_core::check::walk::{inner_blocks, walk_stmts};
 use skelpy_core::errors::Span;
 use skelpy_core::syntax::ast::{ExprKind, ItemKind, SType, Source, Stmt, StmtKind};
+use skelpy_core::value::number::{Number, Width, an};
 
 /// A statement of the program: the connection, the text, for a query the record its rows are read as, whether it
 /// writes, the kinds of the values it is given, and where it is written.
@@ -50,10 +51,43 @@ pub struct Description {
     pub columns: Vec<Column>,
     /// The types among the values that are enums of the database, which take a text.
     pub enums: Vec<String>,
-    /// Whether the database keeps a `Bool` as 0 or 1.
-    pub bool_from_int: bool,
-    /// Whether what a hint suggests is written as MySQL writes it.
-    pub mysql: bool,
+    /// The database, whose words a hint is written in.
+    pub dialect: Dialect,
+}
+
+/// The databases, which differ in the columns they have and in how a statement casts one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Dialect {
+    /// PostgreSQL.
+    #[default]
+    Postgres,
+    /// MySQL.
+    Mysql,
+    /// SQLite.
+    Sqlite,
+}
+
+impl Dialect {
+    // A value cast to a whole number, a text, and a double, as a statement of the database writes it.
+    fn whole(self, value: &str) -> String {
+        match self {
+            Dialect::Postgres => format!("cast({value} as bigint)"),
+            Dialect::Mysql => format!("cast({value} as signed)"),
+            Dialect::Sqlite => format!("cast({value} as integer)"),
+        }
+    }
+
+    fn text(self, value: &str) -> String {
+        format!("cast({value} as {})", if self == Dialect::Mysql { "char" } else { "text" })
+    }
+
+    fn double(self, value: &str) -> String {
+        match self {
+            Dialect::Postgres => format!("cast({value} as double precision)"),
+            Dialect::Mysql => format!("cast({value} as double)"),
+            Dialect::Sqlite => format!("cast({value} as real)"),
+        }
+    }
 }
 
 /// The statements of a program: each query and each write of its effects, in the order of the effects.
@@ -120,8 +154,56 @@ fn is_text(type_: &str) -> bool {
     type_ == "text" || type_ == "name" || type_ == "citext" || type_.starts_with("character")
 }
 
+// The kinds of the database that a number is read from, and what to write instead when it is not one.
+fn number_reads_as(kind: Number, column: &Column, dialect: Dialect) -> Option<String> {
+    let (t, c) = (column.type_.as_str(), column.name.as_str());
+    let sqlite = dialect == Dialect::Sqlite;
+    let (integer, numeric) = (INTEGER.contains(&t), t.starts_with("numeric"));
+    match kind {
+        Number::Int => (!integer).then(|| {
+            if numeric {
+                format!("a numeric may hold a fraction; read it as a whole number, {}", dialect.whole(c))
+            } else {
+                format!("an Int is read from an integer, and {c} is {t}")
+            }
+        }),
+        Number::Fixed(width) => {
+            // One past the 64 bits with a sign of SQLite's integers is kept there by its digits, as a Decimal is.
+            let digits = sqlite && matches!(width, Width::U64 | Width::I128 | Width::U128) && is_text(t);
+            (!integer && !numeric && !digits).then(|| format!("{} is read from an integer, and {c} is {t}", an(kind)))
+        }
+        Number::Float => {
+            // A Float holds every whole number of 32 bits, and what a NUMERIC of SQLite holds is a float.
+            if matches!(t, "double precision" | "real" | "smallint" | "integer") || (sqlite && numeric) {
+                return None;
+            }
+            Some(if numeric || integer {
+                format!(
+                    "{c} is {t}, which a Float holds only nearly; read it as a Decimal, or as {}",
+                    dialect.double(c)
+                )
+            } else {
+                format!("a Float is read from a double precision, and {c} is {t}")
+            })
+        }
+        Number::Decimal => {
+            // SQLite has no exact decimals: it keeps the text of one, and makes a double of it in a NUMERIC column.
+            if integer || if sqlite { is_text(t) } else { numeric } {
+                return None;
+            }
+            Some(if sqlite && numeric {
+                format!("SQLite keeps {c}, a NUMERIC, as a float; keep a Decimal in a text column")
+            } else if t == "double precision" || t == "real" {
+                format!("{c} is {t}, which is not exact; read it as a Float")
+            } else {
+                format!("a Decimal is read from a numeric, and {c} is {t}")
+            })
+        }
+    }
+}
+
 // The kinds of the database that a field of a record is read from, and what to write instead when it is not one.
-fn reads_as(prog: &Program, type_: &SType, column: &Column, bool_from_int: bool, mysql: bool) -> Option<String> {
+fn reads_as(prog: &Program, type_: &SType, column: &Column, dialect: Dialect) -> Option<String> {
     let name = if type_.name == "Option" {
         type_.arg.as_ref().map_or("", |arg| arg.name.as_str())
     } else {
@@ -133,19 +215,6 @@ fn reads_as(prog: &Program, type_: &SType, column: &Column, bool_from_int: bool,
         return None;
     }
     match name {
-        "Int" => {
-            if INTEGER.contains(&t) {
-                return None;
-            }
-            Some(if t == "numeric" || t.starts_with("numeric(") {
-                format!(
-                    "a numeric may hold a fraction; read it as a whole number, {}",
-                    if mysql { format!("cast({c} as signed)") } else { "::bigint".to_string() }
-                )
-            } else {
-                format!("an Int is read from an integer, and {c} is {t}")
-            })
-        }
         "Money" => {
             if INTEGER.contains(&t) {
                 return None;
@@ -153,19 +222,16 @@ fn reads_as(prog: &Program, type_: &SType, column: &Column, bool_from_int: bool,
             Some(if t.starts_with("numeric") || t == "money" || t == "double precision" || t == "real" {
                 format!(
                     "an amount is read as whole cents; read {c} as {}, or keep cents in the table",
-                    if mysql {
-                        format!("cast(round({c} * 100) as signed)")
-                    } else {
-                        format!("round({c} * 100)::bigint")
-                    }
+                    dialect.whole(&format!("round({c} * 100)"))
                 )
             } else {
                 format!("an amount is read from whole cents, and {c} is {t}")
             })
         }
+        name if let Some(kind) = Number::of(name) => number_reads_as(kind, column, dialect),
         "Text" => (!is_text(t) && column.labels.is_none())
-            .then(|| format!("a Text is read from text, and {c} is {t}; read it as {c}::text")),
-        "Bool" => (t != "boolean" && !(bool_from_int && INTEGER.contains(&t)))
+            .then(|| format!("a Text is read from text, and {c} is {t}; read it as {}", dialect.text(c))),
+        "Bool" => (t != "boolean" && !(dialect != Dialect::Postgres && INTEGER.contains(&t)))
             .then(|| format!("a Bool is read from a boolean, and {c} is {t}")),
         // A uuid, or its text, or its 16 bytes, as SQLite keeps it.
         "Id" => {
@@ -176,7 +242,7 @@ fn reads_as(prog: &Program, type_: &SType, column: &Column, bool_from_int: bool,
                 return None;
             }
             Some(if t == "timestamp without time zone" {
-                if mysql {
+                if dialect == Dialect::Mysql {
                     format!("{c} is a DATETIME, which has no zone and is no instant; keep a TIMESTAMP, or milliseconds")
                 } else {
                     format!(
@@ -208,7 +274,8 @@ fn reads_as(prog: &Program, type_: &SType, column: &Column, bool_from_int: bool,
 fn kind_word(kind: &TyKind) -> &'static str {
     match kind {
         TyKind::Any => "any",
-        TyKind::Int => "int",
+        TyKind::Number(Number::Int) => "int",
+        TyKind::Number(number) => number.name(),
         TyKind::Text => "text",
         TyKind::Bool => "bool",
         TyKind::Id => "id",
@@ -227,7 +294,12 @@ fn given_as(kind: &TyKind, type_: &str, labels: bool, n: usize) -> Option<String
     match kind {
         TyKind::Any => None,
         TyKind::Opt(of) => given_as(&of.kind, type_, labels, n),
-        TyKind::Int | TyKind::Money(_) => (!INTEGER.contains(&type_) && !type_.starts_with("numeric"))
+        TyKind::Number(Number::Float) => (!matches!(type_, "double precision" | "real"))
+            .then(|| format!("a Float is given where {type_} is asked for")),
+        TyKind::Number(Number::Decimal) => {
+            (!type_.starts_with("numeric")).then(|| format!("a Decimal is given where {type_} is asked for"))
+        }
+        TyKind::Number(_) | TyKind::Money(_) => (!INTEGER.contains(&type_) && !type_.starts_with("numeric"))
             .then(|| format!("a whole number is given where {type_} is asked for")),
         TyKind::Text => (!is_text(type_) && !labels).then(|| format!("a Text is given where {type_} is asked for")),
         TyKind::Tag(_) => {
@@ -278,7 +350,7 @@ pub fn problems_of(prog: &Program, statement: &Statement, description: &Descript
             }
             continue;
         };
-        if let Some(wrong) = reads_as(prog, &field.ty, column, description.bool_from_int, description.mysql) {
+        if let Some(wrong) = reads_as(prog, &field.ty, column, description.dialect) {
             problems.push(wrong);
         }
         if field.ty.name != "Option" && column.nullable == Some(true) {

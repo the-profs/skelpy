@@ -83,15 +83,23 @@ keyword := "shared" | "local" | "presence" | "secret" | "pure" | "effect" | "vie
 qname = name ("." name)*
 capital_name := [A-Z] [A-Za-z0-9_]*
 record_name = (name ".")* capital_name
+sized := "i8" | "i16" | "i32" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128"
 lower_word := [a-z] [a-z0-9_]*
 lower_name := lower_word - keyword
 module_path := lower_name ("." lower_name)*
 view_path := (lower_name ".")* [A-Z] [A-Za-z0-9]*
-int := [0-9]+
+digits := [0-9] ("_"? [0-9])*
+int := digits | "0" [xX] [0-9a-fA-F] ("_"? [0-9a-fA-F])* | "0" [bB] [01] ("_"? [01])*
+fraction := digits "." digits exponent? | digits exponent
+exponent := [eE] [+\-]? digits
 duration := int "." unit
 unit := "ms" | "min" | "s" | "day" | "days" | "year" | "years"
 size := int "." ("kib" | "mib")
 ```
+
+A number is whole, `1_000`, `0xff`, or `0b1010`, or has a point or an exponent, `1.5`, `2.5e-3`; a `_` may stand between
+two of its digits. A whole number where the form of the language asks for one, in a duration, a size, or a bound, is at
+most what an `Int` holds, and one of a program is at most what a `u128` holds. The two `>` of `>>` stand side by side.
 
 Three small letters after a value, on its line, are a currency: `5 eur`, `price usd`. `was` and `key` are not, as they
 follow a value in a form.
@@ -252,10 +260,14 @@ statement_name := name - ("at" | "queue" | "database" | "locks" | "key" | "then"
 name_on_line := statement_name - (three_letters | "by")
 leading(t, r, a, n, s) = leading_and(t, r, a, n, s) ("or" and(t, r, a))*
 leading_and(t, r, a, n, s) = leading_compare(t, r, a, n, s) ("and" compare(t, r, a))*
-leading_compare(t, r, a, n, s) = leading_sum(t, r, a, n, s) compare_tail(t, r, a)*
+leading_compare(t, r, a, n, s) = leading_bits(t, r, a, n, s) compare_tail(t, r, a)*
+leading_bits(t, r, a, n, s) = leading_xor(t, r, a, n, s) ("|" bits_xor(t, r, a))*
+leading_xor(t, r, a, n, s) = leading_both(t, r, a, n, s) ("^" bits_and(t, r, a))*
+leading_both(t, r, a, n, s) = leading_shift(t, r, a, n, s) ("&" shift(t, r, a))*
+leading_shift(t, r, a, n, s) = leading_sum(t, r, a, n, s) (("<<" | ">>") sum(t, r, a))*
 leading_sum(t, r, a, n, s) = leading_product(t, r, a, n, s) (("+" | "-") product(t, r, a))*
 leading_product(t, r, a, n, s) = leading_unary(t, r, a, n, s) (("*" | "/" | "%") unary(t, r, a))*
-leading_unary(t, r, a, n, s) = "not" unary(t, r, a) | prefixed(t, r, a) | number(t, r, a)
+leading_unary(t, r, a, n, s) = "not" unary(t, r, a) | "~" unary(t, r, a) | prefixed(t, r, a) | number(t, r, a)
   | leading_atom(t, r, a, n, s) step(t, r, a)*
 leading_atom(t, r, a, n, s) = s | literal(t, r, a) | r | n | "history" | "presence" | call(t, r, a) | a
   | aggregate(t, r, a)
@@ -274,13 +286,18 @@ full(t) = expr(t, record(t), bare_aggregate(t))
 expr(t, r, a) = if_expression(t, r, a) | or(t, r, a)
 or(t, r, a) = and(t, r, a) ("or" and(t, r, a))*
 and(t, r, a) = compare(t, r, a) ("and" compare(t, r, a))*
-compare(t, r, a) = sum(t, r, a) compare_tail(t, r, a)*
-compare_tail(t, r, a) = ("==" | "!=" | "<=" | ">=" | "<" | ">") sum(t, r, a)
+compare(t, r, a) = bits_or(t, r, a) compare_tail(t, r, a)*
+compare_tail(t, r, a) = ("==" | "!=" | "<=" | ">=" | "<" | ">") bits_or(t, r, a)
   | "is" pattern
   | "in" member(t, r, a) ("as" (name | "(" name ("," name)* ")"))?
+bits_or(t, r, a) = bits_xor(t, r, a) ("|" bits_xor(t, r, a))*
+bits_xor(t, r, a) = bits_and(t, r, a) ("^" bits_and(t, r, a))*
+bits_and(t, r, a) = shift(t, r, a) ("&" shift(t, r, a))*
+shift(t, r, a) = sum(t, r, a) (("<<" | ">>") sum(t, r, a))*
 sum(t, r, a) = product(t, r, a) (("+" | "-") product(t, r, a))*
 product(t, r, a) = unary(t, r, a) (("*" | "/" | "%") unary(t, r, a))*
-unary(t, r, a) = "not" unary(t, r, a) | "-" unary(t, r, a) | prefixed(t, r, a) | postfix(t, r, a)
+unary(t, r, a) = "not" unary(t, r, a) | "-" unary(t, r, a) | "~" unary(t, r, a) | prefixed(t, r, a)
+  | postfix(t, r, a)
 prefixed(t, r, a) = "forgotten" unary(t, r, a)
   | "preview" qname arguments(t)?
   | "refusal" ~ qname
@@ -294,13 +311,14 @@ if_expression(t, r, a) = "if" expr(t, NOTHING, NOTHING) "{" expr(t, r, a) "}" "e
 postfix(t, r, a) = number(t, r, a) | atom(t, r, a) step(t, r, a)*
 step(t, r, a) = "." name
   | "." name arguments(t) (~ "for" name)?
-  | "." ("query" | "one" | "get" | "post" | "ask") "[" (name ".")* capital_name ("[" type "]")? "]" arguments(t)
+  | "." ("query" | "one" | "get" | "post" | "ask") "[" ((name ".")* capital_name ("[" type "]")? | sized) "]" arguments(t)
     (~ "for" name)?
   | "[" expr(t, r, a) "]"
   | ~ currency
 atom(t, r, a) = t | literal(t, r, a) | r | name | "history" | "presence" | call(t, r, a) | a
   | aggregate(t, r, a) | "[" (full(t) ("," full(t))*)? "]" | "(" full(t) ")"
 number(t, r, a) = int (~ currency step(t, r, a)* | after_int(t, r, a) step(t, r, a)*)? | duration step(t, r, a)*
+  | fraction (after_int(t, r, a) step(t, r, a)*)?
 after_int(t, r, a) = "." name | "." (name - unit) arguments(t) (~ "for" name)? | "[" expr(t, r, a) "]"
 literal(t, r, a) = "true" | "false" | "anyone" | "none" | "some" "(" expr(t, r, a) ")"
 record(t) = record_name "{" (record_field(t) (/ record_field(t) | "," record_field(t))* ","?)? "}"
@@ -322,8 +340,12 @@ How tightly each operator binds, from the loosest; the operators of a line are r
 | `or` | 1 |
 | `and` | 2 |
 | `==` `!=` `<` `>` `<=` `>=` `is` `in` | 3 |
-| `+` `-` | 4 |
-| `*` `/` `%` | 5 |
+| `\|` | 4 |
+| `^` | 5 |
+| `&` | 6 |
+| `<<` `>>` | 7 |
+| `+` `-` | 8 |
+| `*` `/` `%` | 9 |
 
 ## A view
 
@@ -437,7 +459,7 @@ field_attribute := html_attribute
 live_attribute := "s-live=" ("\"" live "\"" | "'" live "'")
 event_name := "click" | "submit" | "input" | "change" | "enter" | "cancel"
 model_name := [ \t\r\n]* [a-z_] [A-Za-z0-9_]* [ \t\r\n]*
-live := [ \t\r\n]* int "." ("ms" | "s") [ \t\r\n]*
+live := [ \t\r\n]* [0-9]+ "." ("ms" | "s") [ \t\r\n]*
 for_head(t) = name "in" ("presence" ("." name)+ | qname arguments(t)?)
   ("key" leading(t, record(t), bare_aggregate(t), statement_name, t))?
 event(t) = action(t) ("when" leading(t, NOTHING, NOTHING, statement_name, t))?
@@ -467,7 +489,7 @@ refused, with the mistake that says which.
 | --- | --- |
 | `end-tag` | An end tag names the element it closes: `<div>` ... `</div>` |
 | `once` | A part said once of what holds it is said once: an attribute of an element, a slot given to a component, and `allow`, `was`, `params`, `props`, `outside tenant`, and `texts` of a view, `where` and `sort` of a flow, `keep` and `for` of a field, `for` and where an effect runs among the organisations |
-| `int` | A number is at most 9223372036854775807, the largest an `Int` holds |
+| `int` | A whole number is at most 340282366920938463463374607431768211455, the largest a `u128` holds, and where the form of the language asks for one at most 9223372036854775807, the largest an `Int` holds |
 | `depth` | An expression, or a block, is nested at most 200 deep |
 | `address` | The address of a model or a service is one of HTTPS, or of HTTP on this machine, with no password, no `?`, and no `#`, and a model is named; or it is `memory://` and the secret's name, and a model is not named |
 | `character` | A character HTML writes by its number, `&#...;`, is a character |

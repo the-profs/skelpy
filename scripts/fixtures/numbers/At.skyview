@@ -1,0 +1,11 @@
+<skelpy setup screen>
+  import app { waves }
+  params(level: Float)
+</skelpy>
+
+<template>
+  <main>
+    <h1>At {level}</h1>
+    <p id="at">{waves(level)}</p>
+  </main>
+</template>

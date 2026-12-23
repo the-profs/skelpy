@@ -6,6 +6,7 @@ use super::walk::free_names;
 use crate::errors::{Result, fail};
 use crate::syntax::ast::{ExprKind, ItemKind, Migrate};
 use crate::value::json::Json;
+use crate::value::number::Number;
 use std::collections::BTreeSet;
 
 /// Checks the migrations of each record, and keeps the version each record is at.
@@ -184,6 +185,8 @@ pub fn expr_json<S: std::hash::BuildHasher>(
     };
     match &e.kind {
         ExprKind::Int(n) => node("int", vec![("n", Json::Text(n.to_string()))]),
+        ExprKind::Literal(n) => node("number", vec![("n", text(&n.text))]),
+        ExprKind::Number(n) => node("number", vec![("kind", text(&n.kind_name())), ("n", text(&n.show()))]),
         ExprKind::Text(s) => node("text", vec![("s", text(s))]),
         ExprKind::Interp(parts) => node(
             "interp",
@@ -209,6 +212,7 @@ pub fn expr_json<S: std::hash::BuildHasher>(
             let op = match op {
                 Unop::Not => "not",
                 Unop::Neg => "neg",
+                Unop::Bits => "bits",
             };
             node("unop", vec![("op", text(op)), ("a", sub(a))])
         }
@@ -461,9 +465,11 @@ fn header_kind(prog: &Program, text: &str) -> Ty {
         Some((name, rest)) => (name.trim(), rest.strip_suffix(']').map(str::trim)),
         None => (text, None),
     };
+    if let Some(number) = Number::of(name) {
+        return Ty::of(TyKind::Number(number));
+    }
     let inner = |arg: Option<&str>| arg.map_or_else(Ty::any, |arg| header_kind(prog, arg));
     match name {
-        "Int" => Ty::of(TyKind::Int),
         "Text" => Ty::of(TyKind::Text),
         "Bool" => Ty::of(TyKind::Bool),
         "Id" => Ty::of(TyKind::Id),

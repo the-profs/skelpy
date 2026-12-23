@@ -21,6 +21,8 @@ sha2.workspace = true
 crc32fast.workspace = true
 # A text sorts by its letters apart from their accents, the same in every build.
 unicode-normalization.workspace = true
+# The functions of a `Float`, the same on every machine.
+libm.workspace = true
 
 [dev-dependencies]
 # The examples of the specification are JSON.

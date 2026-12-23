@@ -10,9 +10,11 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::Path;
 
-// The format of the log a store holds, and of one that holds an archive too.
+// The format of the log a store holds, of one that holds an archive too, and of one that holds, with an archive or
+// without, numbers of the kinds besides `int`.
 const FORMAT: i64 = 4;
 const ARCHIVED: i64 = 5;
+const NUMBERS: i64 = 6;
 
 /// The text of a store: a line for its root, its archive when it has one, each frame after it in order, each
 /// checkpoint, each key, and each forget begun and not ended, as a case says them; or what in it does not read.
@@ -28,16 +30,20 @@ pub fn read(folder: &Path) -> Result<String, String> {
         return Err("root: its k is not skelpy-log".to_string());
     }
     sorted(&root, "root")?;
-    // A store with an archive is of format 5 and its root holds the archive's anchor; one without is of format 4.
-    match (int_field(&root, "format"), root.field("archive").is_some()) {
-        (Some(FORMAT), false) | (Some(ARCHIVED), true) => {}
+    // A store with an archive is of format 5 and its root holds the archive's anchor; one without is of format 4; and
+    // the root of one of format 6 holds the anchor, or `none`.
+    let format = int_field(&root, "format");
+    match (format, root.field("archive").is_some()) {
+        (Some(FORMAT), false) | (Some(ARCHIVED | NUMBERS), true) => {}
         (Some(FORMAT), true) => {
             return Err(format!("root: an archive in a log of format {FORMAT}, which is of format {ARCHIVED}"));
         }
-        (Some(ARCHIVED), false) => return Err(format!("root: a log of format {ARCHIVED} without its archive")),
+        (Some(format @ (ARCHIVED | NUMBERS)), false) => {
+            return Err(format!("root: a log of format {format} without its archive"));
+        }
         _ => {
             return Err(format!(
-                "root: a log of format {}, and a store is of format {FORMAT}, or {ARCHIVED} with an archive",
+                "root: a log of format {}, and a store is of format {FORMAT}, {ARCHIVED} with an archive, or {NUMBERS} with numbers of other kinds",
                 root.field("format").map_or_else(|| "none".to_string(), Value::text)
             ));
         }
@@ -61,7 +67,8 @@ pub fn read(folder: &Path) -> Result<String, String> {
         return Err(format!("root: {} is forgotten, and is not an Id", person.text()));
     }
     let salt = salt(&root)?;
-    let mut reader = Events { keys: &keys, seq: 0, time: i64::MIN, frames: 0, gap: false, removed: false };
+    let mut reader =
+        Events { keys: &keys, seq: 0, time: i64::MIN, frames: 0, gap: false, removed: false, numbers: false };
     let _ = writeln!(out, "root {}", root.text());
     let archived = if anchor.is_some() || folder.join("archive").is_dir() {
         archive(&folder.join("archive"), anchor, &salt, &mut reader, &mut out)?
@@ -69,6 +76,9 @@ pub fn read(folder: &Path) -> Result<String, String> {
         Vec::new()
     };
     segments(&folder.join("segments"), &salt, &mut reader, &mut out)?;
+    if reader.numbers && format != Some(NUMBERS) {
+        return Err(format!("root: numbers of kinds that only a log of format {NUMBERS} holds"));
+    }
     // The root says where the log stood when it was last written whole, and its frames are all still after it.
     let whole = int_field(&root, "seq").ok_or("root: it has no seq")?;
     if whole > reader.seq {
@@ -161,6 +171,8 @@ struct Events<'a> {
     // is one they were removed from.
     gap: bool,
     removed: bool,
+    // Whether an event holds a number of a kind besides `int`.
+    numbers: bool,
 }
 
 impl Events<'_> {
@@ -189,6 +201,7 @@ impl Events<'_> {
                 self.time = time;
                 self.gap = self.removed;
                 let opened = self.opened(value).map_err(|why| format!("event {seq}: {why}"))?;
+                self.numbers |= opened.has_numbers();
                 Ok((format!("#{seq} {}", opened.text()), Some(seq)))
             }
         }
@@ -335,7 +348,7 @@ fn indexed(folder: &Path, number: &str, what: &str, held: &[(u64, u64, i64)]) ->
 
 // The anchor of the archive in the root, `{records, link}`: how many records the chain held, and the link of the last.
 fn anchor(root: &Value) -> Result<Option<(u64, [u8; 32])>, String> {
-    let Some(archive) = root.field("archive") else { return Ok(None) };
+    let Some(archive) = root.field("archive").filter(|archive| **archive != Value::None) else { return Ok(None) };
     sorted(archive, "root: its archive")?;
     let records = int_field(archive, "records")
         .and_then(|records| u64::try_from(records).ok())
@@ -1064,7 +1077,7 @@ mod tests {
     #[test]
     fn a_gap_is_let_only_where_events_were_removed() {
         let keys = HashMap::new();
-        let mut events = Events { keys: &keys, seq: 1, time: 0, frames: 1, gap: false, removed: false };
+        let mut events = Events { keys: &keys, seq: 1, time: 0, frames: 1, gap: false, removed: false, numbers: false };
         let event = value::decode(&value::bytes_of("{seq: 3, time: 0}").unwrap()).unwrap();
         assert_eq!(events.line(&event).unwrap_err(), "frame 2: event 3 after event 1");
         events.gap = true;
@@ -1084,6 +1097,16 @@ mod tests {
         ));
         std::fs::write(&path, root).unwrap();
         assert_eq!(read(&folder).unwrap_err(), "root: a log of format 5 without its archive");
+        // One of format 6 says that it has none, and is refused when it says nothing.
+        for (archive, wrong) in [("", Some("root: a log of format 6 without its archive")), ("archive: none, ", None)] {
+            let mut root = b"SKR1".to_vec();
+            root.extend_from_slice(&framed_text(
+                &format!("{{{archive}format: 6, k: \"skelpy-log\", salt: \"{salt}\", seq: 0}}"),
+                None,
+            ));
+            std::fs::write(&path, root).unwrap();
+            assert_eq!(read(&folder).err().as_deref(), wrong);
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 

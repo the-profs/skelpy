@@ -1,0 +1,161 @@
+// The kinds of numbers: what each holds, what stops an effect, and what a row, a call, and an address keep of them.
+record Reading {
+  id: Id
+  level: Float
+  rate: Decimal
+  flags: u8
+  serial: u64
+  hash: u128
+  shift: i16
+}
+
+view ReadingRow(Reading) {
+  allow anyone
+  id
+  level
+  rate
+  flags
+  serial
+  hash
+  shift
+}
+
+shared readings: List[Reading] = []
+shared last: Float = 0
+shared total: Decimal = 0
+shared register: u8 = 0b1010_0000
+shared ledger: Money[eur] = 0 eur
+shared limits: List[Float] = [1, 2.5, 1e3]
+
+flow by_level(readings) as ReadingRow limit 20 sort level
+flow by_rate(readings) as ReadingRow limit 20 sort rate desc
+
+// A checksum over the bytes of a frame, as a device's protocol works one out.
+pure crc(bytes: List[u8]) -> u16 {
+  fold(bytes, 0xffff) { sum, byte in step(step(step(step(step(step(step(step(sum ^ u16.of(byte)))))))))}
+}
+pure step(sum: u16) -> u16 { if sum & 1 == 1 { sum >> 1 ^ 0xa001 } else { sum >> 1 } }
+
+pure mix(n: u64) -> u64 {
+  ((n ^ n >> 30).wrapping_mul(0xbf58476d1ce4e5b9) ^ n >> 27).rotate_left(31)
+}
+
+pure distance(x: Float, y: Float) -> Float { x.hypot(y) }
+pure vat(price: Money[eur], rate: Decimal) -> Money[eur] { price.times(rate, "half_up") }
+
+effect read(level: Float, rate: Decimal, flags: u8, serial: u64, hash: u128, shift: i16) {
+  allow anyone
+  let id = Id.new()
+  readings[id] <- Reading { id: id, level: level, rate: rate, flags: flags, serial: serial, hash: hash, shift: shift }
+  last <- level
+  total <- total + rate
+  register <- register | flags
+  ledger <- ledger + vat(1000 eur, rate)
+}
+
+effect divide(a: Decimal, b: Decimal) -> Decimal {
+  allow anyone
+  total <- a.divide(b, 6, "half_even")
+  total
+}
+
+effect root(x: Float) -> Float {
+  allow anyone
+  last <- x.sqrt()
+  last
+}
+
+effect narrow(n: Int) -> u8 {
+  allow anyone
+  register <- u8.of(n)
+  register
+}
+
+effect grow(n: u8) -> u8 {
+  allow anyone
+  register <- register + n
+  register
+}
+
+effect move(n: Int) -> u8 {
+  allow anyone
+  register <- register << n
+  register
+}
+
+effect scale(x: Float) -> Float {
+  allow anyone
+  last <- x * 1e300
+  last
+}
+
+effect exact(x: Decimal) -> Decimal {
+  allow anyone
+  total <- x * x
+  total
+}
+
+test "a number written is of the kind of its place" {
+  expect last == 0
+  expect limits.last() is some(top) and top == 1000
+  expect [1, 2.5].first() is some(one) and one == Decimal.of(1)
+  expect 1 / 2 == 0
+  expect 1.0e0 / 2 == 0.5
+  expect 1_000_000 == 0xf_4240
+  expect -9223372036854775808 < -9223372036854775807
+  expect "{0.10} {1e21} {1e3} {-0.0} {u128.wrap(-1)}" == "0.1 1e+21 1000 0 340282366920938463463374607431768211455"
+}
+
+test "whole numbers of a fixed size" {
+  expect crc([0x01, 0x04, 0x02, 0xff, 0xff]) == 0x80b8
+  expect mix(1) == mix(1) and mix(1) != mix(2)
+  expect u8.wrap(300) == 44 and i8.wrap(200) == -56 and Int.wrap(u64.of(18446744073709551615)) == -1
+  expect u8.holds(255) and not u8.holds(256) and not u8.holds(2.5) and u8.holds(2e0)
+  expect u8.parse("255") is some(most) and most.count_ones() == 8
+  expect u8.parse("-1") is none and u8.parse("1.0") is none and u8.parse("") is none
+  expect i8.of(-7) / 2 == -3 and i8.of(-7) % 2 == -1
+  expect ~register == 0b0101_1111 and register >> 4 == 0b1010
+  expect i16.of(-256) >> 4 == -16 and u16.of(1).leading_zeros() == 15 and (register & 0b0010_0000).trailing_zeros() == 5
+  expect 6 | 1 ^ 3 & 2 == 7 and 1 + 1 << 2 == 8
+  expect i32.of(-5).abs() == 5 and max(u8.of(3), 200) == 200
+}
+
+test "decimals are exact" {
+  expect 0.1 + 0.2 == 0.3
+  expect 1.10 == 1.1 and "{1.10}" == "1.1" and 1.1.fixed(2) == "1.10"
+  expect 10.0.divide(3, 4, "half_even") == 3.3333 and 10.0.divide(3, 4, "up") == 3.3334
+  expect 2.345.round(2, "half_even") == 2.34 and 2.345.round(2, "half_up") == 2.35 and (-2.345).round(2, "down") == -2.34
+  expect Decimal.parse("12.50") is some(price) and price * 2 == 25
+  expect Decimal.parse("1e3") is none and Decimal.parse(".5") is none
+  expect Decimal.of(0.1e0) == 0.1 and Decimal.of(-3) == -3.0
+  expect vat(1050 eur, 0.22) == 231 eur and 999 eur.percent(12.5, "half_even") == 125 eur
+  expect 1.5 < 1.51 and -1.5 < -1.4 and min(1.5, 1) == 1
+}
+
+test "a Float has the same functions everywhere" {
+  expect distance(3, 4) == 5
+  expect Float.of(2).sqrt() == 1.4142135623730951
+  expect Float.of(1).sin() == 0.8414709848078965 and Float.of(1).exp() == 2.7182818284590455
+  expect Float.of(10).ln() == 2.302585092994046 and Float.of(2).pow(0.5) == 1.4142135623730951
+  expect 0.1e0 + 0.2 == 0.30000000000000004
+  expect 2.5e0.round() == 2 and 3.5e0.round() == 4 and (-2.5e0).floor() == -3
+  expect Float.parse("1.5e3") is some(many) and many == 1500
+  expect Float.parse("nan") is none and Float.parse("1e999") is none
+  expect -5.5e0 % 2 == -1.5
+  expect Int.of(1e3) == 1000 and not Int.holds(1.5) and not Int.holds(1e300)
+}
+
+test "rows are added up, compared, and sorted by them" {
+  read(2.5, 0.10, 1, 1, 0, -1)
+  read(-0.5, 0.25, 2, 18446744073709551615, 340282366920938463463374607431768211455, 32767)
+  read(1e3, 0.05, 4, 0, 1, -32768)
+  expect sum(readings) { r in r.level } == 1002
+  expect sum(readings) { r in r.rate } == 0.4 and total == 0.4
+  expect mean(readings) { r in r.level } is some(middle) and middle == 334
+  expect mean(readings) { r in r.flags } is some(flag) and flag == 2
+  expect first(readings) { r in true } by level is some(low) and low.level == -0.5
+  expect last(readings) { r in true } by serial is some(high) and high.serial == 18446744073709551615
+  expect fold(readings, 0) { acc, r in acc + r.rate } == 0.4
+  expect map(readings) { r in r.shift }.length() == 3
+  expect register == 0b1010_0111 and ledger == 400 eur
+}

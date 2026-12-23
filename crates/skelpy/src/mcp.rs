@@ -122,6 +122,7 @@ fn js_string(value: Option<&Json>) -> String {
         Some(Json::Bool(b)) => b.to_string(),
         Some(Json::Int(n)) => n.to_string(),
         Some(Json::Number(n)) => js_number(*n),
+        Some(Json::Digits(digits)) => digits.clone(),
         Some(Json::Text(text)) => text.clone(),
         Some(Json::List(items)) => items
             .iter()
@@ -137,6 +138,7 @@ fn number(value: Option<&Json>) -> Option<String> {
     match value {
         Some(Json::Int(n)) => Some(n.to_string()),
         Some(Json::Number(n)) => Some(js_number(*n)),
+        Some(Json::Digits(digits)) => Some(digits.clone()),
         _ => None,
     }
 }

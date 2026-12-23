@@ -2,6 +2,8 @@
 //! checker writes later, as the record a field read is of, is here too, empty until it does.
 
 use crate::errors::Span;
+use crate::value::Value;
+use crate::value::number::Number;
 
 /// An expression, at its place. `level` is how deep it nests, counted as it is built: 0 for a form that is not
 /// counted, which a form around it takes as 1. `id` names it among all others, so the checker keeps what it finds of
@@ -69,11 +71,35 @@ pub struct FieldValue {
     pub at: Option<Span>,
 }
 
+/// A number as a program writes it, whose kind is that of the place it is written in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Literal {
+    /// Its digits, without what stands between them, in base ten.
+    pub text: String,
+    /// How it is written.
+    pub form: Form,
+}
+
+/// How a number is written, which says the kinds it may be of and the one it is of where nothing else says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// `12`, of any kind, an `Int` by itself.
+    Whole,
+    /// `1.5`, a `Decimal` by itself, or a `Float`.
+    Point,
+    /// `1e9`, a `Float`.
+    Exponent,
+}
+
 /// The forms of an expression.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExprKind {
     /// A whole number; one a duration makes may pass 64 bits, which is said later.
     Int(i128),
+    /// A number an `Int` does not hold, before the checker says its kind.
+    Literal(Literal),
+    /// A number of a kind other than `Int`, as the checker read a literal.
+    Number(Value),
     /// A text without holes.
     Text(String),
     /// A text with holes, `"only {left} left"`.
@@ -89,9 +115,9 @@ pub enum ExprKind {
     },
     /// A name.
     Name(String),
-    /// `not a`, or `-a`.
+    /// `not a`, `-a`, or `~a`.
     Unop {
-        /// `not` or `neg`.
+        /// Which.
         op: Unop,
         /// What it is of.
         a: Box<Expr>,
@@ -267,13 +293,15 @@ pub enum ExprKind {
     },
 }
 
-/// `not` or `-`.
+/// `not`, `-`, or `~`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unop {
     /// `not`.
     Not,
     /// `-`.
     Neg,
+    /// `~`, every bit turned.
+    Bits,
 }
 
 /// What `is` asks.
@@ -1523,8 +1551,8 @@ pub struct El {
     pub live_ms: Option<i64>,
     /// What it shows.
     pub children: Vec<Ui>,
-    /// Whether its `s-model` is bound to an `Int`, which the checker says.
-    pub model_int: bool,
+    /// The kind of number its `s-model` is bound to, which the checker says; none of a text.
+    pub model_number: Option<Number>,
     /// Of an element with `s-form`, each input inside it and the value it starts with, which the checker says.
     pub resets: Option<Vec<(String, Expr)>>,
 }

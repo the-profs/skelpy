@@ -12,6 +12,7 @@ use super::keys::subject_of;
 use super::store::{SEGMENT, Trouble};
 use crate::disk::sync_dir;
 use skelpy_core::hash::Sha256;
+use skelpy_core::log::event::{ARCHIVE_FORMAT, LOG_FORMAT, int_of};
 use skelpy_core::log::frame::{Found, Skimmed, frame_into, frame_kind, read_frame, skim_frame};
 use skelpy_core::value::{Value, hex};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -451,17 +452,21 @@ fn remove_if_there(path: &Path) -> Result<bool, Trouble> {
 }
 
 /// The root's word for the archive: how many records it sealed and the link of the last; none when it says none, which
-/// only a root of format 4 may, written before its store had an archive.
+/// only a root of format 4 may, written before its store had an archive, and one of format 6 by saying it.
 ///
 /// # Errors
-/// When the root says an archive in another form, or is of format 5 and says none.
+/// When the root says an archive in another form, or is of format 5 or later and does not say of one.
 pub fn anchor_of(root: &Value) -> Result<Option<(usize, [u8; 32])>, Trouble> {
+    let format = int_of(root, "format");
     let Some(anchor) = root.field("archive") else {
-        if matches!(root.field("format"), Some(Value::Int(format)) if *format >= skelpy_core::log::event::LOG_FORMAT) {
+        if format >= ARCHIVE_FORMAT {
             return damage("the root is of the format of a log with an archive, and says no archive");
         }
         return Ok(None);
     };
+    if format >= LOG_FORMAT && *anchor == Value::None {
+        return Ok(None);
+    }
     let count = match anchor.field("records") {
         Some(Value::Int(count)) => {
             usize::try_from(*count).map_err(|_| Trouble::Damage("the root's archive says no records".into()))?

@@ -43,7 +43,7 @@ about = "check --json gives a mistake with its file, line, column, and reason, a
 [[step]]
 run = ["check", "app.sky", "--json"]
 exit = 1
-stdout_json = '{"ok": false, "errors": [{"file": "app.sky", "line": 5, "col": 10, "reason": "cannot + Int and Text"}]}'
+stdout_json = '{"ok": false, "errors": [{"file": "app.sky", "line": 5, "col": 10, "reason": "cannot + Int and Text", "kind": "wrong-kind"}]}'
 ```
 
 A step is one run of `skelpy` that ends, `run`; a window of the server, `window`, opened as a new person's, with the

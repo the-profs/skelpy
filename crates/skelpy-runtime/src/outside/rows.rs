@@ -5,6 +5,7 @@
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::value::json::{Json, js_number, parse_json};
+use skelpy_core::value::number::{Float, Number, written_out};
 use skelpy_core::value::{Currency, Rec, Value};
 use std::sync::Arc;
 
@@ -22,6 +23,8 @@ pub enum Cell {
     Number(Json),
     /// A whole number of 64 bits, as a database gives it.
     Integer(i64),
+    /// A float of a database, which need not be the number that was written to it.
+    Float(f64),
     /// A truth.
     Bool(bool),
     /// Bytes.
@@ -37,7 +40,7 @@ impl Cell {
     fn kind(&self) -> &'static str {
         match self {
             Cell::Text(_) => "string",
-            Cell::Number(_) => "number",
+            Cell::Number(_) | Cell::Float(_) => "number",
             Cell::Integer(_) => "bigint",
             Cell::Bool(_) => "boolean",
             Cell::Bytes(_) | Cell::Time(_) | Cell::Null | Cell::Value(_) => "object",
@@ -51,6 +54,9 @@ pub(crate) fn value_kind(value: &Value) -> &'static str {
         Value::None => "none",
         Value::Bool(_) => "bool",
         Value::Int(_) => "int",
+        Value::Fixed(n) => n.width().name(),
+        Value::Decimal(_) => "decimal",
+        Value::Float(_) => "float",
         Value::Text(_) => "text",
         Value::Id(_) => "id",
         Value::Money { .. } => "money",
@@ -76,20 +82,108 @@ fn shown(type_: &SType) -> String {
 fn number_text(number: &Json) -> String {
     match number {
         Json::Int(n) => n.to_string(),
-        #[allow(clippy::cast_precision_loss)]
         Json::Number(n) => js_number(*n),
+        Json::Digits(digits) => digits.clone(),
         _ => String::new(),
     }
 }
 
-// A whole number of a cell: a whole number JavaScript holds exactly, or a text of digits.
+// The whole number a float of a database is, where a double counts them one by one: past it, the number that was
+// written may have been the one beside it.
+fn counted(n: f64) -> Option<i64> {
+    #[allow(clippy::cast_possible_truncation)]
+    (n.fract() == 0.0 && !past_counting(n)).then_some(n as i64)
+}
+
+// Whether a number is past those a double counts one by one, 2⁵³ − 1 and below.
+fn past_counting(n: f64) -> bool {
+    n.abs() >= 2f64.powi(f64::MANTISSA_DIGITS.cast_signed())
+}
+
+// The number a float of a database is shown as, where a double keeps all its digits: past them, the number that was
+// written to it, as SQLite makes a float of one in a column of numbers, had others.
+pub(crate) fn exact(n: f64) -> Option<String> {
+    let digits = written_out(&js_number(n)).filter(|_| !past_counting(n))?;
+    let count = digits.trim_start_matches(['-', '0', '.']).bytes().filter(u8::is_ascii_digit).count();
+    (count <= f64::DIGITS as usize).then_some(digits)
+}
+
+// What is wrong with a float that is not finite, or is past the whole numbers a double counts, as a kind that is exact;
+// none when it is the kind that does not hold it.
+fn inexact(n: f64) -> Option<String> {
+    if n.is_nan() {
+        Some("NaN, which is no number".into())
+    } else if n.is_infinite() {
+        Some(format!("{}Infinity, which is not finite", if n < 0.0 { "-" } else { "" }))
+    } else if past_counting(n) {
+        Some(not_exact(n))
+    } else {
+        None
+    }
+}
+
+fn not_exact(n: f64) -> String {
+    format!("the number {}, a float, which is not exact", js_number(n))
+}
+
+// A whole number of a cell: a whole number, a float where a double counts them one by one, or its digits.
 fn integer(cell: &Cell, wrong: &dyn Fn(String) -> String) -> Result<i128, String> {
-    const SAFE: i64 = (1 << 53) - 1;
+    let read = |digits: &str| digits.parse::<i128>().map_err(|_| wrong("outside 64 bits".into()));
+    let not_whole = |shown: &str| wrong(format!("the number {shown}, which is not a whole one"));
     match cell {
-        Cell::Number(Json::Int(n)) if n.abs() <= SAFE => Ok(i128::from(*n)),
-        Cell::Integer(n) => Ok(i128::from(*n)),
-        Cell::Text(text) if is_whole(text) => text.parse::<i128>().map_err(|_| wrong("outside 64 bits".into())),
-        Cell::Number(number) => Err(wrong(format!("the number {}, which is not a whole one", number_text(number)))),
+        Cell::Integer(n) | Cell::Number(Json::Int(n)) => Ok(i128::from(*n)),
+        Cell::Float(n) => {
+            counted(*n).map(i128::from).ok_or_else(|| inexact(*n).map_or_else(|| not_whole(&js_number(*n)), &wrong))
+        }
+        Cell::Text(text) if is_whole(text) => read(text),
+        Cell::Number(number) => {
+            let shown = number_text(number);
+            read(&written_out(&shown).filter(|digits| is_whole(digits)).ok_or_else(|| not_whole(&shown))?)
+        }
+        other => Err(wrong(format!("a {}", other.kind()))),
+    }
+}
+
+// The digits of a number in a kind that holds it. A `Float` holds the number it is and the one it is shown as, and with
+// `nearest` any other near it.
+fn of_digits(kind: Number, text: &str, nearest: bool) -> Option<Value> {
+    if nearest || kind != Number::Float {
+        return kind.read(text);
+    }
+    let n = Float::parse(text)?;
+    let held = |digits: String| digits == format!("{}", n.get()) || digits == format!("{:.0}", n.get());
+    written_out(text).is_some_and(held).then_some(Value::Float(n))
+}
+
+// A number of a cell in a kind other than `Int`, which it is only when the kind holds it: a whole number, or the digits
+// of a number or a text, each kept whole. A `Float` is the nearest only to a number of JSON, which is how JSON writes a
+// double.
+fn number_of(kind: Number, cell: &Cell, wrong: &dyn Fn(String) -> String) -> Result<Value, String> {
+    let past = |shown: &str| wrong(format!("the number {shown}, which {} does not hold", kind.name()));
+    match cell {
+        Cell::Integer(n) | Cell::Number(Json::Int(n)) => {
+            // A `Float` is not taken for a whole number it holds only nearly.
+            let n = Value::Int(*n);
+            kind.convert(&n)
+                .filter(|kept| Number::Int.convert(kept).as_ref() == Some(&n))
+                .ok_or_else(|| past(&n.show()))
+        }
+        Cell::Float(n) => match kind {
+            Number::Float => Float::of(*n).map(Value::Float),
+            Number::Decimal => exact(*n).and_then(|digits| kind.parse(&digits)),
+            _ => counted(*n).and_then(|n| kind.convert(&Value::Int(n))),
+        }
+        .ok_or_else(|| match inexact(*n) {
+            Some(why) => wrong(why),
+            None if kind == Number::Decimal => wrong(not_exact(*n)),
+            None => past(&js_number(*n)),
+        }),
+        Cell::Number(number) => {
+            let shown = number_text(number);
+            of_digits(kind, &shown, true).ok_or_else(|| past(&shown))
+        }
+        Cell::Text(text) => of_digits(kind, text, false)
+            .ok_or_else(|| if written_out(text).is_some() { past(text) } else { wrong(format!("\"{text}\"")) }),
         other => Err(wrong(format!("a {}", other.kind()))),
     }
 }
@@ -122,7 +216,6 @@ pub fn cell_value(
     if type_.name == "Option" {
         return match cell {
             Cell::Null | Cell::Value(Value::None) => Ok(Value::None),
-            Cell::Value(some @ Value::Some(_)) => Ok(some.clone()),
             _ => {
                 let inner = type_.arg.as_deref().ok_or_else(|| format!("{} is of no kind", at()))?;
                 Ok(Value::Some(Arc::new(cell_value(prog, inner, cell, at, mode)?)))
@@ -135,13 +228,13 @@ pub fn cell_value(
     if let Cell::Value(value) = cell {
         // A row of the memory stand-in holds values already, which are checked as a database's are.
         let expected = match type_.name.as_str() {
-            "Int" | "Time" => Some("int"),
+            "Time" => Some("int"),
             "Text" => Some("text"),
             "Bool" => Some("bool"),
             "Money" => Some("money"),
             "Id" => Some("id"),
             name if prog.enum_of(name).is_some() => Some("tag"),
-            _ => None,
+            name => Number::of(name).map(|number| value_kind(&number.zero())),
         };
         let kind = value_kind(value);
         if Some(kind) != expected {
@@ -163,9 +256,14 @@ pub fn cell_value(
         },
         "Bool" => match cell {
             Cell::Bool(truth) => Ok(Value::Bool(*truth)),
-            Cell::Integer(n @ (0 | 1)) if mode.bool_from_int => Ok(Value::Bool(*n == 1)),
-            Cell::Number(Json::Int(n @ (0 | 1))) if mode.bool_from_int => Ok(Value::Bool(*n == 1)),
+            Cell::Integer(n @ (0 | 1)) | Cell::Number(Json::Int(n @ (0 | 1))) if mode.bool_from_int => {
+                Ok(Value::Bool(*n == 1))
+            }
+            Cell::Float(n) if mode.bool_from_int && matches!(counted(*n), Some(0 | 1)) => {
+                Ok(Value::Bool(counted(*n) == Some(1)))
+            }
             Cell::Integer(n) => Err(wrong(format!("the number {n}"))),
+            Cell::Float(n) => Err(wrong(format!("the number {}", js_number(*n)))),
             Cell::Number(number) => Err(wrong(format!("the number {}", number_text(number)))),
             other => Err(wrong(format!("a {}", other.kind()))),
         },
@@ -184,6 +282,7 @@ pub fn cell_value(
             Cell::Text(text) => uuid(text).map(Value::Id).ok_or_else(|| wrong("not a uuid".into())),
             _ => Err(wrong("not a uuid".into())),
         },
+        name if let Some(kind) = Number::of(name) => number_of(kind, cell, &wrong),
         name => match (prog.enum_of(name), cell) {
             (Some(found), Cell::Text(text)) => found
                 .tags
@@ -343,6 +442,10 @@ fn cell_of(type_: &SType, data: &Json, at: &str) -> Result<Cell, String> {
             Some(bytes) => Ok(Cell::Bytes(bytes.to_vec())),
             None => Ok(Cell::Text(text.clone())),
         },
+        // A text of digits is read as the number it writes is.
+        Json::Text(text) if type_.name == "Float" && written_out(text).is_some() => {
+            Ok(Cell::Number(Json::Digits(text.clone())))
+        }
         Json::List(_) => Err(format!("{at} is a list, which no field of a row holds")),
         Json::Object(_) => Err(format!("{at} is an object, which no field of a row holds")),
         Json::Text(text) => Ok(Cell::Text(text.clone())),

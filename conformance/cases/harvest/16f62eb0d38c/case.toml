@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Detail.skyview\",\"line\":3,\"col\":17,\"reason\":\"screen Detail takes order: Order, and a screen's address holds only an Id, an Int, a Text, a Bool, a Money, or a tag\",\"help\":\"take the Id of the row, and read the row on the screen: order: Id\",\"kind\":\"screen-address\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Detail.skyview\",\"line\":3,\"col\":17,\"reason\":\"screen Detail takes order: Order, and a screen's address holds only an Id, a number, a Text, a Bool, a Money, or a tag\",\"help\":\"take the Id of the row, and read the row on the screen: order: Id\",\"kind\":\"screen-address\"}]}\n"

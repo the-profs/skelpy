@@ -241,11 +241,15 @@ fn is_parameter(token: &str) -> bool {
     token.strip_prefix('$').is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
-// The parameter `$n` names, from the first.
+// The parameter `$n` names, from the first, as a database keeps it: one that may be missing is NULL or what it holds.
 fn bind(token: &str, params: &[Value]) -> Result<Value, String> {
     if !is_parameter(token) {
         return Err("a query parameter must be $n".into());
     }
     let n: usize = token[1..].parse().unwrap_or(0);
-    n.checked_sub(1).and_then(|at| params.get(at)).cloned().ok_or_else(|| "missing query parameter".to_string())
+    let mut value = n.checked_sub(1).and_then(|at| params.get(at)).ok_or("missing query parameter")?;
+    while let Value::Some(held) = value {
+        value = held;
+    }
+    Ok(value.clone())
 }

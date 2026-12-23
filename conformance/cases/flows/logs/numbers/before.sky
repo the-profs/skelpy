@@ -1,0 +1,14 @@
+record Reading {
+  id: Id
+  level: Int
+}
+
+shared readings: List[Reading] = []
+shared last = 0
+
+effect read(level: Int) {
+  allow anyone
+  let id = Id.new()
+  readings[id] <- Reading { id: id, level: level }
+  last <- level
+}

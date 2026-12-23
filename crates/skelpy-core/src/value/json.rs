@@ -1,9 +1,10 @@
 //! A value as JSON, as `skelpy person` exports it and a call sends it to a service over HTTP. A whole number that a
-//! double does not hold exactly is its digits, an amount its amount and its currency, an `Id` its 32 hex digits, a tag
+//! double does not hold exactly is its digits, a `Decimal` its digits too, a `Float` a number, an amount its amount and its currency, an `Id` its 32 hex digits, a tag
 //! its name, and a value that may be missing `null` when it is. What a person's value becomes is the caller's to say:
 //! `personal` is given each one, sealed or not.
 
 use super::Value;
+use super::number::Whole;
 use std::fmt::Write as _;
 
 /// JSON, with the fields of an object in the order they were given, as it is written.
@@ -15,8 +16,10 @@ pub enum Json {
     Bool(bool),
     /// A whole number a double holds exactly.
     Int(i64),
-    /// Any other number, as JavaScript holds it: a fraction, or a whole number a double holds only nearly.
+    /// Any other number a double holds, as JavaScript writes it.
     Number(f64),
+    /// A number that a double holds only nearly, by its digits as they are written.
+    Digits(String),
     /// A text.
     Text(String),
     /// Values in order.
@@ -33,6 +36,16 @@ pub fn json_of(value: &Value, personal: &mut impl FnMut(&Value) -> Json) -> Json
     match value {
         Value::Int(n) if n.unsigned_abs() <= SAFE.unsigned_abs() => Json::Int(*n),
         Value::Int(n) => Json::Text(n.to_string()),
+        Value::Fixed(n) => match n.whole() {
+            Whole { minus, size } if size <= u128::from(SAFE.unsigned_abs()) => {
+                let size = i64::try_from(size).unwrap_or(SAFE);
+                Json::Int(if minus { -size } else { size })
+            }
+            _ => Json::Text(n.show()),
+        },
+        // A reader of JSON takes a number for a double, which would change it.
+        Value::Decimal(n) => Json::Text(n.show()),
+        Value::Float(n) => Json::Number(n.get()),
         Value::Text(text) => Json::Text(text.to_string()),
         Value::Bool(b) => Json::Bool(*b),
         Value::Money { amount, currency } => {
@@ -82,6 +95,7 @@ impl Json {
                 let _ = write!(out, "{n}");
             }
             Json::Number(n) => out.push_str(&js_number(*n)),
+            Json::Digits(digits) => out.push_str(digits),
             Json::Text(text) => quote(text, out),
             Json::List(items) => {
                 Self::many(out, indent, depth, ('[', ']'), items.len(), |out, at, depth| {
@@ -300,6 +314,9 @@ impl Reader<'_> {
         }
         let text = std::str::from_utf8(&self.text[start..self.at]).ok()?;
         let n: f64 = text.parse().ok()?;
+        if !holds(n, text) {
+            return Some(Json::Digits(text.to_string()));
+        }
         #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
         let whole = n.fract() == 0.0 && n.abs() <= SAFE as f64;
         #[allow(clippy::cast_possible_truncation)]
@@ -367,6 +384,33 @@ impl Reader<'_> {
     }
 }
 
+// Whether a double read from a number's digits is that number, as it writes itself back; a whole number past those a
+// double counts one by one is not, whatever it writes. Fifteen digits are always kept, so few numbers are looked at.
+fn holds(n: f64, text: &str) -> bool {
+    // The digits of a number without the zeros around them, and the power of ten of the last.
+    fn digits(text: &str) -> (String, i64) {
+        let text = text.trim_start_matches('-');
+        let (number, power) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+        let (whole, part) = number.split_once('.').unwrap_or((number, ""));
+        let all = format!("{whole}{part}");
+        let kept = all.trim_end_matches('0');
+        // A power past 64 bits is of a number no double holds, or of zero.
+        let power = power.parse::<i64>().unwrap_or(i64::MAX / 2);
+        let zeros = i64::try_from(all.len() - kept.len()).unwrap_or(0) - i64::try_from(part.len()).unwrap_or(0);
+        (
+            kept.trim_start_matches('0').to_string(),
+            if kept.trim_start_matches('0').is_empty() { 0 } else { power + zeros },
+        )
+    }
+    let plain = text.bytes().filter(u8::is_ascii_digit).count();
+    if plain <= 15 && !text.contains(['e', 'E']) {
+        return true;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let counted = n.abs() <= SAFE as f64 || text.contains(['.', 'e', 'E']);
+    n.is_finite() && counted && digits(&format!("{n:e}")) == digits(text)
+}
+
 // A text in double quotes, escaped as JavaScript's `JSON.stringify` escapes it: `"`, `\`, and the control
 // characters, those with a letter of their own by it.
 fn quote(text: &str, out: &mut String) {
@@ -426,7 +470,8 @@ mod tests {
                 .expect("JSON");
         assert_eq!(read.line(), "{\"b\":3,\"a\":{}}");
         let list = parse_json("[1, 2.5, -0, 1e2, 9007199254740993, \"\\u00e9\\ud83d\\ude00\"]").expect("JSON");
-        assert_eq!(list.line(), "[1,2.5,0,100,9007199254740992,\"é😀\"]");
+        // A number a double does not hold keeps its digits, where JavaScript changes it.
+        assert_eq!(list.line(), "[1,2.5,0,100,9007199254740993,\"é😀\"]");
         for wrong in ["", "{", "[1,]", "{\"a\" 1}", "01", "1.", "-", "\"a", "{a: 1}", "[1] 2", "'a'", "\"\t\"", "NaN"] {
             assert_eq!(parse_json(wrong), None, "{wrong}");
         }

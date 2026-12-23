@@ -1,0 +1,28 @@
+record Reading {
+  id: Id
+  level: Float
+  rate: Decimal
+  flags: u8
+}
+
+migrate Reading 1 -> 2 (id: Id, level: Int) {
+  Reading { id: id, level: Float.of(level), rate: 0.10, flags: 0xff }
+}
+
+shared readings: List[Reading] = []
+shared last = 0
+
+effect read(level: Float) {
+  allow anyone
+  let id = Id.new()
+  readings[id] <- Reading { id: id, level: level, rate: Decimal.of(level), flags: u8.wrap(-1) }
+}
+
+effect show(id: Id) -> Text {
+  allow anyone
+  if readings[id] is some(found) {
+    "{found.level} {found.rate} {found.flags}"
+  } else {
+    "none"
+  }
+}

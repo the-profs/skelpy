@@ -1,10 +1,11 @@
 //! A program as the checker knows it: its items, and each kind of declaration by its name, in the order they are
 //! written, with what the checks find of it.
 
-use super::types::Ty;
+use super::types::{Ty, TyKind};
 use crate::errors::Span;
 use crate::ordered::Ordered;
-use crate::syntax::ast::{self, Expr, Item, ItemKind, TextTable};
+use crate::syntax::ast::{self, Expr, Item, ItemKind, SType, TextTable};
+use crate::value::number::Number;
 use std::collections::{HashMap, HashSet};
 
 /// What a pure reads: its arguments alone, what a window sees, or what only the server holds.
@@ -249,6 +250,25 @@ macro_rules! by_name {
 }
 
 impl Program {
+    /// Whether the program has numbers of a kind besides `Int`, which a build before there were any does not read.
+    #[must_use]
+    pub fn has_numbers(&self) -> bool {
+        fn written(ty: &SType) -> bool {
+            Number::of(&ty.name).is_some_and(|kind| kind != Number::Int) || ty.arg.as_deref().is_some_and(written)
+        }
+        fn found(ty: &Ty) -> bool {
+            matches!(ty.kind, TyKind::Number(kind) if kind != Number::Int) || ty.inner().is_some_and(found)
+        }
+        let mut kinds = self
+            .records
+            .keys()
+            .filter_map(|name| self.record(name))
+            .flat_map(|record| record.fields.iter().map(|field| &field.ty))
+            .chain(self.effects().flat_map(|effect| effect.params.iter().map(|param| &param.ty)))
+            .chain(self.shared.keys().filter_map(|name| self.shared_of(name)?.ty.as_ref()));
+        kinds.any(written) || self.types.values().any(found)
+    }
+
     by_name!(shared_of, shared_of_mut, shared, Shared, ast::Shared, "A shared value by its name.");
     by_name!(record, record_mut, records, Record, ast::Record, "A record by its name.");
     by_name!(view, view_mut, views, View, ast::View, "A view by its name.");

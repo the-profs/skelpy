@@ -52,6 +52,15 @@
 {"file":"flows/command/move/app.sky","pure":"bill.total","args":["020000000000000080"],"value":"020200000000000080"}
 {"file":"flows/command/move/app.sky","pure":"bill.total","args":["020a00000000000000"],"value":"020c00000000000000"}
 {"file":"flows/command/move/app.sky","pure":"bill.total","args":["020300000000000000"],"value":"020500000000000000"}
+{"file":"flows/command/numbers-outside/app.sky","shared":"done","value":"020000000000000000"}
+{"file":"flows/command/numbers-outside/app.sky","shared":"refused","value":"020000000000000000"}
+{"file":"flows/command/numbers/numbers.sky","shared":"readings","value":"0600000000"}
+{"file":"flows/command/numbers/numbers.sky","shared":"last","value":"130000000000000000"}
+{"file":"flows/command/numbers/numbers.sky","shared":"total","value":"120000000000000000000000000000000000"}
+{"file":"flows/command/numbers/numbers.sky","shared":"register","value":"1181a0"}
+{"file":"flows/command/numbers/numbers.sky","shared":"ledger","value":"05000000000000000003000000455552"}
+{"file":"flows/command/numbers/numbers.sky","shared":"limits","value":"060300000013000000000000f03f130000000000000440130000000000408f40"}
+{"file":"flows/command/numbers/numbers.sky","pure":"crc","args":["0600000000"],"value":"1182ffff"}
 {"file":"flows/command/operator/app.sky","shared":"count","value":"020000000000000000"}
 {"file":"flows/command/place/app.sky","shared":"rooms","value":"0600000000"}
 {"file":"flows/command/place/app.sky","shared":"bookings","value":"0600000000"}
@@ -612,6 +621,10 @@
 {"file":"flows/logs/migrate/later.sky","shared":"count","value":"020000000000000000"}
 {"file":"flows/logs/migrate/wrong.sky","shared":"notes","value":"0600000000"}
 {"file":"flows/logs/migrate/wrong.sky","shared":"count","value":"020000000000000000"}
+{"file":"flows/logs/numbers/after.sky","shared":"readings","value":"0600000000"}
+{"file":"flows/logs/numbers/after.sky","shared":"last","value":"020000000000000000"}
+{"file":"flows/logs/numbers/before.sky","shared":"readings","value":"0600000000"}
+{"file":"flows/logs/numbers/before.sky","shared":"last","value":"020000000000000000"}
 {"file":"flows/logs/sqlite/app.sky","shared":"notes","value":"0600000000"}
 {"file":"flows/logs/sqlite/app.sky","shared":"count","value":"020000000000000000"}
 {"file":"flows/logs/store/notes.sky","shared":"notes","value":"0600000000"}
