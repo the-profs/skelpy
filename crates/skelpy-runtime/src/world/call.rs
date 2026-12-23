@@ -10,7 +10,7 @@ use skelpy_core::check::value_kind::argument_error;
 use skelpy_core::log::event::{CROSS, Event, apply_schedule, call_key, foreign_deliveries, record, set_field, text_of};
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
-use skelpy_core::syntax::ast::ItemKind;
+use skelpy_core::syntax::ast::{ItemKind, Source};
 use skelpy_core::value::list::List;
 use skelpy_core::value::personal::{Filed, Mark, is_of, redact, seal_value, sealed};
 use skelpy_core::value::{Rec, Value, codec};
@@ -65,6 +65,17 @@ pub(crate) struct Asked {
     pub(crate) waits: bool,
     /// When the call began to wait behind another, when it waited and is run again: its wait goes on from then.
     pub(crate) began: Option<Began>,
+    /// The numbers by which the server knows who waits for the answer besides a window: the operator, a gate's sender,
+    /// or another node, and each of them when one call was sent more than once. They are of this process alone, and say
+    /// nothing of the call: what a call is known by, so it runs once, is its `id`, which only its caller gives.
+    pub(crate) replies: Vec<u64>,
+}
+
+impl Asked {
+    // Whether anyone is answered when the call ends later.
+    fn awaited(&self) -> bool {
+        self.id.is_some() || !self.replies.is_empty()
+    }
 }
 
 /// What a call a window made still holds of its queue, which the caller gives back to `unlock` once the call's answer
@@ -119,6 +130,15 @@ pub(crate) struct Suspended {
     gate_key: String,
 }
 
+/// A read of a database that waits for the writes sent to it before it: the ticket of its call, the database, the last
+/// commit there was, and the read.
+pub(crate) struct AfterWrites {
+    ticket: u64,
+    db: String,
+    seq: i64,
+    ask: crate::outside::Ask,
+}
+
 /// What made a call that waits off the world, which says what is done when it ends: a window or the operator is
 /// answered; a job of `after` leaves the jobs, and is written refused when it did not commit; a day's run of `every` is
 /// written refused when it did not commit; a gate's message is taken by its key once it committed, and its sender is
@@ -138,25 +158,28 @@ pub(crate) enum Origin {
     Gate,
 }
 
-/// A call of a window that waited behind another and has run since: the window, the id it gave the call, and how it
-/// ended, which the window is told then.
+/// A call that waited behind another, or for another system, and has run since: the window that made it, the id it gave
+/// the call, the others who wait for it, and how it ended, which they are told then.
 #[derive(Clone, Debug)]
 pub struct Woken {
     /// The window that made it.
     pub window: Arc<str>,
-    /// The id it gave it.
+    /// The id it gave it; empty when it gave none.
     pub id: String,
+    /// The numbers of those who wait for it besides a window, as the server gave them.
+    pub replies: Vec<u64>,
     /// How it ended.
     pub outcome: Outcome,
 }
 
 /// A call that waited when a person it was made by, or was given, was forgotten: it ends, and brings nothing of them
-/// back. What made it, the effect and what it was given, and the window and the id it is answered by.
+/// back. What made it, the effect and what it was given, and the window that made it, with who waits for its answer.
 pub(crate) struct Ending {
     origin: Origin,
     effect: String,
     args: Vec<Value>,
-    answer: Option<(Arc<str>, String)>,
+    window: Arc<str>,
+    asked: Asked,
 }
 
 /// What a forget leaves to do once its commit is made: the calls it ended while they waited, to be answered, and the
@@ -204,7 +227,7 @@ impl World {
             as_,
             args,
             None,
-            Asked { id: id.map(str::to_string), keep: true, waits: true, began: None },
+            Asked { id: id.map(str::to_string), keep: true, waits: true, ..Asked::default() },
         )
     }
 
@@ -217,7 +240,43 @@ impl World {
     /// What the calls that wait asked of other systems since this was last asked, each by its ticket: to be done off the
     /// world, and its answer given back to `answered` with the ticket.
     pub fn take_asks(&mut self) -> Vec<(u64, crate::outside::Ask)> {
-        std::mem::take(&mut self.asks)
+        // A read that waits for the writes sent before it goes once none of them is due.
+        for read in std::mem::take(&mut self.after_writes) {
+            let waits = self
+                .st
+                .outbox
+                .heads_of(&read.db)
+                .filter_map(|id| self.st.outbox.get(id))
+                .any(|job| job.at <= self.st.time && job.intent <= read.seq);
+            if waits {
+                self.after_writes.push(read);
+            } else {
+                self.asks.push((read.ticket, read.ask));
+            }
+        }
+        let asks = std::mem::take(&mut self.asks);
+        if !self.outside.leaving {
+            return asks;
+        }
+        let (go, stay) = asks
+            .into_iter()
+            .partition(|(ticket, _)| self.suspended.get(ticket).is_none_or(|call| !call.answers.is_empty()));
+        self.asks = stay;
+        go
+    }
+
+    /// Whether the world prepares to let go of its log, or no more. While it does, a call that asked no other system yet
+    /// asks none, and is run by the world that takes the log, when it is sent again; one that was answered goes on and
+    /// ends here, since what it asked, a service sent something, would be done twice if it ran again elsewhere.
+    pub fn prepare_to_leave(&mut self, leaving: bool) {
+        self.outside.leaving = leaving;
+    }
+
+    /// Whether a call holds the answer of another system and has not ended.
+    #[must_use]
+    pub fn between_answers(&self) -> bool {
+        self.suspended.values().any(|call| !call.answers.is_empty())
+            || self.waiters.iter().any(|call| call.resumed.is_some())
     }
 
     /// What another system answered a call that waits for it: the call is run again with every answer it has, and is
@@ -240,7 +299,7 @@ impl World {
 
     fn answer_given(&mut self, ticket: u64, answer: Result<crate::outside::Answer, String>) {
         // A write is delivered with what it came to when the outbox is next delivered.
-        if let Some(key) = self.writing.answered(ticket) {
+        if let Some(key) = self.outside.writing.answered(ticket) {
             let written = match answer {
                 Ok(crate::outside::Answer::Written(written)) => written,
                 Ok(_) => Err(("the database answered a write with something else".into(), true)),
@@ -270,7 +329,7 @@ impl World {
         origin: Origin,
         gate_key: String,
     ) {
-        let reply = call.asked.id.clone().map(|id| (call.as_.clone(), id));
+        let reply = call.asked.awaited().then(|| (call.as_.clone(), call.asked.clone()));
         let (effect, args) = (call.effect.clone(), call.args.clone());
         // It is run again as it was run: with the gate's key, or as the day's run of `every`, and in its organisation;
         // one that waits again keeps what made it.
@@ -299,11 +358,16 @@ impl World {
             return;
         }
         self.ended(origin, &effect, args, &outcome);
-        if let Some((window, id)) = reply
+        if let Some((window, asked)) = reply
             && !matches!(outcome, Outcome::Waiting)
         {
-            self.woken.push(Woken { window, id, outcome });
+            self.wake(window, asked, outcome);
         }
+    }
+
+    // A call that ended after it waited, to be answered.
+    fn wake(&mut self, window: Arc<str>, asked: Asked, outcome: Outcome) {
+        self.woken.push(Woken { window, id: asked.id.unwrap_or_default(), replies: asked.replies, outcome });
     }
 
     // What is done when a call that waited off the world ends, by what made it.
@@ -454,12 +518,13 @@ impl World {
             return Ok((given_back(saved), Kept::default()));
         }
         // A call sent again while it waits for another system is the same call: it is answered when that one ends, at
-        // the window that sent it last, and the other system is not asked twice.
+        // the window that sent it last and to each other who sent it, and the other system is not asked twice.
         if !self.again
             && let Some(key) = &memo_key
             && let Some(waiting) = self.suspended.values_mut().find(|held| held.memo.as_deref() == Some(key.as_str()))
         {
             waiting.call.as_ = as_.into();
+            waiting.call.asked.replies.extend(asked.replies);
             return Ok((Outcome::Waiting, Kept::default()));
         }
         // What a window sends is checked against what the effect asks for before anything reads it.
@@ -548,7 +613,17 @@ impl World {
             };
             self.suspended
                 .insert(self.tickets, Suspended { key, memo: kept_by, by: caller, call, answers, origin, gate_key });
-            self.asks.push((self.tickets, ask));
+            // A read of a file of SQLite made while a write of it is off the world reads what the calls answered before
+            // it wrote, as it does when each is done at once.
+            match &ask {
+                crate::outside::Ask::Read { secret, .. }
+                    if secret.source == Source::Sqlite && self.outside.writing.to(&secret.name) > 0 =>
+                {
+                    let (ticket, db, seq) = (self.tickets, secret.name.clone(), self.st.seq);
+                    self.after_writes.push(AfterWrites { ticket, db, seq, ask });
+                }
+                _ => self.asks.push((self.tickets, ask)),
+            }
             return Ok(answer);
         }
         if matches!(answer.0, Outcome::Waiting) {
@@ -675,8 +750,8 @@ impl World {
             if let Some(resumed) = &job.resumed {
                 self.ended(resumed.origin.clone(), &job.effect, job.args.clone(), &outcome);
             }
-            if let Some(id) = job.asked.id.clone() {
-                self.woken.push(Woken { window: job.as_.clone(), id, outcome: outcome.clone() });
+            if job.asked.awaited() {
+                self.wake(job.as_.clone(), job.asked.clone(), outcome.clone());
             }
             self.last_outcome = outcome;
         }
@@ -704,7 +779,7 @@ impl World {
                 }
                 continue;
             }
-            let answer = job.asked.id.clone().map(|id| (job.as_.clone(), id));
+            let answer = job.asked.awaited().then(|| (job.as_.clone(), job.asked.clone()));
             let outcome = if job.began.expired(self.st.time, job.wait) {
                 Outcome::Failed("busy".into())
             } else {
@@ -715,10 +790,10 @@ impl World {
                 outcome
             };
             // A call that waits again is answered when it runs; one that ran is answered now.
-            if let Some((window, id)) = answer
+            if let Some((window, asked)) = answer
                 && !matches!(outcome, Outcome::Waiting)
             {
-                self.woken.push(Woken { window, id, outcome: outcome.clone() });
+                self.wake(window, asked, outcome.clone());
             }
             self.last_outcome = outcome;
         }
@@ -1322,7 +1397,14 @@ impl World {
                     })
                 })
         };
-        self.ended.trailing.extend(self.suspended.keys());
+        // What was not sent to another system yet is not on its way: of a call that ends, it is not sent.
+        let unsent: std::collections::HashSet<u64> = self
+            .asks
+            .iter()
+            .map(|(ticket, _)| *ticket)
+            .chain(self.after_writes.iter().map(|read| read.ticket))
+            .collect();
+        self.ended.trailing.extend(self.suspended.keys().filter(|ticket| !unsent.contains(*ticket)));
         let mut ended: Vec<(u64, Waiter, Origin)> = Vec::new();
         let tickets: Vec<u64> =
             self.suspended.iter().filter(|(_, held)| theirs(&held.call, Some(&held.by))).map(|(at, _)| *at).collect();
@@ -1331,6 +1413,8 @@ impl World {
                 ended.push((ticket, held.call, held.origin));
             }
         }
+        self.asks.retain(|(ticket, _)| ended.iter().all(|(gone, _, _)| gone != ticket));
+        self.after_writes.retain(|read| ended.iter().all(|(gone, _, _)| *gone != read.ticket));
         ended.sort_unstable_by_key(|(ticket, _, _)| *ticket);
         let windows: HashMap<Arc<str>, Value> =
             self.st.sessions.named().map(|(name, state)| (name.clone(), state.id.clone())).collect();
@@ -1350,12 +1434,7 @@ impl World {
         for (_, call, origin) in ended.into_iter().chain(behind) {
             let args =
                 people.iter().fold(call.args, |args, person| args.into_iter().map(|arg| redact(arg, person)).collect());
-            self.ended.calls.push(Ending {
-                origin,
-                effect: call.effect,
-                args,
-                answer: call.asked.id.map(|id| (call.as_, id)),
-            });
+            self.ended.calls.push(Ending { origin, effect: call.effect, args, window: call.as_, asked: call.asked });
         }
         // The answers kept for the calls that made no event, which no event clears.
         for (_, outcome) in self.answers.memo.values_mut() {
@@ -1369,11 +1448,11 @@ impl World {
 
     // The calls a forget ended are answered, and written refused when they are jobs, once its commit is made.
     fn end_waiting(&mut self) {
-        for Ending { origin, effect, args, answer } in std::mem::take(&mut self.ended.calls) {
+        for Ending { origin, effect, args, window, asked } in std::mem::take(&mut self.ended.calls) {
             let outcome = Outcome::Rejected("unavailable".into());
             self.ended(origin, &effect, args, &outcome);
-            if let Some((window, id)) = answer {
-                self.woken.push(Woken { window, id, outcome });
+            if asked.awaited() {
+                self.wake(window, asked, outcome);
             }
         }
     }

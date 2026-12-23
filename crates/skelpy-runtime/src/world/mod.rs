@@ -34,7 +34,7 @@ pub mod window;
 
 pub use call::{Kept, Outcome, Woken};
 pub use journal::Root;
-pub use node::Elsewhere;
+pub use node::{Elsewhere, UpTo};
 pub use simulate::{Broken, ClusterRun, Random, Simulated};
 
 use compile::Compiled;
@@ -453,8 +453,9 @@ pub struct World {
     tickets: u64,
     // The calls a forget ended while they waited, and what was on its way to other systems when it did.
     ended: call::Ended,
-    // The writes a server sent off the world, and what each came to once answered.
-    writing: crossing::Flying,
+    // The reads that wait for the writes sent before them; and what each write came to that a server sent off the world,
+    // once answered.
+    after_writes: Vec<call::AfterWrites>,
     written: HashMap<String, Result<crate::outside::Written, (String, bool)>>,
     rerun: Option<HashMap<String, Result<crate::outside::Answer, String>>>,
     // While the log is let go of for a new version, what other systems answered meanwhile, given to the world once it
@@ -476,8 +477,9 @@ pub struct World {
 
     // The message taken last, whose key the call it runs is done under.
     last_crossing: Option<skelpy_core::log::event::Crossing>,
-    // What the world calls itself in the messages it sends.
+    // What the world calls itself in the messages it sends; and a number of this opening of its log, which no other has.
     origin: String,
+    opened: i64,
     // The messages of other logs this one took, by their keys, with the people in them.
     deliveries: Vec<skelpy_core::log::event::Delivery>,
     // What `allow`s refused, said in the server's log when a clock runs the world, as a server's does.
@@ -602,7 +604,7 @@ impl World {
             asks: Vec::new(),
             tickets: 0,
             ended: call::Ended::default(),
-            writing: crossing::Flying::default(),
+            after_writes: Vec::new(),
             written: HashMap::new(),
             rerun: None,
             answered_meanwhile: None,
@@ -614,6 +616,7 @@ impl World {
             delivery: Delivery { auto: true, running: false },
             last_crossing: None,
             origin,
+            opened: opening(ids),
             deliveries: Vec::new(),
             refusals: HashMap::new(),
             logs: ServerLog { lines: Vec::new(), echo: true },
@@ -639,9 +642,7 @@ impl World {
             node,
             outside: crate::outside::Outside::default(),
         };
-        if let Some(node) = &world.node {
-            world.st.copies = Some(node::Copies::new(&node.placed.own));
-        }
+        world.st.copies = world.node.as_ref().map(|node| node.copies(&world.c.shared));
         let gates: Vec<Arc<str>> = world.prog.gates().map(|(_, gate)| Arc::from(gate.name.as_str())).collect();
         for name in gates {
             let id = gate_id(&name);
@@ -652,7 +653,7 @@ impl World {
         // checker has seen to it that the pures it calls read no state.
         for at in 0..count {
             let value = world.start_of(at);
-            world.st.shared[at] = value;
+            world.st.shared[at] = world.start_here(at, value);
         }
         world
     }
@@ -830,6 +831,19 @@ fn numbered_id(n: u32) -> Value {
     let mut bytes = [0u8; 16];
     bytes[12..].copy_from_slice(&n.to_le_bytes());
     Value::Id(bytes)
+}
+
+// The number of a world's opening of its log, never 0: of a seed, 1, and one more each time the world starts again.
+fn opening(ids: Ids) -> i64 {
+    match ids {
+        Ids::Seeded(_) => 1,
+        Ids::Random => {
+            let mut bytes = [0u8; 8];
+            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+                .expect("the system's randomness");
+            (i64::from_le_bytes(bytes) & i64::MAX).max(1)
+        }
+    }
 }
 
 /// A word of the system's randomness, for what a world calls itself.

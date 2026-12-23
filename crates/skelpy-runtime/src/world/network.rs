@@ -175,11 +175,11 @@ impl SimNetwork {
         self.say(format!("restart {name}"));
     }
 
-    // The messages first of their intention whose effect runs on the node that sent them.
+    // The messages first of their intention that the node that sent them delivers itself, as a server delivers them.
     fn local(&self) -> Vec<(String, Crossing)> {
         let mut out = Vec::new();
         for name in self.names() {
-            for job in self.node(name).local_heads() {
+            for job in self.node(name).ready(&skelpy_core::map::Set::default()) {
                 out.push((name.clone(), job));
             }
         }
@@ -196,12 +196,12 @@ impl SimNetwork {
         let mut out = Vec::new();
         for from in self.names() {
             let windows = self.windows_of(from);
-            let seq = self.node(from).st.seq;
+            let up_to = self.node(from).up_to();
             for to in self.names() {
                 if to == from {
                     continue;
                 }
-                let behind = self.node(to).copy_seq(from) < seq;
+                let behind = !self.node(to).copy_up_to(from).holds(up_to);
                 if behind || self.presence_sent.get(&format!("{from}>{to}")) != Some(&windows) {
                     out.push((from.clone(), to.clone()));
                 }
@@ -218,10 +218,10 @@ impl SimNetwork {
             self.node(to).apply_presence(from, &summary);
             self.presence_sent.insert(key, windows);
         }
-        let since = self.node(to).copy_seq(from);
-        let copy = self.node(from).copy_for(since);
+        let held = self.node(to).copy_up_to(from);
+        let copy = self.node(from).copy_for(held);
         match copy {
-            Some(copy) => self.node(to).apply_copy(from, &copy).to_string(),
+            Some(copy) => self.node(to).apply_copy(from, &copy).seq.to_string(),
             None => "up to date".into(),
         }
     }
@@ -231,8 +231,8 @@ impl SimNetwork {
     pub fn pending(&self) -> Vec<(String, String, Crossing)> {
         let mut out = Vec::new();
         for from in self.names() {
-            for (job, to) in self.node(from).remote_heads() {
-                out.push((from.clone(), to, job));
+            for (job, to) in self.node(from).remote_heads(|_, _| true) {
+                out.push((from.clone(), to.to_string(), job));
             }
         }
         out
@@ -243,8 +243,16 @@ impl SimNetwork {
         items[at].clone()
     }
 
+    // What a node sent itself, delivered: by the pass a server makes at the end of a turn, every message that is due in
+    // the server's order, or one alone, in an order the seed chooses, which no server takes and a program may not count
+    // on.
     fn deliver_local(&mut self, local: &[(String, Crossing)]) -> Result<bool, Thrown> {
         let (node, job) = self.pick(local);
+        if self.roll.below(2) == 0 {
+            let count = self.node(&node).deliver_crossings()?;
+            self.say(format!("deliver what {node} sent itself: {count}"));
+            return Ok(true);
+        }
         let done = self.node(&node).step(&job)?;
         self.say(format!("deliver {} ({}) at {node}: {done}", job.name, job.key));
         Ok(true)

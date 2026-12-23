@@ -37,6 +37,8 @@ pub enum Failure {
     },
     /// The connection's.
     Link(String),
+    /// The server did not answer in time, so nothing more is read of the connection.
+    Late(String),
 }
 
 impl Failure {
@@ -44,8 +46,23 @@ impl Failure {
     #[must_use]
     pub fn message(&self) -> &str {
         match self {
-            Failure::Server { message, .. } | Failure::Link(message) => message,
+            Failure::Server { message, .. } | Failure::Link(message) | Failure::Late(message) => message,
         }
+    }
+
+    // Whether the server closed the connection, or closes it with what it said, as one that stops does (1053) or one
+    // that lets an idle connection go (4031): a new one may answer at once.
+    fn gone(&self) -> bool {
+        match self {
+            Failure::Server { code, .. } => [1053, 4031].contains(code),
+            Failure::Link(_) => true,
+            Failure::Late(_) => false,
+        }
+    }
+
+    // Whether nothing more is asked on the connection.
+    fn ends_the_connection(&self) -> bool {
+        self.gone() || matches!(self, Failure::Late(_))
     }
 
     // A write that failed: said with its number, and whether the same write may succeed later. A lock waited for too
@@ -54,9 +71,9 @@ impl Failure {
     fn of_write(&self) -> (String, bool) {
         match self {
             Failure::Server { message, code } => {
-                (format!("{message} ({code})"), [1205, 1213, 1040, 1290, 1836, 1053, 1317].contains(code))
+                (format!("{message} ({code})"), [1205, 1213, 1040, 1290, 1836, 1053, 1317, 4031].contains(code))
             }
-            Failure::Link(message) => (message.clone(), true),
+            Failure::Link(message) | Failure::Late(message) => (message.clone(), true),
         }
     }
 
@@ -65,13 +82,14 @@ impl Failure {
     pub fn said(&self) -> String {
         match self {
             Failure::Server { message, code } => format!("{message} ({code})"),
-            Failure::Link(message) => message.clone(),
+            Failure::Link(message) | Failure::Late(message) => message.clone(),
         }
     }
 }
 
 fn link(err: &std::io::Error) -> Failure {
-    Failure::Link(err.to_string())
+    let late = matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
+    if late { Failure::Late(err.to_string()) } else { Failure::Link(err.to_string()) }
 }
 
 /// A statement with `$1`, `$2`, as the language writes it, in MySQL's form: each `$n` outside quotes becomes `?`, and
@@ -208,10 +226,19 @@ impl Mysql {
             "select /*+ MAX_EXECUTION_TIME({STATEMENT_MS}) */ * from ({text}) as skelpy_rows limit {}",
             limit + 1
         );
-        let (address, tls) = (self.address.clone(), self.tls.clone());
-        let conn = connected(&mut self.reader, &address, &tls)?;
-        let ran = conn.execute(&statement, &params).map(|(_, rows, _)| rows);
-        if matches!(ran, Err(Failure::Link(_))) {
+        // A connection the server closed while it was idle, as one that restarted did, says so when it is next used:
+        // the read is asked once more, on a new one.
+        let idle = self.reader.is_some();
+        match self.read_once(&statement, &params) {
+            Err(failure) if idle && failure.gone() => self.read_once(&statement, &params),
+            ran => ran,
+        }
+    }
+
+    fn read_once(&mut self, statement: &str, params: &[Param]) -> Result<Vec<Row>, Failure> {
+        let conn = connected(&mut self.reader, &self.address, &self.tls)?;
+        let ran = conn.execute(statement, params).map(|(_, rows, _)| rows);
+        if ran.as_ref().is_err_and(Failure::ends_the_connection) {
             self.reader = None;
         }
         ran
@@ -225,9 +252,18 @@ impl Mysql {
     pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, (String, bool)> {
         let (text, order) = mysql_form(plain(sql));
         let params = params_in(&order, values).map_err(|why| (why, false))?;
-        let (address, tls) = (self.address.clone(), self.tls.clone());
+        // As a read is, on a connection that was idle: the key holds the write to once, had the first one done it.
+        let idle = self.writer.is_some();
+        match self.exec_once(&text, &params, key, hash) {
+            Err(failure) if idle && failure.gone() => self.exec_once(&text, &params, key, hash),
+            ran => ran,
+        }
+        .map_err(|failure| failure.of_write())
+    }
+
+    fn exec_once(&mut self, text: &str, params: &[Param], key: &str, hash: &str) -> Result<Written, Failure> {
         let made = self.table_made;
-        let conn = connected(&mut self.writer, &address, &tls).map_err(|failure| failure.of_write())?;
+        let conn = connected(&mut self.writer, &self.address, &self.tls)?;
         let ran = (|| -> Result<Written, Failure> {
             if !made {
                 conn.query(&format!(
@@ -255,7 +291,7 @@ impl Mysql {
                         Written::Conflict
                     });
                 }
-                conn.execute(&text, &params)?;
+                conn.execute(text, params)?;
                 Ok(Written::Done)
             })();
             match written {
@@ -269,18 +305,11 @@ impl Mysql {
                 }
             }
         })();
-        match ran {
-            Ok(written) => {
-                self.table_made = true;
-                Ok(written)
-            }
-            Err(failure) => {
-                if matches!(failure, Failure::Link(_)) {
-                    self.writer = None;
-                }
-                Err(failure.of_write())
-            }
+        self.table_made |= ran.is_ok();
+        if ran.as_ref().is_err_and(Failure::ends_the_connection) {
+            self.writer = None;
         }
+        ran
     }
 
     /// A statement analyzed and not run, for `skelpy check --db`. PREPARE analyzes the statement without running it;

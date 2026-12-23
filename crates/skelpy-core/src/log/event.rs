@@ -83,6 +83,14 @@ pub fn carried_key(gate: &str) -> &str {
     body.split('\0').next().unwrap_or(body)
 }
 
+/// The hash of the arguments of the message of another log an event took, from the key of its gate's call, which says
+/// the key, the message's intention and place there, and the hash; none of one of this log's own, or written before the
+/// hash was kept.
+#[must_use]
+pub fn carried_hash(gate: &str) -> Option<&str> {
+    gate.strip_prefix(CROSS)?.split('\0').nth(3)
+}
+
 /// A call, by who made it and the id its window gave it.
 #[must_use]
 pub fn call_key(caller: &Value, call: &str) -> String {
@@ -281,7 +289,7 @@ pub struct Crossing {
     pub at: i64,
     /// The hash of its arguments.
     pub hash: String,
-    /// What it is: a message to an effect, `forget`, `exec`, a write to a database, or `then`.
+    /// What it is: a message to an effect, `forget`, `signout`, `exec`, a write to a database, or `then`.
     pub kind: String,
     /// The effect that runs when it was taken, or the write done.
     pub then_name: String,
@@ -291,8 +299,23 @@ pub struct Crossing {
     pub exec: Option<(String, String)>,
     /// The organisation it runs in.
     pub tenant: Option<Value>,
-    /// The node of a cluster a forget is for.
+    /// The node of a cluster a forget or a sign-out is for.
     pub node: Option<String>,
+}
+
+impl Crossing {
+    /// Whether another node of a cluster does it and no effect: a person forgotten there, or their devices signed out.
+    /// Each node does its own, whatever the others do.
+    #[must_use]
+    pub fn for_node(&self) -> bool {
+        is_for_node(&self.kind)
+    }
+}
+
+/// Whether an operation of a schedule, or a message of its kind, is for a node of a cluster and not for an effect.
+#[must_use]
+pub fn is_for_node(kind: &str) -> bool {
+    matches!(kind, "forget" | "signout")
 }
 
 /// A message as an event's operation of its schedule says it, sent as its `ord`th.
@@ -305,7 +328,7 @@ pub fn crossing_from(event: &Event, op: &Value, ord: i64) -> Crossing {
     };
     let db = text_of(op, "db");
     let kind = match text_of(op, "op") {
-        "forget" => "forget",
+        kind if is_for_node(kind) => kind,
         _ if !db.is_empty() => "exec",
         "then" => "then",
         _ => "",
@@ -369,7 +392,7 @@ pub fn crossing_value(crossing: &Crossing) -> Value {
 #[must_use]
 pub fn crossing_of(value: &Value) -> Crossing {
     let kind = match text_of(value, "kind") {
-        kind @ ("forget" | "exec" | "then") => kind,
+        kind @ ("forget" | "signout" | "exec" | "then") => kind,
         _ => "",
     };
     Crossing {
@@ -493,7 +516,7 @@ pub fn foreign_deliveries(events: &[Event], saved: &[Delivery]) -> Vec<Delivery>
             continue;
         }
         let key = carried_key(&event.gate_key);
-        if key.starts_with("f:") || key.starts_with('~') {
+        if key.starts_with("f:") || key.starts_with("s:") || key.starts_with('~') {
             continue;
         }
         let subjects = event.args.items().iter().filter(|item| matches!(item, Value::Id(_))).map(Value::key).collect();

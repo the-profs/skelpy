@@ -405,9 +405,9 @@ impl Server<'_> {
         let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
         let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
         let data_dir = self.outside.data_dir.clone();
-        // A server's call waits for a database over the network off the world: it is run again with the rows, which are
-        // read once for the call however often it is run again.
-        if self.outside.waits && matches!(secret.source, Reached::Postgres | Reached::Mysql) {
+        // A server's call waits for a database off the world: it is run again with the rows, which are read once for the
+        // call however often it is run again. A file of SQLite is asked here first, and answers most reads at once.
+        if self.outside.waits && matches!(secret.source, Reached::Postgres | Reached::Mysql | Reached::Sqlite) {
             let bytes = skelpy_core::value::codec::encode(&Value::List(params.to_vec().into())).unwrap_or_default();
             let key = format!("{name}\0{sql}\0{}", skelpy_core::value::hex(&bytes));
             let how = format!("{}{}", read.kind, if read.one { "?" } else { "" });
@@ -420,6 +420,10 @@ impl Server<'_> {
                 Held::Value(rows) => Ok(rows),
                 Held::Failed(why) => Err(unavailable(format!("{name}: {why}"))),
                 Held::Missing => {
+                    if let Some(rows) = self.read_at_once(name, secret, &address, sql, params) {
+                        let (rows, cells) = rows.map_err(|why| unavailable(format!("{name}: {why}")))?;
+                        return checked_rows(self.prog, name, read, &rows, cells);
+                    }
                     let ask = crate::outside::Ask::Read {
                         pools: self.outside.pools.clone(),
                         secret: secret.clone(),
@@ -441,7 +445,33 @@ impl Server<'_> {
         drop(databases);
         checked_rows(self.prog, name, read, &rows, cells)
     }
+
+    // The rows a file of SQLite gives in a moment: none when it takes longer, and while a write of it is off the world,
+    // which a read made after it reads what it wrote of.
+    fn read_at_once(
+        &mut self,
+        name: &str,
+        secret: &skelpy_core::syntax::ast::Secret,
+        address: &str,
+        sql: &str,
+        params: &[Value],
+    ) -> Option<Result<Read, String>> {
+        if secret.source != Reached::Sqlite || self.outside.writing.to(name) > 0 {
+            return None;
+        }
+        let mut databases = self.outside.databases();
+        let link = match databases.link(name, secret, address, &self.outside.data_dir) {
+            Ok(link) => link,
+            Err(why) => return Some(Err(why)),
+        };
+        let cells = link.cells();
+        let crate::outside::Link::Sqlite(file) = link else { return None };
+        Some(file.read_at_once(sql, params, QUERY_ROWS)?.map(|rows| (rows, cells)))
+    }
 }
+
+// The rows a database gave, and how its columns read.
+type Read = (Vec<Vec<(String, Cell)>>, Cells);
 
 impl Server<'_> {
     // What a system answered, kept for the event of the call: who was asked, and what came back. An answer to a call

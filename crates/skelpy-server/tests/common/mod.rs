@@ -1,10 +1,21 @@
-//! What the tests of the server share: a program made in a folder of its own, and certificates for TLS.
+//! What the tests of the server share: a program made in a folder of its own, a server of it, a window of it, and
+//! certificates for TLS.
 
 #![allow(dead_code, reason = "each test uses what it needs of these")]
 
+use futures_util::{SinkExt, StreamExt};
+use skelpy_core::log::event::record;
+use skelpy_core::value::{Value, codec};
+use skelpy_runtime::world::{Ids, World};
+use skelpy_server::{Options, serve};
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 /// A folder of its own for each call, empty: the tests of a file run at once, and each node of a test has its own.
 pub fn folder(name: &str) -> PathBuf {
@@ -71,4 +82,153 @@ impl Authority {
             .with_no_client_auth();
         tokio_rustls::TlsConnector::from(Arc::new(config))
     }
+}
+
+/// A server of a program of one view, in a folder of its own, its log beside it: its port and the folder. It serves
+/// until the test ends.
+pub fn served(source: &str, view: &str, opts: Options) -> (u16, PathBuf) {
+    let dir = folder("served");
+    std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#)
+        .expect("written");
+    std::fs::write(dir.join("Home.skyview"), view).expect("written");
+    let prog = program(&dir, source);
+    let log = dir.join("app.sky.log");
+    let mut world = World::open(&prog, &log, Ids::Random).expect("a log");
+    world.logs.echo = false;
+    world.start_clock(skelpy_runtime::world::serve::wall_clock);
+    let opts = Options { hostname: Some("127.0.0.1".into()), operator_token: "t".into(), log: Some(log), ..opts };
+    let server = serve(world, opts).expect("it listens");
+    let port = server.port;
+    std::thread::spawn(move || server.wait());
+    (port, dir)
+}
+
+/// A request and its answer: its status, its head, and its body.
+pub fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> (u16, String, Vec<u8>) {
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("it connects");
+    stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a timeout");
+    let mut head = format!("{method} {path} HTTP/1.1\r\nconnection: close\r\ncontent-length: {}\r\n", body.len());
+    let own = format!("127.0.0.1:{port}");
+    let host = [("host", own.as_str())].into_iter().filter(|_| !headers.iter().any(|(name, _)| *name == "host"));
+    for (name, value) in host.chain(headers.iter().copied()) {
+        for part in [name, ": ", value, "\r\n"] {
+            head.push_str(part);
+        }
+    }
+    stream.write_all(format!("{head}\r\n").as_bytes()).expect("sent");
+    stream.write_all(body).expect("sent");
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).expect("read");
+    let split = answer.windows(4).position(|four| four == b"\r\n\r\n").expect("a head");
+    let head = String::from_utf8_lossy(&answer[..split]).into_owned();
+    let status = head.split(' ').nth(1).expect("a status").parse().expect("a number");
+    (status, head, answer[split + 4..].to_vec())
+}
+
+/// What the operator asks of a server on this machine: the JSON it answers.
+pub fn operator(port: u16, asked: &Value) -> String {
+    let body = codec::encode(asked).expect("a value");
+    let (status, _, said) = request(port, "POST", "/operator", &[("x-skelpy-operator", "t")], &body);
+    let said = String::from_utf8(said).expect("text");
+    assert_eq!(status, 200, "{said}");
+    said
+}
+
+/// The person's cookie an answer sets: its token.
+pub fn token_of(head: &str) -> Option<String> {
+    let after = &head[head.find("skelpy=")? + "skelpy=".len()..];
+    Some(after.chars().take_while(char::is_ascii_hexdigit).collect())
+}
+
+/// A window's socket as a test drives it.
+pub struct Window {
+    ws: WebSocketStream<tokio::net::TcpStream>,
+    /// Its person's token.
+    pub token: String,
+    calls: usize,
+}
+
+impl Window {
+    /// A window opened, as a new person's or as the person of a token, its screen sent. `reads` is as much as the
+    /// system keeps for it unread, when it is said.
+    pub async fn open(port: u16, token: Option<&str>, reads: Option<u32>) -> Window {
+        let mut request = format!("ws://127.0.0.1:{port}/live").into_client_request().expect("a request");
+        let headers = request.headers_mut();
+        headers.insert("origin", format!("http://127.0.0.1:{port}").parse().expect("an origin"));
+        if let Some(token) = token {
+            headers.insert("cookie", format!("skelpy={token}").parse().expect("a cookie"));
+        }
+        let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+        if let Some(reads) = reads {
+            socket.set_recv_buffer_size(reads).expect("a size");
+        }
+        let stream = socket.connect(std::net::SocketAddr::from(([127, 0, 0, 1], port))).await.expect("it connects");
+        let (ws, answer) = tokio_tungstenite::client_async(request, stream).await.expect("the socket opens");
+        let given = answer.headers().get("set-cookie").and_then(|cookie| cookie.to_str().ok()).and_then(token_of);
+        let token = given.or_else(|| token.map(str::to_string)).expect("a token");
+        let mut window = Window { ws, token, calls: 0 };
+        window.send(hello()).await;
+        window.next().await.expect("its screen");
+        window
+    }
+
+    /// A frame sent.
+    pub async fn send(&mut self, frame: Value) {
+        self.ws.send(Message::Binary(codec::encode(&frame).expect("a frame").into())).await.expect("sent");
+    }
+
+    /// The next frame it is sent, or none once the server closed it.
+    pub async fn next(&mut self) -> Option<Value> {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(20), self.ws.next()).await.expect("a frame in time")? {
+                Ok(Message::Binary(bytes)) => return Some(codec::decode(&bytes).expect("a value")),
+                Ok(Message::Close(_)) | Err(_) => return None,
+                Ok(_) => {}
+            }
+        }
+    }
+
+    /// A call of an effect, and what its answer says: empty when it was done.
+    pub async fn call(&mut self, effect: &str, args: Vec<Value>) -> String {
+        let id = self.start(effect, args).await;
+        loop {
+            let frame = self.next().await.expect("an answer");
+            if frame.field("id") == Some(&Value::text(id.as_str())) {
+                return match frame.field("failure") {
+                    Some(Value::Text(said)) => said.to_string(),
+                    _ => String::new(),
+                };
+            }
+        }
+    }
+
+    /// A call sent, and not waited for: its id.
+    pub async fn start(&mut self, effect: &str, args: Vec<Value>) -> String {
+        self.calls += 1;
+        // Two windows of one person make two calls.
+        let id = format!("{}-{}", &self.token[..8], self.calls);
+        self.send(record(vec![
+            ("k", Value::text("call")),
+            ("name", Value::text(effect)),
+            ("args", Value::List(args.into())),
+            ("id", Value::text(id.as_str())),
+        ]))
+        .await;
+        id
+    }
+
+    /// Its socket alone.
+    pub fn into_socket(self) -> WebSocketStream<tokio::net::TcpStream> {
+        self.ws
+    }
+
+    /// Its socket, to do with it what no window does.
+    pub fn socket(&mut self) -> &mut WebSocketStream<tokio::net::TcpStream> {
+        &mut self.ws
+    }
+}
+
+/// The first frame of a window.
+pub fn hello() -> Value {
+    record(vec![("k", Value::text("hello")), ("seq", Value::Int(0)), ("base", Value::Bool(false))])
 }

@@ -5,6 +5,7 @@
 //! (`host`); the network is served by tasks of their own, which read, write, and wait without holding it.
 
 mod cluster;
+mod connection;
 pub mod hand;
 mod host;
 mod live;
@@ -13,12 +14,8 @@ mod routes;
 mod tls;
 
 pub use cluster::Cluster;
-use hyper::server::conn::http1;
-use hyper::service::service_fn;
-use hyper_util::rt::TokioIo;
 use skelpy_core::package::{MapTree, Tree};
 use skelpy_runtime::world::World;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -136,10 +133,7 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         if opts.at.is_some() { " --at" } else { "" },
     ));
     let link = match opts.cluster.clone() {
-        Some(cluster) => {
-            let call_wait = world.program().longest_outside_wait_ms();
-            Some(Arc::new(cluster::Link::new(cluster, call_wait)?))
-        }
+        Some(cluster) => Some(Arc::new(cluster::Link::new(cluster)?)),
         None => None,
     };
     let opts = Arc::new(opts);
@@ -157,7 +151,7 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         warned_plain: AtomicBool::new(false),
         hand: tokio::sync::watch::Sender::new(hand::Hand::Serving),
         stop: std::sync::Mutex::new(None),
-        passing: AtomicUsize::new(0),
+        answering: AtomicUsize::new(0),
         reach,
         holder,
         cluster: link,
@@ -166,17 +160,8 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let accepting = shared.clone();
     let listening = runtime.spawn(async move {
-        let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return };
-        tokio::pin!(stopped);
-        loop {
-            tokio::select! {
-                _ = &mut stopped => return,
-                accepted = listener.accept() => {
-                    let Ok((stream, peer)) = accepted else { continue };
-                    let _ = stream.set_nodelay(true);
-                    tokio::spawn(connection(accepting.clone(), stream, peer));
-                }
-            }
+        if let Ok(listener) = tokio::net::TcpListener::from_std(listener) {
+            connection::accept(accepting, listener, stopped).await;
         }
     });
     if let Ok(mut held) = shared.stop.lock() {
@@ -226,29 +211,4 @@ fn listen(address: &str, port: u16) -> Result<std::net::TcpListener, String> {
             Err(why) => return Err(format!("port {port} cannot be listened on: {why}")),
         }
     }
-}
-
-// A connection, over TLS when the server serves it, its requests answered one after another, and upgraded when one is
-// a window's socket. A client that does not finish its handshake in time is let go.
-async fn connection(shared: Arc<routes::Shared>, stream: tokio::net::TcpStream, peer: SocketAddr) {
-    match shared.tls.clone() {
-        Some(tls) => {
-            let Ok(Ok(stream)) = tokio::time::timeout(tls::HANDSHAKE, tls.acceptor.accept(stream)).await else {
-                return;
-            };
-            answer_on(shared, stream, peer).await;
-        }
-        None => answer_on(shared, stream, peer).await,
-    }
-}
-
-async fn answer_on<S>(shared: Arc<routes::Shared>, stream: S, peer: SocketAddr)
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
-    let service = service_fn(move |req| {
-        let shared = shared.clone();
-        async move { Ok::<_, std::convert::Infallible>(routes::answer(shared, req, peer).await) }
-    });
-    let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), service).with_upgrades().await;
 }

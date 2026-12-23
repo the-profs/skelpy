@@ -37,6 +37,17 @@ A server answers these paths itself; a screen's address starts with none of them
 A node of a cluster answers `/cluster/...` too. Any other path is a screen's address, which is answered with the page.
 Of what is left, a request that is not `GET` or `HEAD` is answered 405, with `allow: GET, HEAD`.
 
+An address holds at most 512 connections open, an address of IPv6 being the network of 64 bits it is in; behind a proxy
+that is trusted, `SKELPY_TRUST_PROXY=1`, the proxy bounds them. The line and the headers of a request come whole within
+30 s of its connection, or of the answer before it, or the connection is closed; its body has 10 s for each piece and
+60 s in all, and is answered 408 when it is late and 413 when it is larger than its route takes. When the system gives
+the server no more connections, it says so in its log and tries again after a moment.
+
+`skelpy dev` answers 403 to a request whose `host` is a name of the internet, one with a dot that is no address, does not
+end in `.localhost` or `.local`, and is not the one `--host` says: any site may give its name this machine's address, and
+its page would then be the server's own origin to a browser. A built server, and one behind a proxy that is trusted,
+answers to any name.
+
 A page is never kept by a cache, never drawn in another site's frame, and never read as another kind than it says.
 The `/runtime.js` of the Rust build loads the window, compiled to WebAssembly, from `/runtime.<hash>.wasm`, at an
 address with the first 12 hex digits of the SHA-256 of its bytes. Both are sent compressed as the request's
@@ -61,6 +72,30 @@ when the request came over https, to the server or to a proxy it trusts, `SKELPY
 has not opened too many: a request of another origin is answered 403, and one past the quota 429. Each frame is
 binary and the bytes of one record, at most 2 MiB, the largest commit and room for the JSON around it; one larger, or that is not a value, closes the socket with 1003,
 and a frame of text is not read. A record's `k` says what it is.
+
+### A turn, and what a window may cost
+
+A server runs what its windows, its operator, its gates, its nodes, and its clock ask one after another, in the order
+it came, in turns. A turn runs what fell due on the clock and then what waits, until nothing does, or for four times as
+long as the last turn waited for the disk, 10 ms at least and 100 ms at most, or until it made 16 MiB for the windows.
+At its end, what it committed is written with one wait for the disk, and only then are the windows sent what changed and
+each call its answer. So a window that sends without end holds up another for a turn and for what it sent before it, and
+no longer.
+
+- **What is read of a window** is bounded: its next frame is read once those before it leave room, a sixteenth of 2 MiB
+  each at least and their size when it is more, so 16 small frames wait to be run at once. The room of a call that
+  another node runs is kept until that node answers. A window that sends faster waits in its own network.
+- **What waits for a window** is bounded: past 1 MiB made for it that its socket has not taken, it is sent no patch, and
+  the frames it sends wait unread. Once it has taken half, it is sent its screen whole, a `snap` of the state as it is
+  then, when a patch was left out, and its frames are run. One frame goes past the bound, so a screen of any size is
+  sent.
+- **A window that is not there** is found: after 30 s without a word it is sent a ping, which a browser answers by
+  itself, and one that answers nothing for 30 s more is gone from its screen, its `presence`, and the sockets its person
+  holds. A connection that takes none of what is written to it for 30 s is cut.
+- **A window the server closes** is gone at once: nothing it sends after is run, its connection is not read, and it is
+  cut after 2 s whether or not its client closed too. A device signed out is closed with 1000, a window that sent what
+  no window of the program sends with 1003, one whose screen is too large to write with 1009, every window with 1011
+  when the log cannot be written, and with 1012 when a new version takes the server's place.
 
 ### What a window sends
 
@@ -161,9 +196,9 @@ JSON:
 | Path | Body | Answer |
 | --- | --- | --- |
 | `/account/link` | | `{code, minutes}`: a code of ten characters, `ABCDE-FGHJK`, of the 32 that are not mistaken for others, that makes another device this person, for five minutes, once; 409 for a device with no person yet |
-| `/account/join` | `{code}` | The cookie of the code's person; 404 for no such code, 429 after too many wrong ones |
+| `/account/join` | `{code}` | The cookie of the code's person; 404 for no such code, 413 for a body past 4 KiB, 429 after too many wrong ones |
 | `/account/devices` | | `{devices}`: each device of the person, this one first, and when it was last seen |
-| `/account/others` | `{device}` | `{gone}`: the devices signed out, the one named, or every other one |
+| `/account/others` | `{device}` | `{gone}`: the devices signed out, the one named, or every other one; on a cluster `waiting` too, the nodes that have not answered yet and are told until they do |
 
 ## The operator
 
@@ -175,7 +210,7 @@ JSON:
 | `{effect, args, in, stamp}` | A call of an effect as the operator, in an organisation when `in` says one | `{ok, failure, reject, result, erasing}`: `result` as text; `erasing`, after a `forget`, the services that have not yet deleted the person |
 | `{read, args, stamp}` | A read of an agent: `state`, `events`, `logs`, `windows`, or `why`, with texts for its arguments | `{ok, value}` |
 | `{op: "operator-link"}` | A code that makes a window the operator, from this machine only | `{ok, code, minutes}` |
-| `{op: "operator-unlink"}` | Every window that is the operator made a stranger, from this machine only | `{ok, gone}` |
+| `{op: "operator-unlink"}` | Every window that is the operator made a stranger, from this machine only | `{ok, gone}`, and `waiting` as above |
 | `{op: "copy", dest}` | The log copied to `dest`, from this machine only | `{ok, bytes, path}` |
 
 A stamp is `{key, nonce, time, signature}`: the id of an active key of `sky.operator.json`; a word used once; the time
@@ -186,9 +221,19 @@ its arguments, a `.`, the time, a `.`, the word, and, with `in`, a `.` and the h
 ### A new version
 
 A server that holds a log answers, on loopback and a port of its own, the version that takes its place, which says the
-token of the lock in `x-skelpy-operator`: `POST /let-go`, once the calls running have ended and the log is on disk,
-closes the log; `POST /resume` opens it again, for the old one to go on; `POST /done` hands it what it held, closes the
-windows so they connect to the new one, and ends it. The lock says this port as `control`.
+token of the lock in `x-skelpy-operator` and asks its steps on one connection. The lock says this port as `control`.
+
+- `POST /let-go` is answered once the server let go of the log. It serves meanwhile: a call that has the answer of
+  another system, or waits for one, ends first, and a call that asked nothing yet asks nothing, and is run by the new
+  version. A call does not wait for the writes to databases, which are done once by their keys by either server. When
+  they do not end in five minutes, the answer is 503 and the server goes on. From then on what comes is held.
+- `POST /resume` opens the log again, for the old one to go on with what it held. The old one does so by itself when
+  the connection closes before `done`, as when the new version was killed, once no process holds the log. When the log
+  was written meanwhile, or does not open, the old one has no state to go on with, and ends.
+- `POST /done` stops the old one listening, and it is answered then. The windows close with 1012, to connect to the new
+  one, and each request held, one whose body it was still reading, or whose call had not run, is sent on to the new one
+  and answered with its answer; another node's is answered 503, and sent again by that node. The old one ends when it
+  has answered every request, 30 s after at most.
 
 ## A gate
 
@@ -218,20 +263,25 @@ is one value, at most 256 MiB, with:
 | `x-skelpy-node` | The node that sends it, which is in the list and is not the one it is sent to |
 | `x-skelpy-time` | Its time, in milliseconds since 1970, within five minutes of the other's |
 | `x-skelpy-word` | 32 small hex digits used once |
-| `x-skelpy-signature` | The HMAC-SHA-256, as hex, keyed with the cluster's key, of the node's name, a byte 0, the path, a byte 0, the time, a byte 0, the word, a byte 0, and the body in base64 |
+| `x-skelpy-body` | The SHA-256 of the body, as hex |
+| `x-skelpy-signature` | The HMAC-SHA-256, as hex, keyed with the cluster's key, of the node's name, a byte 0, the path, a byte 0, the time, a byte 0, the word, a byte 0, and `x-skelpy-body` as it is written |
 
-Anything else is answered 403, with nothing said of why.
+Anything else is answered 403, with nothing said of why, before any of the body is read; and so is a body that is not
+of the hash that was signed.
+
+A node counts how far a copy is by two numbers: the opening of the sender's log, drawn at random each time a process
+opens it, and the sender's last commit. The commits of a log put back from a copy are counted again from before, so a
+number of one opening says nothing of another, and a copy of another opening is taken whole, whatever its number.
 
 | Path | Value | Answer |
 | --- | --- | --- |
-| `/cluster/accept` | `{group, job}`: a message handed to the node of its effect's domain, as a checkpoint keeps it ([the log](log.md)) | `done`, `duplicate`, `held`, or `retry` |
-| `/cluster/copy` | `{since, seq, whole, values, rows}`: what the sender holds, from the commit after `since` or whole; `rows`, each `{name, id, row}` | The number of the commit the copy now holds |
+| `/cluster/accept` | `{group, job}`: a message handed to the node of its effect's domain, as a checkpoint keeps it ([the log](log.md)) | `done`, `duplicate`, `held`, or `retry`, the last two when it is to be handed again, after 100 ms and twice as long each time up to 2 s; for a `job` of the kind `signout`, a space and how many devices it signed out too |
+| `/cluster/copy` | `{opened, since, seq, whole, values, rows}`: what the sender holds, from the commit after `since` or whole; `rows`, each `{name, id, row}` | How far the copy now is: `opened`, a space, and `seq` |
 | `/cluster/presence` | The sender's windows that are present, each `{name, id, screen, args, tenant, presence}` | |
-| `/cluster/call` | `{effect, caller, args, callId, tenant}`: a call of a domain this node holds, as the person who made it | `{ok, failure, reject, result, seq}` |
-| `/cluster/account` | `{key}`: the hash of a device's token | The device's person |
+| `/cluster/call` | `{effect, caller, args, callId, tenant}`: a call of a domain this node holds, as the person who made it, once by `callId`, so it is sent again when it was not answered | `{ok, failure, reject, result, opened, seq}` |
+| `/cluster/account` | `{key, make}`: the hash of a device's token, and whether a new device is made a person | Some person, or none |
 | `/cluster/join` | `{code, address}` | Some person, none, or `busy` |
 | `/cluster/devices` | `{id}` | JSON: the person's devices |
-| `/cluster/signout` | `{id, keep, only}` | JSON: how many devices were signed out |
 | `/cluster/gate` | `{gate, effect, args, key}`: a gate's message another node took, whose effect's domain this node holds | `{ok, failure, reject, result, duplicate}` |
 
 ## MCP
@@ -255,6 +305,11 @@ documentation, `skelpy://docs/<section>`, and the prompt is `write_program`. The
 | What | At most |
 | --- | --- |
 | A frame of a window | 2 MiB |
+| The frames of a window waiting to be run | 16, and 2 MiB |
+| What waits for a window its socket has not taken | 1 MiB, and one frame |
+| The windows of an address, and of a person | 200, and 16 |
+| The connections of an address | 512 |
+| A post of `/account` | 4 KiB |
 | A request of the operator | 1 MiB |
 | A message through a gate | 2 MiB, and a key of 256 characters |
 | A request between nodes | 256 MiB |

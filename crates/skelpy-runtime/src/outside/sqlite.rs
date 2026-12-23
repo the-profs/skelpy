@@ -1,23 +1,40 @@
 //! A database of SQLite, a file on this machine, its engine compiled into the binary so a server needs nothing
-//! installed. It answers at once: a read runs inside the call, as a read of the memory stand-in does, and a write is
-//! answered when it is sent. The file is opened twice. The handle that reads is read-only, so a query that writes is
+//! installed. Most statements take a few microseconds, less than handing one to another thread costs, so a server runs
+//! each inside the call first (`read_at_once`, `exec_at_once`), and one that another writer of the file holds back, or
+//! that does not end in a moment, is stopped and run again off its thread, for as long as a statement may take. The
+//! file is opened twice. The handle that reads is read-only, so a query that writes is
 //! refused by SQLite itself; the handle that writes runs each write in a transaction with its key.
 
 use super::Written;
 use super::rows::{Cell, exact};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use skelpy_core::bounds::STATEMENT_MS;
 use skelpy_core::value::Value;
 use skelpy_core::value::number::Number;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The table that holds the key of each write that was done, made the first time a program writes, if it is not there.
 pub const DONE_TABLE: &str = "skelpy_done";
 
-/// How long a statement waits for another writer of the file before it fails as busy.
-const BUSY: Duration = Duration::from_secs(5);
+/// How long a statement may hold who asks for it: how long it waits for another writer of the file, and how long it
+/// runs, after which SQLite stops it.
+#[derive(Clone, Copy)]
+struct Within {
+    busy: Duration,
+    run: Duration,
+}
+
+/// As long as a statement may take, as one of PostgreSQL may.
+const WHOLE: Within = Within { busy: Duration::from_secs(5), run: Duration::from_millis(STATEMENT_MS) };
+
+/// As long as a statement may hold a server's own thread, which every other call waits for.
+const AT_ONCE: Within = Within { busy: Duration::ZERO, run: Duration::from_millis(2) };
+
+/// The steps of SQLite's machine between two looks at the clock, a few microseconds of them.
+const STEPS: i32 = 1000;
 
 /// A connection to a file of SQLite.
 pub struct Sqlite {
@@ -165,14 +182,44 @@ fn said(err: &rusqlite::Error) -> (String, Option<&'static str>) {
     }
 }
 
-// The errors after which the same write may succeed: another writer holds the file, the disk failed or is full, the
-// file could not be opened, or it is read-only for now. Any other error is the statement's own.
-fn may_retry(code: Option<&str>) -> bool {
-    code.and_then(|code| code.strip_prefix("SQLITE_")).is_some_and(|rest| {
-        ["BUSY", "LOCKED", "IOERR", "FULL", "CANTOPEN", "READONLY", "PROTOCOL"]
-            .iter()
-            .any(|word| rest.starts_with(word))
-    })
+/// Why a statement did not run: what SQLite said, and the name of its code when it has one.
+struct Refused {
+    message: String,
+    code: Option<&'static str>,
+}
+
+impl From<rusqlite::Error> for Refused {
+    fn from(err: rusqlite::Error) -> Refused {
+        let (message, code) = said(&err);
+        if code == Some("SQLITE_INTERRUPT") {
+            let seconds = WHOLE.run.as_secs();
+            return Refused { message: format!("the statement ran for more than {seconds} s, and was stopped"), code };
+        }
+        Refused { message, code }
+    }
+}
+
+impl Refused {
+    fn is(&self, words: &[&str]) -> bool {
+        let code = self.code.and_then(|code| code.strip_prefix("SQLITE_"));
+        code.is_some_and(|code| words.iter().any(|word| code.starts_with(word)))
+    }
+
+    // Whether the same statement may run when it is given longer: another writer holds the file, or it was stopped.
+    fn needs_longer(&self) -> bool {
+        self.is(&["BUSY", "LOCKED", "INTERRUPT"])
+    }
+
+    // What the server's log says of a write, and whether the same write may succeed later: another writer holds the
+    // file, the statement was stopped, the disk failed or is full, the file could not be opened, or it is read-only for
+    // now. Any other error is the statement's own.
+    fn of_write(self) -> (String, bool) {
+        let again = self.needs_longer() || self.is(&["IOERR", "FULL", "CANTOPEN", "READONLY", "PROTOCOL"]);
+        match self.code {
+            Some(code) => (format!("{} ({code})", self.message), again),
+            None => (self.message, again),
+        }
+    }
 }
 
 /// A parameter as SQLite takes it: a number, a text, a truth, cents, a time and a length of time as their
@@ -327,9 +374,7 @@ impl Sqlite {
     // A file that is not there is not made: a program connects to a database that is, and its tables are its owner's.
     fn open(&self, read_only: bool) -> Result<Connection, rusqlite::Error> {
         let flags = if read_only { OpenFlags::SQLITE_OPEN_READ_ONLY } else { OpenFlags::SQLITE_OPEN_READ_WRITE };
-        let db = Connection::open_with_flags(&self.path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-        db.busy_timeout(BUSY)?;
-        Ok(db)
+        Connection::open_with_flags(&self.path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
     }
 
     /// The rows of a query, at most one more than `limit`, so a query that gives too many is known.
@@ -337,11 +382,24 @@ impl Sqlite {
     /// # Errors
     /// What SQLite says of the query, or of a parameter it cannot take.
     pub fn read(&mut self, sql: &str, values: &[Value], limit: usize) -> Result<Vec<Row>, String> {
-        let bound = params(values)?;
-        if self.reader.is_none() {
-            self.reader = Some(self.open(true).map_err(|err| said(&err).0)?);
+        self.read_within(WHOLE, sql, values, limit).map_err(|refused| refused.message)
+    }
+
+    /// The rows of a query, as `read` gives them, when it ends in a moment: none when it does not, or when another
+    /// writer holds the file, and it is then asked with `read`, off the thread the calls run on.
+    pub fn read_at_once(&mut self, sql: &str, values: &[Value], limit: usize) -> Option<Result<Vec<Row>, String>> {
+        match self.read_within(AT_ONCE, sql, values, limit) {
+            Err(refused) if refused.needs_longer() => None,
+            ran => Some(ran.map_err(|refused| refused.message)),
         }
-        let db = self.reader.as_ref().ok_or_else(|| "the database is not open".to_string())?;
+    }
+
+    fn read_within(&mut self, within: Within, sql: &str, values: &[Value], limit: usize) -> Result<Vec<Row>, Refused> {
+        let bound = params(values).map_err(|message| Refused { message, code: None })?;
+        if self.reader.is_none() {
+            self.reader = Some(self.open(true)?);
+        }
+        let db = held_within(self.reader.as_mut(), within)?;
         let text = format!("select * from ({}) limit {}", plain(sql), limit + 1);
         let run = || -> Result<Vec<Row>, rusqlite::Error> {
             let mut statement = db.prepare_cached(&text)?;
@@ -357,7 +415,7 @@ impl Sqlite {
             }
             Ok(out)
         };
-        run().map_err(|err| said(&err).0)
+        Ok(run()?)
     }
 
     /// A write, once by its key: the statement and the key go into one transaction of the database, so a key already
@@ -366,23 +424,44 @@ impl Sqlite {
     /// # Errors
     /// Why the write failed, and whether trying it again may help.
     pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, (String, bool)> {
-        let failure = |err: &rusqlite::Error| {
-            let (message, code) = said(err);
-            (code.map_or_else(|| message.clone(), |code| format!("{message} ({code})")), may_retry(code))
-        };
-        let bound = params(values).map_err(|why| (why, false))?;
+        self.exec_within(WHOLE, sql, values, key, hash).map_err(Refused::of_write)
+    }
+
+    /// A write, as `exec` makes it, when it ends in a moment: none when it does not, or when another writer holds the
+    /// file; nothing of it is then done, and it is made with `exec`, off the thread the calls run on.
+    pub fn exec_at_once(
+        &mut self,
+        sql: &str,
+        values: &[Value],
+        key: &str,
+        hash: &str,
+    ) -> Option<Result<Written, (String, bool)>> {
+        match self.exec_within(AT_ONCE, sql, values, key, hash) {
+            Err(refused) if refused.needs_longer() => None,
+            ran => Some(ran.map_err(Refused::of_write)),
+        }
+    }
+
+    fn exec_within(
+        &mut self,
+        within: Within,
+        sql: &str,
+        values: &[Value],
+        key: &str,
+        hash: &str,
+    ) -> Result<Written, Refused> {
+        let bound = params(values).map_err(|message| Refused { message, code: None })?;
         let wide = changed_by_a_float(values);
         if self.writer.is_none() {
-            self.writer = Some(self.open(false).map_err(|err| failure(&err))?);
+            self.writer = Some(self.open(false)?);
         }
         let made = self.table_made;
-        let db = self.writer.as_mut().ok_or_else(|| ("the database is not open".to_string(), true))?;
+        let db = held_within(self.writer.as_mut(), within)?;
         // The table of keys is made by the first write that gets the file; one that found it busy leaves it to the next.
         if !made {
             db.execute_batch(&format!(
                 "create table if not exists {DONE_TABLE} (key text primary key, hash text not null, done_at integer not null)"
-            ))
-            .map_err(|err| failure(&err))?;
+            ))?;
             self.table_made = true;
         }
         let now = i64::try_from(
@@ -414,8 +493,18 @@ impl Sqlite {
             tx.commit()?;
             Ok(written)
         };
-        run(db).map_err(|err| failure(&err))
+        Ok(run(db)?)
     }
+}
+
+// A connection whose next statements hold who asks no longer than they may, from now.
+fn held_within(slot: Option<&mut Connection>, within: Within) -> Result<&mut Connection, Refused> {
+    let db = slot.ok_or_else(|| Refused { message: "the database is not open".into(), code: None })?;
+    db.busy_timeout(within.busy)?;
+    // The clock starts at the first look at it, once the statement runs: what it waited for the file is not of its time.
+    let mut began: Option<Instant> = None;
+    db.progress_handler(STEPS, Some(move || began.get_or_insert_with(Instant::now).elapsed() >= within.run))?;
+    Ok(db)
 }
 
 impl Drop for Sqlite {

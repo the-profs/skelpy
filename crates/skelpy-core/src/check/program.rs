@@ -326,16 +326,6 @@ impl Program {
         })
     }
 
-    /// The longest the program waits for one answer of a model or a service, as their secrets say, and never less than
-    /// a model is waited for when its secret says nothing.
-    #[must_use]
-    pub fn longest_outside_wait_ms(&self) -> i64 {
-        self.secrets()
-            .filter(|secret| matches!(secret.source, ast::Source::Model | ast::Source::Http))
-            .map(ast::Secret::wait_ms)
-            .fold(crate::bounds::MODEL_WAIT_MS, i64::max)
-    }
-
     /// A secret by its name.
     #[must_use]
     pub fn secret(&self, name: &str) -> Option<&ast::Secret> {

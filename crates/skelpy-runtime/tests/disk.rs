@@ -832,9 +832,9 @@ fn the_copy_another_node_keeps_holds_the_rows_of_one_commit_in_the_order_they_we
             assert!(a.call("take_out", "anna", vec![made[4].clone()], None).ok());
         }
         // The first copy is whole, and each after it the rows its commits wrote.
-        let copy = a.copy_for(b.copy_seq("a")).expect("a copy");
+        let copy = a.copy_for(b.copy_up_to("a")).expect("a copy");
         assert_eq!(copy.field("whole"), Some(&Value::Bool(round == 0)));
-        assert_eq!(b.apply_copy("a", &copy), a.seq());
+        assert_eq!(b.apply_copy("a", &copy), a.up_to());
         let (_, by_n, recent) = lines_shown(&mut b);
         let (_, want_by_n, want_recent) = lines_shown(&mut a);
         assert_eq!((by_n, recent), (want_by_n, want_recent), "after round {round}");

@@ -10,7 +10,7 @@ use skelpy_runtime::log::lock::holder;
 use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
 use skelpy_runtime::world::{Dev, Ids, World};
-use skelpy_server::hand::ask_holder;
+use skelpy_server::hand::OldServer;
 use skelpy_server::{Cluster, Files, Options, TlsFiles, serve};
 use std::path::Path;
 use std::sync::Arc;
@@ -102,15 +102,11 @@ pub fn launch(prog: &Arc<skelpy_core::check::program::Program>, mut opts: Option
         Ok(cluster) => cluster,
         Err(why) => return End::Failed(why),
     };
-    let opened = match &cluster {
-        Some(_) if started.take_over => Err(
-            "a node of a cluster does not take over another's log yet: its nodes are updated one by one, stopped and started"
-                .to_string(),
-        ),
+    let open = || match &cluster {
         Some(cluster) => open_node(prog, &log, cluster),
-        None if started.take_over => take_over(prog, &log, opts.port),
-        None => open(prog, &log),
+        None => World::open(prog, Path::new(&log), Ids::Random).map_err(|why| why.join("\n")),
     };
+    let opened = if started.take_over { take_over(prog, &log, opts.port, open) } else { open() };
     let mut world = match opened {
         Ok(world) => world,
         Err(why) => return End::Failed(why),
@@ -177,10 +173,6 @@ pub fn port_of(args: &Parsed) -> Result<u16, Usage> {
     Ok(given.parse().unwrap_or(4173))
 }
 
-fn open(prog: &Arc<skelpy_core::check::program::Program>, log: &str) -> Result<World, String> {
-    World::open(prog, Path::new(log), Ids::Random).map_err(|why| why.join("\n"))
-}
-
 // A node of a cluster on its log, whose rows are checked against the list of nodes: a node does not move rows.
 fn open_node(prog: &Arc<skelpy_core::check::program::Program>, log: &str, cluster: &Cluster) -> Result<World, String> {
     let placed = Arc::new(cluster.placed(prog)?);
@@ -196,9 +188,15 @@ fn open_node(prog: &Arc<skelpy_core::check::program::Program>, log: &str, cluste
 // A new version that takes the place of the server that holds the log (docs/design/updates.md): checked against the
 // log as it is, given the log by the old one once that one has answered what it was asked, and on the same port. A
 // version that would lose something of the log stops before the old one knows of it, and one that cannot open the log
-// gives it back, so the old one goes on. With no server holding the log, it starts as any server does.
-fn take_over(prog: &Arc<skelpy_core::check::program::Program>, log: &str, port: u16) -> Result<World, String> {
-    let Some(held) = holder(Path::new(log)) else { return open(prog, log) };
+// gives it back, so the old one goes on, as it does when this process ends before it has it. With no server holding the
+// log, it starts as any server does.
+fn take_over(
+    prog: &Arc<skelpy_core::check::program::Program>,
+    log: &str,
+    port: u16,
+    open: impl Fn() -> Result<World, String>,
+) -> Result<World, String> {
+    let Some(held) = holder(Path::new(log)) else { return open() };
     let pid = held.pid;
     let (Some(control), Some(token), Some(held_port)) = (held.control, held.token, held.port) else {
         return Err(format!(
@@ -210,9 +208,11 @@ fn take_over(prog: &Arc<skelpy_core::check::program::Program>, log: &str, port: 
     }
     // What the log holds that this version would lose, said before anything is asked of the old one.
     World::reading(prog, Path::new(log)).map_err(|why| why.join("\n"))?;
-    let ask = |step: &str| -> Result<(), String> {
-        match ask_holder(control, &token, step) {
-            None => Err(format!("process {pid}, which holds {log}, did not answer")),
+    let silent = || format!("process {pid}, which holds {log}, did not answer");
+    let mut old = OldServer::reach(control, &token).ok_or_else(silent)?;
+    let mut ask = |step: &str| -> Result<(), String> {
+        match old.ask(step) {
+            None => Err(silent()),
             Some((200..=299, _)) => Ok(()),
             Some((_, said)) => {
                 let did = if step == "let-go" { "let go of it" } else { step };
@@ -221,7 +221,7 @@ fn take_over(prog: &Arc<skelpy_core::check::program::Program>, log: &str, port: 
         }
     };
     ask("let-go")?;
-    let world = match open(prog, log) {
+    let world = match open() {
         Ok(world) => world,
         Err(why) => {
             ask("resume")?;

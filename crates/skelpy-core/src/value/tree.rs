@@ -449,6 +449,101 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
     }
 }
 
+/// An entry that differs between two versions of a tree: its key, and what it was and is, none where it was not there.
+pub type Change<K, V> = (K, Option<V>, Option<V>);
+
+// What is left to compare of a version of a tree: whole nodes, and a leaf from one of its entries on.
+struct Rest<'a, K, V>(Vec<(&'a Arc<Node<K, V>>, usize)>);
+
+impl<'a, K: Ord + Clone, V: Clone> Rest<'a, K, V> {
+    // The least key left.
+    fn min(&self) -> Option<&'a K> {
+        self.0.last().map(|(node, from)| match &***node {
+            Node::Leaf { keys, .. } => &keys[*from],
+            Node::Branch { mins, .. } => &mins[0],
+        })
+    }
+
+    // The first of what is left made of its children, when it is a branch.
+    fn open(&mut self) -> bool {
+        let Some((node, _)) = self.0.last() else { return false };
+        let Node::Branch { children, .. } = &***node else { return false };
+        self.0.pop();
+        self.0.extend(children.iter().rev().map(|child| (child, 0)));
+        true
+    }
+
+    // The entry of the least key, taken: what is left begins with a leaf.
+    fn take(&mut self) -> Option<(&'a K, &'a V)> {
+        let (node, from) = self.0.last_mut()?;
+        let Node::Leaf { keys, values } = &***node else { return None };
+        let entry = (&keys[*from], &values[*from]);
+        *from += 1;
+        if *from == keys.len() {
+            self.0.pop();
+        }
+        Some(entry)
+    }
+}
+
+impl<K: Ord + Clone, V: Clone> Tree<K, V> {
+    /// The entries that differ from an earlier version of this tree, in the order of their keys, found through the nodes
+    /// the two do not share, so they cost what changed and not what there is: none when there are more than `most`.
+    /// Two entries of one key differ when `same` says so of their values.
+    pub fn changes_from(
+        &self,
+        earlier: &Tree<K, V>,
+        most: usize,
+        same: impl Fn(&V, &V) -> bool,
+    ) -> Option<Vec<Change<K, V>>> {
+        let mut out: Vec<Change<K, V>> = Vec::new();
+        let mut was = Rest(earlier.root.iter().map(|root| (root, 0)).collect());
+        let mut now = Rest(self.root.iter().map(|root| (root, 0)).collect());
+        loop {
+            if out.len() > most {
+                return None;
+            }
+            let order = match (was.min(), now.min()) {
+                (None, None) => return Some(out),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (Some(a), Some(b)) => a.cmp(b),
+            };
+            match order {
+                std::cmp::Ordering::Equal => {
+                    let shared = match (was.0.last(), now.0.last()) {
+                        (Some((a, from)), Some((b, other))) => Arc::ptr_eq(a, b) && from == other,
+                        _ => false,
+                    };
+                    if shared {
+                        was.0.pop();
+                        now.0.pop();
+                    } else if !(was.open() | now.open())
+                        && let (Some((key, a)), Some((_, b))) = (was.take(), now.take())
+                        && !same(a, b)
+                    {
+                        out.push((key.clone(), Some(a.clone()), Some(b.clone())));
+                    }
+                }
+                std::cmp::Ordering::Less => {
+                    if !was.open()
+                        && let Some((key, a)) = was.take()
+                    {
+                        out.push((key.clone(), Some(a.clone()), None));
+                    }
+                }
+                std::cmp::Ordering::Greater => {
+                    if !now.open()
+                        && let Some((key, b)) = now.take()
+                    {
+                        out.push((key.clone(), None, Some(b.clone())));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The values of a tree, in the order of their keys, read by a walk that holds the tree it walks, so it may be kept
 /// while the tree it came from is changed or let go of.
 pub struct Cursor<K, V> {
@@ -655,6 +750,33 @@ mod tests {
                 assert_eq!(tree.rank(key), at);
             }
             assert_eq!(tree.get(&5_000), None);
+        }
+    }
+
+    #[test]
+    fn the_changes_between_two_versions_are_the_entries_that_differ() {
+        let mut next = numbers(3);
+        for size in [0u64, 1, 31, 33, 1000, 5000] {
+            let mut tree: Tree<u64, u64> = Tree::from_sorted((0..size).map(|n| (n * 2, n)));
+            for round in 0..40 {
+                let earlier = tree.clone();
+                let before: BTreeMap<u64, u64> = earlier.iter().map(|(k, v)| (*k, *v)).collect();
+                for _ in 0..next(20) + u64::from(round == 0) {
+                    let key = next(size * 2 + 10);
+                    tree = if next(3) == 0 { tree.remove(&key) } else { tree.insert(key, next(1 << 30)) };
+                }
+                let after: BTreeMap<u64, u64> = tree.iter().map(|(k, v)| (*k, *v)).collect();
+                let keys: std::collections::BTreeSet<u64> = before.keys().chain(after.keys()).copied().collect();
+                let want: Vec<(u64, Option<u64>, Option<u64>)> = keys
+                    .into_iter()
+                    .map(|key| (key, before.get(&key).copied(), after.get(&key).copied()))
+                    .filter(|(_, was, now)| was != now)
+                    .collect();
+                assert_eq!(tree.changes_from(&earlier, usize::MAX, |a, b| a == b), Some(want.clone()));
+                if want.len() > 1 {
+                    assert_eq!(tree.changes_from(&earlier, want.len() - 1, |a, b| a == b), None);
+                }
+            }
         }
     }
 

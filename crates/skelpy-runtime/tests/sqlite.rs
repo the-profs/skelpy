@@ -1,7 +1,8 @@
 //! A file of SQLite reached by a world, as the first build's tests of it held it (`test/databases.test.ts`): a read
 //! answered inside the call and read as its record, a handle that reads and cannot write, a write once by its key that
 //! a world started again without its memory does not do twice, a refused one that goes to `else`, a file another
-//! writer holds tried again, and one that is not there failing the read.
+//! writer holds tried again, and one that is not there failing the read; and by a server, whose own thread it never
+//! holds for more than a moment.
 
 #[path = "common/numbers.rs"]
 mod numbers;
@@ -59,6 +60,25 @@ effect added_n(n: Int) {
 effect lost_n(n: Int) {
   allow caller == clock
   refused <- refused + 1
+}
+record Total {
+  n: Int
+}
+effect heavy(shop: secret) -> Int {
+  allow anyone
+  if shop.one[Total]("with recursive r(x) as (select 1 union all select x + 1 from r where x < 100000000000) select count(*) as n from r") is some(t) {
+    t.n
+  } else {
+    0
+  }
+}
+effect how_many(shop: secret) -> Int {
+  allow anyone
+  if shop.one[Total]("select count(*) as n from counts") is some(t) {
+    t.n
+  } else {
+    0
+  }
 }
 "#;
 
@@ -331,4 +351,100 @@ fn a_server_holds_at_most_a_pool_of_connections_to_a_database_and_waits_for_one_
         pools.give("shop", link, true);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A world as a server runs one: what is asked of other systems is given to be done off its thread.
+fn served(name: &str) -> (PathBuf, World) {
+    let (dir, mut world) = setup(name);
+    world.ask_off_world();
+    (dir, world)
+}
+
+// A window's call: what it came to, given back what it held.
+fn window_call(world: &mut World, effect: &str, args: Vec<Value>, id: &str) -> Outcome {
+    let (outcome, kept) = world.window_call(effect, "anna", args, Some(id));
+    world.unlock(kept);
+    outcome
+}
+
+// What a server does with what is asked, one thing after another, until nothing is.
+fn perform_all(world: &mut World) -> usize {
+    let mut done = 0;
+    loop {
+        let asks = world.take_asks();
+        if asks.is_empty() {
+            return done;
+        }
+        for (ticket, ask) in asks {
+            world.answered(ticket, ask.perform());
+            done += 1;
+        }
+    }
+}
+
+#[test]
+fn a_server_reads_and_writes_a_file_at_once_when_it_takes_a_moment() {
+    let (dir, mut world) = served("at-once");
+    for n in 0..20 {
+        assert!(window_call(&mut world, "again", vec![Value::Int(n)], &format!("w{n}")).ok());
+    }
+    // Of a disk that is quick, every write is done and recorded with its call; of one that is slow, some go off it.
+    perform_all(&mut world);
+    assert_eq!(world.read("done"), Some(&Value::Int(20)));
+    assert_eq!(window_call(&mut world, "how_many", Vec::new(), "r1"), Outcome::Done(Value::Int(20)));
+    assert!(world.take_asks().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Every call of a server waited while another program held the file, 5 s for each write.
+#[test]
+fn a_file_another_program_holds_holds_no_call_of_a_server_and_its_writes_keep_their_order() {
+    let (dir, mut world) = served("held");
+    let holder = rusqlite::Connection::open(dir.join("shop.db")).unwrap();
+    holder.execute_batch("pragma busy_timeout = 0; begin immediate;").unwrap();
+    let began = std::time::Instant::now();
+    for n in [3, 1, 2] {
+        assert!(window_call(&mut world, "again", vec![Value::Int(n)], &format!("w{n}")).ok());
+    }
+    // A read made after the three were answered reads what they wrote, so it waits for them, and holds no one.
+    assert_eq!(window_call(&mut world, "how_many", Vec::new(), "r1"), Outcome::Waiting);
+    assert!(began.elapsed() < std::time::Duration::from_secs(1), "{:?}", began.elapsed());
+    // One write at a time is off the world, the first.
+    let mut asks = world.take_asks();
+    assert_eq!(asks.len(), 1);
+    let releasing = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        holder.execute_batch("commit").unwrap();
+    });
+    let (ticket, ask) = asks.pop().expect("the first write");
+    world.answered(ticket, ask.perform());
+    releasing.join().expect("it ends");
+    perform_all(&mut world);
+    assert_eq!(world.read("done"), Some(&Value::Int(3)));
+    let woken = world.take_woken();
+    assert_eq!(woken.iter().map(|one| one.outcome.clone()).collect::<Vec<_>>(), [Outcome::Done(Value::Int(3))]);
+    let db = rusqlite::Connection::open(dir.join("shop.db")).unwrap();
+    let mut keys = db.prepare("select key from skelpy_done order by rowid").unwrap();
+    let keys: Vec<String> = keys.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(keys, ["shop.exec|i:3", "shop.exec|i:1", "shop.exec|i:2"], "written in the order they were sent");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// A query that ran without end held the server for good.
+#[test]
+fn a_query_that_takes_long_goes_off_the_world_and_is_stopped_after_its_time() {
+    let (dir, mut world) = served("heavy");
+    let began = std::time::Instant::now();
+    assert_eq!(window_call(&mut world, "heavy", Vec::new(), "h1"), Outcome::Waiting);
+    assert!(began.elapsed() < std::time::Duration::from_secs(1), "{:?}", began.elapsed());
+    assert_eq!(perform_all(&mut world), 1);
+    let took = began.elapsed().as_secs();
+    assert!((4..10).contains(&took), "{took} s");
+    let woken = world.take_woken();
+    assert_eq!(
+        woken.iter().map(|one| one.outcome.clone()).collect::<Vec<_>>(),
+        [Outcome::Failed("unavailable".into())]
+    );
+    assert!(world.logs.lines.join("\n").contains("ran for more than 5 s"), "{:?}", world.logs.lines);
+    let _ = std::fs::remove_dir_all(dir);
 }

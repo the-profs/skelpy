@@ -211,6 +211,7 @@ document.getElementById(\"join\").onsubmit = async (ev) => {
   location.href = \"/\";
 };
 const when = (ms) => (ms === null ? \"not seen since the server started\" : \"seen \" + new Date(ms).toLocaleString());
+const later = (waiting) => (waiting ? \" A server that does not answer now signs out those it holds once it does.\" : \"\");
 const list = async () => {
   const { devices } = await (await post(\"/account/devices\")).json();
   const ul = document.getElementById(\"devices\");
@@ -221,8 +222,8 @@ const list = async () => {
       const out = document.createElement(\"button\");
       out.textContent = \"Sign out\";
       out.onclick = async () => {
-        const { gone } = await (await post(\"/account/others\", { device: d.device })).json();
-        note(gone === 1 ? \"That device was signed out.\" : \"That device was signed out already.\");
+        const { gone, waiting } = await (await post(\"/account/others\", { device: d.device })).json();
+        note((gone === 1 ? \"That device was signed out.\" : \"That device was signed out already.\") + later(waiting));
         list();
       };
       li.append(out);
@@ -232,8 +233,8 @@ const list = async () => {
 };
 list();
 document.getElementById(\"others\").onclick = async () => {
-  const { gone } = await (await post(\"/account/others\")).json();
-  note(gone === 0 ? \"There were no other devices.\" : gone === 1 ? \"One other device was signed out.\" : gone + \" other devices were signed out.\");
+  const { gone, waiting } = await (await post(\"/account/others\")).json();
+  note((gone === 0 ? \"There were no other devices.\" : gone === 1 ? \"One other device was signed out.\" : gone + \" other devices were signed out.\") + later(waiting));
   list();
 };
 </script>";
@@ -268,16 +269,33 @@ pub fn same_origin(origin: Option<&str>, host: Option<&str>) -> bool {
     !named.is_empty() && named == host
 }
 
-/// Whether a host is this machine.
-#[must_use]
-pub fn loopback(host: Option<&str>) -> bool {
+// The name or the address of a host, without its port.
+fn host_name(host: Option<&str>) -> &str {
     let host = host.unwrap_or("");
     let name = match host.rsplit_once(':') {
         Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
         _ => host,
     };
-    let name = name.trim_start_matches('[').trim_end_matches(']');
+    name.trim_start_matches('[').trim_end_matches(']')
+}
+
+/// Whether a host is this machine.
+#[must_use]
+pub fn loopback(host: Option<&str>) -> bool {
+    let name = host_name(host);
     name == "localhost" || name == "127.0.0.1" || name == "::1" || name.ends_with(".localhost")
+}
+
+/// Whether a host is a name that any site may have given this machine's address, so that its page asks a server here
+/// as if it were its own: a name of the internet's, with a dot in it. An address is none, nor is a name of this machine
+/// or of its own network, nor the one the server was told to listen on, `known`.
+#[must_use]
+pub fn rebound(host: Option<&str>, known: Option<&str>) -> bool {
+    let name = host_name(host).trim_end_matches('.').to_ascii_lowercase();
+    name.contains('.')
+        && name.parse::<std::net::IpAddr>().is_err()
+        && ![".localhost", ".local"].iter().any(|own| name.ends_with(own))
+        && known.is_none_or(|known| !known.eq_ignore_ascii_case(&name))
 }
 
 /// The token of a request's cookie.
@@ -312,6 +330,11 @@ mod tests {
         assert!(!same_origin(None, Some("localhost:4173")));
         assert!(same_origin(Some("http://LocalHost:80"), Some("localhost")));
         assert!(!same_origin(Some("localhost:4173"), Some("localhost:4173")));
+        for own in ["localhost:4173", "127.0.0.1:4173", "[::1]:4173", "app.localhost", "mac.local:4173", "desk:4173"] {
+            assert!(!rebound(Some(own), None), "{own}");
+        }
+        assert!(rebound(Some("evil.example:4173"), Some("127.0.0.1")) && rebound(Some("evil.example."), None));
+        assert!(!rebound(Some("dev.example:4173"), Some("dev.example")));
         assert!(loopback(Some("localhost:4173")) && loopback(Some("[::1]:80")) && !loopback(Some("example.com")));
     }
 }

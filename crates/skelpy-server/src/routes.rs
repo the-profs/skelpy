@@ -3,7 +3,8 @@
 //! build's, byte for byte, with its headers.
 
 use crate::Options;
-use crate::cluster::{self, Link};
+use crate::cluster::{self, Link, SignedOut};
+use crate::connection::{Unread, read_whole, source_of};
 use crate::hand::{self, Hand};
 use crate::host::{Ended, Handle};
 use crate::live;
@@ -11,7 +12,7 @@ use crate::page::{
     self, ACCOUNT_BYTES, ACCOUNT_PAGE, OPERATOR_BYTES, PAGE_HEADERS, asset_headers, cookie_token, same_origin,
     session_cookie,
 };
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION};
 use hyper::{Method, Request, Response, StatusCode};
@@ -43,8 +44,8 @@ pub(crate) struct Shared {
     pub(crate) hand: tokio::sync::watch::Sender<Hand>,
     /// How to stop listening, and the task that listens, which ends when it has.
     pub(crate) stop: std::sync::Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<()>)>>,
-    /// The requests being sent on to the new version.
-    pub(crate) passing: AtomicUsize,
+    /// The requests not answered yet.
+    pub(crate) answering: AtomicUsize,
     /// Where the new version listens: this server's own address, or this machine's when it listens on every one.
     pub(crate) reach: String,
     /// What this server says of itself in the log's holder.
@@ -55,11 +56,111 @@ pub(crate) struct Shared {
     pub(crate) tls: Option<Arc<crate::tls::Served>>,
 }
 
+// A request counted among those not answered yet, until it is.
+struct Answering<'s>(&'s AtomicUsize);
+
+impl<'s> Answering<'s> {
+    fn new(count: &'s AtomicUsize) -> Answering<'s> {
+        count.fetch_add(1, Ordering::SeqCst);
+        Answering(count)
+    }
+}
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+// What an answer says of a request the world did not run, as the server gave its log to a new version meanwhile: it is
+// sent on to that one, when it may be.
+#[derive(Clone, Copy)]
+struct NotRun;
+
 /// The answer to a request, from the address of its socket.
-pub(crate) async fn answer(shared: Arc<Shared>, mut req: Request<Incoming>, peer: SocketAddr) -> Answer {
+pub(crate) async fn answer(shared: Arc<Shared>, req: Request<Incoming>, peer: SocketAddr) -> Answer {
+    let _answering = Answering::new(&shared.answering);
     // While the log is handed to a new version, what comes waits; once it took the log, it is sent on to it.
     if !hand::settled(&shared.hand).await {
         return hand::pass_on(&shared, req).await;
+    }
+    // What a request says besides its body is kept until it is answered: one that was being read as the log was let go
+    // of is sent on too. What another node sends is not: that node sends it again.
+    let kept = |body: Bytes| {
+        let mut again = Request::new(body);
+        *again.method_mut() = req.method().clone();
+        *again.uri_mut() = req.uri().clone();
+        *again.headers_mut() = req.headers().clone();
+        again
+    };
+    let path = req.uri().path();
+    let most = if *req.method() != Method::POST || (shared.cluster.is_some() && path.starts_with(cluster::ROUTES)) {
+        None
+    } else if path.strip_prefix(page::GATES).is_some_and(|rest| rest.starts_with('/')) {
+        Some(MESSAGE_BYTES)
+    } else if path == page::OPERATOR {
+        Some(OPERATOR_BYTES)
+    } else if path.strip_prefix(page::ACCOUNT).is_some_and(|rest| rest.starts_with('/')) {
+        Some(ACCOUNT_BYTES)
+    } else {
+        None
+    };
+    let (again, answer) = match most {
+        Some(most) => {
+            let again = kept(Bytes::new());
+            let body = match read_whole(req.into_body(), most).await {
+                Ok(body) => body,
+                Err(why) => return unread(why),
+            };
+            let again = again.map(|_| body);
+            let answer = posted(&shared, &again, peer).await;
+            (again, answer)
+        }
+        None => (kept(Bytes::new()), read_or_opened(&shared, req, peer).await),
+    };
+    if answer.extensions().get::<NotRun>().is_some() && !hand::settled(&shared.hand).await {
+        if again.uri().path() == page::LIVE {
+            return hand::restarts();
+        }
+        return hand::send_on(&shared, again).await;
+    }
+    answer
+}
+
+// A post of a route that takes one, its body read: a gate's message, the operator, or the person of a device.
+async fn posted(shared: &Arc<Shared>, req: &Request<Bytes>, peer: SocketAddr) -> Answer {
+    if let Some(refused) = refused_name(shared, req) {
+        return refused;
+    }
+    let path = req.uri().path();
+    if path == page::OPERATOR {
+        return operator(shared, req, peer).await;
+    }
+    if let Some(gate) = path.strip_prefix(page::GATES).and_then(|rest| rest.strip_prefix('/')) {
+        return deliver(shared, req, decode_component(gate).unwrap_or_default()).await;
+    }
+    let step = path.strip_prefix(page::ACCOUNT).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
+    account(shared, req, peer, step).await
+}
+
+// `skelpy dev` is reached by a browser that opens any site too: one whose name was given this machine's address is no
+// page of this server's, though its origin and the host it asks are the same.
+fn refused_name<B>(shared: &Shared, req: &Request<B>) -> Option<Answer> {
+    let refused = !shared.opts.embedded
+        && !shared.opts.trust_proxy
+        && page::rebound(header(req, "host"), shared.opts.hostname.as_deref());
+    refused.then(|| {
+        text(
+            StatusCode::FORBIDDEN,
+            "skelpy dev answers to localhost, to an address, or to the name --host gives it; behind a proxy, set SKELPY_TRUST_PROXY=1",
+        )
+    })
+}
+
+// What another node of the cluster sends, a window's socket, and what is read.
+async fn read_or_opened(shared: &Arc<Shared>, mut req: Request<Incoming>, peer: SocketAddr) -> Answer {
+    if let Some(refused) = refused_name(shared, &req) {
+        return refused;
     }
     let path = req.uri().path().to_string();
     let method = req.method().clone();
@@ -68,29 +169,14 @@ pub(crate) async fn answer(shared: Arc<Shared>, mut req: Request<Incoming>, peer
     if let Some(link) = &shared.cluster
         && path.starts_with(cluster::ROUTES)
     {
-        return cluster::route(&shared, link, req).await;
-    }
-    if let Some(gate) = path.strip_prefix(page::GATES).and_then(|rest| rest.strip_prefix('/'))
-        && method == Method::POST
-    {
-        let gate = decode_component(gate).unwrap_or_default();
-        return deliver(&shared, req, gate).await;
+        return cluster::route(shared, link, req).await;
     }
     if path == page::LIVE {
-        return live_socket(&shared, &mut req, peer).await;
-    }
-    if path == page::OPERATOR && method == Method::POST {
-        return operator(&shared, req, peer).await;
+        return live_socket(shared, &mut req, peer).await;
     }
     if path == page::ACCOUNT && method == Method::GET {
-        let (token, fresh) = device(&shared, &req).await;
-        return page_answer(ACCOUNT_PAGE.to_string(), fresh.then(|| session_cookie(&token, secure(&shared, &req))));
-    }
-    if let Some(step) = path.strip_prefix(page::ACCOUNT).and_then(|rest| rest.strip_prefix('/'))
-        && method == Method::POST
-    {
-        let step = step.to_string();
-        return account(&shared, req, peer, &step).await;
+        let Some((token, fresh)) = device(shared, &req).await else { return stopped() };
+        return page_answer(ACCOUNT_PAGE.to_string(), fresh.then(|| session_cookie(&token, secure(shared, &req))));
     }
     // What is left is read, the page, its runtime, its look, and its files: a request that would change something here
     // is not one the server knows.
@@ -99,7 +185,7 @@ pub(crate) async fn answer(shared: Arc<Shared>, mut req: Request<Incoming>, peer
         answer.headers_mut().insert("allow", HeaderValue::from_static("GET, HEAD"));
         return answer;
     }
-    read(&shared, &req, path).await
+    read(shared, &req, path).await
 }
 
 // What is read: the runtime, a file a view imports, a stylesheet, a screen, and else the page.
@@ -161,19 +247,16 @@ async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> An
             &[("content-type", "application/octet-stream")],
         );
     }
-    let (token, fresh) = device(shared, req).await;
+    let Some((token, fresh)) = device(shared, req).await else { return stopped() };
     page_answer(html.unwrap_or_default(), fresh.then(|| session_cookie(&token, secure(shared, req))))
 }
 
 // A message of another system through a gate: signed with the gate's secret, run once for each key, and answered so its
 // sender knows whether to send it again: 200 when it ran, was taken before, or was refused for good; 403 when it is not
 // signed so; 400 when it does not say what to call; 503 when it may be sent again later.
-async fn deliver(shared: &Arc<Shared>, req: Request<Incoming>, gate: String) -> Answer {
-    let signature = header(&req, "x-skelpy-signature").unwrap_or("").to_string();
-    let Some(body) = read_body(req, MESSAGE_BYTES).await else {
-        return text(StatusCode::PAYLOAD_TOO_LARGE, "too large");
-    };
-    let body = String::from_utf8_lossy(&body).into_owned();
+async fn deliver(shared: &Arc<Shared>, req: &Request<Bytes>, gate: String) -> Answer {
+    let signature = header(req, "x-skelpy-signature").unwrap_or("").to_string();
+    let body = String::from_utf8_lossy(req.body()).into_owned();
     let Some(delivered) = shared.handle.ask(move |host| host.deliver(&gate, &body, &signature)).await else {
         return stopped();
     };
@@ -196,17 +279,22 @@ async fn live_socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, peer: So
     if !same_origin(header(req, "origin"), header(req, "host")) {
         return text(StatusCode::FORBIDDEN, "origin");
     }
-    let (token, fresh) = device(shared, req).await;
+    let Some((token, fresh)) = device(shared, req).await else { return stopped() };
     let address = address_of(shared, req, peer);
-    if !fresh && !account_known(shared, &token).await {
-        return text(StatusCode::SERVICE_UNAVAILABLE, "the node of this account does not answer");
-    }
+    // On a node of a cluster, whether the device has a person, asked of the node of its account, which makes one only once
+    // the device is let in: a cookie made up is a person new to the cluster, and counted as one of its address.
+    let Some(known) = account_known(shared, &token, false).await else { return no_node() };
     let admitted = {
         let (token, address) = (token.clone(), address.clone());
-        shared.handle.ask(move |host| host.world.admit(&address, &token)).await.unwrap_or(false)
+        shared.handle.ask(move |host| host.world.admit(&address, &token)).await
     };
+    let Some(admitted) = admitted else { return stopped() };
     if !admitted {
         return text(StatusCode::TOO_MANY_REQUESTS, "quota");
+    }
+    if !fresh && !known && account_known(shared, &token, true).await.is_none() {
+        shared.handle.tell(move |host| host.world.leave(&address, &token));
+        return no_node();
     }
     let upgrade = header(req, "upgrade").is_some_and(|word| word.eq_ignore_ascii_case("websocket"));
     let version = header(req, SEC_WEBSOCKET_VERSION.as_str()) == Some("13");
@@ -245,16 +333,13 @@ async fn live_socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, peer: So
 
 // The operator's route: a call signed with an operator key, from anywhere; anything else from this machine, with the
 // token in the log's lock, which only its user can read.
-async fn operator(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr) -> Answer {
-    let given = header(&req, "x-skelpy-operator").map(str::to_string);
-    let Some(body) = read_body(req, OPERATOR_BYTES).await else {
-        return text(StatusCode::PAYLOAD_TOO_LARGE, "too large");
-    };
-    let Ok(asked) = codec::decode(&body) else { return text(StatusCode::BAD_REQUEST, "bad request") };
+async fn operator(shared: &Arc<Shared>, req: &Request<Bytes>, peer: SocketAddr) -> Answer {
+    let given = header(req, "x-skelpy-operator");
+    let Ok(asked) = codec::decode(req.body()) else { return text(StatusCode::BAD_REQUEST, "bad request") };
     let stamp = asked.field("stamp").and_then(Stamp::of);
     let local = peer.ip().is_loopback()
         && shared.opts.log.is_some()
-        && given.as_deref().is_some_and(|given| given == shared.opts.operator_token);
+        && given.is_some_and(|given| given == shared.opts.operator_token);
     if stamp.is_none() && !local {
         return text(StatusCode::FORBIDDEN, "forbidden");
     }
@@ -341,7 +426,7 @@ async fn operator_op(shared: &Arc<Shared>, op: &str, asked: &Value) -> Option<An
             ))
         }
         "operator-unlink" => {
-            let gone = match &shared.cluster {
+            let SignedOut { gone, waiting } = match &shared.cluster {
                 // On a node of a cluster, the operator's devices are signed out on every node.
                 Some(link) => {
                     let Some(id) = shared.handle.ask(|host| host.world.operator_id().clone()).await else {
@@ -355,15 +440,14 @@ async fn operator_op(shared: &Arc<Shared>, op: &str, asked: &Value) -> Option<An
                         let gone = host.world.unlink_operator();
                         // A window that was the operator is closed now, and comes back as a stranger.
                         host.close_signed_out();
-                        gone
+                        SignedOut { gone, waiting: Vec::new() }
                     })
                     .await
-                    .unwrap_or(0),
+                    .unwrap_or_default(),
             };
-            Some(json(
-                StatusCode::OK,
-                &Json::Object(vec![("ok".into(), Json::Bool(true)), ("gone".into(), Json::Int(count(gone)))]),
-            ))
+            let mut body = vec![("ok".into(), Json::Bool(true)), ("gone".into(), Json::Int(count(gone)))];
+            body.extend(waiting_nodes(waiting));
+            Some(json(StatusCode::OK, &Json::Object(body)))
         }
         "copy" if shared.opts.log.is_some() => {
             let Some(Value::Text(dest)) = asked.field("dest") else {
@@ -433,21 +517,28 @@ async fn operator_read(shared: &Arc<Shared>, asked: &Value, read: &Value, stamp:
     }
 }
 
+// The nodes that have not said yet that they signed a person's devices out, when there are any.
+fn waiting_nodes(waiting: Vec<String>) -> Option<(String, Json)> {
+    (!waiting.is_empty()).then(|| ("waiting".into(), Json::List(waiting.into_iter().map(Json::Text).collect())))
+}
+
 fn count(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
 // A post of `/account`, from a page of this server only: a code for another device, a code typed, the person's devices,
 // and the others signed out.
-async fn account(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr, step: &str) -> Answer {
-    if !same_origin(header(&req, "origin"), header(&req, "host")) {
+async fn account(shared: &Arc<Shared>, req: &Request<Bytes>, peer: SocketAddr, step: &str) -> Answer {
+    if !same_origin(header(req, "origin"), header(req, "host")) {
         return text(StatusCode::FORBIDDEN, "origin");
     }
-    let (token, fresh) = device(shared, &req).await;
-    let address = address_of(shared, &req, peer);
-    let secure = secure(shared, &req);
-    if !fresh && !account_known(shared, &token).await {
-        return text(StatusCode::SERVICE_UNAVAILABLE, "the node of this account does not answer");
+    let Some((token, _)) = device(shared, req).await else { return stopped() };
+    let address = address_of(shared, req, peer);
+    let secure = secure(shared, req);
+    // What it says, as JSON, none when it is not JSON.
+    let body = std::str::from_utf8(req.body()).ok().and_then(parse_json);
+    if account_known(shared, &token, false).await.is_none() {
+        return no_node();
     }
     match step {
         "link" => {
@@ -461,7 +552,6 @@ async fn account(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr,
             }
         }
         "join" => {
-            let body = read_json(req).await;
             let code = match body.as_ref().and_then(|body| field(body, "code")) {
                 Some(Json::Text(code)) => code.clone(),
                 _ => String::new(),
@@ -492,7 +582,6 @@ async fn account(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr,
         "devices" => devices(shared, token).await,
         "others" => {
             // One device the list names, or every other one.
-            let body = read_json(req).await;
             let device = match body.as_ref().and_then(|body| field(body, "device")) {
                 Some(Json::Text(device)) => Some(device.clone()),
                 _ => None,
@@ -537,11 +626,13 @@ async fn sign_out_others(shared: &Arc<Shared>, token: String, device: Option<Str
     if let Some(link) = &shared.cluster {
         let asked = token.clone();
         let person = shared.handle.ask(move |host| host.world.person_of(&asked)).await.flatten();
-        let gone = match person {
+        let SignedOut { gone, waiting } = match person {
             Some(person) => link.sign_out_everywhere(&shared.handle, person, Some(token_key(&token)), device).await,
-            None => 0,
+            None => SignedOut::default(),
         };
-        return json(StatusCode::OK, &Json::Object(vec![("gone".into(), Json::Int(count(gone)))]));
+        let mut body = vec![("gone".into(), Json::Int(count(gone)))];
+        body.extend(waiting_nodes(waiting));
+        return json(StatusCode::OK, &Json::Object(body));
     }
     let gone = shared
         .handle
@@ -589,19 +680,25 @@ fn gate_answer(outcome: &Outcome, duplicate: bool, why: Option<&str>) -> Answer 
     answer
 }
 
-// On a node of a cluster, whether the person of a device is known here: asked of the node its account is on when not.
-async fn account_known(shared: &Arc<Shared>, token: &str) -> bool {
+// Whether a device has a person, which on a node of a cluster the node of its account is asked, and makes when `make`
+// says so: none when that node does not answer.
+async fn account_known(shared: &Arc<Shared>, token: &str, make: bool) -> Option<bool> {
     match &shared.cluster {
-        Some(link) => link.resolve_account(&shared.handle, token).await,
-        None => true,
+        Some(link) => link.resolve_account(&shared.handle, token, make).await,
+        None => Some(true),
     }
 }
 
-// The device of a request: the token of its cookie, or a new one, and whether it is new.
-async fn device(shared: &Arc<Shared>, req: &Request<Incoming>) -> (String, bool) {
+fn no_node() -> Answer {
+    text(StatusCode::SERVICE_UNAVAILABLE, "the node of this account does not answer")
+}
+
+// The device of a request: the token of its cookie, or a new one, and whether it is new; none when the world did not
+// run it.
+async fn device<B>(shared: &Arc<Shared>, req: &Request<B>) -> Option<(String, bool)> {
     match cookie_token(header(req, "cookie")) {
-        Some(token) => (token, false),
-        None => (shared.handle.ask(|host| host.world.fresh_token()).await.unwrap_or_default(), true),
+        Some(token) => Some((token, false)),
+        None => Some((shared.handle.ask(|host| host.world.fresh_token()).await?, true)),
     }
 }
 
@@ -609,7 +706,7 @@ async fn device(shared: &Arc<Shared>, req: &Request<Incoming>) -> (String, bool)
 // so in `x-forwarded-proto`. A browser does not send a `Secure` cookie back over plain http, so one set on a plain
 // connection would make every request a stranger's; and a server reached by a name over plain http says once that its
 // cookie cannot be `Secure` there.
-fn secure(shared: &Shared, req: &Request<Incoming>) -> bool {
+fn secure<B>(shared: &Shared, req: &Request<B>) -> bool {
     let forwarded = header(req, "x-forwarded-proto").and_then(|said| said.rsplit(',').next()).map(str::trim);
     let secure = shared.tls.is_some()
         || (shared.opts.trust_proxy && forwarded.is_some_and(|proto| proto.eq_ignore_ascii_case("https")));
@@ -625,34 +722,26 @@ fn secure(shared: &Shared, req: &Request<Incoming>) -> bool {
 
 // The address that quotas and the limit on wrong codes are kept for. A header that anyone can send says nothing about
 // who sent it, so it is read only when a proxy that the operator trusts has written it.
-fn address_of(shared: &Shared, req: &Request<Incoming>, peer: SocketAddr) -> String {
+fn address_of<B>(shared: &Shared, req: &Request<B>, peer: SocketAddr) -> String {
     if shared.opts.trust_proxy
         && let Some(forwarded) = header(req, "x-forwarded-for").and_then(|said| said.rsplit(',').next()).map(str::trim)
         && !forwarded.is_empty()
     {
-        return forwarded.to_string();
+        return forwarded.parse().map_or_else(|_| forwarded.to_string(), |address| source_of(address).to_string());
     }
-    peer.ip().to_string()
+    source_of(peer.ip()).to_string()
 }
 
-fn header<'r>(req: &'r Request<Incoming>, name: &str) -> Option<&'r str> {
+fn header<'r, B>(req: &'r Request<B>, name: &str) -> Option<&'r str> {
     req.headers().get(name).and_then(|value| value.to_str().ok())
 }
 
-// A request's body, refused past a limit before it is all read: each route says how much it takes, so a sender no one
-// knows yet cannot make the server hold more.
-async fn read_body(req: Request<Incoming>, max: usize) -> Option<Bytes> {
-    let declared = header(&req, "content-length").and_then(|length| length.parse::<usize>().ok()).unwrap_or(0);
-    if declared > max {
-        return None;
+/// The answer to a request whose body was not read.
+pub(crate) fn unread(why: Unread) -> Answer {
+    match why {
+        Unread::TooLarge => text(StatusCode::PAYLOAD_TOO_LARGE, "too large"),
+        Unread::Cut => text(StatusCode::REQUEST_TIMEOUT, "the body did not come whole"),
     }
-    Limited::new(req.into_body(), max).collect().await.ok().map(http_body_util::Collected::to_bytes)
-}
-
-// A post's body as JSON: none when it is too large or not JSON.
-async fn read_json(req: Request<Incoming>) -> Option<Json> {
-    let body = read_body(req, ACCOUNT_BYTES).await?;
-    parse_json(std::str::from_utf8(&body).ok()?)
 }
 
 fn field<'j>(json: &'j Json, name: &str) -> Option<&'j Json> {
@@ -726,7 +815,9 @@ pub(crate) fn json(status: StatusCode, body: &Json) -> Answer {
     answer
 }
 
-// The world's thread ended, as it does only when the server stops.
-fn stopped() -> Answer {
-    text(StatusCode::SERVICE_UNAVAILABLE, "the server stops")
+/// The answer to a request the world did not run, as the server gave its log to a new version.
+pub(crate) fn stopped() -> Answer {
+    let mut answer = text(StatusCode::SERVICE_UNAVAILABLE, "the server stops");
+    answer.extensions_mut().insert(NotRun);
+    answer
 }

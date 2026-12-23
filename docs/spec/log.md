@@ -108,14 +108,14 @@ log that does not say, each value is held to its kind.
 | `seq` | Its number: 1 for the first event, and one more for each after it |
 | `time` | When it was committed, in milliseconds since 1970: never before the event before it |
 | `caller` | Who called, an `Id`: a person; the clock, whose sixteen bytes are 0; the operator, whose first byte is 1 and the others 0; or a gate, whose identity the root names |
-| `name` | The effect called, or what the clock did: `keep`, a person's values cleared at the end of their day; `close`, the rows of an organisation taken away; `forget`, a person forgotten; `ack`, a message marked taken; and `sent`, a job handed to the node of its domain |
+| `name` | The effect called, or what the clock did: `keep`, a person's values cleared at the end of their day; `close`, the rows of an organisation taken away; `forget`, a person forgotten; `ack`, a message marked taken; `signout`, a person's devices signed out, on a cluster; and `sent`, a job handed to the node of its domain |
 | `args` | Its arguments, a `list`, in the order of its parameters. A `secret` one is left out. When the call wrote, sent, or gave back something of a person's, in it or in an effect it called, or took a `personal` parameter, each of them is a value of the people of the call, below |
 | `result` | What it gave back, a value of the people of the call when it has any |
 | `reads` | The replicas it read that may be old, each `{name, seq}`: the name, and the event it read them as of |
 | `writes` | What it changed: a record, each field a name of the state and how it changed, below |
 | `schema` | The version of each record when it was written, by its name |
 | `schedule` | What it sends, below, in order |
-| `gate` | Empty; the key of a gate's call; or `cross`, a byte 0, and a message's key: then, for an event that runs the message, a byte 0, the event that sent it, a byte 0, and its place among what that event sent, and for an `ack`, nothing more |
+| `gate` | Empty; the key of a gate's call; or `cross`, a byte 0, and a message's key: then, for an event that runs the message, a byte 0, the event that sent it, a byte 0, and its place among what that event sent, for one that runs a message of another log, a byte 0 and the hash of its arguments too, by which one sent under the same key with others is told apart, and for an `ack`, nothing more |
 | `declassify` | What `declassify` let out of a person's values, or none |
 | `next` | The next identity to hand out after it, so that none is handed out twice after a restart; -1 in an event written before it was kept |
 | `call` | The id the window gave the call, so that a call sent again after a restart is answered and not run again; absent when there is none |
@@ -151,9 +151,10 @@ Each item of `schedule` is a record whose `op` says what it is:
 | `after` | `name`, the effect; `args`; `at`, when it is due, in milliseconds since 1970; for one without a key, `job`, its place among those the event sends; and, for a message with a key, `key`, the effect and the key the program gave it, `name\|key`; `hash`, which tells two messages with one key apart, the SHA-256, as hex, of the bytes of the list of its arguments, each person's value in them written as a text, the HMAC-SHA-256, as hex, of the bytes of the value it holds, keyed with the 64 hex digits of the person's key, and each `Time`, wherever in them it is, a person's among them, written as an `int`, its milliseconds since 1970, so that a message sent by a build before format 6 is known by its hash; `by`, which call sent it, the first 16 hex digits of the hash, made in the same way, of the name of its effect and the list of what the event keeps of its arguments; `from`, the log that sent it; `undo` and `undoArgs`, its `else`; and `then` and `thenArgs`, its `then`, when it has one. A write to a database adds `db`, the connection, and `sql`, the statement. `tenant`, in a program with a tenant, is the organisation it runs in |
 | `again` | `key` and `by`: a call that wrote something names a message sent before with the same arguments, which is not sent again, and is the last to have used the key. A call whose `by` is that of the last to use every key it names is that call made again, is answered as it was, and has no event |
 | `ran` | `seq` and `ord`: this event ran, or handed to another node, the job of `after` without a key that the event `seq` sent as its `job` `ord` |
-| `stop` | `name` and `args`: the job of `after` without a key, of that effect with those arguments, is not run |
+| `stop` | `name` and `args`: the jobs of `after` without a key, of that effect with those arguments, are not run |
 | `then` | The `then` of a message the event took, as `after` with a key: `name\|` and the message's key |
 | `forget` | `name` `forget`, `args` the person's `Id`, `at`, `key`, `hash`, `from`, and `node`, on a cluster, the node it is for: a forget sent to another log |
+| `signout` | As `forget`, with `name` `signout`, and `args` the person's `Id`, the hash of the token of the device that stays, or none, and of the only one that goes, or none |
 | `forgot` | `args`: the people the call forgot, each their `Id`. It sends nothing: a server that opens the log knows from it who was forgotten, whether or not a stop left the root to say it |
 | `every` | `job`: the key of the job of `every` this event of the clock ran: the effect, ` every `, and its period in milliseconds, or the effect, ` at `, the minute of the day, ` in `, and the zone; and, of the second job of a program with one key, and each after, ` #2` and so on. A log written before format 6 says it only of a job at a time of day |
 

@@ -9,7 +9,10 @@ use super::{Ids, Outcome, World};
 use crate::cluster::{Placed, row_domain};
 use skelpy_core::check::place::Placement;
 use skelpy_core::log::event::{CROSS, Crossing, Event, conflict_mark, record, text_of};
+use skelpy_core::log::outbox::JobId;
+use skelpy_core::value::list::{Joined, List};
 use skelpy_core::value::{Rec, Value};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -59,6 +62,29 @@ pub(crate) struct Node {
     // The people of a test on many nodes, each the same person on every node.
     people: Option<Arc<Mutex<HashMap<String, Value>>>>,
     reach: Option<Arc<dyn Reach>>,
+    // The node each message that waits is handed to, once found, by its number in the outbox: a hash of its domain with
+    // each node's name, which a message that waits for a node that is down would cost again at each commit.
+    found: RefCell<HashMap<JobId, Option<Arc<str>>>>,
+}
+
+impl Node {
+    fn new(
+        placed: Arc<Placed>,
+        people: Option<Arc<Mutex<HashMap<String, Value>>>>,
+        reach: Option<Arc<dyn Reach>>,
+    ) -> Node {
+        Node { placed, people, reach, found: RefCell::default() }
+    }
+
+    /// The copies of the others' state, none yet, for a program of these shared names.
+    pub(crate) fn copies(&self, shared: &[Arc<str>]) -> Copies {
+        Copies {
+            own: self.placed.own.clone(),
+            here: shared.iter().map(|name| self.placed.holds_name(name)).collect(),
+            held: BTreeMap::new(),
+            joined: RefCell::default(),
+        }
+    }
 }
 
 /// What a node last received of the others' state: for each other node, by its name, the number of its last commit the
@@ -66,36 +92,69 @@ pub(crate) struct Node {
 #[derive(Clone, Debug)]
 pub(crate) struct Copies {
     own: String,
+    // Whether this node holds each name: of one another node holds, what is here is what the program starts from.
+    here: Vec<bool>,
     held: BTreeMap<String, Held>,
+    // Each collection as a window reads it, the rows of every node, kept so the next reading costs what changed since.
+    joined: RefCell<HashMap<usize, Joined>>,
 }
 
 #[derive(Clone, Debug, Default)]
 struct Held {
-    seq: i64,
+    up_to: UpTo,
     values: HashMap<usize, Value>,
 }
 
-impl Copies {
-    pub(crate) fn new(own: &str) -> Copies {
-        Copies { own: own.to_string(), held: BTreeMap::new() }
-    }
+/// How far a copy of a node's state is: the opening of the node's log it is of, and the number of the node's last
+/// commit it holds. A log put back from a copy, or a node started without one, counts its commits again from before,
+/// so a number says nothing of another opening. None held is an opening of 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UpTo {
+    /// The opening of the log, as `World::up_to` gives it.
+    pub opened: i64,
+    /// The last commit.
+    pub seq: i64,
+}
 
+impl UpTo {
+    /// Whether a copy that is this far holds a commit of the same opening.
+    #[must_use]
+    pub fn holds(self, commit: UpTo) -> bool {
+        self.opened == commit.opened && self.seq >= commit.seq
+    }
+}
+
+impl std::fmt::Display for UpTo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.opened, self.seq)
+    }
+}
+
+impl std::str::FromStr for UpTo {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(text: &str) -> Result<UpTo, Self::Err> {
+        let (opened, seq) = text.trim().split_once(' ').unwrap_or((text, ""));
+        Ok(UpTo { opened: opened.parse()?, seq: seq.parse()? })
+    }
+}
+
+impl Copies {
     /// A name as a window reads it on a node: a collection is the rows of every node, this node's and the others'
     /// copies, node by node in the order of their names, so a window at any node lists them in the same order; a value
     /// another node holds is its copy.
     pub(crate) fn merged(&self, at: usize, own: &Value) -> Value {
-        if let Value::List(_) = own {
-            let mut nodes: Vec<&str> = self.held.keys().map(String::as_str).collect();
-            nodes.push(&self.own);
-            nodes.sort_unstable();
-            let mut xs: Vec<Value> = Vec::new();
-            for node in nodes {
-                let rows = if node == self.own { Some(own) } else { self.held[node].values.get(&at) };
-                if let Some(Value::List(rows)) = rows {
-                    xs.extend(rows.iter().cloned());
-                }
-            }
-            return Value::List(xs.into());
+        if let Value::List(rows) = own
+            && self.here[at]
+        {
+            let copies = self.held.iter().filter_map(|(node, held)| match held.values.get(&at) {
+                Some(Value::List(rows)) => Some((node.as_str(), rows)),
+                _ => None,
+            });
+            let mut parts: Vec<(&str, &List)> = copies.chain([(self.own.as_str(), rows)]).collect();
+            parts.sort_unstable_by_key(|(node, _)| *node);
+            let parts: Vec<&List> = parts.into_iter().map(|(_, rows)| rows).collect();
+            return Value::List(self.joined.borrow_mut().entry(at).or_default().of(&parts));
         }
         let mut value = own;
         for held in self.held.values() {
@@ -129,7 +188,7 @@ impl World {
         reach: Option<Arc<dyn Reach>>,
     ) -> World {
         let origin = format!("node {}", placed.own);
-        World::made(prog, ids, origin, Some(Box::new(Node { placed, people, reach })))
+        World::made(prog, ids, origin, Some(Box::new(Node::new(placed, people, reach))))
     }
 
     // This node's name.
@@ -139,9 +198,7 @@ impl World {
 
     /// The node this world is, with the copies of the others' state left behind, as a node that started again.
     pub(crate) fn node_again(&self) -> Option<Box<Node>> {
-        self.node.as_ref().map(|node| {
-            Box::new(Node { placed: node.placed.clone(), people: node.people.clone(), reach: node.reach.clone() })
-        })
+        self.node.as_ref().map(|node| Box::new(Node::new(node.placed.clone(), node.people.clone(), node.reach.clone())))
     }
 
     /// The person a name is on every node, when this world is a node of a test on many nodes.
@@ -229,19 +286,19 @@ impl World {
     }
 
     /// A gate's message, opened: run as the gate once for its key, here or sent on from the node it reached; on a
-    /// server, with the id its sender is answered by once a call that waits off the world ends.
+    /// server, with the number its sender is answered by once a call that waits off the world ends.
     pub fn take_gate(
         &mut self,
         gate: &str,
         effect: &str,
         args: Vec<Value>,
         token: &str,
-        id: Option<&str>,
+        reply: Option<u64>,
     ) -> super::serve::Delivered {
         let now = self.st.now();
         self.gate_keys.let_go(now);
         let duplicate = self.gate_keys.contains(token);
-        let outcome = self.take_once(gate, effect, args, token, id);
+        let outcome = self.take_once(gate, effect, args, token, reply);
         super::serve::Delivered { outcome, duplicate, why: None, away: None }
     }
 
@@ -252,15 +309,19 @@ impl World {
     }
 
     // A gate's message run as the gate, unless its key was taken before.
-    fn take_once(&mut self, gate: &str, effect: &str, args: Vec<Value>, token: &str, id: Option<&str>) -> Outcome {
+    fn take_once(&mut self, gate: &str, effect: &str, args: Vec<Value>, token: &str, reply: Option<u64>) -> Outcome {
         if self.gate_keys.contains(token) {
             return Outcome::Done(Value::None);
         }
         let outer = std::mem::replace(&mut self.turn.gate_key, token.to_string());
         let caller = self.gate_caller(gate);
-        let outcome = if self.outside.off_world && id.is_some() {
+        let outcome = if self.outside.off_world && reply.is_some() {
             self.made_by = super::call::Origin::Gate;
-            let asked = super::call::Asked { id: id.map(str::to_string), keep: false, waits: true, began: None };
+            let asked = super::call::Asked {
+                waits: true,
+                replies: reply.into_iter().collect(),
+                ..super::call::Asked::default()
+            };
             let (outcome, _) = self.call_asked(effect, gate, args, Some(caller), asked);
             self.made_by = super::call::Origin::Reply;
             outcome
@@ -323,6 +384,15 @@ impl World {
         }
     }
 
+    /// What a node starts a name from: of a collection spread over the nodes, the rows of the program's start that are
+    /// its own, since each node starts from the same program.
+    pub(crate) fn start_here(&self, at: usize, value: Value) -> Value {
+        match &self.node {
+            Some(node) => self.part_of(&node.placed, &self.c.shared[at], &node.placed.own, &value),
+            None => value,
+        }
+    }
+
     pub(crate) fn start_at(&mut self, at: usize, value: Value) {
         self.st.starts[at] = Some(value.clone());
         self.st.shared[at] = value;
@@ -330,42 +400,41 @@ impl World {
         self.st.unsee();
     }
 
-    // The first message of each intention of the outbox, due, earliest intention first, that `allow` lets through.
-    fn heads_ready(&self, allow: impl Fn(&Crossing) -> bool) -> Vec<Crossing> {
-        let mut heads: BTreeMap<i64, &Crossing> = BTreeMap::new();
-        for (_, job) in self.st.outbox.iter() {
-            match heads.get(&job.intent) {
-                Some(seen) if seen.ord <= job.ord => {}
-                _ => {
-                    heads.insert(job.intent, job);
-                }
-            }
+    /// The node a message that waits is handed to, when it is another: its effect's domain's. One this node sent under
+    /// a key it sent before with other arguments is refused here, where that is known, and is handed to none.
+    pub(crate) fn handed_to(&self, id: JobId, job: &Crossing) -> Option<Arc<str>> {
+        let node = self.node.as_ref()?;
+        let mut found = node.found.borrow_mut();
+        if let Some(to) = found.get(&id) {
+            return to.clone();
         }
-        let mut ready: Vec<Crossing> =
-            heads.into_values().filter(|job| job.at <= self.st.time && allow(job)).cloned().collect();
-        ready.sort_by(|a, b| a.intent.cmp(&b.intent).then(a.ord.cmp(&b.ord)));
-        ready
+        // What was found of messages that wait no more is let go of, once they are more than those that do.
+        if found.len() > 2 * self.st.outbox.len() + 64 {
+            found.retain(|id, _| self.st.outbox.get(*id).is_some());
+        }
+        let sent_before = !job.for_node() && !job.hash.is_empty() && self.sent.same(&job.key, &job.hash) == Some(false);
+        let to = node.placed.node_of_job(job, &self.st.clock_id);
+        let to = (!sent_before && to != node.placed.own).then(|| Arc::from(to));
+        found.insert(id, to.clone());
+        to
     }
 
-    /// The messages first of their intention, due, whose effect runs on this node.
+    /// The messages first of their intention, due, that another node takes, earliest intention first, each with that
+    /// node's name: those `wanted` asks for, which is told of each its node before it is copied.
     #[must_use]
-    pub fn local_heads(&self) -> Vec<Crossing> {
-        let Some(node) = self.node.as_ref() else { return Vec::new() };
-        let clock = self.st.clock_id.clone();
-        self.heads_ready(|job| job.kind != "forget" && node.placed.node_of_job(job, &clock) == node.placed.own)
-    }
-
-    /// The messages first of their intention, due, whose effect runs on another node, with that node's name.
-    #[must_use]
-    pub fn remote_heads(&self) -> Vec<(Crossing, String)> {
-        let Some(node) = self.node.as_ref() else { return Vec::new() };
-        let clock = self.st.clock_id.clone();
-        self.heads_ready(|_| true)
-            .into_iter()
-            .filter_map(|job| {
-                let to = node.placed.node_of_job(&job, &clock);
-                (to != node.placed.own).then_some((job, to))
-            })
+    pub fn remote_heads(&self, mut wanted: impl FnMut(&Crossing, &str) -> bool) -> Vec<(Crossing, Arc<str>)> {
+        if self.node.is_none() {
+            return Vec::new();
+        }
+        // The writes to databases, the other groups, are this node's own.
+        self.st
+            .outbox
+            .heads_of("")
+            .filter_map(|id| Some((id, self.st.outbox.get(id)?)))
+            .filter(|(_, job)| job.at <= self.st.time)
+            .filter_map(|(id, job)| Some((job, self.handed_to(id, job)?)))
+            .filter(|(job, to)| wanted(job, to))
+            .map(|(job, to)| (job.clone(), to))
             .collect()
     }
 
@@ -373,7 +442,7 @@ impl World {
     #[must_use]
     pub fn hand_group(&self, job: &Crossing) -> String {
         let from = if job.from.is_empty() { self.origin.as_str() } else { job.from.as_str() };
-        if job.kind == "forget" { format!("{from}:forget:{}", job.key) } else { format!("{from}:{}", job.intent) }
+        if job.for_node() { format!("{from}:{}:{}", job.kind, job.key) } else { format!("{from}:{}", job.intent) }
     }
 
     /// What the other world answered a message handed to it: one it took, or had taken, is done here.
@@ -405,8 +474,20 @@ impl World {
         if job.kind == "forget" {
             return Ok(self.accept_forget(job));
         }
-        if self.mismatch(job) {
-            let hash = self.hash_of(job);
+        if job.kind == "signout" {
+            return Ok(self.accept_sign_out(job));
+        }
+        // An effect this node does not have is one its program does not have yet, as while the nodes are updated one by
+        // one: the message waits for it, where one the effect refuses goes to its `else`.
+        if !self.c.effect_at.contains_key(job.name.as_str()) {
+            self.server_log(format!("a message for {}, which this program does not have, waits at its node", job.name));
+            return Ok("retry");
+        }
+        // What was taken under a key before is known here by the hash of its arguments, made with this node's keys of
+        // the people in them, whichever node sends it.
+        self.sent.pass(self.st.time);
+        let hash = self.hash_args(&job.args);
+        if self.sent.same(&job.key, &hash) == Some(false) {
             let mark = conflict_mark(&job.key, &hash);
             if self.sent.done(&mark) {
                 return Ok("duplicate");
@@ -424,7 +505,7 @@ impl World {
             return Ok("duplicate");
         }
         self.last_crossing = Some(job.clone());
-        let gate = format!("{CROSS}{}\0{group}\0{}", job.key, job.ord);
+        let gate = format!("{CROSS}{}\0{group}\0{}\0{hash}", job.key, job.ord);
         let then = if job.then_name.is_empty() { None } else { Some(job) };
         match self.run_crossing(job.tenant.as_ref(), &job.name, &job.args, Some(gate.clone()), then)? {
             Ran::Done => return Ok("done"),
@@ -453,6 +534,61 @@ impl World {
         }
         self.forget_in_copies(&subject);
         "done"
+    }
+
+    // The devices of a person signed out at another node, signed out here too: once, though it is asked again.
+    fn accept_sign_out(&mut self, job: &Crossing) -> &'static str {
+        if self.sent.done(&job.key) {
+            return "duplicate";
+        }
+        let word = |at: usize| match job.args.get(at) {
+            Some(Value::Text(word)) => Some(word.to_string()),
+            _ => None,
+        };
+        let Some(id) = job.args.first() else { return "retry" };
+        self.sign_out(id, word(1).as_deref(), word(2).as_deref());
+        self.mark_event("signout", vec![id.clone()], format!("{CROSS}{}", job.key), Vec::new());
+        if self.disk_failed.is_some() { "retry" } else { "done" }
+    }
+
+    /// The devices of a person signed out on every node of the cluster, but the one `keep` names, or only the one
+    /// `only` names: how many went here, and each other node with the key of the message that tells it, which waits in
+    /// the outbox, as a forget's does, until that node says it did.
+    pub fn sign_out_everywhere(
+        &mut self,
+        id: &Value,
+        keep: Option<&str>,
+        only: Option<&str>,
+    ) -> (usize, Vec<(String, String)>) {
+        let gone = self.sign_out(id, keep, only).len();
+        let Some(node) = self.node.as_ref() else { return (gone, Vec::new()) };
+        let word = |word: Option<&str>| word.map_or(Value::None, Value::text);
+        let args = vec![id.clone(), word(keep), word(only)];
+        let told: Vec<(String, String)> = node
+            .placed
+            .names
+            .iter()
+            .filter(|other| **other != node.placed.own)
+            .map(|other| (other.clone(), format!("s:{:x}:{}:node:{other}", self.opened, self.st.seq + 1)))
+            .collect();
+        let hash = skelpy_core::log::event::args_hash(&args, None);
+        let ops = told
+            .iter()
+            .map(|(other, key)| {
+                record(vec![
+                    ("op", Value::text("signout")),
+                    ("name", Value::text("signout")),
+                    ("args", Value::List(args.clone().into())),
+                    ("at", Value::Int(self.st.time)),
+                    ("key", Value::text(key.as_str())),
+                    ("hash", Value::text(hash.as_str())),
+                    ("from", Value::text(self.origin.as_str())),
+                    ("node", Value::text(other.as_str())),
+                ])
+            })
+            .collect();
+        self.mark_event("signout", vec![id.clone()], String::new(), ops);
+        (gone, told)
     }
 
     // The deletion of a person another log asked for, as an event of the clock that clears them where they are.
@@ -541,8 +677,9 @@ impl World {
         node.placed.node_of(&domain) == node.placed.own
     }
 
-    /// A job of `after` without a key, due here, whose domain is another node's: this node stops it and sends it there
-    /// as a message with a key of its own, by one event, so it is sent once and runs once there.
+    /// A job of `after` without a key, due here, whose domain is another node's: this node stops it, and no other job of
+    /// the same effect and arguments, and sends it there as a message with a key of its own, by one event, so it is sent
+    /// once and runs once there.
     pub(crate) fn send_job(&mut self, job: &skelpy_core::log::event::PendingJob) {
         // The job is this one, and not another of the same effect and arguments.
         let stop = super::clock::ran(job);
@@ -551,7 +688,8 @@ impl World {
             ("name", Value::text(job.name.as_str())),
             ("args", Value::List(job.args.clone().into())),
             ("at", Value::Int(self.st.time)),
-            ("key", Value::text(format!("job|{}|{}", self.st.seq + 1, job.name))),
+            // The number of the log's opening too: a log put back from a copy gives its numbers again to other events.
+            ("key", Value::text(format!("job|{:x}:{}|{}", self.opened, self.st.seq + 1, job.name))),
             ("hash", Value::text(self.hash_args(&job.args))),
             ("from", Value::text(self.origin.as_str())),
             ("undo", Value::text("")),
@@ -578,28 +716,36 @@ impl World {
         }
     }
 
-    /// The number of the last commit of a node that this node's copy holds: 0 when it holds none.
+    /// How far this world is: the opening of its log, a number no other opening has, and its last commit.
     #[must_use]
-    pub fn copy_seq(&self, node: &str) -> i64 {
-        self.st.copies.as_ref().and_then(|copies| copies.held.get(node)).map_or(0, |held| held.seq)
+    pub fn up_to(&self) -> UpTo {
+        UpTo { opened: self.opened, seq: self.st.seq }
     }
 
-    /// What this node holds, for the copy of another node that has its commits up to `since`: the rows and the values
-    /// the commits after it wrote, each as it is now, or, when the copy holds nothing or the commits are not all in
-    /// memory, all of it. None when the other node is up to date.
+    /// How far this node's copy of another is.
     #[must_use]
-    pub fn copy_for(&self, since: i64) -> Option<Value> {
+    pub fn copy_up_to(&self, node: &str) -> UpTo {
+        self.st.copies.as_ref().and_then(|copies| copies.held.get(node)).map(|held| held.up_to).unwrap_or_default()
+    }
+
+    /// What this node holds, for the copy of another node that is as far as `held`: the rows and the values the commits
+    /// after it wrote, each as it is now, or, when the copy holds nothing, is of another opening of the log, or the
+    /// commits are not all in memory, all of it. None when the other node is up to date.
+    #[must_use]
+    pub fn copy_for(&self, held: UpTo) -> Option<Value> {
         let placed = self.node.as_ref()?.placed.clone();
-        if since >= self.st.seq {
+        if held.holds(self.up_to()) {
             return None;
         }
+        let since = if held.opened == self.opened { held.seq } else { 0 };
+        // The events since, which the log holds in the order of their numbers.
+        let events = &self.st.log[self.st.log.partition_point(|event| event.seq <= since)..];
         let first = self.st.log.first().map_or(self.st.seq + 1, |event| event.seq);
         // A forget clears what it clears without saying each row, so a copy after one is all of it.
         let forgot = |event: &Event| {
             event.name == "forget" || event.schedule.items().iter().any(|op| text_of(op, "op") == "forget")
         };
-        let whole =
-            since == 0 || first > since + 1 || self.st.log.iter().any(|event| event.seq > since && forgot(event));
+        let whole = since == 0 || first > since + 1 || events.iter().any(forgot);
         let mut values: Vec<(Arc<str>, Value)> = Vec::new();
         let mut rows: Vec<Value> = Vec::new();
         if whole {
@@ -612,15 +758,14 @@ impl World {
             let mut names: Vec<Arc<str>> = Vec::new();
             // Each row a patch named, and whether one took it away.
             let mut ids: Vec<(Arc<str>, Named)> = Vec::new();
-            for event in self.st.log.iter().filter(|event| event.seq > since) {
+            for event in events {
                 let Value::Rec(writes) = &event.writes else { continue };
                 for (name, written) in writes.iter() {
                     if !placed.holds_name(name) {
                         continue;
                     }
-                    let grouped = matches!(placed.placement(name), Some(Placement::Group(_)));
                     match written.field("rows") {
-                        Some(Value::List(patched)) if !grouped => {
+                        Some(Value::List(patched)) => {
                             let at = if let Some(at) = ids.iter().position(|(held, _)| held == name) {
                                 at
                             } else {
@@ -683,6 +828,7 @@ impl World {
             }
         }
         Some(record(vec![
+            ("opened", Value::Int(self.opened)),
             ("since", Value::Int(since)),
             ("seq", Value::Int(self.st.seq)),
             ("whole", Value::Bool(whole)),
@@ -693,23 +839,28 @@ impl World {
 
     /// A copy another node sent: kept when it follows the one this node holds, or when it is whole; one made for a
     /// copy this node does not hold, as after it started again, is not, and the answer tells the other node what it
-    /// holds. The windows are told what changed. The answer is the number of the commit the copy now holds.
-    pub fn apply_copy(&mut self, node: &str, copy: &Value) -> i64 {
-        let Some(own) = self.node.as_ref() else { return 0 };
+    /// holds. A whole one of another opening of that node's log takes the place of what was held, whatever its number.
+    /// The windows are told what changed. The answer is how far the copy now is.
+    pub fn apply_copy(&mut self, node: &str, copy: &Value) -> UpTo {
+        let Some(own) = self.node.as_ref() else { return UpTo::default() };
         if node == own.placed.own || !own.placed.names.iter().any(|name| name == node) {
-            return 0;
+            return UpTo::default();
         }
-        let (Some(Value::Int(seq)), Some(Value::Bool(whole)), Some(Value::Rec(values)), Some(Value::List(rows))) =
-            (copy.field("seq"), copy.field("whole"), copy.field("values"), copy.field("rows"))
+        let held_to = self.copy_up_to(node);
+        let (
+            Some(Value::Int(opened)),
+            Some(Value::Int(seq)),
+            Some(Value::Bool(whole)),
+            Some(Value::Rec(values)),
+            Some(Value::List(rows)),
+        ) = (copy.field("opened"), copy.field("seq"), copy.field("whole"), copy.field("values"), copy.field("rows"))
         else {
-            return self.copy_seq(node);
+            return held_to;
         };
-        let held_seq = self.copy_seq(node);
-        if *seq <= held_seq {
-            return held_seq;
-        }
-        if !*whole && copy.field("since") != Some(&Value::Int(held_seq)) {
-            return held_seq;
+        let up_to = UpTo { opened: *opened, seq: *seq };
+        let follows = held_to.opened == up_to.opened && copy.field("since") == Some(&Value::Int(held_to.seq));
+        if held_to.holds(up_to) || !(*whole || follows) {
+            return held_to;
         }
         let mut held = self.st.copies.as_ref().and_then(|copies| copies.held.get(node).cloned()).unwrap_or_default();
         if *whole {
@@ -743,8 +894,7 @@ impl World {
             held.values.insert(at, value.clone());
             super::surface::put(&mut changed, name, value);
         }
-        held.seq = *seq;
-        let now = held.seq;
+        held.up_to = up_to;
         if let Some(copies) = self.st.copies.as_mut() {
             copies.held.insert(node.to_string(), held);
         }
@@ -757,7 +907,7 @@ impl World {
             self.surf.last_changed = changed;
         }
         self.leave_organisations_taken();
-        now
+        up_to
     }
 
     // A window here in an organisation the other node took away goes home, as one on that node does.
@@ -929,7 +1079,7 @@ impl World {
     }
 
     /// A call another node sent here, its domain's: run as the person who made it, in the organisation it was made in.
-    /// One that waits is woken under the window `@` and the key of its caller, and the id it was given.
+    /// One sent again with the id its window gave it, `id`, runs once; one that waits is answered by its number, `reply`.
     pub fn call_from(
         &mut self,
         effect: &str,
@@ -937,11 +1087,16 @@ impl World {
         args: Vec<Value>,
         id: Option<&str>,
         tenant: Option<&Value>,
+        reply: Option<u64>,
     ) -> Outcome {
         let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(tenant));
         let as_ = format!("@{}", caller.key());
-        let asked =
-            super::call::Asked { id: id.map(str::to_string), keep: false, waits: self.outside.off_world, began: None };
+        let asked = super::call::Asked {
+            id: id.map(str::to_string),
+            waits: self.outside.off_world,
+            replies: reply.into_iter().collect(),
+            ..super::call::Asked::default()
+        };
         let (outcome, _) = self.call_asked(effect, &as_, args, Some(caller), asked);
         self.given_tenant = outer;
         outcome

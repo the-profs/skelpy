@@ -381,7 +381,8 @@ impl World {
     /// it is as the world left it.
     ///
     /// # Errors
-    /// When another process holds it, or the disk refuses.
+    /// When another process holds it, when one that held it meanwhile wrote to it, so the world is no longer the log's, or
+    /// when the disk refuses.
     pub fn reopen_log(&mut self, path: &Path) -> Result<(), Vec<String>> {
         let lock = locked(path)?;
         let (store, opened) = Store::open(path, Reading::FromCheckpoint).map_err(|err| vec![trouble(path)(err)])?;
@@ -389,6 +390,9 @@ impl World {
         // What is on the disk is what the log holds, the last event read from it: an event the world holds after it,
         // which no write made durable, is written with the next commit, and is never taken as written.
         let last = opened.last_seq();
+        if last > self.st.seq {
+            return Err(vec![format!("{} was written since this process let go of it", path.display())]);
+        }
         let durable = self.st.log.partition_point(|event| event.seq <= last);
         let time = self.st.log[..durable].last().map_or_else(|| int_of(&opened.root, "time"), |event| event.time);
         let mut disk = Disk::new(&self.prog, path, lock, store, keys, durable, (last, time));

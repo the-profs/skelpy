@@ -17,6 +17,7 @@ use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// What a call asks of a model or a service: a model a prompt, a path of a service read, sent a value as JSON, or a
 /// person deleted.
@@ -191,13 +192,57 @@ impl Databases {
 /// As many connections to one database as a server holds at once, for the reads and the writes it does off the world.
 pub const POOL: usize = 10;
 
-/// The connections a server holds to each database over the network for what it does off the world: each taken by one
-/// read or write at a time, made when none is free and fewer than `POOL` are open, and waited for when as many are;
-/// one that failed is closed, and the next is made anew.
+/// The writes a server sent off the world, by their tickets and by their keys, so a write in flight is known as one at
+/// once, and its message is left in the outbox untouched until it is answered; and how many each database has.
+#[derive(Default)]
+pub(crate) struct Flying {
+    by_ticket: HashMap<u64, (String, String)>,
+    keys: std::collections::HashSet<String>,
+    to: HashMap<String, usize>,
+}
+
+impl Flying {
+    /// A write sent to a database, by its ticket and its key.
+    pub(crate) fn send(&mut self, ticket: u64, db: &str, key: &str) {
+        self.by_ticket.insert(ticket, (db.to_string(), key.to_string()));
+        self.keys.insert(key.to_string());
+        *self.to.entry(db.to_string()).or_default() += 1;
+    }
+
+    /// The key of a write answered, which is in flight no more.
+    pub(crate) fn answered(&mut self, ticket: u64) -> Option<String> {
+        let (db, key) = self.by_ticket.remove(&ticket)?;
+        self.keys.remove(&key);
+        if let Some(count) = self.to.get_mut(&db) {
+            *count -= 1;
+        }
+        Some(key)
+    }
+
+    /// Whether the write of a key is in flight.
+    pub(crate) fn holds(&self, key: &str) -> bool {
+        self.keys.contains(key)
+    }
+
+    /// How many writes are in flight to a database.
+    pub(crate) fn to(&self, db: &str) -> usize {
+        self.to.get(db).copied().unwrap_or(0)
+    }
+}
+
+/// The longest a write of a file of SQLite may have taken last for the next to be made inside the turn: past it the
+/// disk is slow, or the writes are heavy, and each is made off the world until one is quick again.
+const QUICK_WRITE: Duration = Duration::from_millis(3);
+
+/// The connections a server holds to each database for what it does off the world: each taken by one read or write at a
+/// time, made when none is free and fewer than `POOL` are open, and waited for when as many are; one that failed is
+/// closed, and the next is made anew.
 #[derive(Default)]
 pub struct Pools {
     held: Mutex<HashMap<String, Pool>>,
     freed: std::sync::Condvar,
+    // How long the last write of each file of SQLite took, wherever it was made.
+    wrote: Mutex<HashMap<String, Duration>>,
 }
 
 #[derive(Default)]
@@ -207,6 +252,17 @@ struct Pool {
 }
 
 impl Pools {
+    /// Whether the next write of a file of SQLite is made inside the turn.
+    pub(crate) fn quick(&self, name: &str) -> bool {
+        let wrote = self.wrote.lock().unwrap_or_else(PoisonError::into_inner);
+        wrote.get(name).is_none_or(|took| *took <= QUICK_WRITE)
+    }
+
+    /// How long a write of a file of SQLite took.
+    pub(crate) fn wrote(&self, name: &str, took: Duration) {
+        self.wrote.lock().unwrap_or_else(PoisonError::into_inner).insert(name.to_string(), took);
+    }
+
     /// A connection to a database, free or made, as long as it takes one to be free when as many as `POOL` are taken.
     ///
     /// # Errors
@@ -260,8 +316,8 @@ impl Pools {
     }
 }
 
-/// What a call asks of another system off the world, while the call waits: a read of a database over the network, or a
-/// model or a service asked. It holds what it is done with, and is done on any thread.
+/// What a call asks of another system off the world, while the call waits: a read of a database, or a model or a service
+/// asked. It holds what it is done with, and is done on any thread.
 pub enum Ask {
     /// The rows of a query of a database that is not the stand-in.
     Read {
@@ -285,7 +341,7 @@ pub enum Ask {
         /// What it is asked.
         asked: Asked,
     },
-    /// A write sent through the outbox to a database over the network, once by its key.
+    /// A write sent through the outbox to a database, once by its key.
     Write {
         /// The connections of the server, one of which the write takes.
         pools: Arc<Pools>,
@@ -354,7 +410,11 @@ impl Ask {
                 // An address that is not set is a server that is not ready yet, which an operator mends.
                 let written = match pools.take(&secret, &address, &data_dir) {
                     Ok(mut link) => {
+                        let began = Instant::now();
                         let written = link.exec(&sql, &params, &key, &hash);
+                        if written.is_ok() {
+                            pools.wrote(&secret.name, began.elapsed());
+                        }
                         // A write the database refused leaves the connection as it was; one that may be done again
                         // did not reach it.
                         let worked = !matches!(written, Err((_, true)));
@@ -387,8 +447,8 @@ pub struct Outside {
     clients: HashMap<String, http::Client>,
     /// The folder a relative path of the program's data is read from: the folder of its log, or where the command runs.
     pub data_dir: std::path::PathBuf,
-    /// Whether a call now running waits off the world for a database over the network, a model, or a service, as a
-    /// server's call does; else it is asked at once, as a test's and a command's are.
+    /// Whether a call now running waits off the world for a database, a model, or a service, as a server's call does, a
+    /// file of SQLite only when it does not answer in a moment; else it is asked at once, as a test's and a command's are.
     pub(crate) waits: bool,
     /// What the systems answered the call now running, by what it asked, as it is run again with the answers.
     pub(crate) answers: HashMap<String, Result<Answer, String>>,
@@ -397,6 +457,10 @@ pub struct Outside {
     /// Whether a server does off the world what is asked of other systems over the network: a write through the outbox
     /// goes, and the world delivers what it came to when it is answered.
     pub(crate) off_world: bool,
+    /// Whether the world prepares to let go of its log, when a call that asked nothing yet asks nothing.
+    pub(crate) leaving: bool,
+    /// The writes a server sent so and that are not answered yet.
+    pub(crate) writing: Flying,
 }
 
 impl Default for Outside {
@@ -411,6 +475,8 @@ impl Default for Outside {
             answers: HashMap::new(),
             asked: None,
             off_world: false,
+            leaving: false,
+            writing: Flying::default(),
         }
     }
 }
@@ -429,6 +495,8 @@ impl Outside {
             answers: HashMap::new(),
             asked: None,
             off_world: false,
+            leaving: false,
+            writing: Flying::default(),
         }
     }
 

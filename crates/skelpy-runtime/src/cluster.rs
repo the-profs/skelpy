@@ -135,11 +135,11 @@ impl Placed {
         }
     }
 
-    /// The node of a message: a forget's, the node it is for; a write to a database, this one; any other, its
+    /// The node of a message: of one a node does, a forget or a sign-out, that node; a write to a database, this one; any other, its
     /// effect's, which the clock calls.
     #[must_use]
     pub fn node_of_job(&self, job: &skelpy_core::log::event::Crossing, clock: &Value) -> String {
-        if job.kind == "forget" {
+        if job.for_node() {
             return job.node.clone().unwrap_or_else(|| self.own.clone());
         }
         if job.exec.is_some() {
