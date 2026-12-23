@@ -336,3 +336,115 @@ fn a_node_of_a_cluster_gives_its_log_to_a_new_version() {
         assert_eq!(a.call("refunds", &[&x]), "0");
     });
 }
+
+// A post, or what else, to a server: its status, the cookie it sets, and its body.
+fn asked(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> (u16, Option<String>, String) {
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("it connects");
+    stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a timeout");
+    let mut head = format!("{method} {path} HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\n");
+    for (name, value) in headers {
+        for part in [name, ": ", value, "\r\n"] {
+            head.push_str(part);
+        }
+    }
+    let length = body.len();
+    write!(stream, "{head}content-length: {length}\r\n\r\n").expect("sent");
+    stream.write_all(body).expect("sent");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("an answer");
+    let (head, body) = answer.split_once("\r\n\r\n").expect("a head");
+    let cookie = head.split("skelpy=").nth(1).and_then(|rest| rest.split(';').next()).map(str::to_string);
+    (head.split(' ').nth(1).expect("a status").parse().expect("a number"), cookie, body.to_string())
+}
+
+// A post of `/account`, as the device of a token.
+fn account(port: u16, step: &str, token: &str, body: &str) -> (u16, Option<String>, String) {
+    let (origin, cookie) = (format!("http://localhost:{port}"), format!("skelpy={token}"));
+    let headers = [("origin", origin.as_str()), ("cookie", cookie.as_str())];
+    asked(port, "POST", &format!("/account/{step}"), &headers, body.as_bytes())
+}
+
+// The other nodes were told of a sign-out from the memory of the one that was asked: a node that was down, and the one
+// that was asked stopped before it was back, left the device the person's.
+#[test]
+fn a_device_signed_out_is_signed_out_on_a_node_that_was_down_though_the_other_stopped_meanwhile() {
+    let (a, b) = (Program::new(TRANSFERS), Program::new(TRANSFERS));
+    let [at_a, at_b] = free_ports();
+    let nodes = format!("a=http://127.0.0.1:{at_a},b=http://127.0.0.1:{at_b}");
+    let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
+    let first_a = a.serve(at_a, &env("a"));
+    let first_b = b.serve(at_b, &env("b"));
+    // The operator's person, on a device whose account is on a and on one whose account is on b.
+    let code = |program: &Program| {
+        let (ok, said) = program.run(&["operator", "link", "app.sky"]);
+        assert!(ok, "{said}");
+        format!("{{\"code\":\"{}\"}}", said.lines().next().expect("a code"))
+    };
+    let joined = |port: u16, code: &str| account(port, "join", "", code).1.expect("the device's token");
+    let (mine, lost) = (joined(at_a, &code(&a)), joined(at_b, &code(&b)));
+    let devices = |port: u16, token: &str| account(port, "devices", token, "{}").2.matches("\"device\"").count();
+    assert_eq!(devices(at_a, &mine), 2);
+    drop(first_b);
+    let (status, _, said) = account(at_a, "others", &mine, "{}");
+    assert_eq!((status, said.as_str()), (200, "{\"gone\":0,\"waiting\":[\"b\"]}"));
+    drop(first_a);
+    let _a = a.serve(at_a, &env("a"));
+    let _b = b.serve(at_b, &env("b"));
+    let until = Instant::now() + Duration::from_secs(20);
+    while devices(at_b, &lost) > 0 {
+        assert!(Instant::now() < until, "the device is the person's still");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(devices(at_a, &mine), 1);
+}
+
+// The other nodes held a copy of more commits than the log had once it was put back, and took none until it had made
+// as many again: they went on with rows that were no more, and then with both.
+#[test]
+fn a_node_whose_log_was_put_back_from_a_copy_gives_the_others_what_it_holds() {
+    let (a, b) = (Program::new(TRANSFERS), Program::new(TRANSFERS));
+    let [at_a, at_b] = free_ports();
+    let nodes = format!("a=http://127.0.0.1:{at_a},b=http://127.0.0.1:{at_b}");
+    let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
+    let _a = a.serve(at_a, &env("a"));
+    let first = b.serve(at_b, &env("b"));
+    let rows_at_a = |want: &str| {
+        let holder = asked_state(at_a, &a, "accounts");
+        holder.matches("\"balance\"").count().to_string() == want
+    };
+    let until = |want: &str| {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !rows_at_a(want) {
+            assert!(Instant::now() < until, "a does not see {want}: {}", asked_state(at_a, &a, "accounts"));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    for _ in 0..3 {
+        b.call("open_account", &[]);
+    }
+    let copied = b.0.join("copy");
+    std::fs::create_dir_all(&copied).expect("a folder");
+    let (ok, said) = b.run(&["copy", "app.sky", "copy"]);
+    assert!(ok, "{said}");
+    for _ in 0..5 {
+        b.call("open_account", &[]);
+    }
+    until("8");
+    drop(first);
+    let (ok, said) = b.run(&["restore", "copy/app.sky.log", "app.sky"]);
+    assert!(ok, "{said}");
+    let _b = b.serve(at_b, &env("b"));
+    until("3");
+    b.call("open_account", &[]);
+    until("4");
+}
+
+// A shared value as a window of a node reads it, asked by the operator's route.
+fn asked_state(port: u16, program: &Program, path: &str) -> String {
+    use skelpy_core::log::event::record;
+    use skelpy_core::value::{Value, codec};
+    let held = skelpy_runtime::log::lock::holder(&program.0.join("app.sky.log")).expect("it is held");
+    let read = record(vec![("read", Value::text("state")), ("args", Value::List(vec![Value::text(path)].into()))]);
+    let body = codec::encode(&read).expect("a read");
+    asked(port, "POST", "/operator", &[("x-skelpy-operator", &held.token.expect("a token"))], &body).2
+}

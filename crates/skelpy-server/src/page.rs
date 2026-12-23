@@ -211,6 +211,7 @@ document.getElementById(\"join\").onsubmit = async (ev) => {
   location.href = \"/\";
 };
 const when = (ms) => (ms === null ? \"not seen since the server started\" : \"seen \" + new Date(ms).toLocaleString());
+const later = (waiting) => (waiting ? \" A server that does not answer now signs out those it holds once it does.\" : \"\");
 const list = async () => {
   const { devices } = await (await post(\"/account/devices\")).json();
   const ul = document.getElementById(\"devices\");
@@ -221,8 +222,8 @@ const list = async () => {
       const out = document.createElement(\"button\");
       out.textContent = \"Sign out\";
       out.onclick = async () => {
-        const { gone } = await (await post(\"/account/others\", { device: d.device })).json();
-        note(gone === 1 ? \"That device was signed out.\" : \"That device was signed out already.\");
+        const { gone, waiting } = await (await post(\"/account/others\", { device: d.device })).json();
+        note((gone === 1 ? \"That device was signed out.\" : \"That device was signed out already.\") + later(waiting));
         list();
       };
       li.append(out);
@@ -232,8 +233,8 @@ const list = async () => {
 };
 list();
 document.getElementById(\"others\").onclick = async () => {
-  const { gone } = await (await post(\"/account/others\")).json();
-  note(gone === 0 ? \"There were no other devices.\" : gone === 1 ? \"One other device was signed out.\" : gone + \" other devices were signed out.\");
+  const { gone, waiting } = await (await post(\"/account/others\")).json();
+  note((gone === 0 ? \"There were no other devices.\" : gone === 1 ? \"One other device was signed out.\" : gone + \" other devices were signed out.\") + later(waiting));
   list();
 };
 </script>";

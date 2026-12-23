@@ -1,13 +1,14 @@
 //! A server that is one node of a cluster (docs/design/domains.md): the list of nodes from the operator, the routes
 //! where it takes what another node sends, the loop that hands its own messages to the nodes of their effects' domains
 //! with its copy and its windows, and the accounts of devices, each on the node its token's hash falls on. Every request
-//! between nodes is signed with the key of the cluster, as the first build signs it, so a node of either build is a
-//! node of the same cluster.
+//! between nodes is signed with the key of the cluster, its head alone, which holds the hash of its body, so nothing of
+//! the body of a request no node sent is read.
 
+use crate::connection::{HEAD_WAIT, read_within};
 use crate::host::{Ended, Handle, Host};
 use crate::page::CLUSTER_BYTES;
-use crate::routes::{Answer, Shared, json, text};
-use http_body_util::{BodyExt, Full, Limited};
+use crate::routes::{Answer, Shared, json, stopped, text, unread};
+use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::{Method, Request, StatusCode};
 use hyper_rustls::HttpsConnector;
@@ -19,7 +20,7 @@ use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::cluster::{Node, Placed, parse_nodes};
 use skelpy_runtime::world::serve::{GateAway, Joined, Taken, code_key, new_token, token_key, wall_clock};
-use skelpy_runtime::world::{Elsewhere, Outcome};
+use skelpy_runtime::world::{Elsewhere, Outcome, UpTo};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,7 +32,6 @@ const CALL: &str = "/cluster/call";
 const ACCOUNT: &str = "/cluster/account";
 const JOIN: &str = "/cluster/join";
 const DEVICES: &str = "/cluster/devices";
-const SIGNOUT: &str = "/cluster/signout";
 const PRESENCE: &str = "/cluster/presence";
 const GATE: &str = "/cluster/gate";
 /// Where the routes between nodes are.
@@ -53,8 +53,17 @@ const QUIET: Duration = Duration::from_secs(5);
 /// How long a call sent to the node of its domain waits for the copy of what it committed, before it is answered.
 const COPY_WAIT: Duration = Duration::from_secs(2);
 /// How long a person's devices are signed out on the other nodes before the count is given; the nodes that did not
-/// answer are asked again, after the answer too, until they do.
+/// answer are asked again after it too, until they do.
 const SIGN_OUT_WAIT: Duration = Duration::from_secs(5);
+/// How long a message another node took but could not run waits before it is handed to it again, twice as long each
+/// time up to the last: held, as what it writes is by a call, or for an effect that node does not have yet.
+const HELD_MS: u64 = 100;
+const HELD_MS_MOST: u64 = 2_000;
+/// How long a call is sent again to a node that cannot be reached and never got it, as one that is started again or
+/// gives its log to a new version, before the call fails: the node is down.
+const REACH_WAIT: Duration = Duration::from_secs(5);
+/// How long after a call sent to a node was not answered it is sent again, twice as long each time up to a second.
+const CALL_AGAIN: Duration = Duration::from_millis(50);
 /// How long a node waits for another's answer before it takes the other as not answering, as when it is down: 30 s, a
 /// copy whole included. A node that takes a request and never answers then holds nothing up for good. A call sent to
 /// the node of its domain is waited for as long as it may take there, and this besides (`call_wait`).
@@ -181,6 +190,19 @@ pub(crate) struct Link {
     copied: tokio::sync::watch::Sender<u64>,
     /// Woken by a commit, so what it sends goes at once.
     pub(crate) kick: tokio::sync::Notify,
+    // The sign-outs whose count is waited for, by the key of the message that tells each node: the node, and where its
+    // count goes.
+    signing_out: Mutex<HashMap<String, (String, Counts)>>,
+}
+
+// Where the nodes that signed a person's devices out are told, each with how many it did.
+type Counts = tokio::sync::mpsc::UnboundedSender<(String, usize)>;
+
+/// Why a node gave no answer to a request: what it was, and whether the node may have got the request, and then may
+/// have done what it asks.
+pub(crate) struct Silent {
+    why: String,
+    maybe_done: bool,
 }
 
 // The single-use words of the requests a node took, with when each may be forgotten, oldest first.
@@ -191,13 +213,11 @@ struct Words {
 }
 
 impl Link {
-    /// The way to the other nodes, over TLS to those whose address says https. How long a call sent to another node is
-    /// waited for is worked out for each call from the program the server runs, so the longest wait of the program,
-    /// which this was once given, is not read.
+    /// The way to the other nodes, over TLS to those whose address says https.
     ///
     /// # Errors
     /// When the authorities the system trusts cannot be read.
-    pub(crate) fn new(cluster: Cluster, _longest_wait_ms: i64) -> Result<Link, String> {
+    pub(crate) fn new(cluster: Cluster) -> Result<Link, String> {
         let mut connector = HttpConnector::new();
         connector.set_nodelay(true);
         connector.enforce_http(false);
@@ -207,13 +227,15 @@ impl Link {
             .https_or_http()
             .enable_http1()
             .wrap_connector(connector);
-        let client = Client::builder(TokioExecutor::new()).pool_idle_timeout(Duration::from_secs(90)).build(connector);
+        // A connection is let go of before the other node, which closes one that asks nothing (`HEAD_WAIT`).
+        let client = Client::builder(TokioExecutor::new()).pool_idle_timeout(HEAD_WAIT / 2).build(connector);
         Ok(Link {
             cluster,
             client,
             used: Mutex::new(Words::default()),
             copied: tokio::sync::watch::Sender::new(0),
             kick: tokio::sync::Notify::new(),
+            signing_out: Mutex::default(),
         })
     }
 
@@ -233,61 +255,89 @@ impl Link {
         true
     }
 
-    // The signature of a request: an HMAC-SHA256 with the key, of the sending node's name, a zero, and what it signs,
-    // the route, its time, its word, and its body in base64, each after a zero; written as it is read, so a copy whole
-    // is not held twice.
-    fn sign(&self, from: &str, path: &str, time: &str, word: &str, body: &[u8]) -> String {
+    // The signature of a request: an HMAC-SHA256 with the key, of the sending node's name, the route, its time, its
+    // word, and the hash of its body, a zero between each two.
+    fn sign(&self, from: &str, path: &str, time: &str, word: &str, body: &str) -> String {
         let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, self.cluster.key.as_bytes());
-        let mut mac = ring::hmac::Context::with_key(&key);
-        for part in [from, "\0", path, "\0", time, "\0", word, "\0"] {
-            mac.update(part.as_bytes());
-        }
-        // Base64 in pieces of a length three divides, each its own whole.
-        for piece in body.chunks(3 << 14) {
-            mac.update(skelpy_core::value::base64(piece).as_bytes());
-        }
-        skelpy_core::value::hex(mac.sign().as_ref())
+        let signed = [from, path, time, word, body].join("\0");
+        skelpy_core::value::hex(ring::hmac::sign(&key, signed.as_bytes()).as_ref())
     }
 
     /// A request to another node, signed: the body of its answer, or why there was none, within `ANSWER_WAIT`.
-    pub(crate) async fn to_node(&self, node: &str, path: &str, body: Vec<u8>) -> Result<Bytes, String> {
-        self.to_node_within(node, path, body, ANSWER_WAIT).await
+    pub(crate) async fn to_node(&self, node: &str, path: &str, body: impl Into<Bytes>) -> Result<Bytes, Silent> {
+        self.to_node_within(node, path, body.into(), ANSWER_WAIT).await
     }
 
     /// A request to another node, signed, whose answer is waited for as long as `wait`.
-    async fn to_node_within(&self, node: &str, path: &str, body: Vec<u8>, wait: Duration) -> Result<Bytes, String> {
+    async fn to_node_within(&self, node: &str, path: &str, body: Bytes, wait: Duration) -> Result<Bytes, Silent> {
+        let unsent = |why: String| Silent { why, maybe_done: false };
         let url = self
             .cluster
             .nodes
             .iter()
             .find(|one| one.name == node)
             .map(|one| one.url.trim_end_matches('/').to_string())
-            .ok_or_else(|| format!("node {node} is not in the list of nodes"))?;
+            .ok_or_else(|| unsent(format!("node {node} is not in the list of nodes")))?;
         let time = wall_clock().to_string();
         let word = new_token();
-        let signature = self.sign(&self.cluster.own, path, &time, &word, &body);
+        let hash = hash_of(&body);
+        let signature = self.sign(&self.cluster.own, path, &time, &word, &hash);
         let req = Request::builder()
             .method(Method::POST)
             .uri(format!("{url}{path}"))
             .header("x-skelpy-node", &self.cluster.own)
             .header("x-skelpy-time", time)
             .header("x-skelpy-word", word)
+            .header("x-skelpy-body", hash)
             .header("x-skelpy-signature", signature)
             .header("content-type", "application/octet-stream")
-            .body(Full::new(Bytes::from(body)))
-            .map_err(|why| why.to_string())?;
+            .body(Full::new(body))
+            .map_err(|why| unsent(why.to_string()))?;
         let asked = async {
-            let res = self.client.request(req).await.map_err(|why| why.to_string())?;
+            let res = self
+                .client
+                .request(req)
+                .await
+                .map_err(|why| Silent { why: why.to_string(), maybe_done: !why.is_connect() })?;
             let status = res.status();
-            let body = res.into_body().collect().await.map_err(|why| why.to_string())?.to_bytes();
-            if status.is_success() { Ok(body) } else { Err(format!("node {node} answered {}", status.as_u16())) }
+            let read = res.into_body().collect().await;
+            let body = read.map_err(|why| Silent { why: why.to_string(), maybe_done: true })?.to_bytes();
+            if status.is_success() {
+                return Ok(body);
+            }
+            // A node that refuses a request, or stops as it gives its log to a new version, did not do what it asks.
+            Err(unsent(format!("node {node} answered {}", status.as_u16())))
         };
-        tokio::time::timeout(wait, asked).await.unwrap_or_else(|_| Err(format!("node {node} did not answer")))
+        let late = || Silent { why: format!("node {node} did not answer"), maybe_done: true };
+        tokio::time::timeout(wait, asked).await.unwrap_or_else(|_| Err(late()))
+    }
+
+    // A call sent to the node of its domain, and again when it was not answered, under the id by which that node runs it
+    // once: as long as the call may take, `wait`, when the node may have got it, as one that stopped once it committed
+    // did, and else for a moment, when it is not there. So a call is said to have failed only when it did, or when the
+    // node did not come back in all that time.
+    async fn call_node(&self, node: &str, body: Bytes, wait: Duration) -> Result<Bytes, Silent> {
+        let began = tokio::time::Instant::now();
+        let (mut maybe_done, mut pause) = (false, CALL_AGAIN);
+        loop {
+            let left = wait.saturating_sub(began.elapsed());
+            let silent = match self.to_node_within(node, CALL, body.clone(), left).await {
+                Ok(answer) => return Ok(answer),
+                Err(silent) => silent,
+            };
+            maybe_done |= silent.maybe_done;
+            let until = if maybe_done { wait } else { REACH_WAIT.min(wait) };
+            if began.elapsed() + pause >= until {
+                return Err(Silent { maybe_done, ..silent });
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_secs(1));
+        }
     }
 
     // A request of another node: signed with the key by the node it names, which is in the list and not this one, within
-    // the time two clocks may differ, with a word not used before; or refused, with nothing said of why. The body is
-    // the value it carries.
+    // the time two clocks may differ, with a word not used before; or refused, with nothing said of why, before any of
+    // its body is read. The body is the value it carries, and has the hash that was signed.
     async fn read_signed(&self, req: Request<Incoming>) -> Result<(String, Value), Answer> {
         if req.method() != Method::POST {
             return Err(text(StatusCode::METHOD_NOT_ALLOWED, ""));
@@ -296,18 +346,9 @@ impl Link {
             |name: &str| req.headers().get(name).and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
         let (from, signature, time, word) =
             (header("x-skelpy-node"), header("x-skelpy-signature"), header("x-skelpy-time"), header("x-skelpy-word"));
-        let path = req.uri().path().to_string();
-        let declared = header("content-length").parse::<usize>().unwrap_or(0);
-        if declared > CLUSTER_BYTES {
-            return Err(text(StatusCode::PAYLOAD_TOO_LARGE, ""));
-        }
-        let Ok(body) =
-            Limited::new(req.into_body(), CLUSTER_BYTES).collect().await.map(http_body_util::Collected::to_bytes)
-        else {
-            return Err(text(StatusCode::PAYLOAD_TOO_LARGE, ""));
-        };
+        let hash = header("x-skelpy-body");
         let known = self.cluster.others().any(|node| node.name == from);
-        let want = self.sign(&from, &path, &time, &word, &body);
+        let want = self.sign(&from, req.uri().path(), &time, &word, &hash);
         let signed = same(want.as_bytes(), signature.as_bytes());
         if !known || !signed {
             return Err(text(StatusCode::FORBIDDEN, ""));
@@ -318,17 +359,21 @@ impl Link {
         if !in_time || !word_ok || !self.fresh_word(format!("{from}\0{word}"), now) {
             return Err(text(StatusCode::FORBIDDEN, ""));
         }
+        let body = read_within(req.into_body(), CLUSTER_BYTES, ANSWER_WAIT).await.map_err(unread)?;
+        if hash_of(&body) != hash {
+            return Err(text(StatusCode::FORBIDDEN, ""));
+        }
         codec::decode(&body).map(|value| (from, value)).map_err(|_| text(StatusCode::BAD_REQUEST, ""))
     }
 
     // Once this node's copy of another holds a commit, or after two seconds, when the copy is late.
-    async fn copy_holds(&self, handle: &Handle, node: &str, seq: i64) {
+    async fn copy_holds(&self, handle: &Handle, node: &str, commit: UpTo) {
         let until = tokio::time::Instant::now() + COPY_WAIT;
         let mut copied = self.copied.subscribe();
         loop {
             let node = node.to_string();
-            let held = handle.ask(move |host| host.world.copy_seq(&node)).await.unwrap_or(i64::MAX);
-            if held >= seq {
+            let held = handle.ask(move |host| host.world.copy_up_to(&node)).await;
+            if held.is_none_or(|held| held.holds(commit)) {
                 return;
             }
             if tokio::time::timeout_at(until, copied.changed()).await.is_err() {
@@ -347,11 +392,13 @@ impl Link {
         args: Vec<Value>,
         id: &str,
     ) -> Outcome {
+        // A call its window gave no id, as one of the operator, is given one here, so it runs once though it is sent again.
+        let id = if id.is_empty() { new_token() } else { id.to_string() };
         let asked = record(vec![
             ("effect", Value::text(effect)),
             ("caller", away.caller),
             ("args", Value::List(args.into())),
-            ("callId", Value::text(id)),
+            ("callId", Value::text(id.as_str())),
             ("tenant", away.tenant.unwrap_or(Value::None)),
         ]);
         let node = away.node;
@@ -361,18 +408,24 @@ impl Link {
         };
         let Some(wait) = wait else { return Outcome::Failed("unavailable".into()) };
         let answer = match codec::encode(&asked) {
-            Ok(body) => {
-                self.to_node_within(&node, CALL, body, wait).await.ok().and_then(|bytes| codec::decode(&bytes).ok())
+            Ok(body) => self.call_node(&node, body.into(), wait).await,
+            Err(_) => Err(Silent { why: "the call is too large".into(), maybe_done: false }),
+        };
+        let answer = match answer.map(|bytes| codec::decode(&bytes)) {
+            Ok(Ok(answer)) => answer,
+            unanswered => {
+                let (why, maybe_done) = match unanswered {
+                    Err(silent) => (silent.why, silent.maybe_done),
+                    Ok(_) => ("its answer does not read".into(), true),
+                };
+                let done = if maybe_done { ", and may have run it" } else { ", and did not run it" };
+                let said = format!("node {node}, where {effect} runs, did not answer{done}: {why}");
+                handle.tell(move |host| host.world.server_log(said));
+                return Outcome::Failed("unavailable".into());
             }
-            Err(_) => None,
         };
-        let Some(answer) = answer else {
-            let said = format!("node {node}, where {effect} runs, did not answer");
-            handle.tell(move |host| host.world.server_log(said));
-            return Outcome::Failed("unavailable".into());
-        };
-        if let Some(Value::Int(seq)) = answer.field("seq") {
-            self.copy_holds(handle, &node, *seq).await;
+        if let (Some(Value::Int(opened)), Some(Value::Int(seq))) = (answer.field("opened"), answer.field("seq")) {
+            self.copy_holds(handle, &node, UpTo { opened: *opened, seq: *seq }).await;
         }
         let said = |name: &str| match answer.field(name) {
             Some(Value::Text(said)) if !said.is_empty() => Some(said.to_string()),
@@ -421,25 +474,33 @@ impl Link {
         }
     }
 
-    /// On a node of a cluster, whether the person of a device whose account is on another node is known here: asked of
-    /// that node when it is not, and false when that node does not answer, so the window waits and asks again.
-    pub(crate) async fn resolve_account(&self, handle: &Handle, token: &str) -> bool {
+    /// The person of a device whose account is on another node made known here, as that node says it: whether the device
+    /// has one, which that node makes when it is new and `make` says so; and none when that node does not answer, so the
+    /// window waits and asks again. A device whose account is on this node has one when this node knows it.
+    pub(crate) async fn resolve_account(&self, handle: &Handle, token: &str, make: bool) -> Option<bool> {
         let key = token_key(token);
-        let home = {
-            let key = key.clone();
-            handle.ask(move |host| host.world.account_home(&key)).await.flatten()
+        let here = {
+            let (key, token) = (key.clone(), token.to_string());
+            handle.ask(move |host| host.world.account_home(&key).ok_or_else(|| host.world.person_of(&token).is_some()))
         };
-        let Some(home) = home else { return true };
-        let asked = codec::encode(&record(vec![("key", Value::text(key.as_str()))])).unwrap_or_default();
-        let Some(id) = self.to_node(&home, ACCOUNT, asked).await.ok().and_then(|bytes| codec::decode(&bytes).ok())
-        else {
-            let said = format!("node {home}, which holds the account of a device, did not answer");
-            handle.tell(move |host| host.world.server_log(said));
-            return false;
+        let home = match here.await? {
+            Ok(home) => home,
+            Err(known) => return Some(known),
+        };
+        let asked = record(vec![("key", Value::text(key.as_str())), ("make", Value::Bool(make))]);
+        let answer = self.to_node(&home, ACCOUNT, codec::encode(&asked).unwrap_or_default()).await;
+        let id = match answer.ok().and_then(|bytes| codec::decode(&bytes).ok()) {
+            Some(Value::Some(id)) => Value::clone(&id),
+            Some(_) => return Some(false),
+            None => {
+                let said = format!("node {home}, which holds the account of a device, did not answer");
+                handle.tell(move |host| host.world.server_log(said));
+                return None;
+            }
         };
         let token = token.to_string();
-        handle.ask(move |host| host.world.know_account(&token, id)).await;
-        true
+        handle.ask(move |host| host.world.know_account(&token, id)).await?;
+        Some(true)
     }
 
     /// A code of `/account`, given at this node, taken on the node it is on: the token of the new device, none when
@@ -484,61 +545,71 @@ impl Link {
     }
 
     /// A person's devices signed out on every node, but the one `keep` names, or only the one `only` names: how many
-    /// went here and on the nodes that answered within five seconds. A node that does not answer is asked again, after
-    /// the answer too, until it does, since a device it holds is still the person there.
+    /// went here and on the nodes that said so within five seconds, and the nodes that did not. Each is told by a message
+    /// of this node's log, handed to it until it takes it, so one that is down, or this one stopped meanwhile, leaves no
+    /// device the person's.
     pub(crate) async fn sign_out_everywhere(
         self: &Arc<Self>,
         handle: &Handle,
         id: Value,
         keep: Option<String>,
         only: Option<String>,
-    ) -> usize {
-        let asked = record(vec![
-            ("id", id.clone()),
-            ("keep", keep.as_deref().map_or(Value::None, Value::text)),
-            ("only", only.as_deref().map_or(Value::None, Value::text)),
-        ]);
-        let here = handle
+    ) -> SignedOut {
+        let (counts, mut counted) = tokio::sync::mpsc::unbounded_channel::<(String, usize)>();
+        let link = self.clone();
+        let told = handle
             .ask(move |host| {
-                let gone = host.world.sign_out(&id, keep.as_deref(), only.as_deref()).len();
+                let before = host.world.seq();
+                let (gone, told) = host.world.sign_out_everywhere(&id, keep.as_deref(), only.as_deref());
                 // A window of a device that was signed out is closed now, and comes back as a stranger.
                 host.close_signed_out();
-                gone
+                // What each node answers is waited for from before the message can go.
+                if let Ok(mut waiting) = link.signing_out.lock() {
+                    waiting.extend(told.iter().map(|(node, key)| (key.clone(), (node.clone(), counts.clone()))));
+                }
+                if host.world.seq() != before {
+                    host.committed();
+                }
+                (gone, told)
             })
-            .await
-            .unwrap_or(0);
-        let Ok(body) = codec::encode(&asked) else { return here };
-        let (counts, mut counted) = tokio::sync::mpsc::unbounded_channel::<usize>();
-        let mut asking = 0;
-        for node in self.cluster.others() {
-            asking += 1;
-            let (link, node, body, counts) = (self.clone(), node.name.clone(), body.clone(), counts.clone());
-            tokio::spawn(async move {
-                let mut wait = 100;
-                loop {
-                    if let Ok(answer) = link.to_node(&node, SIGNOUT, body.clone()).await {
-                        let gone = std::str::from_utf8(&answer).ok().and_then(|said| said.trim().parse().ok());
-                        let _ = counts.send(gone.unwrap_or(0));
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(wait)).await;
-                    wait = (wait * 2).min(BACKOFF_MS);
-                }
-            });
-        }
-        let mut total = here;
+            .await;
+        let Some((mut gone, told)) = told else { return SignedOut::default() };
+        let mut waiting: Vec<String> = told.iter().map(|(node, _)| node.clone()).collect();
         let until = tokio::time::Instant::now() + SIGN_OUT_WAIT;
-        while asking > 0 {
-            match tokio::time::timeout_at(until, counted.recv()).await {
-                Ok(Some(gone)) => {
-                    total += gone;
-                    asking -= 1;
-                }
-                _ => break,
+        while !waiting.is_empty()
+            && let Ok(Some((node, count))) = tokio::time::timeout_at(until, counted.recv()).await
+        {
+            gone += count;
+            waiting.retain(|one| *one != node);
+        }
+        if let Ok(mut held) = self.signing_out.lock() {
+            for (_, key) in told {
+                held.remove(&key);
             }
         }
-        total
+        SignedOut { gone, waiting }
     }
+
+    // A node said how many devices it signed out, for the message of a key: told to who waits for the count.
+    fn signed_out(&self, key: &str, count: usize) {
+        if let Ok(mut held) = self.signing_out.lock()
+            && let Some((node, counts)) = held.remove(key)
+        {
+            let _ = counts.send((node, count));
+        }
+    }
+}
+
+/// How many devices of a person were signed out, and the nodes that have not said they did, which are told until they do.
+#[derive(Default)]
+pub(crate) struct SignedOut {
+    pub(crate) gone: usize,
+    pub(crate) waiting: Vec<String>,
+}
+
+// The hash of a body, as the head of its request says it.
+fn hash_of(body: &[u8]) -> String {
+    skelpy_core::value::hex(ring::digest::digest(&ring::digest::SHA256, body).as_ref())
 }
 
 /// What another node sends: a message it hands this one, answered with what this node did with it, done, duplicate,
@@ -558,7 +629,7 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
         _ => None,
     };
     match path.as_str() {
-        ACCOUNT | JOIN | DEVICES | SIGNOUT => accounts(handle, &path, &from, &value).await,
+        ACCOUNT | JOIN | DEVICES => accounts(handle, &path, &from, &value).await,
         ACCEPT => {
             let (Some(group), Some(job)) = (given("group").filter(|group| !group.is_empty()), value.field("job"))
             else {
@@ -568,26 +639,36 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
             let result = handle
                 .ask(move |host| {
                     let before = host.world.seq();
+                    // How many devices a sign-out takes is what this node held of the person's before and does not after.
+                    let signs_out = job.args.first().filter(|_| job.kind == "signout").cloned();
+                    let devices = |host: &Host| signs_out.as_ref().map(|id| host.world.devices_of(id).len());
+                    let held = devices(host);
                     let result = host.world.accept(&job, &group);
                     if host.world.seq() != before {
                         host.committed();
                     }
                     host.answer_woken();
-                    result
+                    match held.zip(devices(host)) {
+                        Some((before, after)) => {
+                            host.close_signed_out();
+                            format!("{result} {}", before.saturating_sub(after))
+                        }
+                        None => result.to_string(),
+                    }
                 })
                 .await;
-            result.map_or_else(stopped, |result| plain(result.to_string()))
+            result.map_or_else(stopped, plain)
         }
         COPY => {
-            let seq = handle
+            let up_to = handle
                 .ask(move |host| {
-                    let seq = host.world.apply_copy(&from, &value);
+                    let up_to = host.world.apply_copy(&from, &value);
                     host.broadcast(false, None);
-                    seq
+                    up_to
                 })
                 .await;
             link.copied.send_modify(|bumped| *bumped += 1);
-            seq.map_or_else(stopped, |seq| plain(seq.to_string()))
+            up_to.map_or_else(stopped, |up_to| plain(up_to.to_string()))
         }
         PRESENCE => {
             let told = handle
@@ -608,7 +689,7 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
             let away = GateAway { node, gate, effect, args: args.iter().cloned().collect(), key };
             let Some(answered) = handle.ask(move |host| host.gate_from(away)).await else { return stopped() };
             let Ok((Ended { outcome, .. }, duplicate, _)) = answered.await else { return stopped() };
-            ended(&outcome, ("duplicate", Value::Bool(duplicate)))
+            ended(&outcome, vec![("duplicate", Value::Bool(duplicate))])
         }
         CALL => {
             let (Some(effect), Some(caller), Some(Value::List(args))) =
@@ -624,8 +705,8 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
             else {
                 return stopped();
             };
-            let Ok(Ended { outcome, seq, .. }) = answered.await else { return stopped() };
-            ended(&outcome, ("seq", Value::Int(seq)))
+            let Ok(Ended { outcome, up_to, .. }) = answered.await else { return stopped() };
+            ended(&outcome, vec![("opened", Value::Int(up_to.opened)), ("seq", Value::Int(up_to.seq))])
         }
         _ => text(StatusCode::NOT_FOUND, ""),
     }
@@ -633,21 +714,21 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
 
 // How a call ended, for the node that sent it: whether it was done, its failure or its reject, its result, and what
 // else that node is told.
-fn ended(outcome: &Outcome, also: (&str, Value)) -> Answer {
+fn ended(outcome: &Outcome, also: Vec<(&str, Value)>) -> Answer {
     let (failure, reject) = match outcome {
         Outcome::Failed(failure) => (failure.as_str(), ""),
         Outcome::Rejected(reject) => ("", reject.as_str()),
         Outcome::Waiting => ("busy", ""),
         Outcome::Done(_) => ("", ""),
     };
-    let answer = record(vec![
+    let mut fields = vec![
         ("ok", Value::Bool(outcome.ok())),
         ("failure", Value::text(failure)),
         ("reject", Value::text(reject)),
         ("result", if let Outcome::Done(result) = outcome { result.clone() } else { Value::None }),
-        also,
-    ]);
-    codec::encode(&answer).map_or_else(|_| text(StatusCode::BAD_REQUEST, ""), octets)
+    ];
+    fields.extend(also);
+    codec::encode(&record(fields)).map_or_else(|_| text(StatusCode::BAD_REQUEST, ""), octets)
 }
 
 // Whether two signatures are the same, in a time that does not say where they differ.
@@ -656,8 +737,8 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 }
 
 // What another node asks of the accounts of devices on this node, each on the node its token's hash falls on: the
-// person of a device, made when new; the person a code of `/account` was made for, once; the devices of a person this
-// node holds or saw; and the devices of a person signed out, whose windows here are closed.
+// person of a device, none when it is new and is not to be made one; the person a code of `/account` was made for, once;
+// and the devices of a person this node holds or saw.
 async fn accounts(handle: &Handle, path: &str, from: &str, value: &Value) -> Answer {
     let bad = || text(StatusCode::BAD_REQUEST, "");
     let given = |name: &str| match value.field(name) {
@@ -667,11 +748,23 @@ async fn accounts(handle: &Handle, path: &str, from: &str, value: &Value) -> Ans
     match path {
         ACCOUNT => {
             let Some(key) = given("key") else { return bad() };
-            let id = handle
-                .ask(move |host| host.world.account_home(&key).is_none().then(|| host.world.account_of_key(&key)))
-                .await
-                .flatten();
-            id.and_then(|id| codec::encode(&id).ok()).map_or_else(bad, octets)
+            let make = matches!(value.field("make"), Some(Value::Bool(true)));
+            let found = handle
+                .ask(move |host| {
+                    // An account is on this node alone; one asked of another is a list of nodes that differs.
+                    if host.world.account_home(&key).is_some() {
+                        return None;
+                    }
+                    Some(if make {
+                        Some(host.world.account_of_key(&key))
+                    } else {
+                        host.world.known_account(&key).cloned()
+                    })
+                })
+                .await;
+            let Some(found) = found else { return stopped() };
+            let Some(id) = found else { return bad() };
+            codec::encode(&id.map_or(Value::None, |id| Value::Some(Arc::new(id)))).map_or_else(|_| bad(), octets)
         }
         JOIN => {
             let (Some(code), Some(address)) = (given("code"), given("address")) else { return bad() };
@@ -698,19 +791,6 @@ async fn accounts(handle: &Handle, path: &str, from: &str, value: &Value) -> Ans
                 .collect();
             json(StatusCode::OK, &Json::List(listed))
         }
-        SIGNOUT => {
-            let Some(id) = value.field("id").cloned() else { return bad() };
-            let (keep, only) = (given("keep"), given("only"));
-            let gone = handle
-                .ask(move |host| {
-                    let gone = host.world.sign_out(&id, keep.as_deref(), only.as_deref()).len();
-                    host.close_signed_out();
-                    gone
-                })
-                .await
-                .unwrap_or(0);
-            json(StatusCode::OK, &Json::Int(i64::try_from(gone).unwrap_or(i64::MAX)))
-        }
         _ => text(StatusCode::NOT_FOUND, ""),
     }
 }
@@ -725,10 +805,6 @@ fn plain(said: String) -> Answer {
     answer
 }
 
-fn stopped() -> Answer {
-    text(StatusCode::SERVICE_UNAVAILABLE, "the server stops")
-}
-
 // What the sender holds between its passes: the requests on their way, and for each other node, how long it waits after
 // not answering, what its copy of this one holds, as it last said, and what it was last told of this node's windows,
 // with when, since a node started again knows none and is told again within ten seconds.
@@ -738,7 +814,9 @@ struct Sending {
     flying: HashMap<String, String>,
     wait_until: HashMap<String, Instant>,
     backoff: HashMap<String, u64>,
-    theirs: HashMap<String, i64>,
+    theirs: HashMap<String, UpTo>,
+    // The messages the other node could not run for now, each until when it waits to be handed again, and how long.
+    held: HashMap<String, (Instant, u64)>,
     told: HashMap<String, (Vec<u8>, Instant)>,
 }
 
@@ -811,18 +889,23 @@ pub(crate) fn start_sender(link: Arc<Link>, handle: Handle) {
 async fn pass(link: &Arc<Link>, handle: &Handle, sending: &Arc<Mutex<Sending>>) -> bool {
     // What the other nodes' copies hold, for those a copy is not on its way to; and how many messages may go to each,
     // of those not on their way.
-    let (since, mut room, flying) = {
-        let Ok(state) = sending.lock() else { return false };
-        let since: Vec<(String, i64)> = link
+    let (theirs, mut room, flying) = {
+        let Ok(mut state) = sending.lock() else { return false };
+        let theirs: Vec<(String, UpTo)> = link
             .cluster
             .others()
             .filter(|node| state.may_send(&format!("copy:{}", node.name), &node.name))
-            .map(|node| (node.name.clone(), state.theirs.get(&node.name).copied().unwrap_or(0)))
+            .map(|node| (node.name.clone(), state.theirs.get(&node.name).copied().unwrap_or_default()))
             .collect();
         let room: HashMap<String, usize> =
             link.cluster.others().map(|node| (node.name.clone(), state.room(&node.name))).collect();
-        let flying: HashSet<String> = state.flying.keys().filter(|id| id.starts_with(MESSAGE)).cloned().collect();
-        (since, room, flying)
+        let now = Instant::now();
+        // One no longer held, which was not asked again for as long, is gone from the outbox.
+        state.held.retain(|_, (until, _)| *until + Duration::from_millis(2 * HELD_MS_MOST) > now);
+        let held = state.held.iter().filter(|(_, (until, _))| *until > now).map(|(id, _)| id);
+        let flying: HashSet<String> =
+            state.flying.keys().filter(|id| id.starts_with(MESSAGE)).chain(held).cloned().collect();
+        (theirs, room, flying)
     };
     let Some((heads, copies, summary)) = handle
         .ask(move |host: &mut Host| {
@@ -832,15 +915,15 @@ async fn pass(link: &Arc<Link>, handle: &Handle, sending: &Arc<Mutex<Sending>>) 
                 *left -= usize::from(wanted);
                 wanted
             };
-            let heads: Vec<(Value, String, String, Crossing)> = host
+            let heads: Vec<(String, String, Crossing)> = host
                 .world
                 .remote_heads(&mut wanted)
                 .into_iter()
-                .map(|(job, node)| (crossing_value(&job), host.world.hand_group(&job), node.to_string(), job))
+                .map(|(job, node)| (host.world.hand_group(&job), node.to_string(), job))
                 .collect();
-            let copies: Vec<(String, Value)> = since
+            let copies: Vec<(String, Value)> = theirs
                 .into_iter()
-                .filter_map(|(node, since)| host.world.copy_for(since).map(|copy| (node, copy)))
+                .filter_map(|(node, held)| host.world.copy_for(held).map(|copy| (node, copy)))
                 .collect();
             (heads, copies, host.world.presence_summary())
         })
@@ -848,40 +931,18 @@ async fn pass(link: &Arc<Link>, handle: &Handle, sending: &Arc<Mutex<Sending>>) 
     else {
         return false;
     };
-    for (value, group, node, job) in heads {
-        let id = message_id(&job);
-        let Ok(body) = codec::encode(&record(vec![("group", Value::text(group.as_str())), ("job", value)])) else {
-            continue;
-        };
-        let kicked = link.clone();
-        attempt(link, handle, sending, id, node, ACCEPT, body, move |handle, answer| {
-            let result: &'static str = match std::str::from_utf8(&answer).unwrap_or("") {
-                "done" => "done",
-                "duplicate" => "duplicate",
-                "held" => "held",
-                _ => "retry",
-            };
-            let link = kicked.clone();
-            handle.tell(move |host| {
-                let before = host.world.seq();
-                host.world.settle_handed(&job, result);
-                // The next message of its intention may go now, and does not wait for the next pass.
-                if host.world.seq() != before {
-                    link.kick.notify_one();
-                }
-            });
-            None
-        });
+    for (group, node, job) in heads {
+        hand_message(link, handle, sending, &group, node, job);
     }
     for (node, copy) in copies {
         let id = format!("copy:{node}");
         let held_by = node.clone();
         let Ok(body) = codec::encode(&copy) else { continue };
         attempt(link, handle, sending, id, node, COPY, body, move |_, answer| {
-            let held: i64 = std::str::from_utf8(&answer).ok().and_then(|said| said.trim().parse().ok())?;
+            let held: UpTo = std::str::from_utf8(&answer).ok()?.parse().ok()?;
             Some(Box::new(move |state: &mut Sending| {
                 // A node whose copy went back started again, and knows nothing of this node's windows either.
-                if held < state.theirs.get(&held_by).copied().unwrap_or(0) {
+                if state.theirs.get(&held_by).is_some_and(|before| !held.holds(*before)) {
                     state.told.remove(&held_by);
                 }
                 state.theirs.insert(held_by, held);
@@ -907,6 +968,52 @@ async fn pass(link: &Arc<Link>, handle: &Handle, sending: &Arc<Mutex<Sending>>) 
         });
     }
     true
+}
+
+// A message handed to the node of its effect's domain, which is settled here by what that node did with it: one it took
+// is done, and one it could not run now waits, longer each time.
+fn hand_message(
+    link: &Arc<Link>,
+    handle: &Handle,
+    sending: &Arc<Mutex<Sending>>,
+    group: &str,
+    node: String,
+    job: Crossing,
+) {
+    let id = message_id(&job);
+    let sent = record(vec![("group", Value::text(group)), ("job", crossing_value(&job))]);
+    let Ok(body) = codec::encode(&sent) else { return };
+    let (kicked, held_id) = (link.clone(), id.clone());
+    attempt(link, handle, sending, id, node, ACCEPT, body, move |handle, answer| {
+        let said = std::str::from_utf8(&answer).unwrap_or("");
+        let (word, count) = said.split_once(' ').unwrap_or((said, ""));
+        if let Ok(count) = count.parse() {
+            kicked.signed_out(&job.key, count);
+        }
+        let result: &'static str = match word {
+            "done" => "done",
+            "duplicate" => "duplicate",
+            "held" => "held",
+            _ => "retry",
+        };
+        let link = kicked.clone();
+        handle.tell(move |host| {
+            let before = host.world.seq();
+            host.world.settle_handed(&job, result);
+            // The next message of its intention may go now, and does not wait for the next pass.
+            if host.world.seq() != before {
+                link.kick.notify_one();
+            }
+        });
+        let waits = matches!(result, "held" | "retry");
+        Some(Box::new(move |state: &mut Sending| {
+            let before = state.held.remove(&held_id).map_or(HELD_MS / 2, |(_, wait)| wait);
+            if waits {
+                let wait = (before * 2).min(HELD_MS_MOST);
+                state.held.insert(held_id, (Instant::now() + Duration::from_millis(wait), wait));
+            }
+        }))
+    });
 }
 
 // What a request sent changes of the sender's state once it is answered.

@@ -14,7 +14,7 @@ use skelpy_core::value::{Value, base64, codec};
 use skelpy_runtime::outside::Ask;
 use skelpy_runtime::world::operator::Stamp;
 use skelpy_runtime::world::serve::{Delivered, GateAway, wall_clock};
-use skelpy_runtime::world::{Elsewhere, Outcome, Thrown, World};
+use skelpy_runtime::world::{Elsewhere, Outcome, Thrown, UpTo, World};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -163,12 +163,12 @@ struct Forwarded {
 type Reply = Box<dyn FnOnce() + Send>;
 
 /// How a call of the operator, of a gate, or of another node ended: its outcome, the services a forget asked to delete
-/// the person that have not said they did, and the number of the last commit when it did, which another node waits for
-/// its copy to hold.
+/// the person that have not said they did, and how far this server's log was when it did, which another node waits for its
+/// copy to hold.
 pub(crate) struct Ended {
     pub(crate) outcome: Outcome,
     pub(crate) erasing: Vec<String>,
-    pub(crate) seq: i64,
+    pub(crate) up_to: UpTo,
 }
 type Answered = tokio::sync::oneshot::Sender<Ended>;
 
@@ -851,9 +851,9 @@ impl Host {
             Some(person) if outcome.ok() => self.world.erasing(person),
             _ => Vec::new(),
         };
-        let seq = self.world.seq();
+        let up_to = self.world.up_to();
         self.later(move || {
-            let _ = answer.send(Ended { outcome, erasing, seq });
+            let _ = answer.send(Ended { outcome, erasing, up_to });
         });
         answered
     }
@@ -879,9 +879,9 @@ impl Host {
             self.waits.insert(reply, answer);
             return answered;
         }
-        let seq = self.world.seq();
+        let up_to = self.world.up_to();
         self.later(move || {
-            let _ = answer.send(Ended { outcome, erasing: Vec::new(), seq });
+            let _ = answer.send(Ended { outcome, erasing: Vec::new(), up_to });
         });
         answered
     }
@@ -931,9 +931,9 @@ impl Host {
             });
             return answered;
         }
-        let seq = self.world.seq();
+        let up_to = self.world.up_to();
         self.later(move || {
-            let ended = Ended { outcome: delivered.outcome, erasing: Vec::new(), seq };
+            let ended = Ended { outcome: delivered.outcome, erasing: Vec::new(), up_to };
             let _ = answer.send((ended, delivered.duplicate, delivered.why));
         });
         answered
@@ -944,9 +944,9 @@ impl Host {
         for woken in self.world.take_woken() {
             for reply in &woken.replies {
                 let Some(answer) = self.waits.remove(reply) else { continue };
-                let (outcome, seq) = (woken.outcome.clone(), self.world.seq());
+                let (outcome, up_to) = (woken.outcome.clone(), self.world.up_to());
                 self.later(move || {
-                    let _ = answer.send(Ended { outcome, erasing: Vec::new(), seq });
+                    let _ = answer.send(Ended { outcome, erasing: Vec::new(), up_to });
                 });
             }
             let window = woken.window.clone();

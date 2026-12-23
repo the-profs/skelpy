@@ -3,7 +3,7 @@
 //! build's, byte for byte, with its headers.
 
 use crate::Options;
-use crate::cluster::{self, Link};
+use crate::cluster::{self, Link, SignedOut};
 use crate::connection::{Unread, read_whole, source_of};
 use crate::hand::{self, Hand};
 use crate::host::{Ended, Handle};
@@ -281,9 +281,9 @@ async fn live_socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, peer: So
     }
     let Some((token, fresh)) = device(shared, req).await else { return stopped() };
     let address = address_of(shared, req, peer);
-    if !fresh && !account_known(shared, &token).await {
-        return text(StatusCode::SERVICE_UNAVAILABLE, "the node of this account does not answer");
-    }
+    // On a node of a cluster, whether the device has a person, asked of the node of its account, which makes one only once
+    // the device is let in: a cookie made up is a person new to the cluster, and counted as one of its address.
+    let Some(known) = account_known(shared, &token, false).await else { return no_node() };
     let admitted = {
         let (token, address) = (token.clone(), address.clone());
         shared.handle.ask(move |host| host.world.admit(&address, &token)).await
@@ -291,6 +291,10 @@ async fn live_socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, peer: So
     let Some(admitted) = admitted else { return stopped() };
     if !admitted {
         return text(StatusCode::TOO_MANY_REQUESTS, "quota");
+    }
+    if !fresh && !known && account_known(shared, &token, true).await.is_none() {
+        shared.handle.tell(move |host| host.world.leave(&address, &token));
+        return no_node();
     }
     let upgrade = header(req, "upgrade").is_some_and(|word| word.eq_ignore_ascii_case("websocket"));
     let version = header(req, SEC_WEBSOCKET_VERSION.as_str()) == Some("13");
@@ -422,7 +426,7 @@ async fn operator_op(shared: &Arc<Shared>, op: &str, asked: &Value) -> Option<An
             ))
         }
         "operator-unlink" => {
-            let gone = match &shared.cluster {
+            let SignedOut { gone, waiting } = match &shared.cluster {
                 // On a node of a cluster, the operator's devices are signed out on every node.
                 Some(link) => {
                     let Some(id) = shared.handle.ask(|host| host.world.operator_id().clone()).await else {
@@ -436,15 +440,14 @@ async fn operator_op(shared: &Arc<Shared>, op: &str, asked: &Value) -> Option<An
                         let gone = host.world.unlink_operator();
                         // A window that was the operator is closed now, and comes back as a stranger.
                         host.close_signed_out();
-                        gone
+                        SignedOut { gone, waiting: Vec::new() }
                     })
                     .await
-                    .unwrap_or(0),
+                    .unwrap_or_default(),
             };
-            Some(json(
-                StatusCode::OK,
-                &Json::Object(vec![("ok".into(), Json::Bool(true)), ("gone".into(), Json::Int(count(gone)))]),
-            ))
+            let mut body = vec![("ok".into(), Json::Bool(true)), ("gone".into(), Json::Int(count(gone)))];
+            body.extend(waiting_nodes(waiting));
+            Some(json(StatusCode::OK, &Json::Object(body)))
         }
         "copy" if shared.opts.log.is_some() => {
             let Some(Value::Text(dest)) = asked.field("dest") else {
@@ -514,6 +517,11 @@ async fn operator_read(shared: &Arc<Shared>, asked: &Value, read: &Value, stamp:
     }
 }
 
+// The nodes that have not said yet that they signed a person's devices out, when there are any.
+fn waiting_nodes(waiting: Vec<String>) -> Option<(String, Json)> {
+    (!waiting.is_empty()).then(|| ("waiting".into(), Json::List(waiting.into_iter().map(Json::Text).collect())))
+}
+
 fn count(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
@@ -524,13 +532,13 @@ async fn account(shared: &Arc<Shared>, req: &Request<Bytes>, peer: SocketAddr, s
     if !same_origin(header(req, "origin"), header(req, "host")) {
         return text(StatusCode::FORBIDDEN, "origin");
     }
-    let Some((token, fresh)) = device(shared, req).await else { return stopped() };
+    let Some((token, _)) = device(shared, req).await else { return stopped() };
     let address = address_of(shared, req, peer);
     let secure = secure(shared, req);
     // What it says, as JSON, none when it is not JSON.
     let body = std::str::from_utf8(req.body()).ok().and_then(parse_json);
-    if !fresh && !account_known(shared, &token).await {
-        return text(StatusCode::SERVICE_UNAVAILABLE, "the node of this account does not answer");
+    if account_known(shared, &token, false).await.is_none() {
+        return no_node();
     }
     match step {
         "link" => {
@@ -618,11 +626,13 @@ async fn sign_out_others(shared: &Arc<Shared>, token: String, device: Option<Str
     if let Some(link) = &shared.cluster {
         let asked = token.clone();
         let person = shared.handle.ask(move |host| host.world.person_of(&asked)).await.flatten();
-        let gone = match person {
+        let SignedOut { gone, waiting } = match person {
             Some(person) => link.sign_out_everywhere(&shared.handle, person, Some(token_key(&token)), device).await,
-            None => 0,
+            None => SignedOut::default(),
         };
-        return json(StatusCode::OK, &Json::Object(vec![("gone".into(), Json::Int(count(gone)))]));
+        let mut body = vec![("gone".into(), Json::Int(count(gone)))];
+        body.extend(waiting_nodes(waiting));
+        return json(StatusCode::OK, &Json::Object(body));
     }
     let gone = shared
         .handle
@@ -670,12 +680,17 @@ fn gate_answer(outcome: &Outcome, duplicate: bool, why: Option<&str>) -> Answer 
     answer
 }
 
-// On a node of a cluster, whether the person of a device is known here: asked of the node its account is on when not.
-async fn account_known(shared: &Arc<Shared>, token: &str) -> bool {
+// Whether a device has a person, which on a node of a cluster the node of its account is asked, and makes when `make`
+// says so: none when that node does not answer.
+async fn account_known(shared: &Arc<Shared>, token: &str, make: bool) -> Option<bool> {
     match &shared.cluster {
-        Some(link) => link.resolve_account(&shared.handle, token).await,
-        None => true,
+        Some(link) => link.resolve_account(&shared.handle, token, make).await,
+        None => Some(true),
     }
+}
+
+fn no_node() -> Answer {
+    text(StatusCode::SERVICE_UNAVAILABLE, "the node of this account does not answer")
 }
 
 // The device of a request: the token of its cookie, or a new one, and whether it is new; none when the world did not

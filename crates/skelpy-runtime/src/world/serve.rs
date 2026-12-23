@@ -261,6 +261,12 @@ impl World {
         self.account_of_key(&key)
     }
 
+    /// On the node a device's account is on: its person, none when the device is new.
+    #[must_use]
+    pub fn known_account(&self, key: &str) -> Option<&Value> {
+        self.devices.accounts.get(key)
+    }
+
     /// On the node a device's account is on: its person, made when the device is new.
     pub fn account_of_key(&mut self, key: &str) -> Value {
         if let Some(id) = self.devices.accounts.get(key) {

@@ -6,6 +6,7 @@ mod common;
 
 use common::{Authority, folder, program};
 use futures_util::StreamExt;
+use skelpy_core::log::event::record;
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::cluster::node_of;
 use skelpy_runtime::world::serve::{new_token, token_key};
@@ -122,13 +123,14 @@ fn socket_opens(port: u16, token: &str) -> Result<(), u16> {
     })
 }
 
-// A request between nodes as the first build signs it.
+// The head of a request between nodes, signed as `docs/spec/protocols.md` says.
 fn signed(from: &str, key: &str, path: &str, time: i64, word: &str, body: &[u8]) -> String {
-    let text = format!("{from}\0{path}\0{time}\0{word}\0{}", skelpy_core::value::base64(body));
+    let hash = skelpy_core::value::hex(ring::digest::digest(&ring::digest::SHA256, body).as_ref());
+    let text = format!("{from}\0{path}\0{time}\0{word}\0{hash}");
     let tag = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes()), text.as_bytes());
     let signature = skelpy_core::value::hex(tag.as_ref());
     format!(
-        "POST {path} HTTP/1.1\r\nx-skelpy-node: {from}\r\nx-skelpy-time: {time}\r\nx-skelpy-word: {word}\r\nx-skelpy-signature: {signature}\r\n"
+        "POST {path} HTTP/1.1\r\nx-skelpy-node: {from}\r\nx-skelpy-time: {time}\r\nx-skelpy-word: {word}\r\nx-skelpy-body: {hash}\r\nx-skelpy-signature: {signature}\r\n"
     )
 }
 
@@ -215,19 +217,142 @@ fn a_request_between_nodes_is_taken_once_when_another_node_signs_it_with_the_key
 }
 
 #[test]
-fn a_request_is_signed_as_the_first_build_signs_it_and_a_long_body_is_signed_whole() {
-    // The first build's signature of the same request, from `signMessage` in its `src/runtime/cluster.ts`.
+fn a_request_is_signed_as_the_specification_says_and_a_long_body_by_its_hash() {
+    // The signature of the same request, worked out by another program from the specification.
     let body: Vec<u8> = (0..200_000u32).map(|i| u8::try_from((i * 7) & 255).expect("a byte")).collect();
     let head = signed("a", KEY, "/cluster/copy", 1_700_000_000_000, &"0123456789abcdef".repeat(2), &body);
-    assert!(head.contains("x-skelpy-signature: 6482e61ba1429ed7a4b79fc6980b5f9e2b8643c0be9abd0771f51a7184fa4eb7\r\n"));
-    // A body longer than a piece the server signs at once.
+    assert!(
+        head.contains("x-skelpy-signature: e7e9a8287d2641d708070237df71a76c9ab6cfd260327e6d908e52fed8c52b52\r\n"),
+        "{head}"
+    );
     let (a, b) = (free_port(), free_port());
     node("a", a, b);
     let many: Vec<Value> = (0..20_000).map(|n| Value::text(format!("window {n}").as_str())).collect();
     let body = codec::encode(&Value::List(many.into())).expect("a value");
-    assert!(body.len() > 3 << 14);
-    let head = signed("b", KEY, "/cluster/presence", skelpy_runtime::world::serve::wall_clock(), &new_token(), &body);
+    let now = skelpy_runtime::world::serve::wall_clock();
+    let head = signed("b", KEY, "/cluster/presence", now, &new_token(), &body);
     assert_eq!(request(a, &head, &body).0, 200);
+    // Another body under the same signature is no node's.
+    let head = signed("b", KEY, "/cluster/presence", now, &new_token(), &body);
+    let mut other = body.clone();
+    *other.last_mut().expect("a byte") ^= 1;
+    assert_eq!(request(a, &head, &other).0, 403);
+}
+
+// The whole body of a request, 256 MiB of it at most, was read and held before its signature was looked at.
+#[test]
+fn nothing_of_a_body_no_node_signed_is_read() {
+    let (a, b) = (free_port(), free_port());
+    node("a", a, b);
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", a)).expect("it connects");
+    stream.set_read_timeout(Some(Duration::from_secs(5))).expect("a timeout");
+    write!(
+        stream,
+        "POST /cluster/copy HTTP/1.1\r\nhost: 127.0.0.1:{a}\r\ncontent-length: 268435456\r\n\r\nthe first of it"
+    )
+    .expect("sent");
+    let mut answer = [0u8; 12];
+    stream.read_exact(&mut answer).expect("answered before the body came");
+    assert_eq!(&answer, b"HTTP/1.1 403");
+}
+
+// A made-up cookie made its person at the node of its account before the address was asked how many it had brought, so
+// it was no new person, and any number came.
+#[test]
+fn an_address_brings_a_node_as_many_new_people_as_a_server_alone() {
+    let (a, b) = (free_port(), free_port());
+    node("a", a, b);
+    node("b", a, b);
+    let known = token_on("b");
+    socket_opens(a, &known).expect("a device of b's opens at a");
+    let let_in = (0..110).filter(|n| socket_opens(a, &token_on(if n % 2 == 0 { "a" } else { "b" })).is_ok()).count();
+    assert_eq!(let_in, 99, "a hundred new people an hour, the first of them one");
+    socket_opens(a, &known).expect("a device that has a person is not a new one");
+}
+
+// A node of a cluster that is not one: it takes each request and says what `answer` gives, or closes the connection.
+fn stand_in(answer: impl Fn(&str, &[u8]) -> Option<Vec<u8>> + Send + 'static) -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("its address").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.expect("a connection");
+            let mut got = Vec::new();
+            let mut piece = [0u8; 8192];
+            let (head, length) = loop {
+                let Some(end) = got.windows(4).position(|four| four == b"\r\n\r\n") else {
+                    match stream.read(&mut piece) {
+                        Ok(read) if read > 0 => got.extend_from_slice(&piece[..read]),
+                        _ => break (String::new(), 0),
+                    }
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&got[..end]).to_lowercase();
+                let length = head.split("content-length: ").nth(1).and_then(|rest| rest.lines().next());
+                got.drain(..end + 4);
+                break (head.clone(), length.and_then(|length| length.trim().parse().ok()).unwrap_or(0));
+            };
+            while got.len() < length {
+                let Ok(read) = stream.read(&mut piece) else { break };
+                got.extend_from_slice(&piece[..read]);
+            }
+            let path = head.split(' ').nth(1).unwrap_or("").to_string();
+            if let Some(body) = answer(&path, &got) {
+                let _ =
+                    write!(stream, "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n", body.len());
+                let _ = stream.write_all(&body);
+            }
+        }
+    });
+    port
+}
+
+// The node of the call's domain stopped once it had committed it: the window was told it failed.
+#[test]
+fn a_call_a_node_took_and_did_not_answer_is_sent_again_by_its_id_and_answered() {
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    // The whole program is on b, by its name, or on a: the node that is not one is the one that holds it.
+    let holder = node_of(&["a".to_string(), "b".to_string()], "group:opened").to_string();
+    let other = if holder == "a" { "b" } else { "a" };
+    let there = stand_in(move |path, body| {
+        if path != "/cluster/call" {
+            return None;
+        }
+        let call = codec::decode(body).expect("a call");
+        let mut asked = seen.lock().expect("unpoisoned");
+        asked.push(call.field("callId").cloned());
+        // It is taken twice with no answer.
+        (asked.len() > 2).then(|| {
+            codec::encode(&record(vec![
+                ("ok", Value::Bool(true)),
+                ("failure", Value::text("")),
+                ("reject", Value::text("")),
+                ("result", Value::None),
+                ("opened", Value::Int(0)),
+                ("seq", Value::Int(0)),
+            ]))
+            .expect("an answer")
+        })
+    });
+    let here = free_port();
+    if holder == "a" {
+        node(other, there, here)
+    } else {
+        node(other, here, there)
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let answer = runtime.block_on(async {
+        let mut window = common::Window::open(here, Some(&token_on(other)), None).await;
+        window.call("count_open", Vec::new()).await
+    });
+    assert_eq!(answer, "", "it is done");
+    let asked = asked.lock().expect("unpoisoned");
+    assert_eq!(asked.len(), 3);
+    assert!(
+        asked.iter().all(|id| id == &asked[0] && matches!(id, Some(Value::Text(id)) if !id.is_empty())),
+        "{asked:?}"
+    );
 }
 
 #[test]

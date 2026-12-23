@@ -56,6 +56,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A server runs in turns that end, after 10 to 100 ms by how fast its disk is, and what one window may cost it is bounded ([the protocols](docs/spec/protocols.md#a-turn-and-what-a-window-may-cost)): 16 of its frames wait to be run at once, and at most 1 MiB waits for it, past which it is sent its screen whole once it reads. A window that is not there is found by a ping within a minute, where it stayed on its screen for the others.
 - A connection that asks nothing is closed after 30 s, a body that stops coming is let go of after 10 s, a connection that takes nothing for 30 s is cut, and an address holds at most 512 connections.
 - `skelpy dev` answers only to `localhost`, an address, a name of its own network, and the name `--host` gives, unless `SKELPY_TRUST_PROXY=1`: a site that gave its name this machine's address was taken for the server's own page.
+- The nodes of a cluster speak to each other in another form, the hash of a body signed in the head of its request ([the protocols](docs/spec/protocols.md#a-cluster)): a node of 0.6.0 and one of this version refuse each other, and what one sends the other waits until both are of this version.
+- A window on a node of a cluster reads a collection at the cost of the rows that changed, where each commit made the rows of every node one list again, and a commit is sent to the other nodes as its rows also when its collection is kept in a group, where the collection was sent whole.
 
 ### Fixed
 
@@ -101,6 +103,11 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A new version that took over while a service was asked made its call, sent again, ask the service a second time, a payment made twice: the server that runs lets go of its log once such calls have ended, and serves meanwhile.
 - A new version that ended between asking for the log and having it left the server that runs without its log and every window waiting, for good: the server takes its log back.
 - A request whose body was still coming as a server gave its log away could be answered by a server with no log, its commit lost; and one whose body never ended kept that server alive. What had not run is sent on to the new version.
+- On a cluster, a call whose node stopped after it committed was answered `unavailable`; it is sent again by its id until it is answered.
+- A node whose log was put back from a copy left the other nodes with the rows it held before, and then with both, until it had made as many commits again.
+- A node of a cluster read and held a body of up to 256 MiB before it looked at who sent it; and it let in any number of new people from one address.
+- A device signed out while a node was down stayed the person's there when the node that was asked stopped too; and a `forget` waited for a node that was down before it was sent to the others.
+- On a cluster, the rows a `shared` collection starts with were read once for each node.
 
 ## [0.6.0] - 2026-12-17
 

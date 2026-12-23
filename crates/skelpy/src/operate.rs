@@ -382,10 +382,10 @@ pub fn operator(args: &Parsed) -> End {
         );
         return End::Code(0);
     }
-    let gone = match served {
-        Some(served) => served.int("gone").unwrap_or(0),
+    let (gone, waiting) = match served {
+        Some(served) => (served.int("gone").unwrap_or(0), served.texts("waiting")),
         None => match World::open(&prog, Path::new(&log), Ids::Random) {
-            Ok(mut world) => i64::try_from(world.unlink_operator()).unwrap_or(i64::MAX),
+            Ok(mut world) => (i64::try_from(world.unlink_operator()).unwrap_or(i64::MAX), Vec::new()),
             Err(why) => return End::Failed(why.join("\n")),
         },
     };
@@ -393,6 +393,10 @@ pub fn operator(args: &Parsed) -> End {
         0 => println!("no window was the operator"),
         1 => println!("1 window is no longer the operator"),
         n => println!("{n} windows are no longer the operator"),
+    }
+    // On a cluster, a node that is down is told once it answers, whatever happens to this one.
+    for node in waiting {
+        println!("node {node} has not answered yet, and is told until it does");
     }
     End::Code(0)
 }

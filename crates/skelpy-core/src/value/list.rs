@@ -633,10 +633,7 @@ impl List {
     #[must_use]
     pub fn push(&self, value: Value) -> List {
         let number = self.0.rows.last().map_or(0, |(number, _)| number + 1);
-        let index = self.carried(number, None, Some(&value));
-        let fields = self.carried_fields(number, None, Some(&value));
-        let orders = self.carried_orders(number, None, Some(&value));
-        List::with_indexes(self.0.rows.insert(number, value), index, fields, orders)
+        self.with_row(number, None, Some(value))
     }
 
     /// This list with a value after its last, as `push` makes one: one nothing else holds, and that no index was made
@@ -652,22 +649,28 @@ impl List {
         self
     }
 
+    // The list with the row of a number put in, replaced, or taken away, from what it was.
+    fn with_row(&self, number: u64, was: Option<&Value>, now: Option<Value>) -> List {
+        let index = self.carried(number, was, now.as_ref());
+        let fields = self.carried_fields(number, was, now.as_ref());
+        let orders = self.carried_orders(number, was, now.as_ref());
+        let rows = match now {
+            Some(now) => self.0.rows.insert(number, now),
+            None => self.0.rows.remove(&number),
+        };
+        List::with_indexes(rows, index, fields, orders)
+    }
+
     /// The list with the row in a slot replaced, in its place.
     #[must_use]
     pub fn set(&self, slot: Slot, value: Value) -> List {
-        let index = self.carried(slot.0, self.row(slot), Some(&value));
-        let fields = self.carried_fields(slot.0, self.row(slot), Some(&value));
-        let orders = self.carried_orders(slot.0, self.row(slot), Some(&value));
-        List::with_indexes(self.0.rows.insert(slot.0, value), index, fields, orders)
+        self.with_row(slot.0, self.row(slot), Some(value))
     }
 
     /// The list without the row in a slot.
     #[must_use]
     pub fn remove(&self, slot: Slot) -> List {
-        let index = self.carried(slot.0, self.row(slot), None);
-        let fields = self.carried_fields(slot.0, self.row(slot), None);
-        let orders = self.carried_orders(slot.0, self.row(slot), None);
-        List::with_indexes(self.0.rows.remove(&slot.0), index, fields, orders)
+        self.with_row(slot.0, self.row(slot), None)
     }
 
     /// This list and then another: the values of a short one put after a long one, and two alike copied into one.
@@ -686,6 +689,60 @@ impl List {
         }
         other.iter().fold(self, |list, value| list.pushed(value.clone()))
     }
+}
+
+// The rows of the parts of a joined list are numbered apart, each part's from its place times two to this many: a list
+// gives its next row the next number, and one given a row each microsecond reaches the end of them in nine years.
+const PART_BITS: u32 = 48;
+
+/// Several lists read as one, the rows of the first and then those of the next, as a window of a node of a cluster reads
+/// the rows of every node: kept, so the next reading costs the rows that changed in any of them since and not the rows
+/// there are, and the indexes the list was given go on with it.
+#[derive(Clone, Debug, Default)]
+pub struct Joined {
+    parts: Vec<List>,
+    list: List,
+}
+
+impl Joined {
+    /// The lists as one, as they are now.
+    pub fn of(&mut self, parts: &[&List]) -> List {
+        if self.parts.len() != parts.len() || !self.follow(parts) {
+            self.parts = parts.iter().map(|part| (*part).clone()).collect();
+            let numbered = parts.iter().enumerate().flat_map(|(at, part)| {
+                part.0.rows.iter().map(move |(number, row)| (joined_number(at, *number), row.clone()))
+            });
+            self.list = List::of(Tree::from_sorted(numbered), None);
+        }
+        self.list.clone()
+    }
+
+    // The list brought to what the parts are now, by the rows that changed: false when they are so many that making it
+    // again costs less.
+    fn follow(&mut self, parts: &[&List]) -> bool {
+        let most = self.list.len() / 16 + SMALL;
+        let mut changes: Vec<(u64, Option<Value>, Option<Value>)> = Vec::new();
+        for (at, (was, now)) in self.parts.iter().zip(parts).enumerate() {
+            if was.same(now) {
+                continue;
+            }
+            // Two rows are held apart by what they are, but one shared by both versions, which costs nothing to compare.
+            let Some(found) = now.0.rows.changes_from(&was.0.rows, most, |a, b| a == b) else { return false };
+            changes.extend(found.into_iter().map(|(number, was, now)| (joined_number(at, number), was, now)));
+        }
+        if changes.len() > most {
+            return false;
+        }
+        for (number, was, now) in changes {
+            self.list = self.list.with_row(number, was.as_ref(), now);
+        }
+        self.parts = parts.iter().map(|part| (*part).clone()).collect();
+        true
+    }
+}
+
+fn joined_number(part: usize, number: u64) -> u64 {
+    ((part as u64) << PART_BITS) | number
 }
 
 impl PartialEq for List {
@@ -746,7 +803,7 @@ impl<'a> IntoIterator for &'a List {
 
 #[cfg(test)]
 mod tests {
-    use super::{List, same_row};
+    use super::{Joined, List, same_row};
     use crate::value::{Rec, Value};
 
     fn row(id: i64, n: i64) -> Value {
@@ -758,6 +815,43 @@ mod tests {
         move |below| {
             state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             (state >> 33) % below
+        }
+    }
+
+    // Lists read as one are, after every change of any of them, what putting one after another gives, a row of it found
+    // by its key and by a field as in that one; and what did not change is the same list.
+    #[test]
+    fn joined_lists_are_the_lists_one_after_another_through_every_change() {
+        let mut draw = numbers(5);
+        let mut parts: Vec<List> = [(0, 300), (1, 0), (2, 40)]
+            .iter()
+            .map(|(at, size)| (0..*size).map(|n| row(n * 3 + at, n % 7)).collect())
+            .collect();
+        let mut joined = Joined::default();
+        for step in 0..400 {
+            for _ in 0..draw(4) {
+                // Each list has its own keys, as the rows of a node do.
+                let key = i64::try_from(draw(900)).expect("a number");
+                let at = usize::try_from(key % 3).expect("a place");
+                let list = &parts[at];
+                parts[at] = match (draw(3), list.find(&Value::Int(key))) {
+                    (0, Some(slot)) => list.remove(slot),
+                    (_, Some(slot)) => list.set(slot, row(key, i64::try_from(draw(7)).expect("a number"))),
+                    (_, None) => list.push(row(key, 1)),
+                };
+            }
+            // Now and then one is another list altogether, as a copy sent whole is.
+            if draw(50) == 0 {
+                parts[1] = (0..i64::try_from(draw(100)).expect("a size")).map(|n| row(n * 3 + 1, n % 7)).collect();
+            }
+            let list = joined.of(&parts.iter().collect::<Vec<_>>());
+            let whole: List = parts.iter().flat_map(List::iter).cloned().collect();
+            assert_eq!(list, whole, "step {step}");
+            let key = Value::Int(i64::try_from(draw(900)).expect("a number"));
+            assert_eq!(list.find(&key).map(|slot| list.place(slot)), whole.find(&key).map(|slot| whole.place(slot)));
+            let seven = Value::Int(i64::try_from(draw(7)).expect("a number"));
+            assert_eq!(list.holding("n", &seven), whole.holding("n", &seven));
+            assert!(joined.of(&parts.iter().collect::<Vec<_>>()).same(&list));
         }
     }
 

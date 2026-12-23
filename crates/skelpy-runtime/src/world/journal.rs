@@ -81,6 +81,9 @@ impl World {
         let mut next = World::made(self.prog.clone(), self.ids, self.origin.clone(), self.node_again());
         // What is outside the program stays: its databases.
         next.outside = self.outside.sharing();
+        if matches!(self.ids, super::Ids::Seeded(_)) {
+            next.opened = self.opened + 1;
+        }
         next.keys = self.keys.clone();
         next.logs.echo = self.logs.echo;
         next.delivery.auto = self.delivery.auto;
@@ -551,7 +554,7 @@ fn lost_by_program(prog: &Program, written: &[String], pending: &[PendingJob], o
                     "a write to {db} waits in the log, and the program no longer has the connection {db}: keep it, or name it with was, until its writes are done"
                 ));
             }
-        } else if job.kind != "forget" {
+        } else if !job.for_node() {
             let what = if job.kind == "then" { "the then of a message," } else { "a message to" };
             lines.extend(waiting(prog, &job.name, &job.args, what));
         }

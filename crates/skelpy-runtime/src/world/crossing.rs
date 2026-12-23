@@ -78,7 +78,7 @@ impl World {
         for group in self.st.outbox.head_groups() {
             let heads = self.st.outbox.heads_of(group).filter_map(|id| Some((id, self.st.outbox.get(id)?)));
             if group.is_empty() {
-                let here = |(id, job): &(JobId, &Crossing)| job.kind != "forget" && self.handed_to(*id, job).is_none();
+                let here = |(id, job): &(JobId, &Crossing)| !job.for_node() && self.handed_to(*id, job).is_none();
                 ready.extend(heads.filter(due).filter(here).map(|(_, job)| job.clone()));
             } else {
                 let flying = self.outside.writing.to(group);
@@ -98,7 +98,7 @@ impl World {
 
     // Whether a message was sent before under its key with other arguments.
     pub(crate) fn mismatch(&mut self, job: &Crossing) -> bool {
-        if job.kind == "forget" {
+        if job.for_node() {
             return false;
         }
         let Some(known) = self.cross_hash.get(&job.key).cloned() else { return false };
@@ -111,7 +111,7 @@ impl World {
     }
 
     pub(crate) fn receive(&mut self, job: &Crossing) -> Result<&'static str, Thrown> {
-        if job.kind == "forget" {
+        if job.for_node() {
             return Ok("later");
         }
         if self.mismatch(job) {
@@ -520,7 +520,7 @@ impl World {
             return true;
         }
         let mut people: Vec<Value> = Vec::new();
-        if job.kind != "forget" {
+        if !job.for_node() {
             for arg in job.args.iter().chain(&job.else_args).chain(&job.then_args) {
                 for person in subjects(arg) {
                     if !people.contains(&person) {

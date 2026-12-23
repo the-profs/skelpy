@@ -196,12 +196,12 @@ impl SimNetwork {
         let mut out = Vec::new();
         for from in self.names() {
             let windows = self.windows_of(from);
-            let seq = self.node(from).st.seq;
+            let up_to = self.node(from).up_to();
             for to in self.names() {
                 if to == from {
                     continue;
                 }
-                let behind = self.node(to).copy_seq(from) < seq;
+                let behind = !self.node(to).copy_up_to(from).holds(up_to);
                 if behind || self.presence_sent.get(&format!("{from}>{to}")) != Some(&windows) {
                     out.push((from.clone(), to.clone()));
                 }
@@ -218,10 +218,10 @@ impl SimNetwork {
             self.node(to).apply_presence(from, &summary);
             self.presence_sent.insert(key, windows);
         }
-        let since = self.node(to).copy_seq(from);
-        let copy = self.node(from).copy_for(since);
+        let held = self.node(to).copy_up_to(from);
+        let copy = self.node(from).copy_for(held);
         match copy {
-            Some(copy) => self.node(to).apply_copy(from, &copy).to_string(),
+            Some(copy) => self.node(to).apply_copy(from, &copy).seq.to_string(),
             None => "up to date".into(),
         }
     }

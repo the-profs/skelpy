@@ -93,7 +93,7 @@ today's.
 | `seq` | Its number: 1 for the first event, and one more for each after it |
 | `time` | When it was committed, in milliseconds since 1970: never before the event before it |
 | `caller` | Who called, an `Id`: a person; the clock, whose sixteen bytes are 0; the operator, whose first byte is 1 and the others 0; or a gate, whose identity the root names |
-| `name` | The effect called, or what the clock did: `keep`, a person's values cleared at the end of their day; `close`, the rows of an organisation taken away; `forget`, a person forgotten; `ack`, a message marked taken; and `sent`, a job handed to the node of its domain |
+| `name` | The effect called, or what the clock did: `keep`, a person's values cleared at the end of their day; `close`, the rows of an organisation taken away; `forget`, a person forgotten; `ack`, a message marked taken; `signout`, a person's devices signed out, on a cluster; and `sent`, a job handed to the node of its domain |
 | `args` | Its arguments, a `list`, in the order of its parameters. A `secret` one is left out, and a `personal` one, or one a write put in someone's personal field, is that person's |
 | `result` | What it gave back |
 | `reads` | The replicas it read that may be old, each `{name, seq}`: the name, and the event it read them as of |
@@ -135,6 +135,7 @@ Each item of `schedule` is a record whose `op` says what it is:
 | `stop` | `name` and `args`: the jobs of `after` without a key, of that effect with those arguments, are not run; with `one`, true, and `at`, one job alone, the one due then, which a node hands to the node of its domain in the same event |
 | `then` | The `then` of a message the event took, as `after` with a key: `name\|` and the message's key |
 | `forget` | `name` `forget`, `args` the person's `Id`, `at`, `key`, `hash`, `from`, and `node`, on a cluster, the node it is for: a forget sent to another log |
+| `signout` | As `forget`, with `name` `signout`, and `args` the person's `Id`, the hash of the token of the device that stays, or none, and of the only one that goes, or none |
 | `every` | `job`: the key of a job of `every` at a time of day, which this event of the clock ran |
 
 A message is settled by the event that runs it, or an `ack`: its `gate` says the message's key. A message with a key and

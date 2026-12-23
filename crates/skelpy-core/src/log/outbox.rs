@@ -4,8 +4,8 @@
 //! out since it was last asked, so the marks of a person's values in the messages are changed for those alone.
 
 use super::event::{
-    CROSS, Crossing, Event, args_hash, carried_hash, carried_key, conflict_mark, crossing_from, list_of, same_args,
-    stops_one, text_of,
+    CROSS, Crossing, Event, args_hash, carried_hash, carried_key, conflict_mark, crossing_from, is_for_node, list_of,
+    same_args, stops_one, text_of,
 };
 use crate::map::Map;
 use std::cmp::Reverse;
@@ -15,6 +15,14 @@ use std::hash::BuildHasher;
 /// A message in a box: a number of its own, which it keeps while it is there.
 pub type JobId = u64;
 
+// What messages are delivered one after another by: their intention; and for one that a node of a cluster does, the node
+// too, since what one node does waits for no other.
+type Line = (i64, Option<String>);
+
+fn line_of(job: &Crossing) -> Line {
+    (job.intent, job.node.clone().filter(|_| job.for_node()))
+}
+
 /// The messages that wait. Each lookup is kept ordered by the messages' numbers, which are given in the order they
 /// come, so a message comes in or goes out at the cost of a path through each, and not of a walk through the box.
 #[derive(Default)]
@@ -23,12 +31,12 @@ pub struct Outbox {
     jobs: BTreeMap<JobId, Crossing>,
     next: JobId,
     keys: Map<String, BTreeSet<JobId>>,
-    intents: Map<i64, BTreeSet<JobId>>,
+    lines: Map<Line, BTreeSet<JobId>>,
     callers: Map<String, BTreeSet<JobId>>,
-    // The first message of each intention, and the group that delivers it; and those firsts by what delivers them,
-    // each by its intention, the groups in the order they first came.
-    firsts: Map<i64, (JobId, String)>,
-    groups: Vec<(String, BTreeMap<i64, JobId>)>,
+    // The first message of each line, and the group that delivers it; and those firsts by what delivers them, in the
+    // order of their intentions, the groups in the order they first came.
+    firsts: Map<Line, (JobId, String)>,
+    groups: Vec<(String, BTreeMap<Line, JobId>)>,
     due: BinaryHeap<Reverse<(i64, JobId)>>,
     added: BTreeSet<JobId>,
     removed: Vec<Crossing>,
@@ -92,12 +100,12 @@ impl Outbox {
         let id = self.next;
         self.next += 1;
         put(&mut self.keys, job.key.clone(), id);
-        put(&mut self.intents, job.intent, id);
+        let line = line_of(&job);
+        put(&mut self.lines, line.clone(), id);
         put(&mut self.callers, job.caller_key.clone(), id);
         self.due.push(Reverse((job.at, id)));
-        let intent = job.intent;
         self.jobs.insert(id, job);
-        self.settle_head(intent);
+        self.settle_head(line);
         self.added.insert(id);
         self.shrink_due();
         id
@@ -107,9 +115,10 @@ impl Outbox {
     pub fn delete(&mut self, id: JobId) -> Option<Crossing> {
         let job = self.jobs.remove(&id)?;
         take(&mut self.keys, &job.key, id);
-        take(&mut self.intents, &job.intent, id);
+        let line = line_of(&job);
+        take(&mut self.lines, &line, id);
         take(&mut self.callers, &job.caller_key, id);
-        self.settle_head(job.intent);
+        self.settle_head(line);
         if !self.added.remove(&id) {
             self.removed.push(job.clone());
         }
@@ -131,11 +140,11 @@ impl Outbox {
     /// The first message of an intention, which the ones after it wait for.
     #[must_use]
     pub fn head(&self, intent: i64) -> Option<JobId> {
-        self.firsts.get(&intent).map(|(id, _)| *id)
+        self.firsts.get(&(intent, None)).map(|(id, _)| *id)
     }
 
-    /// The firsts of the intentions a group delivers, in the order of the intentions: `""` for the messages to effects
-    /// and the forgets, and a database's name for its writes.
+    /// The firsts of the intentions a group delivers, in the order of the intentions: `""` for the messages to effects,
+    /// and what each other node of a cluster does, and a database's name for its writes.
     pub fn heads_of(&self, group: &str) -> impl Iterator<Item = JobId> + '_ {
         let heads = self.groups.iter().find(|(name, _)| name == group).map(|(_, heads)| heads);
         heads.into_iter().flat_map(|heads| heads.values().copied())
@@ -147,19 +156,18 @@ impl Outbox {
         self.groups.iter().map(|(name, _)| name.as_str()).collect()
     }
 
-    // The first message of an intention found again after one of its messages came or went.
-    fn settle_head(&mut self, intent: i64) {
-        let first =
-            self.intents.get(&intent).and_then(|ids| ids.iter().copied().min_by_key(|id| (self.jobs[id].ord, *id)));
-        let was = self.firsts.get(&intent).map(|(id, _)| *id);
+    // The first message of a line found again after one of its messages came or went.
+    fn settle_head(&mut self, line: Line) {
+        let first = self.lines.get(&line).and_then(|ids| ids.iter().copied().min_by_key(|id| (self.jobs[id].ord, *id)));
+        let was = self.firsts.get(&line).map(|(id, _)| *id);
         if was == first {
             return;
         }
         // The message that was first may be gone already: its group is the one it was put in.
-        if let Some((_, group)) = self.firsts.remove(&intent)
+        if let Some((_, group)) = self.firsts.remove(&line)
             && let Some(at) = self.groups.iter().position(|(name, _)| *name == group)
         {
-            self.groups[at].1.remove(&intent);
+            self.groups[at].1.remove(&line);
             if self.groups[at].1.is_empty() {
                 self.groups.remove(at);
             }
@@ -172,8 +180,8 @@ impl Outbox {
             self.groups.push((group.clone(), BTreeMap::new()));
             self.groups.len() - 1
         };
-        self.groups[at].1.insert(intent, first);
-        self.firsts.insert(intent, (first, group));
+        self.groups[at].1.insert(line.clone(), first);
+        self.firsts.insert(line, (first, group));
     }
 
     /// When the earliest message is due; none when none waits.
@@ -215,7 +223,7 @@ fn settled<S: BuildHasher, T: BuildHasher>(
     done: &HashSet<String, S>,
     hashes: &HashMap<String, String, T>,
 ) -> bool {
-    if job.kind == "forget" {
+    if job.for_node() {
         return done.contains(&job.key);
     }
     match hashes.get(&job.key) {
@@ -279,7 +287,8 @@ pub fn fold_crossings<S: BuildHasher, T: BuildHasher>(
                 }
             }
             let key = text_of(op, "key");
-            if !matches!(kind, "after" | "forget" | "then") || key.is_empty() {
+            let for_node = is_for_node(kind);
+            if !(for_node || matches!(kind, "after" | "then")) || key.is_empty() {
                 continue;
             }
             let args = list_of(op.field("args"));
@@ -291,11 +300,11 @@ pub fn fold_crossings<S: BuildHasher, T: BuildHasher>(
             if known.is_none() {
                 hashes.insert(key.to_string(), hash.clone());
             }
-            let job = crossing_from(event, op, if kind == "forget" { 0 } else { ord });
+            let job = crossing_from(event, op, if for_node { 0 } else { ord });
             let waiting = |box_: &Outbox, test: &dyn Fn(&Crossing) -> bool| {
                 box_.with_key(key).iter().any(|id| box_.get(*id).is_some_and(test))
             };
-            if kind == "forget" {
+            if for_node {
                 if !done.contains(key) && box_.with_key(key).is_empty() {
                     box_.add(job);
                 }

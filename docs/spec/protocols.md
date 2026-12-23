@@ -198,7 +198,7 @@ JSON:
 | `/account/link` | | `{code, minutes}`: a code of ten characters, `ABCDE-FGHJK`, of the 32 that are not mistaken for others, that makes another device this person, for five minutes, once; 409 for a device with no person yet |
 | `/account/join` | `{code}` | The cookie of the code's person; 404 for no such code, 413 for a body past 4 KiB, 429 after too many wrong ones |
 | `/account/devices` | | `{devices}`: each device of the person, this one first, and when it was last seen |
-| `/account/others` | `{device}` | `{gone}`: the devices signed out, the one named, or every other one |
+| `/account/others` | `{device}` | `{gone}`: the devices signed out, the one named, or every other one; on a cluster `waiting` too, the nodes that have not answered yet and are told until they do |
 
 ## The operator
 
@@ -210,7 +210,7 @@ JSON:
 | `{effect, args, in, stamp}` | A call of an effect as the operator, in an organisation when `in` says one | `{ok, failure, reject, result, erasing}`: `result` as text; `erasing`, after a `forget`, the services that have not yet deleted the person |
 | `{read, args, stamp}` | A read of an agent: `state`, `events`, `logs`, `windows`, or `why`, with texts for its arguments | `{ok, value}` |
 | `{op: "operator-link"}` | A code that makes a window the operator, from this machine only | `{ok, code, minutes}` |
-| `{op: "operator-unlink"}` | Every window that is the operator made a stranger, from this machine only | `{ok, gone}` |
+| `{op: "operator-unlink"}` | Every window that is the operator made a stranger, from this machine only | `{ok, gone}`, and `waiting` as above |
 | `{op: "copy", dest}` | The log copied to `dest`, from this machine only | `{ok, bytes, path}` |
 
 A stamp is `{key, nonce, time, signature}`: the id of an active key of `sky.operator.json`; a word used once; the time
@@ -263,20 +263,25 @@ is one value, at most 256 MiB, with:
 | `x-skelpy-node` | The node that sends it, which is in the list and is not the one it is sent to |
 | `x-skelpy-time` | Its time, in milliseconds since 1970, within five minutes of the other's |
 | `x-skelpy-word` | 32 small hex digits used once |
-| `x-skelpy-signature` | The HMAC-SHA-256, as hex, keyed with the cluster's key, of the node's name, a byte 0, the path, a byte 0, the time, a byte 0, the word, a byte 0, and the body in base64 |
+| `x-skelpy-body` | The SHA-256 of the body, as hex |
+| `x-skelpy-signature` | The HMAC-SHA-256, as hex, keyed with the cluster's key, of the node's name, a byte 0, the path, a byte 0, the time, a byte 0, the word, a byte 0, and `x-skelpy-body` as it is written |
 
-Anything else is answered 403, with nothing said of why.
+Anything else is answered 403, with nothing said of why, before any of the body is read; and so is a body that is not
+of the hash that was signed.
+
+A node counts how far a copy is by two numbers: the opening of the sender's log, drawn at random each time a process
+opens it, and the sender's last commit. The commits of a log put back from a copy are counted again from before, so a
+number of one opening says nothing of another, and a copy of another opening is taken whole, whatever its number.
 
 | Path | Value | Answer |
 | --- | --- | --- |
-| `/cluster/accept` | `{group, job}`: a message handed to the node of its effect's domain, as a checkpoint keeps it ([the log](log.md)) | `done`, `duplicate`, `held`, or `retry` |
-| `/cluster/copy` | `{since, seq, whole, values, rows}`: what the sender holds, from the commit after `since` or whole; `rows`, each `{name, id, row}` | The number of the commit the copy now holds |
+| `/cluster/accept` | `{group, job}`: a message handed to the node of its effect's domain, as a checkpoint keeps it ([the log](log.md)) | `done`, `duplicate`, `held`, or `retry`, the last two when it is to be handed again, after 100 ms and twice as long each time up to 2 s; for a `job` of the kind `signout`, a space and how many devices it signed out too |
+| `/cluster/copy` | `{opened, since, seq, whole, values, rows}`: what the sender holds, from the commit after `since` or whole; `rows`, each `{name, id, row}` | How far the copy now is: `opened`, a space, and `seq` |
 | `/cluster/presence` | The sender's windows that are present, each `{name, id, screen, args, tenant, presence}` | |
-| `/cluster/call` | `{effect, caller, args, callId, tenant}`: a call of a domain this node holds, as the person who made it | `{ok, failure, reject, result, seq}` |
-| `/cluster/account` | `{key}`: the hash of a device's token | The device's person |
+| `/cluster/call` | `{effect, caller, args, callId, tenant}`: a call of a domain this node holds, as the person who made it, once by `callId`, so it is sent again when it was not answered | `{ok, failure, reject, result, opened, seq}` |
+| `/cluster/account` | `{key, make}`: the hash of a device's token, and whether a new device is made a person | Some person, or none |
 | `/cluster/join` | `{code, address}` | Some person, none, or `busy` |
 | `/cluster/devices` | `{id}` | JSON: the person's devices |
-| `/cluster/signout` | `{id, keep, only}` | JSON: how many devices were signed out |
 | `/cluster/gate` | `{gate, effect, args, key}`: a gate's message another node took, whose effect's domain this node holds | `{ok, failure, reject, result, duplicate}` |
 
 ## MCP
