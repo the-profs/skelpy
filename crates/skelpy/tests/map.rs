@@ -67,3 +67,24 @@ fn a_bound_said_as_its_default_is_no_change() {
     assert!(ok, "{said}");
     assert_eq!(said.trim(), "no change to the rules", "the effect says its defaults, which are what it had:\n{said}");
 }
+
+// Each rule a program makes flexible is said by the security report too: how long a gate keeps the keys it took, that
+// what another system answers is kept in the log, and what a system does with a person's data it is sent.
+#[test]
+fn the_security_report_says_what_the_program_declares() {
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/cases/flows/command");
+    let report = |name: &str| {
+        let app = std::fs::read_to_string(cases.join(name).join("app.sky")).expect("the case's program");
+        let dir = folder(&format!("security-{name}"), &app);
+        let (ok, said) = skelpy(&dir, &["security", "app.sky"]);
+        assert!(ok, "{said}");
+        std::fs::read_to_string(dir.join("security/security.md")).expect("the report")
+    };
+    let gates = report("gate-keys");
+    assert!(gates.contains("once for each key, kept for 30.days, signed with the secret stripe_key"), "{gates}");
+    assert!(gates.contains("once for each key, kept for 90.days, signed with the secret bank_key"), "{gates}");
+    let waits = report("waits");
+    assert!(waits.contains("what shop answers count_products is kept in the log, in the event of its call"), "{waits}");
+    assert!(!waits.contains("answers ask_help is kept"), "an answer to a person's question is not kept:\n{waits}");
+    assert!(waits.contains("for support: it keeps nothing of it, as the program says"), "{waits}");
+}

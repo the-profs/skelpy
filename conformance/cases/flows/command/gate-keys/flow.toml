@@ -11,3 +11,6 @@ run = ["check", "short.sky"]
 
 [[step]]
 run = ["check", "long.sky"]
+
+[[step]]
+run = ["map","app.sky"]

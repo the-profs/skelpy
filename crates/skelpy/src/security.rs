@@ -161,7 +161,7 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
         .flat_map(|purpose| {
             purpose.sent_to.iter().map(|sent| {
                 format!(
-                    "{}, a {} at {}, by {}, for {}: it keeps {}",
+                    "{}, a {} at {}, by {}, for {}: it {}",
                     sent.system, sent.kind, sent.address, sent.by, purpose.purpose, sent.keeps
                 )
             })
@@ -200,10 +200,11 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
     for (_, gate) in prog.gates() {
         let calls: Vec<&str> = gate.calls.iter().map(|call| call.name.as_str()).collect();
         surface.push(format!(
-            "`{GATES}/{}`: a gate, a door for another system, which calls {} as {} once for each key, signed with the secret {}, at most {}.",
+            "`{GATES}/{}`: a gate, a door for another system, which calls {} as {} once for each key, kept for {}, signed with the secret {}, at most {}.",
             gate.name,
             calls.join(", "),
             gate.name,
+            skelpy_core::bounds::written_duration(gate.keep_ms()),
             gate.secret,
             bytes(MESSAGE_BYTES)
         ));

@@ -1162,6 +1162,14 @@ pub struct Gate {
     pub was: Option<Vec<WasName>>,
 }
 
+impl Gate {
+    /// How long a key it took is kept, in milliseconds.
+    #[must_use]
+    pub fn keep_ms(&self) -> i64 {
+        self.keep.map_or(crate::bounds::GATE_KEEP_MS, crate::bounds::whole_ms)
+    }
+}
+
 /// `test "name" { body }`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Test {

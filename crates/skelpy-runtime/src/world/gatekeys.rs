@@ -138,7 +138,7 @@ impl GateKeys {
     pub(crate) fn new(prog: &skelpy_core::check::program::Program) -> GateKeys {
         let mut gates = HashMap::new();
         for (_, gate) in prog.gates() {
-            let keep = gate.keep.map_or(skelpy_core::bounds::GATE_KEEP_MS, skelpy_core::bounds::whole_ms);
+            let keep = gate.keep_ms();
             gates.insert(gate.name.clone(), Gate::new(keep));
         }
         GateKeys { gates, ..GateKeys::default() }

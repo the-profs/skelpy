@@ -29,6 +29,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- `skelpy map` and `skelpy security` say how long each gate keeps the keys it took, `keep 90.days` or the thirty days of one that says none, and that what another system answers an effect which then changes something is kept in the log, in the event of its call; neither said it. The security report said of a system that is sent a person's data that "it keeps keeps nothing of it".
 - An answer of another system that came while a server handed its log to a new version committed its call with no log, and the window was told it was done: the call was never on the disk. Such answers wait until the log is taken back.
 - A row a database gave with a person's field was kept in the event of the call in the clear, where `forget` did not reach it; the field is sealed with the person's key there, as a row written is.
 - A call run again with the answers of other systems that found the queue held lost them, asked again, and was charged again; and a job of the clock in that case was dropped and written refused. Each waits behind the other call with its answers, and a job runs again later as a busy one does. A call sent again with its id while it waits asks no system a second time. An effect that waits, called as a value, `let r = fetch(q)`, compiled and asked on the server's own thread; it does not compile. What an event keeps of the answers was not bounded when the call wrote nothing; with what it writes, it is within what the effect commits.

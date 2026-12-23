@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- settled()\n  allowed when: caller == pay\n  run by: gate pay\n  changes: paid\n\nState\n- paid: Int\n  changed by: settled\n  shown on: no screen\n\nScreens\n\nGates\n- pay: a message signed with key, key event, runs settled\n\nGuarantees\n- paid reaches no window\n- secret key reaches no window and no log\n"
+stdout = "Effects\n- settled()\n  allowed when: caller == pay\n  run by: gate pay\n  changes: paid\n\nState\n- paid: Int\n  changed by: settled\n  shown on: no screen\n\nScreens\n\nGates\n- pay: a message signed with key, key event, kept for 30.days, runs settled\n\nGuarantees\n- paid reaches no window\n- secret key reaches no window and no log\n"
 
 [[step]]
 run = ["surface","app.sky"]

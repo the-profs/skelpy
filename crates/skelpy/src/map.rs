@@ -932,7 +932,14 @@ pub fn program_map(prog: &Program) -> ProgramMap {
                 from.push((call.name.clone(), format!("gate {}", gate.name)));
             }
             let calls: Vec<&str> = gate.calls.iter().map(|call| call.name.as_str()).collect();
-            format!("{}: a message signed with {}, key {}, runs {}", gate.name, gate.secret, gate.key, calls.join(", "))
+            format!(
+                "{}: a message signed with {}, key {}, kept for {}, runs {}",
+                gate.name,
+                gate.secret,
+                gate.key,
+                skelpy_core::bounds::written_duration(gate.keep_ms()),
+                calls.join(", ")
+            )
         })
         .collect();
     for (name, who) in from {
@@ -981,6 +988,35 @@ pub fn program_map(prog: &Program) -> ProgramMap {
     }
 }
 
+// The systems whose answers the event of an effect's call keeps, each once: of an effect that asks and then changes
+// something, those it asks without a person's data, since an answer to a call that sent some is not kept.
+fn answers_kept(prog: &Program, effect: &ast::Effect) -> Vec<String> {
+    let mut done = Statements::default();
+    statements(&effect.body, "", &mut done);
+    let changes = !done.changes.is_empty()
+        || !done.calls.is_empty()
+        || !done.schedules.is_empty()
+        || !done.writes.is_empty()
+        || done.forgets;
+    let mut from: Vec<String> = Vec::new();
+    if !changes {
+        return from;
+    }
+    walk_stmts(&effect.body, &mut |e| {
+        let ExprKind::Method { recv, name, purpose: None, .. } = &e.kind else { return };
+        let asked = match &recv.kind {
+            ExprKind::Name(conn) if name == "query" || name == "one" => Some(conn.clone()),
+            _ => skelpy_core::check::expr::waits_on(prog, e).map(|on| on.name.clone()),
+        };
+        if let Some(asked) = asked
+            && !from.contains(&asked)
+        {
+            from.push(asked);
+        }
+    });
+    from
+}
+
 // Where each value of the program can go, as the compiler enforces it: each field of a record, through which views and
 // to whom, or nowhere; each shared value, to which screens, or none; each secret, to no window. A sentence changes only
 // when where a value can go changes, so `--diff` shows a review exactly that.
@@ -993,6 +1029,17 @@ fn guarantees_of(prog: &Program, screens: &[ScreenMap], state: &[StateMap]) -> V
         out.push(format!(
             "the log keeps the events that hold nothing of a person's for {keep}, and then removes them from its archive; a person's are kept until their forget"
         ));
+    }
+    // What another system answers an effect goes to the log with the event of its call.
+    for effect in prog.effects() {
+        let from = answers_kept(prog, effect);
+        if !from.is_empty() {
+            out.push(format!(
+                "what {} answers {} is kept in the log, in the event of its call",
+                from.join(" or "),
+                effect.name
+            ));
+        }
     }
     // Who a relation lets in changes as its rows do, so a review reads which effects write them.
     for relation in prog.relations.values() {
