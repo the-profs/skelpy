@@ -1074,6 +1074,7 @@ impl World {
         }
         for item in &planned {
             self.st.shared[item.at] = item.sealed.clone();
+            self.st.written[item.at] |= rewritten.iter().any(|written| written.at == item.at);
             // A collection written by its rows was known by its ids before, and its new rows are too.
             self.st.keyed[item.at] = patched.contains(&item.at).then_some(true);
         }

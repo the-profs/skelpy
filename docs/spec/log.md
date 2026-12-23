@@ -74,17 +74,30 @@ today's.
 | `k` | `skelpy-log` |
 | `salt` | The salt, as 32 small hex digits; empty in a log of format 2 |
 | `format` | The log's format, an `int`. A build that reads a log of a format newer than it knows stops and says which version to open it with, and does not read it as a damaged one |
-| `header` | The records of the program as the log was last written whole, each `{name, version, hash, fields}`: its name, its version, the hash of its migrations, `2:` and the hex of the hash of what each says, empty for a record with none, and its fields, each `name: Kind`, after `personal ` for a person's |
+| `header` | The records of the program that wrote the last event, or the first of a new log, each `{name, version, hash, fields}`: its name, its version, the hash of its migrations, `2:` and the hex of the hash of what each says, empty for a record with none, and its fields, each `name: Kind`, after `personal ` for a person's |
+| `kinds` | The kind of each name the program shares, by the name, in a log of format 6: the first 32 small hex digits of the SHA-256 of the kind as it is written, then, for each record and enum it reaches, in the order of their names, a line feed, the name, `: `, and, of a record, its version, a space, and its fields, each its name, a space, and its kind, `, ` between them; of an enum, its tags, ` \| ` between them |
 | `next` | The next identity to hand out, an `int` |
 | `seq` | The number of the last event as the log was last written whole |
 | `time` | The time of that event, in milliseconds since 1970 |
-| `accounts` | The people of the devices, a record: each field is the SHA-256, as 64 small hex digits, of `skelpy-account`, a byte 0, and the device's token, and holds the person's `Id`. A log written before tokens were hashed holds tokens of 32 characters, which are hashed when it is read |
+| `accounts` | Empty in a log of format 6, whose people of the devices are frames ([a person who came](#a-person-who-came)). In one before, the people of the devices, a record: each field is the SHA-256, as 64 small hex digits, of `skelpy-account`, a byte 0, and the device's token, and holds the person's `Id`. A log written before tokens were hashed holds tokens of 32 characters, which are hashed when it is read |
 | `gates` | Each gate's identity, by its name |
 | `events` | The events, when the log is given whole in one value, as a server gives it to the one that takes its place; empty in a log on disk |
 | `forgotten` | The people forgotten, each as the 32 small hex digits of their `Id` |
 | `keys` | In a log of format 3, the people's keys by the hex of their `Id`; in no other |
 | `snapshot` | In a log of 0.1, `none`. One that holds a value is a log compacted, which no command made, and is not read |
-| `archive` | In a store with an archive, `{records, link}`: how many records its chain held, and the link of the last, as 64 small hex digits, when the root was last written ([the archive](#the-archive)); in no other |
+| `archive` | `none`, or, in a store with an archive, `{records, link}`: how many records its chain held, and the link of the last, as 64 small hex digits, when the root was last written ([the archive](#the-archive)). A root of a format before 6 without an archive does not have it |
+
+The root is written again when what it says changes: by a `forget`, when segments are archived, and before the first event
+a program writes in a log whose root says another format, other records, other kinds, or no identity of one of its gates.
+So no event is of a version the root does not say, and a program that only opens a log, as while a `migrate` is being
+written, changes nothing of it. The build of 0.6.0 wrote it only for a `forget` and for a person who came: a log whose
+events are at a version after the header's has its rows of that record held to the program's, as one whose header does not
+say its fields.
+
+A server opens a log, and `check --log` accepts it, when nothing it holds would be lost: each name an event or a
+checkpoint holds is one the program shares, under the name it has now, or gives up with `retired`; and each value is of
+the kind the program says. A name whose kind is the one `kinds` says is not read to know it; of one that changed, or of a
+log that does not say, each value is held to its kind.
 
 ## An event
 
@@ -170,8 +183,12 @@ damage, and the log is not read.
 
 ## A person who came
 
-`{k: "account", token, id, next}`: the hash of the device's token, as the root keeps it, the person's `Id`, and the next
-identity to hand out after it. A person costs one frame, until the log is written whole and the root holds them.
+`{k: "account", token, id, next}`: the hash of the device's token, the SHA-256 the root of an earlier format names it by,
+the person's `Id`, and the next identity to hand out after it. A device that is a person's no more, signed out, is the
+same frame with `id` none, in a log of format 6. A person who comes costs one frame, on the disk with the commits of the
+turn they came in; a checkpoint holds those there are, and a reader takes each frame after it in order. In the store of a
+format before 6 the root held them, and was written whole for each: a server writes a frame for each of them before it
+first writes the root again.
 
 ## SQLite
 
@@ -362,7 +379,8 @@ events between were removed.
 What a server works out from the events, at one event, so that opening a log reads the last checkpoint and the events
 after it, and not every event. The store keeps it in `checkpoints` ([the store](#the-store)), and SQLite in its table
 `checkpoints`: `n` the last frame it is of, `seq` the last event, and `frame` one frame, summed with no salt. A checkpoint is written when the commits it is of are on disk, in a
-transaction of its own, when the log has grown by as many bytes as the last checkpoint had, but for its `marks`, which
+transaction of its own, when the log has grown by 1000 frames and as many bytes as the last checkpoint had, whichever
+processes wrote them, but for its `marks`, which
 are of the events since the archive and would space checkpoints further apart the further apart they are; the last two
 are kept. A
 `forget`, and a log written whole, take them all away, since they hold what was cleared; a `forget` of a store writes one
@@ -373,11 +391,12 @@ Its value is `{k: "checkpoint", ...}`; a map is a list of pairs, each a list of 
 
 | Field | What |
 | --- | --- |
+| `format` | The format of the log it was written in, 6; a checkpoint of one before does not have it |
 | `seq`, `time`, `next` | The last event's number and time, and the next identity to hand out |
 | `events` | How many events come before it |
 | `schema` | The version of each record its values are at, a map |
-| `shared` | The value of each name of the state, a map |
-| `accounts`, `gates` | As the root's, as maps |
+| `shared` | The value of each name of the state an event wrote, a map: one no event wrote is as the program starts it. A checkpoint of a format before 6 holds those too, and one of them that is `none`, 0, false, or empty is passed over when the program no longer has it |
+| `accounts`, `gates` | The people of the devices, each device's `Id` by the hash of its token, and the gates' identities, as maps |
 | `forgotten` | The people forgotten, as the root's |
 | `pending` | The jobs of `after` without a key that wait, each `{name, args, at, owner, tenant}`: `owner` the hex of who sent it, or none |
 | `outbox` | The messages not yet settled, each `{intent, ord, source, callerKey, from, name, args, key, elseName, elseArgs, at, hash, kind, thenName, thenArgs}`, with `db` and `sql` for a write, `tenant`, and `node`: the event that sent it and its place among what it sent, the effect that sent it and its caller's hex, and `kind`, empty, `forget`, `exec`, or `then` |
@@ -388,6 +407,7 @@ Its value is `{k: "checkpoint", ...}`; a map is a list of pairs, each a list of 
 | `deliveries` | Each message this log took from another, `{key, subjects}`, the people in its arguments by hex |
 | `marks` | Where each person's values are in the events before it that the archive did not hold when it was written, `log:<seq>` and the rows under it, a map by the hex of the person: a `forget` clears those of the archive by deleting the person's keys, and `archive/kept` says which of its segments a retention looks at again |
 | `answered` | The event that answered each call by its key, a map, of the calls answered in the thirty days before it; one before that is let go of |
+| `answeredHours` | The hours those calls were answered in, each a list of its start, a multiple of 3600000, and the `seq` of the first event that answered one in it, in order, so a reader lets an id go thirty days after it was answered, within the hour, and not thirty days after it read the checkpoint. Without it, as in a format before 6, each is taken as answered at the checkpoint's `time` |
 | `everyLast` | When each job of `every` last ran, a map |
 
 A checkpoint of 0.5.0 also holds `nextOrd`, the next place among the messages of each sender that this log took, which
@@ -440,5 +460,5 @@ only, and took over a lock whose process was gone.
 | 2 | The people of the devices, the ids of calls, and the tokens hashed |
 | 3 | The salt, which makes a frame sum right in its place only; the people's keys kept in the log, and their values as they are |
 | 4 | Each person's value sealed with their key, which is kept apart, in the keys; a value kept for a time sealed with the key of its day |
-| 5 | The archive of a store, sealed by its chain, which the root anchors; a store without one is still written in format 4 |
-| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md), and the kinds of time and of data, bytes 20 to 27: a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tuple, a map, and a set. The root of one says its archive, or `none` when it has none. A program that has one of these kinds, a `Time` among them, writes it; one without them still writes format 4 or 5, and a store that once held one stays of format 6. The times of a log of a format before it are whole numbers ([how they are read](#the-times-of-a-log-written-before)) |
+| 5 | The archive of a store, sealed by its chain, which the root anchors |
+| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md), and the kinds of time and of data, bytes 20 to 27: a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tuple, a map, and a set, whose earlier times are whole numbers ([how they are read](#the-times-of-a-log-written-before)); the people of the devices as frames; the kinds in the root; the first event a key seals; and what a checkpoint says of its format, of the hours calls were answered in, and of the messages sent. A build writes a log in it from the first event it writes there, and a build of an earlier format then refuses the log as newer |

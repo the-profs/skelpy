@@ -10,6 +10,8 @@ use crate::value::list::List;
 /// What a checkpoint holds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckpointData {
+    /// The format of the log it was written in; 0 for one written before format 6, which did not say it.
+    pub format: i64,
     /// The last event's number.
     pub seq: i64,
     /// Its time.
@@ -20,7 +22,8 @@ pub struct CheckpointData {
     pub events: i64,
     /// The version of each record its values are at.
     pub schema: Ordered<i64>,
-    /// The value of each name of the state.
+    /// The value of each name of the state an event wrote; one no event did is as the program starts it. A checkpoint
+    /// of a format before 6 holds those too.
     pub shared: Ordered<Value>,
     /// The people of the devices, by the hash of each token.
     pub accounts: Ordered<Value>,
@@ -49,6 +52,9 @@ pub struct CheckpointData {
     pub marks: Ordered<Vec<String>>,
     /// The event that answered each call, by its key.
     pub answered: Ordered<i64>,
+    /// Of each hour a call was answered in, when it starts and the first event that answered one, so the time each was
+    /// answered survives a restart to within the hour.
+    pub answered_hours: Vec<(i64, i64)>,
     /// When each job of `every` last ran.
     pub every_last: Ordered<i64>,
 }
@@ -175,6 +181,7 @@ pub fn checkpoint_value(data: &CheckpointData) -> Value {
         .collect();
     record(vec![
         ("k", Value::text("checkpoint")),
+        ("format", Value::Int(data.format)),
         ("seq", Value::Int(data.seq)),
         ("time", Value::Int(data.time)),
         ("next", Value::Int(data.next_id)),
@@ -193,6 +200,15 @@ pub fn checkpoint_value(data: &CheckpointData) -> Value {
         ("deliveries", Value::List(deliveries)),
         ("marks", pairs(&data.marks, |marks| texts(marks))),
         ("answered", pairs(&data.answered, |n| Value::Int(*n))),
+        (
+            "answeredHours",
+            Value::List(
+                data.answered_hours
+                    .iter()
+                    .map(|(start, seq)| Value::List(vec![Value::Int(*start), Value::Int(*seq)].into()))
+                    .collect(),
+            ),
+        ),
         ("everyLast", pairs(&data.every_last, |n| Value::Int(*n))),
     ])
 }
@@ -205,6 +221,7 @@ pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
     }
     let field = |name: &str| value.field(name);
     Some(CheckpointData {
+        format: int(field("format")),
         seq: int(field("seq")),
         time: int(field("time")),
         next_id: int(field("next")),
@@ -228,6 +245,11 @@ pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
             .collect(),
         marks: unpair(field("marks"), |marks| texts_of(Some(marks))),
         answered: unpair(field("answered"), |n| int(Some(n))),
+        answered_hours: field("answeredHours")
+            .map_or(List::empty(), Value::items)
+            .iter()
+            .map(|pair| (int(pair.items().get(0)), int(pair.items().get(1))))
+            .collect(),
         every_last: unpair(field("everyLast"), |n| int(Some(n))),
     })
 }

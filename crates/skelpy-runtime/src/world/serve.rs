@@ -7,7 +7,7 @@ use super::queue::{self, Quota};
 use super::{Outcome, Thrown, World};
 use skelpy_core::check::value_kind::words_args;
 use skelpy_core::value::json::{Json, parse_json};
-use skelpy_core::value::{Rec, Value, hex};
+use skelpy_core::value::{Value, hex};
 use std::sync::Arc;
 
 /// The sockets an address may hold open at once.
@@ -144,6 +144,8 @@ pub struct GateAway {
 pub(crate) struct Devices {
     pub(crate) clock: Option<fn() -> i64>,
     pub(crate) accounts: std::collections::HashMap<String, Value>,
+    /// The devices that came and went and are not on the disk yet, each as the frame of the log it is.
+    pub(crate) unsaved: Vec<Value>,
     links: std::collections::HashMap<String, (Value, i64)>,
     failures: std::collections::HashMap<String, (u32, i64)>,
     sockets: std::collections::HashMap<String, usize>,
@@ -282,15 +284,9 @@ impl World {
     }
 
     fn keep_account(&mut self, key: String, id: Value) {
+        self.save_account(&key, Some(&id));
         self.devices.accounts.insert(key, id);
-        self.save_accounts();
-    }
-
-    /// The accounts as the log keeps them: the person of each device, by the hash of its token.
-    pub(crate) fn accounts_value(&self) -> Value {
-        Value::Rec(Rec::sorted(
-            self.devices.accounts.iter().map(|(key, id)| (Arc::from(key.as_str()), id.clone())).collect(),
-        ))
+        self.persist();
     }
 
     /// A window bound to the device that holds `token`: its person is the device's.
@@ -481,6 +477,7 @@ impl World {
         for key in &own {
             self.devices.accounts.remove(key);
             self.devices.seen.remove(key);
+            self.save_account(key, None);
         }
         for key in &known {
             self.devices.remote.remove(key);
@@ -489,9 +486,7 @@ impl World {
         if only.is_none() {
             self.devices.links.retain(|_, (held, _)| held != id);
         }
-        if !own.is_empty() {
-            self.save_accounts();
-        }
+        self.persist();
         own.into_iter().chain(known).collect()
     }
 

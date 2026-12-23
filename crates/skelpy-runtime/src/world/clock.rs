@@ -383,6 +383,7 @@ impl World {
         };
         for item in &rewritten {
             self.st.shared[item.at] = item.after.clone();
+            self.st.written[item.at] = true;
             // The rows of a collection patched are each known by an id still, as a commit's are.
             self.st.keyed[item.at] = item.rows.is_some().then_some(true);
         }

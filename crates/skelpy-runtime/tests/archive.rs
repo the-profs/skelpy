@@ -156,7 +156,7 @@ fn a_log_that_grows_past_its_checkpoints_moves_its_old_segments_into_the_archive
     assert!(!held.is_empty(), "segments were archived");
     assert!(held.iter().all(|record| record.kind == 1));
     assert!(path.join("archive").join("chain").is_file());
-    assert_eq!(anchor(&path), (5, i64::try_from(held.len()).expect("a count")), "the root is of format 5 and seals it");
+    assert_eq!(anchor(&path), (6, i64::try_from(held.len()).expect("a count")), "the root is of format 6 and seals it");
     let want = (shown(&world, "count"), shown(&world, "notes"), seqs(&world));
     assert_eq!(want.2, (1..=201).collect::<Vec<_>>());
     drop(world);

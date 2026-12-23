@@ -4,8 +4,8 @@
 
 use super::World;
 use skelpy_core::check::program::Program;
-use skelpy_core::log::checkpoint::CheckpointData;
-use skelpy_core::log::event::{Crossing, PendingJob, text_of};
+use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
+use skelpy_core::log::event::{Crossing, LOG_FORMAT, PendingJob, text_of};
 use skelpy_core::log::rename::{rename_answered, rename_cross_key, rename_gate_key, rename_value};
 use skelpy_core::log::times::Times;
 use skelpy_core::ordered::Ordered;
@@ -110,8 +110,16 @@ impl World {
             answers.insert(key, seq);
         }
         let mut shared = Ordered::default();
-        for (at, name) in self.c.shared.iter().enumerate() {
+        for (at, name) in self.c.shared.iter().enumerate().filter(|(at, _)| self.st.written[*at]) {
             shared.insert(&**name, self.st.shared[at].clone());
+        }
+        // The hours the calls were answered in, each with its first event: the calls are in the order of both.
+        let mut answered_hours: Vec<(i64, i64)> = Vec::new();
+        for (at, _, seq) in &self.answers.answered_at {
+            let start = at.div_euclid(GATE_HOUR_MS) * GATE_HOUR_MS;
+            if answered_hours.last().is_none_or(|(held, _)| *held < start) {
+                answered_hours.push((start, *seq));
+            }
         }
         let mut schema = Ordered::default();
         for (name, version) in &self.prog.version {
@@ -138,6 +146,7 @@ impl World {
         let mut gate_keys: Vec<String> = self.gate_keys.texts().cloned().collect();
         gate_keys.sort_unstable();
         CheckpointData {
+            format: LOG_FORMAT,
             seq: self.st.seq,
             time: self.st.time,
             next_id: i64::from(self.next_id),
@@ -157,6 +166,7 @@ impl World {
             deliveries: self.deliveries.clone(),
             marks: self.log_marks(),
             answered: answers,
+            answered_hours,
             every_last: self.last_times(&base),
         }
     }

@@ -10,17 +10,20 @@ use crate::log::old::read_old;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::schema::{RecordHeader, schema_problems};
 use skelpy_core::check::types::is_kind;
-use skelpy_core::check::value_kind::argument_error;
-use skelpy_core::log::checkpoint::CheckpointData;
+use skelpy_core::check::value_kind::{argument_error, kind_error};
+use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
 use skelpy_core::log::event::{
     CROSS, Event, LOG_FORMAT, PendingJob, carried_key, event_from, foreign_deliveries, forgotten_by, int_of,
     replay_pending, text_of,
 };
 use skelpy_core::log::frame::{Damage, Scanned, frame_kind, framed, legacy_frames, scan_frames};
+use skelpy_core::log::kinds::kind_hashes;
 use skelpy_core::log::outbox::{Outbox, fold_crossings};
 use skelpy_core::log::rename::{Renames, rename_event, rename_field};
 use skelpy_core::log::rows::{RowFold, is_row_patch};
 use skelpy_core::log::times::Times;
+use skelpy_core::syntax::ast::SType;
+use skelpy_core::syntax::show::show_type;
 use skelpy_core::value::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -51,7 +54,7 @@ fn unlike_record(prog: &Program, name: &str, row: &Value) -> Option<String> {
             None if field.implicit => {}
             None => return Some(format!("it has no {}", field.name)),
             Some(value) => {
-                if let Some(why) = skelpy_core::check::value_kind::kind_error(prog, value, &field.ty) {
+                if let Some(why) = kind_error(prog, value, &field.ty) {
                     return Some(format!("its {} is {why}", field.name));
                 }
             }
@@ -170,6 +173,7 @@ impl World {
             for (name, value) in start.shared.iter() {
                 if let Some(&at) = self.c.shared_at.get(name) {
                     self.st.shared[at] = self.migrate(value.clone(), &schema);
+                    self.st.written[at] = true;
                 }
             }
         }
@@ -223,20 +227,7 @@ impl World {
         for event in &events {
             self.note_release(event);
         }
-        // Each call that committed with an id is answered again from its event, and never run again, with when each
-        // was answered: those the checkpoint stands for as of its time, which it does not keep.
-        let mut answered: Vec<(i64, String, i64)> = start
-            .map(|start| start.answered.iter().map(|(key, seq)| (start.time, key.to_string(), *seq)).collect())
-            .unwrap_or_default();
-        answered.sort_by_key(|(_, _, seq)| *seq);
-        answered.extend(
-            events
-                .iter()
-                .filter(|event| !event.call.is_empty())
-                .map(|event| (event.time, skelpy_core::log::event::call_key(&event.caller, &event.call), event.seq)),
-        );
-        self.answers.answered = answered.iter().map(|(_, key, seq)| (key.clone(), *seq)).collect();
-        self.answers.answered_at = answered.into();
+        self.recall_answers(start, &events);
         self.base = start.map(|start| Base {
             count: start.events,
             seq: start.seq,
@@ -253,6 +244,31 @@ impl World {
                 .unwrap_or(self.st.time);
             self.every[at].due_after(&self.c, last);
         }
+    }
+
+    // Each call that committed with an id is answered again from its event, and never run again, with when each was
+    // answered: those the checkpoint stands for at the end of the hour it says, or, of a checkpoint that says none, at
+    // its time.
+    fn recall_answers(&mut self, start: Option<&CheckpointData>, events: &[Event]) {
+        let mut answered: Vec<(i64, String, i64)> = start
+            .map(|start| {
+                let at = |seq: i64| {
+                    let hour = start.answered_hours.partition_point(|(_, first)| *first <= seq).checked_sub(1);
+                    hour.map_or(start.time, |hour| (start.answered_hours[hour].0 + GATE_HOUR_MS - 1).min(start.time))
+                };
+                start.answered.iter().map(|(key, seq)| (at(*seq), key.to_string(), *seq)).collect()
+            })
+            .unwrap_or_default();
+        answered.sort_by_key(|(_, _, seq)| *seq);
+        answered.extend(
+            events
+                .iter()
+                .filter(|event| !event.call.is_empty())
+                .map(|event| (event.time, skelpy_core::log::event::call_key(&event.caller, &event.call), event.seq)),
+        );
+        self.answers.answered = answered.iter().map(|(_, key, seq)| (key.clone(), *seq)).collect();
+        self.answers.answered_at = answered.into();
+        self.let_go_of_old_answers();
     }
 
     // Where each person's values are in the events before a checkpoint, of those a key still opens: one written before a
@@ -327,6 +343,7 @@ impl World {
                     continue;
                 }
                 let Some(&at) = self.c.shared_at.get(&**name) else { continue };
+                self.st.written[at] = true;
                 if !is_row_patch(value) {
                     folds.remove(&at);
                     let value = self.migrate(committed(value).clone(), &schema);
@@ -403,7 +420,7 @@ impl World {
         }
         if version == now
             && self.unsaid_rows.contains(&*name)
-            && let Some(why) = skelpy_core::check::value_kind::kind_error(
+            && let Some(why) = kind_error(
                 &self.prog,
                 moved.as_ref().unwrap_or(value),
                 &skelpy_core::syntax::ast::SType {
@@ -432,8 +449,9 @@ impl World {
             // the step before made, which it was checked against.
             let wrong = match (value, kind) {
                 (None, _) => Some(format!("it has no {field}")),
-                (Some(value), Some(kind)) => skelpy_core::check::value_kind::kind_error(&self.prog, value, kind)
-                    .map(|why| format!("its {field} is {why}")),
+                (Some(value), Some(kind)) => {
+                    kind_error(&self.prog, value, kind).map(|why| format!("its {field} is {why}"))
+                }
                 (Some(_), None) => None,
             };
             if let Some(why) = wrong {
@@ -803,7 +821,7 @@ impl World {
         events: Vec<Event>,
     ) -> Result<(), Vec<String>> {
         let prog = self.prog.clone();
-        let written: Vec<String> = events
+        let mut written: Vec<String> = events
             .iter()
             .filter_map(|event| match &event.writes {
                 Value::Rec(writes) => Some(writes.iter().map(|(name, _)| name.to_string()).collect::<Vec<_>>()),
@@ -812,20 +830,101 @@ impl World {
             .flatten()
             .filter(|name| !prog.shared.contains(name) && !prog.retired.contains(name))
             .collect();
+        // And what a checkpoint holds, which stands for the events before it: one of a format before 6 holds the names
+        // no event wrote too, and one of them that holds nothing loses nothing.
+        if let Some(start) = start {
+            let lost = |(name, value): &(&str, &Value)| {
+                !prog.shared.contains(name)
+                    && !prog.retired.contains(name)
+                    && (start.format >= LOG_FORMAT || !holds_nothing(value))
+            };
+            written.extend(start.shared.iter().filter(lost).map(|(name, _)| name.to_string()));
+        }
         // A log whose header does not say a record's fields, as one written before they were kept, has its rows of it held
-        // to the record as they are read.
+        // to the record as they are read; and so does one that holds rows at a version after the header's, whose fields
+        // it does not say, as a build before 0.7 left it.
+        let versions = events
+            .iter()
+            .flat_map(|event| event.schema.iter().map(|(name, version)| (name.as_str(), *version)))
+            .chain(start.iter().flat_map(|start| start.schema.iter().map(|(name, version)| (name, *version))));
+        let mut latest: HashMap<&str, i64> = HashMap::new();
+        for (name, version) in versions {
+            let held = latest.entry(name).or_insert(version);
+            *held = (*held).max(version);
+        }
         let header = header_of(&prog, root);
         self.unsaid_rows = prog
             .records
             .keys()
-            .filter(|name| !header.iter().any(|record| record.name == **name && record.fields.is_some()))
+            .filter(|name| {
+                let said = header.iter().find(|record| record.name == **name).filter(|record| record.fields.is_some());
+                said.is_none_or(|record| latest.get(*name).is_some_and(|version| *version > record.version))
+            })
             .map(str::to_string)
             .collect();
         self.read_from(&root_of(root), start, events);
         self.unsaid_rows.clear();
         let mut lost = lost_by_program(&prog, &written, &self.st.pending, &self.st.outbox);
         lost.extend(self.unmigrated.take());
+        if lost.is_empty() {
+            lost.extend(self.unlike_kinds(root.field("kinds")));
+        }
         if lost.is_empty() { Ok(()) } else { Err(lost) }
+    }
+}
+
+impl World {
+    // Each value the log wrote under a name whose kind the program changed, that is not of the kind it says now. A name
+    // whose kind is the one the root says the log was written with is not looked at.
+    fn unlike_kinds(&self, held: Option<&Value>) -> Vec<String> {
+        let prog = &self.prog;
+        let mut lost = Vec::new();
+        for (name, hash) in kind_hashes(prog) {
+            let Some(&at) = self.c.shared_at.get(name.as_str()) else { continue };
+            let same = matches!(held.and_then(|held| held.field(&name)), Some(Value::Text(held)) if **held == *hash);
+            if same || !self.st.written[at] {
+                continue;
+            }
+            let kind = &prog.kept[&name];
+            if let Some(why) = unlike_kind(prog, &self.st.shared[at], kind) {
+                lost.push(format!(
+                    "the log holds {name} as it was before its kind changed, and the program says it is {}: {why}; keep its kind, or give the new one another name and this one up with retired {name}",
+                    show_type(kind)
+                ));
+            }
+        }
+        lost
+    }
+}
+
+// What keeps a value of the state from being of a kind: the rows of a collection and a record held as a step of a
+// migration holds one, a field the compiler adds not asked of a row written before it.
+fn unlike_kind(prog: &Program, value: &Value, kind: &SType) -> Option<String> {
+    let row = |name: &str, value: &Value| {
+        if prog.record(name).is_some() && !matches!(value, Value::Forgotten) {
+            unlike_record(prog, name, value)
+        } else {
+            kind_error(prog, value, &SType { name: name.to_string(), args: Vec::new(), span: kind.span.clone() })
+        }
+    };
+    match (value, kind.args.first()) {
+        (Value::List(rows), Some(of)) if kind.name == "List" && of.args.is_empty() => {
+            rows.iter().find_map(|item| row(&of.name, item))
+        }
+        (_, None) => row(&kind.name, value),
+        _ => kind_error(prog, value, kind),
+    }
+}
+
+// Whether a value is one a name starts with before anything is written to it: nothing, none of something, or empty.
+fn holds_nothing(value: &Value) -> bool {
+    match value {
+        Value::None | Value::Int(0) | Value::Bool(false) => true,
+        Value::Text(text) => text.is_empty(),
+        Value::List(items) => items.is_empty(),
+        Value::Map(map) => map.is_empty(),
+        Value::Set(set) => set.is_empty(),
+        _ => false,
     }
 }
 

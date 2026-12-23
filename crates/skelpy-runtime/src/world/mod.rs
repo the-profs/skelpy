@@ -170,6 +170,8 @@ pub(crate) struct State {
     pub(crate) shared: Vec<Value>,
     /// What the call now running wrote, by the same places; none outside a call.
     pub(crate) draft: Option<Vec<Option<Value>>>,
+    /// Whether an event wrote each shared value, so it is the log's and not only how the program starts.
+    pub(crate) written: Vec<bool>,
     /// Whether each collection's rows are all known by an `id`, when it is known.
     pub(crate) keyed: Vec<Option<bool>>,
     /// What a test said its state starts from.
@@ -237,6 +239,7 @@ impl State {
         State {
             shared: vec![Value::None; count],
             draft: None,
+            written: vec![false; count],
             keyed: vec![None; count],
             starts: vec![None; count],
             sessions: Sessions::default(),
@@ -496,8 +499,6 @@ pub struct World {
     // The records whose fields the header of the log being read does not say, whose rows are held to the record as they
     // are read.
     unsaid_rows: HashSet<String>,
-    // The least format the log is of: the last, once it may hold numbers of the kinds an earlier build does not read.
-    least_format: i64,
     // Whether commits are held for the server's turn, to share one wait for the disk.
     holding: bool,
     // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
@@ -618,7 +619,6 @@ impl World {
             disk_failed: None,
             unmigrated: None,
             unsaid_rows: HashSet::new(),
-            least_format: skelpy_core::log::event::STORE_FORMAT,
             holding: false,
             forgetting: Vec::new(),
             redacted: Vec::new(),

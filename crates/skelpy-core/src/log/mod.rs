@@ -6,6 +6,7 @@
 pub mod checkpoint;
 pub mod event;
 pub mod frame;
+pub mod kinds;
 pub mod outbox;
 pub mod rename;
 pub mod rows;
