@@ -407,7 +407,7 @@ fn a_call_the_disk_refused_says_so_and_so_does_a_forget() {
     };
     let note = "x".repeat(1700);
     assert_eq!(limited(8, &format!("call say app.sky {note}")), (Some(0), "ok\n".into()));
-    assert_eq!(limited(8, &format!("call say app.sky {note}")), (Some(1), String::new()));
+    assert_eq!(limited(8, &format!("call say app.sky {note}y")), (Some(1), String::new()));
     let anna = "7def50ab7b8fae62bd4447d063fbf555";
     assert_eq!(limited(3, &format!("forget {anna} app.sky")), (Some(1), String::new()));
     // The log is whole, and goes on once there is room.
