@@ -1,0 +1,19 @@
+export enum Size { Small, Large }
+
+record Row {
+  id: Id
+  day: Text
+  tags: List[Text]
+}
+
+export view Shown(Row) {
+  allow anyone
+  id
+  day
+  tags
+}
+
+shared rows: List[Row] = []
+
+export flow all(rows) as Shown limit 200
+export flow by_day(rows, on: Text) as Shown limit 100 where day == on

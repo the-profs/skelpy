@@ -4,21 +4,18 @@
 
 use super::session::{Place, Presence};
 use super::{Thrown, World};
+use skelpy_core::bounds::{ADDRESS_MOST, WINDOW_VALUE_MOST};
 use skelpy_core::check::program::Program;
 use skelpy_core::check::value_kind::window_value_error;
 use skelpy_core::syntax::ast::SType;
-use skelpy_core::url::decode_component;
+use skelpy_core::url::decode_segment;
 use skelpy_core::value::number::Number;
 use skelpy_core::value::time::Date;
 use skelpy_core::value::{Currency, Value, codec};
 use std::sync::Arc;
 
-/// So long an address at most, as a window says it.
-pub const ADDRESS_MAX: usize = 2048;
 /// So many addresses behind the one a window opens, as its browser keeps them.
 pub const TRAIL_MAX: usize = 64;
-/// The most bytes a value a window sets holds.
-const WINDOW_VALUE_MAX: usize = 64 * 1024;
 
 /// The screen, its arguments, and its organisation, an address names.
 struct Named {
@@ -61,7 +58,7 @@ fn read_part(prog: &Program, ty: &SType, part: &str) -> Option<Value> {
 
 // The screen and arguments an address names, or none for one that names none of this program.
 fn place_of_path(prog: &Program, path: &str) -> Option<Named> {
-    if path.len() > ADDRESS_MAX || !path.starts_with('/') {
+    if path.len() > ADDRESS_MOST || !path.starts_with('/') {
         return None;
     }
     let home = prog.screens.keys().next();
@@ -75,7 +72,7 @@ fn place_of_path(prog: &Program, path: &str) -> Option<Named> {
     }
     let mut parts: Vec<String> = Vec::new();
     for raw in path[1..].split('/') {
-        parts.push(decode_component(raw)?);
+        parts.push(decode_segment(raw)?);
     }
     // The organisation first, for a screen of one; a screen outside any has none.
     let tenant = if prog.tenant.is_some() && parts.len() > 1 { Value::id_of_hex(&parts[0]) } else { None };
@@ -181,8 +178,8 @@ impl World {
             return Some(format!("{name} is {wrong}"));
         }
         let size = codec::size(value).unwrap_or(usize::MAX);
-        (size > WINDOW_VALUE_MAX)
-            .then(|| format!("{name} is {size} bytes, and a window keeps at most {WINDOW_VALUE_MAX}"))
+        (size > WINDOW_VALUE_MOST)
+            .then(|| format!("{name} is {size} bytes, and a window keeps at most {WINDOW_VALUE_MOST}"))
     }
 
     /// What a window found on its page, under `skelpy dev`: each line once, and nothing the page showed.

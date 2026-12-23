@@ -281,7 +281,7 @@ pub fn run(args: &Parsed) -> End {
             return End::Failed(why);
         }
     }
-    let html = page::page_html(&[], &prog.sheets, &prog.fonts, prog.window_zones());
+    let html = page::page_html(&prog, &[]);
     // The browser's runtime, its module at the name of its address.
     let module = page::MODULE.trim_start_matches('/');
     let mut files = vec![

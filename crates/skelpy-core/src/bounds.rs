@@ -9,6 +9,8 @@
 pub const FLOW_ROWS: i64 = 100;
 /// The most rows a window holds of a flow, whatever its `limit`: a window never holds a whole table.
 pub const FLOW_ROWS_MOST: i64 = 1000;
+/// The most rows a window holds of a flow drawn inside the rows of another, of all those rows together.
+pub const NESTED_ROWS_MOST: i64 = 10_000;
 
 /// The most items a `for` in an effect walks: each may send a message, and a caller has at most 100 waiting.
 pub const FOR_ITEMS_MOST: i64 = 100;
@@ -111,6 +113,11 @@ pub const BYTE_QUOTA: i64 = 16 * COMMIT_BYTES_MOST;
 /// it before it is read.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub const MESSAGE_BYTES: usize = 2 * COMMIT_BYTES_MOST as usize;
+/// The most bytes of a value a window sets, which the server keeps for as long as the window is open.
+pub const WINDOW_VALUE_MOST: usize = 64 << 10;
+/// So long an address at most, as a window says it: what a server or a proxy on the way to one reads of a request.
+/// A window does not go where the address is longer.
+pub const ADDRESS_MOST: usize = 8 << 10;
 
 /// How long the id of a call that committed is kept, so the call is answered again and not run again when its window
 /// sends it once more: thirty days, longer than a window stays away with a call it did not hear the answer of. Past it,

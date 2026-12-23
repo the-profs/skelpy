@@ -1,0 +1,7 @@
+<skelpy setup screen home>
+  import app { pairs }
+</skelpy>
+
+<template>
+  <main>{pairs()}</main>
+</template>

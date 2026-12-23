@@ -41,6 +41,13 @@ pub struct Node {
     pub invalid: bool,
     /// The name of an input whose calls are made as it is typed.
     pub typed: Option<String>,
+    /// The value an input bound to a value was given by what the person typed in it, as a text: while the value is that
+    /// one the input shows what was typed, `05` and not `5`, and once the program changes it, the value.
+    pub given: Option<String>,
+    /// A person changed the control since the template last said what it holds.
+    pub touched: bool,
+    /// The flow whose window the element is, by the name the window holds its rows by.
+    pub flow: String,
     /// A form whose call is on its way.
     pub out: bool,
     /// The props a widget was last given, as JSON, and the pause of an input's calls.
@@ -62,6 +69,9 @@ impl Node {
             children: Vec::new(),
             invalid: false,
             typed: None,
+            given: None,
+            touched: false,
+            flow: String::new(),
             out: false,
             props: String::new(),
             live: 0,
@@ -135,6 +145,24 @@ impl Page {
 
     fn is_input(&self, id: u32) -> bool {
         self.nodes.get(&id).is_some_and(|node| matches!(node.tag(), "input" | "textarea" | "select"))
+    }
+
+    /// A person changed a control: and, of a radio, the others of its name, one of which the browser unticked.
+    pub fn touch(&mut self, id: u32) {
+        let attr = |node: &Node, name: &str| {
+            node.attrs.iter().find(|(held, _)| **held == *name).map(|(_, value)| value.clone())
+        };
+        let Some(node) = self.nodes.get_mut(&id) else { return };
+        node.touched = true;
+        if attr(node, "type").as_deref() != Some("radio") {
+            return;
+        }
+        let name = attr(node, "name");
+        for other in self.nodes.values_mut() {
+            if attr(other, "type").as_deref() == Some("radio") && attr(other, "name") == name {
+                other.touched = true;
+            }
+        }
     }
 
     /// The input bound to a value, for `tell focus`: the first of the page.

@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  local note = ""
+</skelpy>
+
+<template>
+  <main>
+    <label>Notes <select multiple s-model="note"><option>a</option></select></label>
+  </main>
+</template>

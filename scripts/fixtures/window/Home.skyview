@@ -1,0 +1,31 @@
+<skelpy setup screen home>
+  import app { page, pressed, fill, press, say, clear, leave }
+  local q = ""
+  local big = ""
+  local n = 5
+  local reason = ""
+</skelpy>
+
+<template>
+  <main>
+    <h1>Rows</h1>
+    <button type="button" id="fill" @click="fill()">Fill</button>
+    <p id="pressed">{pressed}</p>
+    <label>Say <input id="q" s-model="q" @enter="say(q)" /></label>
+    <button type="button" id="clear" @click="clear()">Clear</button>
+    <label>Big <textarea id="big" s-model="big"></textarea></label>
+    <label>Number <input id="n" s-model="n" @enter="press('n {n}')" @change="press('n {n}')" /></label>
+    <form s-form>
+      <label>Reason <input id="reason" s-model="reason" /></label>
+      <button id="leave" @click="leave(reason)">Leave</button>
+    </form>
+    <a id="part" href="#end">To the end</a>
+    <a id="days" href="/Days" @click="go Days">Days</a>
+    <p s-if="offline" id="offline">offline</p>
+    <ol id="list" s-scroll="page">
+      <li s-for="r in page key r.id"><span>row {r.n}</span> <button type="button" @click="press('row {r.n}')">Pick</button> <input aria-label="note" value="some text to select" /></li>
+    </ol>
+    <div style="height: 3000px"></div>
+    <p id="end">The end</p>
+  </main>
+</template>

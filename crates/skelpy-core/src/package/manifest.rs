@@ -31,6 +31,16 @@ pub fn is_version(text: &str) -> bool {
         && parts.iter().all(|part| (1..=6).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether a text is the tag of a language, `it`, `pt-BR`.
+#[must_use]
+pub fn is_language(tag: &str) -> bool {
+    let mut parts = tag.split('-');
+    let first = parts.next().unwrap_or("");
+    (2..=3).contains(&first.len())
+        && first.bytes().all(|b| b.is_ascii_lowercase())
+        && parts.all(|part| (2..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
 /// The most files a package holds.
 pub const FILES_MAX: usize = 64;
 
@@ -117,6 +127,8 @@ pub struct Manifest {
     pub internal: Option<Vec<String>>,
     /// A program's entry file.
     pub main: Option<String>,
+    /// The language a program's views are written in, `it`.
+    pub language: Option<String>,
     /// The oldest skelpy that runs a program, `>=0.4.0`.
     pub skelpy: Option<String>,
     /// The manifest as it is written, for its hash.
@@ -269,6 +281,13 @@ pub fn check_manifest(value: &Json, app: bool) -> Result<Manifest, String> {
             }
         }
     }
+    let mut language = None;
+    if app && let Some(given) = field(m, "language") {
+        match given {
+            Json::Text(tag) if is_language(tag) => language = Some(tag.clone()),
+            other => return bad(format!("language {} is not the tag of a language, as it or pt-BR", other.line())),
+        }
+    }
     let mut skelpy = None;
     if app && let Some(given) = field(m, "skelpy") {
         match given {
@@ -283,7 +302,7 @@ pub fn check_manifest(value: &Json, app: bool) -> Result<Manifest, String> {
         Some(Json::Text(name)) => name.clone(),
         _ => unreachable!(),
     };
-    Ok(Manifest { name, version, require, files, style, internal, main, skelpy, json: m.clone() })
+    Ok(Manifest { name, version, require, files, style, internal, main, language, skelpy, json: m.clone() })
 }
 
 // What a program's manufacturer says of it for its security report: each a text the report copies, and the standards

@@ -905,7 +905,7 @@ impl World {
             .map(|(name, seq)| record(vec![("name", Value::text(&**name)), ("seq", Value::Int(*seq))]))
             .collect();
         let declassify = std::mem::take(&mut self.turn.declassify);
-        let commit = Commit { at, as_, args, caller, ids_from, result, schedule, forgets, reads, gate_key, declassify };
+        let commit = Commit { at, args, caller, ids_from, result, schedule, forgets, reads, gate_key, declassify };
         let outcome = self.commit(commit, tells_before);
         Ok(outcome)
     }
@@ -931,8 +931,7 @@ impl World {
 
     #[allow(clippy::too_many_lines)]
     fn commit(&mut self, commit: Commit<'_>, tells_before: usize) -> Outcome {
-        let Commit { at, as_, args, caller, ids_from, result, mut schedule, forgets, reads, gate_key, declassify } =
-            commit;
+        let Commit { at, args, caller, ids_from, result, mut schedule, forgets, reads, gate_key, declassify } = commit;
         let c = self.c.clone();
         let code = &c.effects[at];
         // A message with a key that was sent before with the same arguments is not sent again; a call whose every
@@ -1145,9 +1144,6 @@ impl World {
         // The rows of a root of a domain this commit took away go with it, in events that follow it at once.
         self.clear_dropped_now();
         self.note_session(&code.name, None);
-        if let Some(state) = self.st.sessions.get_mut(as_) {
-            state.cursor = self.st.seq;
-        }
         self.remember(Outcome::Done(result))
     }
 
@@ -1337,7 +1333,6 @@ impl World {
 /// What a call hands its commit.
 struct Commit<'a> {
     at: usize,
-    as_: &'a str,
     args: &'a [Value],
     caller: &'a Value,
     ids_from: u32,

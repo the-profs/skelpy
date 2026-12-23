@@ -68,7 +68,12 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "view-markup",
-        r"^a view does not hold <| runs code, and a view acts by |is an address of the web, mailto:, or a path|is not an attribute a view writes|^when is part of an event's value|^</\S+> closes <|^<[^>]+> is not closed|^a <template> holds one element|follows an element with s-if|is not an event of a view|^s-live says how long|^s-model is of an input|^a screen is given nothing to show, and has no <slot>|^a text between single quotes|is not a character|^a view holds |^the block of Skelpy in a view|is not the name of a screen or a component|^an animation does not set an address|^an icon is one <svg> element",
+        r"^a view does not hold <| runs code, and a view acts by |is an address of the web, mailto:, or a path|is not an attribute a view writes|^when is part of an event's value|^</\S+> closes <|^<[^>]+> is not closed|^a <template> holds one element|follows an element with s-if|is not an event of a view|^s-live says how long|^s-model is of an input|^a screen is given nothing to show, and has no <slot>|^a text between single quotes|is not a character|^a view holds |^the block of Skelpy in a view|is not the name of a screen or a component|^an animation does not set an address|^an icon is one <svg> element|^this radio of \S+ does not say which value |^a <select multiple> holds many values|^a file a person chooses is not a value",
+        None,
+    ),
+    (
+        "flow-rows",
+        r" is given .+, which is on the device, and the server that finds its rows|, a list with no bound, and the server would keep rows for each$|, and a window holds at most \d+ rows drawn inside others$|is drawn with other arguments too, and s-scroll |, and s-scroll is around all of them$| alone does not say which rows it reads$",
         None,
     ),
     (
@@ -78,7 +83,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "view-texts",
-        r"^\S+ is in \S+ and not in \S+$|^\S+ has the hole \{\S+\} in |is not a key a view reads as t\.|has a brace that is not a hole|is not a map of keys to texts|^\S+\.json is not JSON|^\S+ has no text \S+$|^t\.\S+ has (no hole|the holes? )|is not named by its language|says texts once",
+        r"^\S+ is in \S+ and not in \S+$|^\S+ has the hole \{\S+\} in |is not a key a view reads as t\.|has a brace that is not a hole|is not a map of keys to texts|^\S+\.json is not JSON|^\S+ has no text \S+$|^t\.\S+ has (no hole|the holes? )|is not named by its language|says texts once| in \S+ is no form \S+ counts in$|, a form \S+ counts in$| does not say by which hole it is counted$|^t\.\S+ is counted by ",
         None,
     ),
     (
@@ -153,7 +158,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
         "wrong-kind",
-        r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, |, which is one value, and is written whole$|, and an input holds a Text, |, and a widget gives a number, |^an answer is read as a record, ",
+        r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, |, which is one value, and is written whole$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, ",
         None,
     ),
 ];
@@ -256,7 +261,11 @@ mod tests {
             ("prices is a map, which is one value, and is written whole", "wrong-kind"),
             ("a length of time is written here, and not worked out", "time"),
             ("for over notes needs a flow", "screen-reads-collection"),
-            ("q is Time, and an input holds a Text, a number, a Date, or a Duration", "wrong-kind"),
+            (
+                "q is Time, and a control holds a Text, a number, a Date, a Duration, a Bool, or a tag of an enum",
+                "wrong-kind",
+            ),
+            ("the choice \"Opne\" of state is not a Status", "wrong-kind"),
         ] {
             assert_eq!(kind_of(reason), Some(kind), "{reason}");
         }

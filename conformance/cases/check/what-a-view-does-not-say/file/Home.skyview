@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  local note = ""
+</skelpy>
+
+<template>
+  <main>
+    <label>File <input type="file" s-model="note" /></label>
+  </main>
+</template>

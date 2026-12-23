@@ -129,8 +129,10 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         control_port.map(|control| format!(",\"control\":{control}")).unwrap_or_default()
     );
     world.announce(&holder)?;
+    // A built server is named by itself, and `skelpy dev` by the program it serves while it is written.
     println!(
-        "skelpy dev{}{}{} on {where_}",
+        "{}{}{}{} on {where_}",
+        if opts.embedded { "skelpy" } else { "skelpy dev" },
         opts.file.as_deref().map(|file| format!(" {file}")).unwrap_or_default(),
         if opts.slow { " --slow" } else { "" },
         if opts.at.is_some() { " --at" } else { "" },

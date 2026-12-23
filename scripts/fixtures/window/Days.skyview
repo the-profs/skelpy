@@ -1,0 +1,20 @@
+<skelpy setup screen>
+  import app { page, by_day, last }
+  import widget Count from "widgets/count.js" { n: Int }
+</skelpy>
+
+<template>
+  <main>
+    <h1>Days</h1>
+    <button type="button" id="back" @click="back">Back</button>
+    <ul id="odd"><li s-for="r in by_day('odd') key r.id">{r.n}</li></ul>
+    <ul id="even"><li s-for="r in by_day('even') key r.id">{r.n}</li></ul>
+    <ul id="each">
+      <li s-for="o in page key o.id">
+        <button type="button" @click="last(o.id)">{o.n}</button>
+        <b s-for="r in by_day(o.day) key r.id">{r.n} </b>
+        <Count :n="o.n" title="count" />
+      </li>
+    </ul>
+  </main>
+</template>

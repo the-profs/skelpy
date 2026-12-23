@@ -1,6 +1,7 @@
 //! The pages a server sends, the headers of each, and the cookie of a device (docs/spec/protocols.md, "The routes", "A
 //! window", "The person of a device"): the same bytes as the first build sends.
 
+use skelpy_core::check::program::Program;
 use skelpy_core::url::{decode_component, encode_component};
 use std::fmt::Write as _;
 
@@ -149,11 +150,16 @@ pub struct Sheet {
 }
 
 /// The page every window opens: the stylesheets, the program's own and its packages' and then its views', in that
-/// order, the fonts its views name, loaded before the text so it does not change its face as the page opens, and, with
-/// `zones`, where the time zones are, for a program whose window reads one.
+/// order, the fonts its views name, loaded before the text so it does not change its face as the page opens, and, for
+/// a program whose window reads one, where the time zones are. Its title is the program's name, until a view gives it
+/// one, and its language the one the program says it is written in.
 #[must_use]
-pub fn page_html(sheets: &[Sheet], view_sheets: &[String], fonts: &[String], zones: bool) -> String {
-    let zones = if zones { format!(" data-zones=\"{ZONES_AT}\"") } else { String::new() };
+pub fn page_html(prog: &Program, sheets: &[Sheet]) -> String {
+    let (view_sheets, fonts) = (&prog.sheets, &prog.fonts);
+    let title = if prog.name.is_empty() { "skelpy" } else { &prog.name };
+    let title = title.replace('&', "&amp;").replace('<', "&lt;");
+    let lang = prog.language.as_ref().map(|language| format!("<html lang=\"{language}\">")).unwrap_or_default();
+    let zones = if prog.window_zones() { format!(" data-zones=\"{ZONES_AT}\"") } else { String::new() };
     let mut preload = String::new();
     for href in fonts {
         let kind = asset_type(href).unwrap_or("font/woff2");
@@ -164,7 +170,7 @@ pub fn page_html(sheets: &[Sheet], view_sheets: &[String], fonts: &[String], zon
         let _ = write!(links, "<link rel=\"stylesheet\" href=\"{href}\">");
     }
     format!(
-        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>skelpy</title>{preload}\n<style>\n@layer skelpy {{\n  #note {{ color: #666; }}\n  body:not(.slow) #note {{ display: none; }}\n}}\n</style>\n{links}\n<div id=\"app\"></div><p id=\"note\"></p>\n<script src=\"{RUNTIME}\"{zones}></script>"
+        "<!doctype html>{lang}<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title>{preload}\n<style>\n@layer skelpy {{\n  #skelpy-note {{ color: #666; }}\n  body:not(.slow) #skelpy-note {{ display: none; }}\n}}\n</style>\n{links}\n<div id=\"app\"></div><p id=\"skelpy-note\"></p>\n<script src=\"{RUNTIME}\"{zones}></script>"
     )
 }
 

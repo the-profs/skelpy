@@ -1,0 +1,7 @@
+<skelpy setup>
+  props(n: Int, of: Text)
+</skelpy>
+
+<template>
+  <b>{n + of}</b>
+</template>

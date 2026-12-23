@@ -3,6 +3,7 @@
 //! It reads each message of the server and says what happened, and writes the messages of the window, which the client
 //! sends on its connection; what a client draws is its own.
 
+use skelpy_core::bounds::{MESSAGE_BYTES, WINDOW_VALUE_MOST};
 use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
 use skelpy_core::value::delta::{apply_delta, is_delta};
@@ -40,6 +41,9 @@ pub struct Told {
     pub forgotten: bool,
 }
 
+/// The most bytes of what a window had set that it says when it connects again, so the message is one a server takes.
+const KEPT_MOST: usize = 1 << 20;
+
 /// What the last patch cost, which a page says under `--slow`.
 #[derive(Default)]
 pub struct Cost {
@@ -71,6 +75,12 @@ pub enum Happened {
         /// How the window moved there.
         how: String,
     },
+    /// The program was swapped under the window's connection: it says hello again, as when a connection opens.
+    Again,
+    /// The language the texts of the window are in now.
+    Language(String),
+    /// Under `skelpy dev`, what is wrong with the program as it is written now, or nothing once it is mended.
+    Mistake(String),
     /// The program said where the focus goes: the value whose input takes it.
     Focus(String),
     /// The program scrolled the window of a flow: to its bottom or its top.
@@ -124,13 +134,29 @@ pub struct Session {
     open_effects: HashSet<String>,
     pending: Vec<Pending>,
     unanswered: HashMap<String, Vec<Value>>,
-    kept: Vec<(String, Value)>,
+    /// What a page loaded before this one had set, until the first screen is here.
+    before: Vec<(String, Value)>,
+    /// The names the screen keeps for the window, each `local` and `presence`, and those whose value is no longer the
+    /// one the screen starts them at, which a new connection gives them again.
+    keeps: HashSet<String>,
+    changed: Vec<String>,
+    /// Of a `presence`, what this window holds, where the name reads true because another window's is.
+    own: HashMap<String, Value>,
     drawn: String,
     page_version: String,
     shown_screen: String,
     shown_path: String,
     languages: Vec<String>,
+    /// Where the person moved the window of each flow, and where the window of a flow `from end` they did not move is.
     flows: HashMap<String, i64>,
+    starts: HashMap<String, i64>,
+    /// The moves not answered yet, each its flow's last, by its turn; how many there were; and the flows whose window is
+    /// known to be the last of their rows.
+    moving: HashMap<String, i64>,
+    moves: i64,
+    ends: HashSet<String>,
+    /// Where the person went while the server was lost, which is asked for once it is back.
+    went: Option<Value>,
     typed: i64,
     calls: u64,
     seed: String,
@@ -181,7 +207,7 @@ impl Session {
     /// own for the ids of its calls, which no other window's share.
     #[must_use]
     pub fn new(kept: &[u8], seed: &str) -> Session {
-        let kept = match codec::decode(kept) {
+        let before = match codec::decode(kept) {
             Ok(Value::Rec(rec)) => rec.iter().map(|(name, value)| (name.to_string(), value.clone())).collect(),
             _ => Vec::new(),
         };
@@ -199,13 +225,21 @@ impl Session {
             open_effects: HashSet::new(),
             pending: Vec::new(),
             unanswered: HashMap::new(),
-            kept,
+            before,
+            keeps: HashSet::new(),
+            changed: Vec::new(),
+            own: HashMap::new(),
             drawn: String::new(),
             page_version: String::new(),
             shown_screen: String::new(),
             shown_path: String::new(),
             languages: Vec::new(),
             flows: HashMap::new(),
+            starts: HashMap::new(),
+            moving: HashMap::new(),
+            moves: 0,
+            ends: HashSet::new(),
+            went: None,
             typed: 0,
             calls: 0,
             seed: seed.to_string(),
@@ -218,10 +252,28 @@ impl Session {
         std::mem::take(&mut self.sent)
     }
 
-    fn send(&mut self, message: &Value) {
-        if let Ok(bytes) = codec::encode(message) {
-            self.sent.push(bytes);
+    // Whether a message goes: one larger than the server reads would close the connection, and close it again each time
+    // it is sent anew.
+    fn send(&mut self, message: &Value) -> bool {
+        match codec::encode(message) {
+            Ok(bytes) if bytes.len() <= MESSAGE_BYTES => {
+                self.sent.push(bytes);
+                true
+            }
+            _ => false,
         }
+    }
+
+    /// Whether a value is one a window may keep, by its size: the server closes a window that sets a larger one.
+    #[must_use]
+    pub fn keepable(value: &Value) -> bool {
+        codec::size(value).is_ok_and(|size| size <= WINDOW_VALUE_MOST)
+    }
+
+    /// Whether any call is on its way.
+    #[must_use]
+    pub fn calling(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     /// Whether a call of an effect is on its way, or the server says one is.
@@ -230,19 +282,39 @@ impl Session {
         self.pending.iter().any(|item| item.name == name) || self.open_effects.contains(name)
     }
 
-    fn kept_value(&self) -> Value {
-        Value::Rec(Rec::sorted(
-            self.kept.iter().map(|(name, value)| (Arc::from(name.as_str()), value.clone())).collect(),
-        ))
+    // What the window itself holds of a name its screen keeps.
+    fn held(&self, name: &str) -> Option<&Value> {
+        self.own.get(name).or_else(|| self.env.get(name))
     }
 
-    /// The connection opened: the window says where it is, which languages its person prefers, what it set, and the
-    /// version of what it drew, and sends again the calls still on their way.
+    // What the window holds that its screen does not start with, for a new connection or the page loaded next.
+    fn kept_value(&self) -> Value {
+        let mut size = 0;
+        let held = self.changed.iter().filter_map(|name| Some((name.as_str(), self.held(name)?)));
+        let kept = self.before.iter().map(|(name, value)| (name.as_str(), value)).chain(held).filter(|(_, value)| {
+            size += codec::size(value).unwrap_or(KEPT_MOST);
+            size <= KEPT_MOST
+        });
+        Value::Rec(Rec::sorted(kept.map(|(name, value)| (Arc::from(name), value.clone())).collect()))
+    }
+
+    // A name whose value the screen no longer starts with.
+    fn note_changed(&mut self, name: &str) {
+        if !self.changed.iter().any(|held| held == name) {
+            self.changed.push(name.to_string());
+        }
+    }
+
+    /// The connection opened: the window says where it is, which languages its person prefers, what it set, where it
+    /// moved each flow, and the version of what it drew, and sends again the calls still on their way, and then where
+    /// the person went meanwhile.
     pub fn opened(&mut self, path: &str, trail: &[String], languages: &[String]) {
         self.offline = false;
         self.languages = languages.to_vec();
         // What the window set on the connection that closed was taken or lost there; the snapshot says which.
         self.unanswered.clear();
+        self.moving.clear();
+        let scrolls = self.flows.iter().map(|(flow, at)| (Arc::from(flow.as_str()), Value::Int(*at))).collect();
         let hello = record(vec![
             ("k", Value::text("hello")),
             ("seq", Value::Int(self.seq)),
@@ -251,12 +323,16 @@ impl Session {
             ("trail", texts(trail)),
             ("languages", texts(languages)),
             ("kept", self.kept_value()),
+            ("scrolls", Value::Rec(Rec::sorted(scrolls))),
             ("drawn", Value::text(self.drawn.as_str())),
             ("page", Value::text(self.page_version.as_str())),
         ]);
         self.send(&hello);
         for call in self.pending.clone() {
             self.dispatch(&call);
+        }
+        if let Some(went) = self.went.take() {
+            self.send(&went);
         }
     }
 
@@ -306,6 +382,8 @@ impl Session {
                     happened.push(Happened::Reload(bytes));
                 }
             }
+            "again" => happened.push(Happened::Again),
+            "mistake" => happened.push(Happened::Mistake(text_of(msg.field("said")).to_string())),
             "snap" | "patch" => self.view(&kind, &msg, &mut happened),
             "tell" => self.tell(&msg, &mut happened),
             "ok" | "fail" => {
@@ -348,8 +426,12 @@ impl Session {
             // The first screen is where the page loaded, and the browser puts the focus there itself.
             if !self.shown_path.is_empty() && place != self.shown_path {
                 self.arrived = true;
-                // At another place the window's values start again.
-                self.kept.clear();
+                // At another place the window's values start again, and a form sent from the place before is gone.
+                self.changed.clear();
+                self.env = Map::default();
+                for call in &mut self.pending {
+                    call.from = None;
+                }
             }
             self.shown_screen = screen;
             self.shown_path = place;
@@ -380,29 +462,22 @@ impl Session {
             if matches!(msg.field("audit"), Some(Value::Bool(_))) {
                 self.told.audits = true;
             }
-            // A snapshot is the window's values whole, as at a new place, where it set nothing yet.
-            self.unanswered.clear();
-            self.env = match msg.field("env") {
-                Some(Value::Rec(rec)) => rec.iter().map(|(name, value)| (name.to_string(), value.clone())).collect(),
-                _ => Map::default(),
-            };
+            self.take_values(msg);
             self.ui = msg.field("ui").cloned().unwrap_or_else(|| Value::List(Vec::new().into()));
             self.pures = msg.field("pures").cloned().unwrap_or(Value::None);
             self.has_view = true;
             happened.push(Happened::Snapshot);
         } else if let Some(Value::Rec(changed)) = msg.field("changed") {
-            for (key, value) in changed.iter() {
-                if own_newer(&mut self.unanswered, key, value) {
-                    continue;
-                }
-                self.put(key, value);
-            }
+            self.take_changes(changed, msg);
         }
         // The texts of the window's language, sent when it opens and when its language changes.
         if let Some(Value::Rec(said)) = msg.field("texts") {
             for (key, value) in said.iter() {
                 self.put(key, value);
             }
+        }
+        if let Some(Value::Text(language)) = msg.field("language") {
+            happened.push(Happened::Language(language.to_string()));
         }
         if let Some(Value::List(open)) = msg.field("open") {
             self.open_effects = open
@@ -413,14 +488,100 @@ impl Session {
         if let Some(Value::Bool(flag)) = msg.field("forgotten") {
             self.told.forgotten = *flag;
         }
-        if let Some(Value::Rec(scrolls)) = msg.field("scrolls") {
-            for (name, value) in scrolls.iter() {
-                if let Value::Int(offset) = value {
-                    self.flows.insert(name.to_string(), *offset);
+        self.take_scrolls(msg);
+        happened.push(Happened::Changed);
+    }
+
+    // The values of a snapshot, in place of those the window had.
+    fn take_values(&mut self, msg: &Value) {
+        // A snapshot is the window's values whole, as at a new place, where it set nothing yet.
+        self.unanswered.clear();
+        let env = match msg.field("env") {
+            Some(Value::Rec(rec)) => rec.iter().map(|(name, value)| (name.to_string(), value.clone())).collect(),
+            _ => Map::default(),
+        };
+        let before = std::mem::replace(&mut self.env, env);
+        self.keeps =
+            msg.field("keeps").map(|names| names.items().iter().map(Value::show).collect()).unwrap_or_default();
+        for (name, _) in std::mem::take(&mut self.before) {
+            self.note_changed(&name);
+        }
+        // The program set some while the window was not told, as when it was hidden.
+        for name in self.keeps.clone() {
+            if before.get(&name).is_some_and(|was| self.env.get(&name) != Some(was)) {
+                self.note_changed(&name);
+            }
+        }
+        self.own.clear();
+        self.take_own(msg);
+    }
+
+    // The values of a patch, but those the window set since it was made.
+    fn take_changes(&mut self, changed: &Rec, msg: &Value) {
+        for (key, value) in changed.iter() {
+            // Of a presence, what the window set is answered by what the window holds, and not by what it reads.
+            let own = msg.field("own").and_then(|own| own.field(key));
+            if own_newer(&mut self.unanswered, key, own.unwrap_or(value)) {
+                continue;
+            }
+            self.own.remove(&**key);
+            if self.keeps.contains(&**key) {
+                self.note_changed(key);
+            }
+            // The rows of a flow the window draws no more.
+            if value == &Value::None && key.contains('=') {
+                self.env.remove(&**key);
+                self.flows.remove(&**key);
+            } else {
+                self.put(key, value);
+            }
+            if !self.moving.contains_key(&**key) {
+                self.ends.remove(&**key);
+            }
+        }
+        self.take_own(msg);
+    }
+
+    // Of the presences whose name reads true because another window's is, what this window holds.
+    fn take_own(&mut self, msg: &Value) {
+        if let Some(Value::Rec(own)) = msg.field("own") {
+            for (name, value) in own.iter() {
+                if !self.unanswered.contains_key(&**name) {
+                    self.own.insert(name.to_string(), value.clone());
                 }
             }
         }
-        happened.push(Happened::Changed);
+    }
+
+    // Where the window of each flow is, as the server says it; but where the person moved one since, it is where they
+    // moved it until the server answers that move.
+    fn take_scrolls(&mut self, msg: &Value) {
+        let read = |name: &str| -> HashMap<String, i64> {
+            let Some(Value::Rec(rows)) = msg.field(name) else { return HashMap::new() };
+            let at = |value: &Value| if let Value::Int(at) = value { Some(*at) } else { None };
+            rows.iter().filter_map(|(flow, held)| Some((flow.to_string(), at(held)?))).collect()
+        };
+        if let Some(Value::Int(turn)) = msg.field("turn")
+            && let Some((flow, _)) = self.moving.iter().find(|(_, held)| **held == *turn)
+        {
+            let flow = flow.clone();
+            self.moving.remove(&flow);
+            // Put before where it was asked to be, it is at the end of its rows.
+            let (asked, scrolls, starts) = (self.offset(&flow), read("scrolls"), read("starts"));
+            if scrolls.get(&flow).or(starts.get(&flow)).is_some_and(|at| *at < asked) {
+                self.ends.insert(flow);
+            } else {
+                self.ends.remove(&flow);
+            }
+        }
+        let mut scrolls = read("scrolls");
+        for flow in self.moving.keys() {
+            if let Some(at) = self.flows.get(flow) {
+                scrolls.insert(flow.clone(), *at);
+            }
+        }
+        self.flows = scrolls;
+        self.starts = read("starts");
     }
 
     fn put(&mut self, key: &str, value: &Value) {
@@ -489,7 +650,13 @@ impl Session {
     /// Where the window of a flow is.
     #[must_use]
     pub fn offset(&self, flow: &str) -> i64 {
-        self.flows.get(flow).copied().unwrap_or(0)
+        self.flows.get(flow).or_else(|| self.starts.get(flow)).copied().unwrap_or(0)
+    }
+
+    /// Whether the window of a flow is known to show the last of its rows, so it moves no further down.
+    #[must_use]
+    pub fn ended(&self, flow: &str) -> bool {
+        self.ends.contains(flow)
     }
 
     /// The window of a flow moved by the person: the server is told, and sends the rows there.
@@ -499,29 +666,43 @@ impl Session {
             return;
         }
         self.flows.insert(flow.to_string(), offset);
-        let message =
-            record(vec![("k", Value::text("scroll")), ("flow", Value::text(flow)), ("offset", Value::Int(offset))]);
+        self.moves += 1;
+        self.moving.insert(flow.to_string(), self.moves);
+        let message = record(vec![
+            ("k", Value::text("scroll")),
+            ("at", Value::text(self.shown_path.as_str())),
+            ("flow", Value::text(flow)),
+            ("offset", Value::Int(offset)),
+            ("turn", Value::Int(self.moves)),
+        ]);
         self.send(&message);
     }
 
     /// A value the window sets, shown at once, and the window's until the server answers it: what the server says of
-    /// the value before then is older, and is not taken.
+    /// the value before then is older, and is not taken. A value it holds already is not said again.
     pub fn assign(&mut self, name: &str, value: Value) {
+        if self.held(name) == Some(&value) {
+            return;
+        }
+        self.own.remove(name);
         self.env.insert(name.to_string(), value.clone());
         self.unanswered.entry(name.to_string()).or_default().push(value.clone());
-        match self.kept.iter_mut().find(|(held, _)| held == name) {
-            Some(slot) => slot.1 = value.clone(),
-            None => self.kept.push((name.to_string(), value.clone())),
-        }
-        let message = record(vec![("k", Value::text("assign")), ("name", Value::text(name)), ("value", value)]);
+        self.note_changed(name);
+        let message = record(vec![
+            ("k", Value::text("assign")),
+            ("at", Value::text(self.shown_path.as_str())),
+            ("name", Value::text(name)),
+            ("value", value),
+        ]);
         self.send(&message);
     }
 
     /// A call of an effect with its arguments: `live` names the input it is typed into, whose newer call overtakes it,
-    /// and `from` what the client sent it from.
-    pub fn call(&mut self, name: &str, args: Value, live: Option<&str>, from: Option<u32>) {
+    /// and `from` what the client sent it from. False for one whose arguments are more than the server reads, which is
+    /// refused here as the server would refuse it.
+    pub fn call(&mut self, name: &str, args: Value, live: Option<&str>, from: Option<u32>) -> bool {
         if name.is_empty() {
-            return;
+            return false;
         }
         // A new call of the effect clears why the last one was refused.
         self.env.insert(format!("refusal:{name}"), Value::None);
@@ -541,8 +722,14 @@ impl Session {
         self.calls += 1;
         let id = format!("{}-{}", self.seed, self.calls);
         let item = Pending { id, name: name.to_string(), args, field, generation, from };
-        self.dispatch(&item);
-        self.pending.push(item);
+        let sent = self.dispatch(&item);
+        if sent {
+            self.pending.push(item);
+        } else {
+            self.env.insert(format!("refusal:{name}"), Value::Some(Arc::new(Value::text("unavailable"))));
+            self.status = "unavailable".into();
+        }
+        sent
     }
 
     /// `go` to a screen, with its arguments and where it opens.
@@ -551,15 +738,24 @@ impl Session {
         if let Some(place) = place {
             fields.push(("in", place));
         }
-        self.send(&record(fields));
+        self.move_to(record(fields));
     }
 
     /// `back`.
     pub fn back(&mut self) {
-        self.send(&record(vec![("k", Value::text("back"))]));
+        self.move_to(record(vec![("k", Value::text("back"))]));
     }
 
-    fn dispatch(&mut self, item: &Pending) {
+    // A move asked of the server, or once it is back when it is lost: the last one the person asked for.
+    fn move_to(&mut self, message: Value) {
+        if self.offline {
+            self.went = Some(message);
+        } else {
+            self.send(&message);
+        }
+    }
+
+    fn dispatch(&mut self, item: &Pending) -> bool {
         let message = record(vec![
             ("k", Value::text("call")),
             ("id", Value::text(item.id.as_str())),
@@ -568,7 +764,7 @@ impl Session {
             ("field", Value::text(item.field.as_str())),
             ("gen", Value::Int(item.generation)),
         ]);
-        self.send(&message);
+        self.send(&message)
     }
 }
 
@@ -630,5 +826,32 @@ mod tests {
         let patch = record(vec![("k", Value::text("patch")), ("changed", record(vec![("down", delta)]))]);
         session.receive(&codec::encode(&patch).unwrap());
         assert_eq!(session.env.get("down"), Some(&after));
+    }
+
+    fn receive(session: &mut Session, fields: Vec<(&str, Value)>) {
+        session.receive(&codec::encode(&record(fields)).unwrap());
+    }
+
+    #[test]
+    fn a_flow_the_person_moves_stays_where_they_moved_it_until_that_move_is_answered() {
+        let mut session = Session::new(&[], "s");
+        let at = |n: i64| record(vec![("all", Value::Int(n))]);
+        session.move_window("all", 10);
+        session.move_window("all", 20);
+        // The answer to the move before is older than the last.
+        receive(&mut session, vec![("k", Value::text("patch")), ("turn", Value::Int(1)), ("scrolls", at(10))]);
+        assert_eq!((session.offset("all"), session.ended("all")), (20, false));
+        // Put before where it was asked to be, it shows the last of its rows.
+        receive(&mut session, vec![("k", Value::text("patch")), ("turn", Value::Int(2)), ("scrolls", at(15))]);
+        assert_eq!((session.offset("all"), session.ended("all")), (15, true));
+    }
+
+    #[test]
+    fn a_call_larger_than_the_server_reads_is_refused_in_the_window_and_never_sent() {
+        let mut session = Session::new(&[], "s");
+        let args = Value::List(vec![Value::text("x".repeat(MESSAGE_BYTES))].into());
+        assert!(!session.call("save", args, None, None));
+        assert!(session.take_sent().is_empty() && !session.calling());
+        assert_eq!(session.env.get("refusal:save"), Some(&Value::Some(Arc::new(Value::text("unavailable")))));
     }
 }

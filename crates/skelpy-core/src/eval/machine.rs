@@ -423,7 +423,24 @@ impl Machine {
                     let phrase = &code.phrases[phrase as usize];
                     let mut out = String::new();
                     let key = Global { at: phrase.key, name: &code.globals()[phrase.key as usize] };
-                    if let Some(Value::List(parts)) = run.names.value(key).cloned() {
+                    let text = match run.names.value(key).cloned() {
+                        // Of a text counted by an argument, the one of the form its number is counted in.
+                        Some(Value::Rec(counted)) => {
+                            let by = match counted.get("by") {
+                                Some(Value::Int(by)) => usize::try_from(*by).ok().and_then(|by| phrase.args.get(by)),
+                                _ => None,
+                            };
+                            let mut form = "other";
+                            if let (Some((start, stop)), Some(Value::Text(language))) = (by, counted.get("language")) {
+                                self.exec(run, at, *start, *stop)?;
+                                let shown = self.frames[at.base + usize::from(phrase.arg)].show();
+                                form = crate::plural::form(language, &shown);
+                            }
+                            counted.get("forms").and_then(|forms| forms.field(form).or(forms.field("other"))).cloned()
+                        }
+                        text => text,
+                    };
+                    if let Some(Value::List(parts)) = text {
                         for part in parts.iter() {
                             match part {
                                 // An argument the text names and the call does not give shows nothing.

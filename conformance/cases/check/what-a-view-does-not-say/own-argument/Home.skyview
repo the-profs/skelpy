@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { by_day }
+  own day = "mon"
+</skelpy>
+
+<template>
+  <main>
+    <p s-for="r in by_day(day) key r.id">{r.day}</p>
+  </main>
+</template>

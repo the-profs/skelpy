@@ -244,6 +244,11 @@ impl Host {
         {
             self.broadcast(false, None);
         }
+        // The presences the windows set, in one patch for each screen.
+        for screen in self.world.take_presences() {
+            self.world.presence_moved(std::slice::from_ref(&screen));
+            self.broadcast(false, Some(&screen));
+        }
         for (to, out) in self.out.drain(..).chain(self.after.drain(..)) {
             let _ = to.send(out);
         }
@@ -335,18 +340,20 @@ impl Host {
 
     /// The page every window opens.
     pub(crate) fn page_html(&self) -> String {
-        let prog = self.world.program();
-        page::page_html(&self.sheets(), &prog.sheets, &prog.fonts, prog.window_zones())
+        page::page_html(self.world.program(), &self.sheets())
     }
 
-    // The version of the page a window loaded, its runtime and its look, and of the program's screens as it draws them.
+    // The version of the page a window loaded, its runtime and its look, with the stylesheets served at an address that
+    // does not change with them, and of the program's screens as it draws them.
     fn versions(&mut self) -> (String, String) {
         let prog = self.world.shared_program().clone();
+        let styles: Vec<String> = self.sheets().into_iter().map(|sheet| sheet.text).collect();
         let page = digest(&format!(
-            "{}\0{}\0{}",
+            "{}\0{}\0{}\0{}",
             skelpy_core::VERSION,
             if self.opts.embedded { std::str::from_utf8(page::RUNTIME_JS.plain).unwrap_or("") } else { "" },
-            self.page_html()
+            self.page_html(),
+            styles.join("\0")
         ));
         if let Some((held, held_page, drawn)) = &self.versions
             && Arc::ptr_eq(held, &prog)
@@ -423,8 +430,9 @@ impl Host {
                 self.broadcast(false, Some(&screen));
             }
             "resume" => {
-                let resumed = self.world.resume(name)?;
-                self.send(name, &resumed);
+                if let Some(resumed) = self.world.resume(name)? {
+                    self.send(name, &resumed);
+                }
                 // A window that wakes is there again for the others on its screen.
                 self.arrived(name);
             }
@@ -462,9 +470,16 @@ impl Host {
                 self.world.audit(&screen, &texts(msg, "lines"));
             }
             "scroll" => {
+                if !self.is_at(name, msg) {
+                    return Ok(());
+                }
                 self.world.set_scroll(name, text(msg, "flow"), int(msg, "offset"))?;
-                let snapshot = self.world.snapshot(name, false)?;
-                self.send(name, &snapshot);
+                let mut patch = self.world.snapshot(name, false)?;
+                // The window knows its move by the turn it said, as it may have moved again since.
+                if let Some(turn @ Value::Int(_)) = msg.field("turn") {
+                    patch = with(patch, "turn", turn.clone());
+                }
+                self.send(name, &patch);
             }
             "call" => {
                 let field = text(msg, "field");
@@ -475,6 +490,10 @@ impl Host {
                 }
             }
             "assign" => {
+                // Set at a place the window was sent away from meanwhile, it is of nothing the window keeps now.
+                if !self.is_at(name, msg) {
+                    return Ok(());
+                }
                 let field = text(msg, "name");
                 let value = msg.field("value").cloned().unwrap_or(Value::None);
                 if let Some(wrong) = self.world.window_value_error(name, field, &value) {
@@ -489,10 +508,8 @@ impl Host {
                     self.note_live(name, field, typed);
                 }
                 self.world.set_local(name, field, value)?;
-                if self.world.has_presence(name, field) {
-                    let screen = self.world.screen_name(name);
-                    self.broadcast(false, Some(&screen));
-                } else {
+                // A presence goes to every window on the screen at the end of the turn, to this one with them.
+                if !self.world.has_presence(name, field) {
                     let snapshot = self.world.snapshot(name, false)?;
                     self.send(name, &snapshot);
                 }
@@ -500,6 +517,12 @@ impl Host {
             _ => {}
         }
         Ok(())
+    }
+
+    // Whether a window is where it was when it sent a message, by the address the message says.
+    fn is_at(&self, name: &str, msg: &Value) -> bool {
+        let at = text(msg, "at");
+        at.is_empty() || at == self.world.place_of(name)
     }
 
     // A window says it is here: a page of another version is loaded again, keeping what it had set for the new one
@@ -539,6 +562,13 @@ impl Host {
                     self.world.set_local(name, local, value.clone())?;
                 }
             }
+        }
+        if opened && let Some(Value::Rec(places)) = msg.field("scrolls") {
+            let places: Vec<(Arc<str>, i64)> = places
+                .iter()
+                .filter_map(|(flow, at)| if let Value::Int(at) = at { Some((flow.clone(), *at)) } else { None })
+                .collect();
+            self.world.scrolled_to(name, &places);
         }
         let said_drawn = text(msg, "drawn");
         let same = said_drawn.is_empty() || said_drawn == drawn;
@@ -685,6 +715,10 @@ impl Host {
             let snapshot = navigated(self.world.snapshot(name, true)?, "push");
             self.send(name, &snapshot);
             self.moved_from(name, screen, place);
+        } else if self.world.has_own(name) && !(self.merging && self.turn_from != Some(self.world.seq())) {
+            // What the call set of the window alone, when no commit of the turn is still to tell it.
+            let patch = self.world.snapshot(name, false)?;
+            self.send(name, &patch);
         }
         let failure = match outcome {
             Outcome::Failed(said) | Outcome::Rejected(said) => said.as_str(),

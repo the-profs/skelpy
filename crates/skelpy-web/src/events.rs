@@ -3,10 +3,10 @@
 //! what; the window does what the element was drawn to do, with the names it was drawn inside.
 
 use crate::ops;
-use crate::page::Kind;
 use crate::paint::shown;
 use crate::window::Window;
 use skelpy_client::holes::Binding;
+use skelpy_client::session::Session;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::number::Number;
 use skelpy_core::value::{Value, unbase64};
@@ -48,35 +48,45 @@ fn widget_value(kind: &str, raw: &Json) -> Option<Value> {
 }
 
 impl Window {
-    /// What an input bound by `s-model` holds, kept as its local or own value: false when it is not a value of its
-    /// kind, which the input says, and nothing is kept.
-    pub fn model(&mut self, id: u32, typed: &str) -> bool {
-        let Some(node) = self.page.nodes.get(&id) else { return true };
-        let Some(model @ Value::Rec(_)) = node.spec.field("model") else { return true };
-        let name = text_of(Some(model), "name").to_string();
-        let kind = text_of(Some(model), "kind");
-        let value = if kind == "Text" {
-            Value::text(typed)
-        } else {
-            let Some(value) = Value::typed(kind, typed.trim()) else {
-                if let Some(node) = self.page.nodes.get_mut(&id)
-                    && !node.invalid
-                {
-                    node.invalid = true;
-                    self.ops.flag(ops::INVALID, id, true);
-                }
-                return false;
-            };
-            value
+    /// What a control a person changed holds, kept as the local or own value `s-model` binds it to. One that is not a
+    /// value of its kind, or is more than a window keeps, is said by the control, and nothing is kept.
+    pub fn model(&mut self, id: u32, typed: &str) {
+        self.page.touch(id);
+        let Some(node) = self.page.nodes.get(&id) else { return };
+        let Some(model @ Value::Rec(_)) = node.spec.field("model") else {
+            // What the template says the control holds is shown again, unless what the change does says otherwise.
+            self.ops.bare(ops::PAINT);
+            return;
         };
-        if let Some(node) = self.page.nodes.get_mut(&id)
-            && node.invalid
-        {
-            node.invalid = false;
-            self.ops.flag(ops::INVALID, id, false);
+        let name = text_of(Some(model), "name").to_string();
+        let value = match text_of(Some(model), "kind") {
+            "Text" => Some(Value::text(typed)),
+            "Tag" => {
+                let tags = list_of(Some(model), "tags");
+                Value::tag_of(
+                    tags.iter().filter_map(|tag| if let Value::Text(tag) = tag { Some(&**tag) } else { None }),
+                    typed,
+                )
+            }
+            kind => Value::typed(kind, typed.trim()),
+        };
+        let own = self.own_of(id, &name);
+        let value = value.filter(|value| own.is_some() || Session::keepable(value));
+        // The input shows what was typed until the value it is bound to is another than this.
+        let held = match &own {
+            Some(own) => self.owns.get(own),
+            None => self.session.env.get(&name),
+        };
+        let given = value.as_ref().or(held).map(shown);
+        let Some(node) = self.page.nodes.get_mut(&id) else { return };
+        node.given = given;
+        if node.invalid != value.is_none() {
+            node.invalid = value.is_none();
+            self.ops.flag(ops::INVALID, id, value.is_none());
         }
-        self.keep(id, &name, value);
-        true
+        if let Some(value) = value {
+            self.keep(id, &name, value);
+        }
     }
 
     // A value set by the window: an own value stays on the device, and a local is told to the server.
@@ -103,6 +113,17 @@ impl Window {
             return false;
         };
         let handled = matches!(event, "enter" | "click");
+        // What an input does with what it holds waits until it holds a value of its kind.
+        if node.invalid && matches!(event, "enter" | "change" | "input") {
+            return handled;
+        }
+        if event == "submit"
+            && let Some(wrong) = self.page.wrong_in(id)
+        {
+            self.ops.node(ops::FOCUS, wrong, &[]);
+            return handled;
+        }
+        let Some(node) = self.page.nodes.get(&id) else { return handled };
         let captured = node.captured.clone();
         // An event with `when` does nothing while its condition does not hold.
         if let Some(when) = on.field("when")
@@ -133,8 +154,8 @@ impl Window {
                 self.ops.node(ops::FOCUS, wrong, &[]);
                 return handled;
             }
-            self.page.form_out(form, true);
-            self.call(&action, None, &captured, Some(form));
+            let sent = self.call(&action, None, &captured, Some(form));
+            self.page.form_out(form, sent);
             return handled;
         }
         let live = if event == "input" { Some(self.typed_name(id)) } else { None };
@@ -164,7 +185,9 @@ impl Window {
                 let place = action.field("in").map(|place| self.value_in(Some(place), captured));
                 self.session.go(text_of(Some(action), "name"), args, place);
             }
-            "call" => self.call(action, live, captured, None),
+            "call" => {
+                self.call(action, live, captured, None);
+            }
             "assign" => {
                 let value = self.value_in(action.field("expr"), captured);
                 self.assign(text_of(Some(action), "name"), value);
@@ -173,11 +196,12 @@ impl Window {
         }
     }
 
-    // A call of an effect, as an action makes it, from the form it is sent from.
-    fn call(&mut self, action: &Value, live: Option<&str>, captured: &[Binding], form: Option<u32>) {
+    // A call of an effect, as an action makes it, from the form it is sent from: whether it is sent.
+    fn call(&mut self, action: &Value, live: Option<&str>, captured: &[Binding], form: Option<u32>) -> bool {
         let args = self.args_in(action, captured);
-        self.session.call(text_of(Some(action), "name"), args, live, form);
+        let sent = self.session.call(text_of(Some(action), "name"), args, live, form);
         self.ops.bare(ops::PAINT);
+        sent
     }
 
     /// The inputs of a form cleared, when its call commits: each own value or local it resets, to its value again.
@@ -191,15 +215,17 @@ impl Window {
             let input = inputs.iter().copied().find(|input| self.page.model_name(*input) == name).unwrap_or(form);
             let captured = self.page.captured(input);
             let init = self.value_in(reset.field("init"), &captured);
-            self.keep(input, &name, init.clone());
-            // The input is emptied even while it has the focus, which a paint leaves alone.
-            let is_input = self.page.nodes.get(&input).is_some_and(|node| {
-                matches!(node.kind, Kind::Element { .. }) && matches!(node.tag(), "input" | "textarea" | "select")
-            });
-            if is_input {
-                self.ops.node(ops::VALUE, input, &[&shown(&init)]);
+            self.keep(input, &name, init);
+        }
+        // Every input of the form shows its value again, also one that held what is not of its kind.
+        for input in inputs {
+            let Some(node) = self.page.nodes.get_mut(&input) else { continue };
+            node.given = None;
+            if std::mem::take(&mut node.invalid) {
+                self.ops.flag(ops::INVALID, input, false);
             }
         }
+        self.ops.bare(ops::PAINT);
     }
 
     /// An event a widget gave: one its import declares, with a value of each kind its parameters say, as JSON, or
@@ -238,7 +264,7 @@ impl Window {
         }
     }
 
-    fn warn(&mut self, line: &str) {
+    pub(crate) fn warn(&mut self, line: &str) {
         self.ops.texts(ops::LOG, &["warn", &format!("skelpy: {line}")]);
     }
 }

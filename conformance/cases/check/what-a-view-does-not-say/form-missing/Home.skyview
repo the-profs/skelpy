@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  texts "i18n/pl.json"
+  local n = 1
+</skelpy>
+
+<template>
+  <main>
+    <p>{t.tables(n)}</p>
+  </main>
+</template>

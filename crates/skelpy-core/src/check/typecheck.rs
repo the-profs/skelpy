@@ -9,6 +9,7 @@
 //! each screen keeps for its window. A step of a path and an element, which have no id, are named by where they are
 //! while the checker reads, which nothing moves until what it found is written.
 
+use super::control::control_kind;
 use super::expr::{is_database, second_statement};
 use super::library::{Method, Takes, asked, gives, is_asked, library};
 use super::personal::personal_access;
@@ -19,14 +20,16 @@ use super::types::{
     ANY_SOURCE, KINDS, Marks, Ty, TyKind, Whose, each, fits, join, mixed_source, show, show_marked, unpersonal,
 };
 use super::value_kind::type_of;
-use super::walk::{any_stmt, children, each_stmt, inner_blocks, inner_uis_mut, walk_expr, walk_stmts, walk_ui};
+use super::walk::{
+    any_stmt, children, each_stmt, each_ui, inner_blocks, inner_uis_mut, walk_expr, walk_stmts, walk_ui,
+};
 use crate::bounds::FOR_ITEMS_MOST;
 use crate::errors::suggest::{did_you_mean, slip, slip_in_file};
 use crate::errors::{CompileError, Found, Replace, Result, Span};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    self, Action, Aggregate, El, Expr, ExprKind, Form, ItemKind, Param, Part, Path, Pattern, SType, Source, Step, Stmt,
-    StmtKind, TUPLE, Ui, UiKind, Unop,
+    self, Action, Aggregate, El, Expr, ExprKind, Form, ItemKind, ModelKind, Param, Part, Path, Pattern, SType, Source,
+    Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
 };
 use crate::syntax::show::{show_expr, show_type};
 use crate::value::Value;
@@ -354,7 +357,7 @@ struct Notes {
     rec: HashMap<u32, Option<String>>,
     blank: HashMap<u32, Expr>,
     step_rec: HashMap<usize, Option<String>>,
-    model_kind: HashMap<usize, &'static str>,
+    model_kind: HashMap<usize, ModelKind>,
     // The value of each number written whose kind is not `Int`, and of a sum without a start the zero it starts from.
     number: HashMap<u32, Value>,
     // What is wrong with the numbers written, by the expression: said once every place has said its kind.
@@ -399,6 +402,8 @@ struct Checker<'a> {
     screen_name: String,
     // The own values of the screen being checked, which its actions set as they set a local.
     owns: Ordered<Ty>,
+    // The actions the component being checked alone is given, which it calls by their names.
+    given_actions: HashSet<String>,
     // What an effect gives to a window name with `=`, checked when every screen has said what it keeps.
     assigns: Vec<(String, Ty, &'a Expr, String)>,
     // The pures being typed, so that one that calls itself, which does not compile, does not type itself again.
@@ -452,6 +457,7 @@ impl<'a> Checker<'a> {
             let_call: None,
             screen_name: String::new(),
             owns: Ordered::default(),
+            given_actions: HashSet::new(),
             assigns: Vec::new(),
             typing: HashSet::new(),
             shapes: HashMap::new(),
@@ -511,6 +517,7 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
+        self.components();
         self.window_assigns();
         self.rows_kept();
         self.open_shared();
@@ -2342,10 +2349,28 @@ impl<'a> Checker<'a> {
                 }
                 Ty::opt(text())
             }
-            ExprKind::Phrase { args, .. } => {
+            ExprKind::Phrase { args, set, key } => {
                 // Each argument is shown in a hole, as a text shows it.
                 for arg in args {
                     self.shown(arg, scope);
+                }
+                // The one a text is counted by is a number, in every language that counts by it.
+                let texts = prog.texts.get(set).into_iter().flat_map(|texts| &texts.table);
+                let counted: BTreeSet<usize> =
+                    texts.filter_map(|(_, texts)| texts.iter().find(|(held, _)| held == key)?.1.by).collect();
+                for arg in counted.into_iter().filter_map(|at| args.get(at)) {
+                    let got = self.expr(arg, scope);
+                    if !matches!(got.kind, TyKind::Number(_) | TyKind::Any) {
+                        self.err(
+                            &arg.span,
+                            format!(
+                                "t.{key} is counted by {}, which is {} and not a number",
+                                show_expr(arg),
+                                show(&got)
+                            ),
+                            None,
+                        );
+                    }
                 }
                 text()
             }
@@ -3862,15 +3887,7 @@ impl<'a> Checker<'a> {
         self.address(screen);
         let globals = self.globals();
         let mut scope = self.param_scope(&screen.params, &globals);
-        for name in prog.flows.keys() {
-            let flow = prog.flow(name).expect("a flow");
-            let marks = self.marks_of(&flow.collection);
-            let row = match prog.view(&flow.view) {
-                Some(view) if prog.records.contains(&view.of) => self.row_of(view),
-                _ => Ty::any(),
-            };
-            scope.set(name, Ty::list(row.with_marks([&marks])).with_marks([&marks]));
-        }
+        self.flows_in(&mut scope);
         for local in screen.locals.iter().chain(&screen.presence) {
             self.stmt(local, &mut scope, &mut Ctx::none());
         }
@@ -3917,6 +3934,59 @@ impl<'a> Checker<'a> {
             self.err(&span, format!("{n} is a secret, and a screen cannot read it"), None);
         }
         self.ui(&screen.ui, &mut scope);
+    }
+
+    // The rows of each flow, by its name, as a view shows them.
+    fn flows_in(&mut self, scope: &mut Scope) {
+        let prog = self.prog;
+        for name in prog.flows.keys() {
+            let flow = prog.flow(name).expect("a flow");
+            let marks = self.marks_of(&flow.collection);
+            let row = match prog.view(&flow.view) {
+                Some(view) if prog.records.contains(&view.of) => self.row_of(view),
+                _ => Ty::any(),
+            };
+            scope.set(name, Ty::list(row.with_marks([&marks])).with_marks([&marks]));
+        }
+    }
+
+    // The components no screen draws, as those of a package that is published: a component that is drawn is checked
+    // where it is, with what it is given, and one that is not yet, with its props of the kinds it says.
+    fn components(&mut self) {
+        let prog = self.prog;
+        let mut drawn: HashSet<&str> = HashSet::new();
+        for name in prog.screens.keys() {
+            each_ui(&prog.screen(name).expect("a screen").ui, &mut |node| {
+                if let UiKind::Given { component, .. } = &node.kind {
+                    drawn.insert(component);
+                }
+            });
+        }
+        for name in prog.components.keys() {
+            let component = prog.component(name).expect("a component");
+            if drawn.contains(component.name.as_str()) {
+                continue;
+            }
+            self.at = format!("component {name}");
+            self.screen_name.clone_from(&component.name);
+            let (actions, props): (Vec<Param>, Vec<Param>) =
+                component.params.iter().cloned().partition(|param| param.ty.name == "Action");
+            self.given_actions = actions.into_iter().map(|param| param.name).collect();
+            let globals = self.globals();
+            let mut scope = self.param_scope(&props, &globals);
+            self.flows_in(&mut scope);
+            scope.set("presence", Ty::any());
+            self.owns = Ordered::default();
+            for own in &component.own {
+                if let StmtKind::Own { name, expr } = &own.kind {
+                    let t = self.expr(expr, &mut scope);
+                    scope.set(name.clone(), t.clone());
+                    self.owns.insert(name.clone(), t);
+                }
+            }
+            self.ui(&component.ui, &mut scope);
+            self.given_actions.clear();
+        }
     }
 
     // A screen has an address, which a browser shows and keeps: what it takes is written there, so it takes only what an
@@ -4104,26 +4174,12 @@ impl<'a> Checker<'a> {
                     format!("{model} is not a local or an own value of screen {}", self.screen_name),
                     Some("s-model binds an input to one of them".into()),
                 ),
-                Some(Ty { kind: TyKind::Number(kind), .. }) => {
-                    self.found.model_kind.insert(place_of(el), kind.name());
-                }
-                Some(Ty { kind: TyKind::Date, .. }) => {
-                    self.found.model_kind.insert(place_of(el), "Date");
-                }
-                Some(Ty { kind: TyKind::Duration, .. }) => {
-                    self.found.model_kind.insert(place_of(el), "Duration");
-                }
-                Some(kept) if !fits(&kept, &text()) => {
-                    self.err(
-                        at,
-                        format!(
-                            "{model} is {}, and an input holds a Text, a number, a Date, or a Duration",
-                            show(&kept)
-                        ),
-                        None,
-                    );
-                }
-                Some(_) => {}
+                Some(kept) => match control_kind(prog, el, model, &kept, &show(&kept)) {
+                    Ok(kind) => {
+                        self.found.model_kind.insert(place_of(el), kind);
+                    }
+                    Err((wrong, help)) => self.err(at, wrong, help),
+                },
             }
         }
         if let Some(scroll) = &el.scroll
@@ -4137,6 +4193,11 @@ impl<'a> Checker<'a> {
     fn action(&mut self, action: &'a Action, scope: &mut Scope) {
         let prog = self.prog;
         match action {
+            Action::Call { name, args, .. } if self.given_actions.contains(name) => {
+                for arg in args {
+                    self.expr(arg, scope);
+                }
+            }
             Action::Call { name, args, span } => self.call_effect(name, args, scope, span, "a button"),
             Action::Assign { name, expr, span } => {
                 let got = self.expr(expr, scope);
@@ -4334,7 +4395,7 @@ fn mark_inputs(ui: &mut [Ui], notes: &Notes) {
         if let UiKind::El(el) = &mut node.kind
             && let Some(kind) = notes.model_kind.get(&place_of(&**el))
         {
-            el.model_kind = Some(kind);
+            el.model_kind = Some(kind.clone());
         }
         for inner in inner_uis_mut(node) {
             mark_inputs(inner, notes);

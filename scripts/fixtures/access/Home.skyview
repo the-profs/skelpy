@@ -8,6 +8,8 @@
     <p class="faint">Hard to read</p>
     <p class="large">Large and grey enough</p>
     <p class="clear">Easy to read</p>
+    <p class="light">Pale on pale</p>
+    <p class="dark">White on night</p>
     <button type="button" class="plain" @click="go Detail">Details</button>
     <button type="button" class="ringed">Ringed</button>
   </main>

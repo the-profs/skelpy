@@ -32,7 +32,7 @@ export effect buy() {
 </template>
 ```
 
-The folder holds a `sky.json` that names the entry, `{ "name": "shop", "version": "0.1.0", "main": "app.sky" }`, and a view imports the entry by that name, as it imports any module.
+The folder holds a `sky.json` that names the entry, `{ "name": "shop", "version": "0.1.0", "main": "app.sky" }`, and a view imports the entry by the name of its file, `import app`, as it imports any module.
 
 ## Where a value lives
 

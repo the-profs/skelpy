@@ -30,6 +30,7 @@ try {
 
   report.check("a faint text is said, with its contrast and what WCAG AA asks", await until(() => logs().some((line) => line.startsWith("access: Home: <p.faint> in main: its text has a contrast of 2.32 to 1") && line.endsWith("WCAG AA asks 4.5 to 1"))));
   report.check("a large text is held to 3 to 1, and a clear one is not said", logs().every((line) => !line.includes("p.large") && !line.includes("p.clear")));
+  report.check("a color of any space is read as the browser shows it", (await until(() => logs().some((line) => line.includes("p.light")))) && logs().every((line) => !line.includes("p.dark")));
   report.check("nothing the page shows is in the log", logs().every((line) => !line.includes("Hard to read")));
 
   // The keyboard reaches the plain button, whose focus shows nothing, and the ringed one, whose focus shows.

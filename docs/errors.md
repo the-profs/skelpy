@@ -1376,7 +1376,7 @@ button "add" -> orders.place(3)       // and not orders.orders[id] <- ...
 
 ## view-markup
 
-The template of a `.skyview` is HTML with holes, a few attributes Skelpy reads, and nothing that runs code: no `<script>`, no attribute `on...` or `v-...`, and no address in `href` or `src` whose scheme is not `http`, `https`, or `mailto`. Its markup is well made: each element closed by its own tag, one element at the root, an `s-else` after an `s-if`, and only the events `@click`, `@submit`, `@input`, `@change`, and `@enter`. A view acts by its actions, which the server checks; anything else on the page would act on a person's behalf without them.
+The template of a `.skyview` is HTML with holes, a few attributes Skelpy reads, and nothing that runs code: no `<script>`, no attribute `on...` or `v-...`, and no address in `href` or `src` whose scheme is not `http`, `https`, or `mailto`. Its markup is well made: each element closed by its own tag, one element at the root, an `s-else` after an `s-if`, and only the events `@click`, `@submit`, `@input`, `@change`, and `@enter`. A view acts by its actions, which the server checks; anything else on the page would act on a person's behalf without them. A control bound by `s-model` gives one value: a radio says which one it stands for, `value="Small"`, and a `<select multiple>` and an input of a file, which give none or many, are not bound.
 
 ```skyview wrong
 <skelpy setup screen>
@@ -1501,9 +1501,83 @@ A person who does not use a mouse goes through a page with Tab and presses with 
 </template>
 ```
 
+## flow-rows
+
+A window holds the rows of a flow, and the server keeps them current, so the server finds the arguments a screen gives a flow itself, and what it keeps for a window has a bound. An argument is what the server has: a parameter of the screen, a `local`, a shared value, or a field of a row the flow is drawn inside, and not an `own` value, which stays on the device. A flow drawn inside others is drawn once for each value those rows give it, so they are the rows of a flow, whose `limit` is the bound, or a list the view writes, and not a list of a row, which may hold any number; and together they are at most 10,000 rows. An `s-scroll` is around the rows of one `s-for`, inside the row whose rows it moves; and the name of a flow that takes arguments does not say, alone, which rows it reads when it is drawn with others.
+
+```skyview wrong
+<!-- app.sky -->
+record Line {
+  id: Id
+  of: Text
+  tags: List[Text]
+}
+
+export view Shown(Line) {
+  allow anyone
+  id
+  of
+  tags
+}
+
+shared lines: List[Line] = []
+
+export flow orders(lines) as Shown limit 50
+export flow lines_of(lines, name: Text) as Shown limit 50 where of == name
+
+<!-- Home.skyview -->
+<skelpy setup screen>
+  import app { orders, lines_of }
+</skelpy>
+
+<template>
+  <ul>
+    <li s-for="order in orders key order.id">
+      <p s-for="tag in order.tags"><b s-for="line in lines_of(tag) key line.id">{line.of}</b></p>
+    </li>
+  </ul>
+</template>
+```
+
+```skyview
+<!-- app.sky -->
+record Line {
+  id: Id
+  of: Text
+  tags: List[Text]
+}
+
+export view Shown(Line) {
+  allow anyone
+  id
+  of
+  tags
+}
+
+shared lines: List[Line] = []
+
+export flow orders(lines) as Shown limit 50
+export flow lines_of(lines, name: Text) as Shown limit 50 where of == name
+
+<!-- Home.skyview -->
+<skelpy setup screen>
+  import app { orders, lines_of }
+</skelpy>
+
+<template>
+  <ul>
+    <li s-for="order in orders key order.id">
+      <b s-for="line in lines_of(order.of) key line.id">{line.of}</b>
+    </li>
+  </ul>
+</template>
+```
+
 ## view-texts
 
 A view reads the texts of each language from the files `texts` names, each a map of keys to texts named by its language, `it.json`, `en.json`, as `t.key`, or `t.key(...)` with an argument for each hole in the order the first file writes them. Every key is in every file, and each key has the same holes in every language, so no window shows a key or an empty hole because its language was written later.
+
+A text that counts is written for each form its language counts in, with the hole that is counted, `{ "by": "count", "one": "{count} table", "other": "{count} tables" }`: `one` and `other` in English and Italian, `one`, `few`, `many`, and `other` in Polish, `other` alone in Japanese, where a text may as well be written plain. A form that is missing, one the language has not, and a `by` that is given no number do not compile, and the mistake shows the forms.
 
 ```skyview wrong
 <!-- i18n/en.json -->

@@ -1,0 +1,59 @@
+// The controls of a page: scripts/controls.ts.
+export enum Size { Small, Medium, Large }
+
+record Task {
+  id: Id
+  title: Text
+  done: Bool
+  size: Size
+}
+
+export view Shown(Task) {
+  allow anyone
+  id
+  title
+  done
+  size
+}
+
+shared tasks: List[Task] = []
+export shared sent = "nothing"
+
+export flow all(tasks) as Shown limit 10
+
+export effect start() {
+  allow anyone
+  let id = Id.new()
+  tasks[id] <- Task { id: id, title: "one", done: false, size: Medium }
+}
+
+export effect toggle(id: Id) {
+  allow anyone
+  if tasks[id] is some(task) {
+    tasks[id].done <- not task.done
+  }
+}
+
+export effect refuse(id: Id) {
+  allow anyone
+  reject "it stays as it is"
+}
+
+export effect rename(id: Id, title: Text, size: Size) {
+  allow anyone
+  tasks[id].title <- title
+  tasks[id].size <- size
+}
+
+export effect send(ready: Bool, size: Size, choice: Text, seats: Int) {
+  allow anyone
+  sent <- "{ready} {size} {choice} {seats}"
+}
+
+export effect reset() {
+  allow anyone
+  size = Large
+  ready = true
+  choice = "b"
+  seats = 7
+}

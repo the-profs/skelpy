@@ -3,8 +3,9 @@
 //! them. A component put in its place is sent as its nodes, which are all the window draws of it, and with its own
 //! values when it has some, which the window keeps for it.
 
-use crate::syntax::ast::{Action, Attr, Expr, ExprKind, Part, Pattern, Ui, UiKind, Unop};
-use crate::value::{Rec, Value};
+use crate::check::draws::{Draw, Draws};
+use crate::syntax::ast::{Action, Attr, El, Expr, ExprKind, ModelKind, Part, Pattern, Ui, UiKind, Unop};
+use crate::value::{Rec, Value, codec, hex};
 use std::sync::Arc;
 
 fn rec(fields: Vec<(&str, Value)>) -> Value {
@@ -23,22 +24,45 @@ fn exprs(es: &[Expr]) -> Value {
     list(es.iter().map(expr_value))
 }
 
+/// The name a window holds the rows of a flow by: the flow's as the screen names it, and, of a flow whose arguments
+/// read a row it is drawn inside, those arguments after it, since each row has rows of its own.
+#[must_use]
+pub fn rows_name(flow: &str, given: &[Value]) -> String {
+    let bytes = codec::encode(&Value::List(given.iter().cloned().collect())).unwrap_or_default();
+    format!("{flow}={}", hex(&bytes))
+}
+
 /// The nodes of a screen as the window reads them.
 #[must_use]
 pub fn ui_value(ui: &[Ui]) -> Value {
-    let mut nodes = Vec::new();
-    placed(ui, &mut nodes);
-    list(nodes)
+    nodes(ui, &Draws::of(ui))
+}
+
+fn nodes(ui: &[Ui], draws: &Draws) -> Value {
+    let mut out = Vec::new();
+    placed(ui, draws, &mut out);
+    list(out)
 }
 
 // A component that keeps nothing of its own is sent as its nodes.
-fn placed(ui: &[Ui], into: &mut Vec<Value>) {
+fn placed(ui: &[Ui], draws: &Draws, into: &mut Vec<Value>) {
     for node in ui {
         match &node.kind {
-            UiKind::Given { owns, children, .. } if owns.is_empty() => placed(children, into),
-            _ => into.push(one_ui(node)),
+            UiKind::Given { owns, children, .. } if owns.is_empty() => placed(children, draws, into),
+            _ => into.push(one_ui(node, draws)),
         }
     }
+}
+
+// The rows of a flow a node draws, or is the window of: the name the window holds them by, and, when it has rows for
+// each value of the arguments that read a row, those arguments, under the names given.
+fn rows_value(draw: Option<&Draw>, flow: &str, names: [&'static str; 2]) -> Vec<(&'static str, Value)> {
+    let Some(draw) = draw else { return vec![(names[0], text(flow))] };
+    let mut fields = vec![(names[0], text(&draw.name))];
+    if !draw.by.is_empty() {
+        fields.push((names[1], list(draw.by.iter().map(|at| expr_value(&draw.args[*at])))));
+    }
+    fields
 }
 
 fn parts_value(parts: &[Part]) -> Value {
@@ -54,61 +78,32 @@ fn attrs_value(attrs: &[Attr]) -> Value {
     }))
 }
 
-/// A node of a screen as the window reads it.
-#[must_use]
-pub fn one_ui(node: &Ui) -> Value {
+fn one_ui(node: &Ui, draws: &Draws) -> Value {
     match &node.kind {
         UiKind::Text(parts) => rec(vec![("k", text("text")), ("parts", parts_value(parts))]),
-        UiKind::If { cond, then, els } => {
-            rec(vec![("k", text("if")), ("cond", expr_value(cond)), ("then", ui_value(then)), ("else", ui_value(els))])
+        UiKind::If { cond, then, els } => rec(vec![
+            ("k", text("if")),
+            ("cond", expr_value(cond)),
+            ("then", nodes(then, draws)),
+            ("else", nodes(els, draws)),
+        ]),
+        UiKind::For { head, children } => {
+            let mut fields = rows_value(draws.at(node), &head.flow, ["flow", "by"]);
+            fields.extend([
+                ("k", text("for")),
+                ("item", text(&head.item)),
+                ("args", exprs(&head.args)),
+                ("key", head.key.as_ref().map_or(Value::None, expr_value)),
+                ("source", head.source.as_ref().map_or(Value::None, expr_value)),
+                ("children", nodes(children, draws)),
+            ]);
+            rec(fields)
         }
-        UiKind::For { head, children } => rec(vec![
-            ("k", text("for")),
-            ("item", text(&head.item)),
-            ("flow", text(&head.flow)),
-            ("args", exprs(&head.args)),
-            ("key", head.key.as_ref().map_or(Value::None, expr_value)),
-            ("source", head.source.as_ref().map_or(Value::None, expr_value)),
-            ("children", ui_value(children)),
-        ]),
-        UiKind::El(el) => rec(vec![
-            ("k", text("el")),
-            ("tag", text(&el.tag)),
-            ("attrs", attrs_value(&el.attrs)),
-            (
-                "on",
-                list(el.on.iter().map(|on| {
-                    let mut fields = vec![("event", text(&on.event)), ("action", action_value(&on.action))];
-                    if let Some(when) = &on.when {
-                        fields.push(("when", expr_value(when)));
-                    }
-                    rec(fields)
-                })),
-            ),
-            (
-                "model",
-                el.model.as_ref().map_or(Value::None, |(name, _)| {
-                    rec(vec![("name", text(name)), ("kind", text(el.model_kind.unwrap_or("Text")))])
-                }),
-            ),
-            ("scroll", text(el.scroll.as_deref().unwrap_or(""))),
-            ("form", Value::Bool(el.form)),
-            ("live", Value::Int(el.live_ms.unwrap_or(0))),
-            (
-                "resets",
-                list(
-                    el.resets
-                        .iter()
-                        .flatten()
-                        .map(|(name, init)| rec(vec![("name", text(name)), ("init", expr_value(init))])),
-                ),
-            ),
-            ("children", ui_value(&el.children)),
-        ]),
+        UiKind::El(el) => element_value(el, draws),
         UiKind::Given { owns, children, .. } => rec(vec![
             ("k", text("given")),
             ("owns", list(owns.iter().map(|(name, expr)| rec(vec![("name", text(name)), ("init", expr_value(expr))])))),
-            ("children", ui_value(children)),
+            ("children", nodes(children, draws)),
         ]),
         UiKind::Widget(widget) => rec(vec![
             ("k", text("widget")),
@@ -140,6 +135,54 @@ pub fn one_ui(node: &Ui) -> Value {
         UiKind::Component { .. } => rec(vec![("k", text("component"))]),
         UiKind::Slot { .. } => rec(vec![("k", text("slot"))]),
     }
+}
+
+// An element of a view as the window reads it.
+fn element_value(el: &El, draws: &Draws) -> Value {
+    let mut fields = rows_value(draws.scrolled(el), el.scroll.as_deref().unwrap_or(""), ["scroll", "scroll_by"]);
+    fields.extend([
+        ("k", text("el")),
+        ("tag", text(&el.tag)),
+        ("attrs", attrs_value(&el.attrs)),
+        (
+            "on",
+            list(el.on.iter().map(|on| {
+                let mut fields = vec![("event", text(&on.event)), ("action", action_value(&on.action))];
+                if let Some(when) = &on.when {
+                    fields.push(("when", expr_value(when)));
+                }
+                rec(fields)
+            })),
+        ),
+        (
+            "model",
+            el.model.as_ref().map_or(Value::None, |(name, _)| {
+                let mut fields = vec![("name", text(name))];
+                match &el.model_kind {
+                    Some(ModelKind::Tags(tags)) => {
+                        fields.push(("kind", text("Tag")));
+                        fields.push(("tags", list(tags.iter().map(|tag| text(tag)))));
+                    }
+                    Some(ModelKind::Of(kind)) => fields.push(("kind", text(kind))),
+                    None => fields.push(("kind", text("Text"))),
+                }
+                rec(fields)
+            }),
+        ),
+        ("form", Value::Bool(el.form)),
+        ("live", Value::Int(el.live_ms.unwrap_or(0))),
+        (
+            "resets",
+            list(
+                el.resets
+                    .iter()
+                    .flatten()
+                    .map(|(name, init)| rec(vec![("name", text(name)), ("init", expr_value(init))])),
+            ),
+        ),
+        ("children", nodes(&el.children, draws)),
+    ]);
+    rec(fields)
 }
 
 /// What an element does when acted on, as the window reads it.

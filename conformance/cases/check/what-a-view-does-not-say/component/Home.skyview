@@ -1,0 +1,8 @@
+<skelpy setup screen home>
+</skelpy>
+
+<template>
+  <main>
+    <p>A component is checked though no screen draws it.</p>
+  </main>
+</template>

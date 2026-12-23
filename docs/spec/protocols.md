@@ -66,18 +66,18 @@ and a frame of text is not read. A record's `k` says what it is.
 
 | `k` | Fields | What it asks |
 | --- | --- | --- |
-| `hello` | `seq`, `base`, `path`, `trail`, `languages`, `kept`, `drawn`, `page` | To be where it was: the last commit it drew, whether it has a screen drawn, its address and the addresses before it, the languages of its browser, the values its inputs held, and the versions it was drawn with |
+| `hello` | `seq`, `base`, `path`, `trail`, `languages`, `kept`, `scrolls`, `drawn`, `page` | To be where it was: the last commit it drew, whether it has a screen drawn, its address and the addresses before it, the languages of its browser, the values of `keeps` that are no longer as its screen starts them, where it moved the rows of each flow, and the versions it was drawn with |
 | `suspend` | | Nothing while its tab is hidden |
-| `resume` | `seq` | What changed while it was hidden |
+| `resume` | `seq` | What changed while it was hidden, and nothing when nothing did |
 | `go` | `name`, `args`, `in` | To open a screen, in an organisation when it says one |
 | `visit` | `path`, `trail`, `back` | To open an address it was at, as the browser's back or forward |
 | `back` | | To go back |
-| `scroll` | `flow`, `offset` | The rows of a flow from this place |
+| `scroll` | `at`, `flow`, `offset`, `turn` | The rows of a flow from this place, by the name it holds them by; the patch that answers says the `turn` |
 | `call` | `name`, `args`, `id`, `field`, `gen` | To call an effect; `id` is the window's own for the call, which the server keeps so that a call sent again is answered once; `field` and `gen`, of an input that calls as it is typed, the input and the turn of what was typed |
-| `assign` | `name`, `value`, `gen` | To set a value its screen keeps: a `local`, or a `presence` |
+| `assign` | `at`, `name`, `value`, `gen` | To set a value its screen keeps: a `local`, or a `presence` |
 | `audit` | `lines` | Under `skelpy dev`, what the window found wrong with its page |
 
-Of the calls of an input that calls as it is typed, the server runs only the last, once the typing pauses, 40 ms and 350 under `--slow`, and answers an earlier one, and one an `assign` with a later `gen` made stale, as done without running it. A value a window sets that its screen does not keep, or not of its kind, closes it with 1003.
+Of the calls of an input that calls as it is typed, the server runs only the last, once the typing pauses, 40 ms and 350 under `--slow`, and answers an earlier one, and one an `assign` with a later `gen` made stale, as done without running it. A `scroll` and an `assign` say in `at` the address the window was at, the `path` it was last sent, and one from another place than the window is at now is let go of, since the server sent it on meanwhile. A value a window sets that its screen does not keep, or not of its kind, closes it with 1003.
 
 ### What a window is sent
 
@@ -88,12 +88,15 @@ Of the calls of an input that calls as it is typed, the server runs only the las
 | `ok`, `fail` | `id`, `failure` | How the call of that `id` ended, and why it failed or was refused |
 | `tell` | `op`, `arg`, `args` | A gesture an effect told the window: `focus`, `scroll`, `go`, `back`, or `download` |
 | `reload` | | Its page is of another version: it loads the page again, keeping what was typed |
+| `again` | | Under `skelpy dev`, the program was swapped: it says `hello` again, as on a new socket, and what it sent before is not read |
+| `mistake` | `said` | Under `skelpy dev`, what is wrong with the program as it is written now, or nothing once it is mended |
 
 A `snap` and a `patch` say `screen`, its name; `seq`, the last commit; `bytes`, the size of that commit's patch; `slow`,
 whether the server is `--slow`; `mode`; `fields`, `flows`, and `effects`, what the last commit changed and which effect
-made it; `scrolls`, the place of each flow; `open`, the effects whose `allow` holds for the window; `forgotten`, whether
-its person is; and `texts`, the texts of its language, when they are new to it. A `snap` adds `path`, the window's
-address; `env`, the values the screen reads, each as the window may see it; `ui`, the screen's nodes; `pures`, the pures
+made it; `scrolls`, where the rows start of each flow the window moved, and `starts`, of a flow `from end` it did not;
+`own`, of each `presence` that reads true since another window's is, what this one holds; `open`, the effects whose `allow` holds for the window; `forgotten`, whether
+its person is; and `texts`, the texts of its language, with `language`, its tag, when they are new to it: each `t:<set>:<key>` a list of texts and of the places of arguments, or, of a text counted by one, `{by, language, forms}`, the place of the argument, the language whose rule chooses the form, and the list of each form. A `snap` adds `path`, the window's
+address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads; `keeps`, the names of its `local`s and `presence`s; `ui`, the screen's nodes; `pures`, the pures
 the screen runs; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
 `skelpy dev`, the effect and who called it, with each value before and after. Of a flow, `changed` says the rows whole
 when the window holds none of it yet, and else what changed of them, `{k: "delta", drop, upsert, place?, at?,
@@ -108,6 +111,11 @@ outside a longest run of rows that kept their order. When most rows moved, the d
 every row in its order, and a row it does not name goes last. One sent after a move says `nav`, how the
 browser's history moves: `push`, `back`, `restore`, or `replace`; one sent after a `hello` says `page` and `drawn`. A server that says no cause, a built one, sends the commits of a turn, those whose calls came together, as one `patch`, whose `seq` is the last of them and whose `changed`, `fields`, and `flows` are what they changed together; a window is sent the `ok` of its call after the patch that holds what the call committed.
 
+A window holds the rows of a flow by a name, in `env`, `changed`, `scrolls`, and `scroll`: the flow's; `@2`, `@3`, and so
+on after it for the rows of each other set of arguments the screen draws it with, in the order the screen writes them;
+and, when an argument reads a row the flow is drawn inside, for each value of the arguments that do, a `=` after it and
+the hex of the bytes of their list. Rows of a name with a `=` that are drawn no more are sent as none, and let go of.
+
 ### The nodes of a screen
 
 `ui` is a list of nodes, and `/screens/<screen>.bin` the same of a screen, each a record whose `k` says what it is:
@@ -116,8 +124,8 @@ browser's history moves: `push`, `back`, `restore`, or `replace`; one sent after
 | --- | --- |
 | `text` | `parts`: each `{k: "lit", s}` or `{k: "expr", e}` |
 | `if` | `cond`, `then`, `else` |
-| `for` | `item`, `flow`, `args`, `key`, `source`, `children` |
-| `el` | `tag`, `attrs` (each `{name, parts, bound}`), `on` (each `{event, action, when}`), `model` (`{name, kind}`, or none, `kind` being `Text`, the name of a kind of number, `Date`, or `Duration`, by which the window reads what is typed), `scroll`, `form`, `live`, `resets` (each `{name, init}`), `children` |
+| `for` | `item`, `flow`, `by`, `args`, `key`, `source`, `children`: `flow` is the name the rows are held by, and `by`, when it is there, the arguments whose values come after it |
+| `el` | `tag`, `attrs` (each `{name, parts, bound}`), `on` (each `{event, action, when}`), `model` (`{name, kind, tags}`, or none, `kind` being `Text`, the name of a kind of number, `Date`, `Duration`, or `Bool`, by which the window reads what is typed or ticked, or `Tag`, one of `tags`), `scroll` and `scroll_by`, as `flow` and `by` of a `for`, `form`, `live`, `resets` (each `{name, init}`), `children` |
 | `given` | `owns` (each `{name, init}`), `children`: a component's own values, which the window keeps for it |
 | `widget` | `name`, `address`, `props` (each `{name, expr}`), `on` (each `{event, params, action}`), `attrs` |
 

@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { Size }
+  local size = Small
+</skelpy>
+
+<template>
+  <main>
+    <label>Size <select s-model="size"><option>Small</option><option value="Larg">Large</option></select></label>
+  </main>
+</template>

@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  import app { by_day }
+</skelpy>
+
+<template>
+  <main>
+    <ul s-scroll="by_day"><li s-for="t in ['mon', 'tue']"><b s-for="d in by_day(t) key d.id">{d.day}</b></li></ul>
+  </main>
+</template>

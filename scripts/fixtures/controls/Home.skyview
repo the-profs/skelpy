@@ -1,0 +1,37 @@
+<skelpy setup screen home>
+  import app { all, start, toggle, refuse, rename, send, reset, sent, Size }
+  local ready = false
+  local size = Medium
+  local choice = "b"
+  local seats = 2
+  own turn = false
+</skelpy>
+
+<template>
+  <main>
+    <h1>Controls</h1>
+    <button type="button" id="start" @click="start()">Start</button>
+    <button type="button" id="reset" @click="reset()">Reset</button>
+    <form s-form>
+      <label><input id="ready" type="checkbox" s-model="ready" /> Ready</label>
+      <label><input id="small" type="radio" value="Small" s-model="size" /> Small</label>
+      <label><input id="medium" type="radio" value="Medium" s-model="size" /> Medium</label>
+      <label><input id="large" type="radio" value="Large" s-model="size" /> Large</label>
+      <label>Size <select id="size" s-model="size"><option>Small</option><option>Medium</option><option value="Large">The largest</option></select></label>
+      <label>Choice <select id="choice" s-model="choice"><option value="a">A</option><option value="b">B</option></select></label>
+      <label>Seats <input id="seats" s-model="seats" /></label>
+      <button id="send" @click="send(ready, size, choice, seats)">Send</button>
+    </form>
+    <label><input id="turn" type="checkbox" s-model="turn" /> Turn</label>
+    <p id="held">{ready} {size} {choice} {seats} {turn}</p>
+    <p id="sent">{sent}</p>
+    <section s-for="t in all key t.id">
+      <input class="done" type="checkbox" :checked="t.done" @change="toggle(t.id)" aria-label="done" />
+      <input class="kept" type="checkbox" :checked="t.done" @change="refuse(t.id)" aria-label="kept" />
+      <input class="title" :value="t.title" aria-label="title" />
+      <select class="of" :value="t.size" aria-label="size of"><option>Small</option><option>Medium</option></select>
+      <button type="button" class="toggle" @click="toggle(t.id)">Toggle</button>
+      <button type="button" class="rename" @click="rename(t.id, 'two', Small)">Rename</button>
+    </section>
+  </main>
+</template>

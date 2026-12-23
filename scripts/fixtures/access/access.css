@@ -2,6 +2,8 @@ body { background: #ffffff; color: #111111; font-size: 16px; }
 .faint { color: #aaaaaa; }
 .large { color: #888888; font-size: 28px; }
 .clear { color: #333333; }
+.light { background: oklch(0.98 0.02 90); color: oklch(0.85 0.05 90); }
+.dark { background: oklch(0.25 0.02 260); color: lab(95% 0 0); }
 .plain:focus { outline: none; }
 .plain { border: 1px solid #333333; background: #ffffff; color: #111111; }
 .ringed:focus-visible { outline: 3px solid #1a56db; }

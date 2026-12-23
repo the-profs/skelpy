@@ -75,12 +75,7 @@ impl Page {
                     }
                     self.nodes.get_mut(&parent).expect("a parent").children = ids;
                 }
-                Op::Model(id, text) => {
-                    if self.focused != Some(id) {
-                        self.nodes.get_mut(&id).expect("an input").value = text;
-                    }
-                }
-                Op::Value(id, text) => self.nodes.get_mut(&id).expect("an input").value = text,
+                Op::Model(id, text) => self.nodes.get_mut(&id).expect("an input").value = text,
                 Op::Release(id) => {
                     self.nodes.remove(&id).expect("a node released once");
                 }
@@ -221,9 +216,8 @@ impl Browser {
 
     fn typed(&mut self, id: u32, text: &str) {
         self.page.nodes.get_mut(&id).unwrap().value = text.to_string();
-        if self.window.model(id, text) {
-            self.window.fire(id, "input");
-        }
+        self.window.model(id, text);
+        self.window.fire(id, "input");
         self.settle();
     }
 

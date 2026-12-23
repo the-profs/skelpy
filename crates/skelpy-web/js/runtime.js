@@ -25,7 +25,7 @@
   first.onmessage = (ev) => early.push({ data: ev.data });
   first.onclose = () => early.push({ close: true });
   const app = document.querySelector("#app");
-  const note = document.querySelector("#note");
+  const note = document.querySelector("#skelpy-note");
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
@@ -97,6 +97,9 @@
   const nodes = new Map([[0, app]]);
   const ids = new WeakMap([[app, 0]]);
   const live = new WeakMap();
+  // The titles the view draws, of which the page takes the first: the page's own is the program's name.
+  const titles = new Set();
+  const named = document.title;
   const opened = [];
   const openers = new WeakMap();
   let painted = null;
@@ -154,13 +157,12 @@
         case 4: {
           const el = nodes.get(int());
           const name = text();
-          const value = text();
-          if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+          setAttribute(el, name, text());
           break;
         }
         case 5: {
           const el = nodes.get(int());
-          el.removeAttribute(text());
+          setAttribute(el, text(), null);
           break;
         }
         case 6: {
@@ -173,8 +175,7 @@
         }
         case 7: {
           const el = nodes.get(int());
-          const shown = text();
-          if (document.activeElement !== el && !el.dataset.invalid && el.value !== shown) el.value = shown;
+          show(el, text());
           break;
         }
         case 8:
@@ -182,7 +183,9 @@
           break;
         case 9: {
           const el = nodes.get(int());
-          scrolling(el, text());
+          const flow = text();
+          if (!flows.has(el)) scrolling(el, flow.split(/[@=]/)[0]);
+          flows.set(el, flow);
           break;
         }
         case 10: {
@@ -206,7 +209,7 @@
           break;
         case 13: {
           const bytes = raw();
-          if (socket && socket.readyState === WebSocket.OPEN) socket.send(bytes);
+          if (socket?.readyState === WebSocket.OPEN) socket.send(bytes);
           break;
         }
         case 14:
@@ -233,11 +236,6 @@
         case 17:
           nodes.get(int())?.focus();
           break;
-        case 18: {
-          const el = nodes.get(int());
-          el.value = text();
-          break;
-        }
         case 19: {
           const el = nodes.get(int());
           el.scrollTop = byte() === 1 ? el.scrollHeight : 0;
@@ -263,6 +261,15 @@
           live.set(el, int());
           break;
         }
+        case 26:
+          connected();
+          break;
+        case 27:
+          mistake(text());
+          break;
+        case 28:
+          document.documentElement.lang = text();
+          break;
         default:
           throw new Error("skelpy: an operation of the window the page does not know");
       }
@@ -286,13 +293,54 @@
     // while it is typed into, has it again, where the text was selected.
     const focused = document.activeElement;
     const range = focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement ? selectionOf(focused) : null;
-    order.forEach((node, index) => {
-      if (parent.childNodes[index] !== node) parent.insertBefore(node, parent.childNodes[index] ?? null);
-    });
+    arrange(parent, order);
     if (focused instanceof HTMLElement && focused !== document.activeElement && focused.isConnected && parent.contains(focused)) {
       focused.focus({ preventScroll: true });
       if (range) focused.setSelectionRange(range[0], range[1], range[2]);
     }
+  }
+
+  // The children put in order, moving the fewest: those outside a longest run of children that kept their order. An
+  // element put in the page again starts again, as the frame of a widget does, which loads its page anew.
+  function arrange(parent, order) {
+    const now = parent.childNodes;
+    let start = 0;
+    while (start < order.length && now[start] === order[start]) start++;
+    if (start === order.length) return;
+    const places = new Map();
+    now.forEach((node, at) => places.set(node, at));
+    const stay = longestRun(order.slice(start).map((node) => places.get(node) ?? -1));
+    let next = null;
+    for (let at = order.length - 1; at >= start; at--) {
+      const node = order[at];
+      if (!stay.has(at - start)) {
+        // A browser that moves an element without taking it away keeps what it holds.
+        if (parent.moveBefore && parent.isConnected && node.isConnected) parent.moveBefore(node, next);
+        else parent.insertBefore(node, next);
+      }
+      next = node;
+    }
+  }
+
+  // Of places, each -1 for a node that is not in the page yet, those of a longest run that grows.
+  function longestRun(places) {
+    // Of a run of each length, where the one that ends lowest ends; and before each place, the one before it in its run.
+    const ends = [];
+    const before = [];
+    places.forEach((place, at) => {
+      if (place < 0) return;
+      let [low, high] = [0, ends.length];
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (places[ends[middle]] < place) low = middle + 1;
+        else high = middle;
+      }
+      before[at] = ends[low - 1];
+      ends[low] = at;
+    });
+    const run = new Set();
+    for (let at = ends.at(-1); at !== undefined; at = before[at]) run.add(at);
+    return run;
   }
 
   function selectionOf(el) {
@@ -303,6 +351,31 @@
     }
   }
 
+  // The controls a person changed. What a person does to a control is a property of it, which its attribute only
+  // starts: from then on the property is set with the attribute, and the control goes on showing what the template says.
+  const touched = new WeakSet();
+
+  // An attribute as the template sets it, or taken away.
+  function setAttribute(el, name, value) {
+    if (value === null) el.removeAttribute(name);
+    else if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+    if (el instanceof HTMLOptionElement) {
+      if (name === "selected" && touched.has(el.closest("select"))) el.selected = value !== null;
+      return;
+    }
+    // A radio is unticked as another of its group is ticked, and is told nothing.
+    if (!touched.has(el) && el.type !== "radio") return;
+    if (name === "checked") el.checked = value !== null;
+    else if (name === "value" && !["checkbox", "radio", "file"].includes(el.type)) el.value = value ?? "";
+  }
+
+  // What a control bound to a value shows: a checkbox is ticked by `true`, a radio by the value it stands for.
+  function show(el, text) {
+    if (el.type === "checkbox" && el instanceof HTMLInputElement) el.checked = text === "true";
+    else if (el.type === "radio" && el instanceof HTMLInputElement) el.checked = el.value === text;
+    else if (el.value !== text) el.value = text;
+  }
+
   // What the window does on an event of an element: whether the page does nothing more of its own.
   function fire(el, event) {
     const id = ids.get(el);
@@ -310,46 +383,71 @@
     return call(() => w.fire(id, give(event))) === 1;
   }
 
-  // What an input bound by `s-model` holds, given to the window: false when it is not of its kind.
-  function model(el) {
+  // What a control a person changed holds, given to the window, which keeps it when `s-model` binds the control.
+  function changed(el) {
+    touched.add(el);
     const id = ids.get(el);
-    if (id === undefined) return false;
-    // What an element that holds no text, as a list item, holds is nothing.
-    return call(() => w.model(id, give(typeof el.value === "string" ? el.value : ""))) === 1;
+    if (id === undefined) return;
+    // A checkbox holds whether it is ticked, and an element that holds no text, as a list item, nothing.
+    const held = el.type === "checkbox" ? String(el.checked) : typeof el.value === "string" ? el.value : "";
+    call(() => w.model(id, give(held)));
   }
 
   function make(tag, svg) {
     const el = svg ? document.createElementNS(SVG, tag) : document.createElement(tag);
-    el.addEventListener("click", (ev) => {
-      if (fire(el, "click")) ev.preventDefault();
-    });
-    el.addEventListener("change", () => {
-      model(el);
-      fire(el, "change");
-    });
-    el.addEventListener("submit", (ev) => {
-      // A view's form is sent by its actions, and never by the browser to an address.
-      ev.preventDefault();
-      fire(el, "submit");
-    });
-    el.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" && fire(el, "enter")) ev.preventDefault();
-    });
-    let timer = 0;
-    el.addEventListener("input", () => {
-      if (!model(el)) return;
-      const pause = live.get(el) ?? 0;
-      clearTimeout(timer);
-      if (pause > 0) timer = setTimeout(() => fire(el, "input"), pause);
-      else fire(el, "input");
-    });
-    // Escape asks a dialog to close: its `@cancel` says what that does, and the template whether it goes.
-    el.addEventListener("cancel", (ev) => {
-      ev.preventDefault();
-      fire(el, "cancel");
-    });
+    if (el instanceof HTMLTitleElement) titles.add(el);
     return el;
   }
+
+  // The events of the page, each given to the elements it passes through, from the one it is on up to the screen: they
+  // are listened to once for the whole page, so an element costs none.
+  const through = (ev) => {
+    const path = ev.composedPath();
+    return path.slice(0, path.indexOf(app)).filter((one) => one instanceof Element);
+  };
+  // What is typed or chosen in a control that does not hold a value of its kind is heard by the control alone.
+  const heard = (ev) => (ev.target.dataset?.invalid ? [ev.target] : through(ev));
+  const act = (ev, event, path = through(ev)) => {
+    let handled = false;
+    for (const el of path) handled = fire(el, event) || handled;
+    if (handled) ev.preventDefault();
+  };
+  app.addEventListener("click", (ev) => {
+    // A link opened in another tab, or saved, is the browser's to follow, and this window stays where it is.
+    if ((ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) && ev.target.closest("a[href]")) return;
+    act(ev, "click");
+  });
+  app.addEventListener("change", (ev) => {
+    changed(ev.target);
+    for (const el of heard(ev)) fire(el, "change");
+  });
+  app.addEventListener("submit", (ev) => {
+    // A view's form is sent by its actions, and never by the browser to an address.
+    ev.preventDefault();
+    act(ev, "submit");
+  });
+  app.addEventListener("keydown", (ev) => {
+    // The Enter that ends the composing of a word, as of Japanese, chooses it and sends nothing; Safari says it by the
+    // code of the key alone.
+    if (ev.key === "Enter" && !ev.isComposing && ev.keyCode !== 229) act(ev, "enter", heard(ev));
+  });
+  const timers = new WeakMap();
+  app.addEventListener("input", (ev) => {
+    changed(ev.target);
+    for (const el of heard(ev)) {
+      const pause = live.get(el) ?? 0;
+      clearTimeout(timers.get(el));
+      if (pause > 0) timers.set(el, setTimeout(() => fire(el, "input"), pause));
+      else fire(el, "input");
+    }
+  });
+  // Escape asks a dialog to close: its `@cancel` says what that does, and the template whether it goes. The event does
+  // not go up the page, so it is heard on its way down.
+  app.addEventListener("cancel", (ev) => {
+    if (!(ev.target instanceof HTMLDialogElement)) return;
+    ev.preventDefault();
+    fire(ev.target, "cancel");
+  }, true);
 
   // A `<dialog>` is shown as a dialog of the page once the paint has put it there, with what is behind it out of reach,
   // and gives the focus back to what had it when it goes. Tab past its last control comes back to its first, and
@@ -377,6 +475,7 @@
   // The screen drawn again, at the next frame, or after a pause under --slow.
   let queued = false;
   let slow = false;
+  let landing = location.hash !== "";
   function schedulePaint() {
     if (queued) return;
     queued = true;
@@ -402,12 +501,49 @@
       openers.set(one, document.activeElement);
       one.showModal();
     }
+    entitle();
     if (painted.arrived) focusArrival();
+    else if (landing && app.firstChild) {
+      // The page opened on a part of itself, which was not there before the first paint.
+      const part = location.hash.slice(1);
+      let named = part;
+      try {
+        named = decodeURIComponent(part);
+      } catch {
+        // An address that does not decode names an element as it is written, or none.
+      }
+      (document.getElementById(part) ?? document.getElementById(named))?.scrollIntoView();
+    }
+    if (app.firstChild) landing = false;
     if (painted.audits) {
       audits = true;
       scheduleAudit();
     }
     note.textContent = painted.note;
+  }
+
+  // Under `skelpy dev`, what is wrong with the program as it is written now, over the page of the program before, which
+  // goes on running, until it is mended.
+  let said;
+  function mistake(text) {
+    said?.remove();
+    said = undefined;
+    if (!text) return;
+    said = document.createElement("pre");
+    said.id = "skelpy-mistake";
+    said.setAttribute("role", "alert");
+    said.style.cssText = "position:fixed;inset:auto 0 0;z-index:2147483647;max-height:60vh;overflow:auto;margin:0;padding:1rem;background:#2b1111;color:#ffe9e4;font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap";
+    said.textContent = text;
+    document.body.append(said);
+  }
+
+  // The page is named as its view says, by a `<title>`, or else by its first heading, so a tab, a bookmark, and a screen
+  // reader tell a screen from another.
+  function entitle() {
+    for (const one of titles) if (!nodes.has(ids.get(one))) titles.delete(one);
+    const own = [...titles].find((one) => one.isConnected) ?? app.querySelector("h1");
+    const title = own?.textContent.trim().replace(/\s+/g, " ") || named;
+    if (document.title !== title) document.title = title;
   }
 
   // A window that came to another place puts the focus at its start, as a page that loads does, so a screen reader
@@ -458,12 +594,20 @@
     call(() => w.move_window(give(flow), next));
   }
 
-  function scrolling(el, flow) {
-    el.tabIndex = 0;
-    el.setAttribute("role", "region");
-    el.setAttribute("aria-label", `${flow}, use the arrow keys to move through the rows`);
+  // The flow each such element is the window of.
+  const flows = new WeakMap();
+  // How far a pointer goes before it drags the rows, and is not a press or a tap.
+  const DRAG = 5;
+  // What a pointer works for itself, which a drag does not begin on.
+  const CONTROLS = "a[href], button, input, select, textarea, label, summary, iframe, [contenteditable]";
+
+  function scrolling(el, name) {
+    // What it says to the keyboard and to a screen reader, where the template says nothing of its own.
+    const says = { tabindex: "0", role: "region", "aria-label": `${name}, use the arrow keys to move through the rows` };
+    for (const [attr, value] of Object.entries(says)) if (!el.hasAttribute(attr)) el.setAttribute(attr, value);
     el.addEventListener("keydown", (ev) => {
       if (ev.target !== el) return;
+      const flow = flows.get(el);
       const page = Math.max(1, rowsOf(el).length - 1);
       const at = offsetOf(flow);
       const to = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + page, PageUp: at - page, Home: 0, End: Number.MAX_SAFE_INTEGER };
@@ -472,35 +616,52 @@
       // The server keeps the window inside the rows and says where it is, so End lands on the last window.
       moveWindow(flow, to[ev.key]);
     });
-    let dragging = false;
-    let y = 0;
+    // Whether the window is at the end the rows would move past: the page moves there, as it does past the end of any
+    // list, and not the rows.
+    const ended = (dy) => (dy < 0 ? offsetOf(flows.get(el)) <= 0 : w.ended(give(flows.get(el))) === 1);
     let pending = 0;
     const step = (dy) => {
-      if (dy === 0) return;
       const row = rowsOf(el)[0];
       const height = row instanceof HTMLElement && row.offsetHeight > 0 ? row.offsetHeight : 48;
       pending += dy;
       const rows = Math.trunc(pending / height);
       if (rows === 0) return;
       pending -= rows * height;
-      moveWindow(flow, offsetOf(flow) + rows);
+      moveWindow(flows.get(el), offsetOf(flows.get(el)) + rows);
     };
     el.addEventListener("wheel", (ev) => {
+      // A pinch, which a browser says as a wheel with Control, is the page's, and so is a wheel to the side.
+      if (ev.ctrlKey || ev.deltaY === 0) return;
+      if (ended(ev.deltaY)) {
+        pending = 0;
+        return;
+      }
       ev.preventDefault();
-      step(ev.deltaY);
+      step(ev.deltaY * (ev.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : ev.deltaMode === WheelEvent.DOM_DELTA_PAGE ? el.clientHeight : 1));
     }, { passive: false });
+    // A drag begins once the pointer went a few pixels, and never on a control: a press there is the control's.
+    let from = null;
+    let dragging = false;
     el.addEventListener("pointerdown", (ev) => {
-      dragging = true;
-      y = ev.clientY;
+      from = ev.button === 0 && !ev.target.closest(CONTROLS) ? ev.clientY : null;
+      dragging = false;
       pending = 0;
-      el.setPointerCapture(ev.pointerId);
     });
     el.addEventListener("pointermove", (ev) => {
-      if (!dragging) return;
-      step(y - ev.clientY);
-      y = ev.clientY;
+      if (from === null || (!dragging && Math.abs(ev.clientY - from) < DRAG)) return;
+      if (!dragging) {
+        dragging = true;
+        el.setPointerCapture(ev.pointerId);
+      }
+      step(from - ev.clientY);
+      from = ev.clientY;
     });
+    // A finger moves the rows, and the page once they are at their end.
+    el.addEventListener("touchmove", (ev) => {
+      if (from !== null && ev.cancelable && ev.touches.length === 1 && !ended(from - ev.touches[0].clientY)) ev.preventDefault();
+    }, { passive: false });
     const stop = () => {
+      from = null;
       dragging = false;
     };
     el.addEventListener("pointerup", stop);
@@ -597,70 +758,71 @@ parent.postMessage({ skelpy: "ready" }, "*");
   // the same screen, and the browser's back and forward ask the server for the screen they come to. `back` in a screen
   // goes back in the browser's history as well, so the two never part.
   const address = (() => {
-    const entryOf = (state) => {
+    // What the browser keeps with an address: how many places are before it, their addresses, and how many times since
+    // the window came there a link to a part of the page, `#x`, was followed, which is the same place.
+    const kept = (state) => {
       const entry = state?.skelpy;
-      if (entry && Number.isInteger(entry.depth) && Array.isArray(entry.trail) && entry.trail.every((item) => typeof item === "string")) return entry;
-      return { depth: 0, trail: [] };
+      if (entry && Number.isInteger(entry.depth) && Array.isArray(entry.trail) && entry.trail.every((item) => typeof item === "string")) return { inside: 0, ...entry };
+      return null;
     };
-    const entry = () => entryOf(history.state);
     // Backs the window made itself, after the server took it back: their moves of the browser are not visits.
     let ownBacks = 0;
     let shown = location.pathname;
-    // How many addresses are before the one the browser is at, so a move through the history is known as back or not.
-    let at = entry().depth;
+    // Where the browser is, so a move through the history is known as back or not, and as another place or not.
+    let at = kept(history.state) ?? { depth: 0, trail: [], inside: 0 };
     const write = (how, path, next) => {
       // The address keeps what follows it, as `?` and `#`, only while it is the same screen's.
       const url = path === location.pathname ? `${path}${location.search}${location.hash}` : path;
-      at = next.depth;
+      at = next;
       const state = { ...(typeof history.state === "object" ? history.state : {}), skelpy: next };
       if (how === "push") history.pushState(state, "", url);
       else history.replaceState(state, "", url);
     };
+    const push = (path) => write("push", path, { depth: at.depth + 1, trail: [...at.trail, location.pathname].slice(-TRAIL_MAX), inside: 0 });
     // A page opened fresh has nothing kept with its address yet.
-    write("replace", shown, entry());
+    write("replace", shown, at);
     return {
-      hello: () => ({ path: location.pathname, trail: entry().trail }),
+      hello: () => ({ path: location.pathname, trail: at.trail }),
       arrived(path, how) {
-        const now = entry();
         shown = path;
-        if (how === "push" && path !== location.pathname) {
-          write("push", path, { depth: now.depth + 1, trail: [...now.trail, location.pathname].slice(-TRAIL_MAX) });
-          return;
-        }
-        if (how === "back") {
-          if (now.depth > 0) {
-            ownBacks++;
-            history.back();
-          } else write("replace", path, { depth: 0, trail: [] });
-          return;
-        }
-        if (how === "restore") {
-          // The back the server refused: the address left is written again after the one the browser went to.
-          write("push", path, { depth: now.depth + 1, trail: [...now.trail, location.pathname].slice(-TRAIL_MAX) });
-          return;
-        }
-        if (path !== location.pathname) write("replace", path, now);
+        if (how === "push" && path !== location.pathname) push(path);
+        else if (how === "back" && at.depth > 0) {
+          ownBacks++;
+          history.go(-(at.inside + 1));
+        } else if (how === "back") write("replace", path, { depth: 0, trail: [], inside: at.inside });
+        // The back the server refused: the address left is written again after the one the browser went to.
+        else if (how === "restore") push(path);
+        else if (path !== location.pathname) write("replace", path, at);
+      },
+      // A link to a part of the page was followed: the browser wrote its address after the one it was at.
+      within() {
+        if (!kept(history.state) && location.pathname === shown) write("replace", shown, { ...at, inside: at.inside + 1 });
       },
       popped(state) {
-        const next = entryOf(state);
-        const back = next.depth < at;
-        at = next.depth;
+        const next = kept(state) ?? { depth: 0, trail: [], inside: 0 };
+        const before = at;
+        at = next;
         if (ownBacks > 0) {
           ownBacks--;
           // The server is where the window is; an address the browser kept otherwise is put right.
           if (location.pathname !== shown) write("replace", shown, next);
           return null;
         }
-        return { path: location.pathname, trail: next.trail, back };
+        // Between the parts of one page, nothing is asked: the browser moves to the part itself.
+        if (next.depth === before.depth && location.pathname === shown) return null;
+        return { path: location.pathname, trail: next.trail, back: next.depth < before.depth };
       },
     };
   })();
 
   // The browser's back and forward ask the server for the screen they come to.
   addEventListener("popstate", (ev) => {
-    const visit = address.popped(ev.state);
+    address.within();
+    const visit = address.popped(history.state);
     if (visit) call(() => w.visit(give(visit.path, visit.trail), visit.back ? 1 : 0));
   });
+
+  addEventListener("hashchange", () => address.within());
 
   // What the window had set, kept in the browser's session for the page that loads next; a browser that keeps nothing
   // loses it, and the page starts as a new one does.
@@ -784,11 +946,24 @@ parent.postMessage({ skelpy: "ready" }, "*");
     return below;
   }
 
+  // A color as the browser says it, its red, green, and blue from 0 to 255 and its alpha: one written in another space,
+  // as `oklch(...)`, is painted on a pixel and read there, as the browser shows it.
+  const colors = new Map();
+  let pixel;
   function parse(css) {
-    const m = /rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)/.exec(css);
-    if (!m) return [0, 0, 0, css === "transparent" ? 0 : 1];
-    const alpha = m[4] === undefined ? 1 : m[4].endsWith("%") ? Number.parseFloat(m[4]) / 100 : Number(m[4]);
-    return [Number(m[1]), Number(m[2]), Number(m[3]), alpha];
+    const m = /^rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/.exec(css);
+    if (m) return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+    let color = colors.get(css);
+    if (!color) {
+      pixel ??= new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+      pixel.clearRect(0, 0, 1, 1);
+      pixel.fillStyle = css;
+      pixel.fillRect(0, 0, 1, 1);
+      const [r, g, b, alpha] = pixel.getImageData(0, 0, 1, 1).data;
+      color = [r, g, b, alpha / 255];
+      colors.set(css, color);
+    }
+    return color;
   }
 
   // A color over another, as the browser blends them.
@@ -851,10 +1026,10 @@ parent.postMessage({ skelpy: "ready" }, "*");
     ws.onclose = disconnected;
   }
   attach(first);
-  for (const said of early.splice(0)) {
-    if (said.open) connected();
-    else if (said.close) disconnected();
-    else received(said.data);
+  for (const came of early.splice(0)) {
+    if (came.open) connected();
+    else if (came.close) disconnected();
+    else received(came.data);
   }
   document.addEventListener("visibilitychange", () => {
     if (!socket || socket.readyState !== WebSocket.OPEN) return;

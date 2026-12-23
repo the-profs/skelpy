@@ -1,0 +1,59 @@
+// What a window does with a person's gestures: scripts/window.ts.
+record Row {
+  id: Id
+  n: Int
+  day: Text
+}
+
+export view Shown(Row) {
+  allow anyone
+  id
+  n
+  day
+}
+
+shared rows: List[Row] = []
+export shared pressed = "none"
+
+export flow page(rows) as Shown limit 5 sort n
+export flow by_day(rows, on: Text) as Shown limit 20 where day == on sort n
+
+export effect fill() {
+  allow anyone
+  for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] limit 12 {
+    after 0.ms add(n)
+  }
+}
+
+export effect add(n: Int) {
+  allow anyone
+  let id = Id.new()
+  rows[id] <- Row { id: id, n: n, day: if n % 2 == 0 { "even" } else { "odd" } }
+}
+
+export effect last(id: Id) {
+  allow anyone
+  rows[id].n <- 100
+}
+
+export effect press(what: Text) {
+  allow anyone
+  pressed <- what
+}
+
+export effect say(text: Text) {
+  allow anyone
+  pressed <- text
+  q = ""
+}
+
+export effect clear() {
+  allow anyone
+  q = "cleared"
+}
+
+export effect leave(text: Text) {
+  allow anyone
+  pressed <- text
+  tell go Days
+}

@@ -1,0 +1,20 @@
+about = "a component whose template does not compile is refused as its package is published and as it is added, though no screen draws it yet; and a package in the lock whose folder is missing is brought back by install"
+
+[[step]]
+run = ["publish", "tags"]
+exit = 1
+stderr = "error: cannot + Int and Text\n --> tags/Tag.skyview:6:9\n  |\n6 |   <b>{n + of}</b>\n  |         ^\n  = see: skelpy explain wrong-kind\n"
+
+[[step]]
+run = ["add", "./tags"]
+exit = 1
+stderr = "error: cannot + Int and Text\n --> packages/tags/Tag.skyview:6:9\n  |\n6 |   <b>{n + of}</b>\n  |         ^\n  = see: skelpy explain wrong-kind\n"
+
+[[step]]
+run = ["publish", "mended"]
+stdout = "published 2 exports\n"
+
+[[step]]
+run = ["check", "shop"]
+exit = 1
+stderr = "error: packages/tags is missing\n --> shop/app.sky:1:1\n  |\n1 | use tags\n  | ^^^\n  = help: run skelpy install, which puts what sky.lock.json holds in packages/\n"
