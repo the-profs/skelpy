@@ -170,3 +170,42 @@ fn each_mode_of_tls_seals_the_connection_and_holds_the_server_to_what_it_asks() 
     assert_eq!(sealed(&named), Err("Hostname/IP does not match certificate's altnames".into()));
     assert_eq!(sealed(&with(&format!("sslmode=verify-ca&sslrootcert={ca}"))), Ok(true));
 }
+
+// A server that restarted, or let an idle connection go, closed what was open to it: the first read and the first write
+// after are done on a new one, the write once.
+#[test]
+fn a_read_and_a_write_on_a_connection_the_server_closed_are_done_on_a_new_one() {
+    let Some(url) = std::env::var("SKELPY_TEST_MYSQL").ok().filter(|url| !url.is_empty()) else { return };
+    let table = format!("idle_{}", std::process::id());
+    let mut db = Mysql::new(&url).expect("the address reads");
+    for (key, sql) in [
+        ("table", format!("create table {table} (id bigint not null)")),
+        ("writer", format!("insert into {table} select connection_id()")),
+    ] {
+        assert_eq!(db.exec(&sql, &[], &format!("{table}-{key}"), "h"), Ok(Written::Done));
+    }
+    // The connection that writes, and the one that reads.
+    let ids = |db: &mut Mysql| -> Vec<i64> {
+        let rows = db.read(&format!("select id from {table} union all select connection_id()"), &[], 10);
+        let id = |cell: &Cell| match cell {
+            Cell::Integer(id) | Cell::Number(Json::Int(id)) => *id,
+            // One of a union with an unsigned column comes as a decimal.
+            Cell::Text(id) => id.parse().expect("an id"),
+            other => panic!("an id is a number: {other:?}"),
+        };
+        rows.expect("it reads").iter().map(|row| id(&row[0].1)).collect()
+    };
+    let before = ids(&mut db);
+    let mut other = Mysql::new(&url).expect("the address reads");
+    for id in &before {
+        // The server kills each at once, and says nothing of it to who holds the connection.
+        assert_eq!(other.exec(&format!("kill {id}"), &[], &format!("{table}-kill-{id}"), "h"), Ok(Written::Done));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let after = ids(&mut db);
+    assert_ne!(before[1], after[1], "a new connection answered");
+    let write = format!("insert into {table} values (0)");
+    assert_eq!(db.exec(&write, &[], &format!("{table}-zero"), "h"), Ok(Written::Done));
+    assert_eq!(ids(&mut db).iter().filter(|id| **id == 0).count(), 1);
+    assert_eq!(db.exec(&format!("drop table {table}"), &[], &format!("{table}-drop"), "h"), Ok(Written::Done));
+}
