@@ -13,6 +13,9 @@
   const SVG = "http://www.w3.org/2000/svg";
 
   const loading = fetch(MODULE);
+  // The time zones, which the page says when the window of its program reads one.
+  const zones = document.currentScript?.dataset.zones;
+  const zoning = zones ? fetch(zones).then((res) => res.arrayBuffer()) : undefined;
   // The socket opens while the module compiles: what it says before the window is there waits for it.
   const socketAddress = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${LIVE}`;
   const first = new WebSocket(socketAddress());
@@ -818,6 +821,7 @@ parent.postMessage({ skelpy: "ready" }, "*");
 
   // The window, with a seed of its own for the ids of its calls, and what a page loaded again kept for it.
   const seed = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (zoning) w.zones(give(new Uint8Array(await zoning)));
   call(() => w.start(give(seed, takeKept())));
 
   // The socket, opened again when it closes: the wait doubles with each failure, from 200 ms (600 ms on a slow link) up

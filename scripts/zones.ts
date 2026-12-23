@@ -1,18 +1,15 @@
-// The names of the time zones a program may write, `every 1.day at "03:00" in "Europe/Rome"`, written to
-// crates/skelpy-core/data/zones.txt, which both builds read (docs/foundation-roadmap.md, step B3): each name of the
-// time-zone database this system has, and each one its calendar knows, that the calendar accepts, but those some
-// system's calendar does not know, so a program that compiles on one system compiles on each. A name is read without
-// regard to case, and an offset, `+01:00`, is a zone too; neither is listed.
-// And the offset from UTC of each of them from 1970 to 2100, written to crates/skelpy-core/data/offsets.txt, which the
-// calendar of both builds reads, so a job at a time of day runs at the same instant on every system (step B6): a line
-// for each zone, its name, the offset in seconds it starts 1970 with, and each change after, as the seconds since the
-// change before in base 36 and the offset from then; a zone whose changes are another's says only `=` and that name.
-// `node scripts/zones.ts` writes both; the offsets take a few minutes. With `--check`, it writes nothing and exits 1
-// when the names are not those of this system's calendar, or the offsets of a few zones are not what it says of them.
+// The time zones a program may name, `every 1.day at "03:00" in "Europe/Rome"`, and the offset from UTC of each from 1970
+// to 2100, written to crates/skelpy-core/data/offsets.txt, which the calendar reads, so an hour of a day is the same
+// instant on every system: each name of the time-zone database this system has, and each one its calendar knows, that
+// the calendar accepts, but those some system's calendar does not know, so a program that compiles on one system
+// compiles on each. A name is read without regard to case, and an offset, `+01:00`, is a zone too, and is not listed.
+// A line for each zone: its name, the offset in seconds it starts 1970 with, and each change after, as the seconds since
+// the change before in base 36 and the offset from then; a zone whose changes are another's says only `=` and that name.
+// `node scripts/zones.ts` writes it, in a few minutes. With `--check`, it writes nothing and exits 1 when the names are
+// not those of this system's calendar, or the offsets of a few zones are not what it says of them.
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const ZONES = join(import.meta.dirname, "..", "crates/skelpy-core/data/zones.txt");
 const OFFSETS = join(import.meta.dirname, "..", "crates/skelpy-core/data/offsets.txt");
 
 // The years the offsets cover: from 1970, to 2100. Before the first change a zone keeps the offset it starts with,
@@ -95,18 +92,12 @@ function zoneNames(): string[] {
   return [...found].filter((name) => formatOf(name) && !NOT_EVERYWHERE.has(name)).sort();
 }
 
-// What the files hold against what this system's calendar says: each name listed is one it knows, each it lists is
+// What the file holds against what this system's calendar says: each name listed is one it knows, each it lists is
 // listed but those some system does not know, and a few zones have the offsets it gives them. Where a system's
 // time-zone database is older than the one the table was made from, a zone whose rules changed since may differ, which
 // the table, made once, settles for every system; these do not.
 function check(): string[] {
   const wrong: string[] = [];
-  const listed = readFileSync(ZONES, "utf8").trim().split("\n");
-  const all = new Set(listed);
-  for (const name of listed) if (!formatOf(name)) wrong.push(`${name} is listed, and this system's calendar does not know it`);
-  for (const name of Intl.supportedValuesOf("timeZone")) {
-    if (!all.has(name) && !NOT_EVERYWHERE.has(name)) wrong.push(`${name} is a zone of this system's calendar, and is not listed`);
-  }
   const table = new Map<string, string>();
   for (const line of readFileSync(OFFSETS, "utf8").trim().split("\n")) {
     const same = /^([^ =]+)=(.+)$/.exec(line);
@@ -114,7 +105,10 @@ function check(): string[] {
     if (same) table.set(same[1]!, table.get(same[2]!) ?? "");
     else table.set(line.slice(0, at), line.slice(at + 1));
   }
-  if ([...table.keys()].join("\n") !== listed.join("\n")) wrong.push("the table of offsets is not of the zones listed, in their order");
+  for (const name of table.keys()) if (!formatOf(name)) wrong.push(`${name} is listed, and this system's calendar does not know it`);
+  for (const name of Intl.supportedValuesOf("timeZone")) {
+    if (!table.has(name) && !NOT_EVERYWHERE.has(name)) wrong.push(`${name} is a zone of this system's calendar, and is not listed`);
+  }
   for (const zone of ["Europe/Rome", "America/New_York", "Australia/Lord_Howe", "Asia/Kolkata", "UTC"]) {
     const made = zoneOffsets([zone]).trim().slice(zone.length + 1);
     if (table.get(zone) !== made) wrong.push(`the offsets of ${zone} are not those this system's calendar gives it`);
@@ -132,8 +126,6 @@ if (process.argv[2] === "--check") {
   console.log("the zones and their offsets are this system's calendar's");
 } else {
   const names = zoneNames();
-  writeFileSync(ZONES, `${names.join("\n")}\n`);
-  console.log(`${names.length} zones in ${ZONES}`);
   writeFileSync(OFFSETS, zoneOffsets(names));
-  console.log(`their offsets in ${OFFSETS}`);
+  console.log(`${names.length} zones in ${OFFSETS}`);
 }

@@ -22,7 +22,7 @@ fn rows_of<'a>(prog: &'a Program, collection: &str) -> Option<&'a ast::Record> {
         return None;
     }
     let ty = shared.ty.as_ref().filter(|ty| ty.name == "List")?;
-    prog.record(&ty.arg.as_ref()?.name)
+    prog.record(&ty.args.first()?.name)
 }
 
 /// Checks the relations, keeps them, and says on each read of one what it reads.

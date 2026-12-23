@@ -7,7 +7,14 @@ use std::cmp::Ordering;
 /// values `min` and `max` compare come in the same order in every build.
 #[must_use]
 pub fn order(a: &str, b: &str) -> Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    // The bytes of UTF-8 are in the same order as the units of UTF-16, but for a character of two units, whose bytes
+    // start at F0, which goes before one of a single unit from U+E000 on, whose bytes start at EE or EF.
+    match a.iter().zip(b).find(|(x, y)| x != y) {
+        Some((x, y)) if *x >= 0xee && *y >= 0xee && (*x >= 0xf0) != (*y >= 0xf0) => y.cmp(x),
+        Some((x, y)) => x.cmp(y),
+        None => a.len().cmp(&b.len()),
+    }
 }
 
 /// Whether a character is a space that `trim` takes away: the spaces and the ends of lines of ECMAScript (its
@@ -38,6 +45,13 @@ mod tests {
         assert_eq!(order("\u{ff5e}", "\u{1f600}"), Ordering::Greater);
         assert_eq!(order("a", "b"), Ordering::Less);
         assert_eq!(order("ab", "a"), Ordering::Greater);
+        let texts =
+            ["", "a", "é", "\u{d7ff}", "\u{e000}", "\u{ff5e}", "\u{ffff}", "\u{10000}", "\u{1f600}", "\u{10ffff}"];
+        for a in texts.iter().flat_map(|a| texts.map(|end| format!("{a}{end}"))) {
+            for b in texts.iter().flat_map(|b| texts.map(|end| format!("{b}{end}"))) {
+                assert_eq!(order(&a, &b), a.encode_utf16().cmp(b.encode_utf16()), "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]

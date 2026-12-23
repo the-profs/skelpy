@@ -18,6 +18,7 @@ use crate::outside::Asked;
 use crate::outside::rows::{Cell, Cells, answer_value, row_value};
 use skelpy_core::bounds::QUERY_ROWS;
 use skelpy_core::syntax::ast::{SType, Source as Reached};
+use skelpy_core::syntax::show::show_type;
 use skelpy_core::value::json::{Json, json_of};
 
 // The name of the secret a value of a secret is.
@@ -56,14 +57,6 @@ fn read_answer(prog: &Program, name: &str, kind: Option<&SType>, answer: &str) -
         None => Ok(Value::text(answer)),
         Some(kind) => answer_value(prog, kind, answer, &format!("the answer of {name}"))
             .map_err(|why| unavailable(format!("{name}: {why}"))),
-    }
-}
-
-// A kind as an answer is read as, `List[Item]`.
-fn kind_text(kind: &SType) -> String {
-    match &kind.arg {
-        Some(arg) => format!("{}[{}]", kind.name, kind_text(arg)),
-        None => kind.name.clone(),
     }
 }
 
@@ -202,8 +195,8 @@ pub(crate) enum Mode {
     Plain,
     /// The shared state alone, without the server, as a window's start values are worked out.
     Window,
-    /// No name but the row's, as a step of `migrate` reads it, whose records are of the version it goes to.
-    Migrate(i64),
+    /// No name but the row's, as the step of `migrate` at this place reads it.
+    Migrate(usize),
 }
 
 /// The names of an evaluation.
@@ -367,8 +360,8 @@ pub(crate) struct Server<'a> {
     pub(crate) outside: &'a mut crate::outside::Outside,
     pub(crate) spare: &'a mut Machine,
     pub(crate) inside: bool,
-    /// The version every record made is of, as a step of `migrate` makes them.
-    pub(crate) made_at: Option<i64>,
+    /// The record a step of `migrate` makes and the version it goes to; any other it makes is as the program has it.
+    pub(crate) made_at: Option<(&'a str, i64)>,
 }
 
 impl Server<'_> {
@@ -457,7 +450,10 @@ impl Hooks for Server<'_> {
     }
 
     fn version(&self, record: &str) -> Option<i64> {
-        self.made_at.or_else(|| self.prog.version.get(record).copied())
+        match self.made_at {
+            Some((made, version)) if made == record => Some(version),
+            _ => self.prog.version.get(record).copied(),
+        }
     }
 
     fn pure_depth(&self) -> Option<usize> {
@@ -543,7 +539,7 @@ impl Hooks for Server<'_> {
         // A server's call waits for a model or a service off the world, as for a database.
         let read = if self.outside.waits && crate::outside::Outside::reached(secret) {
             let asking = format!("{name}\0{}", asked.json().line());
-            let how = kind.map_or_else(String::new, kind_text);
+            let how = kind.map_or_else(String::new, show_type);
             let held = held_answer(&mut self.outside.answers, &asking, &how, |answer| match answer {
                 crate::outside::Answer::Text(text) => read_answer(prog, name, kind, text).map(Some),
                 _ => Ok(None),
@@ -759,7 +755,7 @@ impl World {
             st,
             effects: effect_texts,
             caller,
-            now: Value::Int(st.now()),
+            now: Value::Time(st.now()),
             mode,
             history: OnceCell::new(),
             presence: OnceCell::new(),
@@ -778,7 +774,7 @@ impl World {
             spare,
             inside: !matches!(mode, Mode::Window | Mode::Migrate(_)),
             made_at: match mode {
-                Mode::Migrate(to) => Some(to),
+                Mode::Migrate(at) => Some((c.migrates[at].record.as_str(), c.migrates[at].to)),
                 _ => None,
             },
         };

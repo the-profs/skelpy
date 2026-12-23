@@ -1,0 +1,47 @@
+// The program of scripts/data.ts: a calendar worked out by the window and by the server, which hold the same zones, and
+// a day, a length of time, a map, and a set in a view.
+record Visit {
+  id: Id
+  day: Date
+  long: Duration
+  where: Zoned
+  said: Text
+  tags: Set[Text]
+  prices: Map[Text, Int]
+}
+
+export view Row(Visit) {
+  allow anyone
+  id
+  day
+  long
+  where
+  said
+  tags
+  prices
+}
+
+shared visits: List[Visit] = []
+export shared table: Map[Text, Int] = ["tea": 250, "cocoa": 400]
+
+export flow all(visits) as Row limit 40 sort day
+
+export pure place(day: Date, zone: Text) -> Text {
+  worked_out(day.at("09:30", zone), day.start(zone))
+}
+
+pure worked_out(at: Zoned, start: Zoned) -> Text {
+  "{at} {at.offset()} {start} {at.plus_months(1).date()} {at.time()} {(at - start) / 1.min}"
+}
+
+export pure split(n: Int) -> (Int, Text) { (n / 60, "{n % 60} min") }
+
+export effect visit(day: Date, long: Duration, zone: Text) {
+  allow anyone
+  let id = Id.new()
+  visits[id] <- Visit {
+    id: id, day: day, long: long, where: day.at("09:30", zone), said: place(day, zone),
+    tags: Set.of([zone, "all"]), prices: ["day": day.day()]
+  }
+  table <- table.with(zone, day.weekday())
+}

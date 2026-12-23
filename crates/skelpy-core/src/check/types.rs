@@ -5,7 +5,16 @@ use crate::value::number::Number;
 use std::collections::BTreeSet;
 
 /// The kinds of the language besides the numbers, as a program names them.
-pub const KINDS: [&str; 9] = ["Text", "Bool", "Id", "Time", "Money", "List", "Option", "Replica", "Personal"];
+pub const KINDS: [&str; 15] = [
+    "Text", "Bool", "Id", "Time", "Duration", "Date", "Zoned", "Bytes", "Money", "List", "Map", "Set", "Option",
+    "Replica", "Personal",
+];
+
+/// Whether a name is a kind of the language, which no record, enum, view, or message takes.
+#[must_use]
+pub fn is_kind(name: &str) -> bool {
+    KINDS.contains(&name) || Number::of(name).is_some()
+}
 
 /// A copy whose source is not known: what an effect takes as `Replica[T]`.
 pub const ANY_SOURCE: &str = "*";
@@ -55,6 +64,14 @@ pub enum TyKind {
     Id,
     /// `Time`.
     Time,
+    /// `Duration`.
+    Duration,
+    /// `Date`.
+    Date,
+    /// `Zoned`.
+    Zoned,
+    /// `Bytes`.
+    Bytes,
     /// `Money[cur]`, or of a currency not known.
     Money(Option<String>),
     /// A tag of an enum, or of one not known.
@@ -65,6 +82,12 @@ pub enum TyKind {
     List(Box<Ty>),
     /// `Option[T]`.
     Opt(Box<Ty>),
+    /// `(A, B)`.
+    Tuple(Vec<Ty>),
+    /// `Map[K, V]`.
+    Map(Box<Ty>, Box<Ty>),
+    /// `Set[T]`.
+    Set(Box<Ty>),
     /// A secret: queried, or a text verified against it, and nothing else.
     Secret,
 }
@@ -111,6 +134,66 @@ impl Ty {
         Ty::of(TyKind::List(Box::new(of)))
     }
 
+    /// A `Map` of a kind of key and a kind of value.
+    #[must_use]
+    pub fn map(key: Ty, value: Ty) -> Ty {
+        Ty::of(TyKind::Map(Box::new(key), Box::new(value)))
+    }
+
+    /// A `Set` of a kind.
+    #[must_use]
+    pub fn set(of: Ty) -> Ty {
+        Ty::of(TyKind::Set(Box::new(of)))
+    }
+
+    /// The kinds it holds, in the order a program writes them.
+    #[must_use]
+    pub fn holds(&self) -> Vec<&Ty> {
+        match &self.kind {
+            TyKind::List(of) | TyKind::Opt(of) | TyKind::Set(of) => vec![of],
+            TyKind::Map(key, value) => vec![key, value],
+            TyKind::Tuple(all) => all.iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    // The kind with each kind it holds put for the next of these; none when there are not enough.
+    fn holding(&self, mut with: impl Iterator<Item = Ty>) -> Option<Ty> {
+        let mut next = || with.next().map(Box::new);
+        let kind = match &self.kind {
+            TyKind::List(_) => TyKind::List(next()?),
+            TyKind::Opt(_) => TyKind::Opt(next()?),
+            TyKind::Set(_) => TyKind::Set(next()?),
+            TyKind::Map(..) => TyKind::Map(next()?, next()?),
+            TyKind::Tuple(all) => {
+                let len = all.len();
+                TyKind::Tuple(with.take(len).collect())
+            }
+            other => other.clone(),
+        };
+        Some(Ty { kind, marks: self.marks.clone() })
+    }
+
+    /// Whether it may be a key of a map and in a set (`value::key`).
+    #[must_use]
+    pub fn is_key(&self) -> bool {
+        match &self.kind {
+            TyKind::Any
+            | TyKind::Number(_)
+            | TyKind::Text
+            | TyKind::Bool
+            | TyKind::Id
+            | TyKind::Time
+            | TyKind::Duration
+            | TyKind::Date
+            | TyKind::Money(_)
+            | TyKind::Bytes
+            | TyKind::Tag(_) => true,
+            TyKind::Tuple(all) => all.iter().all(Ty::is_key),
+            _ => false,
+        }
+    }
+
     /// Whether it is any kind.
     #[must_use]
     pub fn is_any(&self) -> bool {
@@ -123,7 +206,7 @@ impl Ty {
         self.with_marks([&Marks { personal: Some(whose), ..Marks::default() }])
     }
 
-    /// What a list or an Option holds, or none.
+    /// What a list or an Option holds, or none of another kind.
     #[must_use]
     pub fn inner(&self) -> Option<&Ty> {
         match &self.kind {
@@ -143,6 +226,15 @@ pub fn show(t: &Ty) -> String {
         TyKind::Bool => "Bool".into(),
         TyKind::Id => "Id".into(),
         TyKind::Time => "Time".into(),
+        TyKind::Duration => "Duration".into(),
+        TyKind::Date => "Date".into(),
+        TyKind::Zoned => "Zoned".into(),
+        TyKind::Bytes => "Bytes".into(),
+        TyKind::Tuple(all) => format!("({})", all.iter().map(show).collect::<Vec<_>>().join(", ")),
+        TyKind::Map(key, value) if key.is_any() && value.is_any() => "Map".into(),
+        TyKind::Map(key, value) => format!("Map[{}, {}]", show(key), show(value)),
+        TyKind::Set(of) if of.is_any() => "Set".into(),
+        TyKind::Set(of) => format!("Set[{}]", show(of)),
         TyKind::Money(cur) => {
             cur.as_ref().map_or_else(|| "Money".into(), |cur| format!("Money[{}]", cur.to_lowercase()))
         }
@@ -178,13 +270,8 @@ pub fn show_marked(t: &Ty) -> String {
 /// averaged.
 #[must_use]
 pub fn unpersonal(t: &Ty) -> Ty {
-    let mut out = t.clone();
+    let mut out = t.holding(t.holds().into_iter().map(unpersonal)).expect("as many kinds as it holds");
     out.marks.personal = None;
-    out.kind = match out.kind {
-        TyKind::Opt(of) => TyKind::Opt(Box::new(unpersonal(&of))),
-        TyKind::List(of) => TyKind::List(Box::new(unpersonal(&of))),
-        other => other,
-    };
     out
 }
 
@@ -209,8 +296,12 @@ pub fn fits(got: &Ty, want: &Ty) -> bool {
         (K::Money(a), K::Money(b)) | (K::Tag(a), K::Tag(b)) => a.is_none() || b.is_none() || a == b,
         (K::Rec(a), K::Rec(b)) => a == b,
         (K::Number(a), K::Number(b)) => a == b,
-        (K::List(a), K::List(b)) => fits(a, b),
-        (K::Number(_) | K::Money(_) | K::Tag(_) | K::Rec(_) | K::List(_), _) => false,
+        (K::List(a), K::List(b)) | (K::Set(a), K::Set(b)) => fits(a, b),
+        (K::Map(a, x), K::Map(b, y)) => fits(a, b) && fits(x, y),
+        (K::Tuple(a), K::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b)),
+        (K::Number(_) | K::Money(_) | K::Tag(_) | K::Rec(_) | K::List(_) | K::Set(_) | K::Map(..) | K::Tuple(_), _) => {
+            false
+        }
         (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
 }
@@ -227,11 +318,30 @@ pub fn join(a: &Ty, b: &Ty) -> Option<Ty> {
     if let (TyKind::Opt(x), TyKind::Opt(y)) = (&a.kind, &b.kind) {
         return join(x, y).map(Ty::opt);
     }
+    // Two tuples, two maps, and two sets share the kinds each place of them shares.
+    if matches!(
+        (&a.kind, &b.kind),
+        (TyKind::Tuple(_), TyKind::Tuple(_)) | (TyKind::Map(..), TyKind::Map(..)) | (TyKind::Set(_), TyKind::Set(_))
+    ) {
+        return each(a, b, join);
+    }
     if fits(a, b) {
         let vague = matches!(b.kind, TyKind::Money(None) | TyKind::Tag(None));
         return Some(if vague { a.clone() } else { b.clone() });
     }
     fits(b, a).then(|| a.clone())
+}
+
+/// The kind of two that hold as many kinds, each place of it what `both` makes of the two there; none when they do not,
+/// or when a place has none.
+#[must_use]
+pub fn each(a: &Ty, b: &Ty, both: impl Fn(&Ty, &Ty) -> Option<Ty>) -> Option<Ty> {
+    let (x, y) = (a.holds(), b.holds());
+    if x.len() != y.len() {
+        return None;
+    }
+    let all: Option<Vec<Ty>> = x.into_iter().zip(y).map(|(x, y)| both(x, y)).collect();
+    Ty::of(a.kind.clone()).holding(all?.into_iter())
 }
 
 /// The source of a copy on one side that is the other side as it is now: the copy as it is marked, and the source.

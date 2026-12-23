@@ -250,6 +250,9 @@ impl Store {
             return damage(format!("the root of {} is unreadable", dir.display()));
         };
         let salt = salt_of(&root);
+        if !reading.looks() {
+            fs::create_dir_all(dir.join("checkpoints"))?;
+        }
         let (checkpoint, from) = starting(dir, reading)?;
         let archive = open_archive(dir, &root, reading, salt.as_deref())?;
         let mut segments = segments_of(dir)?;
@@ -1575,10 +1578,15 @@ fn segments_of(dir: &Path) -> Result<Vec<Segment>, Trouble> {
     Ok(segments)
 }
 
-// The checkpoints of a store, the oldest first.
+// The checkpoints of a store, the oldest first; none when their folder is not there, as after a copy by a tool that
+// leaves out empty folders.
 fn checkpoint_paths(dir: &Path) -> Result<Vec<PathBuf>, Trouble> {
     let mut paths: Vec<PathBuf> = Vec::new();
-    for entry in fs::read_dir(dir)? {
+    let held = match fs::read_dir(dir) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(paths),
+        held => held?,
+    };
+    for entry in held {
         let path = entry?.path();
         if path.extension().is_some_and(|ext| ext == "ckp") {
             paths.push(path);

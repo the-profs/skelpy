@@ -739,7 +739,7 @@ impl Resolver<'_> {
 
     fn ty(&mut self, t: &mut SType) {
         t.name = self.reference(&t.name.clone(), &t.span.clone());
-        if let Some(arg) = &mut t.arg {
+        for arg in &mut t.args {
             self.ty(arg);
         }
     }
@@ -854,7 +854,9 @@ impl Resolver<'_> {
                 self.stmts(&mut screen.locals);
                 self.stmts(&mut screen.presence);
                 self.stmts(&mut screen.own);
-                self.uis(&mut screen.ui, &BTreeSet::new());
+                let kept = [&screen.locals, &screen.presence, &screen.own].into_iter().flatten();
+                let names = names_of(&screen.params, kept);
+                self.uis(&mut screen.ui, &names);
             }
             ItemKind::Flow(flow) => {
                 flow.name = canonical(&module, &flow.name);
@@ -877,7 +879,8 @@ impl Resolver<'_> {
                 component.name = canonical(&module, &component.name);
                 self.params(&mut component.params);
                 self.stmts(&mut component.own);
-                self.uis(&mut component.ui, &BTreeSet::new());
+                let names = names_of(&component.params, component.own.iter());
+                self.uis(&mut component.ui, &names);
             }
             ItemKind::Invariant(invariant) => self.expr(&mut invariant.expr),
             ItemKind::Every(every) => {
@@ -1175,23 +1178,20 @@ impl Resolver<'_> {
     }
 
     // A node of a screen, with each name resolved: the names it holds here, its expressions, and the nodes it holds.
+    // `loops` are the names of the view and of the rows of the `for`s above, each a value and not a flow.
     fn ui(&mut self, node: &mut Ui, loops: &BTreeSet<String>) {
         let span = node.span.clone();
         let mut inside = loops.clone();
         match &mut node.kind {
             UiKind::For { head, .. } => {
-                // `for entry in row.entries`, with `row` the row of a `for` above, walks a field and not a flow.
-                let root = head.flow.split('.').next().unwrap_or("").to_string();
-                if head.flow.contains('.') && loops.contains(&root) {
-                    let reason =
-                        format!("{} is a field of a row, and a for in a screen walks a flow, or presence", head.flow);
-                    self.linker.err(
-                        &span,
-                        reason,
-                        Some("keep each of them as a row of its own collection, and walk a flow of those rows".into()),
-                        Vec::new(),
-                    );
+                // `for tag in row.tags`, with `row` the row of a `for` above, and `for entry in prices.entries()`, of a
+                // value of the program, walk a value and not a flow.
+                let (root, inner) = head.flow.split_once('.').unwrap_or((&head.flow, ""));
+                if loops.contains(root) || (!inner.is_empty() && self.names.has(root)) {
+                    head.flow.clear();
+                    head.args.clear();
                 } else if !head.flow.is_empty() {
+                    head.source = None;
                     head.flow = self.reference(&head.flow.clone(), &span);
                 }
                 inside.insert(head.item.clone());
@@ -1227,4 +1227,16 @@ impl Resolver<'_> {
             self.ui(node, loops);
         }
     }
+}
+
+// The names a view gives its template: what it takes, and what it keeps.
+fn names_of<'a>(params: &[Param], kept: impl Iterator<Item = &'a Stmt>) -> BTreeSet<String> {
+    let kept = kept.filter_map(|stmt| match &stmt.kind {
+        StmtKind::Local { name, .. }
+        | StmtKind::Presence { name, .. }
+        | StmtKind::Own { name, .. }
+        | StmtKind::Derived { name, .. } => Some(name.clone()),
+        _ => None,
+    });
+    params.iter().map(|param| param.name.clone()).chain(kept).collect()
 }

@@ -1,0 +1,22 @@
+// What starts a line with a `(` or a `[` is a value of its own, and does not go on from the line before.
+effect pair(n: Int) -> (Int, Text) {
+  allow anyone
+  (n, "a")
+}
+
+effect list(n: Int) -> List[Int] {
+  allow n > 0
+  [n, n]
+}
+
+effect table(n: Int) -> Map[Text, Int] {
+  allow anyone
+  let twice = n + n
+  ["one": n, "two": twice]
+}
+
+effect first(n: Int) -> Int {
+  allow anyone
+  let both = (n + 1, n)
+  both.0
+}

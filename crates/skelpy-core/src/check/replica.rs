@@ -126,7 +126,7 @@ pub fn check_reads(prog: &Program, effect: &ast::Effect) -> Result<()> {
 pub fn replica_record(prog: &Program, name: &str) -> Option<String> {
     let replica = prog.shared_of(name)?;
     let said = replica.ty.as_ref().or_else(|| prog.shared_of(replica.replica_of.as_ref()?)?.ty.as_ref())?;
-    let arg = said.arg.as_ref().filter(|_| said.name == "List")?;
+    let arg = said.args.first().filter(|_| said.name == "List")?;
     prog.records.contains(&arg.name).then(|| arg.name.clone())
 }
 

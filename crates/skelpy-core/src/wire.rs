@@ -4,7 +4,6 @@
 //! values when it has some, which the window keeps for it.
 
 use crate::syntax::ast::{Action, Attr, Expr, ExprKind, Part, Pattern, Ui, UiKind, Unop};
-use crate::value::number::Number;
 use crate::value::{Rec, Value};
 use std::sync::Arc;
 
@@ -89,7 +88,7 @@ pub fn one_ui(node: &Ui) -> Value {
             (
                 "model",
                 el.model.as_ref().map_or(Value::None, |(name, _)| {
-                    rec(vec![("name", text(name)), ("kind", text(el.model_number.map_or("Text", Number::name)))])
+                    rec(vec![("name", text(name)), ("kind", text(el.model_kind.unwrap_or("Text")))])
                 }),
             ),
             ("scroll", text(el.scroll.as_deref().unwrap_or(""))),
@@ -195,6 +194,11 @@ pub fn expr_value(e: &Expr) -> Value {
             node("related", fields)
         }
         ExprKind::List(xs) => node("list", vec![("xs", exprs(xs))]),
+        ExprKind::Tuple(xs) => node("tuple", vec![("xs", exprs(xs))]),
+        // Each key, and its value after it.
+        ExprKind::Entries(entries) => {
+            node("entries", vec![("xs", list(entries.iter().flat_map(|(key, value)| [key, value]).map(expr_value)))])
+        }
         ExprKind::Unop { op, a } => {
             let op = match op {
                 Unop::Not => "not",
@@ -356,6 +360,11 @@ pub fn expr_of(v: &Value) -> Expr {
         },
         "if" => ExprKind::If { cond: boxed("cond"), then: boxed("then"), els: boxed("else") },
         "list" => ExprKind::List(args("xs")),
+        "tuple" => ExprKind::Tuple(args("xs")),
+        "entries" => {
+            let mut all = args("xs").into_iter();
+            ExprKind::Entries(std::iter::from_fn(|| Some((all.next()?, all.next()?))).collect())
+        }
         _ => ExprKind::Name(String::new()),
     };
     make(kind)

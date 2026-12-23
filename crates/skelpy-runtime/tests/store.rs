@@ -147,6 +147,26 @@ fn damage_is_said_and_not_read_past() {
 }
 
 #[test]
+fn a_log_copied_without_its_empty_folder_of_checkpoints_opens_and_keeps_the_next_one() {
+    let dir = scratch("no-checkpoints").join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store");
+    store.append(&events(1, 3)).expect("an append");
+    store.sync().expect("a sync");
+    drop(store);
+    fs::remove_dir(dir.join("checkpoints")).expect("an empty folder");
+    let (_, looked) = Store::open(&dir, Reading::Look).expect("it is read");
+    assert_eq!(looked.frames, events(1, 3));
+    assert!(!dir.join("checkpoints").exists());
+    let (mut store, opened) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
+    assert_eq!(opened.frames, events(1, 3));
+    let value = rec(vec![("k", Value::text("checkpoint")), ("seq", Value::Int(3))]);
+    store.checkpoint(&Checkpoint { n: 3, seq: 3, value }).expect("a checkpoint");
+    drop(store);
+    let (_, opened) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
+    assert_eq!((opened.checkpoint.map(|checkpoint| checkpoint.n), opened.frames.len()), (Some(3), 0));
+}
+
+#[test]
 fn the_last_two_checkpoints_are_kept_and_one_that_does_not_read_is_passed_over() {
     let dir = scratch("checkpoint").join("app.sky.log");
     let mut store = Store::create(&dir, &root()).expect("a store");

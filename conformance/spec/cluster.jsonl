@@ -1,3 +1,21 @@
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"c7bdebea4cf6c301e93d1a50"}
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"5ebeade6beeeef5dc6f0b0f2"}
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"f3ffa4d4e7e54861a33c3e8b"}
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":3,"seed":1,"broken":null,"steps":32,"trace":"5bd4c188fe89f13d60cef8b5"}
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"ed66d9d20011a2a7406ff35e"}
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":3,"seed":3,"broken":null,"steps":21,"trace":"792528c09bf1e8e7e87d8506"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":2,"seed":1,"broken":null,"steps":24,"trace":"a37a1022f7aa6e343b6baf5d"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"628f4989313093346f8528e8"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"eb57bc8c137a55f03f417864"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":3,"seed":1,"broken":null,"steps":30,"trace":"d61346ce1c465b913eb92e55"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":3,"seed":2,"broken":null,"steps":31,"trace":"2fbb24d26af9da091e84c800"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":3,"seed":3,"broken":null,"steps":23,"trace":"6f8c7bd88804e82c86cb1495"}
+{"file":"databases/sqlite/data/app.sky","test":"a service gives back each kind it was sent","nodes":2,"seed":1,"broken":null,"steps":34,"trace":"a76e6655344ec2296f67ee5d"}
+{"file":"databases/sqlite/data/app.sky","test":"a service gives back each kind it was sent","nodes":2,"seed":2,"broken":null,"steps":34,"trace":"276abc8b276f7877693b8b1f"}
+{"file":"databases/sqlite/data/app.sky","test":"a service gives back each kind it was sent","nodes":2,"seed":3,"broken":null,"steps":25,"trace":"17fe162b6b1532d482905c98"}
+{"file":"databases/sqlite/data/app.sky","test":"a service gives back each kind it was sent","nodes":3,"seed":1,"broken":null,"steps":40,"trace":"24e9935da994a74cfbe70d60"}
+{"file":"databases/sqlite/data/app.sky","test":"a service gives back each kind it was sent","nodes":3,"seed":2,"broken":null,"steps":37,"trace":"19b17340e954ff4f240b7b69"}
+{"file":"databases/sqlite/data/app.sky","test":"a service gives back each kind it was sent","nodes":3,"seed":3,"broken":null,"steps":30,"trace":"ddff8d876ea12ff6f6bf209e"}
 {"file":"flows/command/again/app.sky","test":"a name declared again","nodes":2,"seed":1,"broken":null,"steps":17,"trace":"fe580ad31c6fdfab5b40790e"}
 {"file":"flows/command/again/app.sky","test":"a name declared again","nodes":2,"seed":2,"broken":null,"steps":17,"trace":"59407fab138894e7c1e57095"}
 {"file":"flows/command/again/app.sky","test":"a name declared again","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"9195c8b00b15331ecb860ee0"}
@@ -22,6 +40,54 @@
 {"file":"flows/command/daily/app.sky","test":"a day the clock does not reach runs nothing","nodes":3,"seed":1,"broken":null,"steps":11,"trace":"855e8623445fca36d1806992"}
 {"file":"flows/command/daily/app.sky","test":"a day the clock does not reach runs nothing","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"63dba71bacbe39b34f8c6dcd"}
 {"file":"flows/command/daily/app.sky","test":"a day the clock does not reach runs nothing","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"1a6317e475b37261549fe8ee"}
+{"file":"flows/command/data/data.sky","test":"a visit keeps each kind","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"2ef533247890c871a7bbe1e6"}
+{"file":"flows/command/data/data.sky","test":"a visit keeps each kind","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"1e4b2e8b688d787a2c3938b6"}
+{"file":"flows/command/data/data.sky","test":"a visit keeps each kind","nodes":2,"seed":3,"broken":null,"steps":23,"trace":"b0dff90b9c205af07a7930f4"}
+{"file":"flows/command/data/data.sky","test":"a visit keeps each kind","nodes":3,"seed":1,"broken":null,"steps":35,"trace":"3d922ded6999a05cc2cd48ca"}
+{"file":"flows/command/data/data.sky","test":"a visit keeps each kind","nodes":3,"seed":2,"broken":null,"steps":31,"trace":"992b2465e3e1af1a8c9bd086"}
+{"file":"flows/command/data/data.sky","test":"a visit keeps each kind","nodes":3,"seed":3,"broken":null,"steps":31,"trace":"9d8eb8eb54ab378f8d245739"}
+{"file":"flows/command/data/data.sky","test":"a length of time","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"8cd24bad5721a442d77aec48"}
+{"file":"flows/command/data/data.sky","test":"a length of time","nodes":2,"seed":2,"broken":null,"steps":14,"trace":"5494185d9183d715d69077a8"}
+{"file":"flows/command/data/data.sky","test":"a length of time","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"5494185d9183d715d69077a8"}
+{"file":"flows/command/data/data.sky","test":"a length of time","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"07bb254928c9dadcb6e5a2bf"}
+{"file":"flows/command/data/data.sky","test":"a length of time","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"e6ef006c673005fac0aa4449"}
+{"file":"flows/command/data/data.sky","test":"a length of time","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"b0aa93bde93eab8f19ba8740"}
+{"file":"flows/command/data/data.sky","test":"a day of the calendar","nodes":2,"seed":1,"broken":null,"steps":15,"trace":"d2c58fcfce56b458f06ac8aa"}
+{"file":"flows/command/data/data.sky","test":"a day of the calendar","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"4b4b88166bf99e0952ea445b"}
+{"file":"flows/command/data/data.sky","test":"a day of the calendar","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"0ddd5a4f5a77159d9748a47e"}
+{"file":"flows/command/data/data.sky","test":"a day of the calendar","nodes":3,"seed":1,"broken":null,"steps":19,"trace":"48d3ce227c9df00f111de2db"}
+{"file":"flows/command/data/data.sky","test":"a day of the calendar","nodes":3,"seed":2,"broken":null,"steps":17,"trace":"6060a28ce93fc52e03971953"}
+{"file":"flows/command/data/data.sky","test":"a day of the calendar","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"f84e5667bc08a3637a4e1e70"}
+{"file":"flows/command/data/data.sky","test":"a time in a zone","nodes":2,"seed":1,"broken":null,"steps":19,"trace":"821689aaf9fd171004bf4781"}
+{"file":"flows/command/data/data.sky","test":"a time in a zone","nodes":2,"seed":2,"broken":null,"steps":17,"trace":"7bd5992e63839473650e94ca"}
+{"file":"flows/command/data/data.sky","test":"a time in a zone","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"49273d2f71dd4af8bd7ee098"}
+{"file":"flows/command/data/data.sky","test":"a time in a zone","nodes":3,"seed":1,"broken":null,"steps":23,"trace":"d2c3235d0898d5b2cd68e32a"}
+{"file":"flows/command/data/data.sky","test":"a time in a zone","nodes":3,"seed":2,"broken":null,"steps":21,"trace":"f337b81dcf75ee22d6ed2324"}
+{"file":"flows/command/data/data.sky","test":"a time in a zone","nodes":3,"seed":3,"broken":null,"steps":20,"trace":"d26ae387c0b3b36eaeff9e8b"}
+{"file":"flows/command/data/data.sky","test":"bytes","nodes":2,"seed":1,"broken":null,"steps":18,"trace":"61509dcf2a0c939840d6e5bf"}
+{"file":"flows/command/data/data.sky","test":"bytes","nodes":2,"seed":2,"broken":null,"steps":16,"trace":"6348554198384b1dffb653e7"}
+{"file":"flows/command/data/data.sky","test":"bytes","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"a90259cb8369731d1488ba97"}
+{"file":"flows/command/data/data.sky","test":"bytes","nodes":3,"seed":1,"broken":null,"steps":22,"trace":"5d28ff14699c31b9a7e4f2b4"}
+{"file":"flows/command/data/data.sky","test":"bytes","nodes":3,"seed":2,"broken":null,"steps":20,"trace":"eb39ca7a849e0b05481d9447"}
+{"file":"flows/command/data/data.sky","test":"bytes","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"c5165da062c12a3032bf8da0"}
+{"file":"flows/command/data/data.sky","test":"maps","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"442865139d6b249a4147d842"}
+{"file":"flows/command/data/data.sky","test":"maps","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"58032ba50143be322f3a9eb9"}
+{"file":"flows/command/data/data.sky","test":"maps","nodes":2,"seed":3,"broken":null,"steps":18,"trace":"9ad6f1e827a98e97fc397f6b"}
+{"file":"flows/command/data/data.sky","test":"maps","nodes":3,"seed":1,"broken":null,"steps":25,"trace":"2d8c5edfe6751a64036792d7"}
+{"file":"flows/command/data/data.sky","test":"maps","nodes":3,"seed":2,"broken":null,"steps":23,"trace":"b748a5770b1bc7fc5122aba8"}
+{"file":"flows/command/data/data.sky","test":"maps","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"ca92db1ac9f4c3275d2e0257"}
+{"file":"flows/command/data/data.sky","test":"sets","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"5e14fcb7176b7ab26b2190dc"}
+{"file":"flows/command/data/data.sky","test":"sets","nodes":2,"seed":2,"broken":null,"steps":14,"trace":"f1d608a2565ae64efcc78f91"}
+{"file":"flows/command/data/data.sky","test":"sets","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"0f05eb172a58088be397ddcd"}
+{"file":"flows/command/data/data.sky","test":"sets","nodes":3,"seed":1,"broken":null,"steps":25,"trace":"fd59b2dc5786e1128e8ea2cf"}
+{"file":"flows/command/data/data.sky","test":"sets","nodes":3,"seed":2,"broken":null,"steps":20,"trace":"d9ede8ca47e9bc21ca533224"}
+{"file":"flows/command/data/data.sky","test":"sets","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"9725cf67fd68abdea2e5db74"}
+{"file":"flows/command/data/data.sky","test":"tuples","nodes":2,"seed":1,"broken":null,"steps":17,"trace":"648a02308a25ff28cb0697fa"}
+{"file":"flows/command/data/data.sky","test":"tuples","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"4f3eebcadfe4b3d72e385626"}
+{"file":"flows/command/data/data.sky","test":"tuples","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"6078e9f375a1f388c9dc8f98"}
+{"file":"flows/command/data/data.sky","test":"tuples","nodes":3,"seed":1,"broken":null,"steps":23,"trace":"16118868cfabf3b805c04950"}
+{"file":"flows/command/data/data.sky","test":"tuples","nodes":3,"seed":2,"broken":null,"steps":21,"trace":"dad3fda3190e2e67ca1dd8c9"}
+{"file":"flows/command/data/data.sky","test":"tuples","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"c7d914338fe157694a8cef69"}
 {"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":1,"broken":null,"steps":31,"trace":"b5066a9abe96787bec964737"}
 {"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":2,"broken":null,"steps":31,"trace":"b3026ccc3b15bd09db8aa997"}
 {"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":3,"broken":null,"steps":23,"trace":"31315c3cc48ca2a3c71f2541"}

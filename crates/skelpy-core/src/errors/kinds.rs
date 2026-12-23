@@ -7,10 +7,10 @@ use std::sync::OnceLock;
 // Each kind's pattern, in order. A pattern that refuses what follows a word, as `(?!field )` would, is written as an
 // entry of its own with what it refuses, since the patterns here look at no more than they match.
 const KINDS: &[(&str, &str, Option<&str>)] = &[
-    ("keyword", r"is a word of the language, and not a name", None),
+    ("keyword", r"is a word of the language, and not a name|^\S+ is a kind of the language, and no ", None),
     (
         "kind-unknown",
-        r"^nothing says what \S+ holds: |^\S+ says what it holds, \S+\[\.\.\.\]$|^a query of \S+ names the kind of its rows, ",
+        r"^nothing says what \S+ holds: |^\S+ says what it holds, \S+\[\.\.\.\]$|^a query of \S+ names the kind of its rows, |^a Map says the kind of its keys and of its values$|^\S+ holds one kind, |^\S+ holds no other kind, and is written alone$",
         None,
     ),
     (
@@ -106,7 +106,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("crossing", r"^a crossing (key|names)|^then follows a message|names a key, so it is done once", None),
     (
         "screen-reads-collection",
-        r"a collection, and a screen reads its rows through a flow|is a field of a row, and a for in a screen walks a flow",
+        r"a collection, and a screen reads its rows through a flow|^for over \S+ needs a flow$",
         None,
     ),
     ("not-in-view", r" is not in view |is not in the views this screen sees", None),
@@ -119,28 +119,43 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "statement",
-        r"^a (query|write) is (a literal|one statement)|^exec writes, and a select is a query|^a query reads: it is a select",
+        r"^a (query|write) is (a literal|one statement)|^exec writes, and a select is a query|^a query reads: it is a select| is not a parameter of a statement$| cannot be a column of a row$",
         None,
     ),
     ("arguments", r" takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$", None),
     (
         "unknown-name",
-        r"^unknown (name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named | has no method |^\S+ has no methods$|^history is read in a test, |^presence is read on a screen, ",
+        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named | has no method | has no methods$|^(Time|Duration|Date|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, ",
         None,
     ),
     ("unknown-name", r"^\S+ has no \S+$", Some(r"^\S+ has no field ")),
-    ("no-field", r" has no field |^\S+ is not a field of |^the query selects no column ", None),
+    ("no-field", r" has no field |^\(.+\) has no \d+$|^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",
-        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$",
-        None,
+        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$",
+        Some(r"^expected a List, found "),
     ),
     (
         "number",
         r" is (larger|less) than (an? \S+|any whole number) holds, |^\S+ has more digits than a Decimal holds|^a \S+ has no sign|^cannot \S+ (Int|Decimal|Float|[iu]\d+) (and|with) (Int|Decimal|Float|[iu]\d+)$|is not exact, and (says|does not say) how it rounds$|^an amount times a Decimal says how it rounds$|^an amount is written in the smallest unit of its currency|^the start of \S+ stops: |^i64 is Int$|^f64 is Float$|^0\S* is not a number: | says how it rounds, as one of | is of the bits of whole numbers, |^~ (turns|wants) |^(Int|Decimal|Float|[iu]\d+) (has|is a kind, )|^(Int|Decimal|Float|[iu]\d+)\.\S+ takes ",
         None,
     ),
-    ("wrong-kind", r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and | wants a Bool", None),
+    (
+        "time",
+        r"^cannot \S+ (Time|Duration|Date|Zoned) (and|with) |^cannot \S+ .+ (and|with) (Time|Duration|Date|Zoned)$| (Int|Time|Duration|Date|Zoned), found (Time|Duration|Date|Zoned)$| (Time|Duration|Date|Zoned), found Int$|^a length of time is written here, ",
+        None,
+    ),
+    (
+        "calendar",
+        r" is not a day of the calendar$| is not a time zone$| is not a time of day$| is longer than a Duration holds$",
+        None,
+    ),
+    ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
+    (
+        "wrong-kind",
+        r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, |, which is one value, and is written whole$|, and an input holds a Text, |, and a widget gives a number, |^an answer is read as a record, ",
+        None,
+    ),
 ];
 
 type Compiled = Vec<(&'static str, Regex, Option<Regex>)>;
@@ -203,5 +218,47 @@ mod tests {
             Some("migrate-reads")
         );
         assert_eq!(kind_of("nothing like it"), None);
+    }
+
+    #[test]
+    fn a_mistake_of_a_kind_of_data_has_its_page() {
+        for (reason, kind) in [
+            ("cannot + Time and Int", "time"),
+            ("cannot order Duration and Int", "time"),
+            ("cannot compare Date with Zoned", "time"),
+            ("cannot * Duration and Decimal", "time"),
+            ("late returns Int, found Duration", "time"),
+            ("at of Visit is Time, found Int", "time"),
+            ("due is Date, found Text", "wrong-kind"),
+            ("cannot * Decimal and Int", "number"),
+            ("cannot compare Text with Int", "wrong-kind"),
+            ("2026-02-30 is not a day of the calendar", "calendar"),
+            ("Europe/Roma is not a time zone", "calendar"),
+            ("9:30 is not a time of day", "calendar"),
+            ("9999999999999999.days is longer than a Duration holds", "calendar"),
+            ("Option[Int] is not a key", "map-key"),
+            ("\"tea\" is a key twice", "map-key"),
+            ("the keys of this map are Text, and this is Int", "map-key"),
+            ("the keys of a map are Text, found Int", "map-key"),
+            ("a Map says the kind of its keys and of its values", "kind-unknown"),
+            ("Text holds no other kind, and is written alone", "kind-unknown"),
+            ("(Int, Text) has no 2", "no-field"),
+            ("(Int, Text) has no methods", "unknown-name"),
+            ("Time has parse, and not new", "unknown-name"),
+            ("Date is a kind, and is not a value", "unknown-name"),
+            ("unknown duration minutes", "unknown-name"),
+            ("Date is a kind of the language, and no record takes its name", "keyword"),
+            ("a tuple is of two kinds or more", "syntax"),
+            ("expected a name, found 0", "syntax"),
+            ("expected a List, found Set[Int]", "wrong-kind"),
+            ("Set[Int] is not indexed", "wrong-kind"),
+            ("(x, y) names what a tuple of 2 holds, and this is Int", "wrong-kind"),
+            ("prices is a map, which is one value, and is written whole", "wrong-kind"),
+            ("a length of time is written here, and not worked out", "time"),
+            ("for over notes needs a flow", "screen-reads-collection"),
+            ("q is Time, and an input holds a Text, a number, a Date, or a Duration", "wrong-kind"),
+        ] {
+            assert_eq!(kind_of(reason), Some(kind), "{reason}");
+        }
     }
 }

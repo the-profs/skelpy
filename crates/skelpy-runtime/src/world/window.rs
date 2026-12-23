@@ -9,6 +9,7 @@ use skelpy_core::check::value_kind::window_value_error;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::url::decode_component;
 use skelpy_core::value::number::Number;
+use skelpy_core::value::time::Date;
 use skelpy_core::value::{Currency, Value, codec};
 use std::sync::Arc;
 
@@ -36,7 +37,7 @@ fn read_part(prog: &Program, ty: &SType, part: &str) -> Option<Value> {
     match ty.name.as_str() {
         "Text" => Some(Value::text(part)),
         "Money" => {
-            let code = ty.arg.as_ref().map_or_else(|| "eur".to_string(), |arg| arg.name.clone()).to_uppercase();
+            let code = ty.args.first().map_or_else(|| "eur".to_string(), |arg| arg.name.clone()).to_uppercase();
             Some(Value::Money { amount: number(part)?, currency: Currency::of(&code)? })
         }
         "Bool" => match part {
@@ -45,6 +46,9 @@ fn read_part(prog: &Program, ty: &SType, part: &str) -> Option<Value> {
             _ => None,
         },
         "Id" => Value::id_of_hex(part),
+        "Time" => number(part).map(Value::Time),
+        "Duration" => number(part).map(Value::Duration),
+        "Date" => Date::parse(part).map(Value::Date),
         name if let Some(kind) = Number::of(name) => kind.parse(part),
         name => {
             // A tag of the enum, by the name it is shown with.

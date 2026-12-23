@@ -202,19 +202,19 @@ pub fn value_of(
         "Bool" => return Some(Value::Bool(draw(2) == 0)),
         "Id" => return Some(ids[at(draw(count(ids.len())))].clone()),
         "Money" => {
-            let arg = ty.arg.as_ref()?;
+            let arg = ty.args.first()?;
             let amount = CENTS[at(draw(count(CENTS.len())))];
             return Some(Value::Money { amount, currency: Currency::of(&arg.name.to_uppercase())? });
         }
         "Option" => {
-            let arg = ty.arg.as_ref()?;
+            let arg = ty.args.first()?;
             if draw(3) == 0 {
                 return Some(Value::None);
             }
             return value_of(prog, arg, draw, depth + 1, ids).map(|inner| Value::Some(Arc::new(inner)));
         }
         "List" => {
-            let arg = ty.arg.as_ref()?;
+            let arg = ty.args.first()?;
             let mut items = Vec::new();
             for _ in 0..draw(5) {
                 items.push(value_of(prog, arg, draw, depth + 1, ids)?);

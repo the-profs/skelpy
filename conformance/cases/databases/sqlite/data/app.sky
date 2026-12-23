@@ -1,0 +1,135 @@
+// The kinds of data in a file of SQLite and in the answers of a service: each comes back as it went, and what is no day,
+// no instant, or no bytes is refused.
+record Visit {
+  id: Int
+  born: Date
+  died: Option[Date]
+  photo: Bytes
+  at: Time
+  made: Time
+  took: Duration
+  rest: Option[Duration]
+}
+
+record Wrong {
+  id: Bytes
+  born: Time
+  died: Duration
+  photo: Date
+  at: Text
+  took: Bytes
+}
+
+secret shop = sqlite("shop.db")
+secret crm = http("memory://crm") keeps nothing
+shared done = 0
+shared refused = 0
+
+effect visit(shop: secret, id: Int) -> Option[Visit] {
+  allow anyone
+  shop.one[Visit]("select id, born, died, photo, at, made, took, rest from visits where id = $1", id)
+}
+
+effect found(shop: secret, born: Date, photo: Bytes, made: Time, took: Duration) -> List[Visit] {
+  allow anyone
+  shop.query[Visit]("select id, born, died, photo, at, made, took, rest from visits where born = $1 and photo = $2 and made = $3 and took = $4", born, photo, made, took)
+}
+
+effect wrong(shop: secret) -> List[Wrong] {
+  allow anyone
+  shop.query[Wrong]("select id, born, died, photo, at, took from visits")
+}
+
+effect add(shop: secret, id: Int, born: Date, died: Date, photo: Bytes, at: Time, took: Duration) {
+  allow anyone
+  after 0.ms shop.exec("insert into visits (id, born, died, photo, at, made, took) values ($1, $2, $3, $4, $5, $5, $6)", id, born, some(died), photo, at, took) key id then added(id) else lost(id)
+}
+
+effect added(id: Int) {
+  allow caller == clock
+  done <- done + 1
+}
+
+effect lost(id: Int) {
+  allow caller == clock
+  refused <- refused + 1
+}
+
+effect echo(crm: secret, item: Visit) -> Visit {
+  allow anyone
+  crm.post[Visit]("/visits", item)
+}
+
+effect sent(crm: secret, at: Time, photo: Bytes) -> Text {
+  allow anyone
+  crm.post("/visits", Visit { id: 1, born: Date.of(2026, 12, 25), died: none, photo: photo, at: at, made: Time.epoch, took: 90.min, rest: some(-1.ms) })
+}
+
+effect as_time(crm: secret, text: Text) -> Time {
+  allow anyone
+  crm.post[Time]("/time", text)
+}
+
+effect as_duration(crm: secret, n: Decimal) -> Duration {
+  allow anyone
+  crm.post[Duration]("/duration", n)
+}
+
+effect as_dates(crm: secret, days: List[Text]) -> List[Date] {
+  allow anyone
+  crm.post[List[Date]]("/dates", days)
+}
+
+effect as_bytes(crm: secret, text: Text) -> Option[Bytes] {
+  allow anyone
+  crm.post[Option[Bytes]]("/bytes", text)
+}
+
+test "a row of each kind is read, and one that holds no day or no instant is not" {
+  database shop from "shop.sql"
+  let one = visit(1) as operator
+  expect one is some(v) and v.born == Date.of(2026, 12, 25) and v.died is none and v.photo.hex() == "00ff275c"
+  expect one is some(v) and v.at == v.made and v.took == 90.min and v.rest is some(r) and r == -5.s
+  visit(2) as operator
+  expect failure unavailable
+  visit(3) as operator
+  expect failure unavailable
+  visit(4) as operator
+  expect failure unavailable
+  visit(5) as operator
+  expect failure unavailable
+}
+
+test "what is written comes back the same, and a query finds it" {
+  database shop from "shop.sql"
+  let photo = "caffè".bytes()
+  let at = Time.epoch - 1.ms
+  add(9, Date.of(9999, 12, 31), Date.of(1, 1, 1), photo, at, -36.hours) as operator
+  expect done == 1 and refused == 0
+  let rows = found(Date.of(9999, 12, 31), photo, at, -36.hours) as operator
+  expect sum(rows) { v in v.id } == 9
+  let nine = visit(9) as operator
+  expect nine is some(v) and v.photo == photo and v.at == at and v.took == -36.hours and v.died is some(d) and d.year() == 1
+}
+
+test "a service gives back each kind it was sent" {
+  let item = Visit { id: 1, born: Date.of(2024, 2, 29), died: some(Date.of(2026, 12, 25)), photo: "é".bytes(), at: Time.epoch + 5.ms, made: Time.epoch, took: 1.day, rest: none }
+  let given = echo(item) as operator
+  expect given == item
+  let at = as_time("2026-12-23T12:12:00+01:00") as operator
+  expect at == Time.epoch + 1798024320000.ms
+  as_time("2026-12-23T12:12:00") as operator
+  expect failure unavailable
+  let took = as_duration(1500) as operator
+  expect took == 1500.ms
+  as_duration(0.5) as operator
+  expect failure unavailable
+  let days = as_dates(["2026-12-25", "0001-01-01"]) as operator
+  expect days == [Date.of(2026, 12, 25), Date.of(1, 1, 1)]
+  as_dates(["2026-12-25", "2026-02-29"]) as operator
+  expect failure unavailable
+  let held = as_bytes("AP8=") as operator
+  expect held is some(b) and b.hex() == "00ff"
+  as_bytes("AP8") as operator
+  expect failure unavailable
+}

@@ -93,7 +93,7 @@ int := digits | "0" [xX] [0-9a-fA-F] ("_"? [0-9a-fA-F])* | "0" [bB] [01] ("_"? [
 fraction := digits "." digits exponent? | digits exponent
 exponent := [eE] [+\-]? digits
 duration := int "." unit
-unit := "ms" | "min" | "s" | "day" | "days" | "year" | "years"
+unit := "ms" | "min" | "s" | "hour" | "hours" | "day" | "days" | "year" | "years"
 size := int "." ("kib" | "mib")
 ```
 
@@ -185,7 +185,7 @@ effect_clause = "locks" qname ("[" name "]")? | "reads" qname ("[" value "]")? |
 every = "every" duration ("at" time_of_day ("in" plain)?)? "{" qname arguments(text)? "}"
 time_of_day := "\"" ([01] [0-9] | "2" [0-3]) ":" [0-5] [0-9] "\""
 test = "test" plain statements
-type = qname ("[" type "]")?
+type = qname ("[" type ("," type)* "]")? | "(" type ("," type)+ ")"
 parameters = "(" (parameter ("," parameter)*)? ")"
 parameter = (name | "personal" name "of" name) ":" ("secret" | type)
 ```
@@ -216,7 +216,7 @@ cannot be read as going on from it.
 
 ```ebnf
 statements = "{" (statement (/ statement | ~ statement_on_line)*)? "}"
-statement = keyword_statement | for_statement | named_statement(statement_name, text)
+statement = keyword_statement | for_statement | named_statement(statement_name, line_start)
 statement_on_line = keyword_statement | named_statement(name_on_line, NOTHING)
 keyword_statement = "allow" value
   | "reject" text
@@ -227,7 +227,7 @@ keyword_statement = "allow" value
   | "at" duration statements
   | "gate" name "key" plain statements
   | "queue" name "full" statements
-  | "let" name "=" (value | acting(name))
+  | "let" (name | "(" name ("," name)+ ")") "=" (value | acting(name))
   | if_statement
   | "session" name
   | "close" "session" name
@@ -237,7 +237,7 @@ keyword_statement = "allow" value
 for_statement = "for" name "in" condition "limit" int statements
 named_statement(n, s) = path(n) "<-" value | n "=" value | leading(text, record(text), bare_aggregate(text), n, s)
   | acting(n)
-acting(n) = n ("." name)* arguments(text) "as" name ("in" postfix(text, record(text), bare_aggregate(text)))?
+acting(n) = n ("." name)* ~ arguments(text) "as" name ("in" postfix(text, record(text), bare_aggregate(text)))?
 after = "after" duration qname arguments(text) ("in" postfix(text, record(text), bare_aggregate(text)))?
   ("key" leading(text, record(text), bare_aggregate(text), statement_name, text))? ("then" qname arguments(text))?
   ("else" qname arguments(text))?
@@ -245,17 +245,20 @@ if_statement = "if" condition statements ("else" (if_statement | statements))?
 tell = "tell" "go" qname arguments(text)? ("in" postfix(text, record(text), bare_aggregate(text)))?
   | "tell" ("back" | name) (~ plain)? (~ arguments(text))?
 path(n) = n path_step* | ("key" | "then") ("." name path_step*)?
-path_step = "." name | "[" value "]"
+path_step = "." name | ~ "[" value "]"
 ```
 
-A line that is a value, the result of an effect or a call on a line of its own, does not start with `(`, `[`, `-`, or
-`if`, which would be read as going on from the line before, nor with a word that starts a line of its own: `at`,
+A line that is a value, the result of an effect or a call on a line of its own, does not start with `-` or `if`, which
+would be read as going on from the line before, nor with a word that starts a line of its own: `at`,
 `queue`, `database`, `locks`, and the `key` and `then` of an `after`. `leading` is such a value; it is also what
-follows `key` and `when`, so that `key (...)` is not read as a call. One after another on its line does not start with
-a text, which `tell` would take, nor with three small letters, which would be a currency, nor with `by`, nor is it a
+follows `key` and `when`, so that `key (...)` is not read as a call. What a call is given, and the `[` of what is read
+by a key, start on the line of what they follow, so a `(` or a `[` that starts a line, `line_start`, starts a value of
+its own: a tuple, a list, or a map. One after another on its line does not start with
+a text, which `tell` would take, nor with a `(` or a `[`, nor with three small letters, which would be a currency, nor with `by`, nor is it a
 `for`. A call made as someone, `place(x) as anna in acme`, is the whole of its line, or of a `let`.
 
 ```ebnf
+line_start = text | bracketed(text)
 statement_name := name - ("at" | "queue" | "database" | "locks" | "key" | "then")
 name_on_line := statement_name - (three_letters | "by")
 leading(t, r, a, n, s) = leading_and(t, r, a, n, s) ("or" and(t, r, a))*
@@ -304,33 +307,37 @@ prefixed(t, r, a) = "forgotten" unary(t, r, a)
   | "pending" qname
   | "declassify" "(" expr(t, r, a) ("," int)? ")"
 pattern = "none" | "some" ("(" name ")")? | qname
-member(t, r, a) = (name | "history" | "presence") ("." name | "[" expr(t, r, a) "]")* "." name
+member(t, r, a) = (name | "history" | "presence") ("." name | ~ "[" expr(t, r, a) "]")* "." name
   | "(" member(t, record(t), bare_aggregate(t)) ")"
 if_expression(t, r, a) = "if" expr(t, NOTHING, NOTHING) "{" expr(t, r, a) "}" "else"
   (if_expression(t, r, a) | "{" expr(t, r, a) "}")
 postfix(t, r, a) = number(t, r, a) | atom(t, r, a) step(t, r, a)*
 step(t, r, a) = "." name
-  | "." name arguments(t) (~ "for" name)?
-  | "." ("query" | "one" | "get" | "post" | "ask") "[" ((name ".")* capital_name ("[" type "]")? | sized) "]" arguments(t)
+  | "." place
+  | "." name ~ arguments(t) (~ "for" name)?
+  | "." ("query" | "one" | "get" | "post" | "ask") "[" ((name ".")* capital_name ("[" type "]")? | sized) "]" ~ arguments(t)
     (~ "for" name)?
-  | "[" expr(t, r, a) "]"
+  | ~ "[" expr(t, r, a) "]"
   | ~ currency
 atom(t, r, a) = t | literal(t, r, a) | r | name | "history" | "presence" | call(t, r, a) | a
-  | aggregate(t, r, a) | "[" (full(t) ("," full(t))*)? "]" | "(" full(t) ")"
-number(t, r, a) = int (~ currency step(t, r, a)* | after_int(t, r, a) step(t, r, a)*)? | duration step(t, r, a)*
-  | fraction (after_int(t, r, a) step(t, r, a)*)?
-after_int(t, r, a) = "." name | "." (name - unit) arguments(t) (~ "for" name)? | "[" expr(t, r, a) "]"
+  | aggregate(t, r, a) | bracketed(t)
+bracketed(t) = "[" (full(t) ("," full(t))* | entry(t) ("," entry(t))* | ":")? "]" | "(" full(t) ("," full(t))* ")"
+entry(t) = full(t) ":" full(t)
+place := digits ("." digits)?
+number(t, r, a) = int (~ currency step(t, r, a)* | ~ "[" expr(t, r, a) "]" step(t, r, a)* | after_int(t, r, a) step(t, r, a)*)?
+  | duration step(t, r, a)* | fraction (~ "[" expr(t, r, a) "]" step(t, r, a)* | after_int(t, r, a) step(t, r, a)*)?
+after_int(t, r, a) = "." name | "." (name - unit) ~ arguments(t) (~ "for" name)?
 literal(t, r, a) = "true" | "false" | "anyone" | "none" | "some" "(" expr(t, r, a) ")"
 record(t) = record_name "{" (record_field(t) (/ record_field(t) | "," record_field(t))* ","?)? "}"
 record_field(t) = name ":" full(t)
 arguments(t) = "(" (full(t) ("," full(t))*)? ")"
-call(t, r, a) = (name - aggregate_name) arguments(t)
+call(t, r, a) = (name - aggregate_name) ~ arguments(t)
 aggregate_name := "fold" | "map" | "sum" | "count" | "mean" | "first" | "last"
-bare_aggregate(t) = aggregate_name arguments(t)
-aggregate(t, r, a) = "fold" "(" full(t) "," full(t) ")" "{" name "," name "in" expr(t, r, a) "}"
-  | "sum" "(" full(t) ("," full(t))? ")" "{" name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
-  | ("map" | "count" | "mean") "(" full(t) ")" "{" name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
-  | ("first" | "last") "(" full(t) ")" "{" name "in" expr(t, r, a) "}" (~ "by" name)?
+bare_aggregate(t) = aggregate_name ~ arguments(t)
+aggregate(t, r, a) = "fold" ~ "(" full(t) "," full(t) ")" "{" name "," name "in" expr(t, r, a) "}"
+  | "sum" ~ "(" full(t) ("," full(t))? ")" "{" name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
+  | ("map" | "count" | "mean") ~ "(" full(t) ")" "{" name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
+  | ("first" | "last") ~ "(" full(t) ")" "{" name "in" expr(t, r, a) "}" (~ "by" name)?
 ```
 
 How tightly each operator binds, from the loosest; the operators of a line are read from the left.
@@ -460,7 +467,7 @@ live_attribute := "s-live=" ("\"" live "\"" | "'" live "'")
 event_name := "click" | "submit" | "input" | "change" | "enter" | "cancel"
 model_name := [ \t\r\n]* [a-z_] [A-Za-z0-9_]* [ \t\r\n]*
 live := [ \t\r\n]* [0-9]+ "." ("ms" | "s") [ \t\r\n]*
-for_head(t) = name "in" ("presence" ("." name)+ | qname arguments(t)?)
+for_head(t) = name "in" postfix(t, NOTHING, NOTHING)
   ("key" leading(t, record(t), bare_aggregate(t), statement_name, t))?
 event(t) = action(t) ("when" leading(t, NOTHING, NOTHING, statement_name, t))?
 action(t) = "back" ("(" ")")?

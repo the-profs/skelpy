@@ -1,0 +1,72 @@
+about = "each kind of data is read from the columns of PostgreSQL that keep it, found by its value, and written; a day and a time that are none, infinity among them, are refused with what they are, and check --db says the columns and the values that are of another kind, and what to write instead"
+
+[[step]]
+run = ["check", "app.sky", "--db"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+exit = 1
+stdout = "app.sky: ok (0 screens, 7 effects)\nshop: 6 statements, 14 mistakes\n"
+stderr = "app.sky:32:3: shop: a Date is read from a date, and id is integer\napp.sky:32:3: shop: a Time is read from a timestamptz or from milliseconds, and born is date\napp.sky:32:3: shop: a Text is read from text, and died is date; read it as cast(died as text)\napp.sky:32:3: shop: died may be NULL, and is not an Option of Wrong; make the field an Option, or the column not null\napp.sky:32:3: shop: a Text is read from text, and photo is bytea; read it as cast(photo as text)\napp.sky:32:3: shop: at is a time, and a Date is a day; read it as cast(at as date), its day in UTC\napp.sky:32:3: shop: Bytes are read from a bytea, and made is bigint\napp.sky:32:3: shop: a Date is read from a date, and took is bigint\napp.sky:32:3: shop: length is an interval; read it as cast(extract(epoch from length) * 1000 as bigint), its milliseconds, or keep them\napp.sky:32:3: shop: length may be NULL, and is not an Option of Wrong; make the field an Option, or the column not null\napp.sky:36:3: shop: $1: a Date is given where timestamp with time zone is asked for; write cast($1 as date)\napp.sky:36:3: shop: $2: Bytes are given where date is asked for\napp.sky:36:3: shop: $3: a Time is given as milliseconds; write to_timestamp($3 / 1000.0)\napp.sky:36:3: shop: $4: a Duration is given as milliseconds; write make_interval(secs => $4 / 1000.0)\n"
+
+[[step]]
+run = ["call", "visit", "app.sky", "1"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+stdout = "ok\nsome({ at: 2026-12-23T11:12:00.250Z, born: 2026-12-25, died: none, id: 1, made: 2026-12-23T11:12:00.250Z, photo: 00ff275c, took: 1h 30min })\n"
+
+[[step]]
+run = ["call", "visit", "app.sky", "2"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+exit = 1
+stderr = "shop: born of row 1 of a query of shop is the day infinity, which is no day of the years 1 to 9999, where Date is asked for\nunavailable\n"
+
+[[step]]
+run = ["call", "visit", "app.sky", "3"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+exit = 1
+stderr = "shop: died of row 1 of a query of shop is the day 0044-03-15 BC, which is no day of the years 1 to 9999, where Date is asked for\nunavailable\n"
+
+[[step]]
+run = ["call", "visit", "app.sky", "4"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+exit = 1
+stderr = "shop: born of row 1 of a query of shop is the day 10000-01-01, which is no day of the years 1 to 9999, where Date is asked for\nunavailable\n"
+
+[[step]]
+run = ["call", "visit", "app.sky", "5"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+exit = 1
+stderr = "shop: at of row 1 of a query of shop is the time -infinity, which is no instant, where Time is asked for\nunavailable\n"
+
+[[step]]
+run = ["call", "found", "app.sky", "2026-12-25", "00ff275c", "2026-12-23T11:12:00.250Z", "1h 30min"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+stdout = "ok\n[{ at: 2026-12-23T11:12:00.250Z, born: 2026-12-25, died: none, id: 1, made: 2026-12-23T11:12:00.250Z, photo: 00ff275c, took: 1h 30min }]\n"
+
+[[step]]
+run = ["call", "found", "app.sky", "2026-12-26", "00ff275c", "2026-12-23T11:12:00.250Z", "1h 30min"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+stdout = "ok\n[]\n"
+
+[[step]]
+run = ["call", "longer", "app.sky", "2026-12-24T00:00:00Z", "1h", "2026-12-23"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+stdout = "ok\n[{ at: 2026-12-23T11:12:00.250Z, born: 2026-12-25, died: none, id: 1, made: 2026-12-23T11:12:00.250Z, photo: 00ff275c, took: 1h 30min 250ms }]\n"
+
+[[step]]
+run = ["call", "renew", "app.sky", "9", "0001-01-01", "2024-02-29", "", "1969-12-31T23:59:59.999Z", "-1d 1ms"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "visit", "app.sky", "9"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+stdout = "ok\nsome({ at: 1969-12-31T23:59:59.999Z, born: 0001-01-01, died: some(2024-02-29), id: 9, made: 1969-12-31T23:59:59.999Z, photo: , took: -1d 1ms })\n"
+
+[[step]]
+run = ["call", "renew", "app.sky", "9", "9999-12-31", "2024-02-29", "ff", "2026-12-23T12:12:00+01:00", "0s"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "visit", "app.sky", "9"]
+env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
+stdout = "ok\nsome({ at: 2026-12-23T11:12:00.000Z, born: 9999-12-31, died: some(2024-02-29), id: 9, made: 2026-12-23T11:12:00.000Z, photo: ff, took: 0s })\n"

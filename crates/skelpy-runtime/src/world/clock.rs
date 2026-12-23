@@ -10,7 +10,7 @@ use skelpy_core::log::event::{Event, PendingJob, record};
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::value::personal::clear_ended;
 use skelpy_core::value::{Rec, Value};
-use skelpy_core::zones::next_at;
+use skelpy_core::zones::{Zone, next_at};
 use std::sync::Arc;
 
 /// The longest a job that could not run waits before it is tried again.
@@ -29,7 +29,7 @@ pub(crate) struct EveryJob {
 fn next_every(c: &Compiled, at_job: usize, after: i64) -> i64 {
     let job = &c.everies[at_job];
     match &job.daily {
-        Some(daily) => next_at(after, i64::from(daily.minute), 1, &daily.zone),
+        Some(daily) => next_at(after, i64::from(daily.minute), 1, Zone::of(&daily.zone).unwrap_or(Zone::UTC)),
         None => after + job.ms,
     }
 }

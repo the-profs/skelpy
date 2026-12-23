@@ -175,15 +175,15 @@ fn may_retry(code: Option<&str>) -> bool {
     })
 }
 
-/// A parameter as SQLite takes it: a number, a text, a truth, cents, an `Id` as its 16 bytes, a tag by its name, or
-/// NULL.
+/// A parameter as SQLite takes it: a number, a text, a truth, cents, a time and a length of time as their
+/// milliseconds, a day as its text, an `Id` as its 16 bytes, bytes, a tag by its name, or NULL.
 ///
 /// # Errors
 /// A value that is no parameter of a query, a list or a record.
 pub fn param(value: &Value) -> Result<rusqlite::types::Value, String> {
     use rusqlite::types::Value as Sql;
     Ok(match value {
-        Value::Int(n) => Sql::Integer(*n),
+        Value::Int(n) | Value::Time(n) | Value::Duration(n) => Sql::Integer(*n),
         Value::Float(n) => Sql::Real(n.get()),
         // SQLite has whole numbers of 64 bits and doubles: an exact number it does not hold is its digits.
         Value::Fixed(n) => match Number::Int.convert(value) {
@@ -195,6 +195,8 @@ pub fn param(value: &Value) -> Result<rusqlite::types::Value, String> {
         Value::Bool(truth) => Sql::Integer(i64::from(*truth)),
         Value::Money { amount, .. } => Sql::Integer(*amount),
         Value::Id(bytes) => Sql::Blob(bytes.to_vec()),
+        Value::Bytes(bytes) => Sql::Blob(bytes.to_vec()),
+        Value::Date(day) => Sql::Text(day.show()),
         Value::Tag(name) => Sql::Text(name.rsplit('.').next().unwrap_or(name).to_string()),
         Value::None => Sql::Null,
         Value::Some(inner) => param(inner)?,
@@ -245,7 +247,7 @@ fn guards(tx: &rusqlite::Transaction<'_>, digits: &[String]) -> Result<Vec<Strin
     for table in columns.chunk_by(|a, b| a.0 == b.0) {
         let mut body = String::new();
         for (table, column, type_) in table {
-            if !matches!(kind_of(type_.as_deref()).as_str(), "bigint" | "boolean" | "uuid" | "numeric") {
+            if !matches!(affinity(&type_.as_deref().unwrap_or("").to_uppercase()), "bigint" | "numeric") {
                 continue;
             }
             let held = format!("new.{}", named(column));
@@ -288,7 +290,10 @@ fn cell(value: ValueRef<'_>) -> Cell {
         ValueRef::Null => Cell::Null,
         ValueRef::Integer(n) => Cell::Integer(n),
         ValueRef::Real(n) => Cell::Float(n),
-        ValueRef::Text(text) => Cell::Text(String::from_utf8_lossy(text).into_owned()),
+        // A text of SQLite may be any bytes: those that write no text are bytes.
+        ValueRef::Text(text) => {
+            std::str::from_utf8(text).map_or_else(|_| Cell::Bytes(text.to_vec()), |text| Cell::Text(text.to_string()))
+        }
         ValueRef::Blob(bytes) => Cell::Bytes(bytes.to_vec()),
     }
 }
@@ -424,17 +429,35 @@ impl Drop for Sqlite {
 }
 
 // The kinds of SQLite, said with the names `skelpy check --db` knows. A column declared with no type, or computed, has
-// none, and is left to the row check.
+// none, and is left to the row check. A day, a time, and bytes have names of theirs, though SQLite gives a column of
+// such a name the affinity of a number.
 fn kind_of(declared: Option<&str>) -> String {
     let type_ = declared.unwrap_or("").to_uppercase();
-    let kind = if type_.is_empty() {
-        ""
-    } else if type_.contains("INT") {
+    let kind = if type_.contains("INT") {
         "bigint"
     } else if type_.contains("BOOL") {
         "boolean"
     } else if type_.contains("UUID") {
         "uuid"
+    } else if type_.contains("BINARY") {
+        "bytea"
+    } else if type_.contains("TIMESTAMP") || type_.contains("DATETIME") {
+        "timestamp"
+    } else if type_.contains("DATE") {
+        "date"
+    } else {
+        affinity(&type_)
+    };
+    kind.to_string()
+}
+
+// What SQLite makes of a value in a column declared with a type, in capitals, by the rules of its affinities, said with
+// the same names.
+fn affinity(type_: &str) -> &'static str {
+    if type_.is_empty() {
+        ""
+    } else if type_.contains("INT") {
+        "bigint"
     } else if type_.contains("CHAR") || type_.contains("CLOB") || type_.contains("TEXT") {
         "text"
     } else if type_.contains("BLOB") {
@@ -443,8 +466,7 @@ fn kind_of(declared: Option<&str>) -> String {
         "double precision"
     } else {
         "numeric"
-    };
-    kind.to_string()
+    }
 }
 
 impl Sqlite {

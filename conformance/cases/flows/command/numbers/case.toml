@@ -137,7 +137,7 @@ stderr = "error: 340282366920938463463374607431768211456 is larger than any whol
 [[step]]
 run = ["check", "taken.sky"]
 exit = 1
-stderr = "error: Decimal is a kind of the language, and no record takes its name\n --> taken.sky:1:8\n  |\n1 | record Decimal {\n  |        ^^^^^^^\n  = help: choose another name\n"
+stderr = "error: Decimal is a kind of the language, and no record takes its name\n --> taken.sky:1:8\n  |\n1 | record Decimal {\n  |        ^^^^^^^\n  = help: choose another name\n  = see: skelpy explain keyword\n"
 
 [[step]]
 run = ["check", "mistakes.sky", "--fix"]

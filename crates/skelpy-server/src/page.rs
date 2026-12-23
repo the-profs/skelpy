@@ -59,6 +59,16 @@ pub const RUNTIME_WASM: Runtime = Runtime {
 /// The address of the window, with the hash of its bytes, kept by a browser as long as it is the same.
 pub const MODULE: &str = env!("SKELPY_RUNTIME_MODULE");
 
+/// The time zones, their names and their offsets, which a page asks for when its program's window reads one.
+pub const ZONES: Runtime = Runtime {
+    plain: include_bytes!(concat!(env!("OUT_DIR"), "/zones.txt")),
+    brotli: include_bytes!(concat!(env!("OUT_DIR"), "/zones.txt.br")),
+    gzip: include_bytes!(concat!(env!("OUT_DIR"), "/zones.txt.gz")),
+};
+
+/// The address of the zones, with the hash of their bytes.
+pub const ZONES_AT: &str = env!("SKELPY_RUNTIME_ZONES");
+
 /// Whether an `Accept-Encoding` takes an encoding: named, or `*`, and not with a weight of zero.
 #[must_use]
 pub fn takes(accepted: &str, encoding: &str) -> bool {
@@ -139,9 +149,11 @@ pub struct Sheet {
 }
 
 /// The page every window opens: the stylesheets, the program's own and its packages' and then its views', in that
-/// order, and the fonts its views name, loaded before the text so it does not change its face as the page opens.
+/// order, the fonts its views name, loaded before the text so it does not change its face as the page opens, and, with
+/// `zones`, where the time zones are, for a program whose window reads one.
 #[must_use]
-pub fn page_html(sheets: &[Sheet], view_sheets: &[String], fonts: &[String]) -> String {
+pub fn page_html(sheets: &[Sheet], view_sheets: &[String], fonts: &[String], zones: bool) -> String {
+    let zones = if zones { format!(" data-zones=\"{ZONES_AT}\"") } else { String::new() };
     let mut preload = String::new();
     for href in fonts {
         let kind = asset_type(href).unwrap_or("font/woff2");
@@ -152,7 +164,7 @@ pub fn page_html(sheets: &[Sheet], view_sheets: &[String], fonts: &[String]) -> 
         let _ = write!(links, "<link rel=\"stylesheet\" href=\"{href}\">");
     }
     format!(
-        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>skelpy</title>{preload}\n<style>\n@layer skelpy {{\n  #note {{ color: #666; }}\n  body:not(.slow) #note {{ display: none; }}\n}}\n</style>\n{links}\n<div id=\"app\"></div><p id=\"note\"></p>\n<script src=\"{RUNTIME}\"></script>"
+        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>skelpy</title>{preload}\n<style>\n@layer skelpy {{\n  #note {{ color: #666; }}\n  body:not(.slow) #note {{ display: none; }}\n}}\n</style>\n{links}\n<div id=\"app\"></div><p id=\"note\"></p>\n<script src=\"{RUNTIME}\"{zones}></script>"
     )
 }
 

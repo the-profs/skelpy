@@ -283,7 +283,7 @@ fn flow_code(prog: &Program, code: &mut Code, decl: &ast::Flow) -> FlowCode {
             let record = prog.record(&view.of)?;
             let mut ty = &record.fields.iter().find(|field| field.name == *sort)?.ty;
             if ty.name == "Option"
-                && let Some(arg) = &ty.arg
+                && let Some(arg) = ty.args.first()
             {
                 ty = arg;
             }

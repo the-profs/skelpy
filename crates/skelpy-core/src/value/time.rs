@@ -1,0 +1,361 @@
+//! The kinds of time beside an instant: a length of time, `1d 2h 30min`; a day of the calendar, `2026-12-25`; and an
+//! instant read in a zone, `2026-12-25T09:30:00+01:00 Europe/Rome`. The calendar is the proleptic one of ISO 8601, and
+//! the zones are those of the binary (`zones`), so each is worked out alike on every machine.
+
+use crate::zones::{Zone, civil, days_of, instant_of};
+use std::cmp::Ordering;
+use std::fmt::Write as _;
+
+/// A day, in milliseconds.
+const DAY: i64 = 86_400_000;
+
+/// The units of a length of time as a program writes them, `10.min`, each with its milliseconds.
+pub const UNITS: [(&str, i64); 9] = [
+    ("ms", 1),
+    ("s", 1000),
+    ("min", 60_000),
+    ("hour", 3_600_000),
+    ("hours", 3_600_000),
+    ("day", DAY),
+    ("days", DAY),
+    ("year", 365 * DAY),
+    ("years", 365 * DAY),
+];
+
+/// The milliseconds of a unit of a length of time, `min`; none of a word that is no unit.
+#[must_use]
+pub fn unit_ms(word: &str) -> Option<i64> {
+    UNITS.iter().find(|(unit, _)| *unit == word).map(|(_, ms)| *ms)
+}
+
+/// A length of time as a program writes it, in the largest unit it is a whole number of, `90.min`, `2.days`.
+#[must_use]
+pub fn write_duration(ms: i64) -> String {
+    let (unit, size) =
+        SHOWN.iter().find(|(_, size)| ms != 0 && ms.unsigned_abs().is_multiple_of(*size)).copied().unwrap_or(("ms", 1));
+    let count = ms.unsigned_abs() / size;
+    let sign = if ms < 0 { "-" } else { "" };
+    let unit = match unit {
+        "d" if count == 1 => "day",
+        "d" => "days",
+        "h" if count == 1 => "hour",
+        "h" => "hours",
+        other => other,
+    };
+    format!("{sign}{count}.{unit}")
+}
+
+/// The units a length of time is shown by, the longest first.
+const SHOWN: [(&str, u64); 5] = [("d", 86_400_000), ("h", 3_600_000), ("min", 60_000), ("s", 1000), ("ms", 1)];
+
+/// A length of time as a text shows it, by its units, `1d 2h 30min`, `-5s`; none of it is `0s`.
+#[must_use]
+pub fn show_duration(ms: i64) -> String {
+    let mut left = ms.unsigned_abs();
+    if left == 0 {
+        return "0s".into();
+    }
+    let mut out = String::new();
+    if ms < 0 {
+        out.push('-');
+    }
+    let mut first = true;
+    for (unit, size) in SHOWN {
+        let count = left / size;
+        left %= size;
+        if count > 0 {
+            let space = if first { "" } else { " " };
+            let _ = write!(out, "{space}{count}{unit}");
+            first = false;
+        }
+    }
+    out
+}
+
+/// The length of time a text says by its units, the longest first and each once, `1d 2h 30min`, `90min`, `-5s`; none
+/// of a text that is not one, or that 64 bits of milliseconds do not hold.
+#[must_use]
+pub fn parse_duration(text: &str) -> Option<i64> {
+    let (minus, body) = text.strip_prefix('-').map_or((false, text), |rest| (true, rest));
+    let mut units = SHOWN.iter();
+    let mut total: i128 = 0;
+    for part in body.split(' ') {
+        let digits = part.bytes().take_while(u8::is_ascii_digit).count();
+        let (count, unit) = part.split_at(digits);
+        let (_, size) = units.find(|(name, _)| *name == unit)?;
+        total = total.checked_add(i128::from(count.parse::<u64>().ok()?).checked_mul(i128::from(*size))?)?;
+    }
+    i64::try_from(if minus { -total } else { total }).ok()
+}
+
+/// A day of the calendar, from the year 1 to the year 9999, as its count of days since 1970.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Date(i32);
+
+impl Date {
+    /// The first day a `Date` is.
+    pub const FIRST: Date = Date(-719_162);
+    /// The last.
+    pub const LAST: Date = Date(2_932_896);
+
+    /// The day so many days after the first of 1970, when it is one a `Date` holds.
+    #[must_use]
+    pub fn of_days(days: i64) -> Option<Date> {
+        let day = Date(i32::try_from(days).ok()?);
+        (Date::FIRST..=Date::LAST).contains(&day).then_some(day)
+    }
+
+    /// Its count of days since 1970.
+    #[must_use]
+    pub fn days(self) -> i64 {
+        i64::from(self.0)
+    }
+
+    /// The day of a year, a month, and a day of the month, when the calendar has it.
+    #[must_use]
+    pub fn of(year: i64, month: i64, day: i64) -> Option<Date> {
+        if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=month_days(year, month)).contains(&day) {
+            return None;
+        }
+        Date::of_days(days_of(year, month, day))
+    }
+
+    /// Its year, its month, and its day of the month.
+    #[must_use]
+    pub fn parts(self) -> (i64, i64, i64) {
+        civil(self.days())
+    }
+
+    /// Its day of the week, 1 for Monday to 7 for Sunday, as ISO 8601 counts them.
+    #[must_use]
+    pub fn weekday(self) -> i64 {
+        // 1970 began on a Thursday.
+        (self.days() + 3).rem_euclid(7) + 1
+    }
+
+    /// So many days later.
+    #[must_use]
+    pub fn plus_days(self, days: i64) -> Option<Date> {
+        Date::of_days(self.days().checked_add(days)?)
+    }
+
+    /// The same day of the month so many months later, or the last day of a month that is shorter.
+    #[must_use]
+    pub fn plus_months(self, months: i64) -> Option<Date> {
+        let (year, month, day) = self.parts();
+        let count = (year * 12 + month - 1).checked_add(months)?;
+        let (year, month) = (count.div_euclid(12), count.rem_euclid(12) + 1);
+        if !(1..=9999).contains(&year) {
+            return None;
+        }
+        Date::of(year, month, day.min(month_days(year, month)))
+    }
+
+    /// The day `2026-12-25` writes, in ten characters and no others.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Date> {
+        let bytes = text.as_bytes();
+        if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' || !text.is_ascii() {
+            return None;
+        }
+        let number = |part: &str| part.bytes().all(|b| b.is_ascii_digit()).then(|| part.parse().ok()).flatten();
+        Date::of(number(&text[..4])?, number(&text[5..7])?, number(&text[8..])?)
+    }
+
+    /// The day as ISO 8601 writes it, `2026-12-25`.
+    #[must_use]
+    pub fn show(self) -> String {
+        let (year, month, day) = self.parts();
+        format!("{year:04}-{month:02}-{day:02}")
+    }
+
+    /// The instant the clocks of a zone show a time of this day, in milliseconds after midnight (`instant_of`).
+    #[must_use]
+    pub fn at(self, ms: i64, zone: Zone) -> i64 {
+        instant_of(self.days() * DAY + ms, zone)
+    }
+}
+
+// How many days a month has.
+fn month_days(year: i64, month: i64) -> i64 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// The milliseconds after midnight of a time of day, `09:30` or `09:30:15`; none of a text that is not one.
+#[must_use]
+pub fn parse_clock(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if !matches!(bytes.len(), 5 | 8) || bytes.iter().skip(2).step_by(3).any(|b| *b != b':') {
+        return None;
+    }
+    let two = |at: usize| -> Option<i64> {
+        let (a, b) = (bytes[at], bytes[at + 1]);
+        (a.is_ascii_digit() && b.is_ascii_digit()).then(|| i64::from(a - b'0') * 10 + i64::from(b - b'0'))
+    };
+    let (hours, minutes, seconds) = (two(0)?, two(3)?, if bytes.len() == 8 { two(6)? } else { 0 });
+    (hours < 24 && minutes < 60 && seconds < 60).then_some(((hours * 60 + minutes) * 60 + seconds) * 1000)
+}
+
+/// An instant, and the zone it is read in. Two are equal when both are; they are ordered by their instant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Zoned {
+    /// The instant, in milliseconds since 1970.
+    pub at: i64,
+    /// The zone.
+    pub zone: Zone,
+}
+
+impl Zoned {
+    // What its clock shows, in milliseconds, as if it were UTC.
+    fn wall(self) -> i64 {
+        self.at.saturating_add(self.zone.offset_at(self.at))
+    }
+
+    /// The day its calendar shows, when it is one a `Date` holds.
+    #[must_use]
+    pub fn date(self) -> Option<Date> {
+        Date::of_days(self.wall().div_euclid(DAY))
+    }
+
+    /// The milliseconds its clock shows after midnight.
+    #[must_use]
+    pub fn clock(self) -> i64 {
+        self.wall().rem_euclid(DAY)
+    }
+
+    /// The same hour of the day a `Date` moves to, in its zone.
+    #[must_use]
+    pub fn moved(self, to: impl FnOnce(Date) -> Option<Date>) -> Option<Zoned> {
+        let at = to(self.date()?)?.at(self.clock(), self.zone);
+        Some(Zoned { at, zone: self.zone })
+    }
+
+    /// The instant as ISO 8601 writes it, with its offset and its zone when the zone has a name:
+    /// `2026-12-25T09:30:00+01:00 Europe/Rome`, with the thousandths of a second when there are some.
+    #[must_use]
+    pub fn show(self) -> String {
+        let wall = self.wall();
+        let (year, month, day) = civil(wall.div_euclid(DAY));
+        let ms = wall.rem_euclid(DAY);
+        let mut out = format!(
+            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}",
+            ms / 3_600_000,
+            ms / 60_000 % 60,
+            ms / 1000 % 60
+        );
+        if ms % 1000 != 0 {
+            let _ = write!(out, ".{:03}", ms % 1000);
+        }
+        // An offset is of whole minutes, but for a few zones before 1973.
+        let offset = self.zone.offset_at(self.at) / 1000;
+        let sign = if offset < 0 { '-' } else { '+' };
+        let offset = offset.abs();
+        let _ = write!(out, "{sign}{:02}:{:02}", offset / 3600, offset / 60 % 60);
+        if offset % 60 != 0 {
+            let _ = write!(out, ":{:02}", offset % 60);
+        }
+        if let Zone::Named(_) = self.zone {
+            out.push(' ');
+            out.push_str(&self.zone.name());
+        }
+        out
+    }
+}
+
+impl PartialOrd for Zoned {
+    fn partial_cmp(&self, other: &Zoned) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Zoned {
+    // Two of one instant in two zones are ordered by the names of the zones, so the order is the same on every machine.
+    fn cmp(&self, other: &Zoned) -> Ordering {
+        self.at.cmp(&other.at).then_with(|| {
+            if self.zone == other.zone { Ordering::Equal } else { self.zone.name().cmp(&other.zone.name()) }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Date, Zoned, parse_clock, parse_duration, show_duration, write_duration};
+    use crate::zones::Zone;
+
+    #[test]
+    fn a_duration_is_shown_by_its_units_and_read_back() {
+        for (ms, text) in [
+            (0, "0s"),
+            (1, "1ms"),
+            (-5000, "-5s"),
+            (5_400_000, "1h 30min"),
+            (95_400_000, "1d 2h 30min"),
+            (90_061_001, "1d 1h 1min 1s 1ms"),
+            (i64::MAX, "106751991167d 7h 12min 55s 807ms"),
+            (i64::MIN, "-106751991167d 7h 12min 55s 808ms"),
+        ] {
+            assert_eq!(show_duration(ms), text);
+            assert_eq!(parse_duration(text), Some(ms), "{text}");
+        }
+        assert_eq!(parse_duration("90min"), Some(5_400_000));
+        for (ms, text) in
+            [(0, "0.ms"), (5_400_000, "90.min"), (86_400_000, "1.day"), (-7_200_000, "-2.hours"), (1, "1.ms")]
+        {
+            assert_eq!(write_duration(ms), text);
+        }
+        for wrong in ["", "-", "5", "s", "1s 2min", "1min  2s", "1min 1min", "+1s", "1.5h", "106751991168d", "1 s"] {
+            assert_eq!(parse_duration(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_date_is_a_day_of_the_calendar() {
+        let day = |text: &str| Date::parse(text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!((day("0001-01-01"), day("9999-12-31")), (Date::FIRST, Date::LAST));
+        assert_eq!(day("1970-01-01").days(), 0);
+        assert_eq!((day("2026-12-25").weekday(), day("1969-12-29").weekday()), (5, 1));
+        assert_eq!(day("2026-01-31").plus_months(1), Some(day("2026-02-28")));
+        assert_eq!(day("2024-02-29").plus_months(12), Some(day("2025-02-28")));
+        assert_eq!(day("2026-03-31").plus_months(-13), Some(day("2025-02-28")));
+        assert_eq!(
+            (Date::LAST.plus_days(1), Date::LAST.plus_months(1), Date::FIRST.plus_months(-1)),
+            (None, None, None)
+        );
+        assert_eq!((Date::LAST.plus_days(i64::MAX), Date::LAST.plus_months(i64::MAX)), (None, None));
+        for wrong in ["2026-02-29", "2026-13-01", "2026-00-10", "0000-01-01", "2026-1-1", "26-01-01", "2026-12-25 "] {
+            assert_eq!(Date::parse(wrong), None, "{wrong}");
+        }
+        for days in (Date::FIRST.days()..=Date::LAST.days()).step_by(997) {
+            let day = Date::of_days(days).expect("a day");
+            assert_eq!(Date::parse(&day.show()), Some(day));
+        }
+    }
+
+    #[test]
+    fn a_time_in_a_zone_shows_its_clock_and_moves_by_its_calendar() {
+        let rome = Zone::of("Europe/Rome").expect("a zone");
+        let at = |day: &str, clock: &str| Zoned {
+            at: Date::parse(day).expect("a day").at(parse_clock(clock).expect("a time"), rome),
+            zone: rome,
+        };
+        assert_eq!(at("2026-12-25", "09:30").show(), "2026-12-25T09:30:00+01:00 Europe/Rome");
+        // Nine in the morning is nine in the morning the day after the clocks change, 23 hours later.
+        let next = at("2026-03-28", "09:00").moved(|day| day.plus_days(1)).expect("a day");
+        assert_eq!((next, next.at - at("2026-03-28", "09:00").at), (at("2026-03-29", "09:00"), 23 * 3_600_000));
+        // An hour the clocks skip is the end of the gap, and one they show twice the first.
+        assert_eq!(at("2026-03-29", "02:30").show(), "2026-03-29T03:00:00+02:00 Europe/Rome");
+        assert_eq!(at("2026-10-25", "02:30").show(), "2026-10-25T02:30:00+02:00 Europe/Rome");
+        let offset = Zoned { at: 1, zone: Zone::Offset(-330) };
+        assert_eq!(offset.show(), "1969-12-31T18:30:00.001-05:30");
+        assert_eq!(offset.date(), Date::parse("1969-12-31"));
+        for wrong in ["9:30", "24:00", "09:60", "09:30:60", "09:30:1", "0930", "09-30", "09:30:15.5"] {
+            assert_eq!(parse_clock(wrong), None, "{wrong}");
+        }
+        assert_eq!(parse_clock("23:59:59"), Some(86_399_000));
+    }
+}

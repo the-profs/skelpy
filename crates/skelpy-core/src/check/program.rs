@@ -215,6 +215,13 @@ pub struct Program {
     pub totals: Ordered<Total>,
     /// The kind the checker found for each expression, by its name.
     pub types: HashMap<u32, Ty>,
+    /// The kind of each shared value, said or found, but for one of any kind.
+    pub kept: HashMap<String, SType>,
+    /// The kind of what each effect gives, said or found, but for one of any kind.
+    pub gives: HashMap<String, SType>,
+    /// The fields of each record at a version it had before, by its name and the version, as the steps of its
+    /// migrations read and make them.
+    pub made: HashMap<(String, i64), Vec<(String, SType)>>,
     /// The style of each package the program uses.
     pub styles: Ordered<String>,
     /// The files the views import: each address and the path of its file.
@@ -250,14 +257,32 @@ macro_rules! by_name {
 }
 
 impl Program {
-    /// Whether the program has numbers of a kind besides `Int`, which a build before there were any does not read.
+    /// Whether the program has values of a kind that a log before format 6 does not hold: a number besides `Int`, a
+    /// time, or a kind of data that came with them.
     #[must_use]
-    pub fn has_numbers(&self) -> bool {
+    pub fn has_newer_kinds(&self) -> bool {
         fn written(ty: &SType) -> bool {
-            Number::of(&ty.name).is_some_and(|kind| kind != Number::Int) || ty.arg.as_deref().is_some_and(written)
+            Number::of(&ty.name).is_some_and(|kind| kind != Number::Int)
+                || matches!(
+                    ty.name.as_str(),
+                    "Time" | "Duration" | "Date" | "Zoned" | "Bytes" | "Map" | "Set" | crate::syntax::ast::TUPLE
+                )
+                || ty.args.iter().any(written)
         }
         fn found(ty: &Ty) -> bool {
-            matches!(ty.kind, TyKind::Number(kind) if kind != Number::Int) || ty.inner().is_some_and(found)
+            matches!(ty.kind, TyKind::Number(kind) if kind != Number::Int)
+                || matches!(
+                    ty.kind,
+                    TyKind::Time
+                        | TyKind::Duration
+                        | TyKind::Date
+                        | TyKind::Zoned
+                        | TyKind::Bytes
+                        | TyKind::Map(..)
+                        | TyKind::Set(_)
+                        | TyKind::Tuple(_)
+                )
+                || ty.holds().into_iter().any(found)
         }
         let mut kinds = self
             .records
@@ -267,6 +292,38 @@ impl Program {
             .chain(self.effects().flat_map(|effect| effect.params.iter().map(|param| &param.ty)))
             .chain(self.shared.keys().filter_map(|name| self.shared_of(name)?.ty.as_ref()));
         kinds.any(written) || self.types.values().any(found)
+    }
+
+    /// Whether a window may read a time zone: a `Zoned` is in what the program keeps or an effect takes, which a window
+    /// may be sent, or an expression that is not of the server alone gives one.
+    #[must_use]
+    pub fn window_zones(&self) -> bool {
+        fn written(ty: &SType) -> bool {
+            ty.name == "Zoned" || ty.args.iter().any(written)
+        }
+        fn found(ty: &Ty) -> bool {
+            ty.kind == TyKind::Zoned || ty.holds().into_iter().any(found)
+        }
+        let kept = self.records.keys().filter_map(|name| self.record(name)).flat_map(|record| &record.fields);
+        let taken = self.effects().flat_map(|effect| &effect.params);
+        if kept.map(|field| &field.ty).chain(taken.map(|param| &param.ty)).chain(self.kept.values()).any(written) {
+            return true;
+        }
+        let server = |item: &Item| {
+            matches!(
+                item.kind,
+                ItemKind::Effect(_)
+                    | ItemKind::Test(_)
+                    | ItemKind::Migrate(_)
+                    | ItemKind::Invariant(_)
+                    | ItemKind::Every(_)
+            )
+        };
+        let mut any = false;
+        for item in self.items.iter().filter(|item| !server(item)) {
+            super::walk::walk_item(item, &mut |e| any |= self.types.get(&e.id).is_some_and(found));
+        }
+        any
     }
 
     by_name!(shared_of, shared_of_mut, shared, Shared, ast::Shared, "A shared value by its name.");

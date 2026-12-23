@@ -1,0 +1,49 @@
+// The kinds of data in the columns of a database: each read in the kind it is kept in, found by its value, and written.
+record Visit {
+  id: Int
+  born: Date
+  died: Option[Date]
+  photo: Bytes
+  at: Time
+  made: Time
+  took: Duration
+}
+record Wrong {
+  id: Date
+  born: Time
+  died: Text
+  photo: Text
+  at: Date
+  made: Bytes
+  took: Date
+  length: Duration
+}
+secret shop = postgres(env("SKELPY_TEST_POSTGRES"))
+effect visit(shop: secret, id: Int) -> Option[Visit] {
+  allow anyone
+  shop.one[Visit]("select id, born, died, photo, at, made, took from skelpy_cases.data where id = $1", id)
+}
+effect found(shop: secret, born: Date, photo: Bytes, made: Time, took: Duration) -> List[Visit] {
+  allow anyone
+  shop.query[Visit]("select id, born, died, photo, at, made, took from skelpy_cases.data where born = $1 and photo = $2 and made = $3 and took = $4", born, photo, made, took)
+}
+effect wrong(shop: secret) -> List[Wrong] {
+  allow anyone
+  shop.query[Wrong]("select id, born, died, photo, at, made, took, length from skelpy_cases.data")
+}
+effect swapped(shop: secret, born: Date, photo: Bytes, at: Time, took: Duration) -> List[Visit] {
+  allow anyone
+  shop.query[Visit]("select id, born, died, photo, at, made, took from skelpy_cases.data where at > $1 and born = $2 and at < $3 and length > $4", born, photo, at, took)
+}
+effect longer(shop: secret, at: Time, took: Duration, on: Date) -> List[Visit] {
+  allow anyone
+  shop.query[Visit]("select id, born, died, photo, at, made, cast(extract(epoch from length) * 1000 as bigint) as took from skelpy_cases.data where at < to_timestamp($1 / 1000.0) and length > make_interval(secs => $2 / 1000.0) and at > cast($3 as date)", at, took, on)
+}
+effect renew(shop: secret, id: Int, born: Date, died: Date, photo: Bytes, at: Time, took: Duration) {
+  allow anyone
+  let sent = Id.new()
+  after 0.ms shop.exec("update skelpy_cases.data set born = $2, died = $3, photo = $4, at = to_timestamp($5 / 1000.0), made = $5, took = $6 where id = $1", id, born, some(died), photo, at, took) key sent else no(sent)
+}
+effect no(sent: Id) {
+  allow caller == clock
+}

@@ -83,7 +83,7 @@ A screen is a `.skyview` file, `Page.skyview` for the screen `Page`. `<skelpy se
 
 `local` on a screen stays on that window. `preview` of a `pure` runs there too, so the screen can show the next stock before the effect has committed.
 
-`go Seats(room.id)` moves the window to another screen, and `back` to the one before. Each screen has an address, `/Seats/<id>`, which the browser shows: a reload stays on the screen, a link opens it in another window, and the browser's back and forward go where the window was. The server opens an address only if the screen's `allow` holds for whoever opens it, so a screen whose setup says `allow caller == operator` shows the first screen to anyone else at its address. Since the arguments are written in the address, a screen takes an `Id`, an `Int`, a `Text`, a `Bool`, a `Money`, or a tag, and never a row or a personal value: it takes the row's `Id` and finds the row in a flow. `examples/rooms` has a screen for each room.
+`go Seats(room.id)` moves the window to another screen, and `back` to the one before. Each screen has an address, `/Seats/<id>`, which the browser shows: a reload stays on the screen, a link opens it in another window, and the browser's back and forward go where the window was. The server opens an address only if the screen's `allow` holds for whoever opens it, so a screen whose setup says `allow caller == operator` shows the first screen to anyone else at its address. Since the arguments are written in the address, a screen takes an `Id`, a number, a `Text`, a `Bool`, a `Money`, a `Time`, a `Duration`, a `Date`, or a tag, and never a row or a personal value: it takes the row's `Id` and finds the row in a flow. `examples/rooms` has a screen for each room.
 
 A component is a `.skyview` too, without `screen`, used as a tag, `<Price :amount="item.total" class="text-lg" />`, with typed props, events, and slots, as in Vue. [The reference](reference.md#views) has every attribute and rule.
 
@@ -187,6 +187,66 @@ At 12.50 EUR a kilo, 312.5 grams are 3.90625 EUR, and `times` says how that is r
 
 The kinds are checked when the program loads. `count <- "a"` where `count` is an `Int`, `Item { id: caller }` where `Item` has more fields, `price: 1 usd` where the field is `Money[eur]`, `if count { ... }`, and `buy("x")` where `buy` takes an `Id` do not compile, and the message gives the line and the two kinds. What the program does not fix, such as the rows of a collection that nothing writes into, is left open and is not refused. [The reference](reference.md#what-the-compiler-checks) lists what is checked and what is not.
 
+## Time, days, and small tables
+
+A moment is of the kind that says what is known of it:
+
+- `Time` is an instant: when a row was made, when a message is due. `now`, in an effect, is one.
+- `Duration` is a length of time, `10.min` or `2.days`. Two times are one apart, and a time moves by one.
+- `Date` is a day of the calendar: a birthday, the day a bill is due. It moves by a count of days, `due + 30`, or by `due.plus_months(1)`.
+- `Zoned` is an instant as the clocks of a place show it. The day and the hour of an instant are not the same everywhere, so a program names the place, `now.in_zone("Europe/Rome").date()`.
+
+A table a program keeps small, a price for each code or a fee for each car park, is a `Map`, and values each kept once are a `Set`. Rows that people add and change stay a `List` of records.
+
+```sky
+record Parking {
+  id: Id
+  plate: Text
+  area: Text
+  since: Time
+}
+
+shared parked: List[Parking] = []
+shared fees: Map[Text, Money[eur]] = ["centre": 250 eur, "station": 180 eur]
+shared residents: Set[Text] = Set.of(["AB123CD"])
+
+pure fee_of(area: Text) -> Money[eur] {
+  if fees[area] is some(fee) { fee } else { 100 eur }
+}
+// Each hour begun is paid, and a Sunday in Rome is free.
+pure hours_paid(since: Time, until: Time) -> Int {
+  if since.in_zone("Europe/Rome").weekday() == 7 { 0 } else { (until - since + 1.hour - 1.ms) / 1.hour }
+}
+
+effect park(plate: Text, area: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  parked[id] <- Parking { id: id, plate: plate, area: area, since: now }
+  id
+}
+
+effect leave(id: Id) -> Money[eur] {
+  allow anyone
+  if parked[id] is some(car) {
+    drop parked[id]
+    if residents.has(car.plate) { 0 eur } else { fee_of(car.area) * hours_paid(car.since, now) }
+  } else {
+    reject "no such car"
+  }
+}
+
+test "an hour begun is paid" {
+  let monday = Date.of(2026, 12, 21).at("09:30", "Europe/Rome").time()
+  expect hours_paid(monday, monday + 60.min + 1.s) == 2 and hours_paid(monday, monday + 2.hours) == 2
+  expect hours_paid(monday - 1.day, monday) == 0
+  let resident = park("AB123CD", "centre") as anna
+  let owed = leave(resident) as anna
+  expect owed == 0 eur and count(parked) { p in true } == 0
+}
+```
+
+`fees["centre"]` is an `Option`, since an area may have no fee, and `is some(fee)` names it. `(until - since) / 1.hour` is an `Int`, how many whole hours; a `Duration` is not a number until it is divided by another. A text shows each as a person reads it, `{95.min}` as `1h 35min` and a `Date` as `2026-12-21`, and `Date.parse(text)` gives an `Option` of what a person typed. Two values that go together without a record are a tuple, `(plate, 2)`. [The reference](reference.md#time-and-the-calendar) has every operator, method, and zone.
+
 ## Forms
 
 A form gathers what a person types and sends it once:
@@ -218,7 +278,7 @@ export effect open_room(title: Text, seats: Int) {
 </template>
 ```
 
-The form sends `open_room` once a press, and Enter in either input presses it. `seats` is an `Int`, as its start `1` is, so what is typed is read as a whole number, and one that started at `0.5` would read a `Decimal`; "twelve" marks the input `aria-invalid` and is never sent. When the room is opened, the inputs go back to `""` and `1`; when it is refused, they keep what was typed and the reason appears. `examples/rooms` is a form of this kind.
+The form sends `open_room` once a press, and Enter in either input presses it. `seats` is an `Int`, as its start `1` is, so what is typed is read as a whole number, one that started at `0.5` would read a `Decimal`, and one that started at `Date.of(2026, 12, 25)`, in an `<input type="date">`, a `Date`; "twelve" marks the input `aria-invalid` and is never sent. When the room is opened, the inputs go back to `""` and `1`; when it is refused, they keep what was typed and the reason appears. `examples/rooms` is a form of this kind.
 
 ## Tests
 
@@ -290,7 +350,7 @@ view ClassRow(Enrolment) for teaching {
 
 `teaching` is a purpose the name and the mark are kept for, and `skelpy processing` names the teacher among who receives them. `name to course.teachers` shows it to the people a [relation](#relations) ties to the course instead.
 
-`forget` removes that person's marked values. What is read of one afterwards is the empty value of its kind, `""`, `0`, `0 eur`, `false`, `none`, or `[]`, so a count or a sum of what is left no longer counts it. It rewrites them in the log, in the live state, in a message that has not been delivered yet, and in the checkpoints this process holds. The event that records the deletion does not contain the deleted values. A copy already committed on another log receives a deletion. `forgotten caller` is true only when the local index is empty and every delivered copy has been confirmed deleted. Until the acknowledgement, `forgotten` is false, even when the text on this log is already gone. A node that never answers leaves `forgotten` false.
+`forget` removes that person's marked values. What is read of one afterwards is the empty value of its kind, `""`, `0`, `0 eur`, `0.s`, `false`, `none`, `[]`, or an empty map or set, so a count or a sum of what is left no longer counts it. It rewrites them in the log, in the live state, in a message that has not been delivered yet, and in the checkpoints this process holds. The event that records the deletion does not contain the deleted values. A copy already committed on another log receives a deletion. `forgotten caller` is true only when the local index is empty and every delivered copy has been confirmed deleted. Until the acknowledgement, `forgotten` is false, even when the text on this log is already gone. A node that never answers leaves `forgotten` false.
 
 The log keeps a person's values sealed with a key of theirs, in the file of keys in the log's folder, `<file.sky>.log/keys`, and `forget` deletes that key. So a copy of the log made with `skelpy copy`, which holds no keys, or a backup of the disk, holds nothing of a forgotten person that anyone can read, and it is not rewritten. Back up the file of keys apart from the copies of the log: without it, a copy has no one's personal values.
 
@@ -324,9 +384,9 @@ The log is append-only. A successful effect adds one event. A call of another ef
 
 | Form | Role |
 | --- | --- |
-| `( )` | Calls, arguments, grouping |
+| `( )` | Calls, arguments, grouping, and tuples: `(1, "tea")` |
 | `{ }` | Blocks. A record has its type before the brace: `Order {` |
-| `[ ]` | Lists and identity access: `orders[id]`, `Money[eur]` |
+| `[ ]` | Lists, maps, `["tea": 250 eur]`, identity access, `orders[id]`, and what a kind holds, `Money[eur]` |
 
 The programs in this repository open a block with `{` at the end of its header and close it with `}` alone on the following line. A record is one field per line, in that same shape. That is the form to copy. The compiler follows the braces, not the line breaks, so a record written on a single line is the same program. Indentation is for the reader.
 

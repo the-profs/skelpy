@@ -88,6 +88,15 @@ impl Dialect {
             Dialect::Sqlite => format!("cast({value} as real)"),
         }
     }
+
+    // The columns that hold bytes, as each database names them.
+    fn bytes(self) -> &'static str {
+        match self {
+            Dialect::Postgres => "a bytea",
+            Dialect::Mysql => "a BLOB or a VARBINARY",
+            Dialect::Sqlite => "a BLOB",
+        }
+    }
 }
 
 /// The statements of a program: each query and each write of its effects, in the order of the effects.
@@ -154,6 +163,11 @@ fn is_text(type_: &str) -> bool {
     type_ == "text" || type_ == "name" || type_ == "citext" || type_.starts_with("character")
 }
 
+// What to write instead of a column that may hold a fraction, where a whole number is read.
+fn fraction(column: &str, dialect: Dialect) -> String {
+    format!("a numeric may hold a fraction; read it as a whole number, {}", dialect.whole(column))
+}
+
 // The kinds of the database that a number is read from, and what to write instead when it is not one.
 fn number_reads_as(kind: Number, column: &Column, dialect: Dialect) -> Option<String> {
     let (t, c) = (column.type_.as_str(), column.name.as_str());
@@ -161,11 +175,7 @@ fn number_reads_as(kind: Number, column: &Column, dialect: Dialect) -> Option<St
     let (integer, numeric) = (INTEGER.contains(&t), t.starts_with("numeric"));
     match kind {
         Number::Int => (!integer).then(|| {
-            if numeric {
-                format!("a numeric may hold a fraction; read it as a whole number, {}", dialect.whole(c))
-            } else {
-                format!("an Int is read from an integer, and {c} is {t}")
-            }
+            if numeric { fraction(c, dialect) } else { format!("an Int is read from an integer, and {c} is {t}") }
         }),
         Number::Fixed(width) => {
             // One past the 64 bits with a sign of SQLite's integers is kept there by its digits, as a Decimal is.
@@ -205,7 +215,7 @@ fn number_reads_as(kind: Number, column: &Column, dialect: Dialect) -> Option<St
 // The kinds of the database that a field of a record is read from, and what to write instead when it is not one.
 fn reads_as(prog: &Program, type_: &SType, column: &Column, dialect: Dialect) -> Option<String> {
     let name = if type_.name == "Option" {
-        type_.arg.as_ref().map_or("", |arg| arg.name.as_str())
+        type_.args.first().map_or("", |arg| arg.name.as_str())
     } else {
         type_.name.as_str()
     };
@@ -237,8 +247,41 @@ fn reads_as(prog: &Program, type_: &SType, column: &Column, dialect: Dialect) ->
         "Id" => {
             (t != "uuid" && t != "bytea" && !is_text(t)).then(|| format!("an Id is read from a uuid, and {c} is {t}"))
         }
+        "Duration" => {
+            if INTEGER.contains(&t) {
+                return None;
+            }
+            Some(match (t, dialect) {
+                ("interval", _) => format!(
+                    "{c} is an interval; read it as cast(extract(epoch from {c}) * 1000 as bigint), its milliseconds, or keep them"
+                ),
+                ("time", Dialect::Mysql) => format!(
+                    "{c} is a TIME; read it as timestampdiff(microsecond, time '00:00', {c}) div 1000, its milliseconds, or keep them"
+                ),
+                _ if t.starts_with("numeric") => fraction(c, dialect),
+                _ => format!("a Duration is read from a whole number of milliseconds, and {c} is {t}"),
+            })
+        }
+        "Date" => {
+            // SQLite has no kind for a day: it keeps the text of one.
+            if t == "date" || (dialect == Dialect::Sqlite && is_text(t)) {
+                return None;
+            }
+            Some(if dialect == Dialect::Sqlite {
+                format!("a Date is read from its text, 2026-12-25, and {c} is {t}")
+            } else if t.starts_with("timestamp") {
+                format!("{c} is a time, and a Date is a day; read it as cast({c} as date), its day in UTC")
+            } else {
+                format!("a Date is read from a date, and {c} is {t}")
+            })
+        }
+        "Bytes" => (t != "bytea").then(|| format!("Bytes are read from {}, and {c} is {t}", dialect.bytes())),
         "Time" => {
-            if t == "timestamp with time zone" || t == "bigint" {
+            // SQLite has no kind for an instant: it keeps the milliseconds or the text of one, as the row check finds.
+            if t == "timestamp with time zone"
+                || t == "bigint"
+                || (dialect == Dialect::Sqlite && (t == "timestamp" || is_text(t)))
+            {
                 return None;
             }
             Some(if t == "timestamp without time zone" {
@@ -249,8 +292,13 @@ fn reads_as(prog: &Program, type_: &SType, column: &Column, dialect: Dialect) ->
                         "{c} is a time without a zone, which is no instant; read it as {c} at time zone 'UTC', or keep a timestamptz"
                     )
                 }
+            } else if t.starts_with("numeric") {
+                fraction(c, dialect)
+            } else if dialect == Dialect::Sqlite {
+                format!("a Time is read from milliseconds or from its text with its zone, and {c} is {t}")
             } else {
-                format!("a Time is read from a timestamptz or from milliseconds, and {c} is {t}")
+                let kept = if dialect == Dialect::Mysql { "TIMESTAMP" } else { "timestamptz" };
+                format!("a Time is read from a {kept} or from milliseconds, and {c} is {t}")
             })
         }
         other => {
@@ -280,6 +328,13 @@ fn kind_word(kind: &TyKind) -> &'static str {
         TyKind::Bool => "bool",
         TyKind::Id => "id",
         TyKind::Time => "time",
+        TyKind::Duration => "duration",
+        TyKind::Date => "date",
+        TyKind::Zoned => "zoned",
+        TyKind::Bytes => "bytes",
+        TyKind::Tuple(_) => "tuple",
+        TyKind::Map(..) => "map",
+        TyKind::Set(_) => "set",
         TyKind::Money(_) => "money",
         TyKind::Tag(_) => "tag",
         TyKind::Rec(_) => "rec",
@@ -291,6 +346,7 @@ fn kind_word(kind: &TyKind) -> &'static str {
 
 // The kinds of the database that a value of the program is given as, by what the client sends for it.
 fn given_as(kind: &TyKind, type_: &str, labels: bool, n: usize) -> Option<String> {
+    let whole = INTEGER.contains(&type_) || type_.starts_with("numeric");
     match kind {
         TyKind::Any => None,
         TyKind::Opt(of) => given_as(&of.kind, type_, labels, n),
@@ -299,8 +355,9 @@ fn given_as(kind: &TyKind, type_: &str, labels: bool, n: usize) -> Option<String
         TyKind::Number(Number::Decimal) => {
             (!type_.starts_with("numeric")).then(|| format!("a Decimal is given where {type_} is asked for"))
         }
-        TyKind::Number(_) | TyKind::Money(_) => (!INTEGER.contains(&type_) && !type_.starts_with("numeric"))
-            .then(|| format!("a whole number is given where {type_} is asked for")),
+        TyKind::Number(_) | TyKind::Money(_) => {
+            (!whole).then(|| format!("a whole number is given where {type_} is asked for"))
+        }
         TyKind::Text => (!is_text(type_) && !labels).then(|| format!("a Text is given where {type_} is asked for")),
         TyKind::Tag(_) => {
             (!is_text(type_) && !labels).then(|| format!("a tag is given as its name, where {type_} is asked for"))
@@ -308,8 +365,24 @@ fn given_as(kind: &TyKind, type_: &str, labels: bool, n: usize) -> Option<String
         TyKind::Bool => (type_ != "boolean").then(|| format!("a Bool is given where {type_} is asked for")),
         TyKind::Id => (type_ != "uuid" && !is_text(type_))
             .then(|| format!("an Id is given as a uuid, where {type_} is asked for")),
+        TyKind::Duration => (!whole).then(|| {
+            if type_ == "interval" {
+                format!("a Duration is given as milliseconds; write make_interval(secs => ${n} / 1000.0)")
+            } else {
+                format!("a Duration is given as milliseconds, where {type_} is asked for")
+            }
+        }),
+        TyKind::Date => (type_ != "date" && !is_text(type_)).then(|| {
+            if type_.starts_with("timestamp") {
+                format!("a Date is given where {type_} is asked for; write cast(${n} as date)")
+            } else {
+                format!("a Date is given where {type_} is asked for")
+            }
+        }),
+        TyKind::Bytes => (type_ != "bytea").then(|| format!("Bytes are given where {type_} is asked for")),
+        // The milliseconds of a time are past what an integer of 32 bits holds.
         TyKind::Time => {
-            if type_ == "bigint" {
+            if type_ == "bigint" || type_.starts_with("numeric") {
                 return None;
             }
             Some(if type_.starts_with("timestamp") {

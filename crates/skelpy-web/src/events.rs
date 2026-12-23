@@ -7,9 +7,9 @@ use crate::page::Kind;
 use crate::paint::shown;
 use crate::window::Window;
 use skelpy_client::holes::Binding;
-use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::number::Number;
+use skelpy_core::value::{Value, unbase64};
 use std::sync::Arc;
 
 fn text_of<'v>(value: Option<&'v Value>, name: &str) -> &'v str {
@@ -23,8 +23,9 @@ fn list_of(value: Option<&Value>, name: &str) -> Vec<Value> {
     value.and_then(|value| value.field(name)).map(|list| list.items().iter().cloned().collect()).unwrap_or_default()
 }
 
-// A value a widget gave for a parameter of a kind: a number, by its digits where a double does not hold it, a text of at most 4096 characters, a
-// `Bool`, or an `Id` as its 32 hex digits; anything else is not one.
+// A value a widget gave for a parameter of a kind: a number, by its digits where a double does not hold it, a text of at
+// most 4096 characters, a `Bool`, an `Id` as its 32 hex digits, a time and a length of time in milliseconds, a day as
+// its text, and bytes in base64, each as a widget is given one; anything else is not one.
 fn widget_value(kind: &str, raw: &Json) -> Option<Value> {
     if let Some(kind) = Number::of(kind) {
         return match raw {
@@ -38,6 +39,10 @@ fn widget_value(kind: &str, raw: &Json) -> Option<Value> {
         ("Text", Json::Text(text)) if text.encode_utf16().count() <= 4096 => Some(Value::text(text.as_str())),
         ("Bool", Json::Bool(b)) => Some(Value::Bool(*b)),
         ("Id", Json::Text(text)) if text.len() == 32 => Value::id_of_hex(text),
+        ("Time", Json::Int(at)) => Some(Value::Time(*at)),
+        ("Duration", Json::Int(ms)) => Some(Value::Duration(*ms)),
+        ("Date", Json::Text(day)) => Value::typed(kind, day),
+        ("Bytes", Json::Text(text)) => unbase64(text).map(|bytes| Value::Bytes(bytes.into())),
         _ => None,
     }
 }
@@ -49,8 +54,11 @@ impl Window {
         let Some(node) = self.page.nodes.get(&id) else { return true };
         let Some(model @ Value::Rec(_)) = node.spec.field("model") else { return true };
         let name = text_of(Some(model), "name").to_string();
-        let value = if let Some(kind) = Number::of(text_of(Some(model), "kind")) {
-            let Some(n) = kind.parse(typed.trim()) else {
+        let kind = text_of(Some(model), "kind");
+        let value = if kind == "Text" {
+            Value::text(typed)
+        } else {
+            let Some(value) = Value::typed(kind, typed.trim()) else {
                 if let Some(node) = self.page.nodes.get_mut(&id)
                     && !node.invalid
                 {
@@ -59,9 +67,7 @@ impl Window {
                 }
                 return false;
             };
-            n
-        } else {
-            Value::text(typed)
+            value
         };
         if let Some(node) = self.page.nodes.get_mut(&id)
             && node.invalid

@@ -1,0 +1,45 @@
+// The kinds of data in the columns of a database: each read in the kind it is kept in, found by its value, and written.
+record Visit {
+  id: Int
+  born: Date
+  died: Option[Date]
+  photo: Bytes
+  at: Time
+  made: Time
+  took: Duration
+}
+record Wrong {
+  id: Date
+  born: Time
+  died: Text
+  photo: Text
+  at: Date
+  made: Bytes
+  took: Date
+  length: Duration
+}
+secret shop = mysql(env("SKELPY_TEST_MYSQL"))
+effect visit(shop: secret, id: Int) -> Option[Visit] {
+  allow anyone
+  shop.one[Visit]("select id, born, died, photo, at, made, took from skelpy_data where id = $1", id)
+}
+effect found(shop: secret, born: Date, photo: Bytes, made: Time, took: Duration) -> List[Visit] {
+  allow anyone
+  shop.query[Visit]("select id, born, died, photo, at, made, took from skelpy_data where born = $1 and photo = $2 and made = $3 and took = $4", born, photo, made, took)
+}
+effect wrong(shop: secret) -> List[Wrong] {
+  allow anyone
+  shop.query[Wrong]("select id, born, died, photo, at, made, took, length from skelpy_data")
+}
+effect longer(shop: secret, at: Time, took: Duration, on: Date) -> List[Visit] {
+  allow anyone
+  shop.query[Visit]("select id, born, died, photo, at, made, timestampdiff(microsecond, time '00:00', length) div 1000 as took from skelpy_data where at < from_unixtime($1 / 1000) and time_to_sec(length) > $2 / 1000 and at > $3", at, took, on)
+}
+effect renew(shop: secret, id: Int, born: Date, died: Date, photo: Bytes, at: Time, took: Duration) {
+  allow anyone
+  let sent = Id.new()
+  after 0.ms shop.exec("update skelpy_data set born = $2, died = $3, photo = $4, at = from_unixtime($5 / 1000), made = $5, took = $6 where id = $1", id, born, some(died), photo, at, took) key sent else no(sent)
+}
+effect no(sent: Id) {
+  allow caller == clock
+}

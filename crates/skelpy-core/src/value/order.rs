@@ -1,11 +1,12 @@
 //! The order a flow sorts its rows in, by a field of its view, the same on every system and in every build: numbers
-//! by their value, an amount by its currency and then its value, truth after untruth, an identity by its bytes, a tag
+//! and times by their value, an amount by its currency and then its value, truth after untruth, an identity by its bytes, a tag
 //! in the order its kind declares its tags, `none` before any value, and a text by its letters as a person reads
 //! them, without regard to case or accents, `apple`, `Banana`, `cherry`, `Éclair`, and then, between two texts that
 //! read the same, by their characters. What is none of these is put after them by its text.
 
 use super::Value;
 use super::number::{Decimal, Fixed, Float};
+use super::time::{Date, Zoned};
 use std::cmp::Ordering;
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
@@ -39,6 +40,11 @@ fn rank(value: &Value) -> u8 {
         Value::Fixed(_) => 8,
         Value::Decimal(_) => 9,
         Value::Float(_) => 10,
+        Value::Time(_) => 11,
+        Value::Duration(_) => 12,
+        Value::Date(_) => 13,
+        Value::Zoned(_) => 14,
+        Value::Bytes(_) => 15,
         Value::Tag(_) => 5,
         Value::Id(_) => 6,
         _ => 7,
@@ -71,7 +77,12 @@ pub fn compare_for_sort(a: Option<&Value>, b: Option<&Value>, tags: &[String]) -
         return ra.cmp(&rb);
     }
     match (a, b) {
-        (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Int(x), Value::Int(y))
+        | (Value::Time(x), Value::Time(y))
+        | (Value::Duration(x), Value::Duration(y)) => x.cmp(y),
+        (Value::Date(x), Value::Date(y)) => x.cmp(y),
+        (Value::Zoned(x), Value::Zoned(y)) => x.cmp(y),
+        (Value::Bytes(x), Value::Bytes(y)) => x.cmp(y),
         (Value::Fixed(x), Value::Fixed(y)) => x.cmp(y),
         (Value::Decimal(x), Value::Decimal(y)) => x.cmp(y),
         (Value::Float(x), Value::Float(y)) => x.cmp(y),
@@ -122,6 +133,16 @@ pub enum SortKey {
     Decimal(Decimal),
     /// A `Float`.
     Float(Float),
+    /// An instant.
+    Time(i64),
+    /// A length of time.
+    Duration(i64),
+    /// A day.
+    Date(Date),
+    /// An instant in a zone.
+    Zoned(Zoned),
+    /// Bytes.
+    Bytes(Arc<[u8]>),
 }
 
 /// The key of a value of a field, with the tags of the field's kind in the order it declares them.
@@ -139,6 +160,11 @@ pub fn sort_key(value: Option<&Value>, tags: &[String]) -> SortKey {
         Value::Fixed(n) => SortKey::Fixed(*n),
         Value::Decimal(n) => SortKey::Decimal(*n),
         Value::Float(n) => SortKey::Float(*n),
+        Value::Time(at) => SortKey::Time(*at),
+        Value::Duration(ms) => SortKey::Duration(*ms),
+        Value::Date(day) => SortKey::Date(*day),
+        Value::Zoned(at) => SortKey::Zoned(*at),
+        Value::Bytes(bytes) => SortKey::Bytes(bytes.clone()),
         Value::Money { amount, currency } => {
             let mut code = [0u8; 3];
             code.copy_from_slice(&currency.as_str().as_bytes()[..3]);

@@ -1,12 +1,12 @@
 //! What an expression may say wherever it stands: a text within its ceiling, an `Option` tested and not compared, a
 //! tag that is declared, and a query of a database that is a literal of one statement.
 
+use super::library::is_asked;
 use super::program::Program;
 use super::walk::children;
 use crate::errors::suggest::slip_in_file;
 use crate::errors::{CompileError, Replace, Result};
 use crate::syntax::ast::{Expr, ExprKind, Pattern, Secret, Source};
-use crate::value::number::Number;
 
 /// Whether a secret is a connection to a database: the memory stand-in, or a database a program reads and writes.
 #[must_use]
@@ -85,7 +85,7 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
                 return fail(format!("message {name} takes the record"));
             }
         }
-        ExprKind::Name(n) if starts_upper(n) && n != "Id" && Number::of(n).is_none() && !prog.tags.contains(n) => {
+        ExprKind::Name(n) if starts_upper(n) && !is_asked(n) && !prog.tags.contains(n) => {
             let near = slip_in_file(&e.span, n, prog.tags.keys());
             let mut err = CompileError::new(e.span.clone(), format!("unknown tag {n}"));
             err.help = near.help;
@@ -129,7 +129,8 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
     }
     if let ExprKind::Method { recv, args, .. } = &e.kind
         && let ExprKind::Name(n) = &recv.kind
-        && (n == "Id" || (Number::of(n).is_some() && !prog.tags.contains(n)))
+        && is_asked(n)
+        && !prog.tags.contains(n)
     {
         for arg in args {
             check_value_expr(arg, prog)?;

@@ -76,26 +76,16 @@ fn call(prog: &Program, event: &Event, id: &Value) -> Json {
 
 // Whether a value holds a value of this person's.
 fn holds(value: &Value, id: &Value) -> bool {
-    match value {
-        Value::Personal(personal) => personal.subject == *id || holds(&personal.value, id),
+    value.any(&|held| match held {
+        Value::Personal(personal) => personal.subject == *id,
         Value::Locked(locked) => locked.subject == *id,
-        Value::Rec(rec) => rec.iter().any(|(_, inner)| holds(inner, id)),
-        Value::List(items) => items.iter().any(|inner| holds(inner, id)),
-        Value::Some(inner) => holds(inner, id),
         _ => false,
-    }
+    })
 }
 
 // Whether a value names this person by their Id, a row whose owner they are.
 fn names(value: &Value, id: &Value) -> bool {
-    match value {
-        Value::Id(_) => value == id,
-        Value::Rec(rec) => rec.iter().any(|(_, inner)| names(inner, id)),
-        Value::List(items) => items.iter().any(|inner| names(inner, id)),
-        Value::Some(inner) => names(inner, id),
-        Value::Personal(personal) => names(&personal.value, id),
-        _ => false,
-    }
+    value.any(&|held| held == id)
 }
 
 // A value as JSON: a person's own as it is, another person's said to be there and not what it is.

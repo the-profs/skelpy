@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":16,\"reason\":\"Europe/Nowhere is not a time zone\",\"help\":\"a name such as Europe/Rome, America/New_York, or UTC\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":16,\"reason\":\"Europe/Nowhere is not a time zone\",\"help\":\"a name such as Europe/Rome, America/New_York, or UTC\",\"kind\":\"calendar\"}]}\n"

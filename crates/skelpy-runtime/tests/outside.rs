@@ -1,6 +1,8 @@
-//! Each kind of number between a program and another system (docs/design/numbers.md): read from what a database, a
-//! model, or a service gives, given to a database, sent to a service, and held by `skelpy check --db` to the columns of
-//! each database. No number is changed on the way without a word: one a kind does not hold is refused, by its digits.
+//! Each kind of number and of data between a program and another system (docs/design/numbers.md, data.md): read from
+//! what a database, a model, or a service gives, given to a database, sent to a service, and held by `skelpy check --db`
+//! to the columns of each database. Nothing is changed on the way without a word: a number a kind does not hold is
+//! refused by its digits, and a day that is none by what the database writes. The tests of a server run when
+//! `SKELPY_TEST_POSTGRES` or `SKELPY_TEST_MYSQL` names one.
 
 #[path = "common/numbers.rs"]
 mod numbers;
@@ -10,11 +12,16 @@ use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, json_of};
+use skelpy_core::value::time::{Date, Zoned};
+use skelpy_core::zones::Zone;
 use skelpy_runtime::outside::check::{Column, Description, Dialect, problems_of, statements_of};
 use skelpy_runtime::outside::rows::{Cell, Cells, answer_value, cell_value};
-use skelpy_runtime::outside::{memory, mysql, postgres, sqlite};
+use skelpy_runtime::outside::{Link, Written, memory, mysql, postgres, sqlite};
 
 const KINDS: [&str; 12] = ["Int", "i8", "i16", "i32", "i128", "u8", "u16", "u32", "u64", "u128", "Decimal", "Float"];
+
+/// The kinds of data a column and an answer hold beside the numbers.
+const DATA: [&str; 4] = ["Time", "Duration", "Date", "Bytes"];
 
 fn program(source: &str) -> Program {
     let source = skelpy_core::syntax::lexer::read_source(source);
@@ -25,7 +32,7 @@ fn program(source: &str) -> Program {
 // A program with a field of each kind, `Option`s among them, from which a kind is taken as the parser reads it.
 fn kinds() -> Program {
     let fields: Vec<String> =
-        KINDS.iter().map(|kind| format!("  {0}_: {kind}\n  o{0}: Option[{kind}]\n", low(kind))).collect();
+        KINDS.iter().chain(&DATA).map(|kind| format!("  {0}_: {kind}\n  o{0}: Option[{kind}]\n", low(kind))).collect();
     program(&format!("record Held {{\n{}  cents: Money[eur]\n  truth: Bool\n}}\n", fields.concat()))
 }
 
@@ -377,4 +384,546 @@ fn check_holds_each_value_to_what_the_statement_asks_for() {
             "$4: a Float is given where integer is asked for",
         ]
     );
+}
+
+/// 2026-12-23T11:12:00Z.
+const AT: i64 = 1_798_024_320_000;
+
+fn day(text: &str) -> Value {
+    Value::Date(Date::parse(text).expect("a day"))
+}
+
+fn bytes(held: &[u8]) -> Value {
+    Value::Bytes(held.into())
+}
+
+#[test]
+fn a_time_is_read_from_a_time_its_milliseconds_or_a_text_with_its_zone() {
+    let prog = kinds();
+    for cell in [
+        Cell::Time(AT),
+        Cell::Integer(AT),
+        Cell::Number(Json::Int(AT)),
+        // An amount of milliseconds in a column of floats, as SQLite may keep it, and in a numeric.
+        Cell::Float(1_798_024_320_000.0),
+        text("1798024320000"),
+        text("2026-12-23T11:12:00Z"),
+        text("2026-12-23T11:12Z"),
+        text("2026-12-23T11:12:00.000Z"),
+        text("2026-12-23T12:12:00+01:00"),
+        text("2026-12-23T05:42:00-0530"),
+    ] {
+        assert_eq!(read(&prog, "Time", &cell), Ok(Value::Time(AT)), "{cell:?}");
+    }
+    assert_eq!(read(&prog, "Time", &Cell::Integer(-1)), Ok(Value::Time(-1)));
+    // A text that says no zone is of no instant, and a day has no hour.
+    for strange in ["2026-12-23T11:12:00", "2026-12-23 11:12:00", "2026-12-23", "2026-02-30T11:12:00Z", "tea", ""] {
+        let wrong = format!("x is \"{strange}\", which is no instant with its zone, where Time is asked for");
+        assert_eq!(read(&prog, "Time", &text(strange)), Err(wrong));
+    }
+    for (cell, said) in [
+        (Cell::Date(Date::FIRST), "a day"),
+        (Cell::Bool(true), "a boolean"),
+        (Cell::Bytes(vec![1]), "bytes"),
+        (Cell::Float(0.5), "the number 0.5, which is not a whole one"),
+        (text("9223372036854775808"), "outside 64 bits"),
+        (Cell::no_instant("infinity"), "the time infinity, which is no instant"),
+    ] {
+        assert_eq!(read(&prog, "Time", &cell), Err(format!("x is {said}, where Time is asked for")));
+    }
+    // A time is no number, and no text.
+    assert_eq!(read(&prog, "Int", &Cell::Time(AT)), Err("x is a time, where Int is asked for".into()));
+}
+
+#[test]
+fn a_duration_is_read_from_a_whole_number_of_milliseconds() {
+    let prog = kinds();
+    for cell in [Cell::Integer(90_000), Cell::Number(Json::Int(90_000)), Cell::Float(90_000.0), text("90000")] {
+        assert_eq!(read(&prog, "Duration", &cell), Ok(Value::Duration(90_000)), "{cell:?}");
+    }
+    assert_eq!(read(&prog, "Duration", &Cell::Integer(i64::MIN)), Ok(Value::Duration(i64::MIN)));
+    for (cell, said) in [
+        (Cell::Float(1.5), "the number 1.5, which is not a whole one"),
+        (text("00:01:30"), "a string"),
+        (Cell::Time(90_000), "a time"),
+    ] {
+        assert_eq!(read(&prog, "Duration", &cell), Err(format!("x is {said}, where Duration is asked for")));
+    }
+}
+
+#[test]
+fn a_date_is_read_from_a_day_or_its_text() {
+    let prog = kinds();
+    assert_eq!(read(&prog, "Date", &Cell::Date(Date::LAST)), Ok(day("9999-12-31")));
+    assert_eq!(read(&prog, "Date", &text("2024-02-29")), Ok(day("2024-02-29")));
+    for strange in ["2026-02-29", "0000-01-01", "10000-01-01", "2026-12-25 00:00:00", "25/12/2026", "20261225"] {
+        let wrong = format!("x is \"{strange}\", which is no day, where Date is asked for");
+        assert_eq!(read(&prog, "Date", &text(strange)), Err(wrong));
+    }
+    for (cell, said) in [
+        // A time is on one day here and on another there.
+        (Cell::Time(AT), "a time"),
+        (Cell::Integer(20_261_225), "a bigint"),
+        (Cell::no_day("0000-00-00"), "the day 0000-00-00, which is no day of the years 1 to 9999"),
+    ] {
+        assert_eq!(read(&prog, "Date", &cell), Err(format!("x is {said}, where Date is asked for")));
+    }
+}
+
+#[test]
+fn bytes_are_read_from_bytes_alone() {
+    let prog = kinds();
+    for held in [&[][..], &[0, 255, 128], &[7; 16]] {
+        assert_eq!(read(&prog, "Bytes", &Cell::Bytes(held.to_vec())), Ok(bytes(held)));
+    }
+    for (cell, said) in [
+        (text("00ff"), "a string"),
+        (Cell::Integer(1), "a bigint"),
+        (Cell::Strange("a JSON value".into()), "a JSON value"),
+    ] {
+        assert_eq!(read(&prog, "Bytes", &cell), Err(format!("x is {said}, where Bytes is asked for")));
+    }
+    assert_eq!(read(&prog, "Int", &Cell::Bytes(vec![1])), Err("x is bytes, where Int is asked for".into()));
+}
+
+#[test]
+fn an_option_of_each_kind_of_data_is_null_or_what_it_holds() {
+    let prog = kinds();
+    for (kind, cell, value) in [
+        ("Time", Cell::Time(AT), Value::Time(AT)),
+        ("Duration", Cell::Integer(5), Value::Duration(5)),
+        ("Date", text("2026-12-25"), day("2026-12-25")),
+        ("Bytes", Cell::Bytes(vec![1, 2]), bytes(&[1, 2])),
+    ] {
+        let option = kind_of(&prog, &format!("o{}", low(kind)));
+        let read_option = |cell: &Cell| cell_value(&prog, &option, cell, &|| "x".into(), Cells::default());
+        assert_eq!(read_option(&Cell::Null), Ok(Value::None));
+        assert_eq!(read_option(&cell), Ok(Value::Some(value.into())));
+        // A day that is none is not one that is missing.
+        assert!(read_option(&Cell::no_day("0000-00-00")).is_err());
+        assert_eq!(read(&prog, kind, &Cell::Null), Err("x is NULL, and is not an Option".into()));
+    }
+}
+
+#[test]
+fn an_answer_is_read_as_each_kind_of_data() {
+    let prog = kinds();
+    for (kind, json, want) in [
+        ("Time", "1798024320000", Value::Time(AT)),
+        ("Time", "1.79802432e12", Value::Time(AT)),
+        ("Time", "\"1798024320000\"", Value::Time(AT)),
+        ("Time", "\"2026-12-23T12:12:00+01:00\"", Value::Time(AT)),
+        ("Duration", "-1500", Value::Duration(-1500)),
+        ("Duration", "\"9223372036854775807\"", Value::Duration(i64::MAX)),
+        ("Date", "\"2026-12-25\"", day("2026-12-25")),
+        ("Bytes", "\"AP+A\"", bytes(&[0, 255, 128])),
+        ("Bytes", "\"AP8=\"", bytes(&[0, 255])),
+        ("Bytes", "\"\"", bytes(&[])),
+    ] {
+        assert_eq!(answer(&prog, kind, json), Ok(want), "{json} in {kind}");
+    }
+    for (kind, json, said) in [
+        ("Time", "\"2026-12-23T11:12:00\"", "\"2026-12-23T11:12:00\", which is no instant with its zone"),
+        ("Time", "0.5", "the number 0.5, which is not a whole one"),
+        ("Duration", "\"1h\"", "a string"),
+        ("Date", "1798024320000", "a number"),
+        ("Date", "\"2026-12-23T11:12:00Z\"", "\"2026-12-23T11:12:00Z\", which is no day"),
+        // A text cut short, one without its padding, one with bits past its last byte, and that of addresses.
+        ("Bytes", "\"A\"", "a text that is not base64"),
+        ("Bytes", "\"AP8\"", "a text that is not base64"),
+        ("Bytes", "\"AP9=\"", "a text that is not base64"),
+        ("Bytes", "\"AP-A\"", "a text that is not base64"),
+        ("Bytes", "7", "a number"),
+    ] {
+        assert_eq!(answer(&prog, kind, json), Err(format!("x is {said}, where {kind} is asked for")), "{json}");
+    }
+}
+
+#[test]
+fn a_service_gives_back_each_kind_of_data_it_was_sent() {
+    let prog = program(
+        "record Visit {\n  at: Time\n  took: Option[Duration]\n  day: Date\n  photo: Bytes\n}\nrecord Held {\n  visits: List[Visit]\n}\n",
+    );
+    let json = r#"[{"at":1798024320000,"took":90000,"day":"2026-12-25","photo":"AP8="},{"at":-1,"took":null,"day":"0001-01-01","photo":""}]"#;
+    let read = answer_value(&prog, &kind_of(&prog, "visits"), json, "x").expect("two visits");
+    let fields = |at: i64, took: Option<i64>, on: &str, photo: &[u8]| {
+        let took = took.map_or(Value::None, |ms| Value::Some(Value::Duration(ms).into()));
+        [("at", Value::Time(at)), ("took", took), ("day", day(on)), ("photo", bytes(photo))]
+    };
+    let want = [fields(AT, Some(90_000), "2026-12-25", &[0, 255]), fields(-1, None, "0001-01-01", &[])];
+    for (visit, want) in read.items().iter().zip(want) {
+        for (name, value) in want {
+            assert_eq!(visit.field(name), Some(&value), "{name}");
+        }
+    }
+    let sent = json_of(&read, &mut |_| Json::Null).line();
+    assert_eq!(answer_value(&prog, &kind_of(&prog, "visits"), &sent, "x"), Ok(read), "{sent} comes back as it went");
+    let wrong = r#"[{"at":0,"took":null,"day":"2026-13-01","photo":""}]"#;
+    assert_eq!(
+        answer_value(&prog, &kind_of(&prog, "visits"), wrong, "x"),
+        Err("day of item 1 of x is \"2026-13-01\", which is no day, where Date is asked for".into())
+    );
+}
+
+#[test]
+fn each_database_is_given_a_kind_of_data_as_it_keeps_it() {
+    use rusqlite::types::Value as Sql;
+    let noel = day("2026-12-25");
+    for (value, sqlite_is, mysql_is, postgres_is) in [
+        (Value::Time(AT), Sql::Integer(AT), mysql::Param::Int(AT), "1798024320000"),
+        (Value::Duration(-1500), Sql::Integer(-1500), mysql::Param::Int(-1500), "-1500"),
+        (
+            noel.clone(),
+            Sql::Text("2026-12-25".into()),
+            mysql::Param::Date(Date::parse("2026-12-25").expect("a day")),
+            "2026-12-25",
+        ),
+        (bytes(&[0, 255]), Sql::Blob(vec![0, 255]), mysql::Param::Bytes(vec![0, 255]), "\\x00ff"),
+        (bytes(&[]), Sql::Blob(vec![]), mysql::Param::Bytes(vec![]), "\\x"),
+    ] {
+        for given in [value.clone(), Value::Some(value.into())] {
+            assert_eq!(sqlite::param(&given), Ok(sqlite_is.clone()));
+            assert_eq!(mysql::param(&given), Ok(mysql_is.clone()));
+            assert_eq!(postgres::param(&given), Ok(Some(postgres_is.into())));
+        }
+    }
+    let zoned = Value::Zoned(Zoned { at: AT, zone: Zone::UTC });
+    let pair = Value::Tuple([Value::Int(1), noel].into());
+    for (value, kind) in [
+        (zoned, "zoned"),
+        (pair, "tuple"),
+        (Value::Map(skelpy_core::value::key::map_of(Vec::new())), "map"),
+        (Value::Set(skelpy_core::value::key::set_of(Vec::new())), "set"),
+    ] {
+        let wrong = format!("a {kind} is not a parameter of a query");
+        assert_eq!(sqlite::param(&value), Err(wrong.clone()));
+        assert_eq!(mysql::param(&value), Err(wrong.clone()));
+        assert_eq!(postgres::param(&value), Err(wrong));
+    }
+}
+
+#[test]
+fn the_stand_in_keeps_each_kind_of_data_as_a_database_does() {
+    let prog = kinds();
+    let mut db = memory::Database::new();
+    let held = [Value::Time(AT), Value::Duration(90_000), day("2026-12-25"), bytes(&[0, 255])];
+    memory::run_query(&mut db, "insert into t (time, duration, date, bytes) values ($1, $2, $3, $4)", &held, true)
+        .expect("it writes");
+    let row = |db: &mut memory::Database, column: &str, value: &Value| {
+        let sql = format!("select time, duration, date, bytes from t where {column} = $1");
+        memory::run_query(db, &sql, std::slice::from_ref(value), false)
+            .expect("it reads")
+            .items()
+            .iter()
+            .next()
+            .cloned()
+    };
+    for (kind, value) in DATA.iter().zip(&held) {
+        let column = low(kind);
+        let Some(found) = row(&mut db, &column, value) else { panic!("{kind} is found by its value") };
+        let cell = Cell::Value(found.field(&column).expect("a column").clone());
+        assert_eq!(read(&prog, kind, &cell), Ok(value.clone()));
+        let some = Value::Some(value.clone().into());
+        assert_eq!(row(&mut db, &column, &some), Some(found), "and by it in an Option");
+    }
+    // A time is kept as its milliseconds, as a column of a database keeps it: a number finds it, and reads from it.
+    let found = row(&mut db, "time", &Value::Int(AT)).expect("a row");
+    let cell = Cell::Value(found.field("time").expect("a column").clone());
+    assert_eq!(read(&prog, "Int", &cell), Ok(Value::Int(AT)));
+    assert_eq!(read(&prog, "Date", &cell), Err("x is a int, where Date is asked for".into()));
+    assert_eq!(row(&mut db, "date", &day("2026-12-26")), None);
+}
+
+#[test]
+fn check_takes_the_columns_a_kind_of_data_is_read_from() {
+    let right: &[(&str, &[&str], Dialect)] = &[
+        ("Time", &["timestamp with time zone", "bigint"], POSTGRES),
+        ("Time", &["timestamp with time zone", "bigint"], MYSQL),
+        ("Time", &["bigint", "timestamp", "text"], SQLITE),
+        ("Duration", &["smallint", "integer", "bigint"], POSTGRES),
+        ("Duration", &["bigint"], MYSQL),
+        ("Option[Duration]", &["bigint"], SQLITE),
+        ("Date", &["date"], POSTGRES),
+        ("Option[Date]", &["date"], MYSQL),
+        ("Date", &["date", "text"], SQLITE),
+        ("Bytes", &["bytea"], POSTGRES),
+        ("Bytes", &["bytea"], MYSQL),
+        ("Option[Bytes]", &["bytea"], SQLITE),
+    ];
+    for (kind, types, database) in right {
+        for type_ in *types {
+            assert_eq!(checked(kind, type_, *database), Vec::<String>::new(), "{kind} from {type_}");
+        }
+    }
+    for (kind, type_, database, said) in [
+        ("Time", "integer", POSTGRES, "a Time is read from a timestamptz or from milliseconds, and c is integer"),
+        ("Time", "date", MYSQL, "a Time is read from a TIMESTAMP or from milliseconds, and c is date"),
+        ("Time", "numeric", POSTGRES, "a numeric may hold a fraction; read it as a whole number, cast(c as bigint)"),
+        ("Time", "date", SQLITE, "a Time is read from milliseconds or from its text with its zone, and c is date"),
+        (
+            "Duration",
+            "interval",
+            POSTGRES,
+            "c is an interval; read it as cast(extract(epoch from c) * 1000 as bigint), its milliseconds, or keep them",
+        ),
+        (
+            "Duration",
+            "time",
+            MYSQL,
+            "c is a TIME; read it as timestampdiff(microsecond, time '00:00', c) div 1000, its milliseconds, or keep them",
+        ),
+        ("Duration", "numeric", MYSQL, "a numeric may hold a fraction; read it as a whole number, cast(c as signed)"),
+        ("Duration", "text", SQLITE, "a Duration is read from a whole number of milliseconds, and c is text"),
+        (
+            "Date",
+            "timestamp with time zone",
+            POSTGRES,
+            "c is a time, and a Date is a day; read it as cast(c as date), its day in UTC",
+        ),
+        ("Date", "text", MYSQL, "a Date is read from a date, and c is text"),
+        ("Date", "bigint", SQLITE, "a Date is read from its text, 2026-12-25, and c is bigint"),
+        ("Bytes", "text", POSTGRES, "Bytes are read from a bytea, and c is text"),
+        ("Bytes", "bit", MYSQL, "Bytes are read from a BLOB or a VARBINARY, and c is bit"),
+        ("Bytes", "text", SQLITE, "Bytes are read from a BLOB, and c is text"),
+        ("Text", "date", POSTGRES, "a Text is read from text, and c is date; read it as cast(c as text)"),
+    ] {
+        assert_eq!(checked(kind, type_, database), [said], "{kind} from {type_}");
+    }
+}
+
+#[test]
+fn check_holds_each_kind_of_data_to_what_the_statement_asks_for() {
+    let prog = program(
+        "secret shop = postgres(env(\"SHOP\"))\neffect put(shop: secret, t: Time, d: Duration, on: Date, b: Bytes, o: Option[Date], id: Int) {\n  allow anyone\n  after 0.ms shop.exec(\"insert into t values ($1, $2, $3, $4, $5)\", t, d, on, b, o) key id else no(id)\n}\neffect no(id: Int) {\n  allow caller == clock\n}\n",
+    );
+    let said = |types: [&str; 5]| {
+        let params = types.iter().map(ToString::to_string).collect();
+        problems_of(&prog, &statements_of(&prog)[0], &Description { params, ..Description::default() })
+    };
+    assert_eq!(said(["bigint", "integer", "date", "bytea", "date"]), Vec::<String>::new());
+    // `to_timestamp($1 / 1000.0)`, which a mistake says to write, asks for a numeric.
+    assert_eq!(said(["numeric", "numeric", "text", "bytea", "character varying"]), Vec::<String>::new());
+    assert_eq!(
+        said(["timestamp with time zone", "interval", "timestamp with time zone", "text", "bigint"]),
+        [
+            "$1: a Time is given as milliseconds; write to_timestamp($1 / 1000.0)",
+            "$2: a Duration is given as milliseconds; write make_interval(secs => $2 / 1000.0)",
+            "$3: a Date is given where timestamp with time zone is asked for; write cast($3 as date)",
+            "$4: Bytes are given where text is asked for",
+            "$5: a Date is given where bigint is asked for",
+        ]
+    );
+    assert_eq!(
+        said(["text", "text", "date", "uuid", "date"]),
+        [
+            "$1: a Time is given as milliseconds, where text is asked for",
+            "$2: a Duration is given as milliseconds, where text is asked for",
+            "$4: Bytes are given where uuid is asked for",
+        ]
+    );
+}
+
+// The database of a statement and of a test, and how its columns read.
+struct Reached {
+    prog: Program,
+    link: Link,
+    table: String,
+    writes: usize,
+}
+
+impl Reached {
+    fn new(link: Link, name: &str) -> Reached {
+        Reached { prog: kinds(), link, table: format!("data_{name}_{}", std::process::id()), writes: 0 }
+    }
+
+    // A statement that writes, `T` in it the table of the test.
+    fn write(&mut self, sql: &str, values: &[Value]) -> Result<Written, (String, bool)> {
+        self.writes += 1;
+        let key = format!("{}-{}", self.table, self.writes);
+        self.link.exec(&sql.replace('T', &self.table), values, &key, "h")
+    }
+
+    // What the first row has of an expression, read as a kind.
+    fn read(&mut self, kind: &str, column: &str, condition: &str, values: &[Value]) -> Result<Value, String> {
+        let sql = format!("select {column} as x from {} where {condition}", self.table);
+        let rows = self.link.read(&sql, values, 10)?;
+        let [(_, cell)] = rows.first().ok_or("no row")?.as_slice() else { panic!("one column: {rows:?}") };
+        let field = kind
+            .strip_prefix("Option[")
+            .map_or(format!("{}_", low(kind)), |kind| format!("o{}", low(kind.trim_end_matches(']'))));
+        cell_value(&self.prog, &kind_of(&self.prog, &field), cell, &|| "x".into(), self.link.cells())
+    }
+
+    // The type `check --db` says of a column.
+    fn type_of(&mut self, column: &str) -> String {
+        let sql = format!("select {column} as x from {}", self.table);
+        self.link.describe(&sql, false).expect("it is analyzed").columns[0].type_.clone()
+    }
+}
+
+// Each value written to the column that keeps its kind, found by its value, and read back the same; and NULL.
+fn there_and_back(db: &mut Reached) {
+    for (kind, column, given) in [
+        ("Time", "ms", [Value::Time(AT), Value::Time(-1), Value::Time(i64::MAX)]),
+        ("Duration", "ms", [Value::Duration(0), Value::Duration(-1500), Value::Duration(i64::MIN)]),
+        ("Date", "born", [day("2026-12-25"), day("1000-01-01"), day("9999-12-31")]),
+        ("Bytes", "raw", [bytes(&[]), bytes(&[0, 255, 39, 92]), bytes(b"tea")]),
+    ] {
+        for value in given {
+            let one = std::slice::from_ref(&value);
+            assert_eq!(db.write(&format!("insert into T ({column}) values ($1)"), one), Ok(Written::Done));
+            assert_eq!(db.read(kind, column, &format!("{column} = $1"), one), Ok(value.clone()), "{kind}");
+            let some = Value::Some(value.into());
+            let option =
+                db.read(&format!("Option[{kind}]"), column, &format!("{column} = $1"), std::slice::from_ref(&some));
+            assert_eq!(option, Ok(some));
+            assert_eq!(db.write(&format!("update T set {column} = $1"), &[Value::None]), Ok(Written::Done));
+            assert_eq!(db.read(&format!("Option[{kind}]"), column, "1 = 1", &[]), Ok(Value::None));
+            assert_eq!(db.write("delete from T", &[]), Ok(Written::Done));
+        }
+    }
+}
+
+#[test]
+fn sqlite_keeps_each_kind_of_data() {
+    let mut db = Reached::new(Link::Sqlite(sqlite::Sqlite::for_test("select 1").expect("a file")), "sqlite");
+    let columns = "ms integer, born date, raw blob, note text, id varbinary(16), stamp timestamp, made datetime";
+    assert_eq!(db.write(&format!("create table T ({columns})"), &[]), Ok(Written::Done));
+    there_and_back(&mut db);
+    for (column, type_) in [
+        ("ms", "bigint"),
+        ("born", "date"),
+        ("raw", "bytea"),
+        ("note", "text"),
+        ("id", "bytea"),
+        ("stamp", "timestamp"),
+        ("made", "timestamp"),
+    ] {
+        assert_eq!(db.type_of(column), type_, "{column}");
+    }
+    // A column of the name of a time keeps milliseconds or a text, and each is read as what it is.
+    let given = [Value::Time(AT), Value::text("2026-12-23T12:12:00+01:00"), day("2026-12-25")];
+    assert_eq!(db.write("insert into T (stamp, made, note) values ($1, $2, $3)", &given), Ok(Written::Done));
+    assert_eq!(db.read("Time", "stamp", "1 = 1", &[]), Ok(Value::Time(AT)));
+    assert_eq!(db.read("Time", "made", "1 = 1", &[]), Ok(Value::Time(AT)));
+    assert_eq!(db.read("Date", "note", "note > $1", &[day("2026-12-24")]), Ok(given[2].clone()));
+    assert_eq!(db.read("Date", "note", "note > $1", &given[2..]), Err("no row".into()));
+    let no_zone = "x is \"2026-12-23 11:12:00\", which is no instant with its zone, where Time is asked for";
+    assert_eq!(db.read("Time", "datetime(stamp / 1000, 'unixepoch')", "1 = 1", &[]), Err(no_zone.into()));
+    // A number a column named for a day would keep as a float is refused, as in any column of numbers.
+    let wide = number("u64", "9223372036854775809");
+    let refused = db.write("insert into T (born) values ($1)", &[wide]);
+    assert!(matches!(&refused, Err((why, false)) if why.contains("as a float")), "{refused:?}");
+    // A text that is not UTF-8 is read as the bytes it is, and never as another text.
+    let strange = db.link.read("select cast(x'63616666e9' as text) as x", &[], 1).expect("it reads");
+    assert!(matches!(&strange[0][0].1, Cell::Bytes(held) if held == b"caff\xe9"), "{strange:?}");
+}
+
+#[test]
+fn postgres_keeps_each_kind_of_data() {
+    let Some(url) = std::env::var("SKELPY_TEST_POSTGRES").ok().filter(|url| !url.is_empty()) else { return };
+    let mut db = Reached::new(Link::Postgres(postgres::Postgres::new(&url).expect("the address reads")), "postgres");
+    let columns = "ms bigint, born date, raw bytea, at timestamptz, took interval, note jsonb";
+    assert_eq!(db.write(&format!("create table T ({columns})"), &[]), Ok(Written::Done));
+    there_and_back(&mut db);
+    // The forms a mistake of `check --db` says to write, there and back.
+    let given = [Value::Time(AT + 7), Value::Duration(-90_061_001), day("0001-01-01")];
+    let insert =
+        "insert into T (at, took, born) values (to_timestamp($1 / 1000.0), make_interval(secs => $2 / 1000.0), $3)";
+    assert_eq!(db.write(insert, &given), Ok(Written::Done));
+    assert_eq!(db.read("Time", "at", "at > cast($1 as date)", &[day("2026-12-23")]), Ok(given[0].clone()));
+    assert_eq!(db.read("Date", "cast(at as date)", "1 = 1", &[]), Ok(day("2026-12-23")));
+    let took = "cast(extract(epoch from took) * 1000 as bigint)";
+    assert_eq!(db.read("Duration", took, "1 = 1", &[]), Ok(given[1].clone()));
+    assert_eq!(db.read("Date", "born", "1 = 1", &[]), Ok(given[2].clone()));
+    assert_eq!(db.write("update T set at = '0044-03-15 12:00:00+00 BC', note = '{\"a\": 1}'", &[]), Ok(Written::Done));
+    assert_eq!(db.read("Time", "at", "1 = 1", &[]), Ok(Value::Time(-63_517_780_800_000)));
+    for (kind, column, said) in [
+        ("Bytes", "note", "a JSON value"),
+        ("Duration", "took", "a string"),
+        ("Bytes", "cast('a' as text)", "a string"),
+    ] {
+        assert_eq!(db.read(kind, column, "1 = 1", &[]), Err(format!("x is {said}, where {kind} is asked for")));
+    }
+    for strange in ["infinity", "-infinity", "0044-03-15 BC", "10000-01-01"] {
+        assert_eq!(db.write(&format!("update T set born = '{strange}'"), &[]), Ok(Written::Done));
+        for (kind, asked) in [("Date", "Date"), ("Option[Date]", "Date"), ("Time", "Time")] {
+            let wrong =
+                format!("x is the day {strange}, which is no day of the years 1 to 9999, where {asked} is asked for");
+            assert_eq!(db.read(kind, "born", "1 = 1", &[]), Err(wrong));
+        }
+    }
+    let bare = "x is the time 2026-12-23 11:12:00, which has no zone and is no instant, where Time is asked for";
+    assert_eq!(db.read("Time", "timestamp '2026-12-23 11:12:00'", "1 = 1", &[]), Err(bare.into()));
+    let endless = "x is the time infinity, which is no instant, where Time is asked for";
+    assert_eq!(db.read("Time", "cast('infinity' as timestamptz)", "1 = 1", &[]), Err(endless.into()));
+    for (column, type_) in
+        [("ms", "bigint"), ("born", "date"), ("raw", "bytea"), ("at", "timestamp with time zone"), ("took", "interval")]
+    {
+        assert_eq!(db.type_of(column), type_, "{column}");
+    }
+    assert_eq!(db.write("drop table T", &[]), Ok(Written::Done));
+    // Bytes come in hex whatever the server is set to.
+    let form = db.link.read("select current_setting('bytea_output') as x", &[], 1).expect("it reads");
+    assert!(matches!(&form[0][0].1, Cell::Text(form) if form == "hex"), "{form:?}");
+}
+
+#[test]
+fn mysql_keeps_each_kind_of_data() {
+    let Some(url) = std::env::var("SKELPY_TEST_MYSQL").ok().filter(|url| !url.is_empty()) else { return };
+    let mut db = Reached::new(Link::Mysql(mysql::Mysql::new(&url).expect("the address reads")), "mysql");
+    let columns = "ms bigint, born date, raw varbinary(255), at timestamp(3) null, made datetime(3), took time(6), note varchar(20) collate utf8mb4_bin, held blob, flags bit(9), y year";
+    assert_eq!(db.write(&format!("create table T ({columns})"), &[]), Ok(Written::Done));
+    there_and_back(&mut db);
+    let given = [Value::Time(AT + 7), day("2026-12-25"), bytes(&[7; 300])];
+    let insert =
+        "insert into T (at, note, held, took, y) values (from_unixtime($1 / 1000), $2, $3, '-101:02:03.004567', 2026)";
+    assert_eq!(db.write(insert, &given), Ok(Written::Done));
+    assert_eq!(db.read("Time", "at", "at > $1", &[day("2026-12-23")]), Ok(given[0].clone()));
+    assert_eq!(db.read("Date", "cast(at as date)", "1 = 1", &[]), Ok(day("2026-12-23")));
+    // A day in a column of texts is its text.
+    assert_eq!(db.read("Bytes", "cast(note as binary)", "note = $1", &given[1..2]), Ok(bytes(b"2026-12-25")));
+    assert_eq!(db.read("Bytes", "held", "held = $1", &given[2..]), Ok(given[2].clone()));
+    let took = "timestampdiff(microsecond, time '00:00', took) div 1000";
+    assert_eq!(db.read("Duration", took, "1 = 1", &[]), Ok(Value::Duration(-363_723_004)));
+    assert_eq!(db.read("Bytes", "took", "1 = 1", &[]), Err("x is a string, where Bytes is asked for".into()));
+    let held = db.link.read(&format!("select took, cast('00:00:00' as time) as none from {}", db.table), &[], 1);
+    assert_eq!(
+        held.map(|rows| format!("{rows:?}")),
+        Ok("[[(\"took\", Text(\"-101:02:03.004567\")), (\"none\", Text(\"00:00:00\"))]]".into())
+    );
+    assert_eq!(db.read("Int", "y", "1 = 1", &[]), Ok(Value::Int(2026)));
+    // Days and times MySQL keeps when it is not strict, and the calendar does not have.
+    for strange in ["0000-00-00", "2026-00-00", "2026-02-00", "0000-01-01"] {
+        assert_eq!(db.write("set sql_mode = ''", &[]), Ok(Written::Done));
+        let sql = format!("update T set born = '{strange}', made = '{strange} 10:00:00'");
+        assert_eq!(db.write(&sql, &[]), Ok(Written::Done));
+        let wrong = format!("x is the day {strange}, which is no day of the years 1 to 9999, where Date is asked for");
+        assert_eq!(db.read("Date", "born", "1 = 1", &[]), Err(wrong.clone()));
+        assert_eq!(db.read("Option[Date]", "born", "1 = 1", &[]), Err(wrong));
+        let wrong =
+            format!("x is the time {strange} 10:00:00, which has no zone and is no instant, where Time is asked for");
+        assert_eq!(db.read("Time", "made", "1 = 1", &[]), Err(wrong));
+    }
+    // MySQL sends none of the parts of a time that is all zeros, which is not the start of 1970.
+    assert_eq!(db.write("update T set at = '0000-00-00 00:00:00'", &[]), Ok(Written::Done));
+    let zero = "x is the time 0000-00-00 00:00:00, which is no instant, where Time is asked for";
+    assert_eq!(db.read("Time", "at", "1 = 1", &[]), Err(zero.into()));
+    for (column, type_) in [
+        ("ms", "bigint"),
+        ("born", "date"),
+        ("raw", "bytea"),
+        ("held", "bytea"),
+        // A text compared by its bytes is a text.
+        ("note", "text"),
+        ("at", "timestamp with time zone"),
+        ("made", "timestamp without time zone"),
+        ("took", "time"),
+        ("flags", "bit"),
+        ("y", "smallint"),
+        (took, "bigint"),
+    ] {
+        assert_eq!(db.type_of(column), type_, "{column}");
+    }
+    assert_eq!(db.write("drop table T", &[]), Ok(Written::Done));
 }

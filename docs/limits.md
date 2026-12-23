@@ -47,7 +47,7 @@ Measured by the bench of the world, `cargo bench -p skelpy-runtime --bench world
 
 ## The language
 
-- A widget gives an event a number, a `Text`, a `Bool`, or an `Id`, and not a record or a list. Its frame is as high as what it draws, which a widget that fills what it is given, as a map does, says by its own height. The contrast that `skelpy dev` checks is the page's, and not what a widget draws in its frame.
+- A widget gives an event a number, a `Text`, a `Bool`, an `Id`, a `Time`, a `Duration`, a `Date`, or `Bytes`, and not a record, a list, a tuple, a map, or a set. Its frame is as high as what it draws, which a widget that fills what it is given, as a map does, says by its own height. The contrast that `skelpy dev` checks is the page's, and not what a widget draws in its frame.
 
 - The contrast of a page is checked under `skelpy dev`, in the window a person opens, and only of the screens it opens: a screen nobody opens there is not checked, and an agent that only compiles does not see it. Text is checked, and not the edges of a control or a picture; a text over a picture or a gradient is not. A focus that shows nothing is found when the keyboard gives it.
 

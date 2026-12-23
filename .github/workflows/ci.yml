@@ -197,7 +197,7 @@ jobs:
         run: rustup toolchain install
       - name: The client of PostgreSQL, and a server's write to it
         run: |
-          cargo test --locked -p skelpy-runtime --test postgres
+          cargo test --locked -p skelpy-runtime --test postgres --test outside
           cargo test --locked -p skelpy-server --test postgres
       # The cases of PostgreSQL (conformance/README.md), on the tables they read made anew.
       - name: The cases of PostgreSQL
@@ -238,7 +238,7 @@ jobs:
       - name: Install the Rust of rust-toolchain.toml
         run: rustup toolchain install
       - name: The client of MySQL
-        run: cargo test --locked -p skelpy-runtime --test mysql
+        run: cargo test --locked -p skelpy-runtime --test mysql --test outside
       - name: The cases of MySQL
         run: |
           cargo build --locked --release -p skelpy

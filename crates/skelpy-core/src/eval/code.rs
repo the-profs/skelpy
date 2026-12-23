@@ -2,6 +2,7 @@
 //! function, a list of operations on a stack of values, whose names are places in the function's frame. The names it
 //! does not make, the shared state and what the server or the window gives, it reads by their names (`Names`).
 
+use super::data::Make;
 use super::library::{Asks, Bin, Lib};
 use super::{Read, Site, Totalled};
 use crate::check::program::Program;
@@ -111,6 +112,14 @@ pub(crate) enum Op {
     IdParse,
     /// `K.of(x)`, `K.holds(x)`, `K.parse(text)`, and `K.wrap(x)`, of a kind of number.
     OfKind { kind: Number, asks: Asks },
+    /// What a kind makes of the values on top, `Date.of(2026, 12, 25)`; stops with the text when it makes none.
+    Make { make: Make, n: u8, name: u32 },
+    /// A tuple of the values on top.
+    Tuple(u32),
+    /// A map of the values on top, each key and its value after it.
+    Entries(u32),
+    /// What a tuple holds at a place, and what an Option of one does.
+    Place(u32),
     /// `id.short()`.
     Short,
     /// A method of the library, of the values on top; stops with the name when the value is not of its kind.
@@ -158,11 +167,18 @@ pub(crate) enum Op {
 /// No field to order by.
 pub(crate) const NO_FIELD: u32 = u32::MAX;
 
+// The place of a tuple a field names, `1` of `pair.1`; none for the field of a record, whose name starts with no digit.
+fn tuple_place(name: &str) -> Option<u32> {
+    name.parse().ok()
+}
+
 // The field a body reads of the row it is given and nothing else, `l.price` of `l`: one that is no person's, whose
 // forgotten value the code says nothing of.
 fn row_field<'e>(item: &str, body: &'e Expr) -> Option<&'e str> {
     match &body.kind {
-        ExprKind::Field { a, name, blank: None, .. } if matches!(&a.kind, ExprKind::Name(held) if held == item) => {
+        ExprKind::Field { a, name, blank: None, .. }
+            if matches!(&a.kind, ExprKind::Name(held) if held == item) && tuple_place(name).is_none() =>
+        {
             Some(name)
         }
         _ => None,
@@ -645,6 +661,10 @@ impl Builder<'_> {
                     }
                 }
             },
+            ExprKind::Field { a, name, .. } if let Some(at) = tuple_place(name) => {
+                self.expr(a);
+                self.op(Op::Place(at));
+            }
             ExprKind::Field { a, name, blank, .. } => {
                 let name = self.code.str(name.clone());
                 let local = match &a.kind {
@@ -670,6 +690,17 @@ impl Builder<'_> {
             ExprKind::List(items) => {
                 let n = self.all(items);
                 self.op(Op::List(n));
+            }
+            ExprKind::Tuple(items) => {
+                let n = self.all(items);
+                self.op(Op::Tuple(n));
+            }
+            ExprKind::Entries(entries) => {
+                for (key, value) in entries {
+                    self.expr(key);
+                    self.expr(value);
+                }
+                self.op(Op::Entries(place(entries.len())));
             }
             ExprKind::Currency { a, cur } => {
                 self.expr(a);
@@ -705,7 +736,7 @@ impl Builder<'_> {
                 }
             }
             ExprKind::Method { recv, name, args, kind, purpose, .. } => {
-                self.method(recv, name, args, kind.as_ref(), purpose.is_some());
+                self.method(recv, name, args, kind.as_deref(), purpose.is_some());
             }
         }
     }
@@ -933,6 +964,12 @@ impl Builder<'_> {
         {
             self.expr(value);
             self.op(Op::OfKind { kind, asks });
+            return;
+        }
+        if let Some(make) = recv_name.filter(|name| self.local(name).is_none()).and_then(|kind| Make::of(kind, name)) {
+            let n = u8::try_from(self.all(args)).expect("a kind is made of few arguments");
+            let name = self.code.str(unknown);
+            self.op(Op::Make { make, n, name });
             return;
         }
         match (name, args, recv_name) {

@@ -436,7 +436,7 @@ fn carried(prog: &Program, ty: &Ty) -> Vec<String> {
     fn held(prog: &Program, record: &str, seen: &mut HashSet<String>) -> Vec<String> {
         fn inner(prog: &Program, ty: &SType, seen: &mut HashSet<String>) -> Vec<String> {
             let mut out = if prog.records.contains(&ty.name) { held(prog, &ty.name, seen) } else { Vec::new() };
-            if let Some(arg) = &ty.arg {
+            for arg in &ty.args {
                 out.extend(inner(prog, arg, seen));
             }
             out

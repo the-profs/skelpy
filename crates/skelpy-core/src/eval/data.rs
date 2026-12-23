@@ -1,0 +1,376 @@
+//! What the kinds of data besides the numbers are asked: times, days, and zones, bytes, tuples, maps, and sets
+//! (docs/reference.md, "The library"). The checker holds a program to what each has; what it cannot know, a zone that
+//! is worked out and is none, a day past the calendar's end, stops the effect and is said.
+
+use super::Stop;
+use super::library::{Bin, checked};
+use crate::value::key::{Key, map_of, set_of};
+use crate::value::number::{Fixed, Width};
+use crate::value::time::{Date, Zoned, parse_clock, parse_duration};
+use crate::value::{Value, base64, hex, unbase64, unhex};
+use crate::zones::{Zone, read_time};
+use std::sync::Arc;
+
+/// A method of a kind of data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ask {
+    InZone,
+    Year,
+    Month,
+    Day,
+    Weekday,
+    Hour,
+    Minute,
+    Second,
+    PlusDays,
+    PlusMonths,
+    PlusYears,
+    At,
+    Start,
+    Time,
+    Date,
+    Offset,
+    Zone,
+    Bytes,
+    Slice,
+    List,
+    Hex,
+    Base64,
+    Text,
+    Has,
+    With,
+    Without,
+    Within,
+    Keys,
+    Values,
+    Entries,
+}
+
+impl Ask {
+    /// The method of this name.
+    pub(crate) fn of(name: &str) -> Option<Ask> {
+        Some(match name {
+            "in_zone" => Ask::InZone,
+            "year" => Ask::Year,
+            "month" => Ask::Month,
+            "day" => Ask::Day,
+            "weekday" => Ask::Weekday,
+            "hour" => Ask::Hour,
+            "minute" => Ask::Minute,
+            "second" => Ask::Second,
+            "plus_days" => Ask::PlusDays,
+            "plus_months" => Ask::PlusMonths,
+            "plus_years" => Ask::PlusYears,
+            "at" => Ask::At,
+            "start" => Ask::Start,
+            "time" => Ask::Time,
+            "date" => Ask::Date,
+            "offset" => Ask::Offset,
+            "zone" => Ask::Zone,
+            "bytes" => Ask::Bytes,
+            "slice" => Ask::Slice,
+            "list" => Ask::List,
+            "hex" => Ask::Hex,
+            "base64" => Ask::Base64,
+            "text" => Ask::Text,
+            "has" => Ask::Has,
+            "with" => Ask::With,
+            "without" => Ask::Without,
+            "within" => Ask::Within,
+            "keys" => Ask::Keys,
+            "values" => Ask::Values,
+            "entries" => Ask::Entries,
+            _ => return None,
+        })
+    }
+}
+
+/// What a kind makes of what it is given, `Date.of(2026, 12, 25)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Make {
+    Time,
+    Duration,
+    Date,
+    DateOf,
+    Bytes,
+    BytesOfHex,
+    BytesOfBase64,
+    Map,
+    Set,
+}
+
+impl Make {
+    /// What a kind is asked of itself by this name.
+    pub(crate) fn of(kind: &str, name: &str) -> Option<Make> {
+        Some(match (kind, name) {
+            ("Time", "parse") => Make::Time,
+            ("Duration", "parse") => Make::Duration,
+            ("Date", "parse") => Make::Date,
+            ("Date", "of") => Make::DateOf,
+            ("Bytes", "of") => Make::Bytes,
+            ("Bytes", "of_hex") => Make::BytesOfHex,
+            ("Bytes", "of_base64") => Make::BytesOfBase64,
+            ("Map", "of") => Make::Map,
+            ("Set", "of") => Make::Set,
+            _ => return None,
+        })
+    }
+}
+
+fn count(n: usize) -> Value {
+    Value::Int(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+fn option(value: Option<Value>) -> Value {
+    value.map_or(Value::None, |value| Value::Some(Arc::new(value)))
+}
+
+fn byte(n: u8) -> Value {
+    Value::Fixed(Fixed::of_bytes(Width::U8, &[n]).expect("a byte is a u8"))
+}
+
+// A day a calendar ends before.
+fn day(date: Option<Date>) -> Result<Date, Stop> {
+    date.ok_or_else(|| Stop::said("a Date is from the year 1 to the year 9999, and this is outside them"))
+}
+
+fn moved(at: Option<Zoned>) -> Result<Value, Stop> {
+    at.map(Value::Zoned)
+        .ok_or_else(|| Stop::said("a Date is from the year 1 to the year 9999, and this is outside them"))
+}
+
+fn zone(name: &str) -> Result<Zone, Stop> {
+    Zone::of(name).ok_or_else(|| Stop::said(format!("{name} is not a time zone")))
+}
+
+/// A key of a map or a set.
+pub(crate) fn key(value: &Value) -> Result<Key, Stop> {
+    Key::of(value.clone()).ok_or_else(|| Stop::said(format!("{} is not a key", value.kind_name())))
+}
+
+/// A value of a kind made of others or read from a text, each revealed; none when they are not what it is made of.
+pub(crate) fn make(what: Make, args: &[Value]) -> Result<Option<Value>, Stop> {
+    Ok(Some(match (what, args) {
+        (Make::Time, [Value::Text(text)]) => option(read_time(text).map(Value::Time)),
+        (Make::Duration, [Value::Text(text)]) => option(parse_duration(text).map(Value::Duration)),
+        (Make::Date, [Value::Text(text)]) => option(Date::parse(text).map(Value::Date)),
+        (Make::DateOf, [Value::Int(y), Value::Int(m), Value::Int(d)]) => Value::Date(
+            Date::of(*y, *m, *d)
+                .ok_or_else(|| Stop::said(format!("{y}-{m:02}-{d:02} is not a day of the calendar")))?,
+        ),
+        (Make::BytesOfHex, [Value::Text(text)]) => option(unhex(text).map(|bytes| Value::Bytes(bytes.into()))),
+        (Make::BytesOfBase64, [Value::Text(text)]) => option(unbase64(text).map(|bytes| Value::Bytes(bytes.into()))),
+        (Make::Bytes, [Value::List(items)]) => {
+            let bytes: Option<Arc<[u8]>> = items
+                .iter()
+                .map(|item| match item.reveal() {
+                    Value::Fixed(n) if n.width() == Width::U8 => n.bytes().first().copied(),
+                    _ => None,
+                })
+                .collect();
+            match bytes {
+                Some(bytes) => Value::Bytes(bytes),
+                None => return Ok(None),
+            }
+        }
+        (Make::Set, [Value::List(items)]) => Value::Set(set_of(items.iter().map(key).collect::<Result<_, _>>()?)),
+        (Make::Map, [Value::List(items)]) => {
+            let mut entries = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                let Value::Tuple(pair) = item.reveal() else { return Ok(None) };
+                let [at, value] = &**pair else { return Ok(None) };
+                entries.push((key(at)?, value.clone()));
+            }
+            Value::Map(map_of(entries))
+        }
+        _ => return Ok(None),
+    }))
+}
+
+/// A method of a kind of data asked of a value with these arguments, each revealed; none when the value is not of a
+/// kind the method is of.
+pub(crate) fn ask(recv: &Value, what: Ask, args: &[Value]) -> Result<Option<Value>, Stop> {
+    Ok(Some(match (recv, what, args) {
+        (Value::Time(at), Ask::InZone, [Value::Text(name)]) => Value::Zoned(Zoned { at: *at, zone: zone(name)? }),
+        (Value::Text(text), Ask::Bytes, []) => Value::Bytes(text.as_bytes().into()),
+        (Value::Date(date), ..) => return of_date(*date, what, args),
+        (Value::Zoned(at), ..) => return of_zoned(*at, what, args),
+        (Value::Bytes(bytes), ..) => return Ok(of_bytes(bytes, what, args)),
+        (Value::Map(map), Ask::Has, [at]) => Value::Bool(map.get(&key(at)?).is_some()),
+        (Value::Map(map), Ask::With, [at, value]) => Value::Map(map.insert(key(at)?, value.clone())),
+        (Value::Map(map), Ask::Without, [at]) => Value::Map(map.remove(&key(at)?)),
+        (Value::Map(map), Ask::Keys, []) => Value::List(map.iter().map(|(key, _)| key.value().clone()).collect()),
+        (Value::Map(map), Ask::Values, []) => Value::List(map.iter().map(|(_, value)| value.clone()).collect()),
+        (Value::Map(map), Ask::Entries, []) => Value::List(
+            map.iter().map(|(key, value)| Value::Tuple([key.value().clone(), value.clone()].into())).collect(),
+        ),
+        (Value::Set(set), Ask::Has, [item]) => Value::Bool(set.get(&key(item)?).is_some()),
+        (Value::Set(set), Ask::With, [item]) => Value::Set(set.insert(key(item)?, ())),
+        (Value::Set(set), Ask::Without, [item]) => Value::Set(set.remove(&key(item)?)),
+        (Value::Set(set), Ask::Within, [Value::Set(other)]) => {
+            Value::Bool(set.len() <= other.len() && set.iter().all(|(item, ())| other.get(item).is_some()))
+        }
+        (Value::Set(set), Ask::List, []) => Value::List(set.iter().map(|(item, ())| item.value().clone()).collect()),
+        _ => return Ok(None),
+    }))
+}
+
+fn of_date(date: Date, what: Ask, args: &[Value]) -> Result<Option<Value>, Stop> {
+    let (year, month, of_month) = date.parts();
+    Ok(Some(match (what, args) {
+        (Ask::Year, []) => Value::Int(year),
+        (Ask::Month, []) => Value::Int(month),
+        (Ask::Day, []) => Value::Int(of_month),
+        (Ask::Weekday, []) => Value::Int(date.weekday()),
+        (Ask::PlusMonths, [Value::Int(n)]) => Value::Date(day(date.plus_months(*n))?),
+        (Ask::PlusYears, [Value::Int(n)]) => Value::Date(day(years(date, *n))?),
+        (Ask::At, [Value::Text(clock), Value::Text(name)]) => {
+            let ms = parse_clock(clock).ok_or_else(|| Stop::said(format!("{clock} is not a time of day")))?;
+            let zone = zone(name)?;
+            Value::Zoned(Zoned { at: date.at(ms, zone), zone })
+        }
+        (Ask::Start, [Value::Text(name)]) => {
+            let zone = zone(name)?;
+            Value::Zoned(Zoned { at: date.at(0, zone), zone })
+        }
+        _ => return Ok(None),
+    }))
+}
+
+// So many years later, as many times twelve months.
+fn years(date: Date, n: i64) -> Option<Date> {
+    date.plus_months(n.checked_mul(12)?)
+}
+
+fn of_zoned(at: Zoned, what: Ask, args: &[Value]) -> Result<Option<Value>, Stop> {
+    let clock = at.clock();
+    Ok(Some(match (what, args) {
+        (Ask::Time, []) => Value::Time(at.at),
+        (Ask::Date, []) => Value::Date(day(at.date())?),
+        (Ask::Hour, []) => Value::Int(clock / 3_600_000),
+        (Ask::Minute, []) => Value::Int(clock / 60_000 % 60),
+        (Ask::Second, []) => Value::Int(clock / 1000 % 60),
+        (Ask::Weekday, []) => Value::Int(day(at.date())?.weekday()),
+        (Ask::Offset, []) => Value::Duration(at.zone.offset_at(at.at)),
+        (Ask::Zone, []) => Value::text(at.zone.name()),
+        (Ask::PlusDays, [Value::Int(n)]) => moved(at.moved(|date| date.plus_days(*n)))?,
+        (Ask::PlusMonths, [Value::Int(n)]) => moved(at.moved(|date| date.plus_months(*n)))?,
+        (Ask::PlusYears, [Value::Int(n)]) => moved(at.moved(|date| years(date, *n)))?,
+        _ => return Ok(None),
+    }))
+}
+
+fn of_bytes(bytes: &Arc<[u8]>, what: Ask, args: &[Value]) -> Option<Value> {
+    Some(match (what, args) {
+        // What is outside the bytes is not there.
+        (Ask::Slice, [Value::Int(from), Value::Int(to)]) => {
+            let place = |n: i64| usize::try_from(n.max(0)).unwrap_or(usize::MAX).min(bytes.len());
+            let (from, to) = (place(*from), place(*to));
+            Value::Bytes(if from < to { bytes[from..to].into() } else { Arc::from([]) })
+        }
+        (Ask::List, []) => Value::List(bytes.iter().map(|n| byte(*n)).collect()),
+        (Ask::Hex, []) => Value::text(hex(bytes)),
+        (Ask::Base64, []) => Value::text(base64(bytes)),
+        (Ask::Text, []) => option(std::str::from_utf8(bytes).ok().map(Value::text)),
+        _ => return None,
+    })
+}
+
+/// How many things a kind of data holds; none of a kind that holds none.
+pub(crate) fn length(value: &Value) -> Option<Value> {
+    Some(count(match value {
+        Value::Bytes(bytes) => bytes.len(),
+        Value::Map(map) => map.len(),
+        Value::Set(set) => set.len(),
+        _ => return None,
+    }))
+}
+
+/// What a map has at a key, or bytes at a place, as an `Option`; none of another kind.
+pub(crate) fn at(value: &Value, index: &Value) -> Option<Result<Value, Stop>> {
+    match (value, index) {
+        (Value::Map(map), at) => Some(key(at).map(|at| option(map.get(&at).cloned()))),
+        (Value::Bytes(bytes), Value::Int(n)) => {
+            Some(Ok(option(usize::try_from(*n).ok().and_then(|at| bytes.get(at)).map(|n| byte(*n)))))
+        }
+        _ => None,
+    }
+}
+
+/// An operator of two values that are not both numbers, amounts, texts, or lists; none when it is not of them.
+pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Option<Result<Value, Stop>> {
+    use Value as V;
+    let held = |n: Option<i64>, of: fn(i64) -> Value| {
+        Some(
+            checked(n, op.text())
+                .map(of)
+                .map_err(|_| Stop::said(format!("{} gives a time outside 64 bits of milliseconds", op.text()))),
+        )
+    };
+    let days = |day: Date, n: Option<i64>| {
+        let made = n.and_then(|n| day.plus_days(n));
+        Some(self::day(made).map(V::Date))
+    };
+    match (op, a, b) {
+        (Bin::Sub, V::Time(x), V::Time(y)) | (Bin::Sub, V::Duration(x), V::Duration(y)) => {
+            held(x.checked_sub(*y), V::Duration)
+        }
+        (Bin::Add, V::Time(x), V::Duration(y)) | (Bin::Add, V::Duration(y), V::Time(x)) => {
+            held(x.checked_add(*y), V::Time)
+        }
+        (Bin::Sub, V::Time(x), V::Duration(y)) => held(x.checked_sub(*y), V::Time),
+        (Bin::Add, V::Duration(x), V::Duration(y)) => held(x.checked_add(*y), V::Duration),
+        (Bin::Mul, V::Duration(x), V::Int(y)) | (Bin::Mul, V::Int(y), V::Duration(x)) => {
+            held(x.checked_mul(*y), V::Duration)
+        }
+        (Bin::Div | Bin::Rem, V::Duration(_), V::Duration(0) | V::Int(0)) => Some(Err(Stop::said("division by zero"))),
+        (Bin::Div, V::Duration(x), V::Int(y)) => held(x.checked_div(*y), V::Duration),
+        (Bin::Div, V::Duration(x), V::Duration(y)) => held(x.checked_div(*y), V::Int),
+        (Bin::Rem, V::Duration(x), V::Duration(y)) => held(Some(x.wrapping_rem(*y)), V::Duration),
+        (Bin::Sub, V::Zoned(x), V::Zoned(y)) => held(x.at.checked_sub(y.at), V::Duration),
+        (Bin::Add, V::Zoned(x), V::Duration(y)) | (Bin::Add, V::Duration(y), V::Zoned(x)) => {
+            let zone = x.zone;
+            Some(held(x.at.checked_add(*y), V::Time)?.map(|at| in_zone(&at, zone)))
+        }
+        (Bin::Sub, V::Zoned(x), V::Duration(y)) => {
+            let zone = x.zone;
+            Some(held(x.at.checked_sub(*y), V::Time)?.map(|at| in_zone(&at, zone)))
+        }
+        (Bin::Add, V::Date(x), V::Int(n)) | (Bin::Add, V::Int(n), V::Date(x)) => days(*x, Some(*n)),
+        (Bin::Sub, V::Date(x), V::Int(n)) => days(*x, n.checked_neg()),
+        (Bin::Sub, V::Date(x), V::Date(y)) => Some(Ok(V::Int(x.days() - y.days()))),
+        (Bin::Add, V::Bytes(x), V::Bytes(y)) => Some(Ok(V::Bytes([&**x, &**y].concat().into()))),
+        // The smaller is put in the larger, whose nodes it shares.
+        (Bin::Add, V::Map(x), V::Map(y)) => {
+            let both = if y.len() > x.len() {
+                x.iter()
+                    .filter(|(key, _)| y.get(*key).is_none())
+                    .fold(y.clone(), |all, (key, value)| all.insert(key.clone(), value.clone()))
+            } else {
+                y.iter().fold(x.clone(), |all, (key, value)| all.insert(key.clone(), value.clone()))
+            };
+            Some(Ok(V::Map(both)))
+        }
+        (Bin::BitOr, V::Set(x), V::Set(y)) => {
+            let (large, small) = if x.len() >= y.len() { (x, y) } else { (y, x) };
+            Some(Ok(V::Set(small.iter().fold(large.clone(), |all, (item, ())| all.insert(item.clone(), ())))))
+        }
+        (Bin::BitAnd, V::Set(x), V::Set(y)) => {
+            let (large, small) = if x.len() >= y.len() { (x, y) } else { (y, x) };
+            Some(Ok(V::Set(set_of(
+                small.iter().filter(|(item, ())| large.get(*item).is_some()).map(|(item, ())| item.clone()).collect(),
+            ))))
+        }
+        (Bin::Sub, V::Set(x), V::Set(y)) if y.len() < x.len() => {
+            Some(Ok(V::Set(y.iter().fold(x.clone(), |all, (item, ())| all.remove(item)))))
+        }
+        (Bin::Sub, V::Set(x), V::Set(y)) => Some(Ok(V::Set(set_of(
+            x.iter().filter(|(item, ())| y.get(*item).is_none()).map(|(item, ())| item.clone()).collect(),
+        )))),
+        _ => None,
+    }
+}
+
+fn in_zone(at: &Value, zone: Zone) -> Value {
+    if let Value::Time(at) = at { Value::Zoned(Zoned { at: *at, zone }) } else { Value::None }
+}

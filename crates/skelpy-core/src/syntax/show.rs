@@ -2,8 +2,10 @@
 //! `expect`, for `skelpy map`, and for the move of a screen to a view. Parentheses are put where an operand is itself an
 //! operation, so what is shown reads as it is evaluated.
 
-use super::ast::{Expr, ExprKind, Param, Part, Path, Pattern, SType, Step, Unop};
+use super::ast::{Expr, ExprKind, Param, Part, Path, Pattern, SType, Step, TUPLE, Unop};
 use super::lexer::prec;
+use crate::value::Value;
+use crate::value::time::write_duration;
 use std::fmt::Write as _;
 
 // An operand of an operator, in parentheses when it binds less tightly: on the right, when it binds as tightly too,
@@ -100,6 +102,8 @@ fn show(expr: &Expr, written: bool) -> String {
         ExprKind::Name(n) => name(n),
         ExprKind::Int(n) => n.to_string(),
         ExprKind::Literal(n) => n.text.clone(),
+        ExprKind::Number(Value::Duration(ms)) => write_duration(*ms),
+        ExprKind::Number(Value::Time(0)) => "Time.epoch".to_string(),
         ExprKind::Number(n) => n.show(),
         ExprKind::Text(s) => quoted(s),
         ExprKind::Interp(parts) => {
@@ -162,6 +166,16 @@ fn show(expr: &Expr, written: bool) -> String {
             format!("{} is {asked}", operand(a, None, false))
         }
         ExprKind::List(xs) => format!("[{}]", all(xs)),
+        ExprKind::Tuple(xs) => format!("({})", all(xs)),
+        ExprKind::Entries(entries) if entries.is_empty() => "[:]".to_string(),
+        ExprKind::Entries(entries) => format!(
+            "[{}]",
+            entries
+                .iter()
+                .map(|(key, value)| format!("{}: {}", show_expr(key), show_expr(value)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         ExprKind::None => "none".to_string(),
         ExprKind::Some(value) => format!("some({})", show_expr(value)),
         ExprKind::Record { name, fields } => format!(
@@ -247,10 +261,11 @@ fn path_shown(path: &Path, written: bool) -> String {
 /// A kind as it is written: `Option[Id]`.
 #[must_use]
 pub fn show_type(ty: &SType) -> String {
-    match &ty.arg {
-        Some(arg) => format!("{}[{}]", ty.name, show_type(arg)),
-        None => ty.name.clone(),
+    if ty.args.is_empty() {
+        return ty.name.clone();
     }
+    let args = ty.args.iter().map(show_type).collect::<Vec<_>>().join(", ");
+    if ty.name == TUPLE { format!("({args})") } else { format!("{}[{args}]", ty.name) }
 }
 
 /// A parameter as it is written: `secret db: Secret`, `personal name of who: Text`.

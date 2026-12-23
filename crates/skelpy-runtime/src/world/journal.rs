@@ -9,6 +9,7 @@ use crate::log::keys::{Sealed, open_value};
 use crate::log::old::read_old;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::schema::{RecordHeader, schema_problems};
+use skelpy_core::check::types::is_kind;
 use skelpy_core::check::value_kind::argument_error;
 use skelpy_core::log::checkpoint::CheckpointData;
 use skelpy_core::log::event::{
@@ -16,8 +17,9 @@ use skelpy_core::log::event::{
 };
 use skelpy_core::log::frame::{Damage, Scanned, frame_kind, framed, legacy_frames, scan_frames};
 use skelpy_core::log::outbox::{Outbox, fold_crossings};
-use skelpy_core::log::rename::{rename_event, rename_field};
+use skelpy_core::log::rename::{Renames, rename_event, rename_field};
 use skelpy_core::log::rows::{RowFold, is_row_patch};
+use skelpy_core::log::times::Times;
 use skelpy_core::value::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -341,105 +343,105 @@ impl World {
         }
     }
 
-    // A value of a log brought to the versions of its records now, step by step, each step of `migrate` reading the
-    // fields of the row it is given. The organisation a row belongs to goes from the row before to the row after,
-    // unless the step says it.
+    // A value of a log brought to the versions of its records now, wherever it holds them.
     fn migrate(&mut self, value: Value, schema: &HashMap<&str, i64>) -> Value {
-        match value {
-            Value::List(_) | Value::Some(_) | Value::Personal(_) => {
-                value.map_children(&mut |child| self.migrate(child, schema))
-            }
-            Value::Rec(rec) if rec.ty().is_some() => {
-                let (name, ver) = rec.ty().clone().unwrap_or_default();
-                let now = self.prog.version.get(&*name).copied().unwrap_or(1);
-                let mut version = if ver > 0 { ver } else { schema.get(&*name).copied().unwrap_or(now) };
-                let mut current = Value::Rec(rec);
-                let c = self.c.clone();
-                while version < now {
-                    let Some(step) = c
-                        .migrates
-                        .iter()
-                        .find(|step| *step.record == *name && step.from == version && step.to == version + 1)
-                    else {
-                        break;
-                    };
-                    let step_name = format!("migrate {name} {} -> {}", step.from, step.to);
-                    let mut args: Vec<Value> = Vec::with_capacity(step.fields.len());
-                    for (field, kind) in step.fields.iter().zip(&step.kinds) {
-                        let value = current.field(field);
-                        // A row has every field the step reads, of the kind the first step says it reads; a later step
-                        // reads what the step before made, which it was checked against.
-                        let wrong = match (value, kind) {
-                            (None, _) => Some(format!("it has no {field}")),
-                            (Some(value), Some(kind)) => {
-                                skelpy_core::check::value_kind::kind_error(&self.prog, value, kind)
-                                    .map(|why| format!("its {field} is {why}"))
-                            }
-                            (Some(_), None) => None,
-                        };
-                        if let Some(why) = wrong {
-                            self.unmigrated.get_or_insert_with(|| {
-                                format!("a row of {name} at version {version} cannot go through {step_name}: {why}")
-                            });
-                            return current;
-                        }
-                        args.push(value.map_or(Value::None, |v| v.reveal().clone()));
-                    }
-                    let made = match self.eval_with(step.func, args, Mode::Migrate(step.to)) {
-                        Ok(Value::Rec(made)) => made,
-                        Ok(other) => {
-                            self.unmigrated.get_or_insert_with(|| {
-                                format!("{step_name} made {} of a row, and not a record", other.kind_name())
-                            });
-                            return current;
-                        }
-                        Err(thrown) => {
-                            self.unmigrated.get_or_insert_with(|| {
-                                format!("{step_name} stops on a row of {name}: {}", super::test::thrown_text(&thrown))
-                            });
-                            return current;
-                        }
-                    };
-                    let mut made = made;
-                    if let Some(tenant) = &self.prog.tenant
-                        && made.get(&tenant.field).is_none()
-                        && let Some(kept) = current.field(&tenant.field)
-                    {
-                        made = made.with_field(&tenant.field.as_str().into(), kept.clone());
-                    }
-                    current = Value::Rec(made.with_type(&Some((name.clone(), step.to))));
-                    version = step.to;
-                    // The last step makes the row as the program reads it now, and is held to the record.
-                    if version == now
-                        && let Some(why) = unlike_record(&self.prog, &name, &current)
-                    {
-                        self.unmigrated.get_or_insert_with(|| {
-                            format!("{step_name} made a row of {name} that is not a {name} of the program: {why}")
-                        });
-                    }
-                }
-                if version == now
-                    && self.unsaid_rows.contains(&*name)
-                    && let Some(why) = skelpy_core::check::value_kind::kind_error(
-                        &self.prog,
-                        &current,
-                        &skelpy_core::syntax::ast::SType {
-                            name: name.to_string(),
-                            arg: None,
-                            span: skelpy_core::errors::Span::default(),
-                        },
-                    )
-                {
-                    self.unmigrated.get_or_insert_with(|| {
-                        format!(
-                            "a row of {name} in the log is not a {name} of the program: {why}; write a migrate for it"
-                        )
-                    });
-                }
-                current
-            }
-            other => other,
+        // With no step to run and no row to hold to its record, a value is as the log has it.
+        if self.c.migrates.is_empty() && self.unsaid_rows.is_empty() {
+            return value;
         }
+        self.migrated(&value, schema).unwrap_or(value)
+    }
+
+    // What a value is at the versions of its records now, or none when it is at them. What a record holds is brought
+    // there before it, since a step reads its fields as the kinds the program has now, and once more after each step,
+    // which may make a record of its own kind as it was. Each step of `migrate` reads the fields of the row it is given,
+    // and the organisation a row belongs to goes from the row before to the row after, unless the step says it.
+    fn migrated(&mut self, value: &Value, schema: &HashMap<&str, i64>) -> Option<Value> {
+        let mut moved = value.map_changed(&mut |child| self.migrated(child, schema));
+        let (name, ver) = match value {
+            Value::Rec(rec) => rec.ty().clone()?,
+            _ => return moved,
+        };
+        let now = self.prog.version.get(&*name).copied().unwrap_or(1);
+        let mut version = if ver > 0 { ver } else { schema.get(&*name).copied().unwrap_or(now) };
+        while version < now
+            && let Some(at) = self
+                .c
+                .migrates
+                .iter()
+                .position(|step| *step.record == *name && step.from == version && step.to == version + 1)
+        {
+            let made = match self.stepped(at, &name, moved.as_ref().unwrap_or(value)) {
+                Ok(made) => made,
+                Err(why) => {
+                    self.unmigrated.get_or_insert(why);
+                    return moved;
+                }
+            };
+            version += 1;
+            moved = made.map_changed(&mut |child| self.migrated(child, schema)).or(Some(made));
+        }
+        if version == now
+            && self.unsaid_rows.contains(&*name)
+            && let Some(why) = skelpy_core::check::value_kind::kind_error(
+                &self.prog,
+                moved.as_ref().unwrap_or(value),
+                &skelpy_core::syntax::ast::SType {
+                    name: name.to_string(),
+                    args: Vec::new(),
+                    span: skelpy_core::errors::Span::default(),
+                },
+            )
+        {
+            self.unmigrated.get_or_insert_with(|| {
+                format!("a row of {name} in the log is not a {name} of the program: {why}; write a migrate for it")
+            });
+        }
+        moved
+    }
+
+    // The row the step of `migrate` at this place makes of one, or why it makes none.
+    fn stepped(&mut self, at: usize, name: &Arc<str>, row: &Value) -> Result<Value, String> {
+        let c = self.c.clone();
+        let step = &c.migrates[at];
+        let said = format!("migrate {name} {} -> {}", step.from, step.to);
+        let mut args: Vec<Value> = Vec::with_capacity(step.fields.len());
+        for (field, kind) in step.fields.iter().zip(&step.kinds) {
+            let value = row.field(field);
+            // A row has every field the step reads, of the kind the first step says it reads; a later step reads what
+            // the step before made, which it was checked against.
+            let wrong = match (value, kind) {
+                (None, _) => Some(format!("it has no {field}")),
+                (Some(value), Some(kind)) => skelpy_core::check::value_kind::kind_error(&self.prog, value, kind)
+                    .map(|why| format!("its {field} is {why}")),
+                (Some(_), None) => None,
+            };
+            if let Some(why) = wrong {
+                return Err(format!("a row of {name} at version {} cannot go through {said}: {why}", step.from));
+            }
+            args.push(value.map_or(Value::None, |v| v.reveal().clone()));
+        }
+        let mut made = match self.eval_with(step.func, args, Mode::Migrate(at)) {
+            Ok(Value::Rec(made)) => made,
+            Ok(other) => return Err(format!("{said} made {} of a row, and not a record", other.kind_name())),
+            Err(thrown) => {
+                return Err(format!("{said} stops on a row of {name}: {}", super::test::thrown_text(&thrown)));
+            }
+        };
+        if let Some(tenant) = &self.prog.tenant
+            && made.get(&tenant.field).is_none()
+            && let Some(kept) = row.field(&tenant.field)
+        {
+            made = made.with_field(&tenant.field.as_str().into(), kept.clone());
+        }
+        let made = Value::Rec(made.with_type(&Some((name.clone(), step.to))));
+        // The last step makes the row as the program reads it now, and is held to the record.
+        if self.prog.version.get(&**name) == Some(&step.to)
+            && let Some(why) = unlike_record(&self.prog, name, &made)
+        {
+            return Err(format!("{said} made a row of {name} that is not a {name} of the program: {why}"));
+        }
+        Ok(made)
     }
 
     /// What the events after a place in the log changed, by name, in the order each was first changed: a write of rows
@@ -487,8 +489,15 @@ impl World {
     }
 }
 
-/// What a log says of each record, as its root holds it: under the names the program gives them now.
+/// What a log says of each record, as its root holds it: under the names the program gives them now. `Date` is a record
+/// in a log written when a record could take that name, and the kind in one of a format since.
 fn header_of(prog: &Program, root: &Value) -> Vec<RecordHeader> {
+    let mut renames = Renames::default();
+    for (old, now) in prog.renames.iter() {
+        if int_of(root, "format") < LOG_FORMAT || !is_kind(old) {
+            renames.insert(old, now.clone());
+        }
+    }
     root.field("header")
         .map(|list| {
             list.items()
@@ -499,7 +508,7 @@ fn header_of(prog: &Program, root: &Value) -> Vec<RecordHeader> {
                             fields
                                 .iter()
                                 .filter_map(|field| match field {
-                                    Value::Text(text) => Some(rename_field(&prog.renames, text)),
+                                    Value::Text(text) => Some(rename_field(&renames, text)),
                                     _ => None,
                                 })
                                 .collect(),
@@ -829,9 +838,10 @@ pub(crate) fn events_of(
     keys: &crate::log::keys::Keys,
 ) -> Result<Vec<Event>, Vec<String>> {
     let mut events = Vec::with_capacity(frames.len());
+    let times = Times::of(prog);
     for frame in frames.iter().filter(|value| frame_kind(value).is_empty()) {
         let opened = open_value(frame, keys).map_err(|Sealed(why)| vec![why])?;
-        events.push(rename_event(&prog.renames, &event_from(&opened)));
+        events.push(times.event(rename_event(&prog.renames, &event_from(&opened))));
     }
     Ok(events)
 }

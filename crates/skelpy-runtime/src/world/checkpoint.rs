@@ -7,6 +7,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::log::checkpoint::CheckpointData;
 use skelpy_core::log::event::{Crossing, PendingJob, text_of};
 use skelpy_core::log::rename::{rename_answered, rename_cross_key, rename_gate_key, rename_value};
+use skelpy_core::log::times::Times;
 use skelpy_core::ordered::Ordered;
 use skelpy_core::value::Value;
 use std::collections::HashMap;
@@ -28,7 +29,8 @@ pub(crate) fn log_seq(place: &str) -> Option<i64> {
     place.strip_prefix("log:")?.split(':').next()?.parse().ok()
 }
 
-/// A checkpoint's state under the names the program gives now: each job and message renamed with what it calls.
+/// A checkpoint's state under the names the program gives now, each job and message renamed with what it calls, with the
+/// times of before they were a kind read as times.
 pub(crate) fn renamed(prog: &Program, start: &CheckpointData) -> CheckpointData {
     let renames = &prog.renames;
     let name = |name: &str| renames.get(name).cloned().unwrap_or_else(|| name.to_string());
@@ -91,7 +93,7 @@ pub(crate) fn renamed(prog: &Program, start: &CheckpointData) -> CheckpointData 
         };
         out.every_last.insert(key, *at);
     }
-    out
+    Times::of(prog).checkpoint(out)
 }
 
 impl World {

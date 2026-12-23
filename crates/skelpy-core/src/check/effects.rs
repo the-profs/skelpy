@@ -282,7 +282,7 @@ impl Walk<'_> {
         }
         if let ExprKind::Index { a, i } = &e.kind
             && let ExprKind::Name(n) = &a.kind
-            && prog.shared.contains(n)
+            && is_collection(prog, n)
         {
             self.row(n, i, origin, &e.span);
             self.expr(a, origin, true);

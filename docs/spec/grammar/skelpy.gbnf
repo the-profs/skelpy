@@ -137,7 +137,7 @@ name-52 ::= ([0-9A-Z_a-ln-z] name-1 | [m] name-55)?
 name-18 ::= ([0-9A-Z_a-df-qs-z] name-1 | [e] name-53 | [r] name-54)?
 name-53 ::= ([0-9A-Z_a-km-rt-z] name-1 | [l] name-84 | [s] name-39)?
 name-54 ::= ([0-9A-Z_a-tv-z] name-1 | [u] name-55)?
-type ::= qname (space? "[" space? type space? "]")?
+type ::= qname (space? "[" space? type (space? "," space? type)* space? "]")? | "(" space? type space? "," space? type (space? "," space? type)* space? ")"
 qname ::= name (space? "." space? name)*
 value ::= full-text
 # full(text)
@@ -155,7 +155,7 @@ or-text-nothing-nothing ::= and-text-nothing-nothing (space "or" space and-text-
 # and(text, NOTHING, NOTHING)
 and-text-nothing-nothing ::= compare-text-nothing-nothing (space "and" space compare-text-nothing-nothing)*
 # compare(text, NOTHING, NOTHING)
-compare-text-nothing-nothing ::= bits-or-text-nothing-nothing (space? ("==" space? | "!=" space? | "<=" space? | ">=" space? | "<" space | ">" space?) bits-or-text-nothing-nothing | space "is" space pattern | space "in" (space (name | "history" | "presence") (space? ("." space? name | "[" space? expr-text-nothing-nothing space? "]"))* space? "." space? name | space? "(" space? member-text-record-bare-aggregate space? ")") (space "as" (space name | space? "(" space? name (space? "," space? name)* space? ")"))?)*
+compare-text-nothing-nothing ::= bits-or-text-nothing-nothing (space? ("==" space? | "!=" space? | "<=" space? | ">=" space? | "<" space | ">" space?) bits-or-text-nothing-nothing | space "is" space pattern | space "in" (space (name | "history" | "presence") (space? "." space? name | line-space? "[" space? expr-text-nothing-nothing space? "]")* space? "." space? name | space? "(" space? member-text-record-bare-aggregate space? ")") (space "as" (space name | space? "(" space? name (space? "," space? name)* space? ")"))?)*
 # bits_or(text, NOTHING, NOTHING)
 bits-or-text-nothing-nothing ::= bits-xor-text-nothing-nothing (space? "|" space? bits-xor-text-nothing-nothing)*
 # bits_xor(text, NOTHING, NOTHING)
@@ -173,9 +173,9 @@ unary-text-nothing-nothing ::= "not" (space "not" space unary-text-nothing-nothi
 # prefixed(text, NOTHING, NOTHING)
 prefixed-text-nothing-nothing ::= "forgotten" (space "not" space unary-text-nothing-nothing | space? "-" space? unary-text-nothing-nothing | space? "~" space? unary-text-nothing-nothing | space prefixed-text-nothing-nothing | space postfix-text-nothing-nothing) | "preview" space qname (space? arguments-text)? | "refusal" line-space qname | "pending" space qname | "declassify" space? "(" space? expr-text-nothing-nothing (space? "," space? int)? space? ")"
 # postfix(text, NOTHING, NOTHING)
-postfix-text-nothing-nothing ::= number-text-nothing-nothing | atom-text-nothing-nothing (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)*
+postfix-text-nothing-nothing ::= number-text-nothing-nothing | atom-text-nothing-nothing (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)*
 # number(text, NOTHING, NOTHING)
-number-text-nothing-nothing ::= int (line-space currency (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)* | space? after-int-text-nothing-nothing (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)*)? | duration (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)* | fraction (space? after-int-text-nothing-nothing (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)*)?
+number-text-nothing-nothing ::= int (line-space currency (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)* | line-space? "[" space? expr-text-nothing-nothing space? "]" (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)* | space? after-int-text-nothing-nothing (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)*)? | duration (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)* | fraction (line-space? "[" space? expr-text-nothing-nothing space? "]" (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)* | space? after-int-text-nothing-nothing (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-nothing-nothing space? "]" | line-space currency)*)?
 int ::= digits | "0" [Xx] [0-9A-Fa-f] ("_"? [0-9A-Fa-f])* | "0" [Bb] [0-1] ("_"? [0-1])*
 digits ::= [0-9] ("_"? [0-9])*
 line-space ::= [\t ]+
@@ -195,148 +195,150 @@ currency-7 ::= [a-rt-z] currency-9 | [s] currency-14
 currency-14 ::= [a-df-z]
 currency-8 ::= [a] currency-15 | [b-z] currency-9
 currency-15 ::= [a-rt-z]
+place ::= digits ("." digits)?
 # arguments(text)
 arguments-text ::= "(" (space? full-text (space? "," space? full-text)*)? space? ")"
 capital-name ::= [A-Z] [0-9A-Z_a-z]*
 sized ::= "i8" | "i16" | "i32" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128"
 # after_int(text, NOTHING, NOTHING)
-after-int-text-nothing-nothing ::= "." space? name | "." space? after-int-word space? arguments-text (line-space? "for" space name)? | "[" space? expr-text-nothing-nothing space? "]"
+after-int-text-nothing-nothing ::= "." space? name | "." space? after-int-word line-space? arguments-text (line-space? "for" space name)?
 after-int-word ::= [A-Z_j-kqw-xz] after-int-word-1 | [y] after-int-word-2 | [a] after-int-word-3 | [b] after-int-word-4 | [c] after-int-word-5 | [d] after-int-word-6 | [e] after-int-word-7 | [f] after-int-word-8 | [g] after-int-word-9 | [h] after-int-word-10 | [i] after-int-word-11 | [l] after-int-word-12 | [m] after-int-word-13 | [n] after-int-word-14 | [o] after-int-word-15 | [p] after-int-word-16 | [r] after-int-word-17 | [s] after-int-word-18 | [t] after-int-word-19 | [u] after-int-word-20 | [v] after-int-word-21
 after-int-word-1 ::= ([0-9A-Z_a-z] after-int-word-1)?
 after-int-word-2 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-22)?
-after-int-word-22 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-60)?
-after-int-word-60 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-65)?
-after-int-word-65 ::= [0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-26
+after-int-word-22 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-61)?
+after-int-word-61 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-66)?
+after-int-word-66 ::= [0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-26
 after-int-word-26 ::= [0-9A-Z_a-z] after-int-word-1
 after-int-word-3 ::= ([0-9A-Z_a-eg-kmo-rt-z] after-int-word-1 | [f] after-int-word-23 | [l] after-int-word-24 | [n] after-int-word-25 | [s] after-int-word-26)?
-after-int-word-23 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-61)?
-after-int-word-61 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-15)?
+after-int-word-23 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-62)?
+after-int-word-62 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-15)?
 after-int-word-15 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-26)?
 after-int-word-24 ::= ([0-9A-Z_a-km-z] after-int-word-1 | [l] after-int-word-38)?
-after-int-word-38 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-73)?
-after-int-word-73 ::= ([0-9A-Z_a-vx-z] after-int-word-1 | [w] after-int-word-26)?
-after-int-word-25 ::= ([0-9A-Z_a-ce-xz] after-int-word-1 | [d] after-int-word-26 | [y] after-int-word-62)?
-after-int-word-62 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-90)?
-after-int-word-90 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-58)?
-after-int-word-58 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-26)?
+after-int-word-38 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-74)?
+after-int-word-74 ::= ([0-9A-Z_a-vx-z] after-int-word-1 | [w] after-int-word-26)?
+after-int-word-25 ::= ([0-9A-Z_a-ce-xz] after-int-word-1 | [d] after-int-word-26 | [y] after-int-word-63)?
+after-int-word-63 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-91)?
+after-int-word-91 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-59)?
+after-int-word-59 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-26)?
 after-int-word-4 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-27)?
-after-int-word-27 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-63)?
-after-int-word-63 ::= ([0-9A-Z_a-jl-z] after-int-word-1 | [k] after-int-word-26)?
+after-int-word-27 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-64)?
+after-int-word-64 ::= ([0-9A-Z_a-jl-z] after-int-word-1 | [k] after-int-word-26)?
 after-int-word-5 ::= ([0-9A-Z_a-km-np-z] after-int-word-1 | [l] after-int-word-28 | [o] after-int-word-29)?
 after-int-word-28 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-20)?
-after-int-word-20 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-58)?
-after-int-word-29 ::= ([0-9A-Z_a-ln-z] after-int-word-1 | [m] after-int-word-64)?
-after-int-word-64 ::= ([0-9A-Z_a-oq-z] after-int-word-1 | [p] after-int-word-91)?
-after-int-word-91 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-110)?
-after-int-word-110 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-121)?
-after-int-word-121 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-127)?
-after-int-word-127 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-42)?
-after-int-word-42 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-26)?
+after-int-word-20 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-59)?
+after-int-word-29 ::= ([0-9A-Z_a-ln-z] after-int-word-1 | [m] after-int-word-65)?
+after-int-word-65 ::= ([0-9A-Z_a-oq-z] after-int-word-1 | [p] after-int-word-92)?
+after-int-word-92 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-111)?
+after-int-word-111 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-122)?
+after-int-word-122 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-128)?
+after-int-word-128 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-43)?
+after-int-word-43 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-26)?
 after-int-word-6 ::= ([0-9A-Z_b-df-qs-z] after-int-word-1 | [a] after-int-word-30 | [e] after-int-word-31 | [r] after-int-word-32)?
-after-int-word-30 ::= ([0-9A-Z_a-xz] after-int-word-1 | [y] after-int-word-65)?
-after-int-word-31 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-66)?
-after-int-word-66 ::= ([0-9A-Z_a-km-z] after-int-word-1 | [l] after-int-word-92)?
-after-int-word-92 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-111)?
-after-int-word-111 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-122)?
-after-int-word-122 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-128)?
-after-int-word-128 ::= ([0-9A-Z_a-hj-z] after-int-word-1 | [i] after-int-word-129)?
-after-int-word-129 ::= ([0-9A-Z_a-eg-z] after-int-word-1 | [f] after-int-word-94)?
-after-int-word-94 ::= ([0-9A-Z_a-xz] after-int-word-1 | [y] after-int-word-26)?
-after-int-word-32 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-67)?
-after-int-word-67 ::= ([0-9A-Z_a-oq-z] after-int-word-1 | [p] after-int-word-26)?
+after-int-word-30 ::= ([0-9A-Z_a-xz] after-int-word-1 | [y] after-int-word-66)?
+after-int-word-31 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-67)?
+after-int-word-67 ::= ([0-9A-Z_a-km-z] after-int-word-1 | [l] after-int-word-93)?
+after-int-word-93 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-112)?
+after-int-word-112 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-123)?
+after-int-word-123 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-129)?
+after-int-word-129 ::= ([0-9A-Z_a-hj-z] after-int-word-1 | [i] after-int-word-130)?
+after-int-word-130 ::= ([0-9A-Z_a-eg-z] after-int-word-1 | [f] after-int-word-95)?
+after-int-word-95 ::= ([0-9A-Z_a-xz] after-int-word-1 | [y] after-int-word-26)?
+after-int-word-32 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-68)?
+after-int-word-68 ::= ([0-9A-Z_a-oq-z] after-int-word-1 | [p] after-int-word-26)?
 after-int-word-7 ::= ([0-9A-Z_a-eg-kmo-uwy-z] after-int-word-1 | [f] after-int-word-33 | [l] after-int-word-20 | [n] after-int-word-34 | [v] after-int-word-35 | [x] after-int-word-36)?
-after-int-word-33 ::= ([0-9A-Z_a-eg-z] after-int-word-1 | [f] after-int-word-68)?
-after-int-word-68 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-93)?
-after-int-word-93 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-42)?
-after-int-word-34 ::= ([0-9A-Z_a-tv-z] after-int-word-1 | [u] after-int-word-69)?
-after-int-word-69 ::= ([0-9A-Z_a-ln-z] after-int-word-1 | [m] after-int-word-26)?
-after-int-word-35 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-70)?
-after-int-word-70 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-94)?
-after-int-word-36 ::= ([0-9A-Z_a-oq-z] after-int-word-1 | [p] after-int-word-71)?
-after-int-word-71 ::= ([0-9A-Z_a-df-np-z] after-int-word-1 | [e] after-int-word-93 | [o] after-int-word-95)?
-after-int-word-95 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-42)?
+after-int-word-33 ::= ([0-9A-Z_a-eg-z] after-int-word-1 | [f] after-int-word-69)?
+after-int-word-69 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-94)?
+after-int-word-94 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-43)?
+after-int-word-34 ::= ([0-9A-Z_a-tv-z] after-int-word-1 | [u] after-int-word-70)?
+after-int-word-70 ::= ([0-9A-Z_a-ln-z] after-int-word-1 | [m] after-int-word-26)?
+after-int-word-35 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-71)?
+after-int-word-71 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-95)?
+after-int-word-36 ::= ([0-9A-Z_a-oq-z] after-int-word-1 | [p] after-int-word-72)?
+after-int-word-72 ::= ([0-9A-Z_a-df-np-z] after-int-word-1 | [e] after-int-word-94 | [o] after-int-word-96)?
+after-int-word-96 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-43)?
 after-int-word-8 ::= ([0-9A-Z_b-km-np-z] after-int-word-1 | [a] after-int-word-37 | [l] after-int-word-38 | [o] after-int-word-39)?
-after-int-word-37 ::= ([0-9A-Z_a-hj-km-z] after-int-word-1 | [i] after-int-word-72 | [l] after-int-word-20)?
-after-int-word-72 ::= ([0-9A-Z_a-km-z] after-int-word-1 | [l] after-int-word-96)?
-after-int-word-96 ::= ([0-9A-Z_a-tv-z] after-int-word-1 | [u] after-int-word-50)?
-after-int-word-50 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-58)?
-after-int-word-39 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-74)?
-after-int-word-74 ::= [0-9A-Z_a-fh-z] after-int-word-1 | [g] after-int-word-97
-after-int-word-97 ::= ([0-9A-Z_a-df-np-z] after-int-word-1 | [e] after-int-word-42 | [o] after-int-word-112)?
-after-int-word-112 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-123)?
-after-int-word-123 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-106)?
-after-int-word-106 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-119)?
-after-int-word-119 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-26)?
+after-int-word-37 ::= ([0-9A-Z_a-hj-km-z] after-int-word-1 | [i] after-int-word-73 | [l] after-int-word-20)?
+after-int-word-73 ::= ([0-9A-Z_a-km-z] after-int-word-1 | [l] after-int-word-97)?
+after-int-word-97 ::= ([0-9A-Z_a-tv-z] after-int-word-1 | [u] after-int-word-51)?
+after-int-word-51 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-59)?
+after-int-word-39 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-75)?
+after-int-word-75 ::= [0-9A-Z_a-fh-z] after-int-word-1 | [g] after-int-word-98
+after-int-word-98 ::= ([0-9A-Z_a-df-np-z] after-int-word-1 | [e] after-int-word-43 | [o] after-int-word-113)?
+after-int-word-113 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-124)?
+after-int-word-124 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-107)?
+after-int-word-107 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-120)?
+after-int-word-120 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-26)?
 after-int-word-9 ::= ([0-9A-Z_b-np-z] after-int-word-1 | [a] after-int-word-40 | [o] after-int-word-26)?
-after-int-word-40 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-58)?
-after-int-word-10 ::= ([0-9A-Z_a-hj-z] after-int-word-1 | [i] after-int-word-41)?
-after-int-word-41 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-75)?
-after-int-word-75 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-98)?
-after-int-word-98 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-70)?
+after-int-word-40 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-59)?
+after-int-word-10 ::= ([0-9A-Z_a-hj-np-z] after-int-word-1 | [o] after-int-word-41 | [i] after-int-word-42)?
+after-int-word-41 ::= ([0-9A-Z_a-tv-z] after-int-word-1 | [u] after-int-word-61)?
+after-int-word-42 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-76)?
+after-int-word-76 ::= ([0-9A-Z_a-su-z] after-int-word-1 | [t] after-int-word-99)?
+after-int-word-99 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-71)?
 after-int-word-11 ::= ([0-9A-Z_a-eg-mo-rt-z] after-int-word-1 | [fns] after-int-word-26)?
-after-int-word-12 ::= ([0-9A-Z_a-df-hj-np-z] after-int-word-1 | [e] after-int-word-42 | [i] after-int-word-43 | [o] after-int-word-44)?
-after-int-word-43 ::= ([0-9A-Z_a-uw-z] after-int-word-1 | [v] after-int-word-58)?
-after-int-word-44 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-76)?
-after-int-word-76 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-89)?
-after-int-word-89 ::= ([0-9A-Z_a-km-z] after-int-word-1 | [l] after-int-word-26)?
-after-int-word-13 ::= ([0-9A-Z_a-df-hj-rt-z] after-int-word-1 | [s] after-int-word-26 | [e] after-int-word-45 | [i] after-int-word-46)?
-after-int-word-45 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-77)?
-after-int-word-77 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-99)?
-after-int-word-99 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-113)?
-after-int-word-113 ::= ([0-9A-Z_a-fh-z] after-int-word-1 | [g] after-int-word-58)?
-after-int-word-46 ::= ([0-9A-Z_a-fh-mo-z] after-int-word-1 | [n] after-int-word-26 | [g] after-int-word-78)?
-after-int-word-78 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-100)?
-after-int-word-100 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-40)?
-after-int-word-14 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-47)?
-after-int-word-47 ::= ([0-9A-Z_a-mo-su-z] after-int-word-1 | [n] after-int-word-58 | [t] after-int-word-26)?
-after-int-word-16 ::= ([0-9A-Z_a-df-qs-tv-z] after-int-word-1 | [e] after-int-word-48 | [r] after-int-word-49 | [u] after-int-word-50)?
-after-int-word-48 ::= ([0-9A-Z_a-mo-qs-z] after-int-word-1 | [n] after-int-word-79 | [r] after-int-word-80)?
-after-int-word-79 ::= ([0-9A-Z_a-ce-z] after-int-word-1 | [d] after-int-word-101)?
-after-int-word-101 ::= ([0-9A-Z_a-hj-z] after-int-word-1 | [i] after-int-word-114)?
-after-int-word-114 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-124)?
-after-int-word-124 ::= ([0-9A-Z_a-fh-z] after-int-word-1 | [g] after-int-word-26)?
-after-int-word-80 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-102)?
-after-int-word-102 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-115)?
-after-int-word-115 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-76)?
-after-int-word-49 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-81)?
-after-int-word-81 ::= ([0-9A-Z_a-rt-uw-z] after-int-word-1 | [s] after-int-word-103 | [v] after-int-word-21)?
-after-int-word-103 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-116)?
-after-int-word-116 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-125)?
-after-int-word-125 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-58)?
-after-int-word-21 ::= ([0-9A-Z_a-hj-z] after-int-word-1 | [i] after-int-word-59)?
-after-int-word-59 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-73)?
-after-int-word-17 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-51)?
-after-int-word-51 ::= ([0-9A-Z_a-bd-ik-oq-z] after-int-word-1 | [c] after-int-word-82 | [j] after-int-word-68 | [p] after-int-word-83)?
-after-int-word-82 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-104)?
-after-int-word-104 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-117)?
-after-int-word-117 ::= ([0-9A-Z_a-ce-z] after-int-word-1 | [d] after-int-word-26)?
-after-int-word-83 ::= ([0-9A-Z_a-km-z] after-int-word-1 | [l] after-int-word-105)?
-after-int-word-105 ::= ([0-9A-Z_a-hj-z] after-int-word-1 | [i] after-int-word-118)?
-after-int-word-118 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-126)?
-after-int-word-126 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-26)?
-after-int-word-18 ::= [0-9A-Z_a-bdf-gi-np-su-z] after-int-word-1 | [c] after-int-word-52 | [e] after-int-word-53 | [h] after-int-word-54 | [o] after-int-word-55 | [t] after-int-word-32
-after-int-word-52 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-84)?
-after-int-word-84 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-106)?
-after-int-word-53 ::= ([0-9A-Z_a-bdf-rt-z] after-int-word-1 | [c] after-int-word-85 | [e] after-int-word-86 | [s] after-int-word-87)?
-after-int-word-85 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-107)?
-after-int-word-107 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-42)?
-after-int-word-86 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-26)?
-after-int-word-87 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-108)?
-after-int-word-108 ::= ([0-9A-Z_a-hj-z] after-int-word-1 | [i] after-int-word-120)?
-after-int-word-120 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-119)?
-after-int-word-54 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-88)?
-after-int-word-88 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-109)?
-after-int-word-109 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-117)?
-after-int-word-55 ::= ([0-9A-Z_a-ln-z] after-int-word-1 | [m] after-int-word-58)?
-after-int-word-19 ::= ([0-9A-Z_a-df-qs-z] after-int-word-1 | [e] after-int-word-56 | [r] after-int-word-57)?
-after-int-word-56 ::= ([0-9A-Z_a-km-rt-z] after-int-word-1 | [l] after-int-word-89 | [s] after-int-word-42)?
-after-int-word-57 ::= ([0-9A-Z_a-tv-z] after-int-word-1 | [u] after-int-word-58)?
+after-int-word-12 ::= ([0-9A-Z_a-df-hj-np-z] after-int-word-1 | [e] after-int-word-43 | [i] after-int-word-44 | [o] after-int-word-45)?
+after-int-word-44 ::= ([0-9A-Z_a-uw-z] after-int-word-1 | [v] after-int-word-59)?
+after-int-word-45 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-77)?
+after-int-word-77 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-90)?
+after-int-word-90 ::= ([0-9A-Z_a-km-z] after-int-word-1 | [l] after-int-word-26)?
+after-int-word-13 ::= ([0-9A-Z_a-df-hj-rt-z] after-int-word-1 | [s] after-int-word-26 | [e] after-int-word-46 | [i] after-int-word-47)?
+after-int-word-46 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-78)?
+after-int-word-78 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-100)?
+after-int-word-100 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-114)?
+after-int-word-114 ::= ([0-9A-Z_a-fh-z] after-int-word-1 | [g] after-int-word-59)?
+after-int-word-47 ::= ([0-9A-Z_a-fh-mo-z] after-int-word-1 | [n] after-int-word-26 | [g] after-int-word-79)?
+after-int-word-79 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-101)?
+after-int-word-101 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-40)?
+after-int-word-14 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-48)?
+after-int-word-48 ::= ([0-9A-Z_a-mo-su-z] after-int-word-1 | [n] after-int-word-59 | [t] after-int-word-26)?
+after-int-word-16 ::= ([0-9A-Z_a-df-qs-tv-z] after-int-word-1 | [e] after-int-word-49 | [r] after-int-word-50 | [u] after-int-word-51)?
+after-int-word-49 ::= ([0-9A-Z_a-mo-qs-z] after-int-word-1 | [n] after-int-word-80 | [r] after-int-word-81)?
+after-int-word-80 ::= ([0-9A-Z_a-ce-z] after-int-word-1 | [d] after-int-word-102)?
+after-int-word-102 ::= ([0-9A-Z_a-hj-z] after-int-word-1 | [i] after-int-word-115)?
+after-int-word-115 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-125)?
+after-int-word-125 ::= ([0-9A-Z_a-fh-z] after-int-word-1 | [g] after-int-word-26)?
+after-int-word-81 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-103)?
+after-int-word-103 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-116)?
+after-int-word-116 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-77)?
+after-int-word-50 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-82)?
+after-int-word-82 ::= ([0-9A-Z_a-rt-uw-z] after-int-word-1 | [s] after-int-word-104 | [v] after-int-word-21)?
+after-int-word-104 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-117)?
+after-int-word-117 ::= ([0-9A-Z_a-mo-z] after-int-word-1 | [n] after-int-word-126)?
+after-int-word-126 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-59)?
+after-int-word-21 ::= ([0-9A-Z_a-hj-z] after-int-word-1 | [i] after-int-word-60)?
+after-int-word-60 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-74)?
+after-int-word-17 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-52)?
+after-int-word-52 ::= ([0-9A-Z_a-bd-ik-oq-z] after-int-word-1 | [c] after-int-word-83 | [j] after-int-word-69 | [p] after-int-word-84)?
+after-int-word-83 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-105)?
+after-int-word-105 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-118)?
+after-int-word-118 ::= ([0-9A-Z_a-ce-z] after-int-word-1 | [d] after-int-word-26)?
+after-int-word-84 ::= ([0-9A-Z_a-km-z] after-int-word-1 | [l] after-int-word-106)?
+after-int-word-106 ::= ([0-9A-Z_a-hj-z] after-int-word-1 | [i] after-int-word-119)?
+after-int-word-119 ::= ([0-9A-Z_a-bd-z] after-int-word-1 | [c] after-int-word-127)?
+after-int-word-127 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-26)?
+after-int-word-18 ::= [0-9A-Z_a-bdf-gi-np-su-z] after-int-word-1 | [c] after-int-word-53 | [e] after-int-word-54 | [h] after-int-word-55 | [o] after-int-word-56 | [t] after-int-word-32
+after-int-word-53 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-85)?
+after-int-word-85 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-107)?
+after-int-word-54 ::= ([0-9A-Z_a-bdf-rt-z] after-int-word-1 | [c] after-int-word-86 | [e] after-int-word-87 | [s] after-int-word-88)?
+after-int-word-86 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-108)?
+after-int-word-108 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-43)?
+after-int-word-87 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-26)?
+after-int-word-88 ::= ([0-9A-Z_a-rt-z] after-int-word-1 | [s] after-int-word-109)?
+after-int-word-109 ::= ([0-9A-Z_a-hj-z] after-int-word-1 | [i] after-int-word-121)?
+after-int-word-121 ::= ([0-9A-Z_a-np-z] after-int-word-1 | [o] after-int-word-120)?
+after-int-word-55 ::= ([0-9A-Z_b-z] after-int-word-1 | [a] after-int-word-89)?
+after-int-word-89 ::= ([0-9A-Z_a-qs-z] after-int-word-1 | [r] after-int-word-110)?
+after-int-word-110 ::= ([0-9A-Z_a-df-z] after-int-word-1 | [e] after-int-word-118)?
+after-int-word-56 ::= ([0-9A-Z_a-ln-z] after-int-word-1 | [m] after-int-word-59)?
+after-int-word-19 ::= ([0-9A-Z_a-df-qs-z] after-int-word-1 | [e] after-int-word-57 | [r] after-int-word-58)?
+after-int-word-57 ::= ([0-9A-Z_a-km-rt-z] after-int-word-1 | [l] after-int-word-90 | [s] after-int-word-43)?
+after-int-word-58 ::= ([0-9A-Z_a-tv-z] after-int-word-1 | [u] after-int-word-59)?
 duration ::= int "." unit
-unit ::= "ms" | "min" | "s" | "day" | "days" | "year" | "years"
+unit ::= "ms" | "min" | "s" | "hour" | "hours" | "day" | "days" | "year" | "years"
 fraction ::= digits "." digits exponent? | digits exponent
 exponent ::= [Ee] [+\-]? digits
 # atom(text, NOTHING, NOTHING)
-atom-text-nothing-nothing ::= text | literal-text-nothing-nothing | name | "history" | "presence" | call-text-nothing-nothing | aggregate-text-nothing-nothing | "[" (space? full-text (space? "," space? full-text)*)? space? "]" | "(" space? full-text space? ")"
+atom-text-nothing-nothing ::= text | literal-text-nothing-nothing | name | "history" | "presence" | call-text-nothing-nothing | aggregate-text-nothing-nothing | bracketed-text
 text ::= "\"" (text-char | escape | hole)* "\""
 text-char ::= [^"\\{}]
 escape ::= "\\" ["\\nt{}]
@@ -357,7 +359,7 @@ or-hole-text-nothing-nothing-inline ::= and-hole-text-nothing-nothing-inline (in
 # and(hole_text, NOTHING, NOTHING), inline
 and-hole-text-nothing-nothing-inline ::= compare-hole-text-nothing-nothing-inline (inline-space "and" inline-space compare-hole-text-nothing-nothing-inline)*
 # compare(hole_text, NOTHING, NOTHING), inline
-compare-hole-text-nothing-nothing-inline ::= bits-or-hole-text-nothing-nothing-inline (inline-space? ("==" inline-space? | "!=" inline-space? | "<=" inline-space? | ">=" inline-space? | "<" inline-space | ">" inline-space?) bits-or-hole-text-nothing-nothing-inline | inline-space "is" inline-space pattern-inline | inline-space "in" (inline-space (name | "history" | "presence") (inline-space? ("." inline-space? name | "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]"))* inline-space? "." inline-space? name | inline-space? "(" inline-space? member-hole-text-record-bare-aggregate-inline inline-space? ")") (inline-space "as" (inline-space name | inline-space? "(" inline-space? name (inline-space? "," inline-space? name)* inline-space? ")"))?)*
+compare-hole-text-nothing-nothing-inline ::= bits-or-hole-text-nothing-nothing-inline (inline-space? ("==" inline-space? | "!=" inline-space? | "<=" inline-space? | ">=" inline-space? | "<" inline-space | ">" inline-space?) bits-or-hole-text-nothing-nothing-inline | inline-space "is" inline-space pattern-inline | inline-space "in" (inline-space (name | "history" | "presence") (inline-space? "." inline-space? name | line-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]")* inline-space? "." inline-space? name | inline-space? "(" inline-space? member-hole-text-record-bare-aggregate-inline inline-space? ")") (inline-space "as" (inline-space name | inline-space? "(" inline-space? name (inline-space? "," inline-space? name)* inline-space? ")"))?)*
 # bits_or(hole_text, NOTHING, NOTHING), inline
 bits-or-hole-text-nothing-nothing-inline ::= bits-xor-hole-text-nothing-nothing-inline (inline-space? "|" inline-space? bits-xor-hole-text-nothing-nothing-inline)*
 # bits_xor(hole_text, NOTHING, NOTHING), inline
@@ -375,24 +377,24 @@ unary-hole-text-nothing-nothing-inline ::= "not" (inline-space "not" inline-spac
 # prefixed(hole_text, NOTHING, NOTHING), inline
 prefixed-hole-text-nothing-nothing-inline ::= "forgotten" (inline-space "not" inline-space unary-hole-text-nothing-nothing-inline | inline-space? "-" inline-space? unary-hole-text-nothing-nothing-inline | inline-space? "~" inline-space? unary-hole-text-nothing-nothing-inline | inline-space prefixed-hole-text-nothing-nothing-inline | inline-space postfix-hole-text-nothing-nothing-inline) | "preview" inline-space qname-inline (inline-space? arguments-hole-text-inline)? | "refusal" line-space qname-inline | "pending" inline-space qname-inline | "declassify" inline-space? "(" inline-space? expr-hole-text-nothing-nothing-inline (inline-space? "," inline-space? int)? inline-space? ")"
 # postfix(hole_text, NOTHING, NOTHING), inline
-postfix-hole-text-nothing-nothing-inline ::= number-hole-text-nothing-nothing-inline | atom-hole-text-nothing-nothing-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? name inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)*
+postfix-hole-text-nothing-nothing-inline ::= number-hole-text-nothing-nothing-inline | atom-hole-text-nothing-nothing-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)*
 # number(hole_text, NOTHING, NOTHING), inline
-number-hole-text-nothing-nothing-inline ::= int (line-space currency (inline-space? "." inline-space? name | inline-space? "." inline-space? name inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)* | inline-space? after-int-hole-text-nothing-nothing-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? name inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)*)? | duration (inline-space? "." inline-space? name | inline-space? "." inline-space? name inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)* | fraction (inline-space? after-int-hole-text-nothing-nothing-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? name inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)*)?
+number-hole-text-nothing-nothing-inline ::= int (line-space currency (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)* | line-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)* | inline-space? after-int-hole-text-nothing-nothing-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)*)? | duration (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)* | fraction (line-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)* | inline-space? after-int-hole-text-nothing-nothing-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]" | line-space currency)*)?
 # arguments(hole_text), inline
 arguments-hole-text-inline ::= "(" (inline-space? full-hole-text-inline (inline-space? "," inline-space? full-hole-text-inline)*)? inline-space? ")"
 # type, inline
-type-inline ::= qname-inline (inline-space? "[" inline-space? type-inline inline-space? "]")?
+type-inline ::= qname-inline (inline-space? "[" inline-space? type-inline (inline-space? "," inline-space? type-inline)* inline-space? "]")? | "(" inline-space? type-inline inline-space? "," inline-space? type-inline (inline-space? "," inline-space? type-inline)* inline-space? ")"
 # qname, inline
 qname-inline ::= name (inline-space? "." inline-space? name)*
 # after_int(hole_text, NOTHING, NOTHING), inline
-after-int-hole-text-nothing-nothing-inline ::= "." inline-space? name | "." inline-space? after-int-word inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | "[" inline-space? expr-hole-text-nothing-nothing-inline inline-space? "]"
+after-int-hole-text-nothing-nothing-inline ::= "." inline-space? name | "." inline-space? after-int-word line-space? arguments-hole-text-inline (line-space? "for" inline-space name)?
 # atom(hole_text, NOTHING, NOTHING), inline
-atom-hole-text-nothing-nothing-inline ::= hole-text | literal-hole-text-nothing-nothing-inline | name | "history" | "presence" | call-hole-text-nothing-nothing-inline | aggregate-hole-text-nothing-nothing-inline | "[" (inline-space? full-hole-text-inline (inline-space? "," inline-space? full-hole-text-inline)*)? inline-space? "]" | "(" inline-space? full-hole-text-inline inline-space? ")"
+atom-hole-text-nothing-nothing-inline ::= hole-text | literal-hole-text-nothing-nothing-inline | name | "history" | "presence" | call-hole-text-nothing-nothing-inline | aggregate-hole-text-nothing-nothing-inline | bracketed-hole-text-inline
 hole-text ::= "\\\"" (text-char | "\\" [nt])* "\\\""
 # literal(hole_text, NOTHING, NOTHING), inline
 literal-hole-text-nothing-nothing-inline ::= "true" | "false" | "anyone" | "none" | "some" inline-space? "(" inline-space? expr-hole-text-nothing-nothing-inline inline-space? ")"
 # call(hole_text, NOTHING, NOTHING), inline
-call-hole-text-nothing-nothing-inline ::= call-word inline-space? arguments-hole-text-inline
+call-hole-text-nothing-nothing-inline ::= call-word line-space? arguments-hole-text-inline
 call-word ::= [A-Z_j-kqw-z] call-word-1 | [a] call-word-2 | [b] call-word-3 | [c] call-word-4 | [d] call-word-5 | [e] call-word-6 | [f] call-word-7 | [g] call-word-8 | [h] call-word-9 | [i] call-word-10 | [l] call-word-11 | [m] call-word-12 | [n] call-word-13 | [o] call-word-14 | [p] call-word-15 | [r] call-word-16 | [s] call-word-17 | [t] call-word-18 | [u] call-word-19 | [v] call-word-20
 call-word-1 ::= ([0-9A-Z_a-z] call-word-1)?
 call-word-2 ::= ([0-9A-Z_a-eg-kmo-rt-z] call-word-1 | [f] call-word-21 | [l] call-word-22 | [n] call-word-23 | [s] call-word-24)?
@@ -521,17 +523,21 @@ call-word-18 ::= ([0-9A-Z_a-df-qs-z] call-word-1 | [e] call-word-57 | [r] call-w
 call-word-57 ::= ([0-9A-Z_a-km-rt-z] call-word-1 | [l] call-word-89 | [s] call-word-41)?
 call-word-58 ::= ([0-9A-Z_a-tv-z] call-word-1 | [u] call-word-59)?
 # aggregate(hole_text, NOTHING, NOTHING), inline
-aggregate-hole-text-nothing-nothing-inline ::= "fold" inline-space? "(" inline-space? full-hole-text-inline inline-space? "," inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space? "," inline-space? name inline-space "in" inline-space expr-hole-text-nothing-nothing-inline inline-space? "}" | "sum" inline-space? "(" inline-space? full-hole-text-inline (inline-space? "," inline-space? full-hole-text-inline)? inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-nothing-nothing-inline (inline-space "where" inline-space expr-hole-text-nothing-nothing-inline)? inline-space? "}" | ("map" | "count" | "mean") inline-space? "(" inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-nothing-nothing-inline (inline-space "where" inline-space expr-hole-text-nothing-nothing-inline)? inline-space? "}" | ("first" | "last") inline-space? "(" inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-nothing-nothing-inline inline-space? "}" (line-space? "by" inline-space name)?
+aggregate-hole-text-nothing-nothing-inline ::= "fold" line-space? "(" inline-space? full-hole-text-inline inline-space? "," inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space? "," inline-space? name inline-space "in" inline-space expr-hole-text-nothing-nothing-inline inline-space? "}" | "sum" line-space? "(" inline-space? full-hole-text-inline (inline-space? "," inline-space? full-hole-text-inline)? inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-nothing-nothing-inline (inline-space "where" inline-space expr-hole-text-nothing-nothing-inline)? inline-space? "}" | ("map" | "count" | "mean") line-space? "(" inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-nothing-nothing-inline (inline-space "where" inline-space expr-hole-text-nothing-nothing-inline)? inline-space? "}" | ("first" | "last") line-space? "(" inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-nothing-nothing-inline inline-space? "}" (line-space? "by" inline-space name)?
+# bracketed(hole_text), inline
+bracketed-hole-text-inline ::= "[" (inline-space? (full-hole-text-inline (inline-space? "," inline-space? full-hole-text-inline)* | entry-hole-text-inline (inline-space? "," inline-space? entry-hole-text-inline)* | ":"))? inline-space? "]" | "(" inline-space? full-hole-text-inline (inline-space? "," inline-space? full-hole-text-inline)* inline-space? ")"
+# entry(hole_text), inline
+entry-hole-text-inline ::= full-hole-text-inline inline-space? ":" inline-space? full-hole-text-inline
 # pattern, inline
 pattern-inline ::= "none" | "some" (inline-space? "(" inline-space? name inline-space? ")")? | qname-inline
 # member(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-member-hole-text-record-bare-aggregate-inline ::= (name | "history" | "presence") (inline-space? ("." inline-space? name | "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]"))* inline-space? "." inline-space? name | "(" inline-space? member-hole-text-record-bare-aggregate-inline inline-space? ")"
+member-hole-text-record-bare-aggregate-inline ::= (name | "history" | "presence") (inline-space? "." inline-space? name | line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]")* inline-space? "." inline-space? name | "(" inline-space? member-hole-text-record-bare-aggregate-inline inline-space? ")"
 # or(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 or-hole-text-record-bare-aggregate-inline ::= and-hole-text-record-bare-aggregate-inline (inline-space "or" inline-space and-hole-text-record-bare-aggregate-inline)*
 # and(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 and-hole-text-record-bare-aggregate-inline ::= compare-hole-text-record-bare-aggregate-inline (inline-space "and" inline-space compare-hole-text-record-bare-aggregate-inline)*
 # compare(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-compare-hole-text-record-bare-aggregate-inline ::= bits-or-hole-text-record-bare-aggregate-inline (inline-space? ("==" inline-space? | "!=" inline-space? | "<=" inline-space? | ">=" inline-space? | "<" inline-space | ">" inline-space?) bits-or-hole-text-record-bare-aggregate-inline | inline-space "is" inline-space pattern-inline | inline-space "in" (inline-space (name | "history" | "presence") (inline-space? ("." inline-space? name | "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]"))* inline-space? "." inline-space? name | inline-space? "(" inline-space? member-hole-text-record-bare-aggregate-inline inline-space? ")") (inline-space "as" (inline-space name | inline-space? "(" inline-space? name (inline-space? "," inline-space? name)* inline-space? ")"))?)*
+compare-hole-text-record-bare-aggregate-inline ::= bits-or-hole-text-record-bare-aggregate-inline (inline-space? ("==" inline-space? | "!=" inline-space? | "<=" inline-space? | ">=" inline-space? | "<" inline-space | ">" inline-space?) bits-or-hole-text-record-bare-aggregate-inline | inline-space "is" inline-space pattern-inline | inline-space "in" (inline-space (name | "history" | "presence") (inline-space? "." inline-space? name | line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]")* inline-space? "." inline-space? name | inline-space? "(" inline-space? member-hole-text-record-bare-aggregate-inline inline-space? ")") (inline-space "as" (inline-space name | inline-space? "(" inline-space? name (inline-space? "," inline-space? name)* inline-space? ")"))?)*
 # bits_or(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 bits-or-hole-text-record-bare-aggregate-inline ::= bits-xor-hole-text-record-bare-aggregate-inline (inline-space? "|" inline-space? bits-xor-hole-text-record-bare-aggregate-inline)*
 # bits_xor(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
@@ -549,13 +555,13 @@ unary-hole-text-record-bare-aggregate-inline ::= "not" (inline-space "not" inlin
 # prefixed(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 prefixed-hole-text-record-bare-aggregate-inline ::= "forgotten" (inline-space "not" inline-space unary-hole-text-record-bare-aggregate-inline | inline-space? "-" inline-space? unary-hole-text-record-bare-aggregate-inline | inline-space? "~" inline-space? unary-hole-text-record-bare-aggregate-inline | inline-space prefixed-hole-text-record-bare-aggregate-inline | inline-space postfix-hole-text-record-bare-aggregate-inline) | "preview" inline-space qname-inline (inline-space? arguments-hole-text-inline)? | "refusal" line-space qname-inline | "pending" inline-space qname-inline | "declassify" inline-space? "(" inline-space? expr-hole-text-record-bare-aggregate-inline (inline-space? "," inline-space? int)? inline-space? ")"
 # postfix(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-postfix-hole-text-record-bare-aggregate-inline ::= number-hole-text-record-bare-aggregate-inline | atom-hole-text-record-bare-aggregate-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? name inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)*
+postfix-hole-text-record-bare-aggregate-inline ::= number-hole-text-record-bare-aggregate-inline | atom-hole-text-record-bare-aggregate-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)*
 # number(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-number-hole-text-record-bare-aggregate-inline ::= int (line-space currency (inline-space? "." inline-space? name | inline-space? "." inline-space? name inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)* | inline-space? after-int-hole-text-record-bare-aggregate-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? name inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)*)? | duration (inline-space? "." inline-space? name | inline-space? "." inline-space? name inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)* | fraction (inline-space? after-int-hole-text-record-bare-aggregate-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? name inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)*)?
+number-hole-text-record-bare-aggregate-inline ::= int (line-space currency (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)* | line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)* | inline-space? after-int-hole-text-record-bare-aggregate-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)*)? | duration (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)* | fraction (line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)* | inline-space? after-int-hole-text-record-bare-aggregate-inline (inline-space? "." inline-space? name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline inline-space? "]")? | sized) inline-space? "]" line-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]" | line-space currency)*)?
 # after_int(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-after-int-hole-text-record-bare-aggregate-inline ::= "." inline-space? name | "." inline-space? after-int-word inline-space? arguments-hole-text-inline (line-space? "for" inline-space name)? | "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]"
+after-int-hole-text-record-bare-aggregate-inline ::= "." inline-space? name | "." inline-space? after-int-word line-space? arguments-hole-text-inline (line-space? "for" inline-space name)?
 # atom(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-atom-hole-text-record-bare-aggregate-inline ::= hole-text | literal-hole-text-record-bare-aggregate-inline | record-hole-text-inline | name | "history" | "presence" | call-hole-text-record-bare-aggregate-inline | bare-aggregate-hole-text-inline | aggregate-hole-text-record-bare-aggregate-inline | "[" (inline-space? full-hole-text-inline (inline-space? "," inline-space? full-hole-text-inline)*)? inline-space? "]" | "(" inline-space? full-hole-text-inline inline-space? ")"
+atom-hole-text-record-bare-aggregate-inline ::= hole-text | literal-hole-text-record-bare-aggregate-inline | record-hole-text-inline | name | "history" | "presence" | call-hole-text-record-bare-aggregate-inline | bare-aggregate-hole-text-inline | aggregate-hole-text-record-bare-aggregate-inline | bracketed-hole-text-inline
 # literal(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 literal-hole-text-record-bare-aggregate-inline ::= "true" | "false" | "anyone" | "none" | "some" inline-space? "(" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? ")"
 # record(hole_text), inline
@@ -566,28 +572,32 @@ record-name-inline ::= name inline-space? "." (inline-space? name inline-space? 
 record-field-hole-text-inline ::= name inline-space? ":" inline-space? full-hole-text-inline
 inline-new-line ::= [\t ]* [\n\r] [\t-\n\r ]*
 # call(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-call-hole-text-record-bare-aggregate-inline ::= call-word inline-space? arguments-hole-text-inline
+call-hole-text-record-bare-aggregate-inline ::= call-word line-space? arguments-hole-text-inline
 # bare_aggregate(hole_text), inline
-bare-aggregate-hole-text-inline ::= aggregate-name inline-space? arguments-hole-text-inline
+bare-aggregate-hole-text-inline ::= aggregate-name line-space? arguments-hole-text-inline
 aggregate-name ::= "fold" | "map" | "sum" | "count" | "mean" | "first" | "last"
 # aggregate(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-aggregate-hole-text-record-bare-aggregate-inline ::= "fold" inline-space? "(" inline-space? full-hole-text-inline inline-space? "," inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space? "," inline-space? name inline-space "in" inline-space expr-hole-text-record-bare-aggregate-inline inline-space? "}" | "sum" inline-space? "(" inline-space? full-hole-text-inline (inline-space? "," inline-space? full-hole-text-inline)? inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-record-bare-aggregate-inline (inline-space "where" inline-space expr-hole-text-record-bare-aggregate-inline)? inline-space? "}" | ("map" | "count" | "mean") inline-space? "(" inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-record-bare-aggregate-inline (inline-space "where" inline-space expr-hole-text-record-bare-aggregate-inline)? inline-space? "}" | ("first" | "last") inline-space? "(" inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-record-bare-aggregate-inline inline-space? "}" (line-space? "by" inline-space name)?
+aggregate-hole-text-record-bare-aggregate-inline ::= "fold" line-space? "(" inline-space? full-hole-text-inline inline-space? "," inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space? "," inline-space? name inline-space "in" inline-space expr-hole-text-record-bare-aggregate-inline inline-space? "}" | "sum" line-space? "(" inline-space? full-hole-text-inline (inline-space? "," inline-space? full-hole-text-inline)? inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-record-bare-aggregate-inline (inline-space "where" inline-space expr-hole-text-record-bare-aggregate-inline)? inline-space? "}" | ("map" | "count" | "mean") line-space? "(" inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-record-bare-aggregate-inline (inline-space "where" inline-space expr-hole-text-record-bare-aggregate-inline)? inline-space? "}" | ("first" | "last") line-space? "(" inline-space? full-hole-text-inline inline-space? ")" inline-space? "{" inline-space? name inline-space "in" inline-space expr-hole-text-record-bare-aggregate-inline inline-space? "}" (line-space? "by" inline-space name)?
 # literal(text, NOTHING, NOTHING)
 literal-text-nothing-nothing ::= "true" | "false" | "anyone" | "none" | "some" space? "(" space? expr-text-nothing-nothing space? ")"
 # call(text, NOTHING, NOTHING)
-call-text-nothing-nothing ::= call-word space? arguments-text
+call-text-nothing-nothing ::= call-word line-space? arguments-text
 # aggregate(text, NOTHING, NOTHING)
-aggregate-text-nothing-nothing ::= "fold" space? "(" space? full-text space? "," space? full-text space? ")" space? "{" space? name space? "," space? name space "in" space expr-text-nothing-nothing space? "}" | "sum" space? "(" space? full-text (space? "," space? full-text)? space? ")" space? "{" space? name space "in" space expr-text-nothing-nothing (space "where" space expr-text-nothing-nothing)? space? "}" | ("map" | "count" | "mean") space? "(" space? full-text space? ")" space? "{" space? name space "in" space expr-text-nothing-nothing (space "where" space expr-text-nothing-nothing)? space? "}" | ("first" | "last") space? "(" space? full-text space? ")" space? "{" space? name space "in" space expr-text-nothing-nothing space? "}" (line-space? "by" space name)?
+aggregate-text-nothing-nothing ::= "fold" line-space? "(" space? full-text space? "," space? full-text space? ")" space? "{" space? name space? "," space? name space "in" space expr-text-nothing-nothing space? "}" | "sum" line-space? "(" space? full-text (space? "," space? full-text)? space? ")" space? "{" space? name space "in" space expr-text-nothing-nothing (space "where" space expr-text-nothing-nothing)? space? "}" | ("map" | "count" | "mean") line-space? "(" space? full-text space? ")" space? "{" space? name space "in" space expr-text-nothing-nothing (space "where" space expr-text-nothing-nothing)? space? "}" | ("first" | "last") line-space? "(" space? full-text space? ")" space? "{" space? name space "in" space expr-text-nothing-nothing space? "}" (line-space? "by" space name)?
+# bracketed(text)
+bracketed-text ::= "[" (space? (full-text (space? "," space? full-text)* | entry-text (space? "," space? entry-text)* | ":"))? space? "]" | "(" space? full-text (space? "," space? full-text)* space? ")"
+# entry(text)
+entry-text ::= full-text space? ":" space? full-text
 space-after-slash ::= [\t-\n\r ] ([\t-\n\r ] | comment)*
 pattern ::= "none" | "some" (space? "(" space? name space? ")")? | qname
 # member(text, record(text), bare_aggregate(text))
-member-text-record-bare-aggregate ::= (name | "history" | "presence") (space? ("." space? name | "[" space? expr-text-record-bare-aggregate space? "]"))* space? "." space? name | "(" space? member-text-record-bare-aggregate space? ")"
+member-text-record-bare-aggregate ::= (name | "history" | "presence") (space? "." space? name | line-space? "[" space? expr-text-record-bare-aggregate space? "]")* space? "." space? name | "(" space? member-text-record-bare-aggregate space? ")"
 # or(text, record(text), bare_aggregate(text))
 or-text-record-bare-aggregate ::= and-text-record-bare-aggregate (space "or" space and-text-record-bare-aggregate)*
 # and(text, record(text), bare_aggregate(text))
 and-text-record-bare-aggregate ::= compare-text-record-bare-aggregate (space "and" space compare-text-record-bare-aggregate)*
 # compare(text, record(text), bare_aggregate(text))
-compare-text-record-bare-aggregate ::= bits-or-text-record-bare-aggregate (space? ("==" space? | "!=" space? | "<=" space? | ">=" space? | "<" space | ">" space?) bits-or-text-record-bare-aggregate | space "is" space pattern | space "in" (space (name | "history" | "presence") (space? ("." space? name | "[" space? expr-text-record-bare-aggregate space? "]"))* space? "." space? name | space? "(" space? member-text-record-bare-aggregate space? ")") (space "as" (space name | space? "(" space? name (space? "," space? name)* space? ")"))?)*
+compare-text-record-bare-aggregate ::= bits-or-text-record-bare-aggregate (space? ("==" space? | "!=" space? | "<=" space? | ">=" space? | "<" space | ">" space?) bits-or-text-record-bare-aggregate | space "is" space pattern | space "in" (space (name | "history" | "presence") (space? "." space? name | line-space? "[" space? expr-text-record-bare-aggregate space? "]")* space? "." space? name | space? "(" space? member-text-record-bare-aggregate space? ")") (space "as" (space name | space? "(" space? name (space? "," space? name)* space? ")"))?)*
 # bits_or(text, record(text), bare_aggregate(text))
 bits-or-text-record-bare-aggregate ::= bits-xor-text-record-bare-aggregate (space? "|" space? bits-xor-text-record-bare-aggregate)*
 # bits_xor(text, record(text), bare_aggregate(text))
@@ -605,13 +615,13 @@ unary-text-record-bare-aggregate ::= "not" (space "not" space unary-text-record-
 # prefixed(text, record(text), bare_aggregate(text))
 prefixed-text-record-bare-aggregate ::= "forgotten" (space "not" space unary-text-record-bare-aggregate | space? "-" space? unary-text-record-bare-aggregate | space? "~" space? unary-text-record-bare-aggregate | space prefixed-text-record-bare-aggregate | space postfix-text-record-bare-aggregate) | "preview" space qname (space? arguments-text)? | "refusal" line-space qname | "pending" space qname | "declassify" space? "(" space? expr-text-record-bare-aggregate (space? "," space? int)? space? ")"
 # postfix(text, record(text), bare_aggregate(text))
-postfix-text-record-bare-aggregate ::= number-text-record-bare-aggregate | atom-text-record-bare-aggregate (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)*
+postfix-text-record-bare-aggregate ::= number-text-record-bare-aggregate | atom-text-record-bare-aggregate (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)*
 # number(text, record(text), bare_aggregate(text))
-number-text-record-bare-aggregate ::= int (line-space currency (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)* | space? after-int-text-record-bare-aggregate (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)*)? | duration (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)* | fraction (space? after-int-text-record-bare-aggregate (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)*)?
+number-text-record-bare-aggregate ::= int (line-space currency (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)* | line-space? "[" space? expr-text-record-bare-aggregate space? "]" (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)* | space? after-int-text-record-bare-aggregate (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)*)? | duration (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)* | fraction (line-space? "[" space? expr-text-record-bare-aggregate space? "]" (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)* | space? after-int-text-record-bare-aggregate (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)*)?
 # after_int(text, record(text), bare_aggregate(text))
-after-int-text-record-bare-aggregate ::= "." space? name | "." space? after-int-word space? arguments-text (line-space? "for" space name)? | "[" space? expr-text-record-bare-aggregate space? "]"
+after-int-text-record-bare-aggregate ::= "." space? name | "." space? after-int-word line-space? arguments-text (line-space? "for" space name)?
 # atom(text, record(text), bare_aggregate(text))
-atom-text-record-bare-aggregate ::= text | literal-text-record-bare-aggregate | record-text | name | "history" | "presence" | call-text-record-bare-aggregate | bare-aggregate-text | aggregate-text-record-bare-aggregate | "[" (space? full-text (space? "," space? full-text)*)? space? "]" | "(" space? full-text space? ")"
+atom-text-record-bare-aggregate ::= text | literal-text-record-bare-aggregate | record-text | name | "history" | "presence" | call-text-record-bare-aggregate | bare-aggregate-text | aggregate-text-record-bare-aggregate | bracketed-text
 # literal(text, record(text), bare_aggregate(text))
 literal-text-record-bare-aggregate ::= "true" | "false" | "anyone" | "none" | "some" space? "(" space? expr-text-record-bare-aggregate space? ")"
 # record(text)
@@ -621,11 +631,11 @@ record-name ::= name space? "." (space? name space? ".")* space? capital-name | 
 record-field-text ::= name space? ":" space? full-text
 new-line ::= [\t ]* ([\n\r] | comment) ([\t-\n\r ] | comment)*
 # call(text, record(text), bare_aggregate(text))
-call-text-record-bare-aggregate ::= call-word space? arguments-text
+call-text-record-bare-aggregate ::= call-word line-space? arguments-text
 # bare_aggregate(text)
-bare-aggregate-text ::= aggregate-name space? arguments-text
+bare-aggregate-text ::= aggregate-name line-space? arguments-text
 # aggregate(text, record(text), bare_aggregate(text))
-aggregate-text-record-bare-aggregate ::= "fold" space? "(" space? full-text space? "," space? full-text space? ")" space? "{" space? name space? "," space? name space "in" space expr-text-record-bare-aggregate space? "}" | "sum" space? "(" space? full-text (space? "," space? full-text)? space? ")" space? "{" space? name space "in" space expr-text-record-bare-aggregate (space "where" space expr-text-record-bare-aggregate)? space? "}" | ("map" | "count" | "mean") space? "(" space? full-text space? ")" space? "{" space? name space "in" space expr-text-record-bare-aggregate (space "where" space expr-text-record-bare-aggregate)? space? "}" | ("first" | "last") space? "(" space? full-text space? ")" space? "{" space? name space "in" space expr-text-record-bare-aggregate space? "}" (line-space? "by" space name)?
+aggregate-text-record-bare-aggregate ::= "fold" line-space? "(" space? full-text space? "," space? full-text space? ")" space? "{" space? name space? "," space? name space "in" space expr-text-record-bare-aggregate space? "}" | "sum" line-space? "(" space? full-text (space? "," space? full-text)? space? ")" space? "{" space? name space "in" space expr-text-record-bare-aggregate (space "where" space expr-text-record-bare-aggregate)? space? "}" | ("map" | "count" | "mean") line-space? "(" space? full-text space? ")" space? "{" space? name space "in" space expr-text-record-bare-aggregate (space "where" space expr-text-record-bare-aggregate)? space? "}" | ("first" | "last") line-space? "(" space? full-text space? ")" space? "{" space? name space "in" space expr-text-record-bare-aggregate space? "}" (line-space? "by" space name)?
 was ::= "was" space qname (space? "," space? qname)*
 replica ::= "replica" space name space "of" space qname space? "=" space? value (space was)?
 record-declaration ::= "record" space name (space "of" space qname)? (space was)? space? "{" (space? fields)? space? "}"
@@ -1056,15 +1066,15 @@ effect ::= "effect" space name space? parameters (space? "->" space? type)? (spa
 effect-clause ::= "locks" space qname (space? "[" space? name space? "]")? | "reads" space qname (space? "[" space? value space? "]")? | purposes | "outside" space "tenant" | "across" space "tenants" | "commits" space size | "waits" space duration
 size ::= int "." ("kib" | "mib")
 statements ::= "{" (space? statement (new-line statement | line-space statement-on-line)*)? space? "}"
-statement ::= keyword-statement | for-statement | named-statement-statement-name-text
-keyword-statement ::= "allow" space value | "reject" space? text | "forget" space value | after | "stop" space qname space? arguments-text | "drop" space path-statement-name | "at" space duration space? statements | "gate" space name space "key" space? plain space? statements | "queue" space name space "full" space? statements | "let" space name space? "=" space? (value | acting-name) | if-statement | "session" space name | "close" space "session" space name | "database" line-space qname (space "from" space? plain | space? plain) | tell | "expect" space ("failure" space qname | "reject" space? plain | value)
+statement ::= keyword-statement | for-statement | named-statement-statement-name-line-start
+keyword-statement ::= "allow" space value | "reject" space? text | "forget" space value | after | "stop" space qname space? arguments-text | "drop" space path-statement-name | "at" space duration space? statements | "gate" space name space "key" space? plain space? statements | "queue" space name space "full" space? statements | "let" (space name | space? "(" space? name space? "," space? name (space? "," space? name)* space? ")") space? "=" space? (value | acting-name) | if-statement | "session" space name | "close" space "session" space name | "database" line-space qname (space "from" space? plain | space? plain) | tell | "expect" space ("failure" space qname | "reject" space? plain | value)
 after ::= "after" space duration space qname space? arguments-text (space? "in" space postfix-text-record-bare-aggregate)? (space "key" space leading-text-record-bare-aggregate-statement-name-text)? (space "then" space qname space? arguments-text)? (space "else" space qname space? arguments-text)?
 # leading(text, record(text), bare_aggregate(text), statement_name, text)
 leading-text-record-bare-aggregate-statement-name-text ::= leading-and-text-record-bare-aggregate-statement-name-text (space "or" space and-text-record-bare-aggregate)*
 # leading_and(text, record(text), bare_aggregate(text), statement_name, text)
 leading-and-text-record-bare-aggregate-statement-name-text ::= leading-compare-text-record-bare-aggregate-statement-name-text (space "and" space compare-text-record-bare-aggregate)*
 # leading_compare(text, record(text), bare_aggregate(text), statement_name, text)
-leading-compare-text-record-bare-aggregate-statement-name-text ::= leading-bits-text-record-bare-aggregate-statement-name-text (space? ("==" space? | "!=" space? | "<=" space? | ">=" space? | "<" space | ">" space?) bits-or-text-record-bare-aggregate | space "is" space pattern | space "in" (space (name | "history" | "presence") (space? ("." space? name | "[" space? expr-text-record-bare-aggregate space? "]"))* space? "." space? name | space? "(" space? member-text-record-bare-aggregate space? ")") (space "as" (space name | space? "(" space? name (space? "," space? name)* space? ")"))?)*
+leading-compare-text-record-bare-aggregate-statement-name-text ::= leading-bits-text-record-bare-aggregate-statement-name-text (space? ("==" space? | "!=" space? | "<=" space? | ">=" space? | "<" space | ">" space?) bits-or-text-record-bare-aggregate | space "is" space pattern | space "in" (space (name | "history" | "presence") (space? "." space? name | line-space? "[" space? expr-text-record-bare-aggregate space? "]")* space? "." space? name | space? "(" space? member-text-record-bare-aggregate space? ")") (space "as" (space name | space? "(" space? name (space? "," space? name)* space? ")"))?)*
 # leading_bits(text, record(text), bare_aggregate(text), statement_name, text)
 leading-bits-text-record-bare-aggregate-statement-name-text ::= leading-xor-text-record-bare-aggregate-statement-name-text (space? "|" space? bits-xor-text-record-bare-aggregate)*
 # leading_xor(text, record(text), bare_aggregate(text), statement_name, text)
@@ -1078,7 +1088,7 @@ leading-sum-text-record-bare-aggregate-statement-name-text ::= leading-product-t
 # leading_product(text, record(text), bare_aggregate(text), statement_name, text)
 leading-product-text-record-bare-aggregate-statement-name-text ::= leading-unary-text-record-bare-aggregate-statement-name-text (space? ("*" | "/" | "%") space-after-slash? unary-text-record-bare-aggregate)*
 # leading_unary(text, record(text), bare_aggregate(text), statement_name, text)
-leading-unary-text-record-bare-aggregate-statement-name-text ::= "not" (space "not" space unary-text-record-bare-aggregate | space? "-" space? unary-text-record-bare-aggregate | space? "~" space? unary-text-record-bare-aggregate | space prefixed-text-record-bare-aggregate | space postfix-text-record-bare-aggregate) | "~" space? unary-text-record-bare-aggregate | prefixed-text-record-bare-aggregate | number-text-record-bare-aggregate | leading-atom-text-record-bare-aggregate-statement-name-text (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)*
+leading-unary-text-record-bare-aggregate-statement-name-text ::= "not" (space "not" space unary-text-record-bare-aggregate | space? "-" space? unary-text-record-bare-aggregate | space? "~" space? unary-text-record-bare-aggregate | space prefixed-text-record-bare-aggregate | space postfix-text-record-bare-aggregate) | "~" space? unary-text-record-bare-aggregate | prefixed-text-record-bare-aggregate | number-text-record-bare-aggregate | leading-atom-text-record-bare-aggregate-statement-name-text (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)*
 # leading_atom(text, record(text), bare_aggregate(text), statement_name, text)
 leading-atom-text-record-bare-aggregate-statement-name-text ::= text | literal-text-record-bare-aggregate | record-text | statement-name | "history" | "presence" | call-text-record-bare-aggregate | bare-aggregate-text | aggregate-text-record-bare-aggregate
 statement-name ::= [A-Z_jw-z] statement-name-1 | [k] statement-name-2 | [q] statement-name-3 | [a] statement-name-4 | [b] statement-name-5 | [c] statement-name-6 | [d] statement-name-7 | [e] statement-name-8 | [f] statement-name-9 | [g] statement-name-10 | [h] statement-name-11 | [i] statement-name-12 | [l] statement-name-13 | [m] statement-name-14 | [n] statement-name-15 | [o] statement-name-16 | [p] statement-name-17 | [r] statement-name-18 | [s] statement-name-19 | [t] statement-name-20 | [u] statement-name-21 | [v] statement-name-22
@@ -1215,24 +1225,46 @@ statement-name-57 ::= ([0-9A-Z_a-ln-z] statement-name-1 | [m] statement-name-61)
 statement-name-20 ::= ([0-9A-Z_a-df-gi-qs-z] statement-name-1 | [h] statement-name-58 | [e] statement-name-59 | [r] statement-name-60)?
 statement-name-59 ::= ([0-9A-Z_a-km-rt-z] statement-name-1 | [l] statement-name-92 | [s] statement-name-44)?
 # path(statement_name)
-path-statement-name ::= statement-name (space? path-step)* | ("key" | "then") (space? "." space? name (space? path-step)*)?
-path-step ::= "." space? name | "[" space? value space? "]"
+path-statement-name ::= statement-name (space? "." space? name | line-space? "[" space? value space? "]")* | ("key" | "then") (space? "." space? name (space? "." space? name | line-space? "[" space? value space? "]")*)?
 plain ::= "\"" (text-char | escape)* "\""
 # acting(name)
-acting-name ::= name (space? "." space? name)* space? arguments-text space? "as" space name (space "in" space postfix-text-record-bare-aggregate)?
+acting-name ::= name (space? "." space? name)* line-space? arguments-text space? "as" space name (space "in" space postfix-text-record-bare-aggregate)?
 if-statement ::= "if" space condition space? statements (space? "else" (space if-statement | space? statements))?
 condition ::= expr-text-nothing-nothing
 tell ::= "tell" space "go" space qname (space? arguments-text)? (space "in" space postfix-text-record-bare-aggregate)? | "tell" space ("back" | name) (line-space? plain)? (line-space? arguments-text)?
 for-statement ::= "for" space name space "in" space condition space "limit" space int space? statements
-# named_statement(statement_name, text)
-named-statement-statement-name-text ::= path-statement-name space? "<-" space? value | statement-name space? "=" space? value | leading-text-record-bare-aggregate-statement-name-text | acting-statement-name
+# named_statement(statement_name, line_start)
+named-statement-statement-name-line-start ::= path-statement-name space? "<-" space? value | statement-name space? "=" space? value | leading-text-record-bare-aggregate-statement-name-line-start | acting-statement-name
+# leading(text, record(text), bare_aggregate(text), statement_name, line_start)
+leading-text-record-bare-aggregate-statement-name-line-start ::= leading-and-text-record-bare-aggregate-statement-name-line-start (space "or" space and-text-record-bare-aggregate)*
+# leading_and(text, record(text), bare_aggregate(text), statement_name, line_start)
+leading-and-text-record-bare-aggregate-statement-name-line-start ::= leading-compare-text-record-bare-aggregate-statement-name-line-start (space "and" space compare-text-record-bare-aggregate)*
+# leading_compare(text, record(text), bare_aggregate(text), statement_name, line_start)
+leading-compare-text-record-bare-aggregate-statement-name-line-start ::= leading-bits-text-record-bare-aggregate-statement-name-line-start (space? ("==" space? | "!=" space? | "<=" space? | ">=" space? | "<" space | ">" space?) bits-or-text-record-bare-aggregate | space "is" space pattern | space "in" (space (name | "history" | "presence") (space? "." space? name | line-space? "[" space? expr-text-record-bare-aggregate space? "]")* space? "." space? name | space? "(" space? member-text-record-bare-aggregate space? ")") (space "as" (space name | space? "(" space? name (space? "," space? name)* space? ")"))?)*
+# leading_bits(text, record(text), bare_aggregate(text), statement_name, line_start)
+leading-bits-text-record-bare-aggregate-statement-name-line-start ::= leading-xor-text-record-bare-aggregate-statement-name-line-start (space? "|" space? bits-xor-text-record-bare-aggregate)*
+# leading_xor(text, record(text), bare_aggregate(text), statement_name, line_start)
+leading-xor-text-record-bare-aggregate-statement-name-line-start ::= leading-both-text-record-bare-aggregate-statement-name-line-start (space? "^" space? bits-and-text-record-bare-aggregate)*
+# leading_both(text, record(text), bare_aggregate(text), statement_name, line_start)
+leading-both-text-record-bare-aggregate-statement-name-line-start ::= leading-shift-text-record-bare-aggregate-statement-name-line-start (space? "&" space? shift-text-record-bare-aggregate)*
+# leading_shift(text, record(text), bare_aggregate(text), statement_name, line_start)
+leading-shift-text-record-bare-aggregate-statement-name-line-start ::= leading-sum-text-record-bare-aggregate-statement-name-line-start (space? ("<<" space | ">>" space?) sum-text-record-bare-aggregate)*
+# leading_sum(text, record(text), bare_aggregate(text), statement_name, line_start)
+leading-sum-text-record-bare-aggregate-statement-name-line-start ::= leading-product-text-record-bare-aggregate-statement-name-line-start (space? ("+" | "-") space? product-text-record-bare-aggregate)*
+# leading_product(text, record(text), bare_aggregate(text), statement_name, line_start)
+leading-product-text-record-bare-aggregate-statement-name-line-start ::= leading-unary-text-record-bare-aggregate-statement-name-line-start (space? ("*" | "/" | "%") space-after-slash? unary-text-record-bare-aggregate)*
+# leading_unary(text, record(text), bare_aggregate(text), statement_name, line_start)
+leading-unary-text-record-bare-aggregate-statement-name-line-start ::= "not" (space "not" space unary-text-record-bare-aggregate | space? "-" space? unary-text-record-bare-aggregate | space? "~" space? unary-text-record-bare-aggregate | space prefixed-text-record-bare-aggregate | space postfix-text-record-bare-aggregate) | "~" space? unary-text-record-bare-aggregate | prefixed-text-record-bare-aggregate | number-text-record-bare-aggregate | leading-atom-text-record-bare-aggregate-statement-name-line-start (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)*
+# leading_atom(text, record(text), bare_aggregate(text), statement_name, line_start)
+leading-atom-text-record-bare-aggregate-statement-name-line-start ::= line-start | literal-text-record-bare-aggregate | record-text | statement-name | "history" | "presence" | call-text-record-bare-aggregate | bare-aggregate-text | aggregate-text-record-bare-aggregate
+line-start ::= text | bracketed-text
 # acting(statement_name)
-acting-statement-name ::= statement-name (space? "." space? name)* space? arguments-text space? "as" space name (space "in" space postfix-text-record-bare-aggregate)?
+acting-statement-name ::= statement-name (space? "." space? name)* line-space? arguments-text space? "as" space name (space "in" space postfix-text-record-bare-aggregate)?
 statement-on-line ::= keyword-statement | named-statement-name-on-line-nothing
 # named_statement(name_on_line, NOTHING)
 named-statement-name-on-line-nothing ::= path-name-on-line space? "<-" space? value | name-on-line space? "=" space? value | leading-text-record-bare-aggregate-name-on-line-nothing | acting-name-on-line
 # path(name_on_line)
-path-name-on-line ::= name-on-line (space? path-step)* | ("key" | "then") (space? "." space? name (space? path-step)*)?
+path-name-on-line ::= name-on-line (space? "." space? name | line-space? "[" space? value space? "]")* | ("key" | "then") (space? "." space? name (space? "." space? name | line-space? "[" space? value space? "]")*)?
 name-on-line ::= [A-Z_] name-on-line-1 | [j-kuw-z] name-on-line-2 | [a] name-on-line-3 | [b] name-on-line-4 | [c] name-on-line-5 | [d] name-on-line-6 | [e] name-on-line-7 | [f] name-on-line-8 | [g] name-on-line-9 | [h] name-on-line-10 | [i] name-on-line-11 | [l] name-on-line-12 | [m] name-on-line-13 | [n] name-on-line-14 | [o] name-on-line-15 | [p] name-on-line-16 | [q] name-on-line-17 | [r] name-on-line-18 | [s] name-on-line-19 | [t] name-on-line-20 | [v] name-on-line-21
 name-on-line-1 ::= ([0-9A-Z_a-z] name-on-line-1)?
 name-on-line-2 ::= ([0-9A-Z_] name-on-line-1 | [a-z] name-on-line-22)?
@@ -1390,7 +1422,7 @@ leading-text-record-bare-aggregate-name-on-line-nothing ::= leading-and-text-rec
 # leading_and(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
 leading-and-text-record-bare-aggregate-name-on-line-nothing ::= leading-compare-text-record-bare-aggregate-name-on-line-nothing (space "and" space compare-text-record-bare-aggregate)*
 # leading_compare(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
-leading-compare-text-record-bare-aggregate-name-on-line-nothing ::= leading-bits-text-record-bare-aggregate-name-on-line-nothing (space? ("==" space? | "!=" space? | "<=" space? | ">=" space? | "<" space | ">" space?) bits-or-text-record-bare-aggregate | space "is" space pattern | space "in" (space (name | "history" | "presence") (space? ("." space? name | "[" space? expr-text-record-bare-aggregate space? "]"))* space? "." space? name | space? "(" space? member-text-record-bare-aggregate space? ")") (space "as" (space name | space? "(" space? name (space? "," space? name)* space? ")"))?)*
+leading-compare-text-record-bare-aggregate-name-on-line-nothing ::= leading-bits-text-record-bare-aggregate-name-on-line-nothing (space? ("==" space? | "!=" space? | "<=" space? | ">=" space? | "<" space | ">" space?) bits-or-text-record-bare-aggregate | space "is" space pattern | space "in" (space (name | "history" | "presence") (space? "." space? name | line-space? "[" space? expr-text-record-bare-aggregate space? "]")* space? "." space? name | space? "(" space? member-text-record-bare-aggregate space? ")") (space "as" (space name | space? "(" space? name (space? "," space? name)* space? ")"))?)*
 # leading_bits(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
 leading-bits-text-record-bare-aggregate-name-on-line-nothing ::= leading-xor-text-record-bare-aggregate-name-on-line-nothing (space? "|" space? bits-xor-text-record-bare-aggregate)*
 # leading_xor(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
@@ -1404,11 +1436,11 @@ leading-sum-text-record-bare-aggregate-name-on-line-nothing ::= leading-product-
 # leading_product(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
 leading-product-text-record-bare-aggregate-name-on-line-nothing ::= leading-unary-text-record-bare-aggregate-name-on-line-nothing (space? ("*" | "/" | "%") space-after-slash? unary-text-record-bare-aggregate)*
 # leading_unary(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
-leading-unary-text-record-bare-aggregate-name-on-line-nothing ::= "not" (space "not" space unary-text-record-bare-aggregate | space? "-" space? unary-text-record-bare-aggregate | space? "~" space? unary-text-record-bare-aggregate | space prefixed-text-record-bare-aggregate | space postfix-text-record-bare-aggregate) | "~" space? unary-text-record-bare-aggregate | prefixed-text-record-bare-aggregate | number-text-record-bare-aggregate | leading-atom-text-record-bare-aggregate-name-on-line-nothing (space? "." space? name | space? "." space? name space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" space? arguments-text (line-space? "for" space name)? | space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)*
+leading-unary-text-record-bare-aggregate-name-on-line-nothing ::= "not" (space "not" space unary-text-record-bare-aggregate | space? "-" space? unary-text-record-bare-aggregate | space? "~" space? unary-text-record-bare-aggregate | space prefixed-text-record-bare-aggregate | space postfix-text-record-bare-aggregate) | "~" space? unary-text-record-bare-aggregate | prefixed-text-record-bare-aggregate | number-text-record-bare-aggregate | leading-atom-text-record-bare-aggregate-name-on-line-nothing (space? "." space? name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type space? "]")? | capital-name (space? "[" space? type space? "]")? | sized) space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record-bare-aggregate space? "]" | line-space currency)*
 # leading_atom(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
 leading-atom-text-record-bare-aggregate-name-on-line-nothing ::= literal-text-record-bare-aggregate | record-text | name-on-line | "history" | "presence" | call-text-record-bare-aggregate | bare-aggregate-text | aggregate-text-record-bare-aggregate
 # acting(name_on_line)
-acting-name-on-line ::= name-on-line (space? "." space? name)* space? arguments-text space? "as" space name (space "in" space postfix-text-record-bare-aggregate)?
+acting-name-on-line ::= name-on-line (space? "." space? name)* line-space? arguments-text space? "as" space name (space "in" space postfix-text-record-bare-aggregate)?
 flow ::= "flow" space name space? "(" space? qname (space? "," space? name space? ":" space? type)* space? ")" space? "as" space qname (space "limit" space int)? (space "from" space "end")? (space flow-clause)*
 flow-clause ::= "where" space value | "sort" space name (space ("desc" | "asc"))?
 secret ::= "secret" space name space? "=" space? secret-source (space was)?

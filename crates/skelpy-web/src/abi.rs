@@ -77,6 +77,12 @@ pub extern "C" fn output() -> usize {
     OUTPUT.with_borrow(|output| output.as_ptr() as usize)
 }
 
+/// The time zones, their names and their offsets, for a program whose window reads one, before the window is made.
+#[unsafe(no_mangle)]
+pub extern "C" fn zones(len: u32) {
+    skelpy_core::zones::give(Reader::take(len).text());
+}
+
 /// The window made: the seed of its calls' ids, and what a page loaded again kept for it.
 #[unsafe(no_mangle)]
 pub extern "C" fn start(len: u32) {

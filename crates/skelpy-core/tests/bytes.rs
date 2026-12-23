@@ -26,6 +26,19 @@ fn text(value: &Value) -> String {
         Value::Fixed(n) => format!("{}({})", n.width().name(), n.show()),
         Value::Decimal(n) => format!("decimal({})", n.show()),
         Value::Float(n) => format!("float({})", n.show()),
+        Value::Time(at) => format!("time({at})"),
+        Value::Duration(ms) => format!("duration({ms})"),
+        Value::Date(day) => format!("date({})", day.show()),
+        Value::Zoned(at) => format!("zoned({}, {})", at.at, quoted(&at.zone.name())),
+        Value::Bytes(_) => format!("bytes({})", value.show()),
+        Value::Tuple(items) => format!("tuple({})", list(&mut items.iter().map(text))),
+        Value::Map(map) => {
+            format!(
+                "map({})",
+                list(&mut map.iter().map(|(key, item)| format!("{}: {}", text(key.value()), text(item))))
+            )
+        }
+        Value::Set(set) => format!("set({})", list(&mut set.iter().map(|(key, ())| text(key.value())))),
         Value::Text(s) => quoted(s),
         Value::Id(_) => format!("#{}", value.key()),
         Value::Money { amount, currency } => format!("money({amount}, {})", quoted(currency.as_str())),

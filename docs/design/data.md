@@ -1,0 +1,71 @@
+# Kinds of data
+
+Status: built, on main and not released yet, step D2 of the [foundation roadmap](../foundation-roadmap.md). The [reference](../reference.md#types) says how each kind is written, and [the bytes of a value](../spec/values.md) how each is kept.
+
+A program has records, lists, and options, and a `Time` that is a count of milliseconds. A table of prices by code, the people already greeted, the bytes of a frame, two values given back together, a day of the calendar, and nine in the morning in Rome need kinds of their own. Each keeps what every value of Skelpy keeps: one form, so two equal values are the same bytes; an order that is the same on every machine; and nothing of the machine it runs on, the calendar and the zones among it.
+
+## The kinds
+
+| Kind | What it holds |
+| --- | --- |
+| `Time` | An instant, to the millisecond |
+| `Duration` | A length of time, to the millisecond, before zero or after it |
+| `Date` | A day of the calendar, from the year 1 to the year 9999 |
+| `Zoned` | An instant and the zone it is read in |
+| `Bytes` | Bytes, any number of them |
+| `(A, B)` | A tuple: two values or more, each of its kind, in order |
+| `Map[K, V]` | A value for each key, in the order of the keys |
+| `Set[T]` | Values, each once, in their order |
+
+## Time
+
+**A `Time` is a kind of its own, and no longer an `Int` under another name.** It was one in the value a program ran on, in the log, and in a text, which showed `1766488320000`. Now a text shows `2025-12-23T11:12:00.000Z`, a tool that prints a value says the instant, and a `Time` is not taken for a number from outside.
+
+**A `Duration` is what lies between two `Time`s.** `10.min` is one, where it was an `Int` of milliseconds:
+
+| Form | Gives |
+| --- | --- |
+| `time - time` | A `Duration` |
+| `time + d`, `time - d` | A `Time` |
+| `d + d`, `d - d`, `-d` | A `Duration` |
+| `d * n`, `n * d`, `d / n`, with `n` an `Int` | A `Duration`, a division toward zero |
+| `d / d` | An `Int`, how many whole times: `(now - made) / 1.min` is the minutes |
+| `d % d` | A `Duration`, what is left |
+
+The units are `ms`, `s`, `min`, `hour` or `hours`, `day` or `days`, and `year` or `years`: a day of a `Duration` is 24 hours and a year 365 days, as they were. A `Duration` is shown by its units, `1d 2h 30min`, and read back by `Duration.parse`; `abs()` is it without its sign. `Time.parse("2026-12-25T09:30:00+01:00")` reads an instant with its zone into an `Option`. `Time.epoch` is the start of 1970, so the milliseconds of a time are `(t - Time.epoch) / 1.ms`, and `Time.epoch + n * 1.ms` is the time of a number.
+
+**What already runs goes on.** A program that moved a `Time` by an `Int` does not compile, and is told the form. A log written before has its `Time`s as whole numbers; they are read as `Time`s where the program, or the step of a `migrate` that reads the row, says a `Time` is.
+
+## The calendar
+
+A `Date` is a day and has no hour and no zone, a birthday, the day a bill is due. `Date.of(2026, 12, 25)` makes one, and does not compile when the three are written and are no day; `Date.parse("2026-12-25")` gives an `Option`. A `Date` moves by an `Int` of days, `due + 30`, and two are that many days apart: a day of the calendar is not 24 hours where a clock is put back. `plus_months(n)` and `plus_years(n)` keep the day of the month, or take the last day of a month that is shorter. `year()`, `month()`, `day()`, and `weekday()`, 1 for Monday to 7, are `Int`s.
+
+**A `Zoned` is a time in a zone.** `now.in_zone("Europe/Rome")` reads an instant there: its `date()`, `hour()`, `minute()`, `second()`, `weekday()`, its `offset()` from UTC, a `Duration`, its `zone()`, a `Text`, and its `time()`. `day.at("09:30", "Europe/Rome")` is that hour of a day there, as `every 1.day at "09:30" in "Europe/Rome"` reads it: an hour a clock skips is the one after the gap, and one it shows twice is the first. `day.start("Europe/Rome")` is the first instant of the day there. A `Zoned` moves by a `Duration` of time that passes, and by `plus_days(n)`, `plus_months(n)`, and `plus_years(n)` of the calendar, at the same hour. Two are ordered by their instant, and equal when their zone is one too. A zone is a name of the time-zone database or an offset, `+01:00`; one that is written and is neither does not compile, and one that is worked out and is neither stops the effect.
+
+**The zones are in the binary**, their names and their offsets from 1970 to 2100, so the same program gives the same hour on every machine and on a replay. A window is given them only when its program reads a zone in it, keeps a `Zoned`, or is sent one.
+
+## Bytes
+
+`Bytes.of_hex(t)` and `Bytes.of_base64(t)` read a text into an `Option[Bytes]`, `Bytes.of(list)` takes a `List[u8]`, and `text.bytes()` gives its bytes in UTF-8. `length()`, `b[i]`, an `Option[u8]`, `slice(from, to)`, `+`, `list()`, `hex()`, `base64()`, and `text()`, an `Option[Text]` of bytes that are UTF-8. A text shows them in hex.
+
+## Tuples
+
+`(1, "tea")` is one, of the kind `(Int, Text)`, and `pair.0` and `pair.1` are what it holds. `let (count, name) = pair`, in an effect or a test, names each. A tuple is for what a pure gives back together or a key made of two; what is kept has names, and is a record.
+
+## Maps and sets
+
+`["tea": 250, "cocoa": 400]` is a `Map[Text, Int]`, `[:]` an empty one, and `Map.of(pairs)` makes one of a list of pairs, the last of a key given twice. `m[key]` is an `Option`; `with(k, v)` and `without(k)` give another map, and share all they did not change, so a change of a large one costs the logarithm of its size; `has(k)`, `length()`, `keys()`, `values()`, and `entries()`, a list of pairs. `a + b` is both, the right one's where a key is in both.
+
+`Set.of([1, 2, 3])` is a `Set[Int]`: `has(x)`, `with(x)`, `without(x)`, `length()`, `list()`, and `|`, `&`, and `-` for what is in either, in both, and in the left one alone; `a.within(b)` whether all of one is in the other.
+
+A key, and what a set holds, is a value that is equal or not to another whole: a number, a `Text`, a `Bool`, an `Id`, a `Time`, a `Duration`, a `Date`, an amount, `Bytes`, a tag, or a tuple of these. They are kept in their order, a number by its value, a `Text` by its characters, a tag by its name, so a map has one form whatever the order it was made in.
+
+**A map is a value, and a collection is where rows are kept.** A `shared` map is one value, written whole and read whole, for a table a program keeps small; rows that many people change are a `List` of records with an `Id`, which is locked, sent, and logged row by row. So a `shared` map does not hold a record, and a screen reads one as any value: `s-for="entry in prices.entries()"`.
+
+## Where they go
+
+- **The bytes of a value** gain kinds 20 to 27, and with those of the numbers they are of the log's format 6.
+- **JSON.** A `Time` and a `Duration` are their milliseconds, as a `Time` was; a `Date` and a `Zoned` their text; `Bytes` base64; a tuple and a set an array; a map an object, each key named by its own JSON as a text, `"2"` or `"[\"a\",1]"`, so no two are one.
+- **Databases.** A `Date` is read from a `date`, `Bytes` from `bytea`, a `BLOB`, or a `VARBINARY`, a `Duration` from a number of milliseconds as a `Time` may be. A tuple, a map, a set, and a `Zoned` are no column, and neither is a time kept without its zone, which is no instant.
+- **An address of a screen** holds a `Date`, a `Time`, and a `Duration`; a map, a set, a tuple, and bytes are not part of one.
+- **A person's value** forgotten is read as the empty one of its kind: no bytes, an empty map or set, and no time for a `Duration`. A `Time`, a `Date`, a `Zoned`, and a tuple have no empty value, and show as nothing.

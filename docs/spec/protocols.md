@@ -43,6 +43,13 @@ address with the first 12 hex digits of the SHA-256 of its bytes. Both are sent 
 `Accept-Encoding` takes, Brotli first, then gzip, compressed once as the server was built; `/runtime.js` is never kept
 by a cache, and the module is kept a year, since its address changes with its bytes.
 
+The module holds no time zones. A page whose program's window may read one, since a `Zoned` is in a record, a shared
+value, or a parameter of an effect, or is worked out outside the effects, says where they are in the `data-zones` of the
+`<script>` of `/runtime.js`: `/zones.<hash>.txt`, with the first 12 hex digits of the SHA-256 of its bytes, a text of a
+line for each zone, its name and when its offset changes from 1970 to 2100, compressed and kept as the module is. The
+runtime asks for it beside the module, and gives it to the window before the first frame is read. Any other page says no
+`data-zones`, and its window asks for none.
+
 ## A window
 
 A window is the page of the server, which loads `/runtime.js`, and its socket. The person of a window is the device's,
@@ -110,7 +117,7 @@ browser's history moves: `push`, `back`, `restore`, or `replace`; one sent after
 | `text` | `parts`: each `{k: "lit", s}` or `{k: "expr", e}` |
 | `if` | `cond`, `then`, `else` |
 | `for` | `item`, `flow`, `args`, `key`, `source`, `children` |
-| `el` | `tag`, `attrs` (each `{name, parts, bound}`), `on` (each `{event, action, when}`), `model` (`{name, kind}`, or none), `scroll`, `form`, `live`, `resets` (each `{name, init}`), `children` |
+| `el` | `tag`, `attrs` (each `{name, parts, bound}`), `on` (each `{event, action, when}`), `model` (`{name, kind}`, or none, `kind` being `Text`, the name of a kind of number, `Date`, or `Duration`, by which the window reads what is typed), `scroll`, `form`, `live`, `resets` (each `{name, init}`), `children` |
 | `given` | `owns` (each `{name, init}`), `children`: a component's own values, which the window keeps for it |
 | `widget` | `name`, `address`, `props` (each `{name, expr}`), `on` (each `{event, params, action}`), `attrs` |
 
@@ -120,6 +127,7 @@ a record whose `k` is its kind, as the parser reads it:
 | `k` | Fields |
 | --- | --- |
 | `int`, `text`, `bool` | `n`, `s`, `v` |
+| `number` | `n`: a value written in the program that is no `Int`, a number of another kind, a `Duration`, as `10.min` is, or the `Time` of `Time.epoch` |
 | `money` | `cents`, `cur` |
 | `interp` | `parts`, as a text's |
 | `name` | `n` |
@@ -129,10 +137,12 @@ a record whose `k` is its kind, as the parser reads it:
 | `forgotten` | `subject` |
 | `related` | `who`, `row`, `relation`, `roles` |
 | `list` | `xs` |
+| `tuple` | `xs`, the values of its places in order |
+| `entries` | `xs`, a map as it is written: each key, and its value after it |
 | `unop` | `op`, `a` |
 | `binop` | `op`, `a`, `b` |
 | `preview` | `name`, `args` |
-| `field` | `a`, `name` |
+| `field` | `a`, `name`: a field of a record, or, in digits, the place of a tuple, `0` |
 | `index` | `a`, `i` |
 | `some` | `value` |
 | `is` | `a`, `pat`, `name` |

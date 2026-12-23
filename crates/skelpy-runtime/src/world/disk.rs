@@ -20,6 +20,7 @@ use skelpy_core::log::event::{
     ARCHIVE_FORMAT, Event, LOG_FORMAT, STORE_FORMAT, event_from, event_value, int_of, record,
 };
 use skelpy_core::log::rename::rename_event;
+use skelpy_core::log::times::Times;
 use skelpy_core::log::why::{value_path, why_history};
 use skelpy_core::value::codec;
 use skelpy_core::value::personal::redact;
@@ -149,7 +150,7 @@ impl World {
     fn open_as(prog: &Arc<Program>, path: &Path, made: World) -> Result<World, Vec<String>> {
         take_over(path).map_err(|why| vec![why])?;
         let mut world = made;
-        world.least_format = if prog.has_numbers() { LOG_FORMAT } else { STORE_FORMAT };
+        world.least_format = if prog.has_newer_kinds() { LOG_FORMAT } else { STORE_FORMAT };
         if !path.exists() {
             let mut salt = [0u8; 16];
             ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt)
@@ -233,7 +234,7 @@ impl World {
         world.disk = Some(Disk::new(path, lock, store, keys, durable));
         // The checkpoint may hold where people's values are in events archived after it was written.
         world.drop_archived_marks();
-        // A log is of the last format from the first number of a kind an earlier build does not read, said before it is
+        // A log is of the last format from the first value of a kind an earlier build does not read, said before it is
         // written, and stays so, as its events may hold them.
         let format = int_of(&opened.root, "format");
         world.least_format = world.least_format.max(if format >= LOG_FORMAT { format } else { STORE_FORMAT });
@@ -270,7 +271,7 @@ impl World {
             .collect();
         let mut forgotten: Vec<&String> = self.st.forget_done.iter().collect();
         forgotten.sort_unstable();
-        // A store with an archive is of the format that has one, and its root seals the archive's chain; one with numbers
+        // A store with an archive is of the format that has one, and its root seals the archive's chain; one with values
         // of the kinds an earlier build does not read is of the last, whose root says whether there is an archive.
         let archive = self.disk.as_ref().and_then(|disk| disk.store.archive());
         let format = self.least_format.max(if archive.is_some() { ARCHIVE_FORMAT } else { STORE_FORMAT });
@@ -764,6 +765,7 @@ impl World {
     fn cleared_base(&self, redacted: &[(i64, Value)]) -> Result<Vec<(u64, Value)>, String> {
         let Some(disk) = &self.disk else { return Ok(Vec::new()) };
         let mut out: Vec<(u64, Event)> = Vec::new();
+        let times = Times::of(&self.prog);
         for (seq, id) in redacted {
             let Ok(at) = u64::try_from(*seq) else { continue };
             let place = if let Some(place) = out.iter().position(|(held, _)| *held == at) {
@@ -771,7 +773,8 @@ impl World {
             } else {
                 let Some(frame) = disk.store.event(at).map_err(trouble(&disk.path))? else { continue };
                 let opened = open_value(&frame, &self.keys).map_err(|Sealed(why)| why)?;
-                out.push((at, rename_event(&self.prog.renames, &event_from(&opened))));
+                let event = rename_event(&self.prog.renames, &event_from(&opened));
+                out.push((at, times.event(event)));
                 out.len() - 1
             };
             let event = &mut out[place].1;

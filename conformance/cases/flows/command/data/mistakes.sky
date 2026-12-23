@@ -1,0 +1,46 @@
+record Hold {
+  id: Id
+  made: Time
+  day: Date
+}
+
+shared holds: List[Hold] = []
+shared prices: Map[Text, Int] = ["tea": 250]
+shared open: Set[Id] = Set.of([])
+shared by_list: Map[List[Int], Int] = [:]
+shared one: Map[Text] = [:]
+shared none_of: Text[Int] = ""
+
+pure pushed(h: Hold) -> Time { h.made + 600000 }
+pure old(h: Hold, t: Time) -> Bool { t - h.made > 600000 }
+pure day_moved(h: Hold) -> Date { h.day + 1.day }
+pure same_day(h: Hold) -> Bool { h.day == h.made }
+pure counted(h: Hold, t: Time) -> Int { t - h.made }
+pure no_day() -> Date { Date.of(2026, 2, 30) }
+pure no_zone(h: Hold) -> Zoned { h.made.in_zone("Mars/Olympus") }
+pure no_hour(h: Hold) -> Zoned { h.day.at("9:30", "UTC") }
+pure named() -> Int { Date }
+pure kind_of(text: Text) -> Int { Date.today(text) }
+pure priced() -> Int { prices[1] is some(n) and n > 1 }
+pure put() -> Map[Text, Int] { prices.with("milk", "one") }
+pure held(id: Id) -> Bool { open.has("x") }
+pure mixed() -> Map[Text, Int] { ["a": 1, "b": "two"] }
+pure twice() -> Map[Text, Int] { ["a": 1, "a": 2] }
+pure keyed() -> Bool { Set.of([none]).length() == 1 }
+pure third(pair: (Int, Text)) -> Int { pair.2 }
+pure paired() -> (Int, Text) { (1, 2) }
+pure three() -> (Int, Text) { (1, "a", 2) }
+pure shown() -> Text { "{prices} {(1, 2)}" }
+pure ordered() -> Bool { (1, 2) < (3, 4) }
+pure summed() -> Date { sum(holds) { h in h.day } }
+effect triple() {
+  allow anyone
+  let (a, b) = (1, 2, 3)
+}
+
+effect whole() {
+  allow anyone
+  let (a, b) = 5
+}
+
+pure late(n: Int) -> Duration { n.minutes }

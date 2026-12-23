@@ -11,7 +11,9 @@ use super::wire::{Address, Reader, dial};
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
 use skelpy_core::value::number::Number;
+use skelpy_core::value::time::Date;
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 
 /// The table that holds the key of each write that was done.
@@ -119,8 +121,8 @@ fn plain(sql: &str) -> &str {
     text.strip_suffix(';').map_or(text, str::trim_end)
 }
 
-/// A value as MySQL is sent it: a whole number, a text, a truth as 0 or 1, cents, an `Id` as its 16 bytes, a tag by its
-/// name, or NULL.
+/// A value as MySQL is sent it: a whole number, a text, a truth as 0 or 1, cents, a time and a length of time as their
+/// milliseconds, a day, an `Id` as its 16 bytes, bytes, a tag by its name, or NULL.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Param {
     /// NULL.
@@ -137,6 +139,8 @@ pub enum Param {
     Double(f64),
     /// An exact number, by its digits.
     Decimal(String),
+    /// A day.
+    Date(Date),
 }
 
 /// A parameter as MySQL takes it.
@@ -145,7 +149,7 @@ pub enum Param {
 /// A value that is no parameter of a query, a list or a record.
 pub fn param(value: &Value) -> Result<Param, String> {
     Ok(match value {
-        Value::Int(n) => Param::Int(*n),
+        Value::Int(n) | Value::Time(n) | Value::Duration(n) => Param::Int(*n),
         Value::Float(n) => Param::Double(n.get()),
         // A whole number is an integer where 64 bits hold it, with a sign or without, and a decimal past them.
         Value::Fixed(n) => match (Number::Int.convert(value), n.whole()) {
@@ -160,6 +164,8 @@ pub fn param(value: &Value) -> Result<Param, String> {
         Value::Bool(truth) => Param::Int(i64::from(*truth)),
         Value::Money { amount, .. } => Param::Int(*amount),
         Value::Id(bytes) => Param::Bytes(bytes.to_vec()),
+        Value::Bytes(bytes) => Param::Bytes(bytes.to_vec()),
+        Value::Date(day) => Param::Date(*day),
         Value::Tag(name) => Param::Text(name.rsplit('.').next().unwrap_or(name).to_string()),
         Value::None => Param::Null,
         Value::Some(inner) => param(inner)?,
@@ -340,7 +346,6 @@ struct Column {
 // The kinds of MySQL's columns, said with the names `skelpy check --db` knows, from the type and the flags MySQL
 // sends with each column.
 fn kind_of(column: &Column) -> String {
-    let binary = column.flags & 128 != 0;
     match column.kind {
         1 => {
             if column.length == 1 {
@@ -349,7 +354,8 @@ fn kind_of(column: &Column) -> String {
                 "smallint"
             }
         }
-        2 => "smallint",
+        // A year is a number of four digits.
+        2 | 13 => "smallint",
         3 | 9 => "integer",
         8 => "bigint",
         0 | 246 => "numeric",
@@ -357,9 +363,12 @@ fn kind_of(column: &Column) -> String {
         7 => "timestamp with time zone",
         12 => "timestamp without time zone",
         10 => "date",
+        11 => "time",
+        16 => "bit",
         245 => "json",
+        255 => "geometry",
         15 | 252..=254 => {
-            if binary {
+            if column.charset == BINARY {
                 "bytea"
             } else {
                 "text"
@@ -369,6 +378,10 @@ fn kind_of(column: &Column) -> String {
     }
     .to_string()
 }
+
+// The character set of a column of bytes, which no text has. The flag that says a column is binary is on a text too, when
+// it is compared by its bytes.
+const BINARY: u16 = 63;
 
 // The capabilities this client asks for: long passwords and flags, a database named when connecting, the protocol of
 // 4.1, transactions, the secure exchange of passwords, many results, the ways of proving who connects by their names
@@ -714,6 +727,7 @@ impl Conn {
                     Param::Double(_) => [5, 0],
                     Param::Decimal(_) => [246, 0],
                     Param::Bytes(_) => [252, 0],
+                    Param::Date(_) => [10, 0],
                 };
                 body.extend_from_slice(&kind);
             }
@@ -723,6 +737,13 @@ impl Conn {
                     Param::Int(n) => body.extend_from_slice(&n.to_le_bytes()),
                     Param::Unsigned(n) => body.extend_from_slice(&n.to_le_bytes()),
                     Param::Double(n) => body.extend_from_slice(&n.to_le_bytes()),
+                    // How many bytes follow, the year in two of them, the month, and the day of the month.
+                    Param::Date(day) => {
+                        let (year, month, date) = day.parts();
+                        let year = u16::try_from(year).unwrap_or(0).to_le_bytes();
+                        let [month, date] = [month, date].map(|part| u8::try_from(part).unwrap_or(0));
+                        body.extend_from_slice(&[4, year[0], year[1], month, date]);
+                    }
                     Param::Text(text) | Param::Decimal(text) => {
                         put_lenenc(&mut body, text.len());
                         body.extend_from_slice(text.as_bytes());
@@ -782,6 +803,16 @@ fn binary_row(packet: &[u8], columns: &[Column]) -> Result<Row, Failure> {
     Ok(row)
 }
 
+// The parts of a day, a time, or a length of time, after how many bytes of them there are: those at the end that are
+// zero are left out.
+fn padded<const N: usize>(reader: &mut Reader<'_>) -> Result<[u8; N], Failure> {
+    let length = usize::from(reader.byte().map_err(Failure::Link)?);
+    let bytes = reader.take(length).map_err(Failure::Link)?;
+    let mut out = [0u8; N];
+    out.get_mut(..length).ok_or_else(short)?.copy_from_slice(bytes);
+    Ok(out)
+}
+
 fn fixed<const N: usize>(reader: &mut Reader<'_>) -> Result<[u8; N], Failure> {
     let bytes = reader.take(N).map_err(Failure::Link)?;
     let mut out = [0u8; N];
@@ -790,7 +821,7 @@ fn fixed<const N: usize>(reader: &mut Reader<'_>) -> Result<[u8; N], Failure> {
 }
 
 // A column of a row, as the program reads it: a BIGINT whole, a smaller whole number as a number, a float,
-// a DECIMAL and a text as text, a binary column as bytes, and a time as its milliseconds.
+// a DECIMAL and a text as text, a binary column as bytes, a day, a time as its milliseconds, and a TIME as text.
 fn binary_cell(reader: &mut Reader<'_>, column: &Column) -> Result<Cell, Failure> {
     let unsigned = column.flags & 32 != 0;
     let number = |n: i64| Cell::Number(Json::Int(n));
@@ -819,27 +850,38 @@ fn binary_cell(reader: &mut Reader<'_>, column: &Column) -> Result<Cell, Failure
         4 => Cell::Float(f64::from(f32::from_le_bytes(fixed::<4>(reader)?))),
         5 => Cell::Float(f64::from_le_bytes(fixed::<8>(reader)?)),
         7 | 10 | 12 => {
-            let length = usize::from(reader.byte().map_err(Failure::Link)?);
-            let bytes = reader.take(length).map_err(Failure::Link)?;
-            let get = |at: usize| bytes.get(at).copied().map_or(0, i64::from);
-            let year = if length >= 2 { i64::from(u16::from_le_bytes([bytes[0], bytes[1]])) } else { 1970 };
-            let micros =
-                if length >= 11 { i64::from(u32::from_le_bytes([bytes[7], bytes[8], bytes[9], bytes[10]])) } else { 0 };
-            let text = format!(
-                "{year:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
-                if length >= 4 { get(2) } else { 1 },
-                if length >= 4 { get(3) } else { 1 },
-                get(4),
-                get(5),
-                get(6),
-                micros / 1000
-            );
-            super::postgres::time_of(&text).map_or(Cell::Text(text), Cell::Time)
+            let parts: [u8; 11] = padded(reader)?;
+            let [low, high, month, date, hour, minute, second, micros @ ..] = parts;
+            let year = u16::from_le_bytes([low, high]);
+            let text = format!("{year:04}-{month:02}-{date:02}");
+            // The parts MySQL leaves out are zero, and a day whose month or date is zero is one MySQL keeps and the
+            // calendar does not have.
+            let day = Date::of(i64::from(year), i64::from(month), i64::from(date));
+            match (column.kind, day) {
+                (10, day) => day.map_or_else(|| Cell::no_day(&text), Cell::Date),
+                (12, _) => Cell::no_zone(&format!("{text} {hour:02}:{minute:02}:{second:02}")),
+                (_, Some(day)) => {
+                    let clock = (i64::from(hour) * 60 + i64::from(minute)) * 60 + i64::from(second);
+                    let millis = i64::from(u32::from_le_bytes(micros) / 1000);
+                    Cell::Time((day.days() * 86_400 + clock) * 1000 + millis)
+                }
+                (_, None) => Cell::no_instant(&format!("{text} {hour:02}:{minute:02}:{second:02}")),
+            }
+        }
+        11 => {
+            let parts: [u8; 12] = padded(reader)?;
+            let [minus, d0, d1, d2, d3, hour, minute, second, micros @ ..] = parts;
+            let sign = if minus == 0 { "" } else { "-" };
+            let hours = u64::from(u32::from_le_bytes([d0, d1, d2, d3])) * 24 + u64::from(hour);
+            let mut text = format!("{sign}{hours:02}:{minute:02}:{second:02}");
+            if let micros @ 1.. = u32::from_le_bytes(micros) {
+                let _ = write!(text, ".{micros:06}");
+            }
+            Cell::Text(text)
         }
         _ => {
             let bytes = lenenc_bytes(reader)?.unwrap_or_default();
-            // The character set 63 is bytes, which no text is.
-            if column.charset == 63 && !matches!(column.kind, 0 | 246 | 245) {
+            if column.charset == BINARY && !matches!(column.kind, 0 | 246 | 245) {
                 Cell::Bytes(bytes.to_vec())
             } else {
                 Cell::Text(String::from_utf8_lossy(bytes).into_owned())

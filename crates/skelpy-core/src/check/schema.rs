@@ -1,10 +1,12 @@
 //! The versions of the records: each `migrate` steps a record from one version to the next, from 1.
 
 use super::program::Program;
-use super::types::{Ty, TyKind, fits, show};
+use super::types::{Ty, TyKind, fits, is_kind, show};
 use super::walk::free_names;
-use crate::errors::{Result, fail};
-use crate::syntax::ast::{ExprKind, ItemKind, Migrate};
+use crate::errors::{Result, Span, fail};
+use crate::syntax::ast::{ExprKind, ItemKind, Migrate, SType, TUPLE};
+use crate::syntax::parser::parse_kind;
+use crate::syntax::show::show_type;
 use crate::value::json::Json;
 use crate::value::number::Number;
 use std::collections::BTreeSet;
@@ -63,14 +65,6 @@ pub struct RecordHeader {
     pub fields: Option<Vec<String>>,
 }
 
-// A type as the header says it: `List[Order]`.
-fn type_text(ty: &crate::syntax::ast::SType) -> String {
-    match &ty.arg {
-        Some(arg) => format!("{}[{}]", ty.name, type_text(arg)),
-        None => ty.name.clone(),
-    }
-}
-
 /// What a log holds of each record of the program, in the order of their names.
 #[must_use]
 pub fn schema_header(prog: &Program) -> Vec<RecordHeader> {
@@ -85,7 +79,7 @@ pub fn schema_header(prog: &Program) -> Vec<RecordHeader> {
                 .iter()
                 .map(|field| {
                     let personal = if field.personal.is_some() { "personal " } else { "" };
-                    format!("{personal}{}: {}", field.name, type_text(&field.ty))
+                    format!("{personal}{}: {}", field.name, show_type(&field.ty))
                 })
                 .collect();
             Some(RecordHeader {
@@ -186,6 +180,8 @@ pub fn expr_json<S: std::hash::BuildHasher>(
     match &e.kind {
         ExprKind::Int(n) => node("int", vec![("n", Json::Text(n.to_string()))]),
         ExprKind::Literal(n) => node("number", vec![("n", text(&n.text))]),
+        // As the logs of before a length of time was a kind of its own hold it: its milliseconds.
+        ExprKind::Number(crate::value::Value::Duration(ms)) => node("int", vec![("n", Json::Text(ms.to_string()))]),
         ExprKind::Number(n) => node("number", vec![("kind", text(&n.kind_name())), ("n", text(&n.show()))]),
         ExprKind::Text(s) => node("text", vec![("s", text(s))]),
         ExprKind::Interp(parts) => node(
@@ -234,13 +230,21 @@ pub fn expr_json<S: std::hash::BuildHasher>(
         ExprKind::Preview { name, args } => node("preview", vec![("name", text(name)), ("args", all(args))]),
         ExprKind::Method { recv, name, args, kind, as_, in_, purpose } => {
             let mut fields = vec![("recv", sub(recv)), ("name", text(name)), ("args", all(args))];
-            maybe(&mut fields, "kind", kind.as_ref().map(type_json));
+            maybe(&mut fields, "kind", kind.as_deref().map(type_json));
             maybe(&mut fields, "as", as_.as_deref().map(text));
             maybe(&mut fields, "in", in_.as_deref().map(sub));
             maybe(&mut fields, "purpose", purpose.as_ref().map(|p| Json::Object(vec![("name".into(), text(&p.name))])));
             node("method", fields)
         }
         ExprKind::List(xs) => node("list", vec![("xs", all(xs))]),
+        ExprKind::Tuple(xs) => node("tuple", vec![("xs", all(xs))]),
+        ExprKind::Entries(entries) => node(
+            "entries",
+            vec![(
+                "xs",
+                Json::List(entries.iter().map(|(key, value)| Json::List(vec![sub(key), sub(value)])).collect()),
+            )],
+        ),
         ExprKind::None => node("none", Vec::new()),
         ExprKind::Some(value) => node("some", vec![("value", sub(value))]),
         ExprKind::Is { a, pattern } => {
@@ -315,7 +319,7 @@ pub fn expr_json<S: std::hash::BuildHasher>(
 // A type as the first build wrote it as JSON, without where it is.
 fn type_json(ty: &crate::syntax::ast::SType) -> Json {
     let mut fields = vec![("name".to_string(), Json::Text(ty.name.clone()))];
-    if let Some(arg) = &ty.arg {
+    for arg in &ty.args {
         fields.push(("arg".to_string(), type_json(arg)));
     }
     Json::Object(fields)
@@ -382,7 +386,7 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
                     .map(|field| field.strip_prefix("personal ").unwrap_or(field))
                     .find(|field| field.split_once(':').is_some_and(|(held, _)| held.trim() == name));
                 let said = match &wants {
-                    Reads::Said(kind) => format!("{name}: {}", type_text(kind)),
+                    Reads::Said(kind) => format!("{name}: {}", show_type(kind)),
                     Reads::Made(Some(kind)) if !kind.is_any() => format!("{name}: {}", show(kind)),
                     Reads::Made(_) => name.clone(),
                 };
@@ -391,7 +395,9 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
                     Some(held) => {
                         let kind = held.split_once(':').map_or("", |(_, kind)| kind.trim());
                         let same = match &wants {
-                            Reads::Said(said) => resolved(prog, kind) == resolved(prog, &type_text(said)),
+                            Reads::Said(said) => parse_kind(kind).is_some_and(|kind| {
+                                show_type(&resolved(prog, &kind)) == show_type(&resolved(prog, said))
+                            }),
                             Reads::Made(Some(made)) => {
                                 let kind = header_kind(prog, kind);
                                 fits(&kind, made) && fits(made, &kind)
@@ -440,54 +446,50 @@ enum Reads<'p> {
     Made(Option<Ty>),
 }
 
-// A kind as a header writes it, as the program names it now: a currency in capitals, and a record or an enum the program
-// renamed with `was` by its name now. A name the program no longer knows stays as it is.
-fn resolved(prog: &Program, text: &str) -> String {
-    let text = text.trim();
-    let (name, arg) = match text.split_once('[') {
-        Some((name, rest)) => (name.trim(), rest.strip_suffix(']').map(str::trim)),
-        None => (text, None),
+// A kind as a header writes it, `Money[eur]` or `Map[Text, Order]`, as the program names it now: a currency in
+// capitals, and a record or an enum the program renamed with `was` by its name now. A name the program no longer knows
+// stays as it is, and so does a kind of the language, though a record had its name before it was one: a log that old is
+// given the record's name now where it is read.
+fn resolved(prog: &Program, kind: &SType) -> SType {
+    let args = if kind.name == "Money" {
+        kind.args.iter().map(|cur| SType { name: cur.name.to_uppercase(), ..cur.clone() }).collect()
+    } else {
+        kind.args.iter().map(|arg| resolved(prog, arg)).collect()
     };
-    let name = prog.renames.get(name).map_or(name, String::as_str);
-    match arg {
-        Some(arg) if name == "Money" => format!("Money[{}]", arg.to_uppercase()),
-        Some(arg) => format!("{name}[{}]", resolved(prog, arg)),
-        None => name.to_string(),
-    }
+    let now = prog.renames.get(&kind.name).filter(|_| !is_kind(&kind.name));
+    let name = now.map_or(kind.name.as_str(), String::as_str);
+    SType { name: name.into(), args, span: Span::default() }
 }
 
-// A kind as a header writes it, `Money[eur]` or `List[Order]`, read as the program reads a kind now: a currency in any
-// case, and a record or an enum the program renamed with `was` by its name now. What the program does not know is any
-// kind.
+// The kind a header writes, read as the program reads a kind now; what the program does not know is any kind.
 fn header_kind(prog: &Program, text: &str) -> Ty {
-    let text = text.trim();
-    let (name, arg) = match text.split_once('[') {
-        Some((name, rest)) => (name.trim(), rest.strip_suffix(']').map(str::trim)),
-        None => (text, None),
-    };
-    if let Some(number) = Number::of(name) {
+    parse_kind(text).map_or_else(Ty::any, |kind| kind_said(prog, &resolved(prog, &kind)))
+}
+
+fn kind_said(prog: &Program, kind: &SType) -> Ty {
+    if let Some(number) = Number::of(&kind.name) {
         return Ty::of(TyKind::Number(number));
     }
-    let inner = |arg: Option<&str>| arg.map_or_else(Ty::any, |arg| header_kind(prog, arg));
-    match name {
+    let arg = |at: usize| kind.args.get(at).map_or_else(Ty::any, |arg| kind_said(prog, arg));
+    match kind.name.as_str() {
         "Text" => Ty::of(TyKind::Text),
         "Bool" => Ty::of(TyKind::Bool),
         "Id" => Ty::of(TyKind::Id),
         "Time" => Ty::of(TyKind::Time),
-        "Money" => Ty::of(TyKind::Money(arg.map(str::to_uppercase))),
-        "List" => Ty::list(inner(arg)),
-        "Option" => Ty::opt(inner(arg)),
-        "Personal" | "Replica" => inner(arg),
-        _ => {
-            let now = prog.renames.get(name).map_or(name, String::as_str);
-            if prog.enums.contains(now) {
-                Ty::of(TyKind::Tag(Some(now.to_string())))
-            } else if prog.records.contains(now) || prog.messages.contains(now) {
-                Ty::of(TyKind::Rec(now.to_string()))
-            } else {
-                Ty::any()
-            }
-        }
+        "Duration" => Ty::of(TyKind::Duration),
+        "Date" => Ty::of(TyKind::Date),
+        "Zoned" => Ty::of(TyKind::Zoned),
+        "Bytes" => Ty::of(TyKind::Bytes),
+        "Money" => Ty::of(TyKind::Money(kind.args.first().map(|cur| cur.name.clone()))),
+        "List" => Ty::list(arg(0)),
+        "Option" => Ty::opt(arg(0)),
+        "Set" => Ty::set(arg(0)),
+        "Map" => Ty::map(arg(0), arg(1)),
+        TUPLE => Ty::of(TyKind::Tuple((0..kind.args.len()).map(arg).collect())),
+        "Personal" | "Replica" => arg(0),
+        name if prog.enums.contains(name) => Ty::of(TyKind::Tag(Some(name.to_string()))),
+        name if prog.records.contains(name) || prog.messages.contains(name) => Ty::of(TyKind::Rec(name.to_string())),
+        _ => Ty::any(),
     }
 }
 
@@ -497,7 +499,9 @@ fn same_field(prog: &Program, a: &str, b: &str) -> bool {
     let read = |field: &str| {
         let (personal, field) = field.strip_prefix("personal ").map_or((false, field), |rest| (true, rest));
         let (name, kind) = field.split_once(':').unwrap_or((field, ""));
-        (personal, name.trim().to_string(), resolved(prog, kind))
+        // A kind a header writes that does not read as one is itself.
+        let kind = parse_kind(kind).map_or_else(|| kind.trim().to_string(), |kind| show_type(&resolved(prog, &kind)));
+        (personal, name.trim().to_string(), kind)
     };
     read(a) == read(b)
 }

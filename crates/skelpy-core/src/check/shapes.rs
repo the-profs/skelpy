@@ -9,6 +9,7 @@ use crate::errors::suggest::did_you_mean;
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{Expr, ExprKind, FieldValue, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
 use crate::syntax::parser::stmt_kind;
+use crate::syntax::show::show_expr;
 use std::collections::{BTreeSet, HashMap};
 
 fn not_in_effect(kind: &str) -> Option<&'static str> {
@@ -542,6 +543,13 @@ fn write_path(prog: &Program, path: &Path, expr: &Expr) -> Result<()> {
         }
         Step::Index(key) => {
             if !collection {
+                if is_map(prog, root) {
+                    return fail_help(
+                        &path.span,
+                        format!("{root} is a map, which is one value, and is written whole"),
+                        format!("{root} <- {root}.with({}, {})", show_expr(key), show_expr(expr)),
+                    );
+                }
                 return fail_help(
                     &path.span,
                     format!("{root} is not a collection and has no rows"),
@@ -596,7 +604,24 @@ fn keyed_row(prog: &Program, root: &str, key: &Expr, name: &str, fields: &[Field
     Ok(())
 }
 
+// Whether a shared value is a map, by the kind it says or how it starts.
+fn is_map(prog: &Program, name: &str) -> bool {
+    prog.shared_of(name).is_some_and(|shared| {
+        matches!(shared.init.kind, ExprKind::Entries(_)) || shared.ty.as_ref().is_some_and(|ty| ty.name == "Map")
+    })
+}
+
 fn drop_path(prog: &Program, path: &Path) -> Result<()> {
+    if let [Step::Index(key)] = path.steps.as_slice()
+        && is_map(prog, &path.root)
+    {
+        let root = &path.root;
+        return fail_help(
+            &path.span,
+            format!("{root} is a map, which is one value, and is written whole"),
+            format!("{root} <- {root}.without({})", show_expr(key)),
+        );
+    }
     let list = prog.shared_of(&path.root).is_some_and(|shared| matches!(shared.init.kind, ExprKind::List(_)));
     if !list || path.steps.len() != 1 || !matches!(path.steps[0], Step::Index(_)) {
         return fail_help(&path.span, "a drop names a row of a collection", "drop rows[id]");

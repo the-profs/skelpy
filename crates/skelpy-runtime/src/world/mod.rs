@@ -44,6 +44,7 @@ use skelpy_core::eval::Stop;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::log::event::{Event, PendingJob, args_hash};
 use skelpy_core::log::outbox::Outbox;
+use skelpy_core::log::times::undated;
 use skelpy_core::value::personal::{Forgotten, Marks};
 use skelpy_core::value::{Value, codec};
 use std::collections::{HashMap, HashSet};
@@ -772,7 +773,8 @@ pub(crate) fn hash_args(keys: &mut Keys, args: &[Value]) -> String {
     let seal = |value: &Value| -> Value {
         let Value::Personal(personal) = value else { return value.clone() };
         let key = sealed.get(&personal.subject.key()).map_or("", String::as_str);
-        let bytes = codec::encode(&personal.value).unwrap_or_default();
+        let value = undated(&personal.value);
+        let bytes = codec::encode(value.as_ref().unwrap_or(&personal.value)).unwrap_or_default();
         let tag = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes()), &bytes);
         Value::text(skelpy_core::value::hex(tag.as_ref()))
     };
@@ -785,6 +787,8 @@ fn collect_subjects(values: &[Value], visit: &mut impl FnMut(String)) {
             Value::Personal(personal) => visit(personal.subject.key()),
             Value::List(items) => items.iter().for_each(|item| walk(item, visit)),
             Value::Rec(rec) => rec.iter().for_each(|(_, item)| walk(item, visit)),
+            Value::Tuple(items) => items.iter().for_each(|item| walk(item, visit)),
+            Value::Map(map) => map.iter().for_each(|(_, item)| walk(item, visit)),
             Value::Some(inner) => walk(inner, visit),
             _ => {}
         }

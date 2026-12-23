@@ -1,0 +1,11 @@
+// `Date` was a record of this program before it was a kind of the language: its rows are read as `Holiday`, whose
+// `day` is a day of the calendar.
+record Holiday was Date { id: Id, name: Text, day: Date }
+record Trip { id: Id, from: Date, days: Int }
+record Year { id: Id, days: List[Holiday] }
+
+migrate Holiday 1 -> 2 (id: Id, name: Text) { Holiday { id: id, name: name, day: Date.of(2026, 1, 6) } }
+
+shared days: List[Holiday] = []
+shared years: List[Year] = []
+shared trips: List[Trip] = []

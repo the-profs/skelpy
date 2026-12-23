@@ -1387,13 +1387,14 @@ fn pick(languages: &[String], wanted: &[String]) -> String {
     languages.first().cloned().unwrap_or_default()
 }
 
-// An argument as a part of an address: an Id as its 32 hex digits, a number in digits, an amount in its minor units, and
+// An argument as a part of an address: an Id as its 32 hex digits, a number in digits, an amount in its minor units, a
+// time and a length of time in milliseconds, and
 // anything else as it is shown.
 fn arg_part(value: Option<&Value>) -> String {
     match value {
         None => String::new(),
         Some(Value::Id(_)) => value.map(Value::key).unwrap_or_default(),
-        Some(Value::Int(n)) => n.to_string(),
+        Some(Value::Int(n) | Value::Time(n) | Value::Duration(n)) => n.to_string(),
         Some(Value::Money { amount, .. }) => amount.to_string(),
         Some(other) => other.show(),
     }

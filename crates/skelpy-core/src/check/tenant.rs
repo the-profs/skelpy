@@ -61,7 +61,7 @@ pub fn settle_tenant(prog: &mut Program) -> Result<()> {
                     && shared
                         .ty
                         .as_ref()
-                        .is_some_and(|ty| ty.name == "List" && ty.arg.as_ref().is_some_and(|arg| arg.name == record))
+                        .is_some_and(|ty| ty.name == "List" && ty.args.first().is_some_and(|arg| arg.name == record))
             })
             .map(str::to_string)
             .collect()
@@ -120,7 +120,7 @@ pub fn settle_tenant(prog: &mut Program) -> Result<()> {
         let kept = source
             .and_then(|source| source.ty.as_ref())
             .filter(|ty| ty.name == "List")
-            .and_then(|ty| ty.arg.as_ref())
+            .and_then(|ty| ty.args.first())
             .map(|arg| arg.name.clone());
         let Some(kept) = kept else { continue };
         if prog.record(&kept).is_none() || kept == record {
@@ -146,7 +146,7 @@ pub fn settle_tenant(prog: &mut Program) -> Result<()> {
         }
         item.fields.push(Field {
             name: field.clone(),
-            ty: SType { name: "Id".into(), arg: None, span: span.clone() },
+            ty: SType { name: "Id".into(), args: Vec::new(), span: span.clone() },
             personal: None,
             purposes: None,
             keep: None,

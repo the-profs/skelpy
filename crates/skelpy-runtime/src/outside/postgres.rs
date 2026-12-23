@@ -10,7 +10,9 @@ use super::tls::{Mode, NOT_OFFERED, Stream, Tls, seal};
 use super::wire::{Address, Reader, dial};
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
-use skelpy_core::value::{base64, hex, unbase64};
+use skelpy_core::value::time::Date;
+use skelpy_core::value::{base64, hex, unbase64, unhex};
+use skelpy_core::zones::days_of;
 use std::io::{Read, Write};
 
 /// The table that holds the key of each write that was done.
@@ -295,14 +297,16 @@ fn plain(sql: &str) -> &str {
     text.strip_suffix(';').map_or(text, str::trim_end)
 }
 
-/// A parameter as PostgreSQL takes it, as text: a number, a text, a truth, cents, an `Id` as a uuid, a tag by its
-/// name, or NULL.
+/// A parameter as PostgreSQL takes it, as text: a number, a text, a truth, cents, a time and a length of time as their
+/// milliseconds, a day, an `Id` as a uuid, bytes in hex, a tag by its name, or NULL.
 ///
 /// # Errors
 /// A value that is no parameter of a query, a list or a record.
 pub fn param(value: &Value) -> Result<Option<String>, String> {
     Ok(match value {
-        Value::Int(_) | Value::Fixed(_) | Value::Decimal(_) | Value::Float(_) => Some(value.show()),
+        Value::Int(_) | Value::Fixed(_) | Value::Decimal(_) | Value::Float(_) | Value::Date(_) => Some(value.show()),
+        Value::Time(ms) | Value::Duration(ms) => Some(ms.to_string()),
+        Value::Bytes(bytes) => Some(format!("\\x{}", hex(bytes))),
         Value::Text(text) => Some(text.to_string()),
         Value::Bool(truth) => Some(truth.to_string()),
         Value::Money { amount, .. } => Some(amount.to_string()),
@@ -339,7 +343,8 @@ mod oid {
 }
 
 // What a column's text holds, as the program reads it: a whole number of 64 bits as one, a smaller one as a number, a
-// float, a truth, bytes, a time as its milliseconds, and anything else, a numeric, a uuid, a text, an enum, as text.
+// float, a truth, bytes, a day, a time as its milliseconds, and anything else, a numeric, a uuid, a text, an enum, as
+// text. A day or a time no kind holds, `infinity` or one before the year 1, is said and not read.
 fn cell(kind: u32, text: &[u8]) -> Cell {
     let text = String::from_utf8_lossy(text).into_owned();
     match kind {
@@ -349,24 +354,25 @@ fn cell(kind: u32, text: &[u8]) -> Cell {
         // A real is the 32-bit number its text is nearest to, which a double holds whole.
         oid::FLOAT4 => text.parse::<f32>().map_or(Cell::Text(text), |n| Cell::Float(f64::from(n))),
         oid::FLOAT8 => text.parse::<f64>().map_or(Cell::Text(text), Cell::Float),
-        oid::BYTEA => {
-            let digits = text.strip_prefix("\\x").unwrap_or(&text);
-            let bytes = (0..digits.len() / 2)
-                .filter_map(|at| u8::from_str_radix(&digits[at * 2..at * 2 + 2], 16).ok())
-                .collect();
-            Cell::Bytes(bytes)
-        }
-        oid::DATE | oid::TIMESTAMP | oid::TIMESTAMPTZ => time_of(&text).map_or(Cell::Text(text), Cell::Time),
-        oid::JSON | oid::JSONB => Cell::Bytes(text.into_bytes()),
+        oid::BYTEA => text
+            .strip_prefix("\\x")
+            .and_then(unhex)
+            .map_or_else(|| Cell::Strange("a bytea that is not in hex".into()), Cell::Bytes),
+        oid::DATE => Date::parse(&text).map_or_else(|| Cell::no_day(&text), Cell::Date),
+        oid::TIMESTAMP => Cell::no_zone(&text),
+        oid::TIMESTAMPTZ => time_of(&text).map_or_else(|| Cell::no_instant(&text), Cell::Time),
+        oid::JSON | oid::JSONB => Cell::Strange("a JSON value".into()),
         _ => Cell::Text(text),
     }
 }
 
 /// The milliseconds since 1970 of a time as PostgreSQL writes it in ISO with the zone of UTC, `2026-12-06 11:00:00+00`,
-/// `2026-12-06 11:00:00.25`, or a day, `2026-12-06`.
+/// `2026-12-06 11:00:00.25+00`, or `0044-03-15 12:00:00+00 BC`; none of `infinity`.
 #[must_use]
 pub fn time_of(text: &str) -> Option<i64> {
-    let (day, rest) = text.split_once(' ').unwrap_or((text, "00:00:00"));
+    // The year before the year 1 is 1 BC, which the calendar counts as 0.
+    let (text, before) = text.strip_suffix(" BC").map_or((text, false), |text| (text, true));
+    let (day, rest) = text.split_once(' ')?;
     let mut parts = day.splitn(3, '-');
     let year: i64 = parts.next()?.parse().ok()?;
     let month: i64 = parts.next()?.parse().ok()?;
@@ -390,13 +396,7 @@ pub fn time_of(text: &str) -> Option<i64> {
     let (whole, fraction) = seconds_text.split_once('.').unwrap_or((seconds_text, ""));
     let seconds: i64 = whole.parse().ok()?;
     let millis: i64 = format!("{fraction:0<3}")[..3].parse().ok()?;
-    // Days since 1970 of a day of the proleptic Gregorian calendar.
-    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
-    let era = y.div_euclid(400);
-    let of_era = y - era * 400;
-    let of_year = (153 * m + 2) / 5 + date - 1;
-    let of_cycle = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
-    let days = era * 146_097 + of_cycle - 719_468;
+    let days = days_of(if before { 1 - year } else { year }, month, date);
     Some(((days * 24 + hours) * 60 + minutes) * 60_000 + seconds * 1000 + millis - offset)
 }
 
@@ -435,6 +435,8 @@ impl Conn {
             ("statement_timeout", statement.as_str()),
             // Every digit of a float, which a server or its database may be set to round.
             ("extra_float_digits", "3"),
+            // Bytes in hex, which either may be set to write another way.
+            ("bytea_output", "hex"),
         ];
         if read_only {
             startup.push(("default_transaction_read_only", "on"));
@@ -802,6 +804,27 @@ mod tests {
     fn a_time_of_postgresql_is_read_as_its_milliseconds() {
         assert_eq!(time_of("2026-12-06 11:00:00+00"), Some(1_796_554_800_000));
         assert_eq!(time_of("2026-12-06 11:00:00.25+01"), Some(1_796_551_200_250));
-        assert_eq!(time_of("1970-01-01"), Some(0));
+        assert_eq!(time_of("1970-01-01 00:00:00"), Some(0));
+        assert_eq!(time_of("0001-01-01 00:00:00+00 BC"), Some(-62_167_219_200_000));
+        assert_eq!(time_of("10000-01-01 00:00:00+00"), Some(253_402_300_800_000));
+        for none in ["infinity", "-infinity", "2026-12-06"] {
+            assert_eq!(time_of(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_column_no_kind_is_read_from_is_said() {
+        let said = |kind: u32, text: &str| match cell(kind, text.as_bytes()) {
+            Cell::Strange(what) => what,
+            other => panic!("{text}: {other:?}"),
+        };
+        for day in ["infinity", "-infinity", "0044-03-15 BC", "10000-01-01"] {
+            assert_eq!(said(oid::DATE, day), format!("the day {day}, which is no day of the years 1 to 9999"));
+        }
+        assert_eq!(said(oid::TIMESTAMPTZ, "infinity"), "the time infinity, which is no instant");
+        assert_eq!(said(oid::JSONB, "{}"), "a JSON value");
+        assert_eq!(said(oid::BYTEA, "caf\\351"), "a bytea that is not in hex");
+        assert!(matches!(cell(oid::BYTEA, b"\\x00ff"), Cell::Bytes(bytes) if bytes == [0, 0xff]));
+        assert!(matches!(cell(oid::DATE, b"2026-12-25"), Cell::Date(day) if day.parts() == (2026, 12, 25)));
     }
 }

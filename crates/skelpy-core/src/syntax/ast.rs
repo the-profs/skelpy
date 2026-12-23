@@ -3,7 +3,6 @@
 
 use crate::errors::Span;
 use crate::value::Value;
-use crate::value::number::Number;
 
 /// An expression, at its place. `level` is how deep it nests, counted as it is built: 0 for a form that is not
 /// counted, which a form around it takes as 1. `id` names it among all others, so the checker keeps what it finds of
@@ -178,16 +177,20 @@ pub enum ExprKind {
         /// Its arguments.
         args: Vec<Expr>,
         /// The kind its answer is read as.
-        kind: Option<SType>,
+        kind: Option<Box<SType>>,
         /// Who calls, in a test.
         as_: Option<String>,
         /// The organisation it runs in.
         in_: Option<Box<Expr>>,
         /// What it sends a person's data for.
-        purpose: Option<CallPurpose>,
+        purpose: Option<Box<CallPurpose>>,
     },
     /// `[a, b]`.
     List(Vec<Expr>),
+    /// `(a, b)`.
+    Tuple(Vec<Expr>),
+    /// `["tea": 250]`, a map of each key and its value, and `[:]`, one of none.
+    Entries(Vec<(Expr, Expr)>),
     /// `none`.
     None,
     /// `some(a)`.
@@ -344,13 +347,16 @@ impl Aggregate {
     }
 }
 
-/// A kind as it is written, `Option[Id]`.
+/// The name of the kind of a tuple, which a program writes as the kinds it holds between parentheses.
+pub const TUPLE: &str = "()";
+
+/// A kind as it is written, `Option[Id]`, `Map[Text, Int]`; the name of a tuple's, `(Int, Text)`, is `TUPLE`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SType {
     /// Its name.
     pub name: String,
-    /// What it holds.
-    pub arg: Option<Box<SType>>,
+    /// The kinds it holds, in order.
+    pub args: Vec<SType>,
     /// Where.
     pub span: Span,
 }
@@ -1418,7 +1424,7 @@ pub struct ForHead {
     pub item: String,
     /// The flow, or `""` for a list read in place.
     pub flow: String,
-    /// The list read in place.
+    /// The list read in place; before the linker tells a flow from a value, what is walked, whichever it is.
     pub source: Option<Expr>,
     /// The flow's arguments.
     pub args: Vec<Expr>,
@@ -1551,8 +1557,8 @@ pub struct El {
     pub live_ms: Option<i64>,
     /// What it shows.
     pub children: Vec<Ui>,
-    /// The kind of number its `s-model` is bound to, which the checker says; none of a text.
-    pub model_number: Option<Number>,
+    /// The kind its `s-model` is bound to, which the checker says; none of a text.
+    pub model_kind: Option<&'static str>,
     /// Of an element with `s-form`, each input inside it and the value it starts with, which the checker says.
     pub resets: Option<Vec<(String, Expr)>>,
 }

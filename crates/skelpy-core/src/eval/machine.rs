@@ -2,9 +2,11 @@
 //! frame, and asks the hooks and the names for what the code does not hold.
 
 use super::code::{Code, Func, NO_FIELD, Op};
+use super::data;
 use super::library::{Bin, bin, checked, chosen, library, mean, of_kind, one, order};
 use super::{Global, Hooks, Names, Stop};
 use crate::text;
+use crate::value::key::map_of;
 use crate::value::number::Float;
 use crate::value::tree::Cursor;
 use crate::value::{Rec, Shape, Value};
@@ -322,7 +324,7 @@ impl Machine {
                     let key = self.pop();
                     let list = self.pop();
                     let Value::List(rows) = list else {
-                        self.stack.push(Value::None);
+                        self.stack.push(data::at(list.reveal(), key.reveal()).unwrap_or(Ok(Value::None))?);
                         continue;
                     };
                     let row = match &key {
@@ -436,6 +438,35 @@ impl Machine {
                 Op::OfKind { kind, asks } => {
                     let value = of_kind(kind, asks, self.pop().reveal())?;
                     self.stack.push(value);
+                }
+                Op::Make { make, n, name } => {
+                    let args: Vec<Value> = self.pop_n(u32::from(n)).iter().map(|arg| arg.reveal().clone()).collect();
+                    let Some(value) = data::make(make, &args)? else {
+                        return Err(Stop::said(&*code.strs[name as usize]));
+                    };
+                    self.stack.push(value);
+                }
+                Op::Tuple(n) => {
+                    let items = self.pop_n(n);
+                    self.stack.push(Value::Tuple(items.into()));
+                }
+                Op::Entries(n) => {
+                    let mut all = self.pop_n(n * 2).into_iter();
+                    let mut entries = Vec::with_capacity(n as usize);
+                    while let (Some(at), Some(value)) = (all.next(), all.next()) {
+                        entries.push((data::key(&at)?, value));
+                    }
+                    self.stack.push(Value::Map(map_of(entries)));
+                }
+                Op::Place(at) => {
+                    let value = self.pop();
+                    let value = if let Value::Some(inner) = &value { inner } else { &value };
+                    let held = match value.reveal() {
+                        Value::None => Value::None,
+                        Value::Tuple(items) if (at as usize) < items.len() => items[at as usize].reveal().clone(),
+                        other => return Err(Stop::said(format!("{} has no {at}", other.kind_name()))),
+                    };
+                    self.stack.push(held);
                 }
                 Op::Short => {
                     let short = self.pop().short().ok_or_else(|| Stop::said("short is asked of an Id"))?;

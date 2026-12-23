@@ -6,6 +6,11 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Added
 
+- Kinds of time ([reference](docs/reference.md#time-and-the-calendar), [design](docs/design/data.md)): `Duration`, the length of time `10.min` is and two `Time`s are apart; `Date`, a day of the calendar, which moves by days, months, and years; and `Zoned`, an instant read in a time zone, `now.in_zone("Europe/Rome").hour()` and `day.at("09:30", "Europe/Rome")`. The zones are in the binary, so an hour is the same on every machine and on a replay, and a window is given them only when its program reads one. `Time.parse`, `Duration.parse`, and `Date.parse` read a text, `Time.epoch` is the start of 1970, and `hour` and `hours` are units ([time](docs/errors.md#time), [calendar](docs/errors.md#calendar)).
+- `Map[K, V]`, a value for each key, written `["tea": 250]` and `[:]`; `Set[T]`, values each once; and tuples, `(1, "tea")` of the kind `(Int, Text)`, read by `pair.0` or `let (count, name) = pair` ([reference](docs/reference.md#tuples-maps-and-sets), [map-key](docs/errors.md#map-key)). A map and a set are kept in the order of their keys, so two of the same entries are equal, and a change shares all it did not change.
+- `Bytes` ([reference](docs/reference.md#bytes)), read from hex, from base64, from a `List[u8]`, and from a text by `bytes()`, and kept in a `bytea`, a `BLOB`, or a `VARBINARY`.
+- A `Date` and a `Duration` are what an `s-model` input holds, `<input type="date" s-model="due">`; a `Time`, a `Duration`, and a `Date` are parts of a screen's address, words of `skelpy call` and of a gate, and what a widget gives, and with `Bytes` columns of a database and values of an answer in JSON. `sum` and `mean` take `Duration`s, and `sort`, `first ... by`, `last ... by`, `min`, and `max` every kind of time.
+- An `s-for` walks a list the window has as well as a flow ([reference](docs/reference.md#views)): a field of a row that is a list, `b.tags`, a `local`, or what a map or a set gives, `prices.entries()`.
 - Kinds of numbers besides `Int` ([reference](docs/reference.md#numbers), [design](docs/design/numbers.md)): `Decimal`, exact, of up to 38 digits; `Float`, 64 bits of IEEE 754 and always finite; and whole numbers of a fixed size, `i8` `i16` `i32` `i128` and `u8` `u16` `u32` `u64` `u128`. Each is a field, a parameter, a shared value, a part of a screen's address, what an `s-model` input holds, a value of a widget, a column of a database, and a number of JSON. A result its kind does not hold stops the effect with nothing written, and two kinds do not mix ([number](docs/errors.md#number)).
 - A number is written with a point, `1.5`, a `Decimal`; with an exponent, `1.5e3`, a `Float`; in base 16 or 2, `0xff`, `0b1010`; and with `_` between its digits, `1_000_000`. It takes the kind of its place, `shared level: Float = 0.5`.
 - A number goes from one kind to another by name: `u8.of(n)`, `u8.holds(n)`, `u8.parse(text)`, and `u8.wrap(n)`, which keeps the bits that fit, for each kind.
@@ -19,9 +24,19 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- A `Time` is a kind of its own and no longer an `Int` of milliseconds, and a program that took it for one must change; `skelpy check` says each place, and [time](docs/errors.md#time) the form:
+  - A `Time` moves by a `Duration`. `10.min` is one, so `now + 10.min` stays as it is, and `now + ms` becomes `now + ms * 1.ms`.
+  - `now - t` is a `Duration`. `now - t > 10.min` stays as it is; where an `Int` is asked for, it is divided, `(now - t) / 1.ms` for the milliseconds and `(now - t) / 1.min` for the minutes. A field that kept such a length is a `Duration`, by a `migrate`, or stays an `Int` and is written so.
+  - A `Time` is not compared with a number, given one, or started at `0`: `(t - Time.epoch) / 1.ms` is its milliseconds, `Time.epoch + n * 1.ms` the time of `n` of them.
+  - A text shows a `Time` as `2026-12-23T11:12:00.000Z`, where it showed `1766488320000`, and so `skelpy call` prints one. In JSON and in a screen's address it is its milliseconds, as before.
+  - The log of a program that has a `Time` is of format 6, which an earlier build refuses as newer. The log is not written again: the times it holds as whole numbers are read as `Time`s where the program, or a step of a `migrate`, says one is ([the log](docs/spec/log.md#the-times-of-a-log-written-before)).
+- `Date`, `Duration`, `Zoned`, `Bytes`, `Map`, and `Set` are kinds of the language, and a record, an enum, a view, or a message no longer takes one of these names. `record Holiday was Date` keeps the rows of a log under the old one.
+- A `DATE` column of a database is a day and no instant, and is no longer read as a `Time`: its field is a `Date`.
+- A time a database keeps without its zone, a `timestamp` of PostgreSQL or a `DATETIME` of MySQL, is no longer read as a `Time`, which took it for one of UTC and which `skelpy check --db` refused already: it is read as `at time zone 'UTC'`, or kept as a `timestamptz` or a `TIMESTAMP`.
 - A number of JSON that a double does not hold, in the answer of a service or a model, is read by its digits, where it was read as the nearest double.
 - The start of a `shared` that stops when it is worked out, `1 / 0` or `u8.of(300)`, does not compile, where the value began as nothing.
 - A record, an enum, a view, or a message no longer takes the name of a kind of the language, `Text`, `List`, `Float`, or `u8`.
+- A `(` or a `[` that starts a line starts a value, a tuple, a list, or a map, and no longer goes on from the line before: what a call is given, and a key, start on the line of what they follow.
 - `skelpy check` marks the whole of a number with a point, `1.5`, and not only the digits before it.
 - The log of a program that has a kind of number besides `Int` is of format 6, which an earlier build refuses as newer, and stays so; any other program's log is written as before ([the log](docs/spec/log.md#the-formats)).
 - A review of stage C, each finding held by a test: the program is checked in time that grows with it and not its square, 2000 effects in 0.14 s where it took 2.2 s, and a shared value of open kind costs nothing more; a query's selected columns are held to its record when the program compiles, a column that is not a field, or a field no column gives other than an `Option`, refused ([no-field](docs/errors.md#no-field)).
@@ -40,6 +55,11 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- A person's value that a call was given as a plain parameter, and that went into their field through an operator, `b.people + [Person { ... }]`, `append`, a pure, a name a test finds, a `map`, or a `fold`, was kept in the event's arguments as anyone's, where `forget` did not reach it. The compiler follows a parameter through each of them, and the log keeps it as the person's.
+- A record inside a row, `lines: List[Line]`, did not go through its steps of `migrate` when a log opened: it stayed as it was written, without the fields the step gives, and a program read them as nothing. It goes through its own steps before the row that holds it goes through its, wherever the row holds it.
+- A log copied by a tool that leaves out empty folders, as git does, did not open when it had no checkpoint yet.
+- MySQL's `0000-00-00`, a day it keeps when it is not strict, was read as the start of 1970; it is said to be no day.
+- `skelpy check --db` refused `to_timestamp($1 / 1000.0)`, the form its own mistake says to write.
 - `skelpy check --db` writes the cast it suggests as the database reads it, `cast(round(price * 100) as integer)` for SQLite and `cast(id as char)` for MySQL, where it was PostgreSQL's.
 - A `real` or a `double precision` read from PostgreSQL has all its digits whatever the server is set to round to, and one that is not a number, or without end, is said as such.
 - Two servers that write to a PostgreSQL database for the first time at the same moment both write: one of them could be refused as it made the table of the keys, and its write went to `else`.

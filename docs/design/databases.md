@@ -46,6 +46,23 @@ effect search(shop: secret, words: Text) -> List[Product] {
 - An effect that queries waits on the outside, and may write shared state after. The wait comes before its transaction: every query comes before the first write, and a query after a write does not compile. What it read is kept in the event of the call. Another effect does not call it, a message with a key does not run it, and a gate does not.
 - `skelpy check --db` asks the database to prepare each statement and compares its columns and values with the program, so a wrong column is found before the program runs. The address comes from the environment, as the server's does, and is never written on the command line, where a shell's history and `ps` would show the password.
 
+### The kinds of data
+
+The [kinds of data](data.md) are read from the columns that keep them, and a value is given as the same:
+
+| Kind | PostgreSQL | MySQL | SQLite | Given as |
+| --- | --- | --- | --- | --- |
+| `Time` | `timestamptz`, or a `bigint` of milliseconds | `TIMESTAMP`, or a `BIGINT` of milliseconds | milliseconds, or its text with its zone | its milliseconds |
+| `Duration` | a whole number of milliseconds | the same | the same | its milliseconds |
+| `Date` | `date` | `DATE` | its text, `2026-12-25` | a day, and to SQLite its text |
+| `Bytes` | `bytea` | a `BLOB`, a `BINARY`, or a `VARBINARY` | a `BLOB` | its bytes |
+
+- **A day or a time that is none is refused, and said as the database writes it.** PostgreSQL keeps `infinity` and days before the year 1 or after 9999, and MySQL, when it is not strict, `0000-00-00` and `2026-02-00`: none is a `Date`, and none is read as another day, or as one that is missing by an `Option`, which only a `NULL` is.
+- **A `Time` is its milliseconds in a statement**, so one that compares it with a `timestamptz` writes `to_timestamp($1 / 1000.0)`, and with a `TIMESTAMP` of MySQL `from_unixtime($1 / 1000)`. A text that says no zone is of no instant, and is refused.
+- **An `interval` and a `TIME` are not read as a `Duration`**: the month of an `interval` has no length, and the fractions of either are finer than a millisecond. The statement says the milliseconds it takes, `cast(extract(epoch from took) * 1000 as bigint)`, and gives them, `make_interval(secs => $1 / 1000.0)`; `skelpy check --db` says the form for each database.
+- **A tuple, a map, a set, and a `Zoned` are no column and no value of a statement**, which the compiler says.
+- **The stand-in keeps a value as a database does**: a `Time` and a `Duration` are their milliseconds in it, so a number finds them and they are read back as either, as in a file of SQLite.
+
 ## Writing
 
 A write to the database must not happen twice and must not happen for an effect that did not commit. So it is a message, as a crossing is:
@@ -93,7 +110,7 @@ Measured by the first build's `bench/query.ts`, and by `query` of `cargo bench -
 
 SQLite answers at once, `bun:sqlite` in the first build as the engine compiled into the Rust build does, so the driver gives its rows and its answer to a write without a promise: the call runs through, and a write is recorded by its `then` in the same turn. A read of a file on the same machine is a few microseconds, which is less than a turn of the event loop, so there was no reason to wait for it. The rule that an effect queries before it writes is kept for SQLite all the same, so a program's effects mean the same thing against either database, and a program can move from one to the other without a change of shape.
 
-SQLite has fewer kinds than the language. A `Bool` is 0 or 1, which the driver says, and the row check takes it for SQLite only; a `Time` is milliseconds; an `Id` is 16 bytes or the text of a uuid. Its error codes say which errors pass: `SQLITE_BUSY`, `LOCKED`, `IOERR`, `FULL`, `CANTOPEN`, `READONLY`, and `PROTOCOL` are tried again, and any other is the statement's own. The table of keys is made by the first write that gets the file, and not before: a first write that found the file busy left no handle that believed it was made, which a test caught.
+SQLite has fewer kinds than the language. A `Bool` is 0 or 1, which the driver says, and the row check takes it for SQLite only; a `Time` is milliseconds; an `Id` is 16 bytes or the text of a uuid; a `Date` is its text, in the order of the days, whatever type its column says. The name of a type says little in SQLite: `DATE` and `TIMESTAMP` are columns of numbers to it, which keep a text as it is given, so `skelpy check --db` reads the name as what its owner meant, and leaves what each row holds to the row check. A text SQLite holds that is not UTF-8 is bytes, and never another text. Its error codes say which errors pass: `SQLITE_BUSY`, `LOCKED`, `IOERR`, `FULL`, `CANTOPEN`, `READONLY`, and `PROTOCOL` are tried again, and any other is the statement's own. The table of keys is made by the first write that gets the file, and not before: a first write that found the file busy left no handle that believed it was made, which a test caught.
 
 Measured by the first build's `bench/query.ts` on a file in WAL mode: a call that reads one row costs about 0.02 ms in all, less than the runtime's part of a call that waits for PostgreSQL; a write with its key, and the `then` that records it, about 0.33 ms, most of it SQLite's commit on disk, which the file's owner sets.
 
@@ -104,6 +121,8 @@ A statement that is two was found while testing SQLite: `bun:sqlite` prepares th
 What Bun's client says of MySQL was read first, from a MySQL 8.4 in CI: a number comes as a `bigint` when asked, a `BOOLEAN` as 0 or 1, a `binary(16)` as bytes, a `DECIMAL` as text, and each column of an answer, even an empty one, has its type and its flags, whose first bit is `NOT NULL`. An error of the server has its number and its SQLSTATE. So the driver is the PostgreSQL one with three differences. A statement is written once, with `$1`, and given to MySQL with `?` and its values in the order it uses them, `$1` twice being given twice; a `$` inside quotes is left alone. A read is kept from writing by its form, not by its session: MySQL refuses a statement that writes inside `select * from (...)`, and `MAX_EXECUTION_TIME` stops it, with no state left on the connection. And the key goes in with `on duplicate key update`, which says by the rows it touched whether the key was there, where `insert ignore` would also have turned a key too long for its column into a warning and cut it.
 
 An `Id` was the one finding of the first run in CI: it was given as the text of a uuid, and a `binary(16)` column, which is how MySQL keeps a uuid, did not match it. It is given as 16 bytes to MySQL and to SQLite, and as a `uuid` to PostgreSQL.
+
+A day and a time come in MySQL's binary form as their parts, those at the end that are zero left out, so `0000-00-00` comes as no part at all; the client once read that as the start of 1970, and now says what it is. Whether a column holds bytes is its character set, 63: the flag that calls a column binary is on a text too, when its collation compares bytes.
 
 ## How it is built
 

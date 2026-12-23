@@ -1,0 +1,199 @@
+enum Size {
+  Small
+  Large
+}
+
+record Visit {
+  id: Id
+  at: Time
+  day: Date
+  long: Duration
+  where: Zoned
+  raw: Bytes
+  pair: (Int, Text)
+  tags: Set[Text]
+  prices: Map[Text, Money[eur]]
+}
+
+shared visits: List[Visit] = []
+shared table: Map[Text, Int] = ["tea": 250, "cocoa": 400]
+shared seen: Set[Id] = Set.of([])
+shared sizes: Map[Size, u8] = [Large: 2, Small: 1]
+shared last: Option[Time] = none
+shared next: Option[Date] = none
+
+pure halved(n: Int) -> (Int, Text) { (n / 2, "half of {n}") }
+
+pure late(made: Time, now_: Time, after_: Duration) -> Bool { now_ - made > after_ }
+
+pure spelled(words: List[Text]) -> Map[Text, Int] {
+  fold(words, [:]) { found, word in found.with(word, (if found[word] is some(n) { n } else { 0 }) + 1) }
+}
+
+effect come(day: Date, long: Duration, zone: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  let (half, said) = halved(9)
+  visits[id] <- Visit {
+    id: id, at: now, day: day + 1, long: long * 2, where: day.at("09:30", zone), raw: "hé".bytes(),
+    pair: (half, said), tags: Set.of(["b", "a", "b"]), prices: ["x": 5 eur, "y": 7 eur]
+  }
+  table <- table.with("new", half).without("tea")
+  seen <- seen.with(caller)
+  last <- some(now)
+  next <- some(day)
+  id
+}
+
+effect leave(id: Id) {
+  allow anyone
+  if visits[id] is some(v) and late(v.at, now, 10.min) { drop visits[id] }
+}
+
+effect opens(day: Date, hour: Text, zone: Text) -> Text {
+  allow anyone
+  "{day.at(hour, zone)} {day.start(zone).time()}"
+}
+
+effect later(day: Date, months: Int) -> Date {
+  allow anyone
+  day.plus_months(months)
+}
+
+effect wait_for(long: Duration, times: Int) -> Duration {
+  allow anyone
+  long * times
+}
+
+effect instant(at: Time, by: Duration) -> Text {
+  allow anyone
+  "{at + by} {(at - Time.epoch) / 1.ms}"
+}
+
+effect digest(raw: Bytes) -> Text {
+  allow anyone
+  let said = if raw.text() is some(t) { t } else { "no text" }
+  "{raw.length()} {raw.base64()} {said}"
+}
+
+effect many() -> Map[(Int, Text), Set[Date]] {
+  allow anyone
+  let days = [(1, "b"): Set.of([Date.of(2026, 1, 2), Date.of(2026, 1, 1)]), (1, "a"): Set.of([])]
+  days
+}
+
+test "a visit keeps each kind" {
+  let id = come(Date.of(2026, 12, 25), 90.min, "Europe/Rome") as anna
+  expect visits[id].day == Date.of(2026, 12, 26)
+  expect visits[id].long == 3.hours
+  expect visits[id].pair == (4, "half of 9")
+  expect visits[id].pair.1 == "half of 9"
+  expect visits[id].tags == Set.of(["a", "b"])
+  expect visits[id].prices == ["y": 7 eur, "x": 5 eur]
+  expect visits[id].raw == Bytes.of([104, 195, 169])
+  expect table == ["cocoa": 400, "new": 4]
+  expect seen.length() == 1
+  expect last is some(t) and t == visits[id].at
+  leave(id) as anna
+  expect visits.length() == 1
+  at 11.min {
+    leave(id) as anna
+    expect visits.length() == 0
+  }
+}
+
+test "a length of time" {
+  expect "{95.min} {1.day + 2.hours} {-5.s} {0.ms} {1500.ms}" == "1h 35min 1d 2h -5s 0s 1s 500ms"
+  expect 95.min / 1.hour == 1
+  expect 95.min % 1.hour == 35.min
+  expect 1.hour / 4 == 15.min
+  expect 3 * 20.min == 1.hour
+  expect -(1.min) == 0.s - 1.min
+  expect (-90.s).abs() == 90.s
+  expect Duration.parse("1d 2h") is some(d) and d == 26.hours
+  expect Duration.parse("2h 1d") is none
+  expect max(1.min, 90.s) == 90.s
+  expect sum([1.min, 30.s]) { d in d } == 90.s
+  expect mean([1.min, 2.min]) { d in d } is some(m) and m == 90.s
+}
+
+test "a day of the calendar" {
+  let day = Date.of(2026, 1, 31)
+  expect "{day} {day + 1} {day - 31}" == "2026-01-31 2026-02-01 2025-12-31"
+  expect day.plus_months(1) == Date.of(2026, 2, 28)
+  expect Date.of(2024, 2, 29).plus_years(1) == Date.of(2025, 2, 28)
+  expect Date.of(2026, 12, 25) - day == 328
+  expect day.weekday() == 6
+  expect day.year() * 10000 + day.month() * 100 + day.day() == 20260131
+  expect Date.parse("2026-02-30") is none
+  expect Date.parse("2026-02-28") is some(d) and d < day + 30
+}
+
+test "a time in a zone" {
+  let nine = Date.of(2026, 3, 28).at("09:00", "Europe/Rome")
+  expect "{nine}" == "2026-03-28T09:00:00+01:00 Europe/Rome"
+  expect "{nine.plus_days(1)}" == "2026-03-29T09:00:00+02:00 Europe/Rome"
+  expect nine.plus_days(1) - nine == 23.hours
+  expect "{nine + 1.day}" == "2026-03-29T10:00:00+02:00 Europe/Rome"
+  expect "{nine.time().in_zone(\"America/New_York\")}" == "2026-03-28T04:00:00-04:00 America/New_York"
+  expect nine.time() == Date.of(2026, 3, 28).at("08:00", "UTC").time()
+  expect nine.offset() == 1.hour and nine.zone() == "Europe/Rome"
+  expect nine.hour() == 9 and nine.minute() == 0 and nine.second() == 0
+  expect nine.date().weekday() == nine.weekday()
+  expect Date.of(2026, 3, 29).at("02:30", "Europe/Rome").hour() == 3
+  expect Time.parse("2026-03-28T09:00:00+01:00") is some(t) and t == nine.time()
+  expect Time.parse("2026-03-28T09:00:00") is none
+}
+
+test "bytes" {
+  let raw = "hi".bytes()
+  expect raw.length() == 2 and raw.hex() == "6869" and raw.base64() == "aGk="
+  expect "{raw}" == "6869"
+  expect raw[0] is some(b) and b == 104
+  expect raw[2] is none
+  expect raw + Bytes.of([33]) == "hi!".bytes()
+  expect raw.slice(1, 9) == "i".bytes() and raw.slice(2, 1).length() == 0
+  expect raw.list() == [u8.of(104), u8.of(105)]
+  expect Bytes.of_hex("ff") is some(b) and b.text() is none
+  expect Bytes.of_hex("f") is none
+  expect Bytes.of_base64("aGk") is none
+  expect Bytes.of_base64("aGk=") is some(b) and b.text() is some(t) and t == "hi"
+}
+
+test "maps" {
+  let prices = ["tea": 250, "cocoa": 400]
+  expect prices["tea"] is some(n) and n == 250
+  expect prices["milk"] is none
+  expect prices.has("tea") and not prices.has("milk")
+  expect prices.keys() == ["cocoa", "tea"] and prices.values() == [400, 250]
+  expect prices.entries() == [("cocoa", 400), ("tea", 250)]
+  expect prices + ["tea": 300, "milk": 90] == ["milk": 90, "tea": 300, "cocoa": 400]
+  expect prices.without("milk") == prices and prices.without("tea").length() == 1
+  expect Map.of([(1, "a"), (2, "b"), (1, "c")]) == [2: "b", 1: "c"]
+  expect Map.of(prices.entries()) == prices
+  expect spelled(["b", "a", "b"]) == ["a": 1, "b": 2]
+  expect sizes.keys() == [Large, Small]
+  expect sizes[Small] is some(n) and n == 1
+  expect [(1, "a"): true][(1, "a")] is some(held) and held
+  expect sum(prices.entries()) { e in e.1 } == 650
+}
+
+test "sets" {
+  let odd = Set.of([1, 3, 5])
+  let low = Set.of([3, 1, 2, 1])
+  expect odd.has(3) and not odd.has(2) and low.length() == 3
+  expect odd | low == Set.of([1, 2, 3, 5])
+  expect odd & low == Set.of([1, 3])
+  expect odd - low == Set.of([5]) and low - odd == Set.of([2])
+  expect Set.of([1]).within(odd) and not low.within(odd)
+  expect odd.with(5) == odd and odd.without(5) == Set.of([1, 3])
+  expect low.list() == [1, 2, 3]
+  expect Set.of([1.5, 1.50]).length() == 1
+}
+
+test "tuples" {
+  let (half, said) = halved(9)
+  expect half == 4 and said == "half of 9"
+  let nested = ((1, 2), "x")
+  expect nested.0.1 == 2 and nested.1 == "x"
+}

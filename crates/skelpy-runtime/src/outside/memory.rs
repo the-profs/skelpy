@@ -241,7 +241,8 @@ fn is_parameter(token: &str) -> bool {
     token.strip_prefix('$').is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
-// The parameter `$n` names, from the first, as a database keeps it: one that may be missing is NULL or what it holds.
+// The parameter `$n` names, from the first, as a database keeps it: one that may be missing is NULL or what it holds,
+// and a time and a length of time are their milliseconds, which a number is found by and may be read from.
 fn bind(token: &str, params: &[Value]) -> Result<Value, String> {
     if !is_parameter(token) {
         return Err("a query parameter must be $n".into());
@@ -251,5 +252,8 @@ fn bind(token: &str, params: &[Value]) -> Result<Value, String> {
     while let Value::Some(held) = value {
         value = held;
     }
-    Ok(value.clone())
+    Ok(match value {
+        Value::Time(ms) | Value::Duration(ms) => Value::Int(*ms),
+        other => other.clone(),
+    })
 }

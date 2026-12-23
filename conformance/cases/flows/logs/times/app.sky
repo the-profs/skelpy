@@ -1,0 +1,53 @@
+record Hold {
+  id: Id
+  made: Time
+  open: Duration
+  seen: List[Time]
+}
+
+shared holds: List[Hold] = []
+shared last: Option[Time] = none
+shared told = 0
+shared expired = 0
+
+pure old(h: Hold, t: Time) -> Bool { h.made + 10.min < t }
+
+effect hold() -> Time {
+  allow anyone
+  let id = Id.new()
+  holds[id] <- Hold { id: id, made: now, open: 1.hour, seen: [now, now + 1.day] }
+  last <- some(now)
+  after 1.min expire(id, now)
+  after 1.min remind(id, now) key id else missed(id, now)
+  now
+}
+
+effect expire(id: Id, since: Time) {
+  allow anyone
+  expired <- expired + (if holds[id] is some(h) and old(h, since + 1.day) { 1 } else { 0 })
+}
+
+effect remind(id: Id, since: Time) {
+  allow anyone
+  told <- told + (if now - since >= 1.min { 1 } else { 0 })
+}
+
+effect missed(id: Id, since: Time) { allow anyone }
+
+effect show() -> Text locks holds {
+  allow anyone
+  "{sum(holds) { h in h.open }}, {expired} expired, {told} told"
+}
+
+effect kept() -> Bool locks holds {
+  allow anyone
+  if last is some(t) and count(holds) { h in h.made == t and h.seen.length() == 2 } == 1 { true } else { false }
+}
+
+migrate Hold 1 -> 2 (id: Id, made: Time, seen: List[Time], until: Option[Time]) {
+  Hold { id: id, made: made, seen: seen, until: until, first: made }
+}
+
+migrate Hold 2 -> 3 {
+  Hold { id: id, made: made, seen: seen, open: if until is some(end) { end - first } else { 0.ms } }
+}

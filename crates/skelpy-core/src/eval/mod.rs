@@ -5,6 +5,7 @@
 //! conformance/spec/eval.jsonl holds it to that.
 
 pub mod code;
+mod data;
 mod library;
 pub mod machine;
 

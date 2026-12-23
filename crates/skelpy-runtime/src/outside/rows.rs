@@ -4,9 +4,12 @@
 
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::SType;
+use skelpy_core::syntax::show::show_type;
 use skelpy_core::value::json::{Json, js_number, parse_json};
 use skelpy_core::value::number::{Float, Number, written_out};
-use skelpy_core::value::{Currency, Rec, Value};
+use skelpy_core::value::time::Date;
+use skelpy_core::value::{Currency, Rec, Value, unbase64};
+use skelpy_core::zones::read_time;
 use std::sync::Arc;
 
 /// The most rows a query gives, and the most items a list of an answer holds.
@@ -31,19 +34,47 @@ pub enum Cell {
     Bytes(Vec<u8>),
     /// A time, as its milliseconds since 1970.
     Time(i64),
+    /// A day of the calendar.
+    Date(Date),
+    /// What no kind of the language is read from, as a mistake says it: a day or a time that is none, as `infinity` or
+    /// `0000-00-00`, or a JSON value.
+    Strange(String),
     /// NULL.
     Null,
 }
 
 impl Cell {
-    // What the first build calls the kind of a cell that is no value of the language.
-    fn kind(&self) -> &'static str {
+    /// A day a database holds and a `Date` does not, as the database writes it.
+    #[must_use]
+    pub fn no_day(text: &str) -> Cell {
+        Cell::Strange(format!("the day {text}, which is no day of the years 1 to 9999"))
+    }
+
+    /// A time a database holds that is no instant, as the database writes it.
+    #[must_use]
+    pub fn no_instant(text: &str) -> Cell {
+        Cell::Strange(format!("the time {text}, which is no instant"))
+    }
+
+    /// A time a database keeps without its zone, as the database writes it: which instant it is, nobody has said.
+    #[must_use]
+    pub fn no_zone(text: &str) -> Cell {
+        Cell::Strange(format!("the time {text}, which has no zone and is no instant"))
+    }
+
+    // What a mistake calls a cell that is not of the kind asked for.
+    fn said(&self) -> String {
         match self {
-            Cell::Text(_) => "string",
-            Cell::Number(_) | Cell::Float(_) => "number",
-            Cell::Integer(_) => "bigint",
-            Cell::Bool(_) => "boolean",
-            Cell::Bytes(_) | Cell::Time(_) | Cell::Null | Cell::Value(_) => "object",
+            Cell::Text(_) => "a string".into(),
+            Cell::Number(_) | Cell::Float(_) => "a number".into(),
+            Cell::Integer(_) => "a bigint".into(),
+            Cell::Bool(_) => "a boolean".into(),
+            Cell::Bytes(_) => "bytes".into(),
+            Cell::Time(_) => "a time".into(),
+            Cell::Date(_) => "a day".into(),
+            Cell::Strange(what) => what.clone(),
+            Cell::Null => "NULL".into(),
+            Cell::Value(value) => format!("a {}", value_kind(value)),
         }
     }
 }
@@ -57,6 +88,14 @@ pub(crate) fn value_kind(value: &Value) -> &'static str {
         Value::Fixed(n) => n.width().name(),
         Value::Decimal(_) => "decimal",
         Value::Float(_) => "float",
+        Value::Time(_) => "time",
+        Value::Duration(_) => "duration",
+        Value::Date(_) => "date",
+        Value::Zoned(_) => "zoned",
+        Value::Bytes(_) => "bytes",
+        Value::Tuple(_) => "tuple",
+        Value::Map(_) => "map",
+        Value::Set(_) => "set",
         Value::Text(_) => "text",
         Value::Id(_) => "id",
         Value::Money { .. } => "money",
@@ -68,13 +107,6 @@ pub(crate) fn value_kind(value: &Value) -> &'static str {
         Value::Forgotten => "forgotten",
         Value::Sealed => "sealed",
         Value::Locked(_) => "locked",
-    }
-}
-
-fn shown(type_: &SType) -> String {
-    match &type_.arg {
-        Some(arg) => format!("{}[{}]", type_.name, arg.name),
-        None => type_.name.clone(),
     }
 }
 
@@ -140,7 +172,7 @@ fn integer(cell: &Cell, wrong: &dyn Fn(String) -> String) -> Result<i128, String
             let shown = number_text(number);
             read(&written_out(&shown).filter(|digits| is_whole(digits)).ok_or_else(|| not_whole(&shown))?)
         }
-        other => Err(wrong(format!("a {}", other.kind()))),
+        other => Err(wrong(other.said())),
     }
 }
 
@@ -184,7 +216,7 @@ fn number_of(kind: Number, cell: &Cell, wrong: &dyn Fn(String) -> String) -> Res
         }
         Cell::Text(text) => of_digits(kind, text, false)
             .ok_or_else(|| if written_out(text).is_some() { past(text) } else { wrong(format!("\"{text}\"")) }),
-        other => Err(wrong(format!("a {}", other.kind()))),
+        other => Err(wrong(other.said())),
     }
 }
 
@@ -217,7 +249,7 @@ pub fn cell_value(
         return match cell {
             Cell::Null | Cell::Value(Value::None) => Ok(Value::None),
             _ => {
-                let inner = type_.arg.as_deref().ok_or_else(|| format!("{} is of no kind", at()))?;
+                let inner = type_.args.first().ok_or_else(|| format!("{} is of no kind", at()))?;
                 Ok(Value::Some(Arc::new(cell_value(prog, inner, cell, at, mode)?)))
             }
         };
@@ -226,9 +258,12 @@ pub fn cell_value(
         return Err(format!("{} is NULL, and is not an Option", at()));
     }
     if let Cell::Value(value) = cell {
-        // A row of the memory stand-in holds values already, which are checked as a database's are.
+        // A row of the memory stand-in holds values already, which are checked as a database's are. A time and a length of
+        // time are in it as their milliseconds.
         let expected = match type_.name.as_str() {
-            "Time" => Some("int"),
+            "Time" | "Duration" => Some("int"),
+            "Date" => Some("date"),
+            "Bytes" => Some("bytes"),
             "Text" => Some("text"),
             "Bool" => Some("bool"),
             "Money" => Some("money"),
@@ -240,19 +275,39 @@ pub fn cell_value(
         if Some(kind) != expected {
             return Err(format!("{} is a {kind}, where {} is asked for", at(), type_.name));
         }
-        return Ok(value.clone());
+        return Ok(match (type_.name.as_str(), value) {
+            ("Time", Value::Int(ms)) => Value::Time(*ms),
+            ("Duration", Value::Int(ms)) => Value::Duration(*ms),
+            _ => value.clone(),
+        });
     }
-    let wrong = |what: String| format!("{} is {what}, where {} is asked for", at(), shown(type_));
+    let wrong = |what: String| format!("{} is {what}, where {} is asked for", at(), show_type(type_));
     let within = |n: i128| i64::try_from(n).map_err(|_| wrong("outside 64 bits".into()));
     match type_.name.as_str() {
-        "Time" if matches!(cell, Cell::Time(_)) => match cell {
-            Cell::Time(ms) => Ok(Value::Int(*ms)),
-            _ => Err(wrong("not a time".into())),
+        // An instant is a time of the database, its milliseconds, or the text of one with its zone, as services write it.
+        "Time" => match cell {
+            Cell::Time(ms) => Ok(Value::Time(*ms)),
+            Cell::Text(text) if !is_whole(text) => read_time(text)
+                .map(Value::Time)
+                .ok_or_else(|| wrong(format!("\"{text}\", which is no instant with its zone"))),
+            _ => Ok(Value::Time(within(integer(cell, &wrong)?)?)),
         },
-        "Int" | "Time" => Ok(Value::Int(within(integer(cell, &wrong)?)?)),
+        "Duration" => Ok(Value::Duration(within(integer(cell, &wrong)?)?)),
+        "Date" => match cell {
+            Cell::Date(day) => Ok(Value::Date(*day)),
+            Cell::Text(text) => {
+                Date::parse(text).map(Value::Date).ok_or_else(|| wrong(format!("\"{text}\", which is no day")))
+            }
+            other => Err(wrong(other.said())),
+        },
+        "Bytes" => match cell {
+            Cell::Bytes(bytes) => Ok(Value::Bytes(bytes.as_slice().into())),
+            other => Err(wrong(other.said())),
+        },
+        "Int" => Ok(Value::Int(within(integer(cell, &wrong)?)?)),
         "Text" => match cell {
             Cell::Text(text) => Ok(Value::text(text.as_str())),
-            other => Err(wrong(format!("a {}", other.kind()))),
+            other => Err(wrong(other.said())),
         },
         "Bool" => match cell {
             Cell::Bool(truth) => Ok(Value::Bool(*truth)),
@@ -265,11 +320,11 @@ pub fn cell_value(
             Cell::Integer(n) => Err(wrong(format!("the number {n}"))),
             Cell::Float(n) => Err(wrong(format!("the number {}", js_number(*n)))),
             Cell::Number(number) => Err(wrong(format!("the number {}", number_text(number)))),
-            other => Err(wrong(format!("a {}", other.kind()))),
+            other => Err(wrong(other.said())),
         },
         // An amount is read as whole cents, so no float enters.
         "Money" => {
-            let code = type_.arg.as_ref().map_or_else(String::new, |arg| arg.name.to_ascii_uppercase());
+            let code = type_.args.first().map_or_else(String::new, |arg| arg.name.to_ascii_uppercase());
             let currency = Currency::of(&code).ok_or_else(|| wrong("of no currency".into()))?;
             Ok(Value::Money { amount: within(integer(cell, &wrong)?)?, currency })
         }
@@ -290,7 +345,7 @@ pub fn cell_value(
                 .find(|tag| tag.rsplit('.').next() == Some(text.as_str()))
                 .map(|tag| Value::Tag(tag.as_str().into()))
                 .ok_or_else(|| wrong(format!("\"{text}\", which is not a tag of {name}"))),
-            (_, other) => Err(wrong(format!("a {}", other.kind()))),
+            (_, other) => Err(wrong(other.said())),
         },
     }
 }
@@ -360,20 +415,17 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
         if matches!(data, Json::Null) {
             return Ok(Value::None);
         }
-        let inner = type_.arg.as_deref().ok_or_else(|| format!("{at} is of no kind"))?;
+        let inner = type_.args.first().ok_or_else(|| format!("{at} is of no kind"))?;
         return Ok(Value::Some(Arc::new(json_value(prog, inner, data, at)?)));
     }
     if type_.name == "List" {
         let Json::List(items) = data else {
-            return Err(format!(
-                "{at} is not a list, which {} is read from",
-                skelpy_core::syntax::show::show_type(type_)
-            ));
+            return Err(format!("{at} is not a list, which {} is read from", show_type(type_)));
         };
         if items.len() > QUERY_ROWS {
             return Err(format!("{at} holds more than {QUERY_ROWS} items"));
         }
-        let inner = type_.arg.as_deref().ok_or_else(|| format!("{at} is of no kind"))?;
+        let inner = type_.args.first().ok_or_else(|| format!("{at} is of no kind"))?;
         let values = items
             .iter()
             .enumerate()
@@ -408,11 +460,11 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
     cell_value(prog, type_, &cell_of(type_, data, at)?, &|| at.to_string(), Cells::default())
 }
 
-// What the program sends of an amount and an Id, made what a row's column holds.
+// What the program sends of an amount, an Id, and bytes, made what a row's column holds.
 fn cell_of(type_: &SType, data: &Json, at: &str) -> Result<Cell, String> {
     match data {
         Json::Object(fields) if type_.name == "Money" => {
-            let code = type_.arg.as_ref().map_or_else(String::new, |arg| arg.name.to_ascii_uppercase());
+            let code = type_.args.first().map_or_else(String::new, |arg| arg.name.to_ascii_uppercase());
             let get = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, value)| value);
             let amount = match get("amount") {
                 Some(Json::Text(amount)) if is_amount(amount) => amount.clone(),
@@ -441,6 +493,11 @@ fn cell_of(type_: &SType, data: &Json, at: &str) -> Result<Cell, String> {
         Json::Text(text) if type_.name == "Id" && text.len() == 32 => match hex16(text) {
             Some(bytes) => Ok(Cell::Bytes(bytes.to_vec())),
             None => Ok(Cell::Text(text.clone())),
+        },
+        // Bytes are the base64 a program sends of them: a text cut short is not read as fewer of them.
+        Json::Text(text) if type_.name == "Bytes" => match unbase64(text) {
+            Some(bytes) => Ok(Cell::Bytes(bytes)),
+            None => Err(format!("{at} is a text that is not base64, where Bytes is asked for")),
         },
         // A text of digits is read as the number it writes is.
         Json::Text(text) if type_.name == "Float" && written_out(text).is_some() => {

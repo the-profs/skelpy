@@ -1,6 +1,7 @@
 //! An event of the log (docs/spec/log.md, "An event"), the messages it sends and the jobs it leaves waiting, read from
 //! its value and written back to one.
 
+use super::times::undated;
 use crate::hash::sha256_hex;
 use crate::value::codec::encode_list;
 use crate::value::list::List;
@@ -214,15 +215,19 @@ pub fn args_hash(args: &[Value], seal: Option<&dyn Fn(&Value) -> Value>) -> Stri
     fn canonical(value: Value, seal: Option<&dyn Fn(&Value) -> Value>) -> Value {
         match (&value, seal) {
             (Value::Personal(_), Some(seal)) => seal(&value),
+            (Value::Time(at), _) => Value::Int(*at),
             _ => value.map_children(&mut |child| canonical(child, seal)),
         }
     }
-    // Arguments that hold no person's value are their own canonical form, hashed as they are.
+    // Arguments that hold no person's value are their own canonical form, hashed as they are, but for their times.
     let personal = |arg: &Value| arg.any(&|item| matches!(item, Value::Personal(_)));
     let bytes = match seal {
         Some(_) if args.iter().any(personal) => {
             let canonical: Vec<Value> = args.iter().map(|arg| canonical(arg.clone(), seal)).collect();
             encode_list(&canonical)
+        }
+        _ if args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Time(_)))) => {
+            encode_list(&args.iter().map(|arg| undated(arg).unwrap_or_else(|| arg.clone())).collect::<Vec<_>>())
         }
         _ => encode_list(args),
     };

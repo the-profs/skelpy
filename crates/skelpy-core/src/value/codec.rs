@@ -1,7 +1,11 @@
 //! The bytes of a value (docs/spec/values.md): a byte that says its kind, then what the kind holds, little-endian.
 
+use super::key::Key;
 use super::number::{Decimal, Fixed, Float, Width};
+use super::time::{Date, Zoned};
+use super::tree::Tree;
 use super::{Currency, Locked, Personal, Rec, Value};
+use crate::zones::Zone;
 use std::sync::Arc;
 
 const NONE: u8 = 0;
@@ -24,8 +28,16 @@ const LOCKED_UNTIL: u8 = 16;
 const FIXED: u8 = 17;
 const DECIMAL: u8 = 18;
 const FLOAT: u8 = 19;
+const TIME: u8 = 20;
+const DURATION: u8 = 21;
+const DATE: u8 = 22;
+const ZONED: u8 = 23;
+const BYTES: u8 = 24;
+const TUPLE: u8 = 25;
+const MAP: u8 = 26;
+const SET: u8 = 27;
 
-/// How deep the bytes of a value may nest, each list, record, `some`, and person's value one level: deeper bytes are
+/// How deep the bytes of a value may nest, each list, record, tuple, map, set, `some`, and person's value one level: deeper bytes are
 /// not a value, and a value deeper has no bytes. It bounds what a window, a node, or a file can make a reader walk, so
 /// no bytes run a reader out of its stack.
 pub const MAX_DEPTH: usize = 512;
@@ -193,6 +205,8 @@ fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
     written(value, out, 0)
 }
 
+// One arm for each kind, in the order of its byte.
+#[allow(clippy::too_many_lines)]
 fn written(value: &Value, out: &mut impl Sink, depth: usize) -> Result<(), TooLong> {
     if depth >= MAX_DEPTH {
         return Err(TooLong);
@@ -216,6 +230,50 @@ fn written(value: &Value, out: &mut impl Sink, depth: usize) -> Result<(), TooLo
         Value::Float(n) => {
             out.byte(FLOAT);
             out.put(&n.get().to_le_bytes());
+        }
+        Value::Time(at) => {
+            out.byte(TIME);
+            out.put(&at.to_le_bytes());
+        }
+        Value::Duration(ms) => {
+            out.byte(DURATION);
+            out.put(&ms.to_le_bytes());
+        }
+        Value::Date(day) => {
+            out.byte(DATE);
+            out.put(&day.days().to_le_bytes()[..4]);
+        }
+        Value::Zoned(zoned) => {
+            out.byte(ZONED);
+            out.put(&zoned.at.to_le_bytes());
+            text(&zoned.zone.name(), out)?;
+        }
+        Value::Bytes(bytes) => {
+            out.byte(BYTES);
+            length(bytes.len(), out)?;
+            out.put(bytes);
+        }
+        Value::Tuple(items) => {
+            out.byte(TUPLE);
+            length(items.len(), out)?;
+            for item in items.iter() {
+                written(item, out, depth + 1)?;
+            }
+        }
+        Value::Map(map) => {
+            out.byte(MAP);
+            length(map.len(), out)?;
+            for (key, item) in map {
+                written(key.value(), out, depth + 1)?;
+                written(item, out, depth + 1)?;
+            }
+        }
+        Value::Set(set) => {
+            out.byte(SET);
+            length(set.len(), out)?;
+            for (key, ()) in set {
+                written(key.value(), out, depth + 1)?;
+            }
         }
         Value::Text(s) => {
             out.byte(TEXT);
@@ -377,6 +435,17 @@ impl<'a> Reader<'a> {
         Ok(fields)
     }
 
+    // The next key of a map or a set, which goes after the one before.
+    fn key(&mut self, before: Option<&Key>) -> Result<Key, NotAValue> {
+        let value = self.value()?;
+        // A person's value is no key as it is: a map made of one holds what it holds.
+        Some(value)
+            .filter(|value| !matches!(value, Value::Personal(_)))
+            .and_then(Key::of)
+            .filter(|key| before.is_none_or(|before| before < key))
+            .ok_or_else(|| NotAValue("a key that is not one, or not in the order of the keys".to_string()))
+    }
+
     // The width of a whole number of a fixed size.
     fn width(&mut self) -> Result<Width, NotAValue> {
         let code = self.u8()?;
@@ -407,8 +476,11 @@ impl<'a> Reader<'a> {
             BOOL => {
                 self.take(1)?;
             }
-            INT | FLOAT => {
+            INT | FLOAT | TIME | DURATION => {
                 self.take(8)?;
+            }
+            DATE => {
+                self.take(4)?;
             }
             DECIMAL => {
                 self.take(17)?;
@@ -420,17 +492,23 @@ impl<'a> Reader<'a> {
             ID => {
                 self.take(16)?;
             }
-            TEXT | TAG => {
+            TEXT | TAG | BYTES => {
                 let n = self.u32()?;
                 self.take(n)?;
             }
-            MONEY => {
+            MONEY | ZONED => {
                 self.take(8)?;
                 let n = self.u32()?;
                 self.take(n)?;
             }
-            LIST => {
+            LIST | TUPLE | SET => {
                 for _ in 0..self.count()? {
+                    self.skip()?;
+                }
+            }
+            MAP => {
+                for _ in 0..self.count()? {
+                    self.skip()?;
                     self.skip()?;
                 }
             }
@@ -473,6 +551,7 @@ impl<'a> Reader<'a> {
         value
     }
 
+    #[allow(clippy::too_many_lines)]
     fn value_inner(&mut self) -> Result<Value, NotAValue> {
         let kind = self.u8()?;
         Ok(match kind {
@@ -499,6 +578,51 @@ impl<'a> Reader<'a> {
                     .filter(|kept| kept.get().to_bits() == n.to_bits())
                     .map(Value::Float)
                     .ok_or_else(|| NotAValue("a Float that is not finite, or a zero with a sign".to_string()))?
+            }
+            TIME => Value::Time(self.i64()?),
+            DURATION => Value::Duration(self.i64()?),
+            DATE => {
+                let b = self.take(4)?;
+                Date::of_days(i64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])))
+                    .map(Value::Date)
+                    .ok_or_else(|| NotAValue("a day outside the years 1 to 9999".to_string()))?
+            }
+            ZONED => {
+                let at = self.i64()?;
+                let name = self.name()?;
+                let zone = Zone::of(&name)
+                    .filter(|zone| *zone.name() == *name)
+                    .ok_or_else(|| NotAValue(format!("a zone that is not one, or not in its one form, {name}")))?;
+                Value::Zoned(Zoned { at, zone })
+            }
+            BYTES => {
+                let n = self.u32()?;
+                Value::Bytes(self.take(n)?.into())
+            }
+            TUPLE => {
+                let n = self.count()?;
+                if n < 2 {
+                    return Err(NotAValue(format!("a tuple of {n}")));
+                }
+                Value::Tuple((0..n).map(|_| self.value()).collect::<Result<_, _>>()?)
+            }
+            MAP => {
+                let n = self.count()?;
+                let mut entries: Vec<(Key, Value)> = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let key = self.key(entries.last().map(|(key, _)| key))?;
+                    entries.push((key, self.value()?));
+                }
+                Value::Map(Tree::from_sorted(entries))
+            }
+            SET => {
+                let n = self.count()?;
+                let mut keys: Vec<Key> = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let key = self.key(keys.last())?;
+                    keys.push(key);
+                }
+                Value::Set(Tree::from_sorted(keys.into_iter().map(|key| (key, ()))))
             }
             TEXT => Value::Text(self.text()?.into()),
             ID => {

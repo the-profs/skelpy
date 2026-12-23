@@ -381,7 +381,7 @@ impl Template<'_> {
         }
         let children = self.nodes(el.children)?;
         let node =
-            El { tag: el.tag, attrs, on, model, scroll, form, live_ms, children, model_number: None, resets: None };
+            El { tag: el.tag, attrs, on, model, scroll, form, live_ms, children, model_kind: None, resets: None };
         Ok(Ui { span: el.span, kind: UiKind::El(Box::new(node)) })
     }
 

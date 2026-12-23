@@ -1,97 +1,192 @@
 //! The time zones a program may name, `every 1.day at "03:00" in "Europe/Rome"`: a name of the time-zone database,
 //! read without regard to case, or an offset from UTC, `+01:00`, `-0530`, or `+01`. The names are those the calendar
 //! of every system knows, written by `node scripts/zones.ts`, with the offsets of each from 1970 to 2100, which the
-//! calendar reads, so a job at a time of day runs at the same instant on every system.
+//! calendar reads, so an hour of a day is the same instant on every system. They are in the binary of a server; a
+//! window is given them when its program reads a zone in it (`give`), and has none before.
 
+use crate::value::time::Date;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::OnceLock;
 
-const NAMES: &str = include_str!("../data/zones.txt");
+#[cfg(not(target_arch = "wasm32"))]
 const OFFSETS: &str = include_str!("../data/offsets.txt");
+#[cfg(target_arch = "wasm32")]
+const OFFSETS: &str = "";
 
 /// A day, in milliseconds.
 const DAY: i64 = 86_400_000;
 
 /// The changes of a zone's offset: the instant of each, in seconds since the epoch, and the offset in seconds before
 /// the first and from each one on.
+#[derive(Default)]
 struct Changes {
     at: Vec<i64>,
     offset: Vec<i64>,
 }
 
-/// The table of offsets, by each zone's name in small letters; a zone whose changes are another's shares them.
-static TABLE: LazyLock<HashMap<String, Arc<Changes>>> = LazyLock::new(|| {
-    let mut found: HashMap<String, Arc<Changes>> = HashMap::new();
-    let mut links: Vec<(&str, &str)> = Vec::new();
-    for line in OFFSETS.lines().filter(|line| !line.is_empty()) {
-        let mut parts = line.split(' ');
-        let name = parts.next().unwrap_or_default();
-        let Some(start) = parts.next() else {
-            if let Some((name, same)) = line.split_once('=') {
-                links.push((name, same));
-            }
-            continue;
-        };
-        let mut changes = Changes { at: Vec::new(), offset: vec![start.parse().unwrap_or(0)] };
-        // The table starts at 1970, and each change is counted from the one before.
-        let mut at = 0;
-        for piece in parts {
-            let Some((since, offset)) = piece.split_once(':') else { continue };
-            at += i64::from_str_radix(since, 36).unwrap_or(0);
-            changes.at.push(at);
-            changes.offset.push(offset.parse().unwrap_or(0));
-        }
-        found.insert(name.to_ascii_lowercase(), Arc::new(changes));
-    }
-    for (name, same) in links {
-        if let Some(changes) = found.get(&same.to_ascii_lowercase()).cloned() {
-            found.insert(name.to_ascii_lowercase(), changes);
-        }
-    }
-    found
-});
-
-/// An offset from UTC a program writes as its zone, in seconds; none for a name.
-fn fixed_offset(zone: &str) -> Option<i64> {
-    if !offset(zone) {
-        return None;
-    }
-    let sign = if zone.starts_with('-') { -1 } else { 1 };
-    let digits: String = zone[1..].chars().filter(char::is_ascii_digit).collect();
-    let hours: i64 = digits[..2].parse().ok()?;
-    let minutes: i64 = if digits.len() == 4 { digits[2..].parse().ok()? } else { 0 };
-    Some(sign * (hours * 3600 + minutes * 60))
+// A name of the table: how it is written, what its line says of its offsets, and those, read when first asked.
+struct Named {
+    name: &'static str,
+    text: &'static str,
+    changes: OnceLock<Changes>,
 }
 
-/// How far a zone's clock is ahead of UTC at an instant, in milliseconds, to the second.
+/// The names in the order of the file, and the place of each by its small letters.
+struct Table {
+    zones: Vec<Named>,
+    places: HashMap<String, u16>,
+}
+
+static TABLE: OnceLock<Table> = OnceLock::new();
+
+fn table() -> &'static Table {
+    TABLE.get_or_init(|| read_table(OFFSETS))
+}
+
+/// The table of the zones given to a window, whose module does not hold it; what is given after the first is not read.
+pub fn give(offsets: String) {
+    TABLE.get_or_init(|| read_table(Box::leak(offsets.into_boxed_str())));
+}
+
+/// The table of the zones as a server gives it to a window.
 #[must_use]
-pub fn offset_at(instant: i64, zone: &str) -> i64 {
-    if let Some(fixed) = fixed_offset(zone) {
-        return fixed * 1000;
+pub fn given() -> &'static str {
+    OFFSETS
+}
+
+// A line for each zone: its name and its offsets, or its name, `=`, and the zone whose offsets are its own.
+fn read_table(text: &'static str) -> Table {
+    let mut zones: Vec<Named> = Vec::new();
+    let mut places: HashMap<String, u16> = HashMap::new();
+    let mut links: Vec<(usize, &str)> = Vec::new();
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let (name, text) = line.split_once(' ').unwrap_or((line, ""));
+        let (name, same) = name.split_once('=').unwrap_or((name, ""));
+        if !same.is_empty() {
+            links.push((zones.len(), same));
+        }
+        places.insert(name.to_ascii_lowercase(), u16::try_from(zones.len()).unwrap_or(u16::MAX));
+        zones.push(Named { name, text, changes: OnceLock::new() });
     }
-    let Some(changes) = TABLE.get(&zone.to_ascii_lowercase()) else { return 0 };
-    let seconds = instant.div_euclid(1000);
-    // The last change at or before the instant.
-    let at = changes.at.partition_point(|change| *change <= seconds);
-    changes.offset[at] * 1000
+    for (at, same) in links {
+        if let Some(of) = places.get(&same.to_ascii_lowercase()) {
+            zones[at].text = zones[usize::from(*of)].text;
+        }
+    }
+    Table { zones, places }
+}
+
+impl Named {
+    fn changes(&self) -> &Changes {
+        self.changes.get_or_init(|| {
+            let mut parts = self.text.split(' ');
+            let start = parts.next().and_then(|start| start.parse().ok()).unwrap_or(0);
+            let mut changes = Changes { at: Vec::new(), offset: vec![start] };
+            // The table starts at 1970, and each change is counted from the one before.
+            let mut at = 0;
+            for piece in parts {
+                let Some((since, offset)) = piece.split_once(':') else { continue };
+                at += i64::from_str_radix(since, 36).unwrap_or(0);
+                changes.at.push(at);
+                changes.offset.push(offset.parse().unwrap_or(0));
+            }
+            changes
+        })
+    }
+}
+
+/// A time zone: a name of the database, by its place in the table, or minutes ahead of UTC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Zone {
+    /// A name.
+    Named(u16),
+    /// Minutes ahead of UTC, less than a day either way.
+    Offset(i16),
+}
+
+impl Zone {
+    /// UTC, as an offset.
+    pub const UTC: Zone = Zone::Offset(0);
+
+    /// The zone a text names, in any case, or none.
+    #[must_use]
+    pub fn of(text: &str) -> Option<Zone> {
+        if let Some(rest) = text.strip_prefix(['+', '-']) {
+            let minutes = fixed_offset(rest)?;
+            return Some(Zone::Offset(if text.starts_with('-') { -minutes } else { minutes }));
+        }
+        let places = &table().places;
+        // A name written as the table writes it in small letters is found without making another text.
+        if let Some(at) = places.get(text) {
+            return Some(Zone::Named(*at));
+        }
+        places.get(&text.to_ascii_lowercase()).copied().map(Zone::Named)
+    }
+
+    /// How it is written, one way for each: `Europe/Rome`, `+01:00`.
+    #[must_use]
+    pub fn name(self) -> String {
+        match self {
+            Zone::Named(at) => {
+                table().zones.get(usize::from(at)).map_or_else(String::new, |zone| zone.name.to_string())
+            }
+            Zone::Offset(minutes) => {
+                let sign = if minutes < 0 { '-' } else { '+' };
+                let minutes = minutes.unsigned_abs();
+                format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60)
+            }
+        }
+    }
+
+    /// How far its clock is ahead of UTC at an instant, in milliseconds, to the second.
+    #[must_use]
+    pub fn offset_at(self, instant: i64) -> i64 {
+        match self {
+            Zone::Offset(minutes) => i64::from(minutes) * 60_000,
+            Zone::Named(at) => {
+                let Some(zone) = table().zones.get(usize::from(at)) else { return 0 };
+                let changes = zone.changes();
+                let seconds = instant.div_euclid(1000);
+                // The last change at or before the instant.
+                let at = changes.at.partition_point(|change| *change <= seconds);
+                changes.offset[at] * 1000
+            }
+        }
+    }
+}
+
+// `HH`, `HH:MM`, or `HHMM`, with hours below 24 and minutes below 60, in minutes.
+fn fixed_offset(text: &str) -> Option<i16> {
+    let bytes = text.as_bytes();
+    if !text.is_ascii() || (bytes.len() == 5 && bytes[2] != b':') || !matches!(bytes.len(), 2 | 4 | 5) {
+        return None;
+    }
+    let two = |at: usize| -> Option<i16> {
+        let digits = &text[at..at + 2];
+        digits.bytes().all(|b| b.is_ascii_digit()).then(|| digits.parse().ok()).flatten()
+    };
+    let (hours, minutes) = (two(0)?, if bytes.len() == 2 { 0 } else { two(bytes.len() - 2)? });
+    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
 }
 
 // The wall time in the zone at an instant, to the second, written as if it were UTC.
-fn wall(instant: i64, zone: &str) -> i64 {
-    instant.div_euclid(1000) * 1000 + offset_at(instant, zone)
+fn wall(instant: i64, zone: Zone) -> i64 {
+    instant.div_euclid(1000) * 1000 + zone.offset_at(instant)
 }
 
 /// The instant at which the clocks of a zone show a wall time. A wall time that happens twice, when the clocks go
 /// back, is its first. One that does not happen, when they go forward, is the instant the gap ends at: a job set for
 /// 02:30 on the night the clocks go from 02:00 to 03:00 runs at 03:00, and is not skipped.
 #[must_use]
-pub fn instant_of(local: i64, zone: &str) -> i64 {
-    let before = offset_at(local - DAY / 2, zone);
-    let after = offset_at(local + DAY / 2, zone);
+pub fn instant_of(local: i64, zone: Zone) -> i64 {
+    // The clocks show whole seconds, and what is less than one goes on alike.
+    let (local, below) = (local.div_euclid(1000) * 1000, local.rem_euclid(1000));
+    let before = zone.offset_at(local - DAY / 2);
+    let after = zone.offset_at(local + DAY / 2);
     if let Some(found) =
         [local - before, local - after].into_iter().filter(|instant| wall(*instant, zone) == local).min()
     {
-        return found;
+        return found + below;
     }
     // The clocks changed between the two instants that would have shown it: the change is found by halves, to the
     // second, where the offset stops being the one before.
@@ -99,7 +194,7 @@ pub fn instant_of(local: i64, zone: &str) -> i64 {
     let mut high = local - before;
     while high - low > 1000 {
         let middle = low + (high - low).div_euclid(2000) * 1000;
-        if offset_at(middle, zone) == before {
+        if zone.offset_at(middle) == before {
             low = middle;
         } else {
             high = middle;
@@ -111,7 +206,7 @@ pub fn instant_of(local: i64, zone: &str) -> i64 {
 /// The first instant after `after` at which a job is due: the minute of the day in the zone, on a day whose count
 /// from the epoch in that zone is a multiple of `days`.
 #[must_use]
-pub fn next_at(after: i64, minute: i64, days: i64, zone: &str) -> i64 {
+pub fn next_at(after: i64, minute: i64, days: i64, zone: Zone) -> i64 {
     let today = wall(after, zone).div_euclid(DAY);
     for day in today - 1..=today + days + 1 {
         if day.rem_euclid(days) != 0 {
@@ -124,25 +219,6 @@ pub fn next_at(after: i64, minute: i64, days: i64, zone: &str) -> i64 {
     }
     // A day after the next always comes; this is past every one of them.
     instant_of((today + days + 2) * DAY + minute * 60_000, zone)
-}
-
-/// Whether a program may name this time zone.
-#[must_use]
-pub fn known_zone(zone: &str) -> bool {
-    offset(zone) || NAMES.lines().any(|name| name.eq_ignore_ascii_case(zone))
-}
-
-// `+HH`, `+HH:MM`, or `+HHMM`, or the same after `-`, with hours below 24 and minutes below 60.
-fn offset(zone: &str) -> bool {
-    let Some(rest) = zone.strip_prefix(['+', '-']).filter(|rest| rest.is_ascii()) else { return false };
-    let digits = |s: &str| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit());
-    let (hours, minutes) = match rest.len() {
-        2 => (rest, "00"),
-        4 => (&rest[..2], &rest[2..]),
-        5 if rest.as_bytes()[2] == b':' => (&rest[..2], &rest[3..]),
-        _ => return false,
-    };
-    digits(hours) && digits(minutes) && hours < "24" && minutes < "60"
 }
 
 /// The date of a count of days since 1970, in the proleptic calendar: its year, its month, and its day.
@@ -175,7 +251,7 @@ pub fn days_of(year: i64, month: i64, day: i64) -> i64 {
 /// midnight UTC; a day and a time, `2026-12-05T10:00` or with seconds and their fraction, in the zone it says, `Z` or
 /// `+01:00`, and without one in `local`, the zone of the machine. None for a text that is not one.
 #[must_use]
-pub fn read_instant(text: &str, local: &str) -> Option<i64> {
+pub fn read_instant(text: &str, local: Zone) -> Option<i64> {
     let number = |part: &str| -> Option<i64> {
         (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse().ok()).flatten()
     };
@@ -208,9 +284,21 @@ pub fn read_instant(text: &str, local: &str) -> Option<i64> {
     let wall = midnight + ((hours * 60 + minutes) * 60 + seconds) * 1000 + millis;
     Some(match zone {
         Some("Z") => wall,
-        Some(zone) => wall - fixed_offset(zone)? * 1000,
+        Some(zone) => wall - Zone::of(zone)?.offset_at(0),
         None => instant_of(wall, local),
     })
+}
+
+/// An instant as a program and a service write one, `2026-12-23T11:12:00Z`, with its zone, `Z` or an offset: a time that
+/// says none is of no instant, and not read. Its day is one of the calendar and its hour one of the day.
+#[must_use]
+pub fn read_time(text: &str) -> Option<i64> {
+    let (day, clock) = text.split_once('T')?;
+    let hour: i64 = clock.get(..2)?.parse().ok()?;
+    if Date::parse(day).is_none() || hour > 23 || !clock.is_ascii() || !clock.contains(['Z', '+', '-']) {
+        return None;
+    }
+    read_instant(text, Zone::UTC)
 }
 
 /// An instant as JavaScript's `toISOString` writes it, in UTC to the millisecond: `2026-12-16T09:30:00.000Z`.
@@ -235,16 +323,20 @@ pub fn iso_instant(instant: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{NAMES, OFFSETS, civil, days_of, instant_of, known_zone, next_at, read_instant};
+    use super::{Zone, civil, days_of, instant_of, next_at, read_instant, table};
+
+    fn zone(name: &str) -> Zone {
+        Zone::of(name).expect("a zone")
+    }
 
     #[test]
     fn an_instant_is_read_as_javascript_reads_it() {
-        assert_eq!(read_instant("1970-01-02", "Europe/Rome"), Some(86_400_000));
-        assert_eq!(read_instant("2026-12-05T10:00:00Z", "UTC"), Some(1_796_464_800_000));
-        assert_eq!(read_instant("2026-12-05T11:00:00+01:00", "UTC"), Some(1_796_464_800_000));
-        assert_eq!(read_instant("2026-12-05T11:00", "Europe/Rome"), Some(1_796_464_800_000));
-        assert_eq!(read_instant("2026-12-05T10:00:00.25Z", "UTC"), Some(1_796_464_800_250));
-        assert_eq!(read_instant("2026-13-05", "UTC"), None);
+        assert_eq!(read_instant("1970-01-02", zone("Europe/Rome")), Some(86_400_000));
+        assert_eq!(read_instant("2026-12-05T10:00:00Z", zone("UTC")), Some(1_796_464_800_000));
+        assert_eq!(read_instant("2026-12-05T11:00:00+01:00", zone("UTC")), Some(1_796_464_800_000));
+        assert_eq!(read_instant("2026-12-05T11:00", zone("Europe/Rome")), Some(1_796_464_800_000));
+        assert_eq!(read_instant("2026-12-05T10:00:00.25Z", zone("UTC")), Some(1_796_464_800_250));
+        assert_eq!(read_instant("2026-13-05", zone("UTC")), None);
         for days in [-800_000, -1, 0, 1, 20_000, 800_000] {
             let (y, m, d) = civil(days);
             assert_eq!(days_of(y, m, d), days);
@@ -271,36 +363,63 @@ mod tests {
 
     #[test]
     fn a_time_the_clocks_skip_runs_when_the_skip_ends() {
-        assert_eq!(iso(instant_of(utc(2026, 3, 29, 2, 30), "Europe/Rome")), "2026-03-29T01:00:00Z");
-        assert_eq!(iso(instant_of(utc(2026, 10, 4, 2, 15), "Australia/Lord_Howe")), "2026-10-03T15:30:00Z");
-        assert_eq!(iso(instant_of(utc(2026, 10, 25, 2, 30), "Europe/Rome")), "2026-10-25T00:30:00Z");
+        assert_eq!(iso(instant_of(utc(2026, 3, 29, 2, 30), zone("Europe/Rome"))), "2026-03-29T01:00:00Z");
+        assert_eq!(iso(instant_of(utc(2026, 10, 4, 2, 15), zone("Australia/Lord_Howe"))), "2026-10-03T15:30:00Z");
+        assert_eq!(iso(instant_of(utc(2026, 10, 25, 2, 30), zone("Europe/Rome"))), "2026-10-25T00:30:00Z");
         let year50 = utc(50, 6, 1, 0, 0);
-        assert_eq!(next_at(year50, 180, 1, "UTC"), year50 + 3 * 3_600_000);
-        assert_eq!(iso(next_at(utc(2026, 7, 1, 12, 0), 180, 1, "europe/rome")), "2026-07-02T01:00:00Z");
-        assert_eq!(iso(next_at(utc(2026, 7, 1, 12, 0), 180, 1, "+05:30")), "2026-07-01T21:30:00Z");
+        assert_eq!(next_at(year50, 180, 1, zone("UTC")), year50 + 3 * 3_600_000);
+        assert_eq!(iso(next_at(utc(2026, 7, 1, 12, 0), 180, 1, zone("europe/rome"))), "2026-07-02T01:00:00Z");
+        assert_eq!(iso(next_at(utc(2026, 7, 1, 12, 0), 180, 1, zone("+05:30"))), "2026-07-01T21:30:00Z");
     }
 
     #[test]
     fn a_zone_is_a_name_of_the_database_or_an_offset() {
-        assert!(
-            known_zone("Europe/Rome") && known_zone("europe/rome") && known_zone("UTC") && known_zone("US/Pacific")
-        );
-        assert!(["+01:00", "-05:30", "+0100", "+01", "-00:00", "+23:59"].into_iter().all(known_zone));
-        assert!(
-            !["+24:00", "+23:60", "+1", "+01:0", "+01:00:00", " +01:00", "+0é:00", "Z", "Mars/Olympus", "Factory"]
-                .into_iter()
-                .any(known_zone)
-        );
+        for (given, name) in [
+            ("Europe/Rome", "Europe/Rome"),
+            ("europe/rome", "Europe/Rome"),
+            ("UTC", "UTC"),
+            ("US/Pacific", "US/Pacific"),
+            ("+01:00", "+01:00"),
+            ("-05:30", "-05:30"),
+            ("+0100", "+01:00"),
+            ("+01", "+01:00"),
+            ("-00:00", "+00:00"),
+            ("+23:59", "+23:59"),
+        ] {
+            assert_eq!(Zone::of(given).map(Zone::name).as_deref(), Some(name));
+        }
+        for wrong in [
+            "",
+            "+",
+            "+24:00",
+            "+23:60",
+            "+1",
+            "+01:0",
+            "+01:00:00",
+            " +01:00",
+            "+0é:00",
+            "Z",
+            "Mars/Olympus",
+            "Factory",
+        ] {
+            assert_eq!(Zone::of(wrong), None, "{wrong}");
+        }
+        // The zones of POSIX rules that the time-zone database of 2024b made links, which the calendar of macOS no
+        // longer has.
+        assert!(!["CST6CDT", "EST5EDT", "MST7MDT", "PST8PDT"].into_iter().any(|name| Zone::of(name).is_some()));
     }
 
     #[test]
-    fn the_offsets_are_of_the_zones_listed_and_a_zone_some_system_does_not_know_is_not_one() {
-        let listed: Vec<&str> = NAMES.lines().collect();
-        let table: Vec<&str> = OFFSETS.lines().map(|line| line.split([' ', '=']).next().unwrap_or_default()).collect();
-        assert!(listed.len() > 500, "{} zones", listed.len());
-        assert_eq!(table, listed);
-        // The zones of POSIX rules that the time-zone database of 2024b made links, which the calendar of macOS no
-        // longer has.
-        assert!(!["CST6CDT", "EST5EDT", "MST7MDT", "PST8PDT"].into_iter().any(known_zone));
+    fn each_zone_of_the_table_has_its_offsets() {
+        let zones = &table().zones;
+        assert!(zones.len() > 500, "{} zones", zones.len());
+        assert!(
+            zones
+                .iter()
+                .all(|zone| zone.text.split(' ').all(|piece| piece.contains(':') || piece.parse::<i64>().is_ok()))
+        );
+        assert_eq!(zone("Asia/Calcutta").offset_at(0), zone("Asia/Kolkata").offset_at(0));
+        assert_eq!(zone("Europe/Rome").offset_at(1_796_464_800_000), 3_600_000);
+        assert_eq!(zone("Europe/Rome").offset_at(1_780_000_000_000), 7_200_000);
     }
 }

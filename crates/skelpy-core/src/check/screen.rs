@@ -4,6 +4,7 @@
 
 use super::effects::reachable_pures;
 use super::expr::reject_id_new;
+use super::library::is_asked;
 use super::personal::show_owned;
 use super::program::{Program, PureKind, Total};
 use super::pure::pure_reads;
@@ -297,6 +298,7 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
             || n == "anyone"
             || prog.shared.contains(n)
             || prog.tags.contains(n)
+            || is_asked(n)
     };
     // `owner == caller` is the one thing a hidden field may say: which rows are the caller's own, which it knows.
     let mut own: HashSet<u32> = HashSet::new();
@@ -337,10 +339,7 @@ fn check_fors(ui: &[Ui], prog: &Program) -> Result<()> {
     each_ui(ui, &mut |node| {
         let UiKind::For { head, .. } = &node.kind else { return };
         first_of(&mut found, || {
-            if let Some(source) = &head.source {
-                if !presence_root(source) {
-                    return fail(&node.span, "a for over presence reads presence.name");
-                }
+            if head.source.is_some() {
                 return Ok(());
             }
             let Some(flow) = prog.flow(&head.flow) else {
@@ -389,14 +388,6 @@ fn seen_views(prog: &Program, screen: &ast::Screen) -> Vec<String> {
         }
     });
     out
-}
-
-fn presence_root(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Name(n) => n == "presence",
-        ExprKind::Field { a, .. } => presence_root(a),
-        _ => false,
-    }
 }
 
 fn hidden_fields(screen: &ast::Screen, prog: &Program, span: &crate::errors::Span) -> Result<HashSet<String>> {

@@ -661,6 +661,67 @@ export shared seen = 0
     }
 }
 
+// Reports with the kinds of data over the same rows as one of an `Int`: how old each row is, the hour each was made at
+// in Rome, a table made of them by a fold, and what a table answers, at 100 and at 3000 keys.
+fn data(bench: &mut Bench) {
+    println!("data");
+    let source = "record Item {
+  id: Id
+  n: Int
+  made: Time
+}
+shared items: List[Item] = []
+shared table: Map[Int, Int] = [:]
+effect add(k: Int) {
+  allow anyone
+  let id = Id.new()
+  items[id] <- Item { id: id, n: k, made: now - k * 1.min }
+}
+effect fill(keys: List[(Int, Int)]) { allow anyone  table <- Map.of(keys) }
+effect whole() -> Int locks items { allow anyone  fold(items, 0) { acc, i in acc + i.n * 3 - 7 } }
+effect old() -> Duration locks items { allow anyone  fold(items, 0.ms) { acc, i in acc + (now - i.made) / 2 } }
+effect hours() -> Int locks items { allow anyone  fold(items, 0) { acc, i in acc + i.made.in_zone(\"Europe/Rome\").hour() } }
+effect by_day() -> Map[Date, Int] locks items {
+  allow anyone
+  fold(items, [:]) { all, i in all.with(i.made.in_zone(\"Europe/Rome\").date(), i.n) }
+}
+effect grouped() -> Map[Int, Int] locks items { allow anyone  fold(items, [:]) { all, i in all.with(i.n, i.n) } }
+effect asked(keys: List[Int]) -> Int {
+  allow anyone
+  fold(keys, 0) { acc, k in if table[k] is some(n) { acc + n } else { acc } }
+}
+export shared seen = 0
+";
+    let mut world = world(with_page("data", source, "<p>{app.seen}</p>"));
+    for k in 0..10_000 {
+        call(&mut world, "add", "anna", vec![Value::Int(k)]);
+    }
+    let cost = |world: &mut World, effect: &str, args: &[Value]| {
+        median((0..21).map(|_| timed(|| call(world, effect, "anna", args.to_vec()))).collect())
+    };
+    let whole = cost(&mut world, "whole", &[]);
+    println!("  a fold of Int over 10000 rows: {whole:.2} ms");
+    for (effect, what, limit) in [
+        ("old", "how old each is", 3.0),
+        ("hours", "its hour in Rome", 6.0),
+        ("by_day", "a map by its day", 12.0),
+        ("grouped", "a map of 10000 keys", 20.0),
+    ] {
+        let ms = cost(&mut world, effect, &[]);
+        println!("  a fold of {what}: {ms:.2} ms");
+        bench.ratio(&format!("a fold of {what} got dearer beside one of Int"), ms / whole.max(0.05), limit);
+    }
+    let keys = Value::List((0..10_000).map(|k| Value::Int(k * 7919 % 100)).collect());
+    let mut asked = |size: i64| {
+        let pairs = (0..size).map(|k| Value::Tuple([Value::Int(k), Value::Int(k)].into()));
+        call(&mut world, "fill", "anna", vec![Value::List(pairs.collect())]);
+        cost(&mut world, "asked", std::slice::from_ref(&keys))
+    };
+    let (small, large) = (asked(100), asked(3_000));
+    println!("  10000 questions of a map of 100 keys: {small:.2} ms\n  of one of 3000 keys: {large:.2} ms");
+    bench.ratio("a question of a map got dearer with its keys", large / small.max(0.05), 3.0);
+}
+
 const SHOP: &str = "record Product {
   id: Int
   name: Text
@@ -868,7 +929,7 @@ fn domains(bench: &mut Bench) {
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 13] = [
+    let all: [Named; 14] = [
         ("commit", commit),
         ("fanout", fanout),
         ("outbox", outbox),
@@ -881,6 +942,7 @@ fn main() {
         ("open", open),
         ("compute", compute),
         ("numbers", numbers),
+        ("data", data),
         ("query", query),
     ];
     for (name, run) in all {

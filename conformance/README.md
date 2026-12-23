@@ -264,7 +264,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `update` | flows: `check --log`, a server that takes over | B6 and B8 |
 | `values` | `spec/values.json` | B1: `crates/skelpy-core/tests/bytes.rs` |
 | `views` | harvest; the checks in a browser | B9 |
-| `zones` | none: it says `crates/skelpy-core/data/zones.txt` is current, and that `offsets.txt` lists its zones and agrees with the system's calendar | B12: `node scripts/zones.ts --check`, and the tests of `crates/skelpy-core/src/zones.rs` |
+| `zones` | none: it says `crates/skelpy-core/data/offsets.txt` lists the zones of the system's calendar and agrees with it | B12: `node scripts/zones.ts --check`, and the tests of `crates/skelpy-core/src/zones.rs` |
 
 The checks in a browser, in `scripts/` and each project, run whichever build `SKELPY_BIN` names, or the one
 `cargo build --release -p skelpy` writes: `update.ts` among them, which builds each version of a program

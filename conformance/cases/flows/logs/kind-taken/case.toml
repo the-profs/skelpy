@@ -1,0 +1,27 @@
+about = "a log the build 0.6.0 wrote, of a program with a record named Date, before Date was a kind of the language: the program renames the record with was, and its Dates are days of the calendar; in the log it writes after, Date is the kind, and what a migration would read says so"
+
+[[step]]
+run = ["check", "app.sky", "--log", "app.sky.log"]
+stdout = "app.sky: ok (0 screens, 4 effects)\napp.sky.log: the program reads it whole (2 events)\n"
+
+[[step]]
+run = ["call", "add", "app.sky", "Christmas", "2026-12-25"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "leave", "app.sky", "2026-12-24"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "told", "app.sky"]
+stdout = "ok\n[Epiphany on 2026-01-06, Christmas on 2026-12-25]\n"
+
+[[step]]
+run = ["call", "kept", "app.sky"]
+stdout = "ok\n[{ day: 2026-01-06, id: dee1e07f9cd071687744c63fa5556531, name: Easter }]\n"
+
+[[step]]
+run = ["check", "wider.sky", "--log", "app.sky.log"]
+exit = 1
+stdout = "wider.sky: ok (0 screens, 0 effects)\n"
+stderr = "app.sky.log: record Trip adds days: Int without a migration, and the log holds rows of it as they were: write migrate Trip 1 -> 2 (id: Id, from: Date) { Trip { ... } }\n"

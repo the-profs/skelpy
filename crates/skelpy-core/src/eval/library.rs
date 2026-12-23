@@ -2,6 +2,7 @@
 //! The type checker holds a program to the list; a value that is not what a method asks for is said as it stops.
 
 use super::Stop;
+use super::data::{self, Ask};
 use crate::text;
 use crate::value::list::List;
 use crate::value::number::{
@@ -61,7 +62,7 @@ impl Bin {
         })
     }
 
-    fn text(self) -> &'static str {
+    pub(crate) fn text(self) -> &'static str {
         match self {
             Bin::Eq => "==",
             Bin::Ne => "!=",
@@ -132,6 +133,7 @@ pub(crate) enum Lib {
     Round,
     Fixed,
     Float(FloatOp),
+    Data(Ask),
 }
 
 impl Lib {
@@ -161,7 +163,10 @@ impl Lib {
             "divide" => Lib::Divide,
             "round" => Lib::Round,
             "fixed" => Lib::Fixed,
-            _ => Lib::Float(FloatOp::of(name)?),
+            _ => match Ask::of(name) {
+                Some(ask) => Lib::Data(ask),
+                None => Lib::Float(FloatOp::of(name)?),
+            },
         })
     }
 }
@@ -183,6 +188,14 @@ pub(crate) fn kind(value: &Value) -> &'static str {
         Value::Locked { .. } => "locked",
         Value::Forgotten => "forgotten",
         Value::Sealed => "sealed",
+        Value::Time(_) => "time",
+        Value::Duration(_) => "duration",
+        Value::Date(_) => "date",
+        Value::Zoned(_) => "zoned",
+        Value::Bytes(_) => "bytes",
+        Value::Tuple(_) => "tuple",
+        Value::Map(_) => "map",
+        Value::Set(_) => "set",
         Value::Tag(_) => "tag",
         Value::List(_) => "list",
         Value::Rec(_) => "rec",
@@ -299,16 +312,21 @@ pub(crate) fn one(op: OneOp, value: &Value) -> Result<Value, Stop> {
         Value::Money { amount, currency } if op == OneOp::Neg => {
             return Ok(Value::Money { amount: checked(amount.checked_neg(), text)?, currency: *currency });
         }
+        Value::Duration(ms) if op == OneOp::Neg => return Ok(Value::Duration(checked(ms.checked_neg(), text)?)),
         Value::Int(_) | Value::Fixed(_) => one_op(op, value),
         _ => return Err(Stop::said(format!("cannot {text} {}", kind(value)))),
     };
     held(result, text, Number::of_value(value).unwrap_or(Number::Int))
 }
 
-/// Two values of one kind in their order: numbers, amounts of one currency, and texts by their characters.
+/// Two values of one kind in their order: numbers, amounts of one currency, times, and texts by their characters.
 pub(crate) fn order(a: &Value, b: &Value) -> Result<Ordering, Stop> {
     match (a, b) {
-        (Value::Int(left), Value::Int(right)) => Ok(left.cmp(right)),
+        (Value::Int(left), Value::Int(right))
+        | (Value::Time(left), Value::Time(right))
+        | (Value::Duration(left), Value::Duration(right)) => Ok(left.cmp(right)),
+        (Value::Date(left), Value::Date(right)) => Ok(left.cmp(right)),
+        (Value::Zoned(left), Value::Zoned(right)) => Ok(left.at.cmp(&right.at)),
         (Value::Money { amount: left, currency }, Value::Money { amount: right, currency: other })
             if currency == other =>
         {
@@ -344,6 +362,9 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
     if let Some(result) = numbers(op, a, b) {
         return result;
     }
+    if let Some(result) = data::bin(op, a, b) {
+        return result;
+    }
     match (a, b) {
         (Value::Money { amount: x, currency }, Value::Money { amount: y, currency: other }) if currency == other => {
             if let Some(held) = op.order(x.cmp(y)) {
@@ -365,6 +386,11 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
         (Value::Money { .. }, _, Bin::Div | Bin::Rem) | (_, Value::Money { .. }, Bin::Div | Bin::Rem) => {
             return Err(Stop::said("money cannot be divided"));
         }
+        (Value::Time(_) | Value::Duration(_) | Value::Date(_) | Value::Zoned(_), _, op)
+            if op.order(Ordering::Equal).is_some() =>
+        {
+            return Ok(Value::Bool(op.order(order(a, b)?).unwrap_or_default()));
+        }
         (Value::Text(x), Value::Text(y), Bin::Add) => return Ok(Value::text(format!("{x}{y}"))),
         (Value::List(x), Value::List(y), Bin::Add) => {
             return Ok(Value::List(x.iter().chain(y.iter()).cloned().collect()));
@@ -374,11 +400,12 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
     Err(Stop::said(format!("cannot {text} {} and {}", kind(a), kind(b))))
 }
 
-/// The mean of whole numbers of one kind or of amounts of one currency, to the nearest unit, a half up, or of `Float`s;
+/// The mean of whole numbers of one kind, of amounts of one currency, or of lengths of time, to the nearest unit, a half
+/// up, or of `Float`s;
 /// none of no values.
 pub(crate) fn mean(values: &[Value]) -> Result<Value, Stop> {
     let Some(first) = values.first() else { return Ok(Value::None) };
-    let of_wrong = || Stop::said("mean expects numbers or Money");
+    let of_wrong = || Stop::said("mean expects numbers, Money, or Durations");
     if let Value::Float(_) = first {
         let mut total = 0.0;
         for value in values {
@@ -394,7 +421,7 @@ pub(crate) fn mean(values: &[Value]) -> Result<Value, Stop> {
     let (mut above, mut below) = (0u128, 0u128);
     for value in values {
         let whole = match value {
-            Value::Money { amount, .. } => Whole::of(i128::from(*amount)),
+            Value::Money { amount, .. } | Value::Duration(amount) => Whole::of(i128::from(*amount)),
             other => Whole::of_value(other).ok_or_else(of_wrong)?,
         };
         let side = if whole.minus { &mut below } else { &mut above };
@@ -409,6 +436,10 @@ pub(crate) fn mean(values: &[Value]) -> Result<Value, Stop> {
     let result = match first {
         Value::Money { currency, .. } => match Number::Int.of_whole(whole) {
             Some(Value::Int(amount)) => Some(Value::Money { amount, currency: *currency }),
+            _ => None,
+        },
+        Value::Duration(_) => match Number::Int.of_whole(whole) {
+            Some(Value::Int(ms)) => Some(Value::Duration(ms)),
             _ => None,
         },
         _ => kind.of_whole(whole),
@@ -490,6 +521,9 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<V
             Some(n) => Some(split(*amount, *currency, n)?),
             None => None,
         },
+        (Value::Duration(ms), Lib::Abs) => Some(Value::Duration(checked(ms.checked_abs(), "abs")?)),
+        (_, Lib::Data(what)) => return data::ask(recv, what, args),
+        (Value::Bytes(_) | Value::Map(_) | Value::Set(_), Lib::Length) => data::length(recv),
         _ => return number_library(recv, lib, args),
     })
 }

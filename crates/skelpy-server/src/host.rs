@@ -336,7 +336,7 @@ impl Host {
     /// The page every window opens.
     pub(crate) fn page_html(&self) -> String {
         let prog = self.world.program();
-        page::page_html(&self.sheets(), &prog.sheets, &prog.fonts)
+        page::page_html(&self.sheets(), &prog.sheets, &prog.fonts, prog.window_zones())
     }
 
     // The version of the page a window loaded, its runtime and its look, and of the program's screens as it draws them.

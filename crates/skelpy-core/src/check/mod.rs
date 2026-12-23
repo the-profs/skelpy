@@ -10,6 +10,7 @@ pub mod effects;
 pub mod expand;
 pub mod expr;
 pub mod fresh;
+mod library;
 pub mod markup;
 pub mod modules;
 pub mod names;

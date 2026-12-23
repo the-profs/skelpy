@@ -326,7 +326,7 @@ fn window_of(ui: &[OldUi]) -> Option<String> {
     for node in ui {
         let inner = match &node.kind {
             OldUiKind::For { head, .. } => {
-                if head.source.is_none() {
+                if !head.flow.is_empty() {
                     return Some(head.flow.clone());
                 }
                 continue;
@@ -629,7 +629,7 @@ impl<'a> Writer<'a> {
 
     fn ty(&mut self, ty: &SType) {
         self.uses(&ty.name);
-        if let Some(arg) = &ty.arg {
+        for arg in &ty.args {
             self.ty(arg);
         }
     }
@@ -946,13 +946,14 @@ impl<'a> Writer<'a> {
                 }
             }
             OldUiKind::For { head, children } => {
-                let source = if let Some(source) = &head.source {
-                    self.expr(source)
-                } else {
-                    let args: Vec<String> = head.args.iter().map(|arg| self.expr(arg)).collect();
-                    if args.is_empty() { head.flow.clone() } else { format!("{}({})", head.flow, args.join(", ")) }
+                let source = match &head.source {
+                    Some(source) if head.flow.is_empty() => self.expr(source),
+                    _ => {
+                        let args: Vec<String> = head.args.iter().map(|arg| self.expr(arg)).collect();
+                        if args.is_empty() { head.flow.clone() } else { format!("{}({})", head.flow, args.join(", ")) }
+                    }
                 };
-                if head.source.is_none() {
+                if !head.flow.is_empty() {
                     self.uses(&head.flow);
                 }
                 let key = head.key.as_ref().map(|key| format!(" key {}", self.expr(key))).unwrap_or_default();

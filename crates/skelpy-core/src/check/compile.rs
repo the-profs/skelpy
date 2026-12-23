@@ -26,8 +26,9 @@ use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
 use crate::eval::code::Code;
 use crate::eval::machine::Machine;
 use crate::eval::{NoHooks, NoNames, Stop};
-use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SType, SheetRole, Stmt, StmtKind, TUPLE, Ui, UiKind};
 use crate::syntax::parser::parse;
+use crate::value::time::write_duration;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 // Every program has one effect it does not write: `forget`, which the operator runs to forget a person, as `skelpy
@@ -340,14 +341,14 @@ fn check_bounds(item: &Item) -> Result<()> {
                     format!(
                         "a call of effect {} waits from 1.ms to {}, as a call that waits holds its caller's window",
                         effect.name,
-                        bounds::written_duration(bounds::WAIT_MS_MOST)
+                        write_duration(bounds::WAIT_MS_MOST)
                     ),
                     format!(
                         "effect {}(...) waits {}",
                         effect.name,
-                        bounds::written_duration(ms.value.clamp(1, bounds::WAIT_MS_MOST))
+                        write_duration(ms.value.clamp(1, bounds::WAIT_MS_MOST))
                     ),
-                    &bounds::written_duration(ms.value.clamp(1, bounds::WAIT_MS_MOST)),
+                    &write_duration(ms.value.clamp(1, bounds::WAIT_MS_MOST)),
                 ));
             }
         }
@@ -365,10 +366,10 @@ fn check_bounds(item: &Item) -> Result<()> {
                     format!(
                         "secret {} waits for its {what} from 1.ms to {}, as a call that waits holds its caller's window",
                         secret.name,
-                        bounds::written_duration(most)
+                        write_duration(most)
                     ),
-                    format!("secret {} = ... waits {}", secret.name, bounds::written_duration(ms.value.clamp(1, most))),
-                    &bounds::written_duration(ms.value.clamp(1, most)),
+                    format!("secret {} = ... waits {}", secret.name, write_duration(ms.value.clamp(1, most))),
+                    &write_duration(ms.value.clamp(1, most)),
                 ));
             }
         }
@@ -520,9 +521,16 @@ fn index_items(items: Vec<Item>) -> Result<Program> {
 }
 
 // A record holds each record its fields name directly, and a value of it has to hold one of each. So a record that
-// holds itself, by itself or through others, can never be made. A `List` or an `Option` may be empty, and ends the
-// chain.
+// holds itself, by itself or through others, can never be made. A tuple holds one of each of its kinds too; a `List`,
+// a `Map`, or an `Option` may be empty, and ends the chain.
 fn check_records(prog: &Program) -> Result<()> {
+    fn held<'p>(ty: &'p SType, out: &mut Vec<&'p SType>) {
+        if ty.name == TUPLE {
+            ty.args.iter().for_each(|ty| held(ty, out));
+        } else {
+            out.push(ty);
+        }
+    }
     fn walk(
         prog: &Program,
         top: &str,
@@ -531,19 +539,17 @@ fn check_records(prog: &Program) -> Result<()> {
         path: &mut Vec<String>,
         seen: &mut HashSet<String>,
     ) -> Result<()> {
-        let holds = prog
-            .record(name)
-            .map(|record| {
-                record.fields.iter().filter(|field| prog.records.contains(&field.ty.name)).collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        for field in holds {
-            let next = &field.ty.name;
+        let mut holds: Vec<&SType> = Vec::new();
+        for field in prog.record(name).iter().flat_map(|record| &record.fields) {
+            held(&field.ty, &mut holds);
+        }
+        for ty in holds.into_iter().filter(|ty| prog.records.contains(&ty.name)) {
+            let next = &ty.name;
             if next == top {
                 let mut chain = path.clone();
                 chain.push(next.clone());
                 let (span, reason) = if path.len() == 1 {
-                    (&field.ty.span, format!("{top} cannot contain itself"))
+                    (&ty.span, format!("{top} cannot contain itself"))
                 } else {
                     (at, format!("{top} contains itself: {}", chain.join(" -> ")))
                 };
@@ -557,7 +563,7 @@ fn check_records(prog: &Program) -> Result<()> {
                 continue;
             }
             path.push(next.clone());
-            let inner = if path.len() == 2 { &field.ty.span } else { at };
+            let inner = if path.len() == 2 { &ty.span } else { at };
             walk(prog, top, next, inner, path, seen)?;
             path.pop();
         }

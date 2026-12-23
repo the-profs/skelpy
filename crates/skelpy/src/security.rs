@@ -204,7 +204,7 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
             gate.name,
             calls.join(", "),
             gate.name,
-            skelpy_core::bounds::written_duration(gate.keep_ms()),
+            skelpy_core::value::time::write_duration(gate.keep_ms()),
             gate.secret,
             bytes(MESSAGE_BYTES)
         ));

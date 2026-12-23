@@ -2,5 +2,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 
 [[step]]
 run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Shelf.skyview\",\"line\":9,\"col\":33,\"reason\":\"book.tags is a field of a row, and a for in a screen walks a flow, or presence\",\"help\":\"keep each of them as a row of its own collection, and walk a flow of those rows\",\"kind\":\"screen-reads-collection\"}]}\n"
+stdout = "{\"ok\":true,\"errors\":[]}\n"

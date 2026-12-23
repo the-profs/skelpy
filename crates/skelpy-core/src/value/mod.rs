@@ -5,17 +5,23 @@
 pub mod codec;
 pub mod delta;
 pub mod json;
+pub mod key;
 pub mod list;
 pub mod number;
 pub mod order;
 pub mod personal;
 pub mod rec;
+pub mod time;
 pub mod tree;
 
+use key::{Key, map_of, set_of};
 use list::List;
-use number::{Decimal, Fixed, Float};
+use number::{Decimal, Fixed, Float, Number};
 pub use rec::{Rec, Shape};
+use time::{Date, Zoned};
+use tree::Tree;
 
+use crate::zones::{iso_instant, read_time};
 use std::sync::Arc;
 
 /// A value. Its kinds are those of the specification; `Int` and `Money` of a program are `Int` and `Money` here.
@@ -49,6 +55,22 @@ pub enum Value {
         /// The currency, `EUR`.
         currency: Currency,
     },
+    /// An instant, in milliseconds since 1970.
+    Time(i64),
+    /// A length of time, in milliseconds.
+    Duration(i64),
+    /// A day of the calendar.
+    Date(Date),
+    /// An instant and the zone it is read in.
+    Zoned(Zoned),
+    /// Bytes.
+    Bytes(Arc<[u8]>),
+    /// Two values or more, each of its own kind.
+    Tuple(Arc<[Value]>),
+    /// A value for each key, in the order of the keys, persistent (`key`, `tree`).
+    Map(Tree<Key, Value>),
+    /// Values each once, in their order, persistent.
+    Set(Tree<Key, ()>),
     /// Values in order, persistent and indexed by the key each answers to (`list`).
     List(List),
     /// Fields in order, with a type's name and its version or without, in one allocation after a shape that records of
@@ -125,7 +147,15 @@ impl PartialEq for Value {
         match (self, other) {
             (Value::None, Value::None) | (Value::Forgotten, Value::Forgotten) | (Value::Sealed, Value::Sealed) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
-            (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Int(a), Value::Int(b))
+            | (Value::Time(a), Value::Time(b))
+            | (Value::Duration(a), Value::Duration(b)) => a == b,
+            (Value::Date(a), Value::Date(b)) => a == b,
+            (Value::Zoned(a), Value::Zoned(b)) => a == b,
+            (Value::Bytes(a), Value::Bytes(b)) => a == b,
+            (Value::Tuple(a), Value::Tuple(b)) => a == b,
+            (Value::Map(a), Value::Map(b)) => a.same(b) || (a.len() == b.len() && a.iter().eq(b.iter())),
+            (Value::Set(a), Value::Set(b)) => a.same(b) || (a.len() == b.len() && a.iter().eq(b.iter())),
             (Value::Fixed(a), Value::Fixed(b)) => a == b,
             (Value::Decimal(a), Value::Decimal(b)) => a == b,
             (Value::Float(a), Value::Float(b)) => a == b,
@@ -195,6 +225,9 @@ impl Value {
         match self {
             Value::List(items) => items.iter().any(|item| item.deeper_than(below)),
             Value::Rec(rec) => rec.values().iter().any(|item| item.deeper_than(below)),
+            Value::Tuple(items) => items.iter().any(|item| item.deeper_than(below)),
+            Value::Map(map) => map.iter().any(|(key, item)| key.value().deeper_than(below) || item.deeper_than(below)),
+            Value::Set(set) => set.iter().any(|(key, ())| key.value().deeper_than(below)),
             Value::Some(inner) => inner.deeper_than(below),
             Value::Personal(personal) => personal.subject.deeper_than(below) || personal.value.deeper_than(below),
             Value::Locked(locked) => locked.subject.deeper_than(below),
@@ -212,6 +245,21 @@ impl Value {
                 let values: Vec<Value> = rec.values().iter().cloned().map(&mut *change).collect();
                 Value::Rec(rec.with_values(values.into_iter()))
             }
+            Value::Tuple(items) => Value::Tuple(items.iter().cloned().map(&mut *change).collect()),
+            // A key stays one: what `change` makes of it that is none is not taken.
+            Value::Map(map) => Value::Map(map_of(
+                map.iter()
+                    .map(|(key, item)| {
+                        let key = Key::of(change(key.value().clone())).unwrap_or_else(|| key.clone());
+                        (key, change(item.clone()))
+                    })
+                    .collect(),
+            )),
+            Value::Set(set) => Value::Set(set_of(
+                set.iter()
+                    .map(|(key, ())| Key::of(change(key.value().clone())).unwrap_or_else(|| key.clone()))
+                    .collect(),
+            )),
             Value::Some(inner) => Value::Some(Arc::new(change(Arc::unwrap_or_clone(inner)))),
             Value::Personal(personal) => {
                 let personal = Arc::unwrap_or_clone(personal);
@@ -253,6 +301,47 @@ impl Value {
                 }
                 values.map(|values| Value::Rec(rec.with_values(values.into_iter())))
             }
+            Value::Tuple(items) => {
+                let mut values: Option<Vec<Value>> = None;
+                for (at, child) in items.iter().enumerate() {
+                    if let Some(next) = change(child) {
+                        values.get_or_insert_with(|| items.to_vec())[at] = next;
+                    }
+                }
+                values.map(|values| Value::Tuple(values.into()))
+            }
+            Value::Map(map) => {
+                let (mut next, mut keys) = (map.clone(), Vec::new());
+                let mut any = false;
+                for (key, item) in map {
+                    if let Some(changed) = change(item) {
+                        next = next.insert(key.clone(), changed);
+                        any = true;
+                    }
+                    if let Some(changed) = change(key.value()).and_then(Key::of) {
+                        keys.push((key, changed));
+                    }
+                }
+                if keys.is_empty() {
+                    return any.then_some(Value::Map(next));
+                }
+                // A map whose keys change is made again: one may take the place another leaves.
+                let mut keys = keys.into_iter().peekable();
+                let entries = next.iter().map(|(key, item)| {
+                    let key = keys.next_if(|(was, _)| *was == key).map_or_else(|| key.clone(), |(_, now)| now);
+                    (key, item.clone())
+                });
+                Some(Value::Map(map_of(entries.collect())))
+            }
+            Value::Set(set) => {
+                let mut keys: Option<Vec<Key>> = None;
+                for (at, (key, ())) in set.iter().enumerate() {
+                    if let Some(next) = change(key.value()).and_then(Key::of) {
+                        keys.get_or_insert_with(|| set.iter().map(|(key, ())| key.clone()).collect())[at] = next;
+                    }
+                }
+                keys.map(|keys| Value::Set(set_of(keys)))
+            }
             Value::Some(inner) => change(inner).map(|next| Value::Some(Arc::new(next))),
             Value::Personal(personal) => change(&personal.value).map(|next| {
                 Value::Personal(Arc::new(Personal {
@@ -275,6 +364,9 @@ impl Value {
         match self {
             Value::List(items) => items.iter().any(|child| child.any(test)),
             Value::Rec(rec) => rec.values().iter().any(|child| child.any(test)),
+            Value::Tuple(items) => items.iter().any(|child| child.any(test)),
+            Value::Map(map) => map.iter().any(|(key, child)| key.value().any(test) || child.any(test)),
+            Value::Set(set) => set.iter().any(|(key, ())| key.value().any(test)),
             Value::Some(inner) => inner.any(test),
             Value::Personal(personal) => personal.value.any(test),
             _ => false,
@@ -310,6 +402,16 @@ impl Value {
             Value::Bool(_) => "Bool".to_string(),
             Value::Id(_) => "Id".to_string(),
             Value::Money { currency, .. } => format!("Money[{}]", currency.as_str().to_ascii_lowercase()),
+            Value::Time(_) => "Time".to_string(),
+            Value::Duration(_) => "Duration".to_string(),
+            Value::Date(_) => "Date".to_string(),
+            Value::Zoned(_) => "Zoned".to_string(),
+            Value::Bytes(_) => "Bytes".to_string(),
+            Value::Tuple(items) => {
+                format!("({})", items.iter().map(Value::kind_name).collect::<Vec<_>>().join(", "))
+            }
+            Value::Map(_) => "Map".to_string(),
+            Value::Set(_) => "Set".to_string(),
             Value::List(_) => "List".to_string(),
             Value::Rec(rec) => rec.ty().as_ref().map_or_else(|| "a record".to_string(), |(name, _)| name.to_string()),
             Value::Tag(name) => name.to_string(),
@@ -356,6 +458,23 @@ impl Value {
                 format!("{sign}{currency} {}.{:02}", abs / 100, abs % 100)
             }
             Value::Id(bytes) => hex(bytes),
+            Value::Time(at) => iso_instant(*at),
+            Value::Duration(ms) => time::show_duration(*ms),
+            Value::Date(day) => day.show(),
+            Value::Zoned(at) => at.show(),
+            Value::Bytes(bytes) => hex(bytes),
+            Value::Tuple(items) => format!("({})", items.iter().map(Value::show).collect::<Vec<_>>().join(", ")),
+            Value::Map(map) if map.is_empty() => "[:]".to_string(),
+            Value::Map(map) => format!(
+                "[{}]",
+                map.iter()
+                    .map(|(key, item)| format!("{}: {}", key.value().show(), item.show()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Value::Set(set) => {
+                format!("{{{}}}", set.iter().map(|(key, ())| key.value().show()).collect::<Vec<_>>().join(", "))
+            }
             Value::None => "none".to_string(),
             Value::Some(inner) => format!("some({})", inner.show()),
             Value::Personal(personal) => personal.value.show(),
@@ -368,6 +487,20 @@ impl Value {
                 "{{ {} }}",
                 rec.iter().map(|(key, value)| format!("{key}: {}", value.show())).collect::<Vec<_>>().join(", ")
             ),
+        }
+    }
+
+    /// The value a person types for a kind besides `Text`, in an input of a page or as a word of a command: a number as a
+    /// program writes one, a day `2026-12-25`, a length of time `1h 30min`, an instant with its zone
+    /// `2026-12-25T09:30:00Z`, and bytes in hex. None for a text that is not one, and for a kind no one types.
+    #[must_use]
+    pub fn typed(kind: &str, text: &str) -> Option<Value> {
+        match kind {
+            "Date" => Date::parse(text).map(Value::Date),
+            "Duration" => time::parse_duration(text).map(Value::Duration),
+            "Time" => read_time(text).map(Value::Time),
+            "Bytes" => unhex(text).map(|bytes| Value::Bytes(bytes.into())),
+            _ => Number::of(kind)?.parse(text),
         }
     }
 
@@ -416,7 +549,7 @@ impl Value {
 /// The bytes hex digits say, two for each byte; none when they are not hex.
 #[must_use]
 pub fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     (0..text.len()).step_by(2).map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok()).collect()
@@ -455,7 +588,8 @@ fn encode_with(bytes: &[u8], letters: &[u8; 64], padded: bool) -> String {
     out
 }
 
-fn decode_with(text: &str, letters: &[u8; 64]) -> Option<Vec<u8>> {
+// One text for each: what does not write back the same, as a text cut short or without its padding, is not read.
+fn decode_with(text: &str, letters: &[u8; 64], padded: bool) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let (mut held, mut bits) = (0u32, 0);
     for c in text.bytes().filter(|c| *c != b'=') {
@@ -467,7 +601,7 @@ fn decode_with(text: &str, letters: &[u8; 64]) -> Option<Vec<u8>> {
             out.push(u8::try_from((held >> bits) & 0xff).ok()?);
         }
     }
-    Some(out)
+    (encode_with(&out, letters, padded) == text).then_some(out)
 }
 
 /// Bytes in base64, with its padding.
@@ -479,7 +613,7 @@ pub fn base64(bytes: &[u8]) -> String {
 /// The bytes of base64; none when it is not base64.
 #[must_use]
 pub fn unbase64(text: &str) -> Option<Vec<u8>> {
-    decode_with(text, BASE64)
+    decode_with(text, BASE64, true)
 }
 
 /// Bytes in the base64 of addresses, `-` and `_` for `+` and `/`, without padding.
@@ -491,7 +625,7 @@ pub fn base64_url(bytes: &[u8]) -> String {
 /// The bytes of the base64 of addresses; none when it is not that.
 #[must_use]
 pub fn unbase64_url(text: &str) -> Option<Vec<u8>> {
-    decode_with(text, BASE64_URL)
+    decode_with(text, BASE64_URL, false)
 }
 
 #[cfg(test)]
@@ -505,6 +639,12 @@ mod tests {
         }
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
         assert_eq!(base64(b"fo"), "Zm8=");
+        // Each has one text: what is cut short, is not padded, or ends in bits that are nobody's is not read.
+        for text in ["Zm8", "Zm9=", "Z", "Zg=", "Zg===", "=Zg=", "Zg==Zg==", "Zm 8="] {
+            assert_eq!(unbase64(text), None, "{text}");
+        }
+        assert_eq!(unbase64_url("Zm8").as_deref(), Some(&b"fo"[..]));
+        assert_eq!((unbase64_url("Zm8="), unbase64_url("Zm9")), (None, None));
     }
 
     fn rec(fields: &[(&str, Value)]) -> Value {
@@ -564,5 +704,34 @@ mod tests {
         assert!(!Value::Bool(false).is_truthy());
         assert!(!Value::Forgotten.is_truthy());
         assert!(rec(&[("x", Value::List(vec![rec(&[("id", Value::Int(1))])].into()))]).has_field("id"));
+    }
+
+    #[test]
+    fn a_change_reaches_what_each_kind_holds_and_none_leaves_the_value_as_it_is() {
+        fn moved(value: &Value) -> Option<Value> {
+            match value {
+                // 1 and 2 take each other's place, which a map changed in place would lose one of.
+                Value::Int(n @ 1..=2) => Some(Value::Int(3 - n)),
+                other => other.map_changed(&mut moved),
+            }
+        }
+        let key = |n: i64| Key::of(Value::Int(n)).expect("a key");
+        let one = |n: i64| {
+            Value::Some(Arc::new(Value::Tuple(
+                vec![
+                    Value::Map(map_of(vec![(key(n), Value::List(vec![Value::Int(n)].into())), (key(7), Value::None)])),
+                    Value::Set(set_of(vec![key(n), key(7)])),
+                    rec(&[("x", Value::Int(n))]),
+                ]
+                .into(),
+            )))
+        };
+        assert_eq!(moved(&one(1)), Some(one(2)));
+        assert_eq!(moved(&one(9)), None);
+        let both = Value::Map(map_of(vec![(key(1), Value::text("a")), (key(2), Value::text("b"))]));
+        assert_eq!(moved(&both).map(|both| both.show()).as_deref(), Some("[1: b, 2: a]"));
+        // Two keys that become one are one, with what was last in their order.
+        let joined = both.map_changed(&mut |child| matches!(child, Value::Int(_)).then_some(Value::Int(5)));
+        assert_eq!(joined.map(|joined| joined.show()).as_deref(), Some("[5: b]"));
     }
 }

@@ -646,7 +646,7 @@ fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
         bounds.push(format!("commits {}", skelpy_core::bounds::written_size(effect.commit_bytes())));
     }
     if effect.wait_ms() != skelpy_core::bounds::WAIT_MS {
-        bounds.push(format!("waits {}", skelpy_core::bounds::written_duration(effect.wait_ms())));
+        bounds.push(format!("waits {}", skelpy_core::value::time::write_duration(effect.wait_ms())));
     }
     let released = declassify_names(&effect.body);
     let declassifies = !released.is_empty();
@@ -872,7 +872,7 @@ fn connections(prog: &Program) -> Vec<String> {
                     "{}: {} at {address}{key}, waited for {} at most",
                     secret.name,
                     secret.source.name(),
-                    skelpy_core::bounds::written_duration(secret.wait_ms())
+                    skelpy_core::value::time::write_duration(secret.wait_ms())
                 );
             }
             let where_ = match &secret.file {
@@ -938,7 +938,7 @@ pub fn program_map(prog: &Program) -> ProgramMap {
                 gate.name,
                 gate.secret,
                 gate.key,
-                skelpy_core::bounds::written_duration(gate.keep_ms()),
+                skelpy_core::value::time::write_duration(gate.keep_ms()),
                 calls.join(", ")
             )
         })

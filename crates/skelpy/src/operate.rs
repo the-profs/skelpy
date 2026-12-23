@@ -9,6 +9,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::check::value_kind::words_args;
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::log::event::record;
+use skelpy_core::syntax::show::show_type;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Rec, Value, codec, hex};
 use skelpy_runtime::log::lock::holder;
@@ -309,7 +310,7 @@ pub fn call(args: &Parsed) -> End {
                 .params
                 .iter()
                 .filter(|param| !param.secret)
-                .map(|param| format!(" <{}: {}>", param.name, param.ty.name))
+                .map(|param| format!(" <{}: {}>", param.name, show_type(&param.ty)))
                 .collect();
             return End::Failed(format!("{why}. usage: skelpy call {effect} <file.sky>{}", params.concat()));
         }

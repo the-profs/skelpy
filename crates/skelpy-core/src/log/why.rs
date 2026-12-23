@@ -199,13 +199,7 @@ fn row_change(written: &Value, id: &str) -> Change {
 // Whether a value holds a person's: a log read without the keys of its people gives each sealed value as forgotten,
 // which is still a person's value, and why says nothing of it either way.
 fn has_personal(value: &Value) -> bool {
-    match value {
-        Value::Personal(_) | Value::Locked(_) | Value::Sealed | Value::Forgotten => true,
-        Value::Rec(rec) => rec.iter().any(|(_, inner)| has_personal(inner)),
-        Value::List(items) => items.iter().any(has_personal),
-        Value::Some(inner) => has_personal(inner),
-        _ => false,
-    }
+    value.any(&|held| matches!(held, Value::Personal(_) | Value::Locked(_) | Value::Sealed | Value::Forgotten))
 }
 
 // Whether the value a path names is a person's by its declaration: a personal field of the record the shared value
@@ -213,7 +207,7 @@ fn has_personal(value: &Value) -> bool {
 fn is_personal(prog: &Program, name: &str, fields: &[String]) -> bool {
     let Some(first) = fields.first() else { return false };
     let ty = prog.shared_of(name).and_then(|shared| shared.ty.as_ref());
-    let record = ty.map(|ty| ty.arg.as_ref().map_or(ty.name.as_str(), |arg| arg.name.as_str()));
+    let record = ty.map(|ty| ty.args.first().map_or(ty.name.as_str(), |arg| arg.name.as_str()));
     record
         .and_then(|record| prog.record(record))
         .is_some_and(|record| record.fields.iter().any(|field| field.name == *first && field.personal.is_some()))

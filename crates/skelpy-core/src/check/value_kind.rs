@@ -4,12 +4,17 @@
 
 use super::program::Program;
 use super::types::{Ty, TyKind};
-use crate::syntax::ast::{Param, SType};
+use crate::syntax::ast::{Param, SType, TUPLE};
+use crate::syntax::show::show_type;
 use crate::value::number::Number;
 use crate::value::{Currency, Value};
 
 fn mismatch(ty: &SType, value: &Value) -> String {
-    let want = ty.arg.as_ref().map_or_else(|| ty.name.clone(), |arg| format!("{}[{}]", ty.name, arg.name));
+    // What it holds is said by its name alone, but for a map and a tuple, which say each kind.
+    let want = match ty.args.as_slice() {
+        [arg] => format!("{}[{}]", ty.name, arg.name),
+        _ => show_type(ty),
+    };
     format!("{} where {want} is asked for", value.kind_name())
 }
 
@@ -28,25 +33,48 @@ pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
         return fits(Number::of_value(value) == Some(number));
     }
     match ty.name.as_str() {
-        "Time" => return fits(matches!(value, Value::Int(_))),
+        "Time" => return fits(matches!(value, Value::Time(_))),
+        "Duration" => return fits(matches!(value, Value::Duration(_))),
+        "Date" => return fits(matches!(value, Value::Date(_))),
+        "Zoned" => return fits(matches!(value, Value::Zoned(_))),
+        "Bytes" => return fits(matches!(value, Value::Bytes(_))),
+        TUPLE => {
+            let Value::Tuple(items) = value else { return Some(mismatch(ty, value)) };
+            if items.len() != ty.args.len() {
+                return Some(mismatch(ty, value));
+            }
+            return items.iter().zip(&ty.args).find_map(|(item, arg)| kind_error(prog, item, arg));
+        }
+        "Set" => {
+            let Value::Set(set) = value else { return Some(mismatch(ty, value)) };
+            let arg = ty.args.first()?;
+            return set.iter().find_map(|(key, ())| kind_error(prog, key.value(), arg));
+        }
+        "Map" => {
+            let Value::Map(map) = value else { return Some(mismatch(ty, value)) };
+            let [key, item] = ty.args.as_slice() else { return None };
+            return map.iter().find_map(|(held, value)| {
+                kind_error(prog, held.value(), key).or_else(|| kind_error(prog, value, item))
+            });
+        }
         "Text" => return fits(matches!(value, Value::Text(_))),
         "Bool" => return fits(matches!(value, Value::Bool(_))),
         "Id" => return fits(matches!(value, Value::Id(_))),
         "Money" => {
             let Value::Money { currency, .. } = value else { return Some(mismatch(ty, value)) };
             // A currency is written in capitals, as `1000 eur` is read, so another spelling is not one of ours.
-            return fits(ty.arg.as_ref().is_none_or(|arg| arg.name.to_uppercase() == currency.as_str()));
+            return fits(ty.args.first().is_none_or(|arg| arg.name.to_uppercase() == currency.as_str()));
         }
         "List" => {
             let Value::List(items) = value else { return Some(mismatch(ty, value)) };
-            let arg = ty.arg.as_deref()?;
+            let arg = ty.args.first()?;
             return items.iter().find_map(|item| kind_error(prog, item, arg));
         }
         "Option" => {
             if matches!(value, Value::None) {
                 return None;
             }
-            let arg = ty.arg.as_deref()?;
+            let arg = ty.args.first()?;
             let inner = match value {
                 Value::Some(inner) => inner,
                 other => other,
@@ -126,7 +154,7 @@ pub fn argument_error(prog: &Program, effect: &str, all: &[Param], args: &[Value
 /// value of any kind, and for a secret, which no window or log holds.
 #[must_use]
 pub fn type_of(ty: &Ty, span: &crate::errors::Span) -> Option<SType> {
-    let plain = |name: &str| Some(SType { name: name.into(), arg: None, span: span.clone() });
+    let plain = |name: &str| Some(SType { name: name.into(), args: Vec::new(), span: span.clone() });
     match &ty.kind {
         TyKind::Any | TyKind::Secret => None,
         TyKind::Number(number) => plain(number.name()),
@@ -134,16 +162,34 @@ pub fn type_of(ty: &Ty, span: &crate::errors::Span) -> Option<SType> {
         TyKind::Bool => plain("Bool"),
         TyKind::Id => plain("Id"),
         TyKind::Time => plain("Time"),
+        TyKind::Duration => plain("Duration"),
+        TyKind::Date => plain("Date"),
+        TyKind::Zoned => plain("Zoned"),
+        TyKind::Bytes => plain("Bytes"),
         TyKind::Money(cur) => Some(SType {
             name: "Money".into(),
-            arg: cur.as_ref().map(|cur| Box::new(SType { name: cur.clone(), arg: None, span: span.clone() })),
+            args: cur.iter().map(|cur| SType { name: cur.clone(), args: Vec::new(), span: span.clone() }).collect(),
             span: span.clone(),
         }),
         TyKind::Tag(of) => plain(of.as_deref().unwrap_or("a tag")),
         TyKind::Rec(name) => plain(name),
-        TyKind::List(of) | TyKind::Opt(of) => {
-            let name = if matches!(ty.kind, TyKind::List(_)) { "List" } else { "Option" };
-            Some(SType { name: name.into(), arg: type_of(of, span).map(Box::new), span: span.clone() })
+        TyKind::List(_) | TyKind::Opt(_) | TyKind::Set(_) | TyKind::Map(..) | TyKind::Tuple(_) => {
+            let name = match &ty.kind {
+                TyKind::List(_) => "List",
+                TyKind::Opt(_) => "Option",
+                TyKind::Set(_) => "Set",
+                TyKind::Map(..) => "Map",
+                _ => TUPLE,
+            };
+            // A place of any kind is held to none: a name that is no kind of the program is.
+            let any = || SType { name: String::new(), args: Vec::new(), span: span.clone() };
+            let held = ty.holds();
+            let args = if held.iter().all(|of| of.is_any()) && name != TUPLE {
+                Vec::new()
+            } else {
+                held.into_iter().map(|of| type_of(of, span).unwrap_or_else(any)).collect()
+            };
+            Some(SType { name: name.into(), args, span: span.clone() })
         }
     }
 }
@@ -173,8 +219,8 @@ fn big(word: &str) -> String {
 }
 
 /// Words read as an effect's arguments, one word each, by the kind of each parameter: `Text` as it is, a
-/// number as a program writes one, `Money` as a whole number (`Money` in minor units), `Id` as 32 hex digits. What `skelpy call` is given on its command
-/// line, and a gate in its message.
+/// number as a program writes one, `Money` as a whole number of minor units, `Id` as 32 hex digits, a time, a day, and
+/// bytes as `Value::typed` reads them. What `skelpy call` is given on its command line, and a gate in its message.
 ///
 /// # Errors
 ///
@@ -190,7 +236,7 @@ pub fn words_args(effect: &str, all: &[Param], words: &[String]) -> Result<Vec<V
     };
     let mut out = Vec::with_capacity(params.len());
     for (param, word) in params.iter().zip(words) {
-        let bad = |why: String| Err(format!("{} is {}: {why}", param.name, param.ty.name));
+        let bad = |why: String| Err(format!("{} is {}: {why}", param.name, show_type(&param.ty)));
         if let Some(number) = Number::of(&param.ty.name) {
             match number.parse(word) {
                 Some(n) => out.push(n),
@@ -216,7 +262,7 @@ pub fn words_args(effect: &str, all: &[Param], words: &[String]) -> Result<Vec<V
             "Text" => out.push(Value::text(word.as_str())),
             "Money" => match word.parse::<i64>() {
                 Ok(amount) if whole(word) => {
-                    let code = param.ty.arg.as_ref().map_or_else(|| "EUR".to_string(), |arg| arg.name.to_uppercase());
+                    let code = param.ty.args.first().map_or_else(|| "EUR".to_string(), |arg| arg.name.to_uppercase());
                     let currency = Currency::of(&code).expect("the checker allows a currency of three letters");
                     out.push(Value::Money { amount, currency });
                 }
@@ -229,6 +275,18 @@ pub fn words_args(effect: &str, all: &[Param], words: &[String]) -> Result<Vec<V
                 Some(id) => out.push(id),
                 None => return bad(format!("\"{word}\" is not 32 hex digits")),
             },
+            kind @ ("Time" | "Duration" | "Date" | "Bytes") => {
+                let Some(value) = Value::typed(kind, word) else {
+                    let form = match kind {
+                        "Time" => "a time with its zone, 2026-12-25T09:30:00Z",
+                        "Duration" => "a length of time by its units, 1h 30min",
+                        "Date" => "a day of the calendar, 2026-12-25",
+                        _ => "bytes in hex",
+                    };
+                    return bad(format!("\"{word}\" is not {form}"));
+                };
+                out.push(value);
+            }
             _ => return bad("it cannot be given as a word".into()),
         }
     }
@@ -261,7 +319,7 @@ mod tests {
     }
 
     fn named(name: &str) -> SType {
-        SType { name: name.into(), arg: None, span: Span::at(1, 1, None) }
+        SType { name: name.into(), args: Vec::new(), span: Span::at(1, 1, None) }
     }
 
     #[test]

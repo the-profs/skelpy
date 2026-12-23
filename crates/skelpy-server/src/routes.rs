@@ -110,6 +110,9 @@ async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> An
     if path == page::MODULE {
         return runtime_answer(req, &page::RUNTIME_WASM, "application/wasm", "public, max-age=31536000, immutable");
     }
+    if path == page::ZONES_AT {
+        return runtime_answer(req, &page::ZONES, "text/plain", "public, max-age=31536000, immutable");
+    }
     // A file a view imports, at an address with the hash of its bytes: served while it still has them.
     if path.starts_with(&format!("{}/", page::ASSETS)) {
         let files = shared.opts.files.clone();

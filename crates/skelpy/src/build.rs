@@ -281,15 +281,19 @@ pub fn run(args: &Parsed) -> End {
             return End::Failed(why);
         }
     }
-    let html = page::page_html(&[], &prog.sheets, &prog.fonts);
+    let html = page::page_html(&[], &prog.sheets, &prog.fonts, prog.window_zones());
     // The browser's runtime, its module at the name of its address.
     let module = page::MODULE.trim_start_matches('/');
-    for (name, bytes) in [
+    let mut files = vec![
         ("runtime.js", page::RUNTIME_JS.plain),
         (module, page::RUNTIME_WASM.plain),
         ("index.html", html.as_bytes()),
         ("app.sky", source.as_bytes()),
-    ] {
+    ];
+    if prog.window_zones() {
+        files.push((page::ZONES_AT.trim_start_matches('/'), page::ZONES.plain));
+    }
+    for (name, bytes) in files {
         if let Err(why) = written(&dist.join(name), bytes) {
             return End::Failed(why);
         }

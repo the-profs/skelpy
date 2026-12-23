@@ -2,21 +2,20 @@
 //! its place so a mistake names that place.
 
 use super::ast;
-use super::ast::next_id;
 use super::ast::{
     Action, Aggregate, Alias, Arg, CallPurpose, CallRef, Daily, Expr, ExprKind, Field, FieldValue, ForHead, Form,
     GateCall, Item, ItemKind, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param, Part, Path,
     Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName, WidgetEvent,
 };
+use super::ast::{TUPLE, next_id};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, lex, prec, read_source};
 use super::show::{quoted, show_expr, show_type};
 use crate::errors::{CompileError, Replace, Result, Span};
+use crate::value::Value;
 use crate::value::number::Number;
+use crate::value::time::{UNITS, unit_ms};
 use std::collections::HashSet;
 use std::sync::Arc;
-
-/// The units of a duration, `5.min`.
-pub const UNITS: &[&str] = &["ms", "min", "day", "s", "days", "year", "years"];
 
 /// The calls whose block, `count(rows) { r in r.paid }`, says what they do with each row.
 pub const AGGREGATES: &[&str] = &["fold", "map", "sum", "count", "mean", "first", "last"];
@@ -94,6 +93,12 @@ pub fn parse_setup(source: &str, file: &Arc<str>, at: &Span, view: &ViewHead) ->
     whole(source, file, at, |p| p.setup(view))
 }
 
+/// A kind as the header of a log writes it, `Map[Text, shop.Order]`; none of a text that is not one.
+#[must_use]
+pub fn parse_kind(text: &str) -> Option<SType> {
+    whole(text, &"".into(), &Span::at(1, 1, None), Parser::ty).ok()
+}
+
 /// An expression of a view, read from its place.
 ///
 /// # Errors
@@ -143,7 +148,7 @@ pub fn parse_on_at(source: &str, file: &Arc<str>, at: &Span) -> Result<(Action, 
 ///
 /// The mistakes of its syntax, and anything after it.
 pub fn parse_for_at(source: &str, file: &Arc<str>, at: &Span) -> Result<ForHead> {
-    whole(source, file, at, |p| p.for_head(at))
+    whole(source, file, at, Parser::for_head)
 }
 
 /// What a view's setup is of: its name, whether it is a screen, and its place.
@@ -208,6 +213,15 @@ fn deeper(span: Span, kind: ExprKind, kids: &[&Expr]) -> Result<Expr> {
 
 fn plain(span: Span, kind: ExprKind) -> Expr {
     Expr { span, kind, level: 0, id: next_id() }
+}
+
+// The name a chain of fields of a name writes, `orders.all`; none of any other expression.
+fn dotted(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Name(name) => Some(name.clone()),
+        ExprKind::Field { a, name, .. } => Some(format!("{}.{name}", dotted(a)?)),
+        _ => None,
+    }
 }
 
 fn item(span: Span, kind: ItemKind) -> Item {
@@ -1855,50 +1869,33 @@ impl Parser {
         None
     }
 
-    fn for_head(&mut self, at: &Span) -> Result<ForHead> {
+    fn for_head(&mut self) -> Result<ForHead> {
         let item = self.eat_id()?;
         self.eat_kw("in")?;
-        self.for_source(item, at)
+        self.for_source(item)
     }
 
-    // What a `for` walks, after `in`, and its key: shared by a screen's `for` and a view's `s-for`.
-    fn for_source(&mut self, item: String, span: &Span) -> Result<ForHead> {
-        let head = if self.is_kw("presence") {
-            self.eat_kw("presence")?;
-            "presence".to_string()
-        } else {
-            self.eat_id()?
-        };
-        let mut flow = head.clone();
-        let mut source = None;
-        // A flow of a module is named with its module, `orders.all`; only `presence.name` is a value read in place.
-        if head != "presence" {
-            while self.is_sym(".") {
-                self.eat_sym(".")?;
-                flow = format!("{flow}.{}", self.eat_id()?);
-            }
-        }
-        if self.is_sym(".") {
-            let mut expr = plain(span.clone(), ExprKind::Name(head));
-            while self.is_sym(".") {
-                self.eat_sym(".")?;
-                let at = self.peek().span.clone();
-                let name = self.eat_id()?;
-                expr = plain(
-                    span.clone(),
-                    ExprKind::Field { a: Box::new(expr), name, at: Some(at), rec: None, blank: None },
-                );
-            }
-            source = Some(expr);
-            flow = String::new();
-        }
-        let args = if source.is_none() && self.is_sym("(") { self.args()? } else { Vec::new() };
+    // What a `for` walks, after `in`, and its key: shared by a screen's `for` and a view's `s-for`. A name, `all`, a name
+    // of a module, `orders.all`, and either with arguments may be a flow, which the linker tells from a value; anything
+    // else is a value read in place.
+    fn for_source(&mut self, item: String) -> Result<ForHead> {
+        let walked = self.postfix()?;
         let mut key = None;
         if self.is_word("key") {
             self.i += 1;
             key = Some(self.expr()?);
         }
-        Ok(ForHead { item, flow, source, args, key })
+        let (flow, args) = match &walked.kind {
+            ExprKind::Call { name, args, as_: None, .. } => (Some(name.clone()), args.clone()),
+            ExprKind::Method { recv, name, args, kind: None, as_: None, .. } => {
+                (dotted(recv).map(|recv| format!("{recv}.{name}")), args.clone())
+            }
+            _ => (dotted(&walked), Vec::new()),
+        };
+        Ok(match flow.filter(|flow| flow.split('.').next() != Some("presence")) {
+            Some(flow) => ForHead { item, flow, args, source: Some(walked), key },
+            None => ForHead { item, flow: String::new(), args: Vec::new(), source: Some(walked), key },
+        })
     }
 
     // ---- statements ----
@@ -1908,11 +1905,42 @@ impl Parser {
             p.eat_sym("{")?;
             let mut body = Vec::new();
             while !p.is_sym("}") {
-                body.push(p.stmt()?);
+                p.stmt_into(&mut body)?;
             }
             p.eat_sym("}")?;
             Ok(body)
         })
+    }
+
+    // A statement, or the statements `let (count, name) = pair` is: the tuple, under the names between its parentheses
+    // as the program writes them, which no other name is, and each name, of its place.
+    fn stmt_into(&mut self, body: &mut Vec<Stmt>) -> Result<()> {
+        if !(self.is_kw("let") && self.sym_at(1, "(")) {
+            body.push(self.stmt()?);
+            return Ok(());
+        }
+        let span = self.eat_kw("let")?;
+        self.eat_sym("(")?;
+        let mut names = vec![(self.peek().span.clone(), self.eat_id()?)];
+        while self.is_sym(",") {
+            self.eat_sym(",")?;
+            names.push((self.peek().span.clone(), self.eat_id()?));
+        }
+        self.eat_sym(")")?;
+        if names.len() == 1 {
+            return fail_help(&span, "one name is bound without parentheses", format!("let {} = ...", names[0].1));
+        }
+        self.eat_sym("=")?;
+        let expr = self.expr()?;
+        let whole = format!("({})", names.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", "));
+        body.push(stmt(span, StmtKind::Let { name: whole.clone(), expr }));
+        for (place, (at, name)) in names.into_iter().enumerate() {
+            let tuple = Box::new(plain(at.clone(), ExprKind::Name(whole.clone())));
+            let kind =
+                ExprKind::Field { a: tuple, name: place.to_string(), at: Some(at.clone()), rec: None, blank: None };
+            body.push(stmt(at.clone(), StmtKind::Let { name, expr: plain(at, kind) }));
+        }
+        Ok(())
     }
 
     fn call_ref(&mut self) -> Result<CallRef> {
@@ -2091,7 +2119,7 @@ impl Parser {
             // `orders.place(x)` on a line of its own calls the effect of another file. It is a call only if every step
             // is a field.
             let fields = path.steps.iter().all(|step| matches!(step, Step::Field { .. }));
-            if self.is_sym("(") && fields {
+            if self.is_sym("(") && self.on_line() && fields {
                 let args = self.args()?;
                 let (mut as_, mut in_) = (None, None);
                 if self.is_kw("as") {
@@ -2252,7 +2280,7 @@ impl Parser {
             let span = self.eat_kw("for")?;
             let item = self.eat_id()?;
             self.eat_kw("in")?;
-            let head = self.for_source(item, &span)?;
+            let head = self.for_source(item)?;
             self.eat_sym("{")?;
             let mut children = Vec::new();
             while !self.is_sym("}") {
@@ -2514,7 +2542,10 @@ impl Parser {
         let span = self.peek().span.clone();
         let root = self.eat_id()?;
         let mut steps = Vec::new();
-        while self.is_sym(".") || self.is_sym("[") {
+        // A place of a tuple, `pair.0`, is read and never written, and a `[` on a line of its own starts another.
+        while (self.is_sym(".") && !matches!(self.peek_at(1).kind, TokKind::Num(_) | TokKind::Literal(_)))
+            || (self.is_sym("[") && self.on_line())
+        {
             if self.is_sym(".") {
                 self.eat_sym(".")?;
                 let at = self.peek().span.clone();
@@ -2543,7 +2574,7 @@ impl Parser {
                 let secret = self.is_kw("secret");
                 let ty = if secret {
                     let at = self.eat_kw("secret")?;
-                    SType { name: "secret".into(), arg: None, span: at }
+                    SType { name: "secret".into(), args: Vec::new(), span: at }
                 } else {
                     self.ty()?
                 };
@@ -2604,6 +2635,14 @@ impl Parser {
 
     fn type_in(&mut self) -> Result<SType> {
         let span = self.peek().span.clone();
+        // `(Int, Text)`, a tuple of two kinds or more.
+        if self.is_sym("(") {
+            let args = self.kinds("(", ")")?;
+            if let [one] = args.as_slice() {
+                return fail_help(&span, "a tuple is of two kinds or more", show_type(one));
+            }
+            return Ok(SType { name: TUPLE.into(), args, span });
+        }
         let name = self.qname()?;
         // `List<Order>`, as TypeScript writes it: read as `List[Order]`, and said with its fix.
         if self.is_sym("<") {
@@ -2621,15 +2660,22 @@ impl Parser {
                 Replace::Text { span: close, old: ">".into(), text: "]".into(), short: None },
             ];
             self.slips.push(slip);
-            return Ok(SType { name, arg: Some(Box::new(arg)), span });
+            return Ok(SType { name, args: vec![arg], span });
         }
-        let mut arg = None;
-        if self.is_sym("[") {
-            self.eat_sym("[")?;
-            arg = Some(Box::new(self.ty()?));
-            self.eat_sym("]")?;
+        let args = if self.is_sym("[") { self.kinds("[", "]")? } else { Vec::new() };
+        Ok(SType { name, args, span })
+    }
+
+    // Kinds between two brackets, one or more, with a comma between two.
+    fn kinds(&mut self, open: &str, close: &str) -> Result<Vec<SType>> {
+        self.eat_sym(open)?;
+        let mut kinds = vec![self.ty()?];
+        while self.is_sym(",") {
+            self.eat_sym(",")?;
+            kinds.push(self.ty()?);
         }
-        Ok(SType { name, arg, span })
+        self.eat_sym(close)?;
+        Ok(kinds)
     }
 
     // ---- expressions ----
@@ -2781,11 +2827,23 @@ impl Parser {
         self.postfix()
     }
 
+    // The places of a tuple the token after a dot names: `0`, or the two of `0.1`.
+    fn places(&self) -> Option<Vec<String>> {
+        match &self.peek().kind {
+            TokKind::Num(n) => Some(vec![n.to_string()]),
+            TokKind::Literal(literal) if literal.form == Form::Point => {
+                Some(literal.text.split('.').map(str::to_string).collect())
+            }
+            _ => None,
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn postfix(&mut self) -> Result<Expr> {
         let mut e = self.primary()?;
         loop {
-            if self.is_sym("(") {
+            // A `(` or a `[` on a line of its own starts a value, a tuple or a map, and does not go on from this one.
+            if self.is_sym("(") && self.on_line() {
                 let ExprKind::Name(name) = &e.kind else { return fail(&e.span, "only a name can be called") };
                 let name = name.clone();
                 let args = self.args()?;
@@ -2813,15 +2871,27 @@ impl Parser {
             if self.is_sym(".") {
                 self.eat_sym(".")?;
                 let at = self.peek().span.clone();
+                // `pair.0` is what a tuple holds at a place, and `pair.0.1`, whose places read as one number, of it.
+                if let Some(places) = self.places() {
+                    self.i += 1;
+                    for name in places {
+                        let level = deeper(e.span.clone(), ExprKind::None, &[&e])?.level;
+                        let span = e.span.clone();
+                        let kind =
+                            ExprKind::Field { a: Box::new(e), name, at: Some(at.clone()), rec: None, blank: None };
+                        e = Expr { span, kind, level, id: next_id() };
+                    }
+                    continue;
+                }
                 let name = self.eat_id()?;
                 // `db.query[Product](...)` names the kind of the rows a query gives, and `crm.get[Order](...)` the
                 // kind a service's answer is read as.
                 let kind = if ["query", "one", "get", "post", "ask"].contains(&name.as_str()) && self.is_sym("[") {
-                    self.query_kind()?
+                    self.query_kind()?.map(Box::new)
                 } else {
                     None
                 };
-                if self.is_sym("(") {
+                if self.is_sym("(") && self.on_line() {
                     let args = self.args()?;
                     let (mut as_, mut in_) = (None, None);
                     if self.is_kw("as") {
@@ -2834,7 +2904,7 @@ impl Parser {
                     if self.is_kw("for") && self.on_line() && self.is_id_tok(1) {
                         self.eat_kw("for")?;
                         let span = self.peek().span.clone();
-                        purpose = Some(CallPurpose { name: self.eat_id()?, span });
+                        purpose = Some(Box::new(CallPurpose { name: self.eat_id()?, span }));
                     }
                     let mut kids: Vec<&Expr> = vec![&e];
                     kids.extend(args.iter());
@@ -2850,6 +2920,9 @@ impl Parser {
                         format!("{name}[{}] is a query, and is called with its SQL", kind.name),
                         format!("{name}[{}](\"select ...\")", kind.name),
                     );
+                } else if name == "epoch" && matches!(&e.kind, ExprKind::Name(kind) if kind == "Time") {
+                    // `Time.epoch`, the start of 1970, which the milliseconds of a Time are counted from.
+                    e = plain(e.span, ExprKind::Number(Value::Time(0)));
                 } else {
                     let level = deeper(e.span.clone(), ExprKind::None, &[&e])?.level;
                     let span = e.span.clone();
@@ -2862,7 +2935,7 @@ impl Parser {
                 }
                 continue;
             }
-            if self.is_sym("[") {
+            if self.is_sym("[") && self.on_line() {
                 self.eat_sym("[")?;
                 let i = self.expr()?;
                 self.eat_sym("]")?;
@@ -2905,12 +2978,16 @@ impl Parser {
                 self.i += 1;
                 return Ok(plain(t.span, ExprKind::Money { cents: n, cur }));
             }
-            // `10.min` in an expression is that many milliseconds, an Int, which a Time is moved by.
-            if self.is_sym(".") && self.word_at(1).is_some_and(|unit| UNITS.contains(&unit)) {
-                self.i -= 1;
-                let ms = self.duration()?;
-                #[allow(clippy::cast_possible_truncation)]
-                return Ok(plain(t.span, ExprKind::Int(ms as i128)));
+            // `10.min` in an expression is a Duration.
+            if self.is_sym(".")
+                && let Some(unit) = self.word_at(1)
+                && let Some(ms) = unit_ms(unit)
+            {
+                let Some(ms) = n.checked_mul(ms) else {
+                    return fail(&t.span, format!("{n}.{unit} is longer than a Duration holds"));
+                };
+                self.i += 2;
+                return Ok(plain(t.span, ExprKind::Number(Value::Duration(ms))));
             }
             return Ok(plain(t.span, ExprKind::Int(i128::from(n))));
         }
@@ -2998,9 +3075,19 @@ impl Parser {
             TokKind::Sym(s) if s == "[" => {
                 return self.bracketed(|p| {
                     p.eat_sym("[")?;
+                    // `[:]` is a map of nothing, and `["tea": 250]` one of an entry.
+                    if p.is_sym(":") {
+                        p.eat_sym(":")?;
+                        p.eat_sym("]")?;
+                        return Ok(plain(t.span.clone(), ExprKind::Entries(Vec::new())));
+                    }
                     let mut xs = Vec::new();
                     if !p.is_sym("]") {
                         xs.push(p.expr()?);
+                        if p.is_sym(":") {
+                            let key = xs.pop().expect("the first");
+                            return p.entries(t.span.clone(), key);
+                        }
                         while p.is_sym(",") {
                             p.eat_sym(",")?;
                             xs.push(p.expr()?);
@@ -3013,8 +3100,18 @@ impl Parser {
             TokKind::Sym(s) if s == "(" => {
                 self.eat_sym("(")?;
                 let e = self.bracketed(Parser::expr)?;
+                if !self.is_sym(",") {
+                    self.eat_sym(")")?;
+                    return Ok(e);
+                }
+                // `(1, "tea")`: two values or more are a tuple.
+                let mut items = vec![e];
+                while self.is_sym(",") {
+                    self.eat_sym(",")?;
+                    items.push(self.bracketed(Parser::expr)?);
+                }
                 self.eat_sym(")")?;
-                return Ok(e);
+                return Ok(plain(t.span, ExprKind::Tuple(items)));
             }
             // A pure, and a hole of a view, is one expression, where a line of an effect may name a value first.
             TokKind::Kw(k) if k == "let" => {
@@ -3029,13 +3126,26 @@ impl Parser {
         fail(&t.span, format!("expected an expression, found {}", Parser::desc(&t)))
     }
 
+    // The entries of a map from the `:` of the first, whose key was read, to the end of the map.
+    fn entries(&mut self, span: Span, first: Expr) -> Result<Expr> {
+        self.eat_sym(":")?;
+        let mut entries = vec![(first, self.expr()?)];
+        while self.is_sym(",") {
+            self.eat_sym(",")?;
+            let key = self.expr()?;
+            self.eat_sym(":")?;
+            entries.push((key, self.expr()?));
+        }
+        self.eat_sym("]")?;
+        Ok(plain(span, ExprKind::Entries(entries)))
+    }
+
     // Whether what was just read goes on as an expression: an operator, a field, an index, or a method follows.
     fn continues_expr(&self) -> bool {
         match &self.peek().kind {
-            TokKind::Sym(s) => {
-                ["+", "-", "*", "/", "%", "&", "|", "^", "<<", "==", "!=", "<", ">", "<=", ">=", ".", "["]
-                    .contains(&s.as_str())
-            }
+            TokKind::Sym(s) if s == "[" => self.on_line(),
+            TokKind::Sym(s) => ["+", "-", "*", "/", "%", "&", "|", "^", "<<", "==", "!=", "<", ">", "<=", ">=", "."]
+                .contains(&s.as_str()),
             TokKind::Kw(k) => k == "and" || k == "or" || k == "is",
             _ => false,
         }
@@ -3223,21 +3333,23 @@ impl Parser {
 
     // A duration, `5.min`, in milliseconds, worked out as JavaScript's numbers are.
     fn duration(&mut self) -> Result<f64> {
-        let n = self.eat_num()?;
-        self.eat_sym(".")?;
-        let unit = self.eat_id()?;
-        if !UNITS.contains(&unit.as_str()) {
-            return fail(&self.peek().span, format!("unknown duration {unit}"));
+        const FORM: &str = "a whole number and its unit, 10.min";
+        if !matches!(self.peek().kind, TokKind::Num(_) | TokKind::Literal(_)) {
+            return fail_help(&self.peek().span, "a length of time is written here, and not worked out", FORM);
         }
+        let n = self.eat_num()?;
+        if !self.is_sym(".") {
+            return fail_help(&self.peek().span, format!("{n} has no unit"), FORM);
+        }
+        self.eat_sym(".")?;
+        let at = self.peek().span.clone();
+        let unit = self.eat_id()?;
+        let Some(ms) = unit_ms(&unit) else {
+            let units = UNITS.map(|(unit, _)| unit).join(", ");
+            return fail_help(&at, format!("unknown duration {unit}"), format!("the units are {units}"));
+        };
         #[allow(clippy::cast_precision_loss)]
-        let v = n as f64;
-        Ok(match unit.as_str() {
-            "ms" => v,
-            "s" => v * 1000.0,
-            "min" => v * 60_000.0,
-            "year" | "years" => v * 365.0 * 86_400_000.0,
-            _ => v * 86_400_000.0,
-        })
+        Ok(n as f64 * ms as f64)
     }
 }
 

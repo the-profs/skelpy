@@ -2,7 +2,7 @@
 //! the other side refuses it.
 
 use super::program::Program;
-use super::walk::{any_stmt, inner_blocks};
+use super::walk::{any_stmt, children, inner_blocks};
 use crate::errors::{Result, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, Stmt, StmtKind};
 use std::collections::{HashMap, HashSet};
@@ -90,10 +90,19 @@ fn reject_payload(expr: &Expr, bound: &HashMap<String, Carried>, prog: &Program)
     if carries_row(expr, prog, bound) {
         return fail(&expr.span, "a row needs a message");
     }
-    if let ExprKind::List(items) = &expr.kind {
-        for item in items {
-            reject_payload(item, bound, prog)?;
+    // What holds others is refused for what it holds, and so is what a method puts in one, `rows.with(id, row)`.
+    match &expr.kind {
+        ExprKind::List(_) | ExprKind::Tuple(_) | ExprKind::Entries(_) => {
+            for item in children(expr) {
+                reject_payload(item, bound, prog)?;
+            }
         }
+        ExprKind::Method { args, .. } => {
+            for arg in args {
+                reject_payload(arg, bound, prog)?;
+            }
+        }
+        _ => {}
     }
     Ok(())
 }

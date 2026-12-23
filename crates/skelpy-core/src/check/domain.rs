@@ -29,7 +29,7 @@ fn kept_in(prog: &Program, record: &str) -> Vec<String> {
                 && shared
                     .ty
                     .as_ref()
-                    .is_some_and(|ty| ty.name == "List" && ty.arg.as_ref().is_some_and(|arg| arg.name == record))
+                    .is_some_and(|ty| ty.name == "List" && ty.args.first().is_some_and(|arg| arg.name == record))
         })
         .map(str::to_string)
         .collect()
@@ -111,7 +111,7 @@ pub fn settle_domains(prog: &mut Program) -> Result<()> {
         }
         record.fields.push(Field {
             name: field.clone(),
-            ty: SType { name: "Id".into(), arg: None, span: span.clone() },
+            ty: SType { name: "Id".into(), args: Vec::new(), span: span.clone() },
             personal: None,
             purposes: None,
             keep: None,
@@ -430,7 +430,7 @@ fn written_wrong(
     let record = prog
         .shared_of(collection)
         .and_then(|shared| shared.ty.as_ref())
-        .and_then(|ty| ty.arg.as_ref())
+        .and_then(|ty| ty.args.first())
         .map_or("", |arg| arg.name.as_str());
     if path.steps.iter().any(|step| matches!(step, Step::Field { name, .. } if name == field)) {
         return Some((

@@ -11,10 +11,10 @@ use std::fmt::Write;
 use std::path::Path;
 
 // The format of the log a store holds, of one that holds an archive too, and of one that holds, with an archive or
-// without, numbers of the kinds besides `int`.
+// without, values of the newer kinds: the numbers besides `int`, a time, a day, bytes, a tuple, a map, and the rest.
 const FORMAT: i64 = 4;
 const ARCHIVED: i64 = 5;
-const NUMBERS: i64 = 6;
+const NEWER: i64 = 6;
 
 /// The text of a store: a line for its root, its archive when it has one, each frame after it in order, each
 /// checkpoint, each key, and each forget begun and not ended, as a case says them; or what in it does not read.
@@ -34,16 +34,16 @@ pub fn read(folder: &Path) -> Result<String, String> {
     // the root of one of format 6 holds the anchor, or `none`.
     let format = int_field(&root, "format");
     match (format, root.field("archive").is_some()) {
-        (Some(FORMAT), false) | (Some(ARCHIVED | NUMBERS), true) => {}
+        (Some(FORMAT), false) | (Some(ARCHIVED | NEWER), true) => {}
         (Some(FORMAT), true) => {
             return Err(format!("root: an archive in a log of format {FORMAT}, which is of format {ARCHIVED}"));
         }
-        (Some(format @ (ARCHIVED | NUMBERS)), false) => {
+        (Some(format @ (ARCHIVED | NEWER)), false) => {
             return Err(format!("root: a log of format {format} without its archive"));
         }
         _ => {
             return Err(format!(
-                "root: a log of format {}, and a store is of format {FORMAT}, {ARCHIVED} with an archive, or {NUMBERS} with numbers of other kinds",
+                "root: a log of format {}, and a store is of format {FORMAT}, {ARCHIVED} with an archive, or {NEWER} with values of newer kinds",
                 root.field("format").map_or_else(|| "none".to_string(), Value::text)
             ));
         }
@@ -68,7 +68,7 @@ pub fn read(folder: &Path) -> Result<String, String> {
     }
     let salt = salt(&root)?;
     let mut reader =
-        Events { keys: &keys, seq: 0, time: i64::MIN, frames: 0, gap: false, removed: false, numbers: false };
+        Events { keys: &keys, seq: 0, time: i64::MIN, frames: 0, gap: false, removed: false, newer: false };
     let _ = writeln!(out, "root {}", root.text());
     let archived = if anchor.is_some() || folder.join("archive").is_dir() {
         archive(&folder.join("archive"), anchor, &salt, &mut reader, &mut out)?
@@ -76,8 +76,8 @@ pub fn read(folder: &Path) -> Result<String, String> {
         Vec::new()
     };
     segments(&folder.join("segments"), &salt, &mut reader, &mut out)?;
-    if reader.numbers && format != Some(NUMBERS) {
-        return Err(format!("root: numbers of kinds that only a log of format {NUMBERS} holds"));
+    if reader.newer && format != Some(NEWER) {
+        return Err(format!("root: values of kinds that only a log of format {NEWER} holds"));
     }
     // The root says where the log stood when it was last written whole, and its frames are all still after it.
     let whole = int_field(&root, "seq").ok_or("root: it has no seq")?;
@@ -171,8 +171,8 @@ struct Events<'a> {
     // is one they were removed from.
     gap: bool,
     removed: bool,
-    // Whether an event holds a number of a kind besides `int`.
-    numbers: bool,
+    // Whether an event holds a value of a kind that only a log of format 6 does.
+    newer: bool,
 }
 
 impl Events<'_> {
@@ -201,16 +201,29 @@ impl Events<'_> {
                 self.time = time;
                 self.gap = self.removed;
                 let opened = self.opened(value).map_err(|why| format!("event {seq}: {why}"))?;
-                self.numbers |= opened.has_numbers();
+                self.newer |= opened.has_newer_kinds();
                 Ok((format!("#{seq} {}", opened.text()), Some(seq)))
             }
         }
     }
 
+    fn each_opened(&self, items: &[Value]) -> Result<Vec<Value>, String> {
+        items.iter().map(|item| self.opened(item)).collect()
+    }
+
     // A value with each person's value in it opened with their key, or forgotten when the key is gone.
     fn opened(&self, value: &Value) -> Result<Value, String> {
         Ok(match value {
-            Value::List(items) => Value::List(items.iter().map(|item| self.opened(item)).collect::<Result<_, _>>()?),
+            Value::List(items) => Value::List(self.each_opened(items)?),
+            Value::Tuple(items) => Value::Tuple(self.each_opened(items)?),
+            // A person's value is no key, so those of a map are as they are, and a set holds nothing to open.
+            Value::Map(entries) => {
+                Value::Map(entries.iter().map(|(key, value)| Ok((key.clone(), self.opened(value)?))).collect::<Result<
+                    _,
+                    String,
+                >>(
+                )?)
+            }
             Value::Rec(ty, fields) => Value::Rec(
                 ty.clone(),
                 fields
@@ -1077,12 +1090,23 @@ mod tests {
     #[test]
     fn a_gap_is_let_only_where_events_were_removed() {
         let keys = HashMap::new();
-        let mut events = Events { keys: &keys, seq: 1, time: 0, frames: 1, gap: false, removed: false, numbers: false };
+        let mut events = Events { keys: &keys, seq: 1, time: 0, frames: 1, gap: false, removed: false, newer: false };
         let event = value::decode(&value::bytes_of("{seq: 3, time: 0}").unwrap()).unwrap();
         assert_eq!(events.line(&event).unwrap_err(), "frame 2: event 3 after event 1");
         events.gap = true;
         assert!(events.line(&event).is_ok());
         assert_eq!(events.line(&event).unwrap_err(), "frame 4: event 3 after event 3");
+    }
+
+    #[test]
+    fn a_persons_value_is_opened_wherever_it_is() {
+        let keys = HashMap::new();
+        let events = Events { keys: &keys, seq: 0, time: 0, frames: 0, gap: false, removed: false, newer: false };
+        let locked = || Value::Locked(Box::new(Value::Id([0; 16])), vec![0; 28], None);
+        let held = Value::Tuple(vec![Value::Int(1), Value::List(vec![locked()])]);
+        let opened = events.opened(&Value::Map(vec![(Value::Int(1), held), (Value::Int(2), locked())])).unwrap();
+        // The person's key is gone, so what it sealed is forgotten.
+        assert_eq!(opened.text(), "map(1: tuple(1, [forgotten]), 2: forgotten)");
     }
 
     #[test]

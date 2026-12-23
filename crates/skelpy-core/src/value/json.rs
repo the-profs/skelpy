@@ -1,10 +1,12 @@
 //! A value as JSON, as `skelpy person` exports it and a call sends it to a service over HTTP. A whole number that a
-//! double does not hold exactly is its digits, a `Decimal` its digits too, a `Float` a number, an amount its amount and its currency, an `Id` its 32 hex digits, a tag
-//! its name, and a value that may be missing `null` when it is. What a person's value becomes is the caller's to say:
-//! `personal` is given each one, sealed or not.
+//! double does not hold exactly is its digits, a `Decimal` its digits too, a `Float` a number, an amount its amount and
+//! its currency, an `Id` its 32 hex digits, a time and a length of time its milliseconds, a day and a time in a zone
+//! its text, bytes their base64, a tuple and a set an array, a map an object, a tag its name, and a value that may be
+//! missing `null` when it is. What a person's value becomes is the caller's to say: `personal` is given each one,
+//! sealed or not.
 
-use super::Value;
 use super::number::Whole;
+use super::{Value, base64};
 use std::fmt::Write as _;
 
 /// JSON, with the fields of an object in the order they were given, as it is written.
@@ -34,8 +36,8 @@ const SAFE: i64 = (1 << 53) - 1;
 /// A value as JSON; `personal` says what a person's value, a sealed one, or a locked one becomes.
 pub fn json_of(value: &Value, personal: &mut impl FnMut(&Value) -> Json) -> Json {
     match value {
-        Value::Int(n) if n.unsigned_abs() <= SAFE.unsigned_abs() => Json::Int(*n),
-        Value::Int(n) => Json::Text(n.to_string()),
+        Value::Int(n) | Value::Time(n) | Value::Duration(n) if n.unsigned_abs() <= SAFE.unsigned_abs() => Json::Int(*n),
+        Value::Int(n) | Value::Time(n) | Value::Duration(n) => Json::Text(n.to_string()),
         Value::Fixed(n) => match n.whole() {
             Whole { minus, size } if size <= u128::from(SAFE.unsigned_abs()) => {
                 let size = i64::try_from(size).unwrap_or(SAFE);
@@ -58,7 +60,19 @@ pub fn json_of(value: &Value, personal: &mut impl FnMut(&Value) -> Json) -> Json
             ])
         }
         Value::Id(_) => Json::Text(value.key()),
+        Value::Date(_) | Value::Zoned(_) => Json::Text(value.show()),
+        Value::Bytes(bytes) => Json::Text(base64(bytes)),
         Value::List(items) => Json::List(items.iter().map(|item| json_of(item, personal)).collect()),
+        Value::Tuple(items) => Json::List(items.iter().map(|item| json_of(item, personal)).collect()),
+        Value::Set(set) => Json::List(set.iter().map(|(key, ())| json_of(key.value(), personal)).collect()),
+        Value::Map(map) => {
+            // A key is a text there: its own JSON, which is another for another key, `["a, b","c"]` for a tuple.
+            let name = |key: &Value, personal: &mut _| match json_of(key, personal) {
+                Json::Text(text) => text,
+                other => other.line(),
+            };
+            Json::Object(map.iter().map(|(key, item)| (name(key.value(), personal), json_of(item, personal))).collect())
+        }
         Value::Rec(rec) => {
             Json::Object(rec.iter().map(|(key, item)| (key.to_string(), json_of(item, personal))).collect())
         }

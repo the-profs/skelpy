@@ -1,0 +1,7 @@
+shared prices: Map[Text, Int] = [:]
+
+effect set(name: Text, pair: (Int, Int)) -> Int {
+  allow anyone
+  prices[name] <- 5
+  pair.0
+}

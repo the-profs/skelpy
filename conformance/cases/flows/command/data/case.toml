@@ -1,0 +1,121 @@
+about = "the kinds of data: times, lengths of time, days, times in a zone, bytes, tuples, maps, and sets, their literals, operators, and methods, what stops an effect, what a call reads, what the log keeps, and what the compiler says of a mistake"
+
+[[step]]
+run = ["test", "data.sky"]
+stdout = "data.sky: ok\n8 tests in 1 program\n"
+
+[[step]]
+run = ["test", "data.sky", "--simulate", "--runs", "20"]
+stdout = "data.sky: \"a visit keeps each kind\" holds in 20 runs\ndata.sky: \"a length of time\" holds in 20 runs\ndata.sky: \"a day of the calendar\" holds in 20 runs\ndata.sky: \"a time in a zone\" holds in 20 runs\ndata.sky: \"bytes\" holds in 20 runs\ndata.sky: \"maps\" holds in 20 runs\ndata.sky: \"sets\" holds in 20 runs\ndata.sky: \"tuples\" holds in 20 runs\n8 tests in 1 program\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: List[Int] is not a key\n  --> mistakes.sky:10:17\n   |\n10 | shared by_list: Map[List[Int], Int] = [:]\n   |                 ^^^\n   = help: a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, an amount, Bytes, a tag, or a tuple of these\n   = see: skelpy explain map-key\n\nerror: a Map says the kind of its keys and of its values\n  --> mistakes.sky:11:13\n   |\n11 | shared one: Map[Text] = [:]\n   |             ^^^\n   = help: Map[Text, Int]\n   = see: skelpy explain kind-unknown\n\nerror: Text holds no other kind, and is written alone\n  --> mistakes.sky:12:17\n   |\n12 | shared none_of: Text[Int] = \"\"\n   |                 ^^^^\n   = help: Text\n   = see: skelpy explain kind-unknown\n\nerror: cannot + Time and Int\n  --> mistakes.sky:14:39\n   |\n14 | pure pushed(h: Hold) -> Time { h.made + 600000 }\n   |                                       ^\n   = help: a Time moves by a length of time, 10.min, and an Int n of milliseconds since 1970 is Time.epoch + n * 1.ms\n   = see: skelpy explain time\n\nerror: cannot order Duration and Int\n  --> mistakes.sky:15:49\n   |\n15 | pure old(h: Hold, t: Time) -> Bool { t - h.made > 600000 }\n   |                                                 ^\n   = help: an amount of time has a unit, 10.min, and an Int n of milliseconds is n * 1.ms\n   = see: skelpy explain time\n\nerror: cannot + Date and Duration\n  --> mistakes.sky:16:41\n   |\n16 | pure day_moved(h: Hold) -> Date { h.day + 1.day }\n   |                                         ^\n   = help: a Date moves by a count of days, day + 30, and by day.plus_months(1)\n   = see: skelpy explain time\n\nerror: cannot compare Date with Time\n  --> mistakes.sky:17:40\n   |\n17 | pure same_day(h: Hold) -> Bool { h.day == h.made }\n   |                                        ^\n   = help: the day of a Time is of a zone: time.in_zone(\"Europe/Rome\").date()\n   = see: skelpy explain time\n\nerror: counted returns Int, found Duration\n  --> mistakes.sky:18:43\n   |\n18 | pure counted(h: Hold, t: Time) -> Int { t - h.made }\n   |                                           ^\n   = help: a Duration is counted in a unit: long / 1.ms, or long / 1.min\n   = see: skelpy explain time\n\nerror: 2026-02-30 is not a day of the calendar\n  --> mistakes.sky:19:25\n   |\n19 | pure no_day() -> Date { Date.of(2026, 2, 30) }\n   |                         ^^^^\n   = see: skelpy explain calendar\n\nerror: Mars/Olympus is not a time zone\n  --> mistakes.sky:20:49\n   |\n20 | pure no_zone(h: Hold) -> Zoned { h.made.in_zone(\"Mars/Olympus\") }\n   |                                                 ^\n   = help: a name such as Europe/Rome, America/New_York, or UTC, or an offset, +01:00\n   = see: skelpy explain calendar\n\nerror: 9:30 is not a time of day\n  --> mistakes.sky:21:43\n   |\n21 | pure no_hour(h: Hold) -> Zoned { h.day.at(\"9:30\", \"UTC\") }\n   |                                           ^\n   = help: two digits for each, \"09:30\" or \"09:30:15\"\n   = see: skelpy explain calendar\n\nerror: Date is a kind, and is not a value\n  --> mistakes.sky:22:23\n   |\n22 | pure named() -> Int { Date }\n   |                       ^^^^\n   = help: Date.of(...) or Date.parse(...)\n   = see: skelpy explain unknown-name\n\nerror: Date has of and parse, and not today\n  --> mistakes.sky:23:35\n   |\n23 | pure kind_of(text: Text) -> Int { Date.today(text) }\n   |                                   ^^^^\n   = see: skelpy explain unknown-name\n\nerror: the keys of this map are Text, and this is Int\n  --> mistakes.sky:24:31\n   |\n24 | pure priced() -> Int { prices[1] is some(n) and n > 1 }\n   |                               ^\n   = see: skelpy explain map-key\n\nerror: priced returns Int, found Bool\n  --> mistakes.sky:24:45\n   |\n24 | pure priced() -> Int { prices[1] is some(n) and n > 1 }\n   |                                             ^^^\n   = see: skelpy explain wrong-kind\n\nerror: with takes a key and a value: a value here is Int, found Text\n  --> mistakes.sky:25:52\n   |\n25 | pure put() -> Map[Text, Int] { prices.with(\"milk\", \"one\") }\n   |                                                    ^\n   = see: skelpy explain wrong-kind\n\nerror: has takes a key: a key here is Id, found Text\n  --> mistakes.sky:26:38\n   |\n26 | pure held(id: Id) -> Bool { open.has(\"x\") }\n   |                                      ^\n   = see: skelpy explain wrong-kind\n\nerror: the values of a map are Int, found Text\n  --> mistakes.sky:27:48\n   |\n27 | pure mixed() -> Map[Text, Int] { [\"a\": 1, \"b\": \"two\"] }\n   |                                                ^\n   = see: skelpy explain wrong-kind\n\nerror: \"a\" is a key twice\n  --> mistakes.sky:28:43\n   |\n28 | pure twice() -> Map[Text, Int] { [\"a\": 1, \"a\": 2] }\n   |                                           ^\n   = see: skelpy explain map-key\n\nerror: an Option is not a key\n  --> mistakes.sky:29:24\n   |\n29 | pure keyed() -> Bool { Set.of([none]).length() == 1 }\n   |                        ^^^\n   = help: a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, an amount, Bytes, a tag, or a tuple of these\n   = see: skelpy explain map-key\n\nerror: (Int, Text) has no 2\n  --> mistakes.sky:30:45\n   |\n30 | pure third(pair: (Int, Text)) -> Int { pair.2 }\n   |                                             ^\n   = help: its places are 0 to 1\n   = see: skelpy explain no-field\n\nerror: paired returns (Int, Text), found (Int, Int)\n  --> mistakes.sky:31:32\n   |\n31 | pure paired() -> (Int, Text) { (1, 2) }\n   |                                ^\n   = see: skelpy explain wrong-kind\n\nerror: three returns (Int, Text), found (Int, Text, Int)\n  --> mistakes.sky:32:31\n   |\n32 | pure three() -> (Int, Text) { (1, \"a\", 2) }\n   |                               ^\n   = see: skelpy explain wrong-kind\n\nerror: a text shows a value, and this is Map[Text, Int]\n  --> mistakes.sky:33:26\n   |\n33 | pure shown() -> Text { \"{prices} {(1, 2)}\" }\n   |                          ^^^^^^\n   = help: show one of its values\n   = see: skelpy explain wrong-kind\n\nerror: a text shows a value, and this is (Int, Int)\n  --> mistakes.sky:33:35\n   |\n33 | pure shown() -> Text { \"{prices} {(1, 2)}\" }\n   |                                   ^\n   = help: show one of its values\n   = see: skelpy explain wrong-kind\n\nerror: cannot order (Int, Int) and (Int, Int)\n  --> mistakes.sky:34:33\n   |\n34 | pure ordered() -> Bool { (1, 2) < (3, 4) }\n   |                                 ^\n   = see: skelpy explain wrong-kind\n\nerror: sum adds numbers, Money, or Durations, and this is Date\n  --> mistakes.sky:35:43\n   |\n35 | pure summed() -> Date { sum(holds) { h in h.day } }\n   |                                           ^\n   = see: skelpy explain wrong-kind\n\nerror: a sum starts from Int and adds Date\n  --> mistakes.sky:35:43\n   |\n35 | pure summed() -> Date { sum(holds) { h in h.day } }\n   |                                           ^\n   = see: skelpy explain wrong-kind\n\nerror: summed returns Date, found Int\n  --> mistakes.sky:35:25\n   |\n35 | pure summed() -> Date { sum(holds) { h in h.day } }\n   |                         ^^^\n   = see: skelpy explain time\n\nerror: Int has no field minutes\n  --> mistakes.sky:46:35\n   |\n46 | pure late(n: Int) -> Duration { n.minutes }\n   |                                   ^^^^^^^\n   = help: a length of time is a whole number and its unit, one of ms, s, min, hour, hours, day, days, year, years, and one of an Int n is n * 1.min\n   = see: skelpy explain no-field\n\nerror: (a, b) names what a tuple of 2 holds, and this is (Int, Int, Int)\n  --> mistakes.sky:38:16\n   |\n38 |   let (a, b) = (1, 2, 3)\n   |                ^\n   = help: a name for each of its 3\n   = see: skelpy explain wrong-kind\n\nerror: (a, b) names what a tuple of 2 holds, and this is Int\n  --> mistakes.sky:43:16\n   |\n43 |   let (a, b) = 5\n   |                ^\n   = help: a tuple is written (a, b)\n   = see: skelpy explain wrong-kind\n\n32 errors\n"
+
+[[step]]
+run = ["check", "held.sky"]
+exit = 1
+stderr = "error: Node cannot contain itself\n --> held.sky:1:35\n  |\n1 | record Node { id: Id, near: (Int, Node), kids: Map[Text, Node] }\n  |                                   ^^^^\n  = help: make one of the fields an Option or a List, or keep the Id of the other row\n"
+
+[[step]]
+run = ["check", "written.sky"]
+exit = 1
+stderr = "error: prices is a map, which is one value, and is written whole\n --> written.sky:5:3\n  |\n5 |   prices[name] <- 5\n  |   ^^^^^^\n  = help: prices <- prices.with(name, 5)\n  = see: skelpy explain wrong-kind\n"
+
+[[step]]
+run = ["call", "pair", "lines.sky", "3"]
+stdout = "ok\n(3, a)\n"
+
+[[step]]
+run = ["call", "list", "lines.sky", "3"]
+stdout = "ok\n[3, 3]\n"
+
+[[step]]
+run = ["call", "table", "lines.sky", "3"]
+stdout = "ok\n[one: 3, two: 6]\n"
+
+[[step]]
+run = ["call", "first", "lines.sky", "3"]
+stdout = "ok\n4\n"
+
+[[step]]
+run = ["call", "opens", "data.sky", "2026-03-29", "02:30", "europe/rome"]
+stdout = "ok\n2026-03-29T03:00:00+02:00 Europe/Rome 2026-03-28T23:00:00.000Z\n"
+
+[[step]]
+run = ["call", "opens", "data.sky", "2026-03-29", "02:30", "Mars/Olympus"]
+exit = 1
+stderr = "Mars/Olympus is not a time zone\nunavailable\n"
+
+[[step]]
+run = ["call", "opens", "data.sky", "2026-03-29", "2:30", "UTC"]
+exit = 1
+stderr = "2:30 is not a time of day\nunavailable\n"
+
+[[step]]
+run = ["call", "opens", "data.sky", "2026-02-30", "02:30", "UTC"]
+exit = 1
+stderr = "skelpy: day is Date: \"2026-02-30\" is not a day of the calendar, 2026-12-25. usage: skelpy call opens <file.sky> <day: Date> <hour: Text> <zone: Text>\n"
+
+[[step]]
+run = ["call", "later", "data.sky", "2026-01-31", "1"]
+stdout = "ok\n2026-02-28\n"
+
+[[step]]
+run = ["call", "later", "data.sky", "9999-12-31", "1"]
+exit = 1
+stderr = "a Date is from the year 1 to the year 9999, and this is outside them\nunavailable\n"
+
+[[step]]
+run = ["call", "wait_for", "data.sky", "1h 30min", "-3"]
+stdout = "ok\n-4h 30min\n"
+
+[[step]]
+run = ["call", "wait_for", "data.sky", "1d", "9223372036854775807"]
+exit = 1
+stderr = "* gives a time outside 64 bits of milliseconds\nunavailable\n"
+
+[[step]]
+run = ["call", "wait_for", "data.sky", "90 min", "1"]
+exit = 1
+stderr = "skelpy: long is Duration: \"90 min\" is not a length of time by its units, 1h 30min. usage: skelpy call wait_for <file.sky> <long: Duration> <times: Int>\n"
+
+[[step]]
+run = ["call", "instant", "data.sky", "2026-12-25T09:30:00+01:00", "1d"]
+stdout = "ok\n2026-12-26T08:30:00.000Z 1798187400000\n"
+
+[[step]]
+run = ["call", "instant", "data.sky", "2026-12-25T09:30:00", "1d"]
+exit = 1
+stderr = "skelpy: at is Time: \"2026-12-25T09:30:00\" is not a time with its zone, 2026-12-25T09:30:00Z. usage: skelpy call instant <file.sky> <at: Time> <by: Duration>\n"
+
+[[step]]
+run = ["call", "instant", "data.sky", "2026-12-25T09:30:00Z", "106751991167d"]
+exit = 1
+stderr = "+ gives a time outside 64 bits of milliseconds\nunavailable\n"
+
+[[step]]
+run = ["call", "digest", "data.sky", "68c3a9"]
+stdout = "ok\n3 aMOp hé\n"
+
+[[step]]
+run = ["call", "digest", "data.sky", "ff"]
+stdout = "ok\n1 /w== no text\n"
+
+[[step]]
+run = ["call", "digest", "data.sky", "xy"]
+exit = 1
+stderr = "skelpy: raw is Bytes: \"xy\" is not bytes in hex. usage: skelpy call digest <file.sky> <raw: Bytes>\n"
+
+[[step]]
+run = ["call", "many", "data.sky"]
+stdout = "ok\n[(1, a): {}, (1, b): {2026-01-01, 2026-01-02}]\n"
+
+[[step]]
+run = ["call", "come", "data.sky", "2026-12-25", "1h", "+05:30"]
+stdout = "ok\n{{id:visit}}\n"
+
+[[step]]
+log = "data.sky.log"
+stdout = "root {accounts: {}, archive: none, events: [], forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"at: Time\", \"day: Date\", \"long: Duration\", \"where: Zoned\", \"raw: Bytes\", \"pair: (Int, Text)\", \"tags: Set[Text]\", \"prices: Map[Text, Money[eur]]\"], hash: \"\", name: \"Visit\", version: 1}], k: \"skelpy-log\", next: 1, salt: \"{{id}}\", seq: 0, time: 1700000000000}\n#1 {args: [date(2026-12-25), duration(3600000), \"+05:30\"], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"come\", next: 2, reads: [{name: \"table\", seq: 0}, {name: \"seen\", seq: 0}], result: #{{id:visit}}, schedule: [], schema: {Visit: 1}, seq: 1, time: {{int:now}}, writes: {last: {after: some(time({{int:now}})), before: none}, next: {after: some(date(2026-12-25)), before: none}, seen: {after: set(#01000000000000000000000000000000), before: set()}, table: {after: map(\"cocoa\": 400, \"new\": 4), before: map(\"cocoa\": 400, \"tea\": 250)}, visits: {k: \"rows\", rows: [{after: Visit@1{at: time({{int:now}}), day: date(2026-12-26), id: #{{id:visit}}, long: duration(7200000), pair: tuple(4, \"half of 9\"), prices: map(\"x\": money(5, \"EUR\"), \"y\": money(7, \"EUR\")), raw: bytes(68c3a9), tags: set(\"a\", \"b\"), where: zoned(1798171200000, \"+05:30\")}, before: none, id: #{{id:visit}}}]}}}\n"

@@ -1,0 +1,10 @@
+<skelpy setup screen>
+  params(day: Date, long: Duration)
+</skelpy>
+
+<template>
+  <main>
+    <h1>On {day}</h1>
+    <p id="for">{long}</p>
+  </main>
+</template>

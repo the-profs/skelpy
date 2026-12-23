@@ -131,7 +131,7 @@ Each item of `schedule` is a record whose `op` says what it is:
 
 | `op` | Fields |
 | --- | --- |
-| `after` | `name`, the effect; `args`; `at`, when it is due, in milliseconds since 1970; and, for a message with a key, `key`, the effect and the key the program gave it, `name\|key`; `hash`, which tells two messages with one key apart, the SHA-256, as hex, of the bytes of the list of its arguments, each person's value in them written as a text, the HMAC-SHA-256, as hex, of the bytes of the value it holds, keyed with the 64 hex digits of the person's key; `from`, the log that sent it; `undo` and `undoArgs`, its `else`; and `then` and `thenArgs`, its `then`, when it has one. A write to a database adds `db`, the connection, and `sql`, the statement. `tenant`, in a program with a tenant, is the organisation it runs in |
+| `after` | `name`, the effect; `args`; `at`, when it is due, in milliseconds since 1970; and, for a message with a key, `key`, the effect and the key the program gave it, `name\|key`; `hash`, which tells two messages with one key apart, the SHA-256, as hex, of the bytes of the list of its arguments, each person's value in them written as a text, the HMAC-SHA-256, as hex, of the bytes of the value it holds, keyed with the 64 hex digits of the person's key, and each `Time`, wherever in them it is, a person's among them, written as an `int`, its milliseconds since 1970, so that a message sent by a build before format 6 is known by its hash; `from`, the log that sent it; `undo` and `undoArgs`, its `else`; and `then` and `thenArgs`, its `then`, when it has one. A write to a database adds `db`, the connection, and `sql`, the statement. `tenant`, in a program with a tenant, is the organisation it runs in |
 | `stop` | `name` and `args`: the job of `after` without a key, of that effect with those arguments, is not run |
 | `then` | The `then` of a message the event took, as `after` with a key: `name\|` and the message's key |
 | `forget` | `name` `forget`, `args` the person's `Id`, `at`, `key`, `hash`, `from`, and `node`, on a cluster, the node it is for: a forget sent to another log |
@@ -139,6 +139,23 @@ Each item of `schedule` is a record whose `op` says what it is:
 
 A message is settled by the event that runs it, or an `ack`: its `gate` says the message's key. A message with a key and
 other arguments than one before it of that key is a conflict, and settled under `~`, the hash, `:`, and the key.
+
+### The times of a log written before
+
+A build before format 6 wrote a `Time` as an `int`, its milliseconds since 1970, and a log it wrote keeps them so: it is
+not written again for them. Each time it is read, an `int` is read as the `Time` it is where the program says one is:
+
+- in the arguments of an event, and of what it sends, its `undoArgs` and `thenArgs` among them, by the kind of each
+  parameter of the effect; and in `result`, by the kind of what the effect gives;
+- in a value of the state, before and after, and in the rows of a collection, by the kind of the name;
+- in a field of a record, by the kind the record says at the version of the value, which its type says, or else the
+  `schema` of the event: the version the program declares, or an earlier one whose fields a step of a `migrate` says, as
+  the first does of what it reads, or makes, as each does of what it writes;
+- in what a list, an `Option`, a copy, or a person's value holds, by the kind of what it holds;
+- and in a checkpoint, in `shared`, `pending`, and `outbox`, in the same way.
+
+An `int` of a field of a version the program knows nothing of stays an `int`, and so does each time the log itself says:
+`time`, `at`, and the hours of `gateHours` are `int`s in every format.
 
 ### A person's value
 
@@ -187,7 +204,7 @@ unless said otherwise.
 | `segments/<n>.seg` | `SKS1`, `53 4B 53 31`, then `n`, a `u64`, the number of its first frame, counting the frames after the root from 1, then frames. `<n>` is `n` in 16 digits. Frames are appended to the last segment until it holds 64 MiB, and the next is begun; the frames of one segment continue the last of the one before it |
 | `segments/<n>.idx` | Of each segment but the last: for each event it holds, in order, its `seq` and the place of its frame in the segment, two `u64`s |
 | `segments/<n>.find` | Of each segment but the last, its finder ([a finder](#a-finder)): what finds each event it holds without reading it |
-| `checkpoints/<n>.ckp` | `SKC1`, `53 4B 43 31`, then `n`, the last frame it is of, and its last event, two `u64`s, then the checkpoint, one frame summed with no salt. The last two are kept |
+| `checkpoints/<n>.ckp` | `SKC1`, `53 4B 43 31`, then `n`, the last frame it is of, and its last event, two `u64`s, then the checkpoint, one frame summed with no salt. The last two are kept, and none is needed: a folder that is not there holds none |
 | `lock`, `holder` | The lock of its one writer, and who that is ([the lock](#the-lock)) |
 | `forgets` | `SKF1`, `53 4B 46 31`, then one frame summed with no salt, whose value is a list and not a record: `{subject, seq}`, the forgets begun and not ended, each subject with the event its forget is to be, written whole as `root` is |
 | `keys` | Slots of 128 bytes. A slot that holds a key: a byte 1, the subject's bytes and zeros after them to 79 bytes, the key's 32 bytes, 12 bytes of zeros, and the CRC-32 of the 124 bytes before it. A slot that holds none is zeros. A key is written into a slot that holds none, or after the last, and deleted by writing its slot over with zeros, then made durable. A slot cut short at the end holds none |
@@ -389,4 +406,4 @@ only, and took over a lock whose process was gone.
 | 3 | The salt, which makes a frame sum right in its place only; the people's keys kept in the log, and their values as they are |
 | 4 | Each person's value sealed with their key, which is kept apart, in the keys; a value kept for a time sealed with the key of its day |
 | 5 | The archive of a store, sealed by its chain, which the root anchors; a store without one is still written in format 4 |
-| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md); the root of one says its archive, or `none` when it has none. A program without them still writes format 4 or 5, and a store that once held one stays of format 6 |
+| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md), and the kinds of time and of data, bytes 20 to 27: a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tuple, a map, and a set. The root of one says its archive, or `none` when it has none. A program that has one of these kinds, a `Time` among them, writes it; one without them still writes format 4 or 5, and a store that once held one stays of format 6. The times of a log of a format before it are whole numbers ([how they are read](#the-times-of-a-log-written-before)) |

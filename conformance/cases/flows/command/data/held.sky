@@ -1,0 +1,1 @@
+record Node { id: Id, near: (Int, Node), kids: Map[Text, Node] }

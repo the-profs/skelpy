@@ -3,13 +3,15 @@
 
 use super::program::{Mode, Program, QueueNeed};
 use super::pure::pure_reads;
-use super::typecheck::carries_personal;
+use super::typecheck::{carries_personal, holds_any};
 use super::types::Whose;
 use super::walk::{
     any_stmt, children, conjuncts, each_stmt, free_names, inner_blocks, mentions_field, walk_expr, walk_stmts,
 };
 use crate::errors::{CompileError, Replace, Result, Span, fail, fail_help};
-use crate::syntax::ast::{self, Aggregate, Expr, ExprKind, ItemKind, Owned, Path, SType, Step, Stmt, StmtKind};
+use crate::syntax::ast::{
+    self, Aggregate, Expr, ExprKind, ItemKind, Owned, Path, Pattern, SType, Step, Stmt, StmtKind,
+};
 use crate::syntax::show::{show_expr, show_path, show_type};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -414,55 +416,128 @@ fn made_from(origins: &HashMap<String, Vec<String>>, e: &Expr) -> Vec<String> {
     out
 }
 
-// The parameters that reach a personal field of a record made in `e`, or of a value a `let` made so, each with the
-// people whose fields it reaches.
-fn personal_flow(
-    prog: &Program,
-    e: &Expr,
-    origins: &HashMap<String, Vec<String>>,
-    flows: &HashMap<String, Flow>,
-) -> Flow {
-    let mut out: Flow = Vec::new();
-    match &e.kind {
-        ExprKind::Record { name, fields } => {
-            let record = prog.record(name);
-            for field in fields {
-                let personal = record
-                    .and_then(|record| record.fields.iter().find(|item| item.name == field.name))
-                    .and_then(|item| item.personal.as_ref());
-                if let Some(personal) = personal {
-                    // The person is the value given to the field that names them, `caller` or `guest`, when the record
-                    // says it.
-                    let who = fields
-                        .iter()
-                        .find(|item| item.name == *personal)
-                        .map_or_else(|| format!("{name}.{personal}"), |item| show_expr(&item.value));
-                    for one in made_from(origins, &field.value) {
-                        merge(&mut out, &one, std::slice::from_ref(&who));
-                    }
-                } else {
-                    for (one, whose) in personal_flow(prog, &field.value, origins, flows) {
-                        merge(&mut out, &one, &whose);
-                    }
-                }
-            }
-        }
-        ExprKind::Name(n) => {
-            for (one, whose) in flows.get(n).into_iter().flatten() {
-                merge(&mut out, one, whose);
-            }
-        }
-        ExprKind::List(_) | ExprKind::Some(_) | ExprKind::If { .. } => {
-            for child in children(e) {
-                for (one, whose) in personal_flow(prog, child, origins, flows) {
-                    merge(&mut out, &one, &whose);
-                }
-            }
-        }
-        _ => {}
-    }
-    out
+// What the names in reach of an expression are: the parameters each is made from, and, of a name that holds a record made
+// in the effect or what holds one, whose personal fields those reach.
+#[derive(Clone, Default)]
+struct Reach {
+    origins: HashMap<String, Vec<String>>,
+    flows: HashMap<String, Flow>,
 }
+
+impl Reach {
+    // A name bound to a value, or to one the value holds.
+    fn bind(&mut self, prog: &Program, name: &str, value: &Expr, depth: usize) {
+        let made = made_from(&self.origins, value);
+        let flow = self.personal_flow(prog, value, depth);
+        self.origins.insert(name.to_string(), made);
+        self.flows.insert(name.to_string(), flow);
+    }
+
+    // The names a condition finds, `name is some(n)`, for what it guards.
+    fn bind_found(&mut self, prog: &Program, cond: &Expr, depth: usize) {
+        match &cond.kind {
+            ExprKind::Is { a, pattern: Pattern::Some(name) } if !name.is_empty() => self.bind(prog, name, a, depth),
+            ExprKind::Binop { op, a, b } if op == "and" => {
+                self.bind_found(prog, a, depth);
+                self.bind_found(prog, b, depth);
+            }
+            _ => {}
+        }
+    }
+
+    // The parameters that reach a personal field of a record made in `e`, or of a value a name holds, each with the
+    // people whose fields it reaches. A value whose kind is known, and holds no personal field, carries none, however it was made.
+    fn personal_flow(&self, prog: &Program, e: &Expr, depth: usize) -> Flow {
+        let mut out: Flow = Vec::new();
+        let mut take = |flow: Flow| {
+            for (one, whose) in flow {
+                merge(&mut out, &one, &whose);
+            }
+        };
+        if prog.types.get(&e.id).is_some_and(|t| !holds_any(t) && !carries_personal(prog, t)) {
+            return out;
+        }
+        match &e.kind {
+            ExprKind::Record { name, fields } => {
+                let record = prog.record(name);
+                for field in fields {
+                    let personal = record
+                        .and_then(|record| record.fields.iter().find(|item| item.name == field.name))
+                        .and_then(|item| item.personal.as_ref());
+                    if let Some(personal) = personal {
+                        // The person is the value given to the field that names them, `caller` or `guest`, when the
+                        // record says it.
+                        let who = fields
+                            .iter()
+                            .find(|item| item.name == *personal)
+                            .map_or_else(|| format!("{name}.{personal}"), |item| show_expr(&item.value));
+                        take(
+                            made_from(&self.origins, &field.value)
+                                .into_iter()
+                                .map(|one| (one, vec![who.clone()]))
+                                .collect(),
+                        );
+                    } else {
+                        take(self.personal_flow(prog, &field.value, depth));
+                    }
+                }
+            }
+            ExprKind::Name(n) => take(self.flows.get(n).cloned().unwrap_or_default()),
+            ExprKind::If { cond, then, els } => {
+                let mut inner = self.clone();
+                inner.bind_found(prog, cond, depth);
+                take(inner.personal_flow(prog, then, depth));
+                take(self.personal_flow(prog, els, depth));
+            }
+            ExprKind::Map { list, item, body, .. } => {
+                let mut inner = self.clone();
+                inner.bind(prog, item, list, depth);
+                take(self.personal_flow(prog, list, depth));
+                take(inner.personal_flow(prog, body, depth));
+            }
+            ExprKind::Fold { list, init, acc, item, body } => {
+                let mut inner = self.clone();
+                inner.bind(prog, item, list, depth);
+                inner.bind(prog, acc, init, depth);
+                // What a step carries on is made from the row too.
+                let carried = made_from(&inner.origins, body);
+                inner.origins.insert(acc.clone(), carried);
+                take(self.personal_flow(prog, init, depth));
+                take(inner.personal_flow(prog, body, depth));
+            }
+            // A pure that makes a record puts in it what it is given: its body is read with its parameters made from the
+            // arguments, and the pures it calls so deep; past that every argument is taken to reach a person.
+            ExprKind::Call { name, args, .. } if let Some(pure) = prog.pure(name) => {
+                if depth >= PURES_DEEP {
+                    let all = args.iter().flat_map(|arg| made_from(&self.origins, arg));
+                    take(all.map(|one| (one, vec![format!("{name}(...)")])).collect());
+                } else {
+                    let mut inner = Reach::default();
+                    for (param, arg) in pure.params.iter().zip(args) {
+                        inner.origins.insert(param.name.clone(), made_from(&self.origins, arg));
+                        inner.flows.insert(param.name.clone(), self.personal_flow(prog, arg, depth + 1));
+                    }
+                    // Whose a field is, said by a parameter, is whose the argument says.
+                    let said = |who: String| {
+                        let given = pure.params.iter().zip(args).find(|(param, _)| param.name == who);
+                        given.map_or(who, |(_, arg)| show_expr(arg))
+                    };
+                    let flow = inner.personal_flow(prog, &pure.body, depth + 1);
+                    take(flow.into_iter().map(|(one, whose)| (one, whose.into_iter().map(said).collect())).collect());
+                }
+            }
+            _ => {
+                for child in children(e) {
+                    take(self.personal_flow(prog, child, depth));
+                }
+            }
+        }
+        out
+    }
+}
+
+// How deep the pures a pure calls are read for what they put in a person's field.
+const PURES_DEEP: usize = 4;
 
 // What a caller sends is kept in the log as it came, and `forget` clears in the log only what is marked as a person's.
 // A parameter that is not personal and whose value a write puts in a personal field is filed by that write: the
@@ -470,13 +545,10 @@ fn personal_flow(
 // a personal parameter of another effect is refused: it is the caller's, and is taken as personal.
 #[allow(clippy::too_many_lines)]
 fn check_sent_as_personal(prog: &Program, effect: &ast::Effect, files: &mut HashMap<usize, Vec<String>>) -> Result<()> {
-    // The parameters each name is made from.
-    let mut origins: HashMap<String, Vec<String>> = HashMap::new();
+    let mut reach = Reach::default();
     for param in effect.params.iter().filter(|param| param.personal.is_none() && !param.secret) {
-        origins.insert(param.name.clone(), vec![param.name.clone()]);
+        reach.origins.insert(param.name.clone(), vec![param.name.clone()]);
     }
-    // The parameters a `let` puts in a personal field of a record it makes, each with whose field.
-    let mut flows: HashMap<String, Flow> = HashMap::new();
     // Whose personal fields each parameter is written into, over the whole effect: the log keeps an argument as one
     // person's, so one written as two people's would be kept as the first one's, and a forget of the second would leave
     // it in the log.
@@ -487,22 +559,10 @@ fn check_sent_as_personal(prog: &Program, effect: &ast::Effect, files: &mut Hash
             return;
         }
         match &stmt.kind {
-            StmtKind::For { item, list, .. } => {
-                let made = made_from(&origins, list);
-                if !made.is_empty() {
-                    origins.insert(item.clone(), made);
-                }
-            }
-            StmtKind::Let { name, expr } => {
-                let made = made_from(&origins, expr);
-                if !made.is_empty() {
-                    origins.insert(name.clone(), made);
-                }
-                let flow = personal_flow(prog, expr, &origins, &flows);
-                if !flow.is_empty() {
-                    flows.insert(name.clone(), flow);
-                }
-            }
+            StmtKind::For { item, list, .. } => reach.bind(prog, item, list, 0),
+            StmtKind::Let { name, expr } => reach.bind(prog, name, expr, 0),
+            // Seen before what it guards.
+            StmtKind::If { cond, .. } => reach.bind_found(prog, cond, 0),
             StmtKind::Write { path, expr, .. } => {
                 let subject = match path.steps.last() {
                     Some(Step::Field { name, rec: Some(rec), .. }) => prog
@@ -519,9 +579,9 @@ fn check_sent_as_personal(prog: &Program, effect: &ast::Effect, files: &mut Hash
                             span: path.span.clone(),
                         };
                         let whose = format!("{}.{subject}", show_path(&row));
-                        made_from(&origins, expr).into_iter().map(|name| (name, vec![whose.clone()])).collect()
+                        made_from(&reach.origins, expr).into_iter().map(|name| (name, vec![whose.clone()])).collect()
                     }
-                    None => personal_flow(prog, expr, &origins, &flows),
+                    None => reach.personal_flow(prog, expr, 0),
                 };
                 if !written.is_empty() {
                     files.insert(
@@ -559,13 +619,13 @@ fn check_sent_as_personal(prog: &Program, effect: &ast::Effect, files: &mut Hash
                         .map(|callee| callee.params.iter().filter(|param| !param.secret).collect())
                         .unwrap_or_default();
                     for (i, arg) in given.iter().enumerate() {
-                        let Some(name) = made_from(&origins, arg).into_iter().next() else { continue };
+                        let Some(name) = made_from(&reach.origins, arg).into_iter().next() else { continue };
                         if taking.get(i).is_none_or(|param| param.personal.is_none()) {
                             continue;
                         }
                         let param = effect.params.iter().find(|param| param.name == name);
                         let kind = param.map_or_else(
-                            || show_type(&SType { name: "Text".into(), arg: None, span: arg.span.clone() }),
+                            || show_type(&SType { name: "Text".into(), args: Vec::new(), span: arg.span.clone() }),
                             |param| show_type(&param.ty),
                         );
                         let mut err = CompileError::new(

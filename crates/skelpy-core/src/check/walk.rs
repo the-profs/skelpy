@@ -29,7 +29,8 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
             out.extend(args);
             out.extend(in_.as_deref());
         }
-        ExprKind::List(xs) => out.extend(xs),
+        ExprKind::List(xs) | ExprKind::Tuple(xs) => out.extend(xs),
+        ExprKind::Entries(entries) => out.extend(entries.iter().flat_map(|(key, value)| [key, value])),
         ExprKind::Fold { list, init, body, .. } => out.extend([&**list, &**init, &**body]),
         ExprKind::Map { list, init, body, where_, .. } => {
             out.push(list);
@@ -75,7 +76,8 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
             out.extend(args.iter_mut());
             out.extend(in_.as_deref_mut());
         }
-        ExprKind::List(xs) => out.extend(xs.iter_mut()),
+        ExprKind::List(xs) | ExprKind::Tuple(xs) => out.extend(xs.iter_mut()),
+        ExprKind::Entries(entries) => out.extend(entries.iter_mut().flat_map(|(key, value)| [key, value])),
         ExprKind::Fold { list, init, body, .. } => out.extend([&mut **list, &mut **init, &mut **body]),
         ExprKind::Map { list, init, body, where_, .. } => {
             out.push(list);

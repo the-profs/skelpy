@@ -153,15 +153,6 @@ pub fn written_size(bytes: i64) -> String {
     }
 }
 
-/// A duration as a program writes it, in the largest unit it is a whole number of: `10.s`, `5.min`, `30.days`.
-#[must_use]
-pub fn written_duration(ms: i64) -> String {
-    const UNITS: [(i64, &str); 4] = [(86_400_000, "days"), (60_000, "min"), (1000, "s"), (1, "ms")];
-    let (size, unit) = UNITS.into_iter().find(|(size, _)| ms != 0 && ms % size == 0).unwrap_or((1, "ms"));
-    let n = ms / size;
-    if unit == "days" && n == 1 { "1.day".to_string() } else { format!("{n}.{unit}") }
-}
-
 // The bounds no program sets are in step with those it sets, held when the core compiles: a call that writes all its
 // effect may commit is within a caller's quota of bytes, and a window and a gate can send it; an answer is no larger
 // than what an event keeps.

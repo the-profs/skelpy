@@ -30,9 +30,11 @@ effect buy() {
 
 A name of another module is reached through it, `orders.place`, and must be exported there: see `private`.
 
+A kind has the methods of [the library](reference.md#forms) and no others, and the mistake lists them: a `Time` has no `hour()`, since an hour is of a zone, `now.in_zone("Europe/Rome").hour()`. A kind is asked only what it has, `Date.of(...)` and `Date.parse(...)`, and its name alone is not a value. The units of a length of time are `ms`, `s`, `min`, `hour`, `hours`, `day`, `days`, `year`, and `years`.
+
 ## no-field
 
-A field that the record does not have, read or written. A slip of the keys gets the edit, as for a name. A query reads its rows as the record it names, so the columns its select names are the fields of that record: a column the record does not have is refused, and so is a field no column gives, unless it is an `Option`.
+A field that the record does not have, read or written. A slip of the keys gets the edit, as for a name. A query reads its rows as the record it names, so the columns its select names are the fields of that record: a column the record does not have is refused, and so is a field no column gives, unless it is an `Option`. What a tuple holds is read by its place, from 0: of an `(Int, Text)`, `pair.0` and `pair.1`.
 
 ```sky wrong
 record Item {
@@ -64,7 +66,7 @@ effect add(text: Text) {
 
 ## wrong-kind
 
-A value of one kind where another is asked for: a `Text` into an `Int`, an `Int` into a `Float`, an amount of one currency into another, a condition that is not a `Bool`. The message says what was asked and what was found. Mend the value, not the declaration, unless the declaration is what is wrong.
+A value of one kind where another is asked for: a `Text` into an `Int`, an `Int` into a `Float`, an amount of one currency into another, a list where a set is declared, a condition that is not a `Bool`. The message says what was asked and what was found. Mend the value, not the declaration, unless the declaration is what is wrong.
 
 ```sky wrong
 shared stock = 5
@@ -113,9 +115,121 @@ pure mask() -> u8 { 255 }
 
 A number that is no mistake here may still not be held when the program runs, `u8.of(n)` of 300: the effect stops, and nothing is written. `u8.holds(n)` asks first, and `u8.parse(text)` gives an `Option` of what a person typed. A value of another kind given where one is asked for, an `Int` to a parameter that is a `Float`, is a [wrong-kind](#wrong-kind).
 
+## time
+
+A time, a length of time, or a day where another of them is asked for, or a whole number in the place of one. A `Time` is an instant, a `Duration` what lies between two, a `Date` a day of the calendar, and a `Zoned` an instant read in a zone. Each is a kind of its own ([the reference](reference.md#time-and-the-calendar)), so `600000` never says whether it is milliseconds, and a day never stands for an instant that is another day elsewhere.
+
+- **`cannot + Time and Int`.** A `Time` moves by a `Duration`, which has a unit: `now + 10.min`. An `Int` that counts units is multiplied by one, `now + minutes * 1.min`.
+- **`cannot order Duration and Int`.** Two times are a `Duration` apart: `now - made > 10.min`.
+- **`minutes returns Int, found Duration`.** A `Duration` divided by another is an `Int`, how many whole times it holds it: `(now - made) / 1.min`. The milliseconds of a `Time` are `(made - Time.epoch) / 1.ms`, and `Time.epoch + n * 1.ms` is the `Time` of a number of them.
+- **`cannot + Date and Duration`.** A `Date` moves by a count of days, `due + 30`, and by `due.plus_months(1)`: a day of the calendar is not always 24 hours.
+- **`cannot compare Date with Time`.** The day of an instant is of a zone, `now.in_zone("Europe/Rome").date()`, and the instant of a day is of one too, `due.start("Europe/Rome").time()`.
+- **`cannot order Zoned and Time`.** The instant of a `Zoned` is its `time()`.
+
+```sky wrong
+record Loan {
+  id: Id
+  made: Time
+  due: Date
+}
+
+shared loans: List[Loan] = []
+
+pure minutes(from: Time, to: Time) -> Int { to - from }
+
+effect lend(days: Int) {
+  allow anyone
+  let id = Id.new()
+  loans[id] <- Loan { id: id, made: now, due: now + days }
+}
+
+effect give_back(id: Id) {
+  allow anyone
+  if loans[id] is some(loan) and now - loan.made < 600000 {
+    reject "keep it for ten minutes"
+  }
+  drop loans[id]
+}
+```
+
+```sky
+record Loan {
+  id: Id
+  made: Time
+  due: Date
+}
+
+shared loans: List[Loan] = []
+
+pure minutes(from: Time, to: Time) -> Int { (to - from) / 1.min }
+
+effect lend(days: Int) {
+  allow anyone
+  let id = Id.new()
+  loans[id] <- Loan { id: id, made: now, due: now.in_zone("Europe/Rome").date() + days }
+}
+
+effect give_back(id: Id) {
+  allow anyone
+  if loans[id] is some(loan) and now - loan.made < 10.min {
+    reject "keep it for ten minutes"
+  }
+  drop loans[id]
+}
+```
+
+## calendar
+
+A day, a time zone, a time of day, or a length of time that is none, written in the program. What is written is read when the program compiles, so it never stops an effect later.
+
+- **`2026-02-30 is not a day of the calendar`.** `Date.of(year, month, day)` takes a day the calendar has, from the year 1 to the year 9999. The last day of a month is the day before the first of the next, `Date.of(2026, 3, 1) - 1`.
+- **`Europe/Roma is not a time zone`.** A zone is a name of the time-zone database, `Europe/Rome`, `America/New_York`, or `UTC`, or an offset, `+01:00`.
+- **`9:30 is not a time of day`.** A time of day has two digits for each part, `"09:30"` or `"09:30:15"`, from `"00:00"` to `"23:59:59"`.
+- **`9999999999999999.days is longer than a Duration holds`.** A `Duration` is 64 bits of milliseconds, about 292 million years.
+
+```sky wrong
+pure closing() -> Date { Date.of(2026, 2, 30) }
+pure opens(day: Date) -> Zoned { day.at("9:30", "Europe/Roma") }
+```
+
+```sky
+pure closing() -> Date { Date.of(2026, 3, 1) - 1 }
+pure opens(day: Date) -> Zoned { day.at("09:30", "Europe/Rome") }
+```
+
+One that is worked out is known only when the program runs. `Date.parse(text)`, `Time.parse(text)`, and `Duration.parse(text)` give an `Option` of what a person typed. A zone or a time of day held in a `Text`, and `Date.of(y, m, d)` of three values, stop the effect when they are none, and nothing is written.
+
+## map-key
+
+A key of a map, or what a set holds, that cannot be one, or that is not of the kind of the others. A key is found by being equal to another whole, so it is a number, a `Text`, a `Bool`, an `Id`, a `Time`, a `Duration`, a `Date`, an amount, `Bytes`, a tag, or a tuple of these.
+
+- **`List[Text] is not a key`.** A record, a list, an `Option`, a map, a set, and a `Zoned` are not keys. A row is known by its `id`, and a key of two parts is a tuple, `Map[(Id, Date), Int]`.
+- **`"tea" is a key twice`.** A map has one value for a key, so one of the two written would be lost. `Map.of(pairs)` takes a list whose keys may repeat, and keeps the last.
+- **`the keys of this map are Text, and this is Int`.** A map is read by a key of its kind.
+
+```sky wrong
+record Room {
+  id: Id
+  name: Text
+}
+
+shared booked: Map[Room, Date] = [:]
+shared prices = ["tea": 250, "cocoa": 400, "tea": 300]
+```
+
+```sky
+record Room {
+  id: Id
+  name: Text
+}
+
+shared booked: Map[(Id, Date), Int] = [:]
+shared prices = ["tea": 300, "cocoa": 400]
+```
+
 ## kind-unknown
 
-A value whose kind nothing says. Every kind is known before the program runs: a shared value takes its kind from its start and from what its effects and tests write into it, `shared totals = []` from `totals <- [5 eur]`, and `orders = []` from `orders[id] <- Order { ... }`. A collection that nothing writes says its kind, `shared items: List[Item] = []`; a kind written in the program says what it holds, `List[Item]` and not `List`; and a query names the kind of its rows, `db.query[Row]("select ...")`, since what it gives is whatever the SQL selects, and its rows are checked against it. When the compiler knows the kind, `check --fix` writes it: the result of an effect or a pure as its body gives it, `List[Int]` for `List` and `Option[List[Int]]` for `Option[List]`, and the record of a query whose fields are the columns it selects.
+A value whose kind nothing says. Every kind is known before the program runs: a shared value takes its kind from its start and from what its effects and tests write into it, `shared totals = []` from `totals <- [5 eur]`, and `orders = []` from `orders[id] <- Order { ... }`. A collection that nothing writes says its kind, `shared items: List[Item] = []`; a kind written in the program says what it holds, `List[Item]` and not `List`, `Map[Text, Int]` and not `Map[Text]`; and a query names the kind of its rows, `db.query[Row]("select ...")`, since what it gives is whatever the SQL selects, and its rows are checked against it. When the compiler knows the kind, `check --fix` writes it: the result of an effect or a pure as its body gives it, `List[Int]` for `List` and `Option[List[Int]]` for `Option[List]`, and the record of a query whose fields are the columns it selects.
 
 ```sky wrong
 record Item {
@@ -220,7 +334,7 @@ shared orders: List[Order] = []
 
 ## row-key
 
-A collection is read and written by the id of a row, and a row is a record with an `id`. A list of anything else is read by a position, and a shared one never, since a position moves when someone else writes it. So a value kept by an `Id` is a field of a record.
+A collection is read and written by the id of a row, and a row is a record with an `id`. A list of anything else is read by a position, and a shared one never, since a position moves when someone else writes it. So a value kept by an `Id` is a field of a record. A table that stays small may be a map instead, `shared seen: Map[Id, Time] = [:]`, which is one value, written whole: `seen <- seen.with(caller, now)`.
 
 ```sky wrong
 shared seen = []
@@ -304,7 +418,7 @@ effect restock(n: Int) {
 
 ## screen-reads-collection
 
-A window is never sent a collection: what it shows of the rows comes through a flow, which says the view each row is sent through and how many rows at most. A screen that reads `rows[id]`, `count(rows)`, or a pure that reads the collection does not compile.
+A window is never sent a collection: what it shows of the rows comes through a flow, which says the view each row is sent through and how many rows at most. A screen that reads `rows[id]`, `count(rows)`, or a pure that reads the collection does not compile, and neither does an `s-for` over one, `for over notes needs a flow`. An `s-for` walks a flow, or a list the window has already: a field of a row, `note.tags`, a `local`, or what a map or a set of the program gives, `prices.entries()`.
 
 ```skyview wrong
 <!-- app.sky -->
@@ -1111,7 +1225,7 @@ effect twice() {
 
 ## statement
 
-A statement of SQL is a text literal, one statement, with its values as `$1`, `$2` and never inside the text, so no command is built from a value. A query reads, with `query` or `one`; a write is a message, `after 0.ms db.exec(...) key k else failed(k)`.
+A statement of SQL is a text literal, one statement, with its values as `$1`, `$2` and never inside the text, so no command is built from a value. A query reads, with `query` or `one`; a write is a message, `after 0.ms db.exec(...) key k else failed(k)`. A parameter, and a column of a row, is a number, a `Text`, a `Bool`, an amount, an `Id`, a `Time`, a `Duration`, a `Date`, `Bytes`, a tag, or an `Option` of one: a list, a map, a set, a tuple, a record, and a `Zoned` are not.
 
 ```sky fragment
 effect find(shop: secret, name: Text) -> List[Product] {
@@ -1204,7 +1318,7 @@ pure doubled(n: Int) -> Int { n * 2 }
 
 ## keyword
 
-A word of the language is not a name. The words are listed in the reference, under Keywords.
+A word of the language is not a name. The words are listed in the reference, under Keywords. The name of a kind, `Date`, `Map`, or `Text`, is not one either for a record, an enum, a view, or a message: `record Date` is `record Holiday`, and `was Date` after the new name keeps the rows of a log that has them under the old one.
 
 ```sky wrong
 shared n = 0

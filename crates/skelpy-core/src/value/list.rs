@@ -14,7 +14,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 /// Below this many rows a list is read row by row rather than through an index, which costs more to make.
 const SMALL: usize = 32;
 
-/// What a row answers to, as the index keeps it: a hash of an `Id`, a number, a text, an amount, a truth, or a tag,
+/// What a row answers to, as the index keeps it: a hash of an `Id`, a number, a time, a text, an amount, a truth, or a tag,
 /// each of a kind of its own, so the text `"7"` and the number 7 are two keys. Two keys may share a hash: what the index
 /// finds is read back and compared with the key, and a list whose index cannot tell two rows apart is read row by row,
 /// so a hash only says where to look.
@@ -54,6 +54,10 @@ impl RowKey {
                 bytes[8..].copy_from_slice(currency.as_str().as_bytes());
                 hashed(3, &bytes)
             }
+            Value::Time(at) => hashed(9, &at.to_le_bytes()),
+            Value::Duration(ms) => hashed(10, &ms.to_le_bytes()),
+            Value::Date(day) => hashed(11, &day.days().to_le_bytes()),
+            Value::Bytes(bytes) => hashed(12, bytes),
             Value::Bool(b) => hashed(4, &[u8::from(*b)]),
             Value::Tag(name) => hashed(5, name.as_bytes()),
             _ => return None,

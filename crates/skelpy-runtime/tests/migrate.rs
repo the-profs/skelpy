@@ -77,3 +77,93 @@ fn a_step_that_stops_on_a_row_refuses_the_log() {
     let why = opened(next, &path).err().expect("refused").join("\n");
     assert!(why.contains("migrate Order 1 -> 2 stops on a row of Order: "), "{why}");
 }
+
+const NESTED: &str = r#"record Line {
+  id: Id
+  price: Int
+}
+
+record Order {
+  id: Id
+  lines: List[Line]
+  best: Option[Line]
+  named: Map[Text, (Int, Line)]
+}
+
+shared orders: List[Order] = []
+
+effect place(price: Int) {
+  allow anyone
+  let line = Line { id: caller, price: price }
+  orders[caller] <- Order { id: caller, lines: [line, line], best: some(line), named: ["a": (1, line)] }
+}
+"#;
+
+// The lines go through two steps and the order through one, which reads its lines and makes one of its own.
+const NESTED_NEXT: &str = r"record Line {
+  id: Id
+  total: Money[eur]
+  count: Int
+}
+
+record Order {
+  id: Id
+  lines: List[Line]
+  best: Option[Line]
+  named: Map[Text, (Int, Line)]
+}
+
+migrate Line 1 -> 2 (id: Id, price: Int) {
+  Line { id: id, cents: price * 100 }
+}
+
+migrate Line 2 -> 3 {
+  Line { id: id, total: cents eur, count: 1 }
+}
+
+migrate Order 1 -> 2 (id: Id, lines: List[Line], best: Option[Line], named: Map[Text, (Int, Line)]) {
+  Order { id: id, lines: append(lines, Line { id: id, total: sum(lines, 0 eur) { l in l.total }, count: 2 }), best: best, named: named }
+}
+
+shared orders: List[Order] = []
+
+effect touch(id: Id) {
+  allow anyone
+  if orders[id] is some(order) { orders[id].best <- none }
+}
+";
+
+#[test]
+fn a_record_inside_a_row_goes_through_its_steps_before_the_row_goes_through_its_own() {
+    let base = std::env::temp_dir().join(format!("skelpy-migrate-nested-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let mut world = World::open(&compiled(NESTED), &path, Ids::Seeded(3)).expect("made");
+    world.logs.echo = false;
+    world.session("anna", None);
+    assert!(world.call("place", "anna", vec![Value::Int(5)], None).ok());
+    drop(world);
+    let said = |world: &World| {
+        let order = one_order(world);
+        let ids = order.field("id").expect("an id").show();
+        order.show().replace(&ids, "me")
+    };
+    let line = "{ count: 1, id: me, total: EUR 5.00 }";
+    let lines = format!("[{line}, {line}, {{ count: 2, id: me, total: EUR 10.00 }}]");
+    let whole = |best: &str| format!("{{ best: {best}, id: me, lines: {lines}, named: [a: (1, {line})] }}");
+    let mut world = opened(NESTED_NEXT, &path).expect("the log opens");
+    world.logs.echo = false;
+    assert_eq!(said(&world), whole(&format!("some({line})")));
+    world.checkpoint_every(1);
+    let id = one_order(&world).field("id").cloned().expect("an id");
+    assert!(world.call("touch", "anna", vec![id], None).ok());
+    assert_eq!(said(&world), whole("none"));
+    drop(world);
+    // From the checkpoint, whose rows are at their versions now, and from the events, read from the start.
+    assert_eq!(said(&opened(NESTED_NEXT, &path).expect("the log opens")), whole("none"));
+    for checkpoint in std::fs::read_dir(path.join("checkpoints")).expect("the checkpoints") {
+        std::fs::remove_file(checkpoint.expect("one").path()).expect("it is taken away");
+    }
+    assert_eq!(said(&opened(NESTED_NEXT, &path).expect("the log opens")), whole("none"));
+}

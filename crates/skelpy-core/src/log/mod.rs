@@ -1,7 +1,7 @@
 //! The log as bytes and as what it says (docs/spec/log.md): its frames, the database of SQLite the first build kept
 //! them in, read from its pages, so a log that build wrote opens here; its events, the rows they change, the messages
-//! they send, and the checkpoints; and the names a declaration had. Where the bytes are kept, and how they are written,
-//! is the runtime's.
+//! they send, and the checkpoints; the names a declaration had, and the times of before they were a kind. Where the
+//! bytes are kept, and how they are written, is the runtime's.
 
 pub mod checkpoint;
 pub mod event;
@@ -10,4 +10,5 @@ pub mod outbox;
 pub mod rename;
 pub mod rows;
 pub mod sqlite;
+pub mod times;
 pub mod why;

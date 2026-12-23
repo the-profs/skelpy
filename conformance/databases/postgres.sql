@@ -30,3 +30,20 @@ insert into skelpy_cases.numbers values
   (2, 'NaN', 1, 1, 1, 1, 1, null),
   (3, 1, 1, 'Infinity', 1, 1, 1, null),
   (4, 1, 1, 1, 1, 300, 1, null);
+create table skelpy_cases.data (
+  id int primary key,
+  born date not null,
+  died date,
+  photo bytea not null,
+  at timestamptz not null,
+  made bigint not null,
+  took bigint not null,
+  length interval
+);
+insert into skelpy_cases.data values
+  (1, '2026-12-25', null, '\x00ff275c', '2026-12-23T11:12:00.250Z', 1798024320250, 5400000, '1 hour 30 minutes 0.25 seconds'),
+  (2, 'infinity', null, '', '2026-12-23T11:12:00Z', 0, 0, null),
+  (3, '2026-12-25', '0044-03-15 BC', '', '2026-12-23T11:12:00Z', 0, 0, null),
+  (4, '10000-01-01', null, '', '2026-12-23T11:12:00Z', 0, 0, null),
+  (5, '2026-12-25', null, '', '-infinity', 0, 0, null),
+  (9, '2026-12-25', null, '', '2026-12-23T11:12:00Z', 0, 0, null);
