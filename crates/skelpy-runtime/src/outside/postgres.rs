@@ -113,14 +113,14 @@ impl Postgres {
         let ran = (|| -> Result<Written, Failure> {
             // A table that could not be made is tried again by the next write.
             if !made {
-                let make = format!(
+                let table = format!(
                     "create table if not exists {DONE_TABLE} (key text primary key, hash text not null, done_at timestamptz not null default now())"
                 );
                 // Two servers that make it at once both find it is not there, and PostgreSQL refuses the second once the
                 // first is done: by then it is there, and asking again says so.
-                conn.simple(&make).or_else(|failure| match failure {
+                conn.simple(&table).or_else(|failure| match failure {
                     Failure::Server { ref code, .. } if matches!(code.as_str(), "23505" | "42P07") => {
-                        conn.simple(&make)
+                        conn.simple(&table)
                     }
                     failure => Err(failure),
                 })?;
