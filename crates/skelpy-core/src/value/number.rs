@@ -412,6 +412,30 @@ impl Fixed {
         i128::from_le_bytes(self.bits)
     }
 
+    /// The number, when its width is of 32 bits or fewer, which 64 bits hold with room for what is worked out of two.
+    #[must_use]
+    #[inline]
+    pub fn small(&self) -> Option<i64> {
+        use Width::{I8, I16, I32, U8, U16, U32};
+        matches!(self.width, I8 | I16 | I32 | U8 | U16 | U32).then(|| self.raw() as i64)
+    }
+
+    /// A number in a width of 32 bits or fewer, when the width holds it.
+    #[must_use]
+    #[inline]
+    pub fn of_small(width: Width, n: i64) -> Option<Fixed> {
+        let held = match width {
+            Width::I8 => i8::try_from(n).is_ok(),
+            Width::I16 => i16::try_from(n).is_ok(),
+            Width::I32 => i32::try_from(n).is_ok(),
+            Width::U8 => u8::try_from(n).is_ok(),
+            Width::U16 => u16::try_from(n).is_ok(),
+            Width::U32 => u32::try_from(n).is_ok(),
+            Width::I128 | Width::U64 | Width::U128 => false,
+        };
+        held.then(|| Fixed { bits: i128::from(n).to_le_bytes(), width })
+    }
+
     /// The number.
     #[must_use]
     pub fn whole(&self) -> Whole {

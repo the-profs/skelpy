@@ -14,13 +14,12 @@ use skelpy_core::check::effects::reachable_pures;
 use skelpy_core::check::relation::reads_guests;
 use skelpy_core::check::walk::free_names;
 use skelpy_core::eval::machine::Machine;
-use skelpy_core::log::entries::entry_patch;
+use skelpy_core::log::entries::{entries, entry_patch};
 use skelpy_core::log::event::record;
 use skelpy_core::map::{Map, Set};
 use skelpy_core::syntax::ast::{self, TextPart};
 use skelpy_core::url::{encode_component, encode_segment};
 use skelpy_core::value::delta::{changes_nothing, entry_delta, row_delta};
-use skelpy_core::value::list::List;
 use skelpy_core::value::personal::{for_viewer, holds_personal};
 use skelpy_core::value::{Rec, Value, codec};
 use skelpy_core::wire::{expr_value, ui_value};
@@ -952,10 +951,10 @@ impl World {
             // Of a map or a set, the first of the entries that changed, each by its key.
             let now = self.c.shared_at.get(&**name).map(|&at| &self.st.shared[at]);
             if let Some(patch) = now.and_then(|now| entry_patch(before, now)) {
-                for entry in patch.field("entries").map(Value::items).into_iter().flat_map(List::iter).take(CAUSES) {
-                    let part = |part: &str| entry.field(part).cloned().unwrap_or_default();
-                    let entry = Value::text(format!("{name}[{}]", part("key").show()));
-                    said.push(record(vec![("name", entry), ("before", part("before")), ("after", part("after"))]));
+                for (key, was, now) in entries(&patch).take(CAUSES) {
+                    let side = |held: Option<&Value>| held.cloned().unwrap_or_default();
+                    let entry = Value::text(format!("{name}[{}]", key.show()));
+                    said.push(record(vec![("name", entry), ("before", side(was)), ("after", side(now))]));
                 }
                 continue;
             }

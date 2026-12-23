@@ -23,6 +23,11 @@ fn list_of(value: Option<&Value>, name: &str) -> Vec<Value> {
     value.and_then(|value| value.field(name)).map(|list| list.items().iter().cloned().collect()).unwrap_or_default()
 }
 
+// Whether an action, as the server sends it, reads a name.
+fn reads(action: &Value, name: &str) -> bool {
+    action.any(&|held| text_of(Some(held), "k") == "name" && text_of(Some(held), "n") == name)
+}
+
 // A value a widget gave for a parameter of a kind: a number, by its digits where a double does not hold it, a text of at
 // most 4096 characters, a `Bool`, an `Id` as its 32 hex digits, a time and a length of time in milliseconds, a day as
 // its text, and bytes in base64, each as a widget is given one; anything else is not one.
@@ -158,9 +163,28 @@ impl Window {
             self.page.form_out(form, sent);
             return handled;
         }
+        // What reads the value of an input that does not hold its kind waits for one, wherever it is: the value the window
+        // keeps is the one before.
+        if let Some(wrong) = self.wrong_read(id, &action) {
+            self.ops.node(ops::FOCUS, wrong, &[]);
+            return handled;
+        }
         let live = if event == "input" { Some(self.typed_name(id)) } else { None };
         self.act(&action, &captured, live.as_deref());
         handled
+    }
+
+    // An input that does not hold its kind and whose value an action of another element reads.
+    fn wrong_read(&self, id: u32, action: &Value) -> Option<u32> {
+        let wrong = self.page.nodes.iter().filter(|(at, node)| **at != id && node.invalid).map(|(at, _)| *at);
+        // One that sets the value itself, as a button that clears the input does, mends it.
+        let sets = if text_of(Some(action), "k") == "assign" { text_of(Some(action), "name") } else { "" };
+        wrong
+            .filter(|at| {
+                let name = self.page.model_name(*at);
+                name != sets && reads(action, name) && self.own_of(*at, name) == self.own_of(id, name)
+            })
+            .min()
     }
 
     // The name of an input whose calls are made as it is typed, given the first time.

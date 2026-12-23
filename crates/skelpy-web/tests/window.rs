@@ -431,3 +431,34 @@ fn an_instance_in_each_row_keeps_its_own_values() {
     assert_eq!(html.matches("<button").count(), 2, "{html}");
     assert_eq!(html.matches("data-open").count(), 1, "the row clicked alone is open: {html}");
 }
+
+// A button that reads the value of an input which holds no number does nothing, wherever it stands, and the input takes
+// the focus; one that does not read it, or sets it, acts.
+#[test]
+fn a_button_does_not_send_the_value_an_input_held_before_what_is_wrong_in_it() {
+    let prog = written(
+        "wrong",
+        &[
+            (
+                "app.sky",
+                "export shared n = 0\nexport effect set(to: Int) {\n  allow anyone\n  n <- to\n}\nexport effect more() {\n  allow anyone\n  n <- n + 100\n}\n",
+            ),
+            (
+                "Page.skyview",
+                "<skelpy setup screen home>\n  import app\n  local many = 1\n</skelpy>\n\n<template>\n  <main>\n    <input aria-label=\"many\" s-model=\"many\" />\n    <button type=\"button\" @click=\"app.set(many)\">set</button>\n    <a href=\"#more\" @click=\"app.more()\">more</a>\n    <b><button type=\"button\" @click=\"many = 7\">seven</button></b>\n    <p>{app.n}</p>\n  </main>\n</template>\n",
+            ),
+        ],
+    );
+    let mut browser = Browser::open(prog);
+    let (input, set) = (browser.page.find("input"), browser.page.find("button"));
+    browser.typed(input, "two");
+    browser.fire(set, "click");
+    assert!(browser.html().contains("<p>0</p>"), "{}", browser.html());
+    let more = browser.page.find("a");
+    browser.fire(more, "click");
+    assert!(browser.html().contains("<p>100</p>"), "{}", browser.html());
+    let seven = browser.page.find_in(browser.page.find("b"), "button").expect("the button of seven");
+    browser.fire(seven, "click");
+    browser.fire(set, "click");
+    assert!(browser.html().contains("<p>7</p>"), "{}", browser.html());
+}

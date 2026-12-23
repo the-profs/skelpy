@@ -3,10 +3,9 @@
 //! changed, and not to what.
 
 use crate::check::program::Program;
-use crate::log::entries::is_entry_patch;
+use crate::log::entries::{entries, is_entry_patch};
 use crate::log::event::Event;
 use crate::value::Value;
-use crate::value::list::List;
 use crate::zones::iso_instant;
 
 /// A value of the program as a person writes it, `stock`, `orders[<id>]`, or `orders[<id>].qty`: the stored name, the
@@ -179,19 +178,12 @@ fn change_of(written: &Value) -> Change {
 // hex of its id, or each entry of a map or a set, by its key.
 fn row_changes(written: &Value) -> Vec<(String, Change)> {
     if is_entry_patch(written) {
-        let side = |entry: &Value, name: &str| match entry.field(name) {
-            // An entry that holds nothing is there, and says so.
-            Some(Value::Some(held)) if **held == Value::None => Value::text("none"),
-            Some(Value::Some(held)) => Value::clone(held),
-            _ => Value::None,
+        // An entry that holds nothing is there, and says so.
+        let side = |held: Option<&Value>| match held {
+            Some(Value::None) => Value::text("none"),
+            held => held.cloned().unwrap_or_default(),
         };
-        let entries = written.field("entries").map(Value::items).into_iter().flat_map(List::iter);
-        return entries
-            .map(|entry| {
-                let key = entry.field("key").map(shown).unwrap_or_default();
-                (key, Some((side(entry, "before"), side(entry, "after"))))
-            })
-            .collect();
+        return entries(written).map(|(key, before, after)| (shown(key), Some((side(before), side(after))))).collect();
     }
     let Some(Value::List(rows)) = written.field("rows") else { return vec![(String::new(), change_of(written))] };
     rows.iter()

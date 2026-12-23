@@ -575,13 +575,18 @@ impl<V: Clone> Tree<u64, V> {
 }
 
 impl<K, V> Cursor<K, V> {
-    /// On to the next value, the first the first time: whether there is one.
-    pub fn advance(&mut self) -> bool {
+    /// On to the next value, the first the first time: whether there is one. `ahead` is given the values of each leaf as
+    /// the walk comes to it.
+    #[inline]
+    pub fn advance(&mut self, ahead: impl Fn(&[V])) -> bool {
         loop {
             let Some((node, at)) = self.stack.last_mut() else { return false };
             let child = match &**node {
                 Node::Leaf { values, .. } => {
                     if *at < values.len() {
+                        if *at == 0 {
+                            ahead(values);
+                        }
                         *at += 1;
                         return true;
                     }

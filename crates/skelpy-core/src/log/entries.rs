@@ -6,7 +6,7 @@ use super::event::record;
 use crate::value::Value;
 use crate::value::key::Key;
 use crate::value::list::List;
-use crate::value::tree::{Change, Tree};
+use crate::value::tree::Change;
 use std::sync::Arc;
 
 /// Whether a write is of entries.
@@ -15,45 +15,54 @@ pub fn is_entry_patch(value: &Value) -> bool {
     matches!(value.field("k"), Some(Value::Text(kind)) if &**kind == "entries")
 }
 
-/// The entries a write changed, `{k: "entries", entries}`, in the order of their keys: each is `{after, before, key}`,
-/// `some` of what is there, `true` in a set, or none. None when the two are not both maps or both sets, and the write is
-/// then of the whole value.
+/// The entries a write changed, `{k: "entries", keys, before, after}`: the keys in their order, and in the same places
+/// what each held before and holds after, `some` of it, `true` in a set, or none where it is not there. None when the
+/// two are not both maps or both sets, and the write is then of the whole value.
 #[must_use]
 pub fn entry_patch(before: &Value, after: &Value) -> Option<Value> {
-    let entries: Vec<Value> = match (before, after) {
+    match (before, after) {
         (Value::Map(was), Value::Map(now)) => {
-            changes(was, now, |a, b| a == b).into_iter().map(|change| entry(change, |held| held)).collect()
+            Some(patch(now.changes_from(was, usize::MAX, |a, b| a == b)?, |held| held))
         }
         (Value::Set(was), Value::Set(now)) => {
-            let there = |()| Value::Bool(true);
-            changes(was, now, |(), ()| true).into_iter().map(|change| entry(change, there)).collect()
+            Some(patch(now.changes_from(was, usize::MAX, |(), ()| true)?, |()| Value::Bool(true)))
         }
-        _ => return None,
-    };
-    Some(record(vec![("k", Value::text("entries")), ("entries", Value::List(entries.into()))]))
+        _ => None,
+    }
 }
 
-fn changes<V: Clone>(was: &Tree<Key, V>, now: &Tree<Key, V>, same: impl Fn(&V, &V) -> bool) -> Vec<Change<Key, V>> {
-    now.changes_from(was, usize::MAX, same).unwrap_or_default()
-}
-
-fn entry<V>((key, before, after): Change<Key, V>, value: impl Fn(V) -> Value) -> Value {
+fn patch<V>(changes: Vec<Change<Key, V>>, value: impl Fn(V) -> Value) -> Value {
     let side = |held: Option<V>| held.map_or(Value::None, |held| Value::Some(Arc::new(value(held))));
-    record(vec![("key", key.value().clone()), ("before", side(before)), ("after", side(after))])
+    let (mut keys, mut before, mut after) = (Vec::new(), Vec::new(), Vec::new());
+    for (key, was, now) in changes {
+        keys.push(key.value().clone());
+        before.push(side(was));
+        after.push(side(now));
+    }
+    let list = |items: Vec<Value>| Value::List(items.into());
+    record(vec![("k", Value::text("entries")), ("keys", list(keys)), ("before", list(before)), ("after", list(after))])
+}
+
+/// Each entry of a patch: its key, what it held before, and what it holds after.
+pub fn entries(patch: &Value) -> impl Iterator<Item = (&Value, Option<&Value>, Option<&Value>)> {
+    fn held(side: &Value) -> Option<&Value> {
+        if let Value::Some(held) = side { Some(held) } else { None }
+    }
+    let list = |name: &str| patch.field(name).map(Value::items).into_iter().flat_map(List::iter);
+    list("keys")
+        .zip(list("before"))
+        .zip(list("after"))
+        .map(move |((key, before), after)| (key, held(before), held(after)))
 }
 
 /// A map or a set with the entries of a patch.
 #[must_use]
 pub fn apply_entries(current: &Value, patch: &Value) -> Value {
     let mut next = current.clone();
-    for entry in patch.field("entries").map(Value::items).into_iter().flat_map(List::iter) {
-        let Some(key) = entry.field("key").cloned().and_then(Key::of) else { continue };
-        let after = match entry.field("after") {
-            Some(Value::Some(held)) => Some(Value::clone(held)),
-            _ => None,
-        };
+    for (key, _, after) in entries(patch) {
+        let Some(key) = Key::of(key.clone()) else { continue };
         match (&mut next, after) {
-            (Value::Map(map), Some(value)) => map.put(key, value),
+            (Value::Map(map), Some(value)) => map.put(key, value.clone()),
             (Value::Map(map), None) => *map = map.remove(&key),
             (Value::Set(set), Some(_)) => set.put(key, ()),
             (Value::Set(set), None) => *set = set.remove(&key),
@@ -65,7 +74,7 @@ pub fn apply_entries(current: &Value, patch: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_entries, entry_patch, is_entry_patch};
+    use super::{apply_entries, entries, entry_patch, is_entry_patch};
     use crate::value::key::{Key, map_of, set_of};
     use crate::value::{Value, codec};
 
@@ -82,11 +91,11 @@ mod tests {
         let now = Value::Map(now.remove(&key(9)));
         let patch = entry_patch(&Value::Map(was.clone()), &now).expect("two maps");
         assert!(is_entry_patch(&patch) && codec::size(&patch).expect("bytes") < 300, "{}", patch.show());
-        assert_eq!(patch.field("entries").map(|entries| entries.items().len()), Some(3));
+        assert_eq!(entries(&patch).count(), 3);
         assert_eq!(apply_entries(&Value::Map(was.clone()), &patch), now);
         // The same map changes nothing, and an entry that holds nothing is not one that is not there.
         let none = entry_patch(&now, &now).expect("two maps");
-        assert!(none.field("entries").is_some_and(|entries| entries.items().is_empty()));
+        assert_eq!(entries(&none).count(), 0);
         assert_eq!(entry_patch(&Value::Map(was), &Value::Int(1)), None);
     }
 
@@ -95,7 +104,7 @@ mod tests {
         let was = Value::Set(set_of((0..100).map(key).collect()));
         let now = Value::Set(set_of((1..101).map(key).collect()));
         let patch = entry_patch(&was, &now).expect("two sets");
-        assert_eq!(patch.field("entries").map(|entries| entries.items().len()), Some(2));
+        assert_eq!(entries(&patch).count(), 2);
         assert_eq!(apply_entries(&was, &patch), now);
     }
 }

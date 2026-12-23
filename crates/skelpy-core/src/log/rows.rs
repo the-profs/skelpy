@@ -2,11 +2,13 @@
 //! away, by its `id`, and applied to the rows as they are, each found by its `id`.
 
 use super::event::record;
+use crate::map::Map;
 use crate::text;
 use crate::value::Value;
 use crate::value::list::{List, Slot};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Whether a write is of rows.
 #[must_use]
@@ -217,25 +219,31 @@ impl<'a> Matched<'a> {
 /// not the rows the collection holds.
 pub struct RowFold {
     rows: Vec<Option<Value>>,
-    at: HashMap<String, usize>,
+    at: Map<RowId, usize>,
     // A list that holds two rows with one id cannot be followed by id, and is applied the long way.
     twice: bool,
 }
 
-// The key of an identity, with its kind: of an `Id`, a number, or a text; none of anything else, which no row is
-// known by.
-fn id_key(id: &Value) -> Option<String> {
-    let kind = match id {
-        Value::Id(_) => "id",
-        Value::Int(_) => "int",
-        Value::Text(_) => "text",
+// What a row is known by: an `Id`, a number, or a text.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum RowId {
+    Id([u8; 16]),
+    Int(i64),
+    Text(Arc<str>),
+}
+
+// The identity a value is; none of anything else, which no row is known by.
+fn id_key(id: &Value) -> Option<RowId> {
+    Some(match id {
+        Value::Id(id) => RowId::Id(*id),
+        Value::Int(n) => RowId::Int(*n),
+        Value::Text(text) => RowId::Text(text.clone()),
         _ => return None,
-    };
-    Some(format!("{kind}:{}", id.key()))
+    })
 }
 
 // What a row is known by in a fold: its id, or the row itself when it is a number or a text.
-fn fold_key(row: &Value) -> Option<String> {
+fn fold_key(row: &Value) -> Option<RowId> {
     id_key(written_id(row).unwrap_or(row))
 }
 
@@ -243,7 +251,7 @@ impl RowFold {
     /// The fold of a collection's rows as they are.
     #[must_use]
     pub fn new(current: Option<&Value>) -> RowFold {
-        let mut fold = RowFold { rows: Vec::new(), at: HashMap::new(), twice: false };
+        let mut fold = RowFold { rows: Vec::new(), at: Map::default(), twice: false };
         for (place, row) in current.map_or(List::empty(), Value::items).iter().enumerate() {
             fold.note(row, place);
             fold.rows.push(Some(row.clone()));

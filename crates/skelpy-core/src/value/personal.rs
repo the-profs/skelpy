@@ -2,7 +2,7 @@
 //! `forget`, found by their person wherever they are, and sealed for a window that is not theirs.
 
 use super::{Personal, Rec, Value};
-use std::collections::{HashMap, HashSet};
+use crate::map::{Map, Set};
 use std::sync::Arc;
 
 /// A day, in milliseconds: a value kept for a time is cleared at the end of a day.
@@ -296,19 +296,30 @@ pub fn holds_personal(value: &Value) -> bool {
 
 /// Where each person's values are: by the hex of their `Id`, the places, each a domain and the `Id`s of the rows down
 /// to it, `orders:0123...`.
-pub type Marks = HashMap<String, HashSet<String>>;
+pub type Marks = Map<String, Set<String>>;
 
 /// The people whose forget is done, by the hex of their `Id`.
-pub type Forgotten = HashSet<String>;
+pub type Forgotten = Set<String>;
 
 // Each mark of a value, with the place it is at: a row of a list that has an `id` is a place under the place of its
 // list. A place is written out only when a mark is found in it, since most rows hold none.
 fn walk_marks<'a>(value: &'a Value, rows: &mut Vec<&'a Value>, domain: &str, visit: &mut impl FnMut(String, String)) {
     match value {
         Value::Personal(personal) => {
-            let place = rows.iter().fold(domain.to_string(), |place, id| format!("{place}:{}", id.reveal().key()));
-            for person in people_of(&personal.subject) {
+            // An `Id` is 32 digits, and most rows are known by one.
+            let mut place = String::with_capacity(domain.len() + rows.len() * 33);
+            place.push_str(domain);
+            for id in rows.iter() {
+                place.push(':');
+                place.push_str(&id.reveal().key());
+            }
+            let mut people = people_of(&personal.subject);
+            let last = people.pop();
+            for person in people {
                 visit(person.key(), place.clone());
+            }
+            if let Some(person) = last {
+                visit(person.key(), place);
             }
             walk_marks(&personal.value, rows, domain, visit);
         }
@@ -409,10 +420,10 @@ mod tests {
     #[test]
     fn the_marks_are_indexed_by_person_and_row() {
         let sealed = seal_value(Value::List(vec![note(ANNA, Value::text("hi"))].into()), &marks, None);
-        let (mut index, mut forgotten) = (Marks::new(), HashSet::from([Value::Id(ANNA).key()]));
+        let (mut index, mut forgotten) = (Marks::default(), Forgotten::from_iter([Value::Id(ANNA).key()]));
         index_marks(&mut index, &mut forgotten, &sealed, "notes");
         let place = format!("notes:{}", Value::Id([9; 16]).key());
-        assert_eq!(index[&Value::Id(ANNA).key()], HashSet::from([place]));
+        assert_eq!(index[&Value::Id(ANNA).key()], Set::from_iter([place]));
         assert!(forgotten.is_empty());
         unindex_marks(&mut index, &sealed, "notes");
         assert!(index.is_empty());

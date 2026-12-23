@@ -143,8 +143,9 @@ the place of another, as such a log may say, keeps its place. A collection whose
 written whole, as a value that is not one.
 
 A map and a set are written, when what was before is a map or a set too, as the entries that changed, `{k: "entries",
-entries}`: each is `{key, before, after}`, in the order of the keys, with `some` of what the key held before and of what
-it holds after, `some(true)` in a set, and none where it is not there, since an entry of a map may hold none.
+keys, before, after}`: three lists of one length, the keys in their order, and in the place of each what it held before
+and what it holds after, `some` of it, `some(true)` in a set, and none where it is not there, since an entry of a map may
+hold none.
 
 ### What an event sends
 

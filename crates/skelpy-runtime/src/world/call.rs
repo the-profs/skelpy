@@ -1177,7 +1177,7 @@ impl World {
             let patch = rows.clone().or_else(|| entry_patch(&item.before, &item.sealed));
             // A value written as it was is no change, and the log holds changes.
             let changes = match &patch {
-                Some(patch) => ["rows", "entries"]
+                Some(patch) => ["rows", "keys"]
                     .iter()
                     .any(|part| patch.field(part).is_some_and(|changed| !changed.items().is_empty())),
                 None => item.before != item.sealed,

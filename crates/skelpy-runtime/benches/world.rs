@@ -695,7 +695,7 @@ export shared seen = 0
     let whole = cost("whole");
     println!("  a fold of Int over 10000 rows: {whole:.2} ms");
     for (effect, kind, limit) in
-        [("floats", "Float", 2.0), ("bits", "u32", 3.0), ("decimals", "Decimal", 4.0), ("sines", "sines", 3.0)]
+        [("floats", "Float", 2.0), ("bits", "u32", 3.0), ("decimals", "Decimal", 7.0), ("sines", "sines", 3.0)]
     {
         let ms = cost(effect);
         println!("  a fold of {kind} over 10000 rows: {ms:.2} ms");

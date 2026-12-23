@@ -131,31 +131,32 @@ fn timed(source: &str) -> Duration {
     best
 }
 
+// That checking one program takes at most so many times what checking another does. Each is timed again until it holds,
+// one after the other, so what else the machine does meanwhile falls on both, and one slow run says nothing.
+fn holds_to(few: &str, many: &str, times: f64) {
+    let (mut least, mut most) = (Duration::MAX, Duration::MAX);
+    for _ in 0..20 {
+        least = least.min(timed(few));
+        most = most.min(timed(many));
+        if most.as_secs_f64() < least.as_secs_f64() * times {
+            return;
+        }
+    }
+    panic!("the one takes {least:?} and the other {most:?}, over {times} times it");
+}
+
 // Only the bodies that write a value whose kind is open are read again to learn it: one such value among 600 costs
 // about nothing.
 #[test]
 fn one_open_shared_value_does_not_read_the_whole_program_again() {
-    // One after the other, more than once, so what else the machine does falls on both.
-    let (all_typed, open) = (many(600, 0), many(600, 1));
-    let (mut typed, mut one_open) = (Duration::MAX, Duration::MAX);
-    let holds = |typed: Duration, open: Duration| open.as_secs_f64() < typed.as_secs_f64() * 1.3;
-    for _ in 0..20 {
-        typed = typed.min(timed(&all_typed));
-        one_open = one_open.min(timed(&open));
-        if holds(typed, one_open) {
-            break;
-        }
-    }
-    assert!(holds(typed, one_open), "all typed {typed:?}, one open {one_open:?}");
+    holds_to(&many(600, 0), &many(600, 1), 1.3);
 }
 
 // A body reads the shared state where the checker keeps it, and is never given a copy of it, so checking grows with
 // the program and not with its square.
 #[test]
 fn check_grows_with_the_program_not_its_square() {
-    let small = timed(&many(400, 0));
-    let large = timed(&many(1600, 0));
-    assert!(large.as_secs_f64() < small.as_secs_f64() * 6.0, "400 effects {small:?}, 1600 effects {large:?}");
+    holds_to(&many(400, 0), &many(1600, 0), 6.0);
 }
 
 // A kind that says nothing inside a result, `Option[List]`, is written as the body gives it.

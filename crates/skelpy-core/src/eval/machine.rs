@@ -8,7 +8,7 @@ use super::{Global, Hooks, Names, Stop, TEXT_MAX};
 use crate::text;
 use crate::value::key::map_of;
 use crate::value::list::List;
-use crate::value::number::Float;
+use crate::value::number::{Fixed, Float};
 use crate::value::tree::Cursor;
 use crate::value::{Rec, Shape, Value};
 use std::fmt::Write;
@@ -204,6 +204,7 @@ impl Machine {
                     let value = match (x, y) {
                         (Value::Int(x), Value::Int(y)) => int_bin(op, *x, *y),
                         (Value::Float(x), Value::Float(y)) => float_bin(op, *x, *y),
+                        (Value::Fixed(x), Value::Fixed(y)) if x.width() == y.width() => fixed_bin(op, *x, *y),
                         // A list put after another, which is changed where it is when nothing else holds it.
                         (Value::List(_), Value::List(y)) if op == Bin::Add => {
                             let y = y.clone();
@@ -252,7 +253,7 @@ impl Machine {
                     }
                 }
                 Op::Next(top) => {
-                    if self.walks.last_mut().expect("a walk").advance() {
+                    if self.walks.last_mut().expect("a walk").advance(ask_for) {
                         pc = top as usize;
                     } else {
                         self.walks.pop();
@@ -709,6 +710,13 @@ fn read<'v>(
 
 // The row a loop is at.
 #[inline]
+// The rows a loop comes to next, each asked of the memory before the first is read: the processor waits for them
+// together, and not for one after another, which is most of what a loop over more rows than its caches hold costs.
+fn ask_for(rows: &[Value]) {
+    let held = |row: &&Value| matches!(row, Value::Rec(row) if matches!(row.values().last(), Some(Value::None)));
+    std::hint::black_box(rows.iter().filter(held).count());
+}
+
 fn row(walks: &[Cursor<u64, Value>], at: At, depth: u16) -> &Value {
     walks[at.walk + usize::from(depth)].current().expect("a loop is at a row")
 }
@@ -919,6 +927,22 @@ fn float_bin(op: Bin, x: Float, y: Float) -> Option<Result<Value, Stop>> {
         _ => return None,
     };
     Float::of(result).map(|n| Ok(Value::Float(n)))
+}
+
+// An operator of two whole numbers of one width of 32 bits or fewer, as `bin` works it out, or none for one it is left
+// to: a wider one, and a result the width does not hold, which it says.
+fn fixed_bin(op: Bin, x: Fixed, y: Fixed) -> Option<Result<Value, Stop>> {
+    let (left, right) = (x.small()?, y.small()?);
+    let result = match op {
+        Bin::BitAnd => left & right,
+        Bin::BitOr => left | right,
+        Bin::BitXor => left ^ right,
+        Bin::Lt | Bin::Gt | Bin::Le | Bin::Ge | Bin::Eq | Bin::Ne => {
+            return Some(Ok(Value::Bool(holds(op, left, right))));
+        }
+        _ => int_math(op, left, right)?,
+    };
+    Fixed::of_small(x.width(), result).map(|result| Ok(Value::Fixed(result)))
 }
 
 // Whether a row of the relation ties the person to the row: one whose field `by` names the row, whose `person` is the

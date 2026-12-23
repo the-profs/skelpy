@@ -50,6 +50,9 @@ pub fn rename_field(renames: &Renames, text: &str) -> String {
 /// A value as the log holds it: a record of a renamed kind, and a tag of a renamed enum, read as the new one.
 #[must_use]
 pub fn rename_value(renames: &Renames, value: &Value) -> Value {
+    if renames.is_empty() {
+        return value.clone();
+    }
     match value {
         Value::Tag(name) => match renames.get(name) {
             Some(new) => Value::Tag(new.as_str().into()),
