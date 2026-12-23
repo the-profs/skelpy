@@ -13,6 +13,7 @@ use skelpy_core::check::types::is_kind;
 use skelpy_core::check::value_kind::{argument_error, kind_error};
 use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
 use skelpy_core::log::earlier::Earlier;
+use skelpy_core::log::entries::{apply_entries, is_entry_patch};
 use skelpy_core::log::event::{
     CROSS, Event, LOG_FORMAT, PendingJob, carried_key, event_from, foreign_deliveries, forgotten_by, int_of,
     replay_pending, text_of,
@@ -368,6 +369,10 @@ impl World {
                 }
                 let Some(&at) = self.c.shared_at.get(&**name) else { continue };
                 self.st.written[at] = true;
+                if is_entry_patch(value) {
+                    self.st.shared[at] = apply_entries(&self.st.shared[at], value);
+                    continue;
+                }
                 if !is_row_patch(value) {
                     folds.remove(&at);
                     let value = self.migrate(committed(value).clone(), &schema);
@@ -521,8 +526,12 @@ impl World {
             let Value::Rec(writes) = &event.writes else { continue };
             let schema: HashMap<&str, i64> = event.schema.iter().map(|(name, ver)| (name.as_str(), *ver)).collect();
             for (name, value) in writes.iter() {
-                let value =
-                    if is_row_patch(value) { value.clone() } else { self.migrate(committed(value).clone(), &schema) };
+                // What a map or a set is now, whichever of its entries were written: a later write is in it too.
+                let value = match self.c.shared_at.get(&**name) {
+                    Some(&at) if is_entry_patch(value) => self.st.shared[at].clone(),
+                    _ if is_row_patch(value) => value.clone(),
+                    _ => self.migrate(committed(value).clone(), &schema),
+                };
                 super::surface::put(&mut changed, name, value);
             }
         }

@@ -14,16 +14,21 @@ use skelpy_core::check::effects::reachable_pures;
 use skelpy_core::check::relation::reads_guests;
 use skelpy_core::check::walk::free_names;
 use skelpy_core::eval::machine::Machine;
+use skelpy_core::log::entries::entry_patch;
 use skelpy_core::log::event::record;
 use skelpy_core::map::{Map, Set};
 use skelpy_core::syntax::ast::{self, TextPart};
 use skelpy_core::url::{encode_component, encode_segment};
-use skelpy_core::value::delta::{changes_nothing, row_delta};
+use skelpy_core::value::delta::{changes_nothing, entry_delta, row_delta};
+use skelpy_core::value::list::List;
 use skelpy_core::value::personal::{for_viewer, holds_personal};
 use skelpy_core::value::{Rec, Value, codec};
 use skelpy_core::wire::{expr_value, ui_value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+/// The entries of a map or a set a window is told changed, under `skelpy dev`, which says why each patch came.
+const CAUSES: usize = 8;
 
 /// Names and their values in the order they were first set, as what changed is kept.
 pub(crate) type Changes = Vec<(Arc<str>, Value)>;
@@ -81,7 +86,8 @@ struct Drawn {
 /// What a window was sent and is to be sent, which goes when the window does.
 #[derive(Default)]
 struct Held {
-    /// What it was last sent of the rows of each flow, by the name it holds them by.
+    /// What it was last sent of the rows of each flow, by the name it holds them by, and of each map and set of the
+    /// program's state its screen reads.
     seen: Map<Arc<str>, Value>,
     /// Where the rows it was last sent start, of each it moved and each of a flow `from end`.
     starts: BTreeMap<Arc<str>, i64>,
@@ -659,8 +665,12 @@ impl World {
         body.push(("path".into(), Value::text(self.path_at(&on.name, &args, tenant.as_ref()).as_str())));
         let c = self.c.clone();
         let mut shown: Vec<(Arc<str>, Value)> = Vec::new();
+        let mut tables: Vec<(Arc<str>, Value)> = Vec::new();
         for (name, value) in env.each(&c) {
             if let Some(value) = self.shown_value(on, name, value, viewer.as_ref()) {
+                if self.is_table(name, &value) {
+                    tables.push((name.into(), value.clone()));
+                }
                 shown.push((name.into(), value));
             }
         }
@@ -675,8 +685,12 @@ impl World {
         ));
         body.push(("pures".into(), self.pure_payload(on)));
         // It is sent whole: what its own change did is in it.
-        let seen: Map<Arc<str>, Value> =
-            drawn.rows.iter().filter_map(|one| Some((one.name.clone(), env.get(&c, &one.name)?.clone()))).collect();
+        let seen: Map<Arc<str>, Value> = drawn
+            .rows
+            .iter()
+            .filter_map(|one| Some((one.name.clone(), env.get(&c, &one.name)?.clone())))
+            .chain(tables)
+            .collect();
         let gone = self.held(session).seen.keys().filter(|name| !seen.contains_key(*name)).cloned().collect();
         self.let_go_of_rows(session, gone);
         // Where it moved rows of an argument it does not draw is said of nothing.
@@ -935,6 +949,16 @@ impl World {
         let mut said = Vec::new();
         for (name, before) in &self.surf.cause_before {
             let Some(after) = changed.field(name) else { continue };
+            // Of a map or a set, the first of the entries that changed, each by its key.
+            let now = self.c.shared_at.get(&**name).map(|&at| &self.st.shared[at]);
+            if let Some(patch) = now.and_then(|now| entry_patch(before, now)) {
+                for entry in patch.field("entries").map(Value::items).into_iter().flat_map(List::iter).take(CAUSES) {
+                    let part = |part: &str| entry.field(part).cloned().unwrap_or_default();
+                    let entry = Value::text(format!("{name}[{}]", part("key").show()));
+                    said.push(record(vec![("name", entry), ("before", part("before")), ("after", part("after"))]));
+                }
+                continue;
+            }
             if let Some(was) = self.shown_value(on, name, before, viewer.as_ref()) {
                 said.push(record(vec![("name", Value::text(&**name)), ("before", was), ("after", after.clone())]));
             }
@@ -1076,10 +1100,17 @@ impl World {
             .iter()
             .map(|one| (one.name.clone(), env.get(&c, &one.name).cloned()))
             .chain(gone.map(|(name, _)| (name.clone(), None)))
+            .chain(
+                last.iter()
+                    .filter(|(name, value)| self.is_table(name, value) && told.iter().any(|(held, _)| held == name))
+                    .map(|(name, value)| (name.clone(), Some(value.clone()))),
+            )
             .collect();
         let changed = rec(told);
-        let personal =
-            holds_personal(&changed) || rows.iter().any(|(_, value)| value.as_ref().is_some_and(holds_personal));
+        let personal = holds_personal(&changed)
+            || rows
+                .iter()
+                .any(|(_, value)| value.as_ref().is_some_and(|value| !value.is_table() && holds_personal(value)));
         self.surf.shared.insert(key, SharedPatch { changed: changed.clone(), rows, drawn: drawn.rows, personal });
         Ok(Some(changed))
     }
@@ -1108,13 +1139,16 @@ impl World {
             } else {
                 value.clone()
             };
-            if let Some(shown) = self.shown_value(on, name, &next, viewer.as_ref()) {
+            let Some(shown) = self.shown_value(on, name, &next, viewer.as_ref()) else { continue };
+            if !self.is_table(name, &shown) {
                 put(&mut changed, name, shown);
+            } else if let Some(sent) = self.delta_sent(session, name, &shown) {
+                put(&mut changed, name, sent);
             }
         }
         for one in &drawn.rows {
             let Some(value) = env.get(&c, &one.name) else { continue };
-            if let Some(sent) = self.flow_sent(session, &one.name, value) {
+            if let Some(sent) = self.delta_sent(session, &one.name, value) {
                 put(&mut changed, &one.name, sent);
             }
         }
@@ -1166,32 +1200,39 @@ impl World {
         }
     }
 
-    // What a window is sent of a flow's window: the rows whole when it holds none yet, else the delta from what it was
-    // last sent, worked out once for the windows of this change that held the same and are to hold the same; nothing
-    // when they are the same rows.
-    fn flow_sent(&mut self, session: &str, flow: &Arc<str>, value: &Value) -> Option<Value> {
-        // A window that holds none of it yet, as one that connected again on a new socket, takes the rows whole.
-        let Some(before) = self.held(session).seen.insert(flow.clone(), value.clone()) else {
+    // Whether a value is a map or a set of the program's state, which a window that holds it is sent by what changed.
+    fn is_table(&self, name: &str, value: &Value) -> bool {
+        value.is_table() && self.c.shared_at.contains_key(name)
+    }
+
+    // What a window is sent of a flow's window, or of a map or a set: the whole of it when it holds none yet, else the
+    // delta from what it was last sent, worked out once for the windows of this change that held the same and are to hold
+    // the same; nothing when they are the same.
+    fn delta_sent(&mut self, session: &str, name: &Arc<str>, value: &Value) -> Option<Value> {
+        // A window that holds none of it yet, as one that connected again on a new socket, takes it whole.
+        let Some(before) = self.held(session).seen.insert(name.clone(), value.clone()) else {
             return Some(value.clone());
         };
         let same = |held: &Value, other: &Value| match (held, other) {
             (Value::List(held), Value::List(other)) => held.same(other),
+            (Value::Map(held), Value::Map(other)) => held.same(other),
+            (Value::Set(held), Value::Set(other)) => held.same(other),
             _ => false,
         };
         let cached = self
             .surf
             .deltas
             .iter()
-            .find(|(name, held, asked, _)| name == flow && same(held, &before) && same(asked, value));
+            .find(|(known, held, asked, _)| known == name && same(held, &before) && same(asked, value));
         let delta = if let Some((_, _, _, delta)) = cached {
             delta.clone()
         } else {
-            let delta = row_delta(Some(&before), value);
+            let delta = entry_delta(&before, value).unwrap_or_else(|| row_delta(Some(&before), value));
             if self.surf.on {
                 if self.surf.deltas.len() >= DELTAS {
                     self.surf.deltas.remove(0);
                 }
-                self.surf.deltas.push((flow.clone(), before, value.clone(), delta.clone()));
+                self.surf.deltas.push((name.clone(), before, value.clone(), delta.clone()));
             }
             delta
         };
@@ -1214,6 +1255,9 @@ impl World {
         }
         let reads = self.prog.reads.get(&on.name)?;
         let fields = reads.get(name)?;
+        if value.is_table() && !is_flow {
+            return Some(value.clone());
+        }
         match (fields, value) {
             (Some(fields), Value::Rec(record)) => {
                 let kept: Vec<(Arc<str>, Value)> = record

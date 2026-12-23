@@ -164,6 +164,48 @@ fn fanout(bench: &mut Bench) {
     bench.ratio("reaching the windows got slower as the collection grew", late / early.max(0.05), 4.0);
 }
 
+// An entry of a map written and sent to the windows that show the map, when it holds few and when it holds many.
+fn table(bench: &mut Bench) {
+    println!("table");
+    let source = "export shared prices: Map[Int, Int] = [:]
+effect fill(from: Int, by: List[Int]) {
+  allow anyone
+  prices <- fold(by, prices) { held, n in held.with(from + n, n) }
+}
+effect price(product: Int, cents: Int) {
+  allow anyone
+  prices[product] <- cents
+}
+";
+    let cost = |entries: i64| {
+        let mut world = world(with_page("table", source, "<p>{app.prices.length()}</p>"));
+        let by = Value::List((0..500).map(Value::Int).collect());
+        for from in 0..entries / 500 {
+            call(&mut world, "fill", "anna", vec![Value::Int(from * 500), by.clone()]);
+        }
+        let names: Vec<String> = (0..300).map(|i| format!("window{i}")).collect();
+        for name in &names {
+            world.session(name, None);
+            world.snapshot(name, true).expect("a snapshot");
+        }
+        let mut bytes = 0;
+        let times = (0..31)
+            .map(|i| {
+                timed(|| {
+                    call(&mut world, "price", "anna", vec![Value::Int(i * 13), Value::Int(-i)]);
+                    bytes = send_all(&mut world, &names);
+                })
+            })
+            .collect();
+        (median(times), bytes)
+    };
+    let (small, few) = cost(500);
+    let (large, many) = cost(50_000);
+    println!("  an entry written and sent to 300 windows, 500 entries: {small:.3} ms, {few} bytes a patch");
+    println!("  an entry written and sent to 300 windows, 50000 entries: {large:.3} ms, {many} bytes a patch");
+    bench.ratio("an entry of a map got slower to write and send as the map grew", large / small.max(0.05), 4.0);
+}
+
 fn outbox(bench: &mut Bench) {
     println!("outbox");
     let source = "record Line {
@@ -965,9 +1007,10 @@ fn domains(bench: &mut Bench) {
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 15] = [
+    let all: [Named; 16] = [
         ("commit", commit),
         ("fanout", fanout),
+        ("table", table),
         ("outbox", outbox),
         ("tenant", tenant),
         ("domains", domains),

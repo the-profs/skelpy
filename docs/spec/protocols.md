@@ -143,7 +143,9 @@ last when it holds none, and then, when the delta says `place`, puts the row of 
 `at`, the same place in its list, among the rows it holds after, the others filling the places left in the order they
 had: the server says the place of a new row that does not go last and of the fewest rows kept that moved, those
 outside a longest run of rows that kept their order. When most rows moved, the delta says `order` instead, the key of
-every row in its order, and a row it does not name goes last. One sent after a move says `nav`, how the
+every row in its order, and a row it does not name goes last. A map and a set of the state are said so too, whole when
+the window holds none of it yet, and else as `{k: "delta", drop, upsert}`: the keys gone, and each entry made or changed, a
+tuple of its key and its value, or what a set holds. One sent after a move says `nav`, how the
 browser's history moves: `push`, `back`, `restore`, or `replace`; one sent after a `hello` says `page` and `drawn`. A server that says no cause, a built one, sends the commits of a turn, those whose calls came together, as one `patch`, whose `seq` is the last of them and whose `changed`, `fields`, and `flows` are what they changed together; a window is sent the `ok` of its call after the patch that holds what the call committed.
 
 A window holds the rows of a flow by a name, in `env`, `changed`, `scrolls`, and `scroll`: the flow's; `@2`, `@3`, and so

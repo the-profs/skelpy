@@ -841,3 +841,88 @@ fn a_hidden_window_is_sent_what_it_missed_whoever_changed_it_and_whatever_it_was
     }
     assert_eq!(titles(&held), "abc");
 }
+
+const TABLE: &str = "export shared prices: Map[Int, Int] = [:]
+export shared open: Set[Int] = Set.of([])
+effect fill(from: Int) {
+  allow anyone
+  prices <- fold([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], prices) { tens, a in
+    fold([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], tens) { held, b in held.with(from + a * 10 + b, a) }
+  }
+}
+effect price(product: Int, cents: Int) {
+  allow anyone
+  prices[product] <- cents
+  open <- open.with(product)
+}
+effect take_out(product: Int) {
+  allow anyone
+  drop prices[product]
+  drop open[product]
+}
+";
+
+// A map and a set are written, sent, and kept by the entries that change, however many they hold: a table whose bytes are
+// many times what one commit writes at most is written on, a window is sent the entry, and a log gives the table back.
+#[test]
+fn a_table_is_written_sent_and_kept_by_its_entries() {
+    let body = "    <p s-for=\"p in app.prices.entries()\">{p.1}</p>\n    <b>{app.open.length()}</b>\n";
+    let page = format!(
+        "<skelpy setup screen home>\n  import app\n</skelpy>\n\n<template>\n  <main>\n{body}\n  </main>\n</template>\n"
+    );
+    let prog = compiled("table", TABLE, &page);
+    let dir = std::env::temp_dir().join(format!("skelpy-windows-table-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut world = World::open(&prog, &dir.join("app.log"), Ids::Seeded(5)).unwrap();
+    world.logs.echo = false;
+    let mut held: [Value; 2] = [Value::None, Value::None];
+    let names = ["prices", "open"];
+    let windows = ["w", "x", "y"];
+    let take = |held: &mut [Value; 2], patch: &Value| {
+        let said = patch.field("env").or(patch.field("changed")).unwrap();
+        for (held, name) in held.iter_mut().zip(names) {
+            if let Some(sent) = said.field(name) {
+                *held = if is_delta(sent) { apply_delta(Some(held), sent) } else { sent.clone() };
+            }
+        }
+    };
+    world.session("w", None);
+    for from in 0..100 {
+        assert!(world.call("fill", "w", vec![Value::Int(from * 100)], None).ok());
+    }
+    for name in windows {
+        world.session(name, None);
+        take(&mut held, &world.snapshot(name, true).unwrap());
+    }
+    let is = |world: &World| names.map(|name| world.read(name).cloned().unwrap());
+    assert!(held == is(&world) && bytes(&held[0]) > 150_000);
+    world.suspend("y");
+    let mut asleep = held.clone();
+    // One entry changed, one made, and one taken away, each sent to every window as itself.
+    for (effect, args) in [
+        ("price", vec![7, 5]),
+        ("price", vec![70_000, 6]),
+        ("take_out", vec![7]),
+        ("price", vec![7, 5]),
+        ("price", vec![7, 5]),
+    ] {
+        assert!(world.call(effect, "w", args.into_iter().map(Value::Int).collect(), None).ok());
+        let sent = world.fanout(|world| ["w", "x"].map(|name| world.snapshot(name, false).unwrap()));
+        assert!(bytes(&sent[1]) < 600, "{} bytes", bytes(&sent[1]));
+        take(&mut held, &sent[1]);
+        assert!(held == is(&world), "after {effect}");
+        let event = world.log().last().unwrap();
+        assert!(bytes(&event.writes) < 300, "{}", event.writes.show());
+    }
+    // The last wrote what was there, which is no change, and no event.
+    assert_eq!(world.log().len(), 104);
+    let missed = world.resume("y").unwrap().expect("it missed some");
+    take(&mut asleep, &missed);
+    assert!(bytes(&missed) < 800 && asleep == held, "{}", missed.show());
+    let now = is(&world);
+    drop(world);
+    let again = World::open(&prog, &dir.join("app.log"), Ids::Seeded(5)).unwrap();
+    assert!(is(&again) == now, "the log gives back the tables");
+    let _ = std::fs::remove_dir_all(&dir);
+}

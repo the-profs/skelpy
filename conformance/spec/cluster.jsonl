@@ -268,6 +268,24 @@
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":1,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":27,"trace":"a91c2efed08772fed6f40890"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":2,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":21,"trace":"1547dbfdce7bbd14b78236ea"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":3,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":25,"trace":"3e392d2281d97b51bae2a719"}
+{"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"a6560c802324a8a1cd240d06"}
+{"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"2857f1c9c902936bebd75f12"}
+{"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":2,"seed":3,"broken":null,"steps":18,"trace":"e4db8095ef688b387d02a630"}
+{"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":3,"seed":1,"broken":null,"steps":35,"trace":"49afea528bf0da4f3a9a9642"}
+{"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":3,"seed":2,"broken":null,"steps":35,"trace":"be912f33d77298c559fd1b95"}
+{"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"7d1916b5f5778c75b61dfcd4"}
+{"file":"flows/command/table/table.sky","test":"an entry may hold none","nodes":2,"seed":1,"broken":null,"steps":15,"trace":"797eb014170b700d70735115"}
+{"file":"flows/command/table/table.sky","test":"an entry may hold none","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"a97b2dea83c0e27874d3a49d"}
+{"file":"flows/command/table/table.sky","test":"an entry may hold none","nodes":2,"seed":3,"broken":null,"steps":10,"trace":"60955292ce732b6710beca69"}
+{"file":"flows/command/table/table.sky","test":"an entry may hold none","nodes":3,"seed":1,"broken":null,"steps":19,"trace":"a921af668d9987b50c75a25c"}
+{"file":"flows/command/table/table.sky","test":"an entry may hold none","nodes":3,"seed":2,"broken":null,"steps":17,"trace":"27f694bbde324e1827c5f2d8"}
+{"file":"flows/command/table/table.sky","test":"an entry may hold none","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"1fd308999608da48d02465b4"}
+{"file":"flows/command/table/table.sky","test":"each of a list","nodes":2,"seed":1,"broken":null,"steps":12,"trace":"bd982fff00171512a3070610"}
+{"file":"flows/command/table/table.sky","test":"each of a list","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"c543dcb01cc588b089a192ac"}
+{"file":"flows/command/table/table.sky","test":"each of a list","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"2c62ae253aa93d54a4a7b85b"}
+{"file":"flows/command/table/table.sky","test":"each of a list","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"1703b9a632c76399034ddb46"}
+{"file":"flows/command/table/table.sky","test":"each of a list","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"06ac892a3c3df503b7e28558"}
+{"file":"flows/command/table/table.sky","test":"each of a list","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"996bb3c82b1bc13543424f66"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":1,"broken":null,"steps":24,"trace":"da8585cab8c3c7afa2af3035"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"5242a8a865d08004c8da14c6"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":3,"broken":null,"steps":19,"trace":"8362d6a384e1850f260874db"}

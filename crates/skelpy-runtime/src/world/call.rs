@@ -7,6 +7,7 @@ use super::scope::Mode;
 use super::surface::{Changes, merged, put};
 use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, Tell, Thrown, Touched, Turn, World};
 use skelpy_core::check::value_kind::argument_error;
+use skelpy_core::log::entries::entry_patch;
 use skelpy_core::log::event::{CROSS, Event, apply_schedule, call_key, foreign_deliveries, record, set_field, text_of};
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
@@ -1164,40 +1165,38 @@ impl World {
         let mut written: Vec<(Arc<str>, Value)> = Vec::new();
         let mut rewritten: Vec<Rewritten> = Vec::new();
         let mut patched: Vec<usize> = Vec::new();
+        // How deep each value written may nest.
+        let mut deep: Vec<usize> = Vec::new();
         for item in &planned {
             let name = c.shared[item.at].clone();
-            let patch = if c.collection[item.at] { self.patch(item) } else { None };
-            if patch.is_some() {
+            let rows = if c.collection[item.at] { self.patch(item) } else { None };
+            if rows.is_some() {
                 patched.push(item.at);
             }
-            if let Some(patch) = &patch
-                && patch.field("rows").is_some_and(|rows| rows.items().is_empty())
-            {
-                continue;
-            }
+            // A collection is written by its rows, and a map and a set by their entries.
+            let patch = rows.clone().or_else(|| entry_patch(&item.before, &item.sealed));
             // A value written as it was is no change, and the log holds changes.
-            if patch.is_none() && item.before == item.sealed {
+            let changes = match &patch {
+                Some(patch) => ["rows", "entries"]
+                    .iter()
+                    .any(|part| patch.field(part).is_some_and(|changed| !changed.items().is_empty())),
+                None => item.before != item.sealed,
+            };
+            if !changes {
                 continue;
             }
             let logged_value = patch
                 .clone()
                 .unwrap_or_else(|| record(vec![("before", item.before.clone()), ("after", item.sealed.clone())]));
             logged.push((name.clone(), logged_value));
-            written.push((name, patch.clone().unwrap_or_else(|| item.sealed.clone())));
-            rewritten.push(Rewritten {
-                at: item.at,
-                before: item.before.clone(),
-                after: item.sealed.clone(),
-                rows: patch,
-            });
+            deep.push(if patch.is_some() { codec::VALUE_DEPTH + 3 } else { codec::VALUE_DEPTH });
+            written.push((name, patch.unwrap_or_else(|| item.sealed.clone())));
+            rewritten.push(Rewritten { at: item.at, before: item.before.clone(), after: item.sealed.clone(), rows });
         }
         // A value of the state is no deeper than a log, a window, and a checkpoint read, with what carries it: a value
-        // written whole, or each row a collection's patch writes, three deeper than the patch, under its rows and its
-        // change. Only what the commit writes is walked.
-        // What is written and what is rewritten go together, one of each for each name.
-        let too_deep = written.iter().zip(&rewritten).any(|((_, value), change)| {
-            value.deeper_than(if change.rows.is_some() { codec::VALUE_DEPTH + 3 } else { codec::VALUE_DEPTH })
-        });
+        // written whole, or each row or entry a patch writes, three deeper than the patch, under its rows and its change.
+        // Only what the commit writes is walked.
+        let too_deep = written.iter().zip(deep).any(|((_, value), deep)| value.deeper_than(deep));
         let written = Value::Rec(Rec::sorted(written));
         if too_deep {
             self.tells.truncate(tells_before);
@@ -1455,6 +1454,7 @@ impl World {
         let c = &self.c;
         let mark = |record: &str, field: &str| -> Mark { c.mark(record, field) };
         match (before, &value, touched) {
+            (_, table, _) if table.is_table() => value,
             (Value::List(_), Value::List(rows), Some(Touched::Rows(slots))) => {
                 let mut rows = rows.clone();
                 for slot in slots {

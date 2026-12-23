@@ -1,0 +1,9 @@
+about = "an `s-for` walks what a map or a set of a module holds, and what a pure of a module gives, as it walks a flow"
+
+[[step]]
+run = ["check", "."]
+stdout = "app.sky: ok (1 screen, 0 effects)\n"
+
+[[step]]
+run = ["surface", "."]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- prices: on the server, of kind Map[Text, Int]; the window receives it whole, kept current, which nothing changes\n- tags: on the server, of kind Set[Text]; the window receives it whole, kept current, which nothing changes\n\nRuns\n- firsts, run in the window\n- words, run in the window\n\nCalls\n- nothing\n"

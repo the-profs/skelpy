@@ -164,6 +164,9 @@ impl World {
     }
 
     fn remark_shared(&mut self, write: &Rewritten) {
+        if write.after.is_table() {
+            return;
+        }
         let name = &self.c.shared[write.at];
         let rows = write.rows.as_ref().and_then(|patch| match patch.field("rows") {
             Some(Value::List(rows)) => Some(rows.clone()),

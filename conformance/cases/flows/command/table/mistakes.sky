@@ -1,0 +1,13 @@
+shared prices: Map[Text, Int] = [:]
+shared open: Set[Id] = Set.of([])
+shared count = 0
+
+effect put(k: Text, v: Text) {
+  allow anyone
+  prices[k] <- v
+}
+
+effect take(k: Int) {
+  allow anyone
+  drop prices[k]
+}

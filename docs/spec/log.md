@@ -142,6 +142,10 @@ not in it. A row put in
 the place of another, as such a log may say, keeps its place. A collection whose rows do not each have an `id` is
 written whole, as a value that is not one.
 
+A map and a set are written, when what was before is a map or a set too, as the entries that changed, `{k: "entries",
+entries}`: each is `{key, before, after}`, in the order of the keys, with `some` of what the key held before and of what
+it holds after, `some(true)` in a set, and none where it is not there, since an entry of a map may hold none.
+
 ### What an event sends
 
 Each item of `schedule` is a record whose `op` says what it is:
@@ -510,4 +514,4 @@ only, and took over a lock whose process was gone.
 | 3 | The salt, which makes a frame sum right in its place only; the people's keys kept in the log, and their values as they are |
 | 4 | Each person's value sealed with their key, which is kept apart, in the keys; a value kept for a time sealed with the key of its day |
 | 5 | The archive of a store, sealed by its chain, which the root anchors |
-| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md), and the kinds of time and of data, bytes 20 to 27: a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tuple, a map, and a set, whose earlier times are whole numbers ([how they are read](#the-times-and-the-options-of-a-log-written-before)); the people of the devices as frames; the kinds in the root; the first event a key seals; and what a checkpoint says of its format, of the hours calls were answered in, and of the messages sent; what a call was given, gave back, and was answered kept as the values of the people it wrote of, which a log written before is written again for ([how](#a-call-kept-as-it-was)); and the job each event of the clock ran. A build writes a log in it from the first event it writes there, and a build of an earlier format then refuses the log as newer |
+| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md), and the kinds of time and of data, bytes 20 to 27: a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tuple, a map, and a set, whose earlier times are whole numbers ([how they are read](#the-times-and-the-options-of-a-log-written-before)); the people of the devices as frames; the kinds in the root; the first event a key seals; and what a checkpoint says of its format, of the hours calls were answered in, and of the messages sent; what a call was given, gave back, and was answered kept as the values of the people it wrote of, which a log written before is written again for ([how](#a-call-kept-as-it-was)); the job each event of the clock ran; and the entries a write of a map or a set changed. A build writes a log in it from the first event it writes there, and a build of an earlier format then refuses the log as newer |

@@ -272,6 +272,13 @@ impl Value {
         }
     }
 
+    /// Whether it is a map or a set. One of the state holds no row, so nothing of a person's, and what the world does with
+    /// a write of it does not read the entries that did not change.
+    #[must_use]
+    pub fn is_table(&self) -> bool {
+        matches!(self, Value::Map(_) | Value::Set(_))
+    }
+
     /// The value with each value it holds in a list, a record, `some`, or a person's value given to `change`, in one
     /// walk; a value that holds none is itself.
     #[must_use]

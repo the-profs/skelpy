@@ -158,7 +158,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
         "wrong-kind",
-        r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, |, which is one value, and is written whole$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^money cannot be divided$| gives no result$",
+        r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, | is one value, and is written whole$| is a set, whose values have none of their own$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^money cannot be divided$| gives no result$",
         None,
     ),
 ];
@@ -258,7 +258,7 @@ mod tests {
             ("expected a List, found Set[Int]", "wrong-kind"),
             ("Set[Int] is not indexed", "wrong-kind"),
             ("(x, y) names what a tuple of 2 holds, and this is Int", "wrong-kind"),
-            ("prices is a map, which is one value, and is written whole", "wrong-kind"),
+            ("an entry of prices is one value, and is written whole", "wrong-kind"),
             ("a length of time is written here, and not worked out", "time"),
             ("after waits a Duration, or until a Time or a Zoned, found Int", "time"),
             ("a time that is worked out is written in parentheses", "time"),

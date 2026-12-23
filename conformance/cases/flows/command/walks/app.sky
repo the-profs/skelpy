@@ -1,0 +1,4 @@
+export shared prices: Map[Text, Int] = ["a": 1]
+export shared tags: Set[Text] = Set.of(["x"])
+export pure words() -> List[Text] { ["a", "b"] }
+export pure firsts(n: Int) -> List[Int] { [n, n + 1] }

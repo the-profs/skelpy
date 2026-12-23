@@ -1,0 +1,51 @@
+about = "a map written by an entry, and a set; the log and `why` say the entries that changed, and a table longer than an event is written still"
+
+[[step]]
+run = ["test", "table.sky"]
+stdout = "table.sky: ok\n3 tests in 1 program\n"
+
+[[step]]
+run = ["test", "table.sky", "--simulate", "--runs", "20"]
+stdout = "table.sky: \"an entry is written and taken away\" holds in 20 runs\ntable.sky: \"an entry may hold none\" holds in 20 runs\ntable.sky: \"each of a list\" holds in 20 runs\n3 tests in 1 program\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: with takes a key and a value: a value of prices is Int, found Text\n --> mistakes.sky:7:16\n  |\n7 |   prices[k] <- v\n  |                ^\n  = see: skelpy explain wrong-kind\n\nerror: without takes a key: a key of prices is Text, found Int\n  --> mistakes.sky:12:15\n   |\n12 |   drop prices[k]\n   |               ^\n   = see: skelpy explain wrong-kind\n\n2 errors\n"
+
+[[step]]
+run = ["check", "shapes.sky"]
+exit = 1
+stderr = "error: open is a set, whose values have none of their own\n --> shapes.sky:7:3\n  |\n7 |   open[caller] <- true\n  |   ^^^^\n  = help: open <- open.with(caller), or drop open[caller]\n  = see: skelpy explain wrong-kind\n"
+
+[[step]]
+run = ["call", "price", "table.sky", "tea", "300"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "same", "table.sky", "tea"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "fill", "table.sky", "1"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "remove", "table.sky", "tea"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "say", "table.sky", "tea", "none"]
+stdout = "ok\n"
+
+[[step]]
+run = ["why", "table.sky", "prices"]
+stdout = "#1 {{time}} price, called by the operator: prices[tea] 250 -> 300\n#2 {{time}} fill, called by the operator: prices[1] nothing -> 1\n#2 {{time}} fill, called by the operator: prices[2] nothing -> 1\n#2 {{time}} fill, called by the operator: prices[3] nothing -> 1\n#3 {{time}} remove, called by the operator: prices[tea] 300 -> nothing\n"
+
+[[step]]
+run = ["why", "table.sky", "open"]
+stdout = "#3 {{time}} remove, called by the operator: open[tea] true -> nothing\n"
+
+[[step]]
+run = ["why", "table.sky", "said"]
+stdout = "#4 {{time}} say, called by the operator: said[tea] nothing -> none\n"

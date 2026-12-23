@@ -17,7 +17,7 @@ use super::relation::{makes_with_ties, settle_relations};
 use super::replica::{check_lookups, check_reads};
 use super::schema::check_migrates;
 use super::screen::{check_flow, check_screen};
-use super::shapes::check_shapes;
+use super::shapes::{check_shapes, table_of};
 use super::tenant::{check_tenant_screens, settle_tenant};
 use super::typecheck::check_types;
 use super::walk::{each_stmt, inner_blocks, stmt_exprs, walk_expr, walk_item, walk_stmts};
@@ -109,6 +109,69 @@ fn settle_results(prog: &mut Program) {
     }
 }
 
+// What an `s-for` walks by a name and its arguments is a flow, `all`, or what a pure gives, `days(3)`, a value read in
+// place: only the program says which.
+fn settle_walks(prog: &mut Program) {
+    let pures: HashSet<String> = prog.pures.keys().map(str::to_string).collect();
+    for item in &mut prog.items {
+        let ui = match &mut item.kind {
+            ItemKind::Screen(screen) => &mut screen.ui,
+            ItemKind::Component(component) => &mut component.ui,
+            _ => continue,
+        };
+        super::walk::each_ui_mut(ui, &mut |node| {
+            let UiKind::For { head, .. } = &mut node.kind else { return };
+            if !pures.contains(&head.flow) {
+                return;
+            }
+            let name = std::mem::take(&mut head.flow);
+            let args = std::mem::take(&mut head.args);
+            let call = ast::ExprKind::Call { name, args, as_: None, in_: None };
+            head.source = Some(ast::Expr::new(node.span.clone(), call));
+        });
+    }
+}
+
+// An entry of a map written, `prices[tea] <- 300`, or taken away, `drop prices[tea]`, is the map written with it or
+// without it: a map is one value, held whole by the effect that writes it, and what the log and the windows are told is
+// what changed in it.
+fn settle_entries(prog: &mut Program) {
+    let maps: HashSet<String> =
+        prog.shared.keys().filter(|name| table_of(prog, name) == Some("Map")).map(str::to_string).collect();
+    let tables: HashSet<String> =
+        prog.shared.keys().filter(|name| table_of(prog, name).is_some()).map(str::to_string).collect();
+    if tables.is_empty() {
+        return;
+    }
+    let changed = |path: &mut ast::Path, method: &str, value: Option<ast::Expr>| {
+        let Some(ast::Step::Index(key)) = path.steps.pop() else { unreachable!("an entry") };
+        let args = std::iter::once(key).chain(value).collect();
+        let recv = Box::new(ast::Expr::new(path.span.clone(), ast::ExprKind::Name(path.root.clone())));
+        let kind =
+            ast::ExprKind::Method { recv, name: method.into(), args, kind: None, as_: None, in_: None, purpose: None };
+        ast::Expr::new(path.span.clone(), kind)
+    };
+    for item in &mut prog.items {
+        let ItemKind::Effect(effect) = &mut item.kind else { continue };
+        super::walk::each_stmt_mut(&mut effect.body, &mut |stmt| match &mut stmt.kind {
+            StmtKind::Write { path, expr } if maps.contains(&path.root) && entry(path) => {
+                let value = std::mem::replace(expr, ast::Expr::new(expr.span.clone(), ast::ExprKind::None));
+                *expr = changed(path, "with", Some(value));
+            }
+            StmtKind::Drop(path) if tables.contains(&path.root) && entry(path) => {
+                let expr = changed(path, "without", None);
+                stmt.kind = StmtKind::Write { path: path.clone(), expr };
+            }
+            _ => {}
+        });
+    }
+}
+
+// Whether a path is an entry of what it names, `prices[tea]`.
+fn entry(path: &ast::Path) -> bool {
+    matches!(path.steps.as_slice(), [ast::Step::Index(_)])
+}
+
 // A mistake said with each local declared again under the name the program wrote.
 fn written(mut err: CompileError) -> CompileError {
     use crate::errors::Replace;
@@ -153,6 +216,8 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     items.push(operator_forget());
     let mut prog = index_items(items)?;
     settle_results(&mut prog);
+    settle_entries(&mut prog);
+    settle_walks(&mut prog);
     found.attempt(settle_tenant(&mut prog));
     found.attempt(settle_relations(&mut prog));
     found.attempt(super::domain::settle_domains(&mut prog));

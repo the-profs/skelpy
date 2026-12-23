@@ -60,7 +60,7 @@ A `Date` is a day and has no hour and no zone, a birthday, the day a bill is due
 
 A key, and what a set holds, is a value that is equal or not to another whole: a number, a `Text`, a `Bool`, an `Id`, a `Time`, a `Duration`, a `Date`, an amount, `Bytes`, a tag, or a tuple of these. They are kept in their order, a number by its value, a `Text` by its characters, a tag by its name, so a map has one form whatever the order it was made in.
 
-**A map is a value, and a collection is where rows are kept.** A `shared` map is one value, written whole and read whole, for a table a program keeps small; rows that many people change are a `List` of records with an `Id`, which is locked, sent, and logged row by row. So a `shared` map does not hold a record, and a screen reads one as any value: `s-for="entry in prices.entries()"`.
+**A map is a value, and a collection is where rows are kept.** A `shared` map is one value, held whole by the effect that writes it. What is written is an entry, `prices[tea] <- 300` or `drop prices[tea]`: the map is a tree that shares what a write did not change, so what differs between the one before and the one after is found at the cost of what changed, whatever the program wrote it with, `with`, `+`, or a `fold`, and that is what the log keeps and a window is sent. A table of 50,000 entries is written in the time of one of 500, and never meets the bound of a commit for its size. Rows that many people change are a `List` of records with an `Id`, which is locked, sent, and logged row by row. So a `shared` map does not hold a record, and a screen reads one as any value: `s-for="entry in prices.entries()"`.
 
 ## Where they go
 

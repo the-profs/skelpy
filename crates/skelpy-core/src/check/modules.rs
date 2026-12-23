@@ -1185,10 +1185,11 @@ impl Resolver<'_> {
         let mut inside = loops.clone();
         match &mut node.kind {
             UiKind::For { head, .. } => {
-                // `for tag in row.tags`, with `row` the row of a `for` above, and `for entry in prices.entries()`, of a
-                // value of the program, walk a value and not a flow.
+                // `for tag in row.tags`, with `row` the row of a `for` above, and `for entry in prices.entries()` or
+                // `for entry in shop.prices.entries()`, of a value of the program or of a module, walk a value and not a
+                // flow, which a module holds itself.
                 let (root, inner) = head.flow.split_once('.').unwrap_or((&head.flow, ""));
-                if loops.contains(root) || (!inner.is_empty() && self.names.has(root)) {
+                if loops.contains(root) || (!inner.is_empty() && self.names.has(root)) || inner.contains('.') {
                     head.flow.clear();
                     head.args.clear();
                 } else if !head.flow.is_empty() {

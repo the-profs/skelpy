@@ -3907,9 +3907,10 @@ impl<'a> Checker<'a> {
             } else {
                 // A map and a set say what they hold.
                 let of = match (want, &kind) {
-                    (Takes::Key | Takes::Item | Takes::Items, Some(kind)) => {
-                        format!(": {} here is {}", want.name(), show(kind))
-                    }
+                    (Takes::Key | Takes::Item | Takes::Items, Some(kind)) => match recv.map(|recv| &recv.kind) {
+                        Some(ExprKind::Name(held)) => format!(": {} of {held} is {}", want.name(), show(kind)),
+                        _ => format!(": {} here is {}", want.name(), show(kind)),
+                    },
                     _ => String::new(),
                 };
                 let all: Vec<&str> = wants.iter().map(|one| one.name()).collect();

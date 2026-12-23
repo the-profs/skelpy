@@ -1,0 +1,18 @@
+shared prices: Map[Text, Int] = [:]
+shared open: Set[Id] = Set.of([])
+shared count = 0
+
+effect opens(k: Text) {
+  allow anyone
+  open[caller] <- true
+}
+
+effect part(k: Text) {
+  allow anyone
+  prices[k].cents <- 3
+}
+
+effect less(k: Text) {
+  allow anyone
+  drop count
+}

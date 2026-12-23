@@ -365,7 +365,9 @@ impl World {
                 self.written(root, Value::List(next), Touched::Rows(vec![slot]));
             }
             Shape::Whole => {
-                self.note_filed(&value);
+                if !value.is_table() {
+                    self.note_filed(&value);
+                }
                 // In a domain, its rows are written whole, and put back among the others'.
                 if let Some((merged, slots)) = self.whole_in_domain(root, &value)? {
                     self.written(root, merged, Touched::Rows(slots));

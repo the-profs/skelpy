@@ -1,4 +1,4 @@
-//! What a window is sent of a list of rows that changed: the rows new or changed, the keys of those gone, and where the
+//! What a window is sent of a list of rows that changed, or of a map or a set (`entry_delta`): the rows new or changed, the keys of those gone, and where the
 //! rows go when it is not where the window would keep them, `{at?, drop, k: "delta", order?, place?, upsert}`.
 //!
 //! A window keeps its rows where they were, puts a new row last, and drops the rows of `drop`. A row put elsewhere, as
@@ -272,9 +272,68 @@ fn keyed<'v>(before: &[&'v Value], after: &[&'v Value]) -> Found<'v> {
     Found { drop, upsert, keys: rows.into_iter().map(|(key, _)| key).collect(), moved, added }
 }
 
-/// The rows a window holds after a delta: each row's key read once, and each row of the delta found by it.
+/// The delta from one map or set to another, `{drop, k: "delta", upsert}`: the keys gone, and each entry new or changed,
+/// a tuple of its key and its value, or what a set holds, at the cost of what the two do not share. None when they are
+/// not both maps or both sets.
+#[must_use]
+pub fn entry_delta(before: &Value, after: &Value) -> Option<Value> {
+    let (mut drop, mut upsert) = (Vec::new(), Vec::new());
+    match (before, after) {
+        (Value::Map(was), Value::Map(now)) => {
+            for (key, _, held) in now.changes_from(was, usize::MAX, |a, b| a == b)? {
+                match held {
+                    Some(held) => upsert.push(Value::Tuple(vec![key.value().clone(), held].into())),
+                    None => drop.push(key.value().clone()),
+                }
+            }
+        }
+        (Value::Set(was), Value::Set(now)) => {
+            for (key, _, held) in now.changes_from(was, usize::MAX, |(), ()| true)? {
+                if held.is_some() { &mut upsert } else { &mut drop }.push(key.value().clone());
+            }
+        }
+        _ => return None,
+    }
+    Some(delta_of(drop, upsert, Moves::None))
+}
+
+// A map or a set after a delta of it, changed in its place when nothing else holds it.
+fn apply_entry_delta(mut held: Value, delta: &Value) -> Value {
+    let list = |name: &str| delta.field(name).map(Value::items).into_iter().flat_map(List::iter);
+    for key in list("drop").cloned().filter_map(super::key::Key::of) {
+        match &mut held {
+            Value::Map(map) => *map = map.remove(&key),
+            Value::Set(set) => *set = set.remove(&key),
+            _ => {}
+        }
+    }
+    for entry in list("upsert") {
+        match (&mut held, entry) {
+            (Value::Map(map), Value::Tuple(entry)) => {
+                if let [key, value] = &entry[..]
+                    && let Some(key) = super::key::Key::of(key.clone())
+                {
+                    map.put(key, value.clone());
+                }
+            }
+            (Value::Set(set), key) => {
+                if let Some(key) = super::key::Key::of(key.clone()) {
+                    set.put(key, ());
+                }
+            }
+            _ => {}
+        }
+    }
+    held
+}
+
+/// The rows a window holds after a delta: each row's key read once, and each row of the delta found by it; or the map or
+/// the set it holds after one of those.
 #[must_use]
 pub fn apply_delta(current: Option<&Value>, delta: &Value) -> Value {
+    if let Some(held @ (Value::Map(_) | Value::Set(_))) = current {
+        return apply_entry_delta(held.clone(), delta);
+    }
     let held = current.map_or(List::empty(), Value::items);
     let empty = List::empty();
     let list = |name: &str| delta.field(name).map_or(empty, Value::items);

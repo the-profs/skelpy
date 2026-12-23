@@ -559,12 +559,21 @@ fn write_path(prog: &Program, path: &Path, expr: &Expr) -> Result<()> {
         }
         Step::Index(key) => {
             if !collection {
-                if is_map(prog, root) {
-                    return fail_help(
-                        &path.span,
-                        format!("{root} is a map, which is one value, and is written whole"),
-                        format!("{root} <- {root}.with({}, {})", show_expr(key), show_expr(expr)),
-                    );
+                if let Some(table) = table_of(prog, root) {
+                    let key = show_expr(key);
+                    return Err(if table == "Set" {
+                        CompileError::new(
+                            path.span.clone(),
+                            format!("{root} is a set, whose values have none of their own"),
+                        )
+                        .help(format!("{root} <- {root}.with({key}), or drop {root}[{key}]"))
+                    } else {
+                        CompileError::new(
+                            path.span.clone(),
+                            format!("an entry of {root} is one value, and is written whole"),
+                        )
+                        .help(format!("{root}[{key}] <- value"))
+                    });
                 }
                 return fail_help(
                     &path.span,
@@ -620,27 +629,25 @@ fn keyed_row(prog: &Program, root: &str, key: &Expr, name: &str, fields: &[Field
     Ok(())
 }
 
-// Whether a shared value is a map, by the kind it says or how it starts.
-fn is_map(prog: &Program, name: &str) -> bool {
-    prog.shared_of(name).is_some_and(|shared| {
-        matches!(shared.init.kind, ExprKind::Entries(_)) || shared.ty.as_ref().is_some_and(|ty| ty.name == "Map")
-    })
+/// Whether a shared value is a map or a set, `Map` or `Set`, by the kind it says or how it starts.
+pub fn table_of(prog: &Program, name: &str) -> Option<&'static str> {
+    let shared = prog.shared_of(name)?;
+    let of = match (&shared.ty, &shared.init.kind) {
+        (Some(ty), _) => ty.name.as_str(),
+        (None, ExprKind::Entries(_)) => "Map",
+        (None, ExprKind::Method { recv, name, .. }) if name == "of" => match &recv.kind {
+            ExprKind::Name(kind) => kind.as_str(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    ["Map", "Set"].into_iter().find(|table| *table == of)
 }
 
 fn drop_path(prog: &Program, path: &Path) -> Result<()> {
-    if let [Step::Index(key)] = path.steps.as_slice()
-        && is_map(prog, &path.root)
-    {
-        let root = &path.root;
-        return fail_help(
-            &path.span,
-            format!("{root} is a map, which is one value, and is written whole"),
-            format!("{root} <- {root}.without({})", show_expr(key)),
-        );
-    }
     let list = prog.shared_of(&path.root).is_some_and(|shared| matches!(shared.init.kind, ExprKind::List(_)));
     if !list || path.steps.len() != 1 || !matches!(path.steps[0], Step::Index(_)) {
-        return fail_help(&path.span, "a drop names a row of a collection", "drop rows[id]");
+        return fail_help(&path.span, "a drop names a row of a collection, or an entry of a map", "drop rows[id]");
     }
     Ok(())
 }

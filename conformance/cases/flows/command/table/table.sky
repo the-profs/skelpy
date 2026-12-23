@@ -1,0 +1,73 @@
+shared prices: Map[Text, Int] = ["tea": 250, "cocoa": 400]
+shared open: Set[Text] = Set.of(["tea"])
+shared said: Map[Text, Option[Int]] = [:]
+shared bare = ["a": 1]
+
+effect price(product: Text, cents: Int) {
+  allow anyone
+  prices[product] <- cents
+}
+
+effect remove(product: Text) {
+  allow anyone
+  drop prices[product]
+  drop open[product]
+}
+
+effect sell(product: Text) {
+  allow anyone
+  open <- open.with(product)
+}
+
+effect say(product: Text, cents: Option[Int]) {
+  allow anyone
+  said[product] <- cents
+}
+
+effect all(products: List[Text]) {
+  allow anyone
+  for product in products limit 10 { prices[product] <- 1 }
+  bare["b"] <- 2
+}
+
+effect fill(from: Int) {
+  allow anyone
+  prices <- prices + Map.of([("{from}", from), ("{from + 1}", from), ("{from + 2}", from)])
+}
+
+effect same(product: Text) {
+  allow anyone
+  if prices[product] is some(cents) { prices[product] <- cents }
+}
+
+pure price_of(product: Text) -> Int { if prices[product] is some(cents) { cents } else { 0 } }
+
+test "an entry is written and taken away" {
+  session anna
+  price("tea", 300) as anna
+  price("chai", 10) as anna
+  expect price_of("tea") == 300
+  expect price_of("chai") == 10
+  expect prices.length() == 3
+  remove("tea") as anna
+  expect prices["tea"] is none
+  expect not open.has("tea")
+  remove("tea") as anna
+  expect prices.length() == 2
+}
+
+test "an entry may hold none" {
+  session anna
+  say("tea", none) as anna
+  expect said.has("tea")
+  say("tea", some(4)) as anna
+  expect said.length() == 1
+}
+
+test "each of a list" {
+  session anna
+  all(["a", "b", "tea"]) as anna
+  expect prices.length() == 4
+  expect price_of("tea") == 1
+  expect bare.length() == 2
+}
