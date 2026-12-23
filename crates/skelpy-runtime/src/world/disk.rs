@@ -18,11 +18,11 @@ use crate::log::takeover::{key_bytes, take_over};
 use skelpy_core::check::program::Program;
 use skelpy_core::check::schema::{RecordHeader, schema_header};
 use skelpy_core::log::checkpoint::{CheckpointData, checkpoint_of, checkpoint_value};
+use skelpy_core::log::earlier::Earlier;
 use skelpy_core::log::event::{Event, LOG_FORMAT, event_from, event_value, int_of, record, text_of};
 use skelpy_core::log::frame::frame_kind;
 use skelpy_core::log::kinds::kind_hashes;
 use skelpy_core::log::rename::rename_event;
-use skelpy_core::log::times::Times;
 use skelpy_core::log::why::{value_path, why_history};
 use skelpy_core::value::codec;
 use skelpy_core::value::personal::{redact, subjects};
@@ -835,7 +835,7 @@ impl World {
     fn cleared_base(&self, redacted: &[(i64, Value)]) -> Result<Vec<(u64, Value)>, String> {
         let Some(disk) = &self.disk else { return Ok(Vec::new()) };
         let mut out: Vec<(u64, Event)> = Vec::new();
-        let times = Times::of(&self.prog);
+        let earlier = Earlier::of(&self.prog);
         for (seq, id) in redacted {
             let Ok(at) = u64::try_from(*seq) else { continue };
             let place = if let Some(place) = out.iter().position(|(held, _)| *held == at) {
@@ -844,7 +844,7 @@ impl World {
                 let Some(frame) = disk.store.event(at).map_err(trouble(&disk.path))? else { continue };
                 let opened = open_value(&frame, &self.keys, *seq).map_err(|Sealed(why)| why)?;
                 let event = rename_event(&self.prog.renames, &event_from(&opened));
-                out.push((at, times.event(event)));
+                out.push((at, earlier.event(event)));
                 out.len() - 1
             };
             let event = &mut out[place].1;

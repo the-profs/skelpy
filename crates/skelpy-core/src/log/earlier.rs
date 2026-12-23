@@ -1,7 +1,8 @@
-//! The times of a log written before a `Time` was a kind of its own, which hold them as the whole numbers of their
-//! milliseconds. The log is not written again (rule 4); each time it is read, a whole number where the program says a
-//! `Time` is, or a step of a `migrate` that reads the row says one was, is read as the time it is. A log that has none
-//! of them reads as it is, at the cost of a look at the records that hold one.
+//! What a log written before format 6 holds otherwise than one written now: a time as the whole number of its
+//! milliseconds, from before a `Time` was a kind of its own, and what an `Option` holds, `some(4)`, as itself, `4`. The
+//! log is not written again (rule 4); each time it is read, a whole number where the program says a `Time` is, or a step
+//! of a `migrate` that reads the row says one was, is read as the time it is, and a value where one says an `Option` is,
+//! as `some` of it. A log that has neither reads as it is, at the cost of a look at the records that hold one.
 
 use super::checkpoint::CheckpointData;
 use super::event::{Event, text_of};
@@ -12,56 +13,59 @@ use crate::value::{Rec, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// Where a program's times are: in the records of each version, in what it shares, and in what its effects take and
-/// give.
-pub struct Times<'p> {
+// The fields of a record, each with its kind.
+type Fields<'p> = Vec<(&'p str, &'p SType)>;
+
+/// Where a program's times and options are: in the records of each version, in what it shares, and in what its effects
+/// take and give.
+pub struct Earlier<'p> {
     prog: &'p Program,
-    /// The records of any version that hold a time, or a record that does.
-    dated: HashSet<&'p str>,
+    /// Of each record that holds one in any version, or a record that does, the fields that do, by the version, each
+    /// with its kind.
+    fields: HashMap<&'p str, HashMap<i64, Fields<'p>>>,
 }
 
-impl<'p> Times<'p> {
-    /// Where the times of a program are.
+impl<'p> Earlier<'p> {
+    /// Where the times and the options of a program are.
     #[must_use]
-    pub fn of(prog: &'p Program) -> Times<'p> {
-        let kinds: Vec<(&str, &SType)> = prog
-            .records
-            .keys()
-            .filter_map(|name| prog.record(name))
-            .flat_map(|record| record.fields.iter().map(|field| (record.name.as_str(), &field.ty)))
-            .chain(prog.made.iter().flat_map(|((name, _), fields)| fields.iter().map(|(_, ty)| (name.as_str(), ty))))
-            .collect();
-        let mut dated: HashSet<&str> = HashSet::new();
+    pub fn of(prog: &'p Program) -> Earlier<'p> {
+        let now = prog.records.keys().filter_map(|name| prog.record(name)).map(|record| {
+            let fields: Fields = record.fields.iter().map(|field| (field.name.as_str(), &field.ty)).collect();
+            (record.name.as_str(), prog.version.get(&record.name).copied().unwrap_or(1), fields)
+        });
+        let made = prog.made.iter().map(|((name, version), fields)| {
+            (name.as_str(), *version, fields.iter().map(|(name, ty)| (name.as_str(), ty)).collect())
+        });
+        // The program's own version of a record is the one it declares, and not one a step says it makes.
+        let versions: Vec<(&str, i64, Fields)> = made.chain(now).collect();
+        let mut held: HashSet<&str> = HashSet::new();
         // A record that holds one that holds a time holds a time.
         loop {
-            let before = dated.len();
-            for (name, ty) in &kinds {
-                if !dated.contains(name) && holds(ty, &dated) {
-                    dated.insert(name);
+            let before = held.len();
+            for (name, _, fields) in &versions {
+                if !held.contains(name) && fields.iter().any(|(_, ty)| holds(ty, &|name| held.contains(name))) {
+                    held.insert(name);
                 }
             }
-            if dated.len() == before {
-                return Times { prog, dated };
+            if held.len() == before {
+                break;
             }
         }
-    }
-
-    // The kinds of the fields of a record at a version; none for a version the program knows nothing of.
-    fn fields(&self, name: &str, version: i64) -> Vec<(&'p str, &'p SType)> {
-        let prog = self.prog;
-        if version == prog.version.get(name).copied().unwrap_or(1) {
-            return prog
-                .record(name)
-                .map(|record| record.fields.iter().map(|field| (field.name.as_str(), &field.ty)).collect())
-                .unwrap_or_default();
+        let mut fields: HashMap<&str, HashMap<i64, Fields>> = HashMap::new();
+        for (name, version, mut found) in versions {
+            if held.contains(name) {
+                found.retain(|(_, ty)| holds(ty, &|name| held.contains(name)));
+                fields.entry(name).or_default().insert(version, found);
+            }
         }
-        prog.made
-            .get(&(name.to_string(), version))
-            .map(|fields| fields.iter().map(|(name, ty)| (name.as_str(), ty)).collect())
-            .unwrap_or_default()
+        Earlier { prog, fields }
     }
 
-    // A value of a kind, when it is known, with its times read as times; none when there is none to read.
+    fn holds(&self, ty: &SType) -> bool {
+        holds(ty, &|name| self.fields.contains_key(name))
+    }
+
+    // A value of a kind, when it is known, read as one written now; none when it is that already.
     fn read(&self, value: &Value, ty: Option<&SType>, schema: &HashMap<&str, i64>) -> Option<Value> {
         // A copy and a person's value are of the kind of what they hold.
         let ty = ty.and_then(|ty| match ty.name.as_str() {
@@ -70,10 +74,16 @@ impl<'p> Times<'p> {
         });
         // The kind of each of what a list or an `Option` holds.
         let inner = ty.and_then(|ty| ty.args.first());
+        if ty.is_some_and(|ty| ty.name == "Option")
+            && !matches!(value, Value::Some(_) | Value::None | Value::Forgotten | Value::Personal(_))
+        {
+            let held = self.read(value, inner, schema).unwrap_or_else(|| value.clone());
+            return Some(Value::Some(Arc::new(held)));
+        }
         match value {
             Value::Int(at) if ty.is_some_and(|ty| ty.name == "Time") => Some(Value::Time(*at)),
             Value::List(_) => {
-                if inner.is_some_and(|inner| !holds(inner, &self.dated)) {
+                if inner.is_some_and(|inner| !self.holds(inner)) {
                     return None;
                 }
                 value.map_changed(&mut |item| self.read(item, inner, schema))
@@ -85,31 +95,38 @@ impl<'p> Times<'p> {
                     Some((name, version)) => (&**name, *version),
                     None => (ty.map_or("", |ty| ty.name.as_str()), 0),
                 };
-                if !self.dated.contains(name) {
-                    return None;
-                }
+                let versions = self.fields.get(name)?;
                 let now = || self.prog.version.get(name).copied().unwrap_or(1);
                 let version = if version > 0 { version } else { schema.get(name).copied().unwrap_or_else(now) };
-                let fields = self.fields(name, version);
-                self.read_fields(rec, schema, |field| fields.iter().find(|(name, _)| *name == field).map(|(_, ty)| *ty))
+                // Of a version the program knows nothing of, nothing is.
+                let fields = versions.get(&version)?.iter();
+                let places = fields.filter_map(|(field, ty)| Some((rec.shape().position(field)?, *ty)));
+                self.read_places(rec, schema, places)
             }
             _ => None,
         }
     }
 
-    fn read_fields<'k>(
+    // A record with the values at these places read, each of its kind.
+    fn read_places<'k>(
         &self,
         rec: &Rec,
         schema: &HashMap<&str, i64>,
-        kind: impl Fn(&str) -> Option<&'k SType>,
+        places: impl Iterator<Item = (usize, &'k SType)>,
     ) -> Option<Value> {
         let mut values: Option<Vec<Value>> = None;
-        for (at, (field, value)) in rec.iter().enumerate() {
-            if let Some(next) = self.read(value, kind(field), schema) {
+        for (at, ty) in places {
+            if let Some(next) = self.read(&rec.values()[at], Some(ty), schema) {
                 values.get_or_insert_with(|| rec.values().to_vec())[at] = next;
             }
         }
         values.map(|values| Value::Rec(rec.with_values(values.into_iter())))
+    }
+
+    // What was before a write and after it, each of a kind.
+    fn read_change(&self, change: &Rec, ty: Option<&SType>, schema: &HashMap<&str, i64>) -> Option<Value> {
+        let places = ["before", "after"].into_iter().filter_map(|side| change.shape().position(side)).zip([ty; 2]);
+        self.read_places(change, schema, places.filter_map(|(at, ty)| Some((at, ty?))))
     }
 
     // Arguments of an effect, each of the kind of its parameter.
@@ -125,27 +142,30 @@ impl<'p> Times<'p> {
     // A write of a shared value: its rows, what was before it and after, or itself.
     fn read_write(&self, name: &str, value: &Value, schema: &HashMap<&str, i64>) -> Option<Value> {
         let ty = self.prog.kept.get(name);
-        let each = |rec: &Rec, ty: Option<&SType>| self.read_fields(rec, schema, |_| ty);
         match value {
             Value::Rec(rec) if is_row_patch(value) => {
                 let row = ty.and_then(|ty| ty.args.first());
-                if row.is_some_and(|row| !holds(row, &self.dated)) {
+                if row.is_some_and(|row| !self.holds(row)) {
                     return None;
                 }
                 let (at, rows) =
                     rec.iter().enumerate().find_map(|(at, (key, rows))| (**key == *"rows").then_some((at, rows)))?;
-                let next =
-                    rows.map_changed(&mut |item| if let Value::Rec(rec) = item { each(rec, row) } else { None })?;
+                let next = rows.map_changed(&mut |item| match item {
+                    Value::Rec(rec) => self.read_change(rec, row, schema),
+                    _ => None,
+                })?;
                 let mut values = rec.values().to_vec();
                 values[at] = next;
                 Some(Value::Rec(rec.with_values(values.into_iter())))
             }
-            Value::Rec(rec) if rec.ty().is_none() && rec.len() == 2 && rec.get("after").is_some() => each(rec, ty),
+            Value::Rec(rec) if rec.ty().is_none() && rec.len() == 2 && rec.get("after").is_some() => {
+                self.read_change(rec, ty, schema)
+            }
             other => self.read(other, ty, schema),
         }
     }
 
-    /// An event with its times read as times.
+    /// An event, read as one written now.
     #[must_use]
     pub fn event(&self, mut event: Event) -> Event {
         let versions = Arc::clone(&event.schema);
@@ -191,7 +211,7 @@ impl<'p> Times<'p> {
         event
     }
 
-    /// A checkpoint with its times read as times.
+    /// A checkpoint, read as one written now.
     #[must_use]
     pub fn checkpoint(&self, mut data: CheckpointData) -> CheckpointData {
         let versions = data.schema.clone();
@@ -219,17 +239,21 @@ impl<'p> Times<'p> {
     }
 }
 
-// Whether a kind holds a time, or a record that does.
-fn holds(ty: &SType, dated: &HashSet<&str>) -> bool {
-    ty.name == "Time" || dated.contains(ty.name.as_str()) || ty.args.iter().any(|arg| holds(arg, dated))
+// Whether a kind holds a time or an option, or a record that does.
+fn holds(ty: &SType, record: &impl Fn(&str) -> bool) -> bool {
+    ty.name == "Time" || ty.name == "Option" || record(&ty.name) || ty.args.iter().any(|arg| holds(arg, record))
 }
 
-/// A value as the hash of a message's arguments holds it, a time as the whole number it was before it was a kind of its
-/// own, so a message an earlier build sent is known by its hash; none when it holds no time.
+/// A value as the hash of a message's arguments holds it, written as before format 6, so a message an earlier build sent
+/// is known by its hash: a time as a whole number, and what an `Option` holds as itself, unless it is another's `none` or
+/// `some`; none when it is so already.
 #[must_use]
-pub fn undated(value: &Value) -> Option<Value> {
+pub fn as_before(value: &Value) -> Option<Value> {
     match value {
         Value::Time(at) => Some(Value::Int(*at)),
-        other => other.map_changed(&mut undated),
+        Value::Some(held) if !matches!(**held, Value::None | Value::Some(_)) => {
+            Some(as_before(held).unwrap_or_else(|| Value::clone(held)))
+        }
+        other => other.map_changed(&mut as_before),
     }
 }

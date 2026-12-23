@@ -148,7 +148,7 @@ Each item of `schedule` is a record whose `op` says what it is:
 
 | `op` | Fields |
 | --- | --- |
-| `after` | `name`, the effect; `args`; `at`, when it is due, in milliseconds since 1970; for one without a key, `job`, its place among those the event sends; and, for a message with a key, `key`, the effect and the key the program gave it, `name\|key`; `hash`, which tells two messages with one key apart, the SHA-256, as hex, of the bytes of the list of its arguments, each person's value in them written as a text, the HMAC-SHA-256, as hex, of the bytes of the value it holds, keyed with the 64 hex digits of the person's key, and each `Time`, wherever in them it is, a person's among them, written as an `int`, its milliseconds since 1970, so that a message sent by a build before format 6 is known by its hash; `by`, which call sent it, the first 16 hex digits of the hash, made in the same way, of the name of its effect and the list of what the event keeps of its arguments; `from`, the log that sent it; `undo` and `undoArgs`, its `else`; and `then` and `thenArgs`, its `then`, when it has one. A write to a database adds `db`, the connection, and `sql`, the statement. `tenant`, in a program with a tenant, is the organisation it runs in |
+| `after` | `name`, the effect; `args`; `at`, when it is due, in milliseconds since 1970; for one without a key, `job`, its place among those the event sends; and, for a message with a key, `key`, the effect and the key the program gave it, `name\|key`; `hash`, which tells two messages with one key apart, the SHA-256, as hex, of the bytes of the list of its arguments, each person's value in them written as a text, the HMAC-SHA-256, as hex, of the bytes of the value it holds, keyed with the 64 hex digits of the person's key, and, wherever in them they are, a person's among them, each `Time` written as an `int`, its milliseconds since 1970, and each `some` as what it holds, unless that is a `none` or a `some`, so that a message sent by a build before format 6 is known by its hash; `by`, which call sent it, the first 16 hex digits of the hash, made in the same way, of the name of its effect and the list of what the event keeps of its arguments; `from`, the log that sent it; `undo` and `undoArgs`, its `else`; and `then` and `thenArgs`, its `then`, when it has one. A write to a database adds `db`, the connection, and `sql`, the statement. `tenant`, in a program with a tenant, is the organisation it runs in |
 | `again` | `key` and `by`: a call that wrote something names a message sent before with the same arguments, which is not sent again, and is the last to have used the key. A call whose `by` is that of the last to use every key it names is that call made again, is answered as it was, and has no event |
 | `ran` | `seq` and `ord`: this event ran, or handed to another node, the job of `after` without a key that the event `seq` sent as its `job` `ord` |
 | `stop` | `name` and `args`: the jobs of `after` without a key, of that effect with those arguments, are not run |
@@ -165,10 +165,12 @@ Each argument in `args`, `undoArgs`, and `thenArgs` that a `personal` parameter 
 A message is settled by the event that runs it, or an `ack`: its `gate` says the message's key. A message with a key and
 other arguments than one before it of that key is a conflict, and settled under `~`, the hash, `:`, and the key.
 
-### The times of a log written before
+### The times and the options of a log written before
 
 A build before format 6 wrote a `Time` as an `int`, its milliseconds since 1970, and a log it wrote keeps them so: it is
-not written again for them. Each time it is read, an `int` is read as the `Time` it is where the program says one is:
+not written again for them. What an `Option` holds it wrote as itself, `4`, where `some(4)` is written now, as well as
+`some`. Each time it is read, an `int` is read as the `Time` it is where the program says one is, and a value that is
+not `none`, `some`, or `forgotten`, as `some` of it where the program says an `Option` is:
 
 - in the arguments of an event, and of what it sends, its `undoArgs` and `thenArgs` among them, by the kind of each
   parameter of the effect; and in `result`, by the kind of what the effect gives;
@@ -179,7 +181,7 @@ not written again for them. Each time it is read, an `int` is read as the `Time`
 - in what a list, an `Option`, a copy, or a person's value holds, by the kind of what it holds;
 - and in a checkpoint, in `shared`, `pending`, and `outbox`, in the same way.
 
-An `int` of a field of a version the program knows nothing of stays an `int`, and so does each time the log itself says:
+A value of a field of a version the program knows nothing of stays as it is, and so does each time the log itself says:
 `time`, `at`, and the hours of `gateHours` are `int`s in every format.
 
 ### A person's value
@@ -508,4 +510,4 @@ only, and took over a lock whose process was gone.
 | 3 | The salt, which makes a frame sum right in its place only; the people's keys kept in the log, and their values as they are |
 | 4 | Each person's value sealed with their key, which is kept apart, in the keys; a value kept for a time sealed with the key of its day |
 | 5 | The archive of a store, sealed by its chain, which the root anchors |
-| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md), and the kinds of time and of data, bytes 20 to 27: a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tuple, a map, and a set, whose earlier times are whole numbers ([how they are read](#the-times-of-a-log-written-before)); the people of the devices as frames; the kinds in the root; the first event a key seals; and what a checkpoint says of its format, of the hours calls were answered in, and of the messages sent; what a call was given, gave back, and was answered kept as the values of the people it wrote of, which a log written before is written again for ([how](#a-call-kept-as-it-was)); and the job each event of the clock ran. A build writes a log in it from the first event it writes there, and a build of an earlier format then refuses the log as newer |
+| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md), and the kinds of time and of data, bytes 20 to 27: a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tuple, a map, and a set, whose earlier times are whole numbers ([how they are read](#the-times-and-the-options-of-a-log-written-before)); the people of the devices as frames; the kinds in the root; the first event a key seals; and what a checkpoint says of its format, of the hours calls were answered in, and of the messages sent; what a call was given, gave back, and was answered kept as the values of the people it wrote of, which a log written before is written again for ([how](#a-call-kept-as-it-was)); and the job each event of the clock ran. A build writes a log in it from the first event it writes there, and a build of an earlier format then refuses the log as newer |

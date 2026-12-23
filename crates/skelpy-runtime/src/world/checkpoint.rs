@@ -5,9 +5,9 @@
 use super::World;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
+use skelpy_core::log::earlier::Earlier;
 use skelpy_core::log::event::{Crossing, Event, LOG_FORMAT, PendingJob, text_of};
 use skelpy_core::log::rename::{rename_answered, rename_cross_key, rename_gate_key, rename_job_key, rename_value};
-use skelpy_core::log::times::Times;
 use skelpy_core::ordered::Ordered;
 use skelpy_core::value::Value;
 use std::collections::HashMap;
@@ -94,7 +94,7 @@ pub(crate) fn renamed(prog: &Program, start: &CheckpointData) -> CheckpointData 
         };
         out.every_last.insert(key, *at);
     }
-    Times::of(prog).checkpoint(out)
+    Earlier::of(prog).checkpoint(out)
 }
 
 /// What an event of the clock is a run of, as `every_last` keeps it: `job:` and the key of each job of `every` it says it

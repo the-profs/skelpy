@@ -35,6 +35,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
   - A condition is a `Bool`. `allow admins[caller]`, `if found`, `not found`, and `where row.done` of an `Option` do not compile, where they asked whether there was one: `some(false)`, a person kept out by a `Bool` that says so, was let in. The mistake says the two tests that say which is meant.
   - A value written where an `Option` of it is asked for is kept as `some(value)`, in a field, an argument, a result, a branch of an `if`, and an item of a list. It was kept as it was, and `is some` and `is none` were then both false of it.
   - A field of what may be missing is an `Option` of it when the program runs too: `orders[id].total is some(total)` did not hold for a row that is there. `orders[id].state is Paid` and `is` of a tag of any `Option` ask of what it holds, where they were false.
+  - A log written before keeps such values bare, and is read with `some` around each ([the log](docs/spec/log.md#the-times-and-the-options-of-a-log-written-before)).
   - A window sends an `Option` as `none` or `some`, as it always has; the bare value is refused.
 - An effect that says what it gives, `-> Int`, gives it on every way through that does not reject, or does not compile. The call was answered with nothing on the others.
 - An amount is shown, sent, and read with the digits its currency has, as ISO 4217 says: `100 jpy` is `JPY 100` and `1500 kwd` `KWD 1.500`, where every currency had two.
@@ -56,7 +57,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
   - `now - t` is a `Duration`. `now - t > 10.min` stays as it is; where an `Int` is asked for, it is divided, `(now - t) / 1.ms` for the milliseconds and `(now - t) / 1.min` for the minutes. A field that kept such a length is a `Duration`, by a `migrate`, or stays an `Int` and is written so.
   - A `Time` is not compared with a number, given one, or started at `0`: `(t - Time.epoch) / 1.ms` is its milliseconds, `Time.epoch + n * 1.ms` the time of `n` of them.
   - A text shows a `Time` as `2026-12-23T11:12:00.000Z`, where it showed `1766488320000`, and so `skelpy call` prints one. In JSON and in a screen's address it is its milliseconds, as before.
-  - The log is not written again for them: the times it holds as whole numbers are read as `Time`s where the program, or a step of a `migrate`, says one is ([the log](docs/spec/log.md#the-times-of-a-log-written-before)).
+  - The log is not written again for them: the times it holds as whole numbers are read as `Time`s where the program, or a step of a `migrate`, says one is ([the log](docs/spec/log.md#the-times-and-the-options-of-a-log-written-before)).
 - `Date`, `Duration`, `Zoned`, `Bytes`, `Map`, and `Set` are kinds of the language, and a record, an enum, a view, or a message no longer takes one of these names. `record Holiday was Date` keeps the rows of a log under the old one.
 - A `DATE` column of a database is a day and no instant, and is no longer read as a `Time`: its field is a `Date`.
 - A time a database keeps without its zone, a `timestamp` of PostgreSQL or a `DATETIME` of MySQL, is no longer read as a `Time`, which took it for one of UTC and which `skelpy check --db` refused already: it is read as `at time zone 'UTC'`, or kept as a `timestamptz` or a `TIMESTAMP`.

@@ -1,7 +1,7 @@
 //! An event of the log (docs/spec/log.md, "An event"), the messages it sends and the jobs it leaves waiting, read from
 //! its value and written back to one.
 
-use super::times::undated;
+use super::earlier::as_before;
 use crate::hash::sha256_hex;
 use crate::value::codec::encode_list;
 use crate::value::list::List;
@@ -248,8 +248,8 @@ pub fn args_hash(args: &[Value], seal: Option<&dyn Fn(&Value) -> Value>) -> Stri
             let canonical: Vec<Value> = args.iter().map(|arg| canonical(arg.clone(), seal)).collect();
             encode_list(&canonical)
         }
-        _ if args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Time(_)))) => {
-            encode_list(&args.iter().map(|arg| undated(arg).unwrap_or_else(|| arg.clone())).collect::<Vec<_>>())
+        _ if args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Time(_) | Value::Some(_)))) => {
+            encode_list(&args.iter().map(|arg| as_before(arg).unwrap_or_else(|| arg.clone())).collect::<Vec<_>>())
         }
         _ => encode_list(args),
     };

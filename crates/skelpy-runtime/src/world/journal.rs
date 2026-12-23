@@ -12,6 +12,7 @@ use skelpy_core::check::schema::{RecordHeader, schema_problems};
 use skelpy_core::check::types::is_kind;
 use skelpy_core::check::value_kind::{argument_error, kind_error};
 use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
+use skelpy_core::log::earlier::Earlier;
 use skelpy_core::log::event::{
     CROSS, Event, LOG_FORMAT, PendingJob, carried_key, event_from, foreign_deliveries, forgotten_by, int_of,
     replay_pending, text_of,
@@ -22,7 +23,6 @@ use skelpy_core::log::outbox::{Outbox, fold_crossings};
 use skelpy_core::log::rename::{Renames, rename_event, rename_field};
 use skelpy_core::log::rows::{RowFold, is_row_patch};
 use skelpy_core::log::sent::Sent;
-use skelpy_core::log::times::Times;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::syntax::show::show_type;
 use skelpy_core::value::Value;
@@ -1000,10 +1000,10 @@ pub(crate) fn events_of(
     keys: &crate::log::keys::Keys,
 ) -> Result<Vec<Event>, Vec<String>> {
     let mut events = Vec::with_capacity(frames.len());
-    let times = Times::of(prog);
+    let earlier = Earlier::of(prog);
     for frame in frames.iter().filter(|value| frame_kind(value).is_empty()) {
         let opened = open_value(frame, keys, int_of(frame, "seq")).map_err(|Sealed(why)| vec![why])?;
-        events.push(times.event(rename_event(&prog.renames, &event_from(&opened))));
+        events.push(earlier.event(rename_event(&prog.renames, &event_from(&opened))));
     }
     Ok(events)
 }

@@ -4,6 +4,7 @@
 //! bytes are kept, and how they are written, is the runtime's.
 
 pub mod checkpoint;
+pub mod earlier;
 pub mod event;
 pub mod frame;
 pub mod kinds;
@@ -12,5 +13,4 @@ pub mod rename;
 pub mod rows;
 pub mod sent;
 pub mod sqlite;
-pub mod times;
 pub mod why;

@@ -1,11 +1,12 @@
-//! The times of a log written before a `Time` was a kind of its own (docs/spec/log.md): whole numbers, read as times
-//! wherever the program, or a step of its migrations, says one is, and left as numbers everywhere else.
+//! What a log written before format 6 holds otherwise (docs/spec/log.md): times as whole numbers and what an `Option`
+//! holds as itself, read as times and as `some` wherever the program, or a step of its migrations, says one is, and left
+//! as they are everywhere else.
 
 use skelpy_core::check::compile::compile;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::checkpoint::CheckpointData;
+use skelpy_core::log::earlier::{Earlier, as_before};
 use skelpy_core::log::event::{Crossing, Event, PendingJob, args_hash, event_from, record};
-use skelpy_core::log::times::{Times, undated};
 use skelpy_core::syntax::parser::parse;
 use skelpy_core::value::{Personal, Rec, Value};
 use std::sync::Arc;
@@ -16,6 +17,8 @@ const PROGRAM: &str = "record Hold {
   n: Int
   seen: List[Time]
   until: Option[Time]
+  note: Option[Text]
+  twice: Option[Option[Int]]
   personal born of id: Time
 }
 
@@ -40,7 +43,7 @@ effect hold(id: Id, at: Time, count: Int, all: List[Time]) -> Time {
 migrate Hold 1 -> 2 (id: Id, when: Time, n: Int) { Hold { id: id, start: when, n: n } }
 
 migrate Hold 2 -> 3 {
-  Hold { id: id, made: start, n: n, seen: [], until: none, born: start }
+  Hold { id: id, made: start, n: n, seen: [], until: none, note: none, twice: none, born: start }
 }
 ";
 
@@ -79,6 +82,8 @@ fn hold(n: u8) -> Value {
             ("n", Value::Int(7)),
             ("seen", list(vec![at(2), at(3)])),
             ("until", some(at(4))),
+            ("note", some(Value::text("later"))),
+            ("twice", some(some(Value::Int(3)))),
             ("born", Value::Personal(Arc::new(born))),
         ],
     )
@@ -128,27 +133,28 @@ fn event() -> Event {
 }
 
 fn before(value: &Value) -> Value {
-    undated(value).unwrap_or_else(|| value.clone())
+    as_before(value).unwrap_or_else(|| value.clone())
 }
 
 #[test]
-fn an_event_of_before_is_read_with_its_times() {
+fn an_event_of_before_is_read_as_one_of_now() {
     let prog = program();
-    let times = Times::of(&prog);
+    let earlier = Earlier::of(&prog);
     let now = event();
     let mut was = now.clone();
     for part in [&mut was.args, &mut was.result, &mut was.writes, &mut was.schedule] {
         *part = before(part);
         assert!(!part.any(&|held| matches!(held, Value::Time(_))));
+        assert!(!part.any(&|held| matches!(held, Value::Some(held) if matches!(**held, Value::Text(_)))));
     }
     assert_ne!(was, now);
-    assert_eq!(times.event(was), now);
-    // An event that has its times is itself.
-    assert_eq!(times.event(now.clone()), now);
+    assert_eq!(earlier.event(was), now);
+    // An event of now is itself.
+    assert_eq!(earlier.event(now.clone()), now);
 }
 
 #[test]
-fn a_checkpoint_of_before_is_read_with_its_times() {
+fn a_checkpoint_of_before_is_read_as_one_of_now() {
     let prog = program();
     let mut now = CheckpointData::default();
     now.schema.insert("Hold", 3);
@@ -188,7 +194,7 @@ fn a_checkpoint_of_before_is_read_with_its_times() {
     {
         *args = args.iter().map(before).collect();
     }
-    let read = Times::of(&prog).checkpoint(was);
+    let read = Earlier::of(&prog).checkpoint(was);
     assert!(read.shared.iter().eq(now.shared.iter()));
     assert_eq!((read.pending, read.outbox), (now.pending, now.outbox));
 }

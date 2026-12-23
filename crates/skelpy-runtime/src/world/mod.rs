@@ -44,10 +44,10 @@ use session::Sessions;
 use skelpy_core::check::program::Program;
 use skelpy_core::eval::Stop;
 use skelpy_core::eval::machine::Machine;
+use skelpy_core::log::earlier::as_before;
 use skelpy_core::log::event::{Event, args_hash};
 use skelpy_core::log::outbox::Outbox;
 use skelpy_core::log::sent::Sent;
-use skelpy_core::log::times::undated;
 use skelpy_core::value::personal::{Forgotten, Marks, people_of};
 use skelpy_core::value::{Value, codec};
 use std::collections::{HashMap, HashSet};
@@ -788,7 +788,7 @@ pub(crate) fn hash_args(keys: &mut Keys, args: &[Value], at: i64) -> String {
         // A value of several people is hashed with the keys of each, in their order.
         let key: String =
             people_of(&personal.subject).iter().filter_map(|one| sealed.get(&one.key()).map(String::as_str)).collect();
-        let value = undated(&personal.value);
+        let value = as_before(&personal.value);
         let bytes = codec::encode(value.as_ref().unwrap_or(&personal.value)).unwrap_or_default();
         let tag = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes()), &bytes);
         Value::text(skelpy_core::value::hex(tag.as_ref()))
