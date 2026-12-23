@@ -13,7 +13,8 @@ use skelpy_core::check::types::is_kind;
 use skelpy_core::check::value_kind::argument_error;
 use skelpy_core::log::checkpoint::CheckpointData;
 use skelpy_core::log::event::{
-    CROSS, Event, LOG_FORMAT, PendingJob, carried_key, event_from, foreign_deliveries, int_of, replay_pending, text_of,
+    CROSS, Event, LOG_FORMAT, PendingJob, carried_key, event_from, foreign_deliveries, forgotten_by, int_of,
+    replay_pending, text_of,
 };
 use skelpy_core::log::frame::{Damage, Scanned, frame_kind, framed, legacy_frames, scan_frames};
 use skelpy_core::log::outbox::{Outbox, fold_crossings};
@@ -209,6 +210,9 @@ impl World {
             .cloned()
             .chain(start.map(|start| start.forget_done.clone()).unwrap_or_default())
             .collect();
+        // Whom the events forgot, whether or not the stop of a process left the root to say it: what they gave since is
+        // found again below.
+        self.st.forget_done.extend(events.iter().flat_map(forgotten_by));
         self.deliveries = foreign_deliveries(&events, start.map_or(&[], |start| &start.deliveries));
         if let Some(start) = start {
             for (key, sets) in start.released.iter() {
@@ -236,7 +240,7 @@ impl World {
         self.base = start.map(|start| Base {
             count: start.events,
             seq: start.seq,
-            marks: start.marks.iter().map(|(subject, places)| (subject.to_string(), places.clone())).collect(),
+            marks: self.opening_marks(start),
             every_last: start.every_last.iter().map(|(key, at)| (key.to_string(), *at)).collect(),
         });
         self.st.log = events;
@@ -249,6 +253,22 @@ impl World {
                 .unwrap_or(self.st.time);
             self.every[at].due_after(&self.c, last);
         }
+    }
+
+    // Where each person's values are in the events before a checkpoint, of those a key still opens: one written before a
+    // forget, or in a copy put back after it, says where values are that no longer open, which are no one's.
+    fn opening_marks(&self, start: &CheckpointData) -> HashMap<String, Vec<String>> {
+        let first = self.keys.first_sealed();
+        let mut marks = HashMap::new();
+        for (person, places) in start.marks.iter() {
+            let Some(from) = first.get(person) else { continue };
+            let opens = |place: &&String| super::checkpoint::log_seq(place).is_none_or(|seq| seq >= *from);
+            let places: Vec<String> = places.iter().filter(opens).cloned().collect();
+            if !places.is_empty() {
+                marks.insert(person.to_string(), places);
+            }
+        }
+        marks
     }
 
     /// The state as it was at an instant: what the events up to it fold to, from what each name starts with, for a
@@ -606,7 +626,7 @@ impl Point {
         if !self.read {
             self.read = true;
             self.data = self.file.read().ok().flatten().and_then(|one| {
-                let value = open_value(&one.value, keys).ok()?;
+                let value = open_value(&one.value, keys, i64::try_from(one.seq).unwrap_or(i64::MAX)).ok()?;
                 let start = skelpy_core::log::checkpoint::checkpoint_of(&value)?;
                 (u64::try_from(start.seq).ok() == Some(one.seq)).then(|| super::checkpoint::renamed(prog, &start))
             });
@@ -661,7 +681,7 @@ impl World {
         if let Some(Value::Rec(held)) = root.field("keys") {
             for (subject, key) in held.iter() {
                 if let Value::Text(key) = key {
-                    keys.adopt(subject, key);
+                    keys.adopt(subject, key, 0);
                 }
             }
         }
@@ -670,7 +690,7 @@ impl World {
                 && let (Some(Value::Text(subject)), Some(Value::Text(key))) =
                     (value.field("subject"), value.field("key"))
             {
-                keys.adopt(subject, key);
+                keys.adopt(subject, key, 0);
             }
         }
         let embedded = root.field("events").map(|events| events.items().to_vec()).unwrap_or_default();
@@ -699,9 +719,10 @@ impl World {
         readable(prog, &opened.root)?;
         let file = crate::log::keyfile::KeyFile::open(&path.join("keys")).map_err(|err| shown(&err))?;
         let mut keys = file.keys().clone();
+        keys.drop_people(&forgets_held(path, opened.last_seq()).map_err(|err| shown(&err))?);
         let removed_after = |seq: u64| store.archive().is_some_and(|archive| archive.removed_after(seq));
         let start = opened.checkpoint.as_ref().filter(|checkpoint| !removed_after(checkpoint.seq)).and_then(|one| {
-            let value = open_value(&one.value, &keys).ok()?;
+            let value = open_value(&one.value, &keys, i64::try_from(one.seq).unwrap_or(i64::MAX)).ok()?;
             skelpy_core::log::checkpoint::checkpoint_of(&value).filter(|start| u64::try_from(start.seq) == Ok(one.seq))
         });
         let Some(start) = start else {
@@ -709,11 +730,6 @@ impl World {
             return World::looking(prog, path);
         };
         let events = events_of(prog, &opened.frames, &keys)?;
-        let last = events.last().map_or(start.seq, |event| event.seq);
-        let forgets = crate::log::keyfile::read_forgets(&path.join("forgets")).map_err(|err| shown(&err))?;
-        let done: Vec<String> =
-            forgets.into_iter().filter(|(_, seq)| *seq <= last).map(|(subject, _)| subject).collect();
-        keys.drop_people(&done);
         let mut world = World::new(prog.clone(), super::Ids::Random);
         world.delivery.auto = false;
         world.keys = keys;
@@ -733,11 +749,13 @@ impl World {
         let (store, opened) =
             crate::log::store::Store::open(path, crate::log::store::Reading::Look).map_err(|err| shown(&err))?;
         readable(prog, &opened.root)?;
-        let keys = crate::log::keyfile::KeyFile::open(&path.join("keys")).map_err(|err| shown(&err))?;
-        let mut events = events_of(prog, &opened.frames, keys.keys())?;
+        let mut keys =
+            crate::log::keyfile::KeyFile::open(&path.join("keys")).map_err(|err| shown(&err))?.keys().clone();
+        keys.drop_people(&forgets_held(path, opened.last_seq()).map_err(|err| shown(&err))?);
+        let mut events = events_of(prog, &opened.frames, &keys)?;
         let mut world = World::new(prog.clone(), super::Ids::Random);
         world.delivery.auto = false;
-        world.keys = keys.keys().clone();
+        world.keys = keys.clone();
         let Some(archive) = store.archive().filter(|archive| archive.removed_any()) else {
             world.read_whole(&opened.root, None, events)?;
             return Ok(world);
@@ -756,7 +774,7 @@ impl World {
             if point.file.seq().is_none_or(after_removed) {
                 continue;
             }
-            if let Some(data) = point.data(prog, keys.keys()) {
+            if let Some(data) = point.data(prog, &keys) {
                 start = Some(data.clone());
                 break;
             }
@@ -831,6 +849,12 @@ pub(crate) fn readable(prog: &Program, root: &Value) -> Result<(), Vec<String>> 
     Ok(())
 }
 
+// The people of the forgets begun that a log holds, whose keys a stop left: taken as deleted by what only looks at it.
+fn forgets_held(path: &std::path::Path, last: i64) -> std::io::Result<Vec<String>> {
+    let begun = crate::log::keyfile::read_forgets(&path.join("forgets"))?;
+    Ok(begun.into_iter().filter(|(_, seq)| *seq <= last).map(|(person, _)| person).collect())
+}
+
 /// The events among the frames of a log, each person's value opened with its key, under the names the program gives now.
 pub(crate) fn events_of(
     prog: &Program,
@@ -840,7 +864,7 @@ pub(crate) fn events_of(
     let mut events = Vec::with_capacity(frames.len());
     let times = Times::of(prog);
     for frame in frames.iter().filter(|value| frame_kind(value).is_empty()) {
-        let opened = open_value(frame, keys).map_err(|Sealed(why)| vec![why])?;
+        let opened = open_value(frame, keys, int_of(frame, "seq")).map_err(|Sealed(why)| vec![why])?;
         events.push(times.event(rename_event(&prog.renames, &event_from(&opened))));
     }
     Ok(events)

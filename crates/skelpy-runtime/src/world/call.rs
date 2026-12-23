@@ -975,6 +975,10 @@ impl World {
                 schedule.push(op);
             }
         }
+        // The event says whom it forgot, so a stop between it and the checkpoint after it leaves them forgotten.
+        if !forgets.is_empty() {
+            schedule.push(skelpy_core::log::event::forgot_op(&forgets));
+        }
         // The last value written of each name, in the order the names were first written.
         let writes = self.writes.take().unwrap_or_default();
         let mut last: Vec<(usize, Value)> = Vec::new();
@@ -1120,13 +1124,23 @@ impl World {
                 put(&mut changed, &name, value);
             }
         }
-        if forgets.is_empty() {
-            let ops: List = schedule.into();
-            let pending = std::mem::take(&mut self.st.pending);
-            self.st.pending = apply_schedule(&ops, pending, Some(&owner));
-        }
+        // Of a commit that forgot, what it sends is what its event holds, cleared of the people.
+        let ops: List = match self.st.log.last() {
+            Some(event) if !forgets.is_empty() => event.schedule.items().clone(),
+            _ => schedule.into(),
+        };
+        let pending = std::mem::take(&mut self.st.pending);
+        self.st.pending = apply_schedule(&ops, pending, Some(&owner));
         // A commit that forgot has put its writes in the marks already, and cleared them since.
         self.note_event(Some(if forgets.is_empty() { &rewritten } else { &[] }));
+        // A commit the disk refused is not one: its caller is not told it was done, and the log takes no more.
+        if self.disk_failed.is_some() {
+            self.tells.truncate(tells_before);
+            if let Some(key) = &self.answers.key {
+                self.answers.answered.remove(key);
+            }
+            return Outcome::Rejected("unavailable".into());
+        }
         // The commits that a call sends on to other effects are one change to the people watching.
         let prior: Changes = rewritten
             .iter()
@@ -1240,7 +1254,6 @@ impl World {
         if !event.gate_key.is_empty() {
             self.gate_keys.take(event.gate_key.clone(), event.time);
         }
-        self.persist();
         let found = foreign_deliveries(std::slice::from_ref(&event), &[]);
         self.deliveries.extend(found);
         if let Some(rewritten) = rewritten {
@@ -1252,6 +1265,8 @@ impl World {
         self.st.outbox =
             fold_crossings(std::slice::from_ref(&event), outbox, &mut self.done_cross, &mut self.cross_hash, true);
         self.reindex_event(rewritten);
+        // The event is written once the world is what it is after it, since a forget writes a checkpoint of that.
+        self.persist();
     }
 
     // A call another effect makes inside its own: it runs in the same commit.

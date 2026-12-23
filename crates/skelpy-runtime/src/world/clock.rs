@@ -335,7 +335,7 @@ impl World {
             return;
         }
         self.keys.expire(self.st.time);
-        if self.holding {
+        if self.holding || self.disk_failed.is_some() {
             return;
         }
         if let Err(why) = self.delete_gone_keys() {

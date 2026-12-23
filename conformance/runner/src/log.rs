@@ -161,7 +161,7 @@ fn salt(root: &Value) -> Result<[u8; 16], String> {
 
 // What is read of the frames after the root, as they come.
 struct Events<'a> {
-    keys: &'a HashMap<String, [u8; 32]>,
+    keys: &'a HashMap<String, Key>,
     // The last event read, and its time.
     seq: i64,
     time: i64,
@@ -200,45 +200,45 @@ impl Events<'_> {
                 self.seq = seq;
                 self.time = time;
                 self.gap = self.removed;
-                let opened = self.opened(value).map_err(|why| format!("event {seq}: {why}"))?;
+                let opened = self.opened(value, seq).map_err(|why| format!("event {seq}: {why}"))?;
                 self.newer |= opened.has_newer_kinds();
                 Ok((format!("#{seq} {}", opened.text()), Some(seq)))
             }
         }
     }
 
-    fn each_opened(&self, items: &[Value]) -> Result<Vec<Value>, String> {
-        items.iter().map(|item| self.opened(item)).collect()
+    fn each_opened(&self, items: &[Value], at: i64) -> Result<Vec<Value>, String> {
+        items.iter().map(|item| self.opened(item, at)).collect()
     }
 
-    // A value with each person's value in it opened with their key, or forgotten when the key is gone.
-    fn opened(&self, value: &Value) -> Result<Value, String> {
+    // A value of an event with each person's value in it opened with their key, or forgotten when the key is gone, or was
+    // made after the event in place of the one that sealed it.
+    fn opened(&self, value: &Value, at: i64) -> Result<Value, String> {
         Ok(match value {
-            Value::List(items) => Value::List(self.each_opened(items)?),
-            Value::Tuple(items) => Value::Tuple(self.each_opened(items)?),
+            Value::List(items) => Value::List(self.each_opened(items, at)?),
+            Value::Tuple(items) => Value::Tuple(self.each_opened(items, at)?),
             // A person's value is no key, so those of a map are as they are, and a set holds nothing to open.
-            Value::Map(entries) => {
-                Value::Map(entries.iter().map(|(key, value)| Ok((key.clone(), self.opened(value)?))).collect::<Result<
-                    _,
-                    String,
-                >>(
-                )?)
-            }
+            Value::Map(entries) => Value::Map(
+                entries
+                    .iter()
+                    .map(|(key, value)| Ok((key.clone(), self.opened(value, at)?)))
+                    .collect::<Result<_, String>>()?,
+            ),
             Value::Rec(ty, fields) => Value::Rec(
                 ty.clone(),
                 fields
                     .iter()
-                    .map(|(name, value)| Ok((name.clone(), self.opened(value)?)))
+                    .map(|(name, value)| Ok((name.clone(), self.opened(value, at)?)))
                     .collect::<Result<_, String>>()?,
             ),
-            Value::Some(inner) => Value::Some(Box::new(self.opened(inner)?)),
+            Value::Some(inner) => Value::Some(Box::new(self.opened(inner, at)?)),
             // A log of format 4 seals each person's value with their key, and keeps none as it is but one written
             // before its subject was known, which has no key.
             Value::Personal(owner, ..) if matches!(**owner, Value::Id(_)) => {
                 return Err(format!("a value of {} as it is, not sealed", owner.text()));
             }
             Value::Personal(owner, inner, until) => {
-                Value::Personal(owner.clone(), Box::new(self.opened(inner)?), *until)
+                Value::Personal(owner.clone(), Box::new(self.opened(inner, at)?), *until)
             }
             Value::Locked(owner, sealed, until) => {
                 let Value::Id(id) = **owner else { return Err(format!("a locked value of {}", owner.text())) };
@@ -249,9 +249,9 @@ impl Events<'_> {
                 if let Some(day) = until {
                     let _ = write!(subject, "@{day}");
                 }
-                match self.keys.get(&subject) {
+                match self.keys.get(&subject).filter(|(_, from)| *from <= at) {
                     None => Value::Forgotten,
-                    Some(key) => {
+                    Some((key, _)) => {
                         let bytes = open(key, &subject, sealed)
                             .ok_or_else(|| format!("the value of {subject} does not open"))?;
                         let inner =
@@ -739,8 +739,11 @@ fn forgets(path: &Path, out: &mut String) -> Result<(), String> {
     Ok(())
 }
 
+// A key, and the first event it seals a value of.
+type Key = ([u8; 32], i64);
+
 // The keys of the store by their subject: slots of 128 bytes, each a key or zeros; one cut short at the end holds none.
-fn keys(path: &Path) -> Result<HashMap<String, [u8; 32]>, String> {
+fn keys(path: &Path) -> Result<HashMap<String, Key>, String> {
     let bytes = std::fs::read(path).unwrap_or_default();
     let mut keys = HashMap::new();
     for (at, slot) in bytes.chunks_exact(128).enumerate() {
@@ -749,7 +752,7 @@ fn keys(path: &Path) -> Result<HashMap<String, [u8; 32]>, String> {
         }
         let mut crc = Crc::new();
         crc.add(&slot[..124]);
-        if slot[0] != 1 || crc.end().to_le_bytes() != slot[124..] || slot[112..124].iter().any(|byte| *byte != 0) {
+        if slot[0] != 1 || crc.end().to_le_bytes() != slot[124..] || slot[120..124].iter().any(|byte| *byte != 0) {
             return Err(format!("keys: slot {at} is not a key"));
         }
         let end = slot[1..80].iter().position(|byte| *byte == 0).map_or(80, |end| end + 1);
@@ -762,7 +765,8 @@ fn keys(path: &Path) -> Result<HashMap<String, [u8; 32]>, String> {
         }
         let mut key = [0; 32];
         key.copy_from_slice(&slot[80..112]);
-        if keys.insert(subject.clone(), key).is_some() {
+        let from = i64::from_le_bytes(slot[112..120].try_into().expect("eight bytes"));
+        if keys.insert(subject.clone(), (key, from)).is_some() {
             return Err(format!("keys: {subject} twice"));
         }
     }
@@ -777,7 +781,7 @@ fn is_subject(subject: &str) -> bool {
         && day.is_none_or(|day| !day.is_empty() && day.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-fn sorted_keys(keys: &HashMap<String, [u8; 32]>) -> Vec<(&String, &[u8; 32])> {
+fn sorted_keys(keys: &HashMap<String, Key>) -> Vec<(&String, &Key)> {
     let mut sorted: Vec<_> = keys.iter().collect();
     sorted.sort();
     sorted
@@ -1104,7 +1108,7 @@ mod tests {
         let events = Events { keys: &keys, seq: 0, time: 0, frames: 0, gap: false, removed: false, newer: false };
         let locked = || Value::Locked(Box::new(Value::Id([0; 16])), vec![0; 28], None);
         let held = Value::Tuple(vec![Value::Int(1), Value::List(vec![locked()])]);
-        let opened = events.opened(&Value::Map(vec![(Value::Int(1), held), (Value::Int(2), locked())])).unwrap();
+        let opened = events.opened(&Value::Map(vec![(Value::Int(1), held), (Value::Int(2), locked())]), 1).unwrap();
         // The person's key is gone, so what it sealed is forgotten.
         assert_eq!(opened.text(), "map(1: tuple(1, [forgotten]), 2: forgotten)");
     }

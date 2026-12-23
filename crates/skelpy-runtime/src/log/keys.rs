@@ -1,20 +1,26 @@
 //! The people's keys (docs/spec/log.md, "The keys", and "A person's value"): each person's value in the log is sealed
 //! with AES-256-GCM under a key made from their key, so deleting the key, as `forget` does, leaves the value unreadable
 //! in the log and in every copy of it.
+//!
+//! A person forgotten who comes back has a new key, and what was sealed with the one deleted, in the archive or in a copy,
+//! is still there under the same name. So a key says the first event it seals, and a value of an event before it was
+//! sealed with a key that is gone: it reads as forgotten, and is not taken for damage. A key of a day is let go of when
+//! the day ends, and none is made for a day that ended.
 
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use skelpy_core::hash::Sha256;
+use skelpy_core::log::event::int_of;
 use skelpy_core::log::sqlite::{Database, Unread};
 use skelpy_core::map::Map;
 use skelpy_core::value::{Locked, Personal, Value};
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The keys of the people of a log, each as 64 small hex digits, by its subject: the 32 small hex digits of a
 /// person's `Id`, or, for a value the program keeps for a time, those digits, `@`, and the end of its day.
-#[derive(Default)]
 pub struct Keys {
-    by_subject: Map<String, String>,
+    by_subject: Map<String, Key>,
     // The name of a world that is the same on every machine, whose keys are made from it.
     origin: Option<String>,
     // The subjects whose keys were made since they were last taken, which a store writes before the events sealed
@@ -26,9 +32,33 @@ pub struct Keys {
     // The ends of the days a value is kept until, each with how many subjects have a key for it: the first is when the
     // clock is next to clear what was kept.
     days: std::collections::BTreeMap<i64, usize>,
+    // The time up to which the days ended have had their keys let go of: a value kept until one of them is written as
+    // forgotten, wherever it is still held.
+    ended: i64,
     // The key AES-256 takes for each subject, worked out once: a log holds many values of one person, each sealed or
     // opened with it. A key deleted takes its own away.
     sealers: Mutex<Map<String, Arc<LessSafeKey>>>,
+}
+
+// A key, as 64 small hex digits, and the first event it seals a value of.
+#[derive(Clone, Debug)]
+struct Key {
+    hex: String,
+    from: i64,
+}
+
+impl Default for Keys {
+    fn default() -> Keys {
+        Keys {
+            by_subject: Map::default(),
+            origin: None,
+            fresh: Vec::new(),
+            gone: Vec::new(),
+            days: std::collections::BTreeMap::new(),
+            ended: i64::MIN,
+            sealers: Mutex::default(),
+        }
+    }
 }
 
 impl Clone for Keys {
@@ -39,6 +69,7 @@ impl Clone for Keys {
             fresh: self.fresh.clone(),
             gone: self.gone.clone(),
             days: self.days.clone(),
+            ended: self.ended,
             sealers: Mutex::default(),
         }
     }
@@ -73,7 +104,7 @@ impl Keys {
             if let (Some(subject), Some(key)) =
                 (row.columns.first().and_then(|c| c.text()), row.columns.get(1).and_then(|c| c.text()))
             {
-                keys.adopt(subject, key);
+                keys.adopt(subject, key, 0);
             }
         }
         Ok(keys)
@@ -82,46 +113,77 @@ impl Keys {
     /// The key of a subject.
     #[must_use]
     pub fn get(&self, subject: &str) -> Option<&str> {
-        self.by_subject.get(subject).map(String::as_str)
+        self.by_subject.get(subject).map(|key| key.hex.as_str())
     }
 
-    /// The key of a subject, made from the system's randomness when it has none.
+    /// The first event the key of a subject seals a value of: a value of one before it was sealed with a key deleted
+    /// since. 0 for a key that was never made again, and for one of a log that did not say it.
+    #[must_use]
+    pub fn from(&self, subject: &str) -> i64 {
+        self.by_subject.get(subject).map_or(0, |key| key.from)
+    }
+
+    /// The first event each person's keys seal a value of: of a person who has none, nothing opens, and nothing of an
+    /// event before it.
+    #[must_use]
+    pub fn first_sealed(&self) -> HashMap<&str, i64> {
+        let mut first: HashMap<&str, i64> = HashMap::new();
+        for (subject, key) in &self.by_subject {
+            let from = first.entry(person_of(subject)).or_insert(key.from);
+            *from = (*from).min(key.from);
+        }
+        first
+    }
+
+    /// The key of a subject that the event `at`, or a checkpoint of it, is sealed with, made from the system's
+    /// randomness when it has none; none for a day that ended, whose key is gone for good.
     ///
     /// # Panics
     /// When the system gives no randomness, which leaves nothing to seal a person's value with.
-    pub fn make(&mut self, subject: &str) -> &str {
+    pub fn make(&mut self, subject: &str, at: i64) -> Option<&str> {
+        if day_of(subject).is_some_and(|day| day <= self.ended) {
+            return None;
+        }
         if !self.by_subject.contains_key(subject) {
             self.fresh.push(subject.to_string());
             self.count_day(subject, true);
         }
         let origin = self.origin.as_deref();
-        self.by_subject.entry(subject.to_string()).or_insert_with(|| {
+        let key = self.by_subject.entry(subject.to_string()).or_insert_with(|| {
             if let Some(origin) = origin {
                 let digest = ring::digest::digest(&ring::digest::SHA256, format!("{origin}:{subject}").as_bytes());
-                return skelpy_core::value::hex(digest.as_ref());
+                return Key { hex: skelpy_core::value::hex(digest.as_ref()), from: at };
             }
             let mut bytes = [0u8; 32];
             ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
                 .expect("the system's randomness");
-            skelpy_core::value::hex(&bytes)
-        })
+            Key { hex: skelpy_core::value::hex(&bytes), from: at }
+        });
+        Some(&key.hex)
     }
 
     /// The keys of people forgotten deleted, with the keys of their values kept for a time.
     pub fn drop_people(&mut self, people: &[String]) {
-        self.let_go(|subject| {
-            let person = subject.split_once('@').map_or(subject, |(person, _)| person);
-            people.iter().any(|gone| gone == person)
-        });
+        self.let_go(|subject| people.iter().any(|gone| gone == person_of(subject)));
     }
 
-    /// The keys of the days that ended by `now` deleted: what the program kept for a time with them is gone.
+    /// The keys of the days that ended by `now` deleted: what the program kept for a time with them is gone, and what of
+    /// it is written after is written as forgotten.
     pub fn expire(&mut self, now: i64) {
+        self.ended = self.ended.max(now);
         // No key is gone while the first day has not ended, and the keys are not looked through.
         if self.next_day().is_none_or(|day| day > now) {
             return;
         }
         self.let_go(|subject| day_of(subject).is_some_and(|day| day <= now));
+    }
+
+    // The key of a subject taken away, and nothing said of it: another takes its place.
+    pub(super) fn drop_one(&mut self, subject: &str) {
+        if self.by_subject.remove(subject).is_some() {
+            self.count_day(subject, false);
+            self.sealers.get_mut().unwrap_or_else(PoisonError::into_inner).remove(subject);
+        }
     }
 
     // The keys of the subjects that go deleted, with what was worked out of them, and kept to be deleted on disk.
@@ -148,17 +210,36 @@ impl Keys {
         std::mem::take(&mut self.gone)
     }
 
+    /// Whether a key was let go of that a store has not deleted yet.
+    #[must_use]
+    pub fn any_gone(&self) -> bool {
+        !self.gone.is_empty()
+    }
+
     /// The subjects whose keys were made since this was last asked, each once.
     pub fn take_fresh(&mut self) -> Vec<String> {
         std::mem::take(&mut self.fresh)
     }
 
-    /// A key brought from elsewhere, kept unless the subject has one.
-    pub fn adopt(&mut self, subject: &str, key: &str) {
+    /// A key brought from elsewhere, kept unless the subject has one, with the first event it seals.
+    pub fn adopt(&mut self, subject: &str, key: &str, from: i64) {
         if !self.by_subject.contains_key(subject) {
-            self.by_subject.insert(subject.to_string(), key.to_string());
+            self.by_subject.insert(subject.to_string(), Key { hex: key.to_string(), from });
             self.count_day(subject, true);
         }
+    }
+
+    /// The keys of a log whose last event is `last` taken as sealing from the next at the latest: one made after it, in a
+    /// log a copy was then put back in place of, seals what comes next. The subjects of those that changed.
+    pub fn from_the_next(&mut self, last: i64) -> Vec<String> {
+        let mut changed = Vec::new();
+        for (subject, key) in &mut self.by_subject {
+            if key.from > last + 1 {
+                key.from = last + 1;
+                changed.push(subject.clone());
+            }
+        }
+        changed
     }
 
     // A key of a day, counted when it comes and when it goes.
@@ -189,8 +270,12 @@ impl Keys {
         subjects
     }
 
-    // The key AES-256 takes for a subject: the SHA-256 of `skelpy personal value`, a byte 0, and the key's bytes.
-    fn sealing(&self, subject: &str) -> Option<Arc<LessSafeKey>> {
+    // The key AES-256 takes for a subject's values of the event `at`: the SHA-256 of `skelpy personal value`, a byte 0,
+    // and the key's bytes. None when the subject has no key, or has one made after the event.
+    fn sealing(&self, subject: &str, at: i64) -> Option<Arc<LessSafeKey>> {
+        if self.from(subject) > at {
+            return None;
+        }
         let mut sealers = self.sealers.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(sealer) = sealers.get(subject) {
             return Some(sealer.clone());
@@ -206,6 +291,12 @@ impl Keys {
         sealers.insert(subject.to_string(), sealer.clone());
         Some(sealer)
     }
+}
+
+/// The person of a subject: its hex, before the end of a day.
+#[must_use]
+pub fn person_of(subject: &str) -> &str {
+    subject.split_once('@').map_or(subject, |(person, _)| person)
 }
 
 // The end of the day of a subject's key, for a value kept for a time.
@@ -224,14 +315,16 @@ pub fn subject_of(whose: &Value, until: Option<i64>) -> Option<String> {
 }
 
 /// Whether a value as the log keeps it holds a person's value that still opens: one sealed with a key the log still
-/// holds, and, of one kept for a time, whose day has not ended by `now`. An event that holds none holds nothing of a
-/// person's, which a retention may remove.
+/// holds and that sealed the event, and, of one kept for a time, whose day has not ended by `now`. An event that holds
+/// none holds nothing of a person's, which a retention may remove.
 #[must_use]
-pub fn opens_personal(value: &Value, keys: &Keys, now: i64) -> bool {
-    value.any(&|item| match item {
+pub fn opens_personal(event: &Value, keys: &Keys, now: i64) -> bool {
+    let at = int_of(event, "seq");
+    event.any(&|item| match item {
         Value::Locked(locked) => {
             locked.until.is_none_or(|until| until > now)
-                && subject_of(&locked.subject, locked.until).is_some_and(|subject| keys.get(&subject).is_some())
+                && subject_of(&locked.subject, locked.until)
+                    .is_some_and(|subject| keys.get(&subject).is_some() && keys.from(&subject) <= at)
         }
         Value::Personal(_) => true,
         _ => false,
@@ -259,17 +352,20 @@ fn nonce() -> [u8; 12] {
     })
 }
 
-/// A value as the log writes it to disk: each person's value sealed with their key, made when they have none, by AES-256
-/// in GCM with a random nonce and the subject as what it binds, its bytes the nonce, the tag, and what is sealed.
+/// A value as the log writes it to disk, in the event `at` or a checkpoint of it: each person's value sealed with their
+/// key, made when they have none, by AES-256 in GCM with a random nonce and the subject as what it binds, its bytes the
+/// nonce, the tag, and what is sealed; one kept until a day that ended, `forgotten`.
 ///
 /// # Panics
 /// When the system gives no randomness, without which nothing is sealed.
-pub fn lock_value(value: &Value, keys: &mut Keys) -> Value {
+pub fn lock_value(value: &Value, keys: &mut Keys, at: i64) -> Value {
     match value {
         Value::Personal(personal) => {
             let Some(subject) = subject_of(&personal.subject, personal.until) else { return value.clone() };
-            keys.make(&subject);
-            let Some(key) = keys.sealing(&subject) else { return value.clone() };
+            if keys.make(&subject, at).is_none() {
+                return Value::Forgotten;
+            }
+            let Some(key) = keys.sealing(&subject, at) else { return Value::Forgotten };
             let nonce = nonce();
             let Ok(mut held) = skelpy_core::value::codec::encode(&personal.value) else { return value.clone() };
             let Ok(tag) = key.seal_in_place_separate_tag(
@@ -285,22 +381,23 @@ pub fn lock_value(value: &Value, keys: &mut Keys) -> Value {
             Value::Locked(Arc::new(Locked { subject: personal.subject.clone(), sealed, until: personal.until }))
         }
         Value::List(_) | Value::Rec(_) | Value::Some(_) => {
-            value.clone().map_children(&mut |child| lock_value(&child, keys))
+            value.clone().map_children(&mut |child| lock_value(&child, keys, at))
         }
         other => other.clone(),
     }
 }
 
-/// A value as the log reads it from disk: each sealed value opened with its subject's key, and one whose key is gone
-/// read as `forgotten`.
+/// A value as the log reads it from disk, of the event `at` or of a checkpoint of it: each sealed value opened with its
+/// subject's key, and one whose key is gone, or was made after the event in place of the one that sealed it, read as
+/// `forgotten`.
 ///
 /// # Errors
 /// When a sealed value does not open with the key it names, which this log did not write.
-pub fn open_value(value: &Value, keys: &Keys) -> Result<Value, Sealed> {
+pub fn open_value(value: &Value, keys: &Keys, at: i64) -> Result<Value, Sealed> {
     match value {
         Value::Locked(locked) => {
             let subject = subject_of(&locked.subject, locked.until);
-            let key = subject.as_deref().and_then(|subject| keys.sealing(subject));
+            let key = subject.as_deref().and_then(|subject| keys.sealing(subject, at));
             let (Some(subject), Some(key)) = (subject, key) else { return Ok(Value::Forgotten) };
             if locked.sealed.len() < 28 {
                 return Ok(Value::Forgotten);
@@ -320,7 +417,7 @@ pub fn open_value(value: &Value, keys: &Keys) -> Result<Value, Sealed> {
         }
         Value::List(_) | Value::Rec(_) | Value::Some(_) | Value::Personal(_) => {
             let mut failed = None;
-            let opened = value.clone().map_children(&mut |child| match open_value(&child, keys) {
+            let opened = value.clone().map_children(&mut |child| match open_value(&child, keys, at) {
                 Ok(opened) => opened,
                 Err(err) => {
                     failed.get_or_insert(err);

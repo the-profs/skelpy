@@ -385,7 +385,13 @@ pub fn operator(args: &Parsed) -> End {
     let gone = match served {
         Some(served) => served.int("gone").unwrap_or(0),
         None => match World::open(&prog, Path::new(&log), Ids::Random) {
-            Ok(mut world) => i64::try_from(world.unlink_operator()).unwrap_or(i64::MAX),
+            Ok(mut world) => {
+                let gone = world.unlink_operator();
+                if let Some(why) = world.unwritten() {
+                    return End::Failed(format!("the log could not be written: {why}"));
+                }
+                i64::try_from(gone).unwrap_or(i64::MAX)
+            }
             Err(why) => return End::Failed(why.join("\n")),
         },
     };

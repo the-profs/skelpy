@@ -4,7 +4,7 @@
 //! without its keys, which are now in the store, so a forget clears a person from the old log too.
 
 use super::keyfile::KeyFile;
-use super::keys::{Keys, lock_value, subject_of};
+use super::keys::{Keys, lock_value, person_of, subject_of};
 use super::old::{Form, read_old};
 use super::store::{Checkpoint, Store};
 use crate::world::serve::token_key;
@@ -86,9 +86,10 @@ fn taking(path: &Path, given: Option<(&Keys, &[String])>) -> Result<Option<Taken
     let kept = with_suffix(path, if old.form == Form::Sqlite { ".sqlite" } else { ".file" });
     let Some(root) = scanned.values.first() else {
         // A log nothing was written to holds nothing to take over: it is put aside, and a store is made in its place.
-        std::fs::rename(path, &kept).map_err(|err| format!("{shown}: {err}"))?;
+        crate::disk::rename(path, &kept).map_err(|err| format!("{shown}: {err}"))?;
         return Ok(Some(TakenOver { kept, frames: 0, lost: scanned.lost }));
     };
+    // Each key seals every event of the store it is made with, of which it is the only one of its person.
     // The keys: those beside the log, or, for a copy, those of the log it is put back in place of; then those a log of
     // format 3 kept in itself; and none of a person whose forget the log holds, as when the process stopped between
     // the log and the keys.
@@ -96,13 +97,13 @@ fn taking(path: &Path, given: Option<(&Keys, &[String])>) -> Result<Option<Taken
     if let Some((given, _)) = given {
         keys = Keys::new();
         for subject in given.subjects() {
-            keys.adopt(subject, given.get(subject).unwrap_or_default());
+            keys.adopt(subject, given.get(subject).unwrap_or_default(), 0);
         }
     }
     if let Some(Value::Rec(held)) = root.field("keys") {
         for (subject, key) in held.iter() {
             if let Value::Text(key) = key {
-                keys.adopt(subject, key);
+                keys.adopt(subject, key, 0);
             }
         }
     }
@@ -116,7 +117,7 @@ fn taking(path: &Path, given: Option<(&Keys, &[String])>) -> Result<Option<Taken
                 if let (Some(Value::Text(subject)), Some(Value::Text(key))) =
                     (value.field("subject"), value.field("key"))
                 {
-                    keys.adopt(subject, key);
+                    keys.adopt(subject, key, 0);
                 }
             }
             ("", Some(Value::Int(seq))) => last_seq = last_seq.max(*seq),
@@ -135,24 +136,22 @@ fn taking(path: &Path, given: Option<(&Keys, &[String])>) -> Result<Option<Taken
     if let Some((_, since)) = given {
         forgotten.extend(since.iter().map(String::as_str));
     }
-    let gone = |subject: &str| {
-        let person = subject.split('@').next().unwrap_or(subject);
-        forgotten.contains(&person)
-    };
+    let gone = |subject: &str| forgotten.contains(&person_of(subject));
     let new = with_suffix(path, ".new");
     if new.exists() {
         // What a taking over that stopped half way left: the old log is still where it was, and is read again.
-        std::fs::remove_dir_all(&new).map_err(|err| format!("{}: {err}", new.display()))?;
+        crate::disk::remove_all(&new).map_err(|err| format!("{}: {err}", new.display()))?;
     }
     let today = today(root, &scanned.values[1..], &mut keys, &gone);
     let written = write_store(&new, &today, &old.checkpoints, &keys, &gone);
     if let Err(why) = written {
-        let _ = std::fs::remove_dir_all(&new);
+        let _ = crate::disk::remove_all(&new);
         return Err(why);
     }
     // The old log is put aside, and the store takes its place; the old keys, now in the store, are deleted. A process
     // that stops between the two is finished by the next that opens the log.
-    let moved = |from: &Path, to: &Path| std::fs::rename(from, to).map_err(|err| format!("{}: {err}", from.display()));
+    let moved =
+        |from: &Path, to: &Path| crate::disk::rename(from, to).map_err(|err| format!("{}: {err}", from.display()));
     moved(path, &kept)?;
     let wal = with_suffix(path, "-wal");
     if wal.exists() {
@@ -194,7 +193,7 @@ fn write_store(
     let mut file = KeyFile::open(&new.join("keys")).map_err(io)?;
     for subject in keys.subjects() {
         if let Some(key) = keys.get(subject).and_then(key_bytes).filter(|_| !gone(subject)) {
-            file.insert(subject, &key).map_err(io)?;
+            file.insert(subject, &key, keys.from(subject)).map_err(io)?;
         }
     }
     file.sync().map_err(io)
@@ -210,12 +209,12 @@ fn finish(path: &Path) -> Result<(), String> {
     }
     let new = with_suffix(path, ".new");
     if !path.exists() && new.is_dir() {
-        std::fs::rename(&new, path).map_err(|err| format!("{}: {err}", new.display()))?;
+        crate::disk::rename(&new, path).map_err(|err| format!("{}: {err}", new.display()))?;
         sync_beside(path)?;
     }
     let old_keys = with_suffix(path, ".keys");
     if path.is_dir() && old_keys.is_file() {
-        std::fs::remove_file(&old_keys).map_err(|err| format!("{}: {err}", old_keys.display()))?;
+        crate::disk::remove(&old_keys).map_err(|err| format!("{}: {err}", old_keys.display()))?;
         sync_beside(path)?;
     }
     Ok(())
@@ -276,7 +275,7 @@ fn today(root: &Value, frames: &[Value], keys: &mut Keys, gone: &impl Fn(&str) -
                 }
             }
             "key" => {}
-            _ if again => kept.push(lock_value(&cleared(frame, gone), keys)),
+            _ if again => kept.push(lock_value(&cleared(frame, gone), keys, 0)),
             _ => kept.push(frame),
         }
         counted.push(kept.len() as u64);

@@ -44,7 +44,7 @@ fn line_of(path: &str, root: &Path) -> Json {
     if let Some(Value::Rec(held)) = values.first().and_then(|root| root.field("keys")) {
         for (subject, key) in &held.fields() {
             if let Value::Text(key) = key {
-                keys.adopt(subject, key);
+                keys.adopt(subject, key, 0);
             }
         }
     }
@@ -52,19 +52,19 @@ fn line_of(path: &str, root: &Path) -> Json {
         if frame_kind(value) == "key"
             && let (Some(Value::Text(subject)), Some(Value::Text(key))) = (value.field("subject"), value.field("key"))
         {
-            keys.adopt(subject, key);
+            keys.adopt(subject, key, 0);
         }
     }
     let mut opened = Sha256::new();
     for value in &values {
-        let bytes = encode(&open_value(value, &keys).expect("a value that opens")).expect("bytes");
+        let bytes = encode(&open_value(value, &keys, 0).expect("a value that opens")).expect("bytes");
         opened.update(u32::try_from(bytes.len()).expect("a length").to_le_bytes());
         opened.update(&bytes);
     }
     let events: Vec<Event> = values
         .iter()
         .filter(|value| frame_kind(value).is_empty())
-        .map(|value| event_from(&open_value(value, &keys).expect("it opens")))
+        .map(|value| event_from(&open_value(value, &keys, 0).expect("it opens")))
         .collect();
     let count = |n: usize| Json::Int(i64::try_from(n).expect("a count"));
     fields.push(("frames".into(), count(values.len())));

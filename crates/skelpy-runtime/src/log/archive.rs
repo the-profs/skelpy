@@ -8,16 +8,16 @@
 //! read, without its links, the first time something asks of a segment, and kept in memory as a summary. What looks at
 //! the log as evidence reads the chain whole and checks every link.
 
-use super::keys::subject_of;
+use super::keys::{person_of, subject_of};
 use super::store::{SEGMENT, Trouble};
-use crate::disk::sync_dir;
+use crate::disk::{self, sync_dir};
 use skelpy_core::hash::Sha256;
 use skelpy_core::log::event::{ARCHIVE_FORMAT, LOG_FORMAT, int_of};
 use skelpy_core::log::frame::{Found, Skimmed, frame_into, frame_kind, read_frame, skim_frame};
 use skelpy_core::value::{Value, hex};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -354,11 +354,6 @@ impl Retained {
     }
 }
 
-// The person of a subject: its hex, before the end of a day.
-fn person_of(subject: &str) -> &str {
-    subject.split_once('@').map_or(subject, |(person, _)| person)
-}
-
 /// What a retention does to a segment.
 #[derive(Debug)]
 enum Pass {
@@ -425,26 +420,21 @@ fn pending_segment(dir: &Path, first: u64) -> PathBuf {
 // A file of the archive replaced whole, durably: written in `pending` and made durable, then moved to its place.
 fn replace_in_archive(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), Trouble> {
     let pending = dir.join(PENDING);
-    fs::create_dir_all(&pending)?;
+    disk::make_dir(&pending)?;
     let beside = pending.join(path.file_name().unwrap_or_default());
-    write_durably(&beside, bytes)?;
-    fs::rename(&beside, path)?;
+    disk::write_file(&beside, bytes)?;
+    disk::rename(&beside, path)?;
     sync_dir(&pending)?;
     sync_dir(dir)?;
     Ok(())
 }
 
-// Bytes written to a file and made durable, not yet in anyone's place.
-fn write_durably(path: &Path, bytes: &[u8]) -> Result<(), Trouble> {
-    let mut file = File::create(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    Ok(())
-}
-
 // A file taken away, when it is there.
 fn remove_if_there(path: &Path) -> Result<bool, Trouble> {
-    match fs::remove_file(path) {
+    if !path.exists() {
+        return Ok(false);
+    }
+    match disk::remove(path) {
         Ok(()) => Ok(true),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(err) => Err(err.into()),
@@ -736,8 +726,8 @@ impl Archive {
     /// When the disk refuses.
     pub fn create(store: &Path) -> Result<Archive, Trouble> {
         let dir = store.join("archive");
-        fs::create_dir_all(&dir)?;
-        write_durably(&dir.join("chain"), &CHAIN)?;
+        disk::make_dir(&dir)?;
+        disk::write_file(&dir.join("chain"), &CHAIN)?;
         sync_dir(&dir)?;
         sync_dir(store)?;
         let archive = Archive::empty(dir, false);
@@ -955,8 +945,8 @@ impl Archive {
         if !self.look {
             let path = self.dir.join("chain");
             let mut file = OpenOptions::new().append(true).open(&path)?;
-            file.write_all(&record.bytes())?;
-            file.sync_data()?;
+            disk::write(&mut file, &record.bytes())?;
+            disk::sync(&file)?;
         }
         // A summary not read yet reads the record from the chain when it is.
         if let Some(Ok(summary)) = self.summary.get_mut() {
@@ -994,12 +984,10 @@ impl Archive {
             Err(err) => return Err(err.into()),
         };
         if length < 4 {
-            write_durably(&path, &CHAIN)?;
+            disk::write_file(&path, &CHAIN)?;
             sync_dir(&self.dir)?;
         } else if length > whole {
-            let file = OpenOptions::new().write(true).open(&path)?;
-            file.set_len(whole)?;
-            file.sync_all()?;
+            disk::cut(&OpenOptions::new().write(true).open(&path)?, whole)?;
         }
         Ok(())
     }
@@ -1046,7 +1034,7 @@ impl Archive {
         if held.len() as u64 == record.bytes && sha(&held) == record.hash {
             // The index goes before the segment and comes back after it, so one out of date is never beside it.
             remove_if_there(&idx)?;
-            fs::rename(&beside, &path)?;
+            disk::rename(&beside, &path)?;
             sync_dir(&self.dir.join(PENDING))?;
             sync_dir(&self.dir)?;
             let index = match index {
@@ -1055,7 +1043,7 @@ impl Archive {
             };
             replace_in_archive(&self.dir, &idx, &index)?;
         } else {
-            fs::remove_file(&beside)?;
+            disk::remove(&beside)?;
             sync_dir(&self.dir.join(PENDING))?;
         }
         Ok(())
@@ -1118,14 +1106,14 @@ impl Archive {
         let bytes = fs::read(path)?;
         let to = self.dir.join(name(first, "seg"));
         if index.exists() {
-            fs::rename(index, self.dir.join(name(first, "idx")))?;
+            disk::rename(index, &self.dir.join(name(first, "idx")))?;
         }
         // Its finder goes with it: one left behind is only a segment read whole by what looks events up.
         let finder = path.with_extension("find");
         if finder.exists() {
-            fs::rename(&finder, self.dir.join(name(first, "find")))?;
+            disk::rename(&finder, &self.dir.join(name(first, "find")))?;
         }
-        fs::rename(path, &to)?;
+        disk::rename(path, &to)?;
         sync_dir(&self.dir)?;
         if let Some(from) = path.parent() {
             sync_dir(from)?;
@@ -1218,8 +1206,8 @@ impl Archive {
         if empty {
             out.clear();
         } else {
-            fs::create_dir_all(self.dir.join(PENDING))?;
-            write_durably(&pending_segment(&self.dir, first), &out)?;
+            disk::make_dir(&self.dir.join(PENDING))?;
+            disk::write_file(&pending_segment(&self.dir, first), &out)?;
             sync_dir(&self.dir.join(PENDING))?;
         }
         let record = one.removal(kept, &out);
@@ -1386,8 +1374,7 @@ impl Archive {
                 retained.length = KEPT.len() as u64;
             } else {
                 if place < bytes.len() {
-                    let file = OpenOptions::new().write(true).open(&path)?;
-                    file.set_len(place as u64)?;
+                    disk::cut(&OpenOptions::new().write(true).open(&path)?, place as u64)?;
                 }
                 retained.length = place as u64;
             }
@@ -1405,7 +1392,7 @@ impl Archive {
         frame_into(&note_value(first, settled), None, &mut bytes)
             .map_err(|_| Trouble::Damage("a note of the archive too long to write".into()))?;
         let mut file = OpenOptions::new().append(true).open(self.dir.join("kept"))?;
-        file.write_all(&bytes)?;
+        disk::write(&mut file, &bytes)?;
         retained.written += 1;
         retained.length += bytes.len() as u64;
         Ok(())
@@ -1461,7 +1448,7 @@ impl Archive {
             None => format!("{n:016}.ckp"),
         };
         let to = self.dir.join(&file);
-        if fs::hard_link(from, &to).is_err() {
+        if disk::link(from, &to).is_err() {
             replace_in_archive(&self.dir, &to, &fs::read(from)?)?;
         }
         sync_dir(&self.dir)?;

@@ -290,8 +290,8 @@ impl Releases {
 
 // The hashes a row is counted by in a release, each of 128 bits: the key it answers to, its `id` or itself, and its
 // value. A person's value is sealed by their key in both, so neither is read back to them once they are forgotten.
-fn contribution(keys: &mut Keys, row: &Value) -> (String, String) {
-    let held = hash_args(keys, std::slice::from_ref(row));
+fn contribution(keys: &mut Keys, row: &Value, at: i64) -> (String, String) {
+    let held = hash_args(keys, std::slice::from_ref(row), at);
     let identity = match row.field("id") {
         Some(id) if matches!(row, Value::Rec(_)) => {
             // The key of a row that holds a person's values is sealed with each of their keys.
@@ -309,7 +309,7 @@ fn contribution(keys: &mut Keys, row: &Value) -> (String, String) {
             parts.extend(subjects.into_iter().map(|subject| {
                 Value::Personal(Arc::new(Personal { subject, value: Value::None, until: None, readers: Vec::new() }))
             }));
-            hash_args(keys, &[Value::List(parts.into())])
+            hash_args(keys, &[Value::List(parts.into())], at)
         }
         _ => held.clone(),
     };
@@ -640,7 +640,7 @@ impl Hooks for Server<'_> {
         let mut contributors: Vec<String> = Vec::with_capacity(counted.len());
         let mut seen: HashMap<String, usize> = HashMap::with_capacity(counted.len());
         for row in counted {
-            let (mut identity, held) = contribution(self.keys, row);
+            let (mut identity, held) = contribution(self.keys, row, self.st.seq + 1);
             // Two rows that answer to one key are two rows, each counted once.
             let twins = seen.entry(identity.clone()).or_insert(0);
             *twins += 1;

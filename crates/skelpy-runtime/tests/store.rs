@@ -271,8 +271,8 @@ fn a_copy_opens_as_the_store() {
 fn a_key_is_deleted_where_it_is() {
     let path = scratch("keys").join("keys");
     let mut keys = KeyFile::open(&path).expect("the keys");
-    keys.insert("00000000000000000000000001000000", &[7; 32]).expect("a key");
-    keys.insert("00000000000000000000000002000000@1700000000000", &[9; 32]).expect("a key");
+    keys.insert("00000000000000000000000001000000", &[7; 32], 0).expect("a key");
+    keys.insert("00000000000000000000000002000000@1700000000000", &[9; 32], 0).expect("a key");
     keys.sync().expect("a sync");
     drop(keys);
     let mut keys = KeyFile::open(&path).expect("the keys");
@@ -314,18 +314,18 @@ fn every_log_the_first_build_wrote_is_taken_over() {
         // The old log opened with its keys: those beside it, and those a log of format 3 kept in itself.
         let mut old_keys = Keys::new();
         for subject in old.keys.subjects() {
-            old_keys.adopt(subject, old.keys.get(subject).expect("a key"));
+            old_keys.adopt(subject, old.keys.get(subject).expect("a key"), 0);
         }
         if let Some(Value::Rec(inside)) = scanned.values[0].field("keys") {
             for (subject, key) in &inside.fields() {
                 if let Value::Text(key) = key {
-                    old_keys.adopt(subject, key);
+                    old_keys.adopt(subject, key, 0);
                 }
             }
         }
         let mut sum = Sha256::new();
         for value in &scanned.values {
-            let bytes = encode(&open_value(value, &old_keys).expect("it opens")).expect("bytes");
+            let bytes = encode(&open_value(value, &old_keys, 0).expect("it opens")).expect("bytes");
             sum.update(u32::try_from(bytes.len()).expect("a length").to_le_bytes());
             sum.update(&bytes);
         }
@@ -362,8 +362,8 @@ fn every_log_the_first_build_wrote_is_taken_over() {
         let keys = KeyFile::open(&at.join("keys")).expect("the keys");
         assert_eq!(opened.frames.len(), events.len() - from, "{log}");
         for (taken, event) in opened.frames.iter().zip(&events[from..]) {
-            let as_was = open_value(event, &old_keys).expect("it opens");
-            assert_eq!(open_value(taken, keys.keys()).expect("it opens"), as_was, "{log}");
+            let as_was = open_value(event, &old_keys, 0).expect("it opens");
+            assert_eq!(open_value(taken, keys.keys(), 0).expect("it opens"), as_was, "{log}");
             assert!(!holds_personal(taken), "{log}: a person's value as it is");
         }
         fs::remove_dir_all(&base).expect("a removal");
@@ -540,7 +540,8 @@ fn values_of(log: &Path) -> Vec<Value> {
         .iter()
         .map(|frame| {
             assert!(!holds_personal(frame), "a person's value as it is");
-            open_value(frame, keys.keys()).expect("it opens").field("args").expect("its arguments").items()[0].clone()
+            open_value(frame, keys.keys(), 0).expect("it opens").field("args").expect("its arguments").items()[0]
+                .clone()
         })
         .collect()
 }
@@ -568,7 +569,7 @@ fn a_copy_of_the_first_build_is_put_back_sealed_and_gives_back_no_one_forgotten(
     ]);
     drop(Store::create(&log, &root).expect("a store"));
     let mut keys = KeyFile::open(&log.join("keys")).expect("the keys");
-    keys.insert(&skelpy_core::value::hex(&bruno), &[9; 32]).expect("a key");
+    keys.insert(&skelpy_core::value::hex(&bruno), &[9; 32], 0).expect("a key");
     keys.sync().expect("durable");
     drop(keys);
     let copy = base.join("copy.log");

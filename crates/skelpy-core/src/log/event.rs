@@ -468,6 +468,23 @@ pub fn foreign_deliveries(events: &[Event], saved: &[Delivery]) -> Vec<Delivery>
     found
 }
 
+/// The operation of an event's schedule that says the people its call forgot, by their identities.
+#[must_use]
+pub fn forgot_op(people: &[Value]) -> Value {
+    record(vec![("op", Value::text("forgot")), ("args", list(people.to_vec()))])
+}
+
+/// The people an event forgot, by their hex: those its call forgot, or the one another log asked to delete.
+#[must_use]
+pub fn forgotten_by(event: &Event) -> Vec<String> {
+    let said = event.schedule.items().iter().filter(|op| text_of(op, "op") == "forgot");
+    let mut people: Vec<String> = said.flat_map(|op| list_of(op.field("args"))).map(|person| person.key()).collect();
+    if event.name == "forget" {
+        people.extend(event.args.items().iter().filter(|arg| matches!(arg, Value::Id(_))).map(Value::key));
+    }
+    people
+}
+
 /// Whether an event wrote a name, or a record that holds a field of it.
 #[must_use]
 pub fn touches(event: &Event, name: &str) -> bool {

@@ -748,7 +748,7 @@ impl World {
 
     /// The hash of a message's arguments, with each person's value sealed by that person's key.
     pub fn hash_args(&mut self, args: &[Value]) -> String {
-        hash_args(&mut self.keys, args)
+        hash_args(&mut self.keys, args, self.st.seq + 1)
     }
 
     // Whether a caller is the clock.
@@ -762,12 +762,13 @@ impl World {
     }
 }
 
-/// The hash of arguments, each person's value sealed by the person's key: the HMAC-SHA256 of its bytes.
-pub(crate) fn hash_args(keys: &mut Keys, args: &[Value]) -> String {
+/// The hash of arguments of a message the event `at` sends, each person's value sealed by the person's key: the
+/// HMAC-SHA256 of its bytes.
+pub(crate) fn hash_args(keys: &mut Keys, args: &[Value], at: i64) -> String {
     let mut sealed: HashMap<String, String> = HashMap::new();
     // The keys are made first, so the hash reads them without changing them.
     collect_subjects(args, &mut |subject| {
-        let key = keys.make(&subject).to_string();
+        let key = keys.make(&subject, at).unwrap_or_default().to_string();
         sealed.insert(subject, key);
     });
     let seal = |value: &Value| -> Value {

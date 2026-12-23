@@ -135,6 +135,7 @@ Each item of `schedule` is a record whose `op` says what it is:
 | `stop` | `name` and `args`: the job of `after` without a key, of that effect with those arguments, is not run |
 | `then` | The `then` of a message the event took, as `after` with a key: `name\|` and the message's key |
 | `forget` | `name` `forget`, `args` the person's `Id`, `at`, `key`, `hash`, `from`, and `node`, on a cluster, the node it is for: a forget sent to another log |
+| `forgot` | `args`: the people the call forgot, each their `Id`. It sends nothing: a server that opens the log knows from it who was forgotten, whether or not a stop left the root to say it |
 | `every` | `job`: the key of a job of `every` at a time of day, which this event of the clock ran |
 
 A message is settled by the event that runs it, or an `ack`: its `gate` says the message's key. A message with a key and
@@ -207,13 +208,24 @@ unless said otherwise.
 | `checkpoints/<n>.ckp` | `SKC1`, `53 4B 43 31`, then `n`, the last frame it is of, and its last event, two `u64`s, then the checkpoint, one frame summed with no salt. The last two are kept, and none is needed: a folder that is not there holds none |
 | `lock`, `holder` | The lock of its one writer, and who that is ([the lock](#the-lock)) |
 | `forgets` | `SKF1`, `53 4B 46 31`, then one frame summed with no salt, whose value is a list and not a record: `{subject, seq}`, the forgets begun and not ended, each subject with the event its forget is to be, written whole as `root` is |
-| `keys` | Slots of 128 bytes. A slot that holds a key: a byte 1, the subject's bytes and zeros after them to 79 bytes, the key's 32 bytes, 12 bytes of zeros, and the CRC-32 of the 124 bytes before it. A slot that holds none is zeros. A key is written into a slot that holds none, or after the last, and deleted by writing its slot over with zeros, then made durable. A slot cut short at the end holds none |
+| `keys` | Slots of 128 bytes. A slot that holds a key: a byte 1, the subject's bytes and zeros after them to 79 bytes, the key's 32 bytes, the `seq` of the first event it seals a value of, an `i64`, 4 bytes of zeros, and the CRC-32 of the 124 bytes before it. A slot that holds none is zeros. A key is written into a slot that holds none, or after the last, and deleted by writing its slot over with zeros, then made durable. A slot lies in one sector of the disk, so it holds a key whole or not at all; one cut short at the end holds none |
+| `restored/` | A copy put back in place of the log, whole, which a stop left there ([a copy put back](#a-copy-put-back)); not there in any other log |
 
 A commit appends its frames to the last segment in one write and makes it durable; the commits of one turn share it.
 Opening reads the root, the last checkpoint that reads, and the frames after it: a full segment whose frames all come
-before the checkpoint is not read. A frame of the last segment that is cut short, or does not read with nothing that
-reads after it, is a write a crash cut, never answered: the segment is cut before it. Any other frame that does not read
-is damage, and the log is not read. A `forget`, once its event is on disk, takes the checkpoints away, then writes each
+before the checkpoint is not read. A frame of the last segment that is cut short, or does not read, with nothing that
+reads after it, is a write a crash cut, never answered: the segment is cut before it, and the server says so in its log,
+`log: trimmed 13 bytes, lost 1 event`. Any other frame that does not read is damage, and the log is not read: one that
+its length says is cut short, with a whole frame after it, is one whose length was changed.
+
+A new store is made in its folder under its lock, its root written last, so a folder is a store from the moment it holds
+a `root`: one without it that holds nothing but what a stop left of a store begun is made again, and one that holds
+anything else is refused. A segment is begun whole beside its place, its magic and its number, and moved there. The build
+of 0.6.0 wrote both in place: a last segment of fewer than 12 bytes is one it had not begun, and the one before it is the
+last; a store with a root at event 0 and no segment is given its first.
+
+A write the disk refuses, as when it is full, is cut away again, so the segment ends at the last frame that was whole:
+the commit it was of is answered `unavailable`, and the log takes no more until it is opened again. A `forget`, once its event is on disk, takes the checkpoints away, then writes each
 segment that holds an event it clears again, whole, to the segment's name and `.tmp`, made durable and renamed over it:
 the index of a full one is deleted before and written after, and an index that is not there, or does not say where an
 event is, is made again from its segment. A copy is
@@ -222,6 +234,18 @@ holds and whose links a reader checks. A copy made while a server writes lists a
 then the chain and the archive's files, each held to the length and hash the chain's last record of it says; the archive
 it copied must end where the first segment it copied begins, a segment moved before its record copied into its archive.
 A copy that a write cut across is made again.
+
+### A copy put back
+
+A copy is made whole beside the log, `app.sky.log.restoring`, with the people the log has forgotten added to those its
+root says, and an empty file `no-archive` when it holds no archive. It is then renamed to `restored` in the log's folder,
+in one step: before it the log is as it was, and after it the log is the copy. `segments`, `checkpoints`, `archive`, and
+`root` of `restored` each take the place of the log's own, the log's archive goes when `no-archive` is there, the keys a
+copy in the first build's form was sealed with as it was taken over go into `keys`, and `restored` is taken away. A stop
+in between is finished by the next process that opens the log to write to it; what only looks at the log says that a copy
+was being put back, and reads nothing. The build of 0.6.0 moved the log's own parts aside instead, each to its name and
+`.old`: a log it left without its root or its segments is finished from the copy beside it, or, when that is gone, given
+its own parts back.
 
 ### A finder
 
@@ -380,13 +404,24 @@ CREATE TABLE keys (subject TEXT PRIMARY KEY, key TEXT NOT NULL);
 CREATE TABLE forgets (subject TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 ```
 
+The keys of a store are its file `keys` ([the store](#the-store)), and work in the same way.
+
 A subject is the 32 small hex digits of a person's `Id`, or, for a value the program keeps for a time, those digits,
 `@`, and the end of the day it is cleared after, in milliseconds since 1970. A key is 32 random bytes, as 64 small hex
 digits. The keys a commit needs are written before the commit is made durable, so a commit is never on disk without
 them. A `forget` writes its people in `forgets` with the event it will be, then commits, then deletes their keys, each
 for a day too, and their rows of `forgets`: a crash between the log and the keys leaves a forget in the log whose keys
-are deleted when the log is opened. At the end of a day, the clock's `keep` clears the values kept until then, and their
-keys are deleted.
+are deleted when the log is opened, before anything of it is unsealed. At the end of a day, the clock's `keep` clears the
+values kept until then, and their keys are deleted once its event is on disk.
+
+A person forgotten who comes back is given a new key, while values sealed with the one deleted stay in the archive and in
+copies under the same subject. So a key says the first event it seals: a value of an event before it, or of a checkpoint
+of one, was sealed with a key that is gone, and is read as `forgotten`. A key a build before format 6 wrote says 0. In a
+log a copy was put back in place of, a key may say an event after the last: it is taken to seal from the next, and is
+written so when the log is opened. A server that shares one wait for the disk among the commits of a turn ends that turn
+at a `forget`: the commits before it and its own are on disk and its keys deleted before anything is written after it.
+No key is made for a day that ended: a value kept until then that is still held as an event is written, as the value
+before in the event of the `keep`, is written as `forgotten`.
 
 ## The lock
 
