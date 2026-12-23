@@ -8,11 +8,21 @@ use super::data::Make;
 use super::library::{Asks, Bin, Lib};
 use super::uses::{Last, read_in_place};
 use super::{Read, Site, TEXT_MAX, Totalled};
+use crate::check::walk::children;
 use crate::syntax::ast::{Aggregate, Expr, ExprKind, Part, Pattern, SType, Unop};
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
 use std::collections::HashSet;
 use std::sync::Arc;
+
+/// The most parts the body of a pure has to be written where it is called, and how many pures deep, and how long a
+/// function may be before no more is: a small pure costs no call, and a function stays of a size.
+const SMALL: usize = 48;
+const INSIDE: usize = 4;
+const LONG: usize = 4096;
+
+/// The most values written after a list that are put there one at a time.
+const FEW: usize = 8;
 
 /// The most items of a list, or entries of a map, a program writes that are put in places of the frame at once.
 const PART: usize = 256;
@@ -22,6 +32,10 @@ pub(super) struct Builder<'c> {
     ops: Vec<Op>,
     // The names the body makes, each with where its value is: a place of the frame, or the row of a loop.
     scope: Vec<(String, Src)>,
+    // Where the names of the pure whose body is being written begin among them: it reads no others.
+    own: usize,
+    // How many pures are being written inside one another.
+    inside: usize,
     // The first place of the frame that holds nothing now, and how many places the frame has.
     next: u16,
     slots: u16,
@@ -30,6 +44,17 @@ pub(super) struct Builder<'c> {
     last: Last,
     // The expressions a `declassify` releases, whose aggregates keep the rows they read.
     released: HashSet<u32>,
+}
+
+/// Whether the body of a pure is small enough to be written where the pure is called.
+pub(super) fn small(body: &Expr) -> bool {
+    fn within(e: &Expr, left: &mut usize) -> bool {
+        *left > 0 && {
+            *left -= 1;
+            children(e).into_iter().all(|e| within(e, left))
+        }
+    }
+    within(body, &mut SMALL.clone())
 }
 
 // The place of a tuple a field names, `1` of `pair.1`; none for the field of a record, whose name starts with no digit.
@@ -78,6 +103,8 @@ impl Builder<'_> {
             code,
             ops: Vec::new(),
             scope: Vec::new(),
+            own: 0,
+            inside: 0,
             next: 0,
             slots: 0,
             loops: 0,
@@ -122,7 +149,6 @@ impl Builder<'_> {
         let here = self.here();
         match &mut self.ops[at] {
             Op::Jump(to)
-            | Op::Next(to)
             | Op::Unless { to, .. }
             | Op::When { to, .. }
             | Op::UnlessBin { to, .. }
@@ -150,7 +176,7 @@ impl Builder<'_> {
     }
 
     fn local(&self, name: &str) -> Option<Src> {
-        self.scope.iter().rev().find(|(known, _)| known == name).map(|(_, src)| *src)
+        self.scope[self.own..].iter().rev().find(|(known, _)| known == name).map(|(_, src)| *src)
     }
 
     fn fail(&mut self, text: impl Into<String>) {
@@ -477,6 +503,18 @@ impl Builder<'_> {
                     self.truth(dst, unless);
                     return;
                 }
+                // `rows + [row]`: each value put after the list, which makes no list of them first.
+                if let ("+", ExprKind::List(items)) = (op.as_str(), &b.kind)
+                    && (1..=FEW).contains(&items.len())
+                {
+                    let mut list = self.src(a);
+                    let values: Vec<Src> = items.iter().map(|item| self.src(item)).collect();
+                    for item in values {
+                        self.op(Op::Append { dst, list, item });
+                        list = Src::Take(dst);
+                    }
+                    return;
+                }
                 let (a, b) = (self.src(a), self.src(b));
                 if let Some(op) = Bin::of(op) {
                     self.op(Op::Bin { dst, op, a, b });
@@ -547,10 +585,7 @@ impl Builder<'_> {
             }
             ExprKind::Call { name, args, .. } => self.call(name, args, dst),
             ExprKind::Preview { name, args } => {
-                let (first, n) = self.all(args);
-                if let Some(func) = self.code.pure(name) {
-                    self.op(Op::Call { dst, func: place(func), first, n });
-                } else {
+                if !self.pure(name, args, dst) {
                     self.fail(format!("unknown pure {name}"));
                 }
             }
@@ -595,15 +630,15 @@ impl Builder<'_> {
         self.code.phrases.push(PhraseCode { key, args: Vec::new(), arg, after: 0 });
         self.op(Op::Phrase { dst, at });
         // Each argument is worked out where its text puts it, and the code goes on past them.
-        let mut ranges = Vec::new();
+        let mut starts = Vec::new();
         for value in args {
-            let start = self.ops.len();
+            starts.push(self.ops.len());
             self.into(value, arg);
-            ranges.push((start, self.ops.len()));
+            self.op(Op::End);
         }
         let after = self.here();
         let phrase = &mut self.code.phrases[at as usize];
-        phrase.args = ranges;
+        phrase.args = starts;
         phrase.after = after;
     }
 
@@ -612,8 +647,9 @@ impl Builder<'_> {
         let (before, names) = (self.next, self.scope.len());
         self.scope.push((item.to_string(), Src::Row(self.loops)));
         self.loops += 1;
+        // The walk goes on to its next row at the end of the loop, so a row costs no step of the machine to go back.
+        let first = self.op(Op::Jump(0));
         let top = self.here();
-        let next = self.op(Op::Next(0));
         let mut unless = Vec::new();
         if let Some(where_) = where_ {
             self.when(where_, &mut unless);
@@ -621,19 +657,9 @@ impl Builder<'_> {
             self.scope.truncate(names + 1);
         }
         body(self);
-        for at in unless {
-            match &mut self.ops[at] {
-                Op::Unless { to, .. }
-                | Op::When { to, .. }
-                | Op::UnlessBin { to, .. }
-                | Op::UnlessIs { to, .. }
-                | Op::BindSome { to, .. }
-                | Op::BindAt { to, .. } => *to = top,
-                other => unreachable!("{other:?} is no condition"),
-            }
-        }
-        self.op(Op::Jump(top));
-        self.patch(next);
+        self.patch_all(unless);
+        self.patch(first);
+        self.op(Op::Next(top));
         self.loops -= 1;
         self.scope.truncate(names);
         self.next = before;
@@ -791,10 +817,7 @@ impl Builder<'_> {
                 self.op(Op::Append { dst, list, item });
             }
             _ => {
-                let (first, n) = self.all(args);
-                if let Some(func) = self.code.pure(name) {
-                    self.op(Op::Call { dst, func: place(func), first, n });
-                } else {
+                if !self.pure(name, args, dst) {
                     self.fail(format!("{name} is not a value expression"));
                 }
             }
@@ -802,6 +825,50 @@ impl Builder<'_> {
         if let Some(to_end) = to_end {
             self.patch(to_end);
         }
+    }
+
+    // What a pure gives of what it is given, to a place: a small one written here, and any other called. Whether there is
+    // a pure of the name.
+    fn pure(&mut self, name: &str, args: &[Expr], dst: u16) -> bool {
+        let Some(func) = self.code.pure(name) else { return false };
+        let small = self.code.small(func).filter(|small| {
+            small.params.len() == args.len()
+                && self.inside < INSIDE
+                && self.ops.len() < LONG
+                && self.next < u16::MAX / 2
+        });
+        let Some(small) = small else {
+            let (first, n) = self.all(args);
+            self.op(Op::Call { dst, func: place(func), first, n });
+            return true;
+        };
+        // Each parameter names what it is given, worked out once: a constant and a row where they are kept, and anything
+        // else in a place of its own, which the last read of it may take.
+        let mut given = Vec::with_capacity(args.len());
+        for (param, arg) in small.params.iter().zip(args) {
+            let held = self.fixed(arg).or_else(|| match (&arg.kind, read_in_place(arg)) {
+                (ExprKind::Name(name), Some(_)) => self.local(name).filter(|src| matches!(src, Src::Row(_))),
+                _ => None,
+            });
+            let src = held.unwrap_or_else(|| {
+                let slot = self.slot();
+                self.into(arg, slot);
+                Src::Slot(slot)
+            });
+            given.push((param.clone(), src));
+        }
+        for param in &small.params {
+            self.last.find(&small.body, param, false);
+        }
+        let (own, names) = (self.own, self.scope.len());
+        self.scope.extend(given);
+        self.own = names;
+        self.inside += 1;
+        self.into(&small.body, dst);
+        self.inside -= 1;
+        self.own = own;
+        self.scope.truncate(names);
+        true
     }
 
     fn few(n: u16) -> u8 {

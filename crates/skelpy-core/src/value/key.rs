@@ -105,7 +105,12 @@ impl PartialOrd for Key {
 }
 
 impl Ord for Key {
+    #[inline]
     fn cmp(&self, other: &Key) -> Ordering {
+        // The keys of most maps, which a search compares many of.
+        if let (Value::Int(x), Value::Int(y)) = (&self.0, &other.0) {
+            return x.cmp(y);
+        }
         compare(&self.0, &other.0)
     }
 }

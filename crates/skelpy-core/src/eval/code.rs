@@ -4,7 +4,7 @@
 //! one place, so nothing is copied only to be read. The names a function does not make, the shared state and what the
 //! server or the window gives, it reads by their names (`Names`).
 
-use super::build::Builder;
+use super::build::{Builder, small};
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
 use super::{Read, Site, Totalled};
@@ -117,6 +117,8 @@ pub(crate) enum Op {
     Append { dst: u16, list: Src, item: Src },
     /// A pure, of the values in places one after another, which are the first of its own frame.
     Call { dst: u16, func: u32, first: u16, n: u16 },
+    /// The end of a part of a function that is run by itself, an argument of a text.
+    End,
     /// The value a function gives, and its end.
     Return(Src),
     /// Stops with the text.
@@ -155,7 +157,7 @@ pub(crate) enum Op {
     Of { dst: u16, names: Src, name: Src },
     /// A walk of a list begun, the innermost; stops with the text when it is not one.
     Walk { src: Src, text: u32 },
-    /// On to the next row of the innermost walk, or, when there is none, the walk ended and on at the place.
+    /// On to the next row of the innermost walk, and on at the place, or, when there is none, the walk ended.
     Next(u32),
     /// The rows and values of a map begin.
     Gather,
@@ -213,11 +215,11 @@ pub(crate) enum Piece {
     Hole(Src),
 }
 
-/// `t.key(args)`: the name its text is given under, the operations of each argument, each of which leaves its value in
+/// `t.key(args)`: the name its text is given under, where the operations of each argument start, which leave its value in
 /// `arg`, and where the code goes on.
 pub(crate) struct PhraseCode {
     pub(crate) key: u32,
-    pub(crate) args: Vec<(usize, usize)>,
+    pub(crate) args: Vec<usize>,
     pub(crate) arg: u16,
     pub(crate) after: u32,
 }
@@ -249,9 +251,17 @@ pub(crate) struct OutsideCode {
     pub(crate) personal: bool,
 }
 
+/// A pure whose body is small, which is written where it is called.
+pub(super) struct Small {
+    pub(super) params: Vec<String>,
+    pub(super) body: Expr,
+}
+
 /// The code of a program.
 pub struct Code {
     pub(crate) funcs: Vec<Func>,
+    // The small pures, each by its function.
+    small: HashMap<usize, Arc<Small>>,
     pures: HashMap<String, usize>,
     pub(crate) consts: Vec<Value>,
     // Where each whole number and each truth of `consts` is.
@@ -303,6 +313,7 @@ impl Code {
         let mut code = Code {
             serial: SERIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             funcs: Vec::new(),
+            small: HashMap::new(),
             pures: HashMap::new(),
             consts: Vec::new(),
             const_at: HashMap::new(),
@@ -323,9 +334,13 @@ impl Code {
         };
         // Each pure has its place before any is compiled, so a pure calls one declared after it.
         let pures: Vec<(&str, Vec<&str>, &Expr)> = pures.into_iter().collect();
-        for (at, (name, _, _)) in pures.iter().enumerate() {
+        for (at, (name, params, body)) in pures.iter().enumerate() {
             code.pures.insert((*name).to_string(), at);
             code.funcs.push(Func { ops: Vec::new(), params: 0, slots: 0, binds: Vec::new() });
+            if small(body) {
+                let params = params.iter().map(|param| (*param).to_string()).collect();
+                code.small.insert(at, Arc::new(Small { params, body: (*body).clone() }));
+            }
         }
         for (at, (_, params, body)) in pures.iter().enumerate() {
             code.funcs[at] = Builder::compile(&mut code, params, body, false);
@@ -344,6 +359,11 @@ impl Code {
     #[must_use]
     pub fn pure(&self, name: &str) -> Option<usize> {
         self.pures.get(name).copied()
+    }
+
+    // A pure whose body is written where it is called.
+    pub(super) fn small(&self, func: usize) -> Option<Arc<Small>> {
+        self.small.get(&func).cloned()
     }
 
     /// The names a condition binds when it holds, in the order `Machine::run_bound` gives their values.

@@ -103,7 +103,7 @@ impl Machine {
         self.frames.extend(args.into_iter().take(f.params));
         self.frames.resize(f.slots, Value::None);
         let mut run = Run { code, hooks, names };
-        self.exec(&mut run, At { func, base: 0, walk: 0 }, 0, f.ops.len())
+        self.exec(&mut run, At { func, base: 0, walk: 0 }, 0)
     }
 
     /// The value of a condition of the code given its arguments, and, when it holds, the values of the names it binds,
@@ -137,7 +137,7 @@ impl Machine {
         if let Src::Take(slot) = src {
             return Ok(std::mem::take(&mut self.frames[at.base + usize::from(slot)]));
         }
-        read(&self.frames, &self.walks, &mut self.places, code, at, src).cloned()
+        Ok(read(&self.frames, &self.walks, &mut self.places, code, at, src)?.clone())
     }
 
     // The values in places one after another, to take away.
@@ -158,9 +158,9 @@ impl Machine {
         args
     }
 
-    // Runs the operations of a function from `pc` to `end`, or to where it gives its value.
+    // Runs the operations of a function from `pc` to where it gives its value, or to the end of a part of it.
     #[allow(clippy::too_many_lines)]
-    fn exec(&mut self, run: &mut Run, mut at: At, mut pc: usize, end: usize) -> Result<Value, Stop> {
+    fn exec(&mut self, run: &mut Run, mut at: At, mut pc: usize) -> Result<Value, Stop> {
         let code = run.code;
         let mut f: &Func = &code.funcs[at.func];
         // How many pures were being run when this began, which are not this one's to go back to.
@@ -176,13 +176,30 @@ impl Machine {
                 self.frames[at.base + usize::from($dst)] = value;
             }};
         }
-        while pc < end || self.calls.len() > outer {
-            let op = f.ops[pc];
+        // A whole number to a place, which most often holds one: it is written over, and nothing is dropped.
+        macro_rules! put_int {
+            ($dst:expr, $n:expr) => {{
+                let n = $n;
+                match &mut self.frames[at.base + usize::from($dst)] {
+                    Value::Int(held) => *held = n,
+                    place => *place = Value::Int(n),
+                }
+            }};
+        }
+        loop {
+            let now = pc;
             pc += 1;
-            match op {
+            match f.ops[now] {
+                Op::End => return Ok(Value::None),
                 Op::Move { dst, src } => put!(dst, self.own(code, at, src)?),
                 Op::Bin { dst, op, a, b } => {
                     let (x, y) = (get!(a), get!(b));
+                    if let (Value::Int(x), Value::Int(y)) = (x, y)
+                        && let Some(n) = int_math(op, *x, *y)
+                    {
+                        put_int!(dst, n);
+                        continue;
+                    }
                     // Two whole numbers, the most of what a program works out, are worked out at once.
                     let value = match (x, y) {
                         (Value::Int(x), Value::Int(y)) => int_bin(op, *x, *y),
@@ -211,6 +228,14 @@ impl Machine {
                 Op::AddTo { total, src } => {
                     let total = at.base + usize::from(total);
                     let value = read(&self.frames, &self.walks, &mut self.places, code, at, src)?;
+                    if let (Value::Int(x), Value::Int(y)) = (&self.frames[total], value)
+                        && let Some(n) = x.checked_add(*y)
+                    {
+                        if let Value::Int(held) = &mut self.frames[total] {
+                            *held = n;
+                        }
+                        continue;
+                    }
                     let sum = match (&self.frames[total], value) {
                         // A forgotten value adds nothing.
                         (_, Value::Forgotten) => continue,
@@ -226,10 +251,11 @@ impl Machine {
                         *n += 1;
                     }
                 }
-                Op::Next(exit) => {
-                    if !self.walks.last_mut().expect("a walk").advance() {
+                Op::Next(top) => {
+                    if self.walks.last_mut().expect("a walk").advance() {
+                        pc = top as usize;
+                    } else {
                         self.walks.pop();
-                        pc = exit as usize;
                     }
                 }
                 Op::Jump(to) => pc = to as usize,
@@ -349,8 +375,10 @@ impl Machine {
                 }
                 Op::Append { dst, list, item } => {
                     let item = self.own(code, at, item)?;
-                    let Value::List(items) = self.own(code, at, list)? else { unreachable!("append is given a list") };
-                    put!(dst, Value::List(items.pushed(item)));
+                    match self.own(code, at, list)? {
+                        Value::List(items) => put!(dst, Value::List(items.pushed(item))),
+                        other => put!(dst, bin(Bin::Add, &other, &Value::List(vec![item].into()))?),
+                    }
                 }
                 Op::Record { dst, at: record, first } => {
                     let made = &code.records[record as usize];
@@ -431,10 +459,8 @@ impl Machine {
                             match part {
                                 // An argument the text names and the call does not give shows nothing.
                                 Value::Int(n) => {
-                                    if let Some((start, stop)) =
-                                        usize::try_from(*n).ok().and_then(|n| phrase.args.get(n))
-                                    {
-                                        self.exec(run, at, *start, *stop)?;
+                                    if let Some(start) = usize::try_from(*n).ok().and_then(|n| phrase.args.get(n)) {
+                                        self.exec(run, at, *start)?;
                                         out.push_str(&self.frames[at.base + usize::from(phrase.arg)].show());
                                     }
                                 }
@@ -634,12 +660,13 @@ impl Machine {
                 }
             }
         }
-        Ok(Value::None)
     }
 }
 
-// The value an operand is, where it is kept.
-#[inline]
+// The value an operand is, where it is kept. It is a part of each operation that reads one, but for a field that is not
+// where it was the time before.
+#[allow(clippy::inline_always)]
+#[inline(always)]
 fn read<'v>(
     frames: &'v [Value],
     walks: &'v [Cursor<u64, Value>],
@@ -647,7 +674,7 @@ fn read<'v>(
     code: &'v Code,
     at: At,
     src: Src,
-) -> Result<&'v Value, Stop> {
+) -> Result<&'v Value, Box<Stop>> {
     match src {
         Src::Slot(slot) | Src::Take(slot) => Ok(&frames[at.base + usize::from(slot)]),
         Src::Const(n) => Ok(&code.consts[n as usize]),
@@ -743,7 +770,7 @@ impl<'c> Fields<'c> {
         Fields { code, field, last: None }
     }
 
-    fn of<'v>(&mut self, places: &mut [Option<(Arc<Shape>, usize)>], row: &'v Value) -> Result<&'v Value, Stop> {
+    fn of<'v>(&mut self, places: &mut [Option<(Arc<Shape>, usize)>], row: &'v Value) -> Result<&'v Value, Box<Stop>> {
         if let Value::Rec(rec) = row
             && let Some((shape, place)) = self.last
             && std::ptr::eq(shape, Arc::as_ptr(rec.shape()))
@@ -767,7 +794,7 @@ fn field_ref<'v>(
     value: &'v Value,
     code: &Code,
     field: u32,
-) -> Result<&'v Value, Stop> {
+) -> Result<&'v Value, Box<Stop>> {
     // The shape kept is held there, so one at its address is it.
     if let Value::Rec(rec) = value
         && let Some((shape, place)) = &places[field as usize]
@@ -779,12 +806,14 @@ fn field_ref<'v>(
 }
 
 // The same, of a value of another shape than the last, or of none: found by its name, and its place kept.
+#[cold]
+#[inline(never)]
 fn found<'v>(
     places: &mut [Option<(Arc<Shape>, usize)>],
     value: &'v Value,
     code: &Code,
     field: u32,
-) -> Result<&'v Value, Stop> {
+) -> Result<&'v Value, Box<Stop>> {
     static NONE: Value = Value::None;
     static FORGOTTEN: Value = Value::Forgotten;
     let FieldCode { name, .. } = code.fields[field as usize];
@@ -802,7 +831,7 @@ fn found<'v>(
         }),
         other => other.field(name),
     };
-    held.map(Value::reveal).ok_or_else(|| Stop::said(format!("missing field {name}")))
+    held.map(Value::reveal).ok_or_else(|| Box::new(Stop::said(format!("missing field {name}"))))
 }
 
 // Whether two whole numbers stand as an operator that compares says.
@@ -816,6 +845,19 @@ fn holds(op: Bin, x: i64, y: i64) -> bool {
         Bin::Eq => x == y,
         Bin::Ne => x != y,
         other => unreachable!("{} compares nothing", other.text()),
+    }
+}
+
+// An operator of two whole numbers that gives one 64 bits hold: none for any other, which is worked out or said apart.
+#[inline]
+fn int_math(op: Bin, x: i64, y: i64) -> Option<i64> {
+    match op {
+        Bin::Add => x.checked_add(y),
+        Bin::Sub => x.checked_sub(y),
+        Bin::Mul => x.checked_mul(y),
+        Bin::Div => x.checked_div(y),
+        Bin::Rem => x.checked_rem(y),
+        _ => None,
     }
 }
 
@@ -917,6 +959,35 @@ mod tests {
         assert_eq!(value("mean([100 eur, 200 eur]) { x in x }"), value("some(150 eur)"));
         assert_eq!(value("mean([1 eur, 2 eur]) { x in x }"), value("some(2 eur)"));
         assert_eq!(value("mean([1, 2, 3]) { x in x where x > 5 }"), "none");
+    }
+
+    #[test]
+    fn a_small_pure_written_where_it_is_called_gives_what_a_call_of_it_gives() {
+        // A pure of many parts is called, and one of few is written in its place: `pad` makes any of these the first.
+        let program = |pad: &str| {
+            format!(
+                "pure swap(a: Int, b: Int) -> Int {{ b * 10 + a{pad} }}
+pure both(b: Int, a: Int) -> Int {{ swap(a, b) - swap(b, a){pad} }}
+pure put(xs: List[Int], x: Int) -> List[Int] {{ if xs.length(){pad} > 2 {{ xs }} else {{ xs + [x, xs.length()] }} }}
+pure at(xs: List[Int], n: Int) -> Int {{ if xs[n{pad}] is some(x) and x > n {{ x }} else {{ n }} }}
+pure total(xs: List[Int], x: Int) -> Int {{ sum(xs) {{ y in at(xs, y) * x }}{pad} }}
+pure all(xs: List[Int]) -> Text {{
+  \"{{both(1, 2)}} {{put(put(put(xs, 7), 8), 9).length()}} {{fold(xs, 0) {{ x, y in x + total(xs, swap(y, x)) }}}} {{fold(xs, []) {{ a, x in put(a, at(xs, x)) }}.length()}}\"
+}}
+"
+            )
+        };
+        let gives = |pad: &str| {
+            let prog = compile(parse(&program(pad), None).expect("it parses")).expect("it compiles");
+            let code = Code::new(&prog);
+            let xs = Value::List([3, 1, 4, 1, 5].map(Value::Int).to_vec().into());
+            let func = code.pure("all").expect("the pure");
+            Machine::new().run(&code, func, [xs], &mut NoHooks, &NoNames).expect("it runs").show()
+        };
+        let small = gives("");
+        let large = gives(&" + 0".repeat(60));
+        assert_eq!(small, large);
+        assert!(small.starts_with("-9 5 "), "{small}");
     }
 
     fn expr(kind: ExprKind) -> Expr {

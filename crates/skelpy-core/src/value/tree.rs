@@ -89,6 +89,13 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
         }
     }
 
+    fn last(&self) -> Option<(&K, &V)> {
+        match self {
+            Node::Leaf { keys, values } => keys.last().zip(values.last()),
+            Node::Branch { children, .. } => children.last()?.last(),
+        }
+    }
+
     // The place among all entries of the first whose key is not before the key.
     fn rank<Q: Ord + ?Sized>(&self, key: &Q) -> usize
     where
@@ -381,7 +388,7 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
     /// The entry with the greatest key.
     #[must_use]
     pub fn last(&self) -> Option<(&K, &V)> {
-        self.len.checked_sub(1).and_then(|at| self.nth(at))
+        self.root.as_ref()?.last()
     }
 
     /// The tree with the entry put in, or its value replaced.

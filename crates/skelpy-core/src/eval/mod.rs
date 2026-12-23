@@ -37,6 +37,13 @@ pub enum Stop {
     Wait,
 }
 
+// What reads a value gives a mistake by its address, so what it gives when there is none, as most do, is small.
+impl From<Box<Stop>> for Stop {
+    fn from(stop: Box<Stop>) -> Stop {
+        *stop
+    }
+}
+
 impl Stop {
     /// A mistake, said.
     #[must_use]
