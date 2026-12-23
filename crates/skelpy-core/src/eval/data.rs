@@ -197,20 +197,34 @@ pub(crate) fn ask(recv: &Value, what: Ask, args: &[Value]) -> Result<Option<Valu
         (Value::Zoned(at), ..) => return of_zoned(*at, what, args),
         (Value::Bytes(bytes), ..) => return Ok(of_bytes(bytes, what, args)),
         (Value::Map(map), Ask::Has, [at]) => Value::Bool(map.get(&key(at)?).is_some()),
-        (Value::Map(map), Ask::With, [at, value]) => Value::Map(map.insert(key(at)?, value.clone())),
-        (Value::Map(map), Ask::Without, [at]) => Value::Map(map.remove(&key(at)?)),
         (Value::Map(map), Ask::Keys, []) => Value::List(map.iter().map(|(key, _)| key.value().clone()).collect()),
         (Value::Map(map), Ask::Values, []) => Value::List(map.iter().map(|(_, value)| value.clone()).collect()),
         (Value::Map(map), Ask::Entries, []) => Value::List(
             map.iter().map(|(key, value)| Value::Tuple([key.value().clone(), value.clone()].into())).collect(),
         ),
         (Value::Set(set), Ask::Has, [item]) => Value::Bool(set.get(&key(item)?).is_some()),
-        (Value::Set(set), Ask::With, [item]) => Value::Set(set.insert(key(item)?, ())),
-        (Value::Set(set), Ask::Without, [item]) => Value::Set(set.remove(&key(item)?)),
         (Value::Set(set), Ask::Within, [Value::Set(other)]) => {
             Value::Bool(set.len() <= other.len() && set.iter().all(|(item, ())| other.get(item).is_some()))
         }
         (Value::Set(set), Ask::List, []) => Value::List(set.iter().map(|(item, ())| item.value().clone()).collect()),
+        _ => return Ok(None),
+    }))
+}
+
+/// A map or a set with a key put in, or taken out, of the value and the arguments given to it, each revealed, which it
+/// takes: one nothing else holds is changed where it is. None when the value is neither.
+pub(crate) fn changed(recv: Value, what: Ask, args: &mut [Value]) -> Result<Option<Value>, Stop> {
+    Ok(Some(match (recv, what, args) {
+        (Value::Map(mut map), Ask::With, [at, value]) => {
+            map.put(key(at)?, std::mem::take(value));
+            Value::Map(map)
+        }
+        (Value::Map(map), Ask::Without, [at]) => Value::Map(map.remove(&key(at)?)),
+        (Value::Set(mut set), Ask::With, [item]) => {
+            set.put(key(item)?, ());
+            Value::Set(set)
+        }
+        (Value::Set(set), Ask::Without, [item]) => Value::Set(set.remove(&key(item)?)),
         _ => return Ok(None),
     }))
 }

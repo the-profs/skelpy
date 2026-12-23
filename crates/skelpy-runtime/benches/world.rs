@@ -722,6 +722,42 @@ export shared seen = 0
     bench.ratio("a question of a map got dearer with its keys", large / small.max(0.05), 3.0);
 }
 
+// What a program works out by itself, over a list it is given and not over rows: lists and maps built by a fold, a pure
+// called for each, records made, and a choice made for each. Each is held to a cost that grows with the length of the
+// list and not with its square.
+fn work(bench: &mut Bench) {
+    println!("work");
+    let source = "record Item {
+  id: Id
+  n: Int
+  even: Bool
+}
+export shared seen = 0
+pure step(n: Int) -> Int { if n % 2 == 0 { n / 2 } else { n * 3 + 1 } }
+pure kind(n: Int) -> Text { if n % 15 == 0 { \"both\" } else { if n % 5 == 0 { \"five\" } else { if n % 3 == 0 { \"three\" } else { \"none\" } } } }
+effect appended(xs: List[Int]) -> Int { allow anyone  fold(xs, []) { all, x in append(all, x * 2) }.length() }
+effect joined(xs: List[Int]) -> Int { allow anyone  fold(xs, []) { all, x in all + [x, x + 1] }.length() }
+effect counted(xs: List[Int]) -> Int {
+  allow anyone
+  let by = fold(xs, [:]) { all, x in all.with(x % 100, if all[x % 100] is some(n) { n + 1 } else { 1 }) }
+  by.length()
+}
+effect called(xs: List[Int]) -> Int { allow anyone  fold(xs, 0) { all, x in all + step(x) } }
+effect made(xs: List[Int]) -> Int { allow anyone  map(xs) { x in Item { id: caller, n: x, even: x % 2 == 0 } }.length() }
+effect chosen(xs: List[Int]) -> Int { allow anyone  count(xs) { x in kind(x) == \"five\" } }
+";
+    let mut world = world(with_page("work", source, "<p>{app.seen}</p>"));
+    let mut cost = |effect: &str, size: i64| {
+        let list = Value::List((0..size).map(Value::Int).collect());
+        median((0..21).map(|_| timed(|| call(&mut world, effect, "anna", vec![list.clone()]))).collect())
+    };
+    for effect in ["appended", "joined", "counted", "called", "made", "chosen"] {
+        let (few, many) = (cost(effect, 1_000), cost(effect, 8_000));
+        println!("  {effect}: 1000 in {few:.3} ms, 8000 in {many:.3} ms, {:.0} ns each", many / 8_000.0 * 1e6);
+        bench.ratio(&format!("{effect} got dearer for each as the list grew"), many / few.max(0.005) / 8.0, 2.0);
+    }
+}
+
 const SHOP: &str = "record Product {
   id: Int
   name: Text
@@ -929,7 +965,7 @@ fn domains(bench: &mut Bench) {
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 14] = [
+    let all: [Named; 15] = [
         ("commit", commit),
         ("fanout", fanout),
         ("outbox", outbox),
@@ -943,6 +979,7 @@ fn main() {
         ("compute", compute),
         ("numbers", numbers),
         ("data", data),
+        ("work", work),
         ("query", query),
     ];
     for (name, run) in all {

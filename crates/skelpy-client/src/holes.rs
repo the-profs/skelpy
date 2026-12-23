@@ -8,6 +8,7 @@ use skelpy_core::eval::{Global, Hooks, Names, Stop};
 use skelpy_core::map::Map;
 use skelpy_core::value::Value;
 use skelpy_core::wire::expr_of;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// A name the nodes inside see: a row of a `for`, what `is some(name)` found, or an own value, with the place of the
@@ -118,6 +119,7 @@ impl Holes {
         }
         let code = Code::of_pures(
             sent.iter().map(|(name, params, body)| (name.as_str(), params.iter().map(String::as_str).collect(), body)),
+            HashSet::new(),
         );
         Holes { code, compiled: Map::default(), machine: Machine::new(), binds: Vec::new() }
     }

@@ -639,6 +639,19 @@ impl List {
         List::with_indexes(self.0.rows.insert(number, value), index, fields, orders)
     }
 
+    /// This list with a value after its last, as `push` makes one: one nothing else holds, and that no index was made
+    /// of, is changed where it is, so a list built one value after another copies nothing.
+    #[must_use]
+    pub fn pushed(mut self, value: Value) -> List {
+        let plain = Arc::get_mut(&mut self.0).filter(|inner| {
+            inner.index.get().is_none() && inner.fields.get().is_none() && inner.orders.get().is_none()
+        });
+        let Some(inner) = plain else { return self.push(value) };
+        let number = inner.rows.last().map_or(0, |(number, _)| number + 1);
+        inner.rows.put(number, value);
+        self
+    }
+
     /// The list with the row in a slot replaced, in its place.
     #[must_use]
     pub fn set(&self, slot: Slot, value: Value) -> List {
@@ -657,20 +670,21 @@ impl List {
         List::with_indexes(self.0.rows.remove(&slot.0), index, fields, orders)
     }
 
-    /// This list and then another.
+    /// This list and then another: the values of a short one put after a long one, and two alike copied into one.
     #[must_use]
-    pub fn concat(&self, other: &List) -> List {
+    pub fn concat(self, other: &List) -> List {
         if other.is_empty() {
-            return self.clone();
+            return self;
         }
         if self.is_empty() {
             return other.clone();
         }
-        let mut list = self.clone();
-        for value in other.iter() {
-            list = list.push(value.clone());
+        // A list with an index carries it through each value put, which costs more than a copy of many rows.
+        let indexed = self.0.index.get().is_some() || self.0.fields.get().is_some() || self.0.orders.get().is_some();
+        if other.len() > self.len() / if indexed { 64 } else { 4 } {
+            return self.iter().chain(other.iter()).cloned().collect();
         }
-        list
+        other.iter().fold(self, |list, value| list.pushed(value.clone()))
     }
 }
 

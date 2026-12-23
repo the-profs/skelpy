@@ -152,6 +152,65 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
         }
     }
 
+    // The entry put in where the node is, or its value replaced: whether it was new, and the node split off after this
+    // one when it grew past `B`. A node nothing else holds is changed as it is, and one that is shared is made again.
+    fn put(node: &mut Arc<Node<K, V>>, key: K, value: V) -> (Option<Arc<Node<K, V>>>, bool) {
+        let Some(own) = Arc::get_mut(node) else {
+            let ((made, sibling), added) = node.insert(key, value);
+            *node = made;
+            return (sibling, added);
+        };
+        match own {
+            Node::Leaf { keys, values } => {
+                // A list grows at its end, which is looked at first.
+                let found = if keys.last().is_some_and(|last| *last < key) {
+                    Err(keys.len())
+                } else {
+                    keys.binary_search(&key)
+                };
+                match found {
+                    Ok(at) => {
+                        values[at] = value;
+                        (None, false)
+                    }
+                    Err(at) => {
+                        let at_end = at == keys.len();
+                        keys.insert(at, key);
+                        values.insert(at, value);
+                        if keys.len() <= B {
+                            return (None, true);
+                        }
+                        let (made, sibling) = split_leaf(std::mem::take(keys), std::mem::take(values), at_end);
+                        *node = made;
+                        (sibling, true)
+                    }
+                }
+            }
+            Node::Branch { children, mins, counts } => {
+                let at = Self::child_of(mins, &key);
+                let (sibling, added) = Self::put(&mut children[at], key, value);
+                if at == 0 {
+                    mins[0] = children[0].min().clone();
+                }
+                counts[at] += usize::from(added);
+                let Some(sibling) = sibling else { return (None, added) };
+                let last = at + 1 == children.len();
+                let count = sibling.count();
+                counts[at] -= count;
+                counts.insert(at + 1, count);
+                mins.insert(at + 1, sibling.min().clone());
+                children.insert(at + 1, sibling);
+                if children.len() <= B {
+                    return (None, added);
+                }
+                let (made, sibling) =
+                    split_branch(std::mem::take(children), std::mem::take(mins), std::mem::take(counts), last);
+                *node = made;
+                (sibling, added)
+            }
+        }
+    }
+
     // The node with the entry of the key taken out.
     fn remove<Q: Ord + ?Sized>(&self, key: &Q) -> Removed<K, V>
     where
@@ -225,6 +284,16 @@ fn split_branch<K: Clone, V: Clone>(
     let right =
         Node::Branch { children: children.split_off(at), mins: mins.split_off(at), counts: counts.split_off(at) };
     (Arc::new(Node::Branch { children, mins, counts }), Some(Arc::new(right)))
+}
+
+// The root over a node and the one split off after it, when there is one.
+fn rooted<K: Clone, V>(node: Arc<Node<K, V>>, sibling: Option<Arc<Node<K, V>>>) -> Arc<Node<K, V>> {
+    let Some(sibling) = sibling else { return node };
+    Arc::new(Node::Branch {
+        mins: vec![node.min().clone(), sibling.min().clone()],
+        counts: vec![node.count(), sibling.count()],
+        children: vec![node, sibling],
+    })
 }
 
 impl<K: Ord + Clone, V: Clone> Tree<K, V> {
@@ -322,15 +391,19 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
             return Tree { root: Some(Arc::new(Node::Leaf { keys: vec![key], values: vec![value] })), len: 1 };
         };
         let ((node, sibling), added) = root.insert(key, value);
-        let root = match sibling {
-            None => node,
-            Some(sibling) => Arc::new(Node::Branch {
-                mins: vec![node.min().clone(), sibling.min().clone()],
-                counts: vec![node.count(), sibling.count()],
-                children: vec![node, sibling],
-            }),
+        Tree { root: Some(rooted(node, sibling)), len: self.len + usize::from(added) }
+    }
+
+    /// The entry put in this tree, or its value replaced, as `insert` makes a tree with it: the nodes nothing else
+    /// holds are changed where they are, so a tree built one entry after another copies nothing.
+    pub fn put(&mut self, key: K, value: V) {
+        let Some(mut root) = self.root.take() else {
+            *self = self.insert(key, value);
+            return;
         };
-        Tree { root: Some(root), len: self.len + usize::from(added) }
+        let (sibling, added) = Node::put(&mut root, key, value);
+        self.root = Some(rooted(root, sibling));
+        self.len += usize::from(added);
     }
 
     /// The tree without the entry of the key; itself when it has none.
@@ -399,17 +472,16 @@ impl<V: Clone> Tree<u64, V> {
     }
 }
 
-impl<K, V: Clone> Iterator for Cursor<K, V> {
-    type Item = V;
-
-    fn next(&mut self) -> Option<V> {
+impl<K, V> Cursor<K, V> {
+    /// On to the next value, the first the first time: whether there is one.
+    pub fn advance(&mut self) -> bool {
         loop {
-            let (node, at) = self.stack.last_mut()?;
+            let Some((node, at)) = self.stack.last_mut() else { return false };
             let child = match &**node {
                 Node::Leaf { values, .. } => {
-                    if let Some(value) = values.get(*at) {
+                    if *at < values.len() {
                         *at += 1;
-                        return Some(value.clone());
+                        return true;
                     }
                     None
                 }
@@ -423,6 +495,18 @@ impl<K, V: Clone> Iterator for Cursor<K, V> {
             } else {
                 self.stack.pop();
             }
+        }
+    }
+
+    /// The value the walk is at, where the tree keeps it: none before the first and after the last.
+    #[must_use]
+    pub fn current(&self) -> Option<&V> {
+        match self.stack.last() {
+            Some((node, at)) => match &**node {
+                Node::Leaf { values, .. } => values.get(at.checked_sub(1)?),
+                Node::Branch { .. } => None,
+            },
+            None => None,
         }
     }
 }

@@ -392,9 +392,7 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
             return Ok(Value::Bool(op.order(order(a, b)?).unwrap_or_default()));
         }
         (Value::Text(x), Value::Text(y), Bin::Add) => return Ok(Value::text(format!("{x}{y}"))),
-        (Value::List(x), Value::List(y), Bin::Add) => {
-            return Ok(Value::List(x.iter().chain(y.iter()).cloned().collect()));
-        }
+        (Value::List(x), Value::List(y), Bin::Add) => return Ok(Value::List(x.clone().concat(y))),
         _ => {}
     }
     Err(Stop::said(format!("cannot {text} {} and {}", kind(a), kind(b))))

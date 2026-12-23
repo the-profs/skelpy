@@ -4,16 +4,21 @@
 //! what the first build's evaluator computed, to the same value and the same words when it stops, and
 //! conformance/spec/eval.jsonl holds it to that.
 
+mod build;
 pub mod code;
 mod data;
 mod library;
 pub mod machine;
+mod uses;
 
 use crate::errors::Span;
 use crate::syntax::ast::SType;
 use crate::value::Value;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
+
+/// The most bytes a text may have.
+const TEXT_MAX: usize = 4096;
 
 /// Why an evaluation stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,11 +124,6 @@ pub trait Hooks {
     /// The version a record is made at, when it is not the first.
     fn version(&self, _record: &str) -> Option<i64> {
         None
-    }
-
-    /// The most bytes a text may have.
-    fn text_max(&self) -> usize {
-        4096
     }
 
     /// How deep pures may call each other, when there is a bound.

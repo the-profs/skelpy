@@ -2950,6 +2950,7 @@ impl Parser {
                 && three_letters(word)
                 && !NOT_CURRENCIES.contains(&word)
                 && self.on_line()
+                && !["(", "=", "<-"].iter().any(|s| self.sym_at(1, s))
             {
                 let cur = word.to_uppercase();
                 let span = self.peek().span.clone();
