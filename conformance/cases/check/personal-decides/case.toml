@@ -1,0 +1,36 @@
+about = "a condition on someone else's value decides nothing that others learn it by: a write they see, a result, a call that refuses, a message whose effect writes, a row dropped, and how often a for runs"
+
+[[step]]
+run = ["check", "write.sky"]
+exit = 1
+stderr = "error: a personal condition cannot write over, which others see\n  --> write.sky:11:10\n   |\n11 |     over <- true\n   |          ^\n   = help: people[who] is some(p) and p.salary > g reads personal data of who: write a personal field of the same person, decide by what is not personal, publish a total with declassify, or let the person call the effect themselves\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "result.sky"]
+exit = 1
+stderr = "error: a personal condition cannot give a result, which answers whoever calls\n  --> result.sky:10:48\n   |\n10 |   if people[who] is some(p) and p.salary > g { true } else { false }\n   |                                                ^^^^\n   = help: people[who] is some(p) and p.salary > g reads personal data of who: write a personal field of the same person, decide by what is not personal, publish a total with declassify, or let the person call the effect themselves\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "call.sky"]
+exit = 1
+stderr = "error: a personal condition cannot call deny, which does what one cannot: reject or tell\n  --> call.sky:10:48\n   |\n10 |   if people[who] is some(p) and p.salary > g { deny() }\n   |                                                ^^^^\n   = help: write a personal field of the same person, decide by what is not personal, publish a total with declassify, or let the person call the effect themselves\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "send.sky"]
+exit = 1
+stderr = "error: a personal condition cannot send note, which does what one cannot: write n, which others see\n  --> send.sky:10:48\n   |\n10 |   if people[who] is some(p) and p.salary > g { after 1.s note() }\n   |                                                ^^^^^\n   = help: write a personal field of the same person, decide by what is not personal, publish a total with declassify, or let the person call the effect themselves\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "drop.sky"]
+exit = 1
+stderr = "error: a personal condition cannot drop people[who], which others see gone\n  --> drop.sky:10:48\n   |\n10 |   if people[who] is some(p) and p.salary > g { drop people[who] }\n   |                                                ^^^^\n   = help: people[who] is some(p) and p.salary > g reads personal data of who: write a personal field of the same person, decide by what is not personal, publish a total with declassify, or let the person call the effect themselves\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "count.sky"]
+exit = 1
+stderr = "error: a personal condition cannot write n, which others see\n  --> count.sky:11:33\n   |\n11 |   for one in rich limit 100 { n <- n + 1 }\n   |                                 ^\n   = help: rich reads personal data of p.id: write a personal field of the same person, decide by what is not personal, publish a total with declassify, or let the person call the effect themselves\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "nested.sky"]
+exit = 1
+stderr = "error: a personal condition cannot send mark, which does what one cannot: write people[to].salary, which others see\n  --> nested.sky:10:48\n   |\n10 |   if people[who] is some(p) and p.salary > g { after 1.s mark(caller) }\n   |                                                ^^^^^\n   = help: write a personal field of the same person, decide by what is not personal, publish a total with declassify, or let the person call the effect themselves\n   = see: skelpy explain personal-leak\n"

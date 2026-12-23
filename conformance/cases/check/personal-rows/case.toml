@@ -1,0 +1,31 @@
+about = "a person's value stays theirs: the field that names whose it is is not written alone, a row given to another does not take it along, which rows a window gets says nothing of it through a pure, and a view's allow does not read what the view shows only to some"
+
+[[step]]
+run = ["check", "owner.sky"]
+exit = 1
+stderr = "error: owner says whose note is, and written alone it would give another person what is tickets[id].owner's\n --> owner.sky:9:21\n  |\n9 |   tickets[id].owner <- caller\n  |                     ^\n  = help: write the row whole, with what is personal of the person it goes to: tickets[id] <- Ticket { ... }\n  = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "whole.sky"]
+exit = 1
+stderr = "error: note is written as personal data of caller, and is made from that of tickets[id].owner\n --> whole.sky:9:84\n  |\n9 |   if tickets[id] is some(t) { tickets[id] <- Ticket { id: id, owner: caller, note: t.note } }\n  |                                                                                    ^\n  = help: write it under tickets[id].owner, or first say the two are one person: if tickets[id].owner == caller\n  = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "flow.sky"]
+exit = 1
+stderr = "error: what above reads is personal, and which rows a window gets would tell it something of it\n  --> flow.sky:11:6\n   |\n11 | flow rich(people, g: Int) as Row limit 5 where above(id, g)\n   |      ^^^^\n   = help: filter by a field that is not personal, or in an effect behind its allow, or, for the rows of the window's own person, filter by them first: where owner == caller and ...\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "allow.sky"]
+exit = 1
+stderr = "error: the allow of Row reads what rich reads, which is personal\n --> allow.sky:8:9\n  |\n8 |   allow rich(id)\n  |         ^^^^\n  = help: decide who may see a row by its owner, such as owner == caller\n  = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "shown.sky"]
+exit = 1
+stderr = "error: note reaches only the window of author, and which rows a window gets, and their order, would tell the others something of it\n  --> shown.sky:14:6\n   |\n14 | flow drafts(cards) as Row limit 5 where is_draft(id)\n   |      ^^^^^^\n   = help: filter and sort by a field every window sees\n   = see: skelpy explain owned-field\n"
+
+[[step]]
+run = ["check", "shown_allow.sky"]
+exit = 1
+stderr = "error: the allow of Row reads note, which reaches only the window of author\n --> shown_allow.sky:8:14\n  |\n8 |   allow note == \"draft\"\n  |              ^\n  = help: decide who may see a row by its owner, such as owner == caller\n  = see: skelpy explain owned-field\n"

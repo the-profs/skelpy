@@ -502,6 +502,12 @@
 {"file":"harvest/47350e85e8b3/app.sky","test":"a person claims and releases","nodes":3,"seed":1,"broken":null,"steps":35,"trace":"705317658e31ac8e4bcae838"}
 {"file":"harvest/47350e85e8b3/app.sky","test":"a person claims and releases","nodes":3,"seed":2,"broken":null,"steps":29,"trace":"b7a3f384f4c32ea0e46bd3f2"}
 {"file":"harvest/47350e85e8b3/app.sky","test":"a person claims and releases","nodes":3,"seed":3,"broken":null,"steps":30,"trace":"7b6b7588aac8c11660758c8a"}
+{"file":"harvest/4d8fe4874fc7/shop.sky","test":"a sale","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"721a4a696bcd2b6dc99528f0"}
+{"file":"harvest/4d8fe4874fc7/shop.sky","test":"a sale","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"843d613fbde1efa3258c2f5e"}
+{"file":"harvest/4d8fe4874fc7/shop.sky","test":"a sale","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"ba845f5421d4b3377f49be5b"}
+{"file":"harvest/4d8fe4874fc7/shop.sky","test":"a sale","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"7d3241e8238edb6c01b29be3"}
+{"file":"harvest/4d8fe4874fc7/shop.sky","test":"a sale","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"850185eacf04d3bb955afb32"}
+{"file":"harvest/4d8fe4874fc7/shop.sky","test":"a sale","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"d13dd15547d1303d7ff4ffec"}
 {"file":"harvest/4fd92fdee0b1/app.sky","test":"t","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"97d9cfd37c6890ba1594139f"}
 {"file":"harvest/4fd92fdee0b1/app.sky","test":"t","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"39417f6dd29cf507f47f1680"}
 {"file":"harvest/4fd92fdee0b1/app.sky","test":"t","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"799fc13b5a01b7178530554c"}

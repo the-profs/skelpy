@@ -1,0 +1,46 @@
+record Person {
+  id: Id
+  personal name of id: Text
+}
+shared people: List[Person] = []
+shared n = 0
+effect save_now(who: Id, name: Text) {
+  allow anyone
+  people[who] <- Person { id: who, name: name }
+}
+effect call_it(who: Id, full: Text) {
+  allow anyone
+  save_now(who, full)
+}
+effect by_msg(who: Id, name: Text) {
+  allow anyone
+  n <- n + 1
+  after 0.ms save(who, name)
+}
+effect by_msg_later(who: Id, name: Text) {
+  allow anyone
+  n <- n + 1
+  after 36500.days save(who, name)
+}
+effect by_key(who: Id, name: Text) {
+  allow anyone
+  people[who] <- Person { id: who, name: name }
+  after 0.ms bump() key who else bump()
+}
+effect by_result(who: Id, name: Text) -> Text {
+  allow anyone
+  people[who] <- Person { id: who, name: name }
+  "hi {name}"
+}
+effect bump() {
+  allow caller == clock
+  n <- n + 1
+}
+effect plain(what: Text) {
+  allow anyone
+  n <- n + 1
+}
+effect save(who: Id, personal name of who: Text) {
+  allow caller == clock
+  people[who] <- Person { id: who, name: name }
+}

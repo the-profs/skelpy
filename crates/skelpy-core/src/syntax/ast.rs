@@ -471,14 +471,12 @@ pub enum StmtKind {
         /// The value.
         expr: Expr,
     },
-    /// `path <- expr`; `files` is the checker's.
+    /// `path <- expr`.
     Write {
         /// What is written.
         path: Path,
         /// The value.
         expr: Expr,
-        /// The parameters whose values go in a person's field.
-        files: Option<Vec<String>>,
     },
     /// A call on a line of its own.
     Call {

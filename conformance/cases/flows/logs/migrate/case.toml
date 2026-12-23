@@ -2,7 +2,7 @@ about = "a log the TypeScript build 0.1.0 wrote, whose header does not say the f
 
 [[step]]
 run = ["check", "later.sky", "--log", "app.sky.log"]
-stdout = "later.sky: ok (0 screens, 0 effects)\napp.sky.log: the program reads it whole (6 events)\n"
+stdout = "later.sky: ok (0 screens, 0 effects)\napp.sky.log: the program reads it whole (6 events)\napp.sky.log: 2 events of an earlier version hold what a call was given as it was, where forget cannot clear it: the server that opens it next seals them, and a copy made before is to be made again\n"
 
 [[step]]
 run = ["check", "wrong.sky", "--log", "app.sky.log"]

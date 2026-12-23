@@ -79,7 +79,7 @@ fn finish_earlier(log: &Path) -> io::Result<()> {
     if !PARTS.iter().any(|part| old(part).exists()) {
         return Ok(());
     }
-    let made = with_suffix(log, ".restoring");
+    let made = beside(log);
     let held = |part: &str| made.join(part).exists();
     let cut = !log.join("root").exists() || !log.join("segments").exists();
     // Its root and its segments moved, what is left of the copy is a checkpoint or an archive.
@@ -156,7 +156,7 @@ pub fn restore(log: &Path, copy: &Path) -> Result<(), String> {
     let mut own_keys = KeyFile::open(&log.join("keys")).map_err(own)?;
     let mut forgotten = forgotten_of(log, &mut own_keys).map_err(own)?;
     // The copy, as a store, beside the log.
-    let made = with_suffix(log, ".restoring");
+    let made = beside(log);
     let trouble = |err: io::Error| format!("{}: {err}", made.display());
     disk::remove_all(&made).map_err(trouble)?;
     if copy.is_dir() {
@@ -188,12 +188,26 @@ pub fn restore(log: &Path, copy: &Path) -> Result<(), String> {
         fields.push(("forgotten".into(), Value::List(people)));
         write_root(&made, &Value::Rec(Rec::sorted(fields))).map_err(trouble)?;
     }
-    if !made.join("archive").exists() {
-        disk::write_file(&made.join(NO_ARCHIVE), &[]).map_err(trouble)?;
-    }
-    sync_dir(&made).map_err(trouble)?;
     drop(own_keys);
-    disk::rename(&made, &log.join(RESTORED)).map_err(own)?;
-    sync_dir(log).map_err(own)?;
-    finish(log).map_err(own)
+    take_place(log, &made).map_err(own)
+}
+
+/// Where a store that is to take the place of a log's is made, beside it.
+pub(crate) fn beside(log: &Path) -> PathBuf {
+    with_suffix(log, ".restoring")
+}
+
+/// A store made whole beside a log this process holds, in the place of the log's: at one step it is the log, and what is
+/// left to move is finished now, or by the next that writes to the log.
+///
+/// # Errors
+/// When the disk refuses: before the step the log is as it was, and after it the store is the log.
+pub(crate) fn take_place(log: &Path, made: &Path) -> io::Result<()> {
+    if !made.join("archive").exists() {
+        disk::write_file(&made.join(NO_ARCHIVE), &[])?;
+    }
+    sync_dir(made)?;
+    disk::rename(made, &log.join(RESTORED))?;
+    sync_dir(log)?;
+    finish(log)
 }

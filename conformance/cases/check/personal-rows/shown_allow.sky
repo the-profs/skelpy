@@ -1,0 +1,12 @@
+record Card {
+  id: Id
+  author: Id
+  note: Text
+}
+shared cards: List[Card] = []
+view Row(Card) {
+  allow note == "draft"
+  id
+  author
+  note to author
+}

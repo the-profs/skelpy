@@ -286,9 +286,8 @@ impl World {
         ops.into_iter()
             .map(|op| {
                 let kind = skelpy_core::log::event::text_of(&op, "op");
-                let Value::Rec(rec) = &op else { return op };
                 if (kind == "after" || kind == "then") && op.field("tenant").is_none() {
-                    Value::Rec(rec.with_field(&"tenant".into(), id.clone()))
+                    skelpy_core::log::event::set_field(&op, "tenant", id.clone())
                 } else {
                     op
                 }

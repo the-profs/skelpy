@@ -4,7 +4,7 @@
 //! without its keys, which are now in the store, so a forget clears a person from the old log too.
 
 use super::keyfile::KeyFile;
-use super::keys::{Keys, lock_value, person_of, subject_of};
+use super::keys::{Keys, lock_value, person_of, subjects_of};
 use super::old::{Form, read_old};
 use super::store::{Checkpoint, Store};
 use crate::world::serve::token_key;
@@ -312,14 +312,11 @@ fn hashed(token: &str) -> String {
 fn cleared(value: Value, gone: &impl Fn(&str) -> bool) -> Value {
     match value {
         Value::Personal(ref personal)
-            if subject_of(&personal.subject, personal.until).is_some_and(|subject| gone(&subject)) =>
+            if subjects_of(&personal.subject, personal.until).iter().any(|subject| gone(subject)) =>
         {
             Value::Forgotten
         }
-        Value::List(_) | Value::Rec(_) | Value::Some(_) | Value::Personal(_) => {
-            value.map_children(&mut |child| cleared(child, gone))
-        }
-        other => other,
+        other => other.map_children(&mut |child| cleared(child, gone)),
     }
 }
 

@@ -5,6 +5,7 @@
 //! A hash is 64 bits of FNV-1a, so two things may share one: what asks holds each event it is given to what it asked.
 
 use skelpy_core::value::Value;
+use skelpy_core::value::personal::people_of;
 use std::fs::File;
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::Path;
@@ -63,14 +64,28 @@ pub fn row(name: &str, id: &str) -> u64 {
     fnv(b'r', &[name, id])
 }
 
-/// What finds an event, from its frame as the log holds it: who called it, each name it wrote, and each row it wrote, or
-/// the name written whole when its rows are not all named by an `id` that is not sealed. None for a frame that is not an
-/// event.
+/// What finds the events that hold a value of a person, by the hex of their `Id`: one sealed as theirs, or as several
+/// people's of whom they are one.
+#[must_use]
+pub fn person(who: &str) -> u64 {
+    fnv(b'p', &[who])
+}
+
+/// What finds an event, from its frame as the log holds it: who called it, each person whose values it holds, each name
+/// it wrote, and each row it wrote, or the name written whole when its rows are not all named by an `id` that is not
+/// sealed. None for a frame that is not an event.
 #[must_use]
 pub fn terms_of(frame: &Value) -> Vec<u64> {
     let mut out = Vec::new();
     if let Some(caller_id) = frame.field("caller") {
         out.push(caller(&caller_id.key()));
+        let people = std::cell::RefCell::new(&mut out);
+        let _ = frame.any(&|item| {
+            if let Value::Locked(locked) = item {
+                people.borrow_mut().extend(people_of(&locked.subject).into_iter().map(|one| person(&one.key())));
+            }
+            false
+        });
     }
     if let Some(Value::Rec(writes)) = frame.field("writes") {
         for (name, written) in writes.iter() {

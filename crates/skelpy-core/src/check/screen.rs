@@ -267,29 +267,6 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
     {
         return fail(span, format!("{sort} is not in view {}, and a flow sorts by what its view shows", view.name));
     }
-    // A personal field is sealed for every window but its subject's, and which rows a window gets, and their order,
-    // would tell the others what it holds: a flow neither filters nor sorts by one.
-    let personal: HashSet<&str> = record
-        .map(|record| {
-            record.fields.iter().filter(|field| field.personal.is_some()).map(|field| field.name.as_str()).collect()
-        })
-        .unwrap_or_default();
-    if let Some(sort) = &flow.sort
-        && personal.contains(sort.as_str())
-    {
-        return fail_help(
-            span,
-            format!("{sort} is personal, and the order of the rows would tell every window something of it"),
-            "sort by a field that is not personal",
-        );
-    }
-    if let Some(name) = names_in(&|n| personal.contains(n)) {
-        return fail_help(
-            span,
-            format!("{name} is personal, and which rows a window gets would tell it something of it"),
-            "filter by a field that is not personal, or in an effect behind its allow",
-        );
-    }
     let (Some(where_), Some(_)) = (&flow.where_, record) else { return Ok(()) };
     let known = |n: &str| {
         fields.contains(n)

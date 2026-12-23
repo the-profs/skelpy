@@ -83,7 +83,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "purpose",
-        r", which is kept for | is not a purpose$|^nothing is kept for |only a person's data is (kept for a purpose|cleared after a time)| sends a person's data to \S+, and says no purpose$| sends nothing of a person's, and needs no purpose$|^for says what a call to another system |^effect \S+ sends to \S+ for \S+, and ",
+        r", which is kept for | is not a purpose$|^nothing is kept for |only a person's data is (kept for a purpose|cleared after a time)| sends a person's data to \S+, and says no purpose$|, which tells \S+ a person's data, and says no purpose$| sends nothing of a person's, and needs no purpose$|^for says what a call to another system |^effect \S+ sends to \S+ for \S+, and ",
         None,
     ),
     ("kept-elsewhere", r", which may keep it where forget does not reach$", None),
@@ -97,7 +97,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("module-state", r"only its effects write it|is written only by its own effects", None),
     (
         "personal-leak",
-        r"a personal value needs a personal field|is written into the personal fields of two people|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to a window|a personal value is not written to a database|, and what a caller sends is the caller's| is sent on as personal, and the log keeps it|which is personal| is a person's only as a (field|parameter) that names whose it is$| is personal, and (the order of the rows|which rows a window gets)",
+        r"a personal value needs a personal field|, and written alone it would give another person what is |is written as personal data of .*, and is made from that of |is written as a person's, and |^\S+ writes \S+ as a person's, and takes it in a message|^a message runs as the clock, and |, and which row changes would tell others something of it$|^the allow of \S+ reads \S+, which reaches only |^declassify (tests|reads) | reaches only the window of .*, would tell the others something of it$|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to a window|a personal value is not written to a database|, and what a caller sends is the caller's|which is personal| is a person's only as a (field|parameter) that names whose it is$| is personal, and (the order of the rows|which rows a window gets)",
         None,
     ),
     ("no-allow", r" must start with allow$| must allow$", None),

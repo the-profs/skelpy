@@ -1,0 +1,13 @@
+purpose support "Answering"
+purpose ads "Selling"
+record Person {
+  id: Id
+  personal note of id: Text for support
+  personal taste of id: Text for ads
+}
+shared people: List[Person] = []
+secret crm = http("memory://crm") keeps nothing
+effect send(who: Id) for ads, support {
+  allow anyone
+  if people[who] is some(p) and p.note == "ill" { let r = crm.post("/x", "yes") }
+}

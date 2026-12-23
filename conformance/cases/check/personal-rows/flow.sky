@@ -1,0 +1,11 @@
+record Person {
+  id: Id
+  personal salary of id: Int
+}
+shared people: List[Person] = []
+pure above(who: Id, g: Int) -> Bool { if people[who] is some(p) { p.salary > g } else { false } }
+view Row(Person) {
+  allow anyone
+  id
+}
+flow rich(people, g: Int) as Row limit 5 where above(id, g)

@@ -1,0 +1,24 @@
+record Person {
+  id: Id
+  personal name of id: Text
+}
+shared people: List[Person] = []
+shared n = 0
+effect say(what: Text) {
+  allow caller == clock
+  n <- n + 1
+}
+effect bump() {
+  allow caller == clock
+  n <- n + 1
+}
+effect made(who: Id, name: Text) -> Person {
+  allow anyone
+  Person { id: who, name: name }
+}
+effect save(who: Id, name: Text) {
+  allow anyone
+  let p = made(who, name)
+  people[who] <- p
+  after 1.s say("hello {name}")
+}

@@ -1,0 +1,26 @@
+about = "what a person's value is kept for goes with it into a tuple, a map, an option, and the choice of what is sent"
+
+[[step]]
+run = ["check", "tuple.sky"]
+exit = 1
+stderr = "error: crm.post(...) sends Person.note, which is kept for support, for ads\n  --> tuple.sky:12:66\n   |\n12 |   if people[who] is some(p) { let r = crm.post(\"/x\", (p, 1)) for ads }\n   |                                                                  ^^^\n   = help: crm.post(...) for support, if that is what it is for, or keep Person.note for ads too\n   = see: skelpy explain purpose\n"
+
+[[step]]
+run = ["check", "map.sky"]
+exit = 1
+stderr = "error: crm.post(...) sends Person.note, which is kept for support, for ads\n  --> map.sky:12:68\n   |\n12 |   if people[who] is some(p) { let r = crm.post(\"/x\", [\"a\": p]) for ads }\n   |                                                                    ^^^\n   = help: crm.post(...) for support, if that is what it is for, or keep Person.note for ads too\n   = see: skelpy explain purpose\n"
+
+[[step]]
+run = ["check", "option.sky"]
+exit = 1
+stderr = "error: crm.post(...) sends Person.note, which is kept for support, for ads\n  --> option.sky:14:62\n   |\n14 |     if kept is some(note) { let r = crm.post(\"/x\", note) for ads }\n   |                                                              ^^^\n   = help: crm.post(...) for support, if that is what it is for, or keep Person.note for ads too\n   = see: skelpy explain purpose\n"
+
+[[step]]
+run = ["check", "decided.sky"]
+exit = 1
+stderr = "error: crm.post(...) is sent only when people[who] is some(p) and p.note == \"ill\" holds, which tells crm a person's data, and says no purpose\n  --> decided.sky:12:59\n   |\n12 |   if people[who] is some(p) and p.note == \"ill\" { let r = crm.post(\"/x\", \"yes\") }\n   |                                                           ^^^\n   = help: crm.post(...) for support, if that is what it is for\n   = see: skelpy explain purpose\n"
+
+[[step]]
+run = ["check", "decided_for.sky"]
+exit = 1
+stderr = "error: crm.post(...) sends Person.note, which is kept for support, for ads\n  --> decided_for.sky:12:85\n   |\n12 |   if people[who] is some(p) and p.note == \"ill\" { let r = crm.post(\"/x\", \"yes\") for ads }\n   |                                                                                     ^^^\n   = help: crm.post(...) for support, if that is what it is for, or keep Person.note for ads too\n   = see: skelpy explain purpose\n"

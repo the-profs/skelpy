@@ -544,11 +544,8 @@ impl World {
     /// A job of `after` without a key, due here, whose domain is another node's: this node stops it and sends it there
     /// as a message with a key of its own, by one event, so it is sent once and runs once there.
     pub(crate) fn send_job(&mut self, job: &skelpy_core::log::event::PendingJob) {
-        let stop = record(vec![
-            ("op", Value::text("stop")),
-            ("name", Value::text(job.name.as_str())),
-            ("args", Value::List(job.args.clone().into())),
-        ]);
+        // The job is this one, and not another of the same effect and arguments.
+        let stop = super::clock::ran(job);
         let mut fields = vec![
             ("op", Value::text("after")),
             ("name", Value::text(job.name.as_str())),
@@ -576,8 +573,8 @@ impl World {
         self.mark_event("sent", people, String::new(), vec![stop.clone(), sent]);
         if self.st.seq > before {
             let stops = skelpy_core::value::list::List::from(vec![stop]);
-            self.st.pending =
-                skelpy_core::log::event::apply_schedule(&stops, std::mem::take(&mut *self.st.pending), None).into();
+            let pending = std::mem::take(&mut *self.st.pending);
+            self.st.pending = skelpy_core::log::event::apply_schedule(&stops, pending, None, self.st.seq).into();
         }
     }
 

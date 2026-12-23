@@ -1,4 +1,4 @@
-about = "a store of a program whose numbers are all Int, opened by the program that has the other kinds, which migrates its rows to them: its root says the first version until an event of the second is written, and a call that does not fit a kind writes nothing"
+about = "a store of a program whose numbers are all Int is of format 4; opened by the program that has the other kinds, which migrates its rows to them, it is of format 6, its root says it has no archive, and a call that does not fit a kind writes nothing"
 
 [[step]]
 run = ["call", "read", "before.sky", "3"]
@@ -27,7 +27,7 @@ stdout = "ok\n3 0.1 255\n"
 
 [[step]]
 log = "after.sky.log"
-stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"level: Int\"], hash: \"\", name: \"Reading\", version: 1}], k: \"skelpy-log\", kinds: {last: \"0b5f608070c6ce3bc711621b8371e719\", readings: \"2751d4a5e06b5ed77b86be9373604e99\"}, next: 1, salt: \"{{id}}\", seq: 0, time: 1700000000000}\n#1 {args: [3], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"read\", next: 2, reads: [], result: none, schedule: [], schema: {Reading: 1}, seq: 1, time: {{int}}, writes: {last: {after: 3, before: 0}, readings: {k: \"rows\", rows: [{after: Reading@1{id: #{{id}}, level: 3}, before: none, id: #{{id}}}]}}}\n"
+stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"level: Int\"], hash: \"\", name: \"Reading\", version: 1}], k: \"skelpy-log\", kinds: {last: \"0b5f608070c6ce3bc711621b8371e719\", readings: \"2751d4a5e06b5ed77b86be9373604e99\"}, next: 1, salt: \"{{id}}\", seq: 0, time: {{int}}}\n#1 {args: [3], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"read\", next: 2, reads: [], result: none, schedule: [], schema: {Reading: 1}, seq: 1, time: {{int}}, writes: {last: {after: 3, before: 0}, readings: {k: \"rows\", rows: [{after: Reading@1{id: #{{id}}, level: 3}, before: none, id: #{{id}}}]}}}\n"
 
 [[step]]
 run = ["call", "read", "after.sky", "0.1"]

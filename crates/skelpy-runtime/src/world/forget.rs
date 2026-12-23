@@ -7,10 +7,9 @@ use super::checkpoint::log_seq;
 use super::{State, World};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::{Crossing, record};
-use skelpy_core::log::outbox::Outbox;
 use skelpy_core::value::Value;
 use skelpy_core::value::list::List;
-use skelpy_core::value::personal::{index_marks, redact, unindex_marks};
+use skelpy_core::value::personal::{holds_personal, index_marks, redact, unindex_marks};
 use std::collections::BTreeSet;
 
 /// The name of a service's delete of a person, after the service's name.
@@ -256,6 +255,7 @@ impl World {
         for id in ids {
             self.redact_id(id);
         }
+        self.end_calls_of(ids);
         // The keys of the people go once the commit is on disk.
         self.keys.drop_people(&subjects);
         self.forgetting.extend(subjects);
@@ -319,29 +319,20 @@ impl World {
         }
         // A key may hold colons itself, so a message is matched by its whole place, with or without a row after it.
         let sent = named("msg:");
-        let carries =
-            |job: &Crossing| sent.iter().any(|place| *place == job.key || place.starts_with(&format!("{}:", job.key)));
-        let jobs: Vec<Crossing> = self
-            .st
-            .outbox
-            .iter()
-            .map(|(_, job)| {
-                if carries(job) {
-                    let mut job = job.clone();
-                    job.args = job.args.iter().map(walk).collect();
-                    job.else_args = job.else_args.iter().map(walk).collect();
-                    job.then_args = job.then_args.iter().map(walk).collect();
-                    job
-                } else {
-                    job.clone()
+        for place in &sent {
+            let ends = place.char_indices().filter(|(_, c)| *c == ':').map(|(at, _)| at).chain([place.len()]);
+            for end in ends {
+                for job in self.st.outbox.with_key(&place[..end]) {
+                    self.st.outbox.change_args(job, &mut |arg| walk(arg));
                 }
-            })
-            .collect();
-        if !sent.is_empty() {
-            self.st.outbox = Outbox::from(jobs);
+            }
         }
         for job in self.st.pending.iter_mut() {
-            job.args = job.args.iter().map(walk).collect();
+            for arg in &mut job.args {
+                if holds_personal(arg) {
+                    *arg = walk(arg);
+                }
+            }
         }
         self.st.forget_done.insert(key.clone());
         self.st.marks.remove(&key);

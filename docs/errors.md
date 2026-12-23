@@ -644,7 +644,9 @@ effect refused() {
 
 ## personal-leak
 
-A personal value goes only where its person is known: into a field marked `personal` of that person, to the window of that person through a view, or to an effect that takes it as that person's. It does not decide what another person is told, is not shown in a refusal, and is not written to a database, where `forget` could not clear it. The rule is the point of the language; mend where the value goes, and never take the `personal` mark away to make the mistake go.
+A personal value goes only where its person is known: into a field marked `personal` of that person, to the window of that person through a view, or to an effect that takes it as that person's. It is not shown in a refusal, is not written to a database, where `forget` could not clear it, and is never the key of a message, which the log keeps as a text: key by an `Id`. What an effect files as a person's from a message is declared so where the message is taken, `file(who: Id, personal name of who: Text)`.
+
+A condition says what it read by what it does. The caller's own value may refuse, write, and give a result; someone else's decides only what is that person's: a branch on it writes a personal field of theirs, and nothing that others see, in the effect or in one it calls. Four things are right in its place: write a personal field of the same person; decide by what is not personal; publish a total with `declassify`; or let the person call the effect, whose own value it then is. The rule is the point of the language; mend where the value goes, and never take the `personal` mark away to make the mistake go.
 
 ```sky wrong
 record Profile {
@@ -1104,7 +1106,7 @@ export flow mine(orders) as MyOrder limit 20
 
 ## owned-field
 
-A field a view lists `to` a person, `note to author`, reaches the window of the person that field of the row names, an `Id`, and every other window receives it empty, so a screen reads it as an `Option`. Which rows a window gets, their order, and a total of them would tell the other windows something of it, so a flow does not filter or sort by it and a total does not read it. A personal field already reaches its subject, and is listed `to` someone else only in a view that says a purpose it is kept for, `name to teacher`; `to` its own subject it is listed as it is.
+A field a view lists `to` a person, `note to author`, reaches the window of the person that field of the row names, an `Id`, and every other window receives it empty, so a screen reads it as an `Option`. Which rows a window gets, their order, and a total of them would tell the other windows something of it, so a flow does not filter or sort by it and a total does not read it. A `personal` field sorts and filters a flow whose rows are all the window's own person's, `where owner == caller and ...`. A personal field already reaches its subject, and is listed `to` someone else only in a view that says a purpose it is kept for, `name to teacher`; `to` its own subject it is listed as it is.
 
 ```sky wrong
 record Post {
@@ -1658,7 +1660,7 @@ effect count_opened() locks companies {
 
 ## purpose
 
-A person's field may say what it is kept for, `personal note of owner: Text for support`, after a `purpose` that says it in a sentence, `purpose support "Answering a person's questions about their order"`. Then every effect, pure, view, and message that reads the field, writes it, or shows or sends it says `for` one of those purposes, after its parameters or its name. One that says no purpose, or another, does not compile: the field is used only for what it was given for, and the record of processing says so. Say the purpose where the use is what it is for; when it is not, the use is what to change. A purpose that no field is kept for does not compile either.
+A person's field may say what it is kept for, `personal note of owner: Text for support`, after a `purpose` that says it in a sentence, `purpose support "Answering a person's questions about their order"`. Then every effect, pure, view, and message that reads the field, writes it, or shows or sends it says `for` one of those purposes, after its parameters or its name. One that says no purpose, or another, does not compile: the field is used only for what it was given for, and the record of processing says so. A value takes its purposes along into a tuple, a map, an `Option`, and a `let`, and a model or a service asked only when a condition on the value holds is told it as well, so the call says one. Say the purpose where the use is what it is for; when it is not, the use is what to change. A purpose that no field is kept for does not compile either.
 
 ```sky wrong
 purpose support "Answering a person's questions about their order"

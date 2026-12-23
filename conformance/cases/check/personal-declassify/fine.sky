@@ -1,0 +1,11 @@
+record Person {
+  id: Id
+  personal salary of id: Int
+}
+shared people: List[Person] = []
+shared total = 0
+shared least = 100
+effect all() locks people {
+  allow anyone
+  total <- declassify(sum(people) { p in p.salary where p.salary > least }, 10)
+}

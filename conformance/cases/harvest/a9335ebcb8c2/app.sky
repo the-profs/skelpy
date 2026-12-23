@@ -9,8 +9,8 @@
         allow anyone
         customers[caller] <- Customer { id: caller, spent: spent }
       }
-      effect one(who: Id) locks customers {
+      effect all() locks customers {
         allow caller == operator
-        published <- declassify(sum(customers) { c in if c.id == who { c.spent } else { 0 } })
+        published <- declassify(sum(customers) { c in c.spent })
       }
     

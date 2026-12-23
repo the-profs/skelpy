@@ -3,7 +3,7 @@
 //! to a step whose names are places in a frame, so a call reads its names without looking them up.
 
 use skelpy_core::check::effects::analyze_effect;
-use skelpy_core::check::personal::personal_locks;
+use skelpy_core::check::personal::{personal_locks, shortest_keep};
 use skelpy_core::check::program::{Program, QueueNeed};
 use skelpy_core::check::walk::{walk_expr, walk_item};
 use skelpy_core::eval::code::Code;
@@ -53,7 +53,6 @@ pub(crate) struct Write {
     pub(crate) root: usize,
     pub(crate) shape: Shape,
     pub(crate) value: Ex,
-    pub(crate) files: Option<Vec<String>>,
 }
 
 /// A message named by `then` or `else`, with its arguments.
@@ -203,6 +202,8 @@ pub(crate) struct EffectCode {
     // How many bytes its commit writes at most, and how long a call of it waits behind another.
     pub(crate) commit_bytes: usize,
     pub(crate) wait_ms: i64,
+    // The shortest time a person's field it writes, or an effect it runs writes, is kept, when one is kept for a time.
+    pub(crate) keep: Option<i64>,
 }
 
 /// A test: its name, its lines, and how many places its frame has.
@@ -412,6 +413,7 @@ impl Compiled {
             needs,
             commit_bytes: usize::try_from(effect.commit_bytes()).unwrap_or(usize::MAX),
             wait_ms: effect.wait_ms(),
+            keep: shortest_keep(prog, &effect.name),
             domain: effect.domain.as_ref().and_then(|domain| {
                 let roots = *self.shared_at.get(domain.collection.as_str())?;
                 Some((roots, effect.params.iter().position(|param| param.name == domain.param)?))
@@ -514,7 +516,7 @@ impl Compiled {
                     Sk::Assign { name: written_name(name).into(), slot, value, shared }
                 }
                 StmtKind::Forget(expr) => Sk::Forget(self.ex(expr, scope)),
-                StmtKind::Write { path, expr, files } => {
+                StmtKind::Write { path, expr } => {
                     let index = path.steps.iter().find_map(|step| match step {
                         Step::Index(key) => Some(key),
                         Step::Field { .. } => None,
@@ -533,7 +535,7 @@ impl Compiled {
                         _ => Shape::Other(skelpy_core::syntax::show::show_path_written(path)),
                     };
                     let value = self.ex(expr, scope);
-                    Sk::Write(Box::new(Write { root: self.root(path), shape, value, files: files.clone() }))
+                    Sk::Write(Box::new(Write { root: self.root(path), shape, value }))
                 }
                 StmtKind::Reject(expr) => Sk::Reject(self.ex(expr, scope)),
                 StmtKind::Result(expr) => Sk::Result(self.ex(expr, scope)),

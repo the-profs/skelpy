@@ -1,0 +1,12 @@
+record Person {
+  id: Id
+  personal salary of id: Int
+}
+shared people: List[Person] = []
+export shared over = false
+shared n = 0
+effect how_many(g: Int) locks people {
+  allow anyone
+  let rich = map(people) { p in p.id where p.salary > g }
+  for one in rich limit 100 { n <- n + 1 }
+}

@@ -12,6 +12,7 @@ use skelpy_core::hash::Sha256;
 use skelpy_core::log::event::int_of;
 use skelpy_core::log::sqlite::{Database, Unread};
 use skelpy_core::map::Map;
+use skelpy_core::value::personal::people_of;
 use skelpy_core::value::{Locked, Personal, Value};
 
 use std::collections::HashMap;
@@ -270,27 +271,45 @@ impl Keys {
         subjects
     }
 
-    // The key AES-256 takes for a subject's values of the event `at`: the SHA-256 of `skelpy personal value`, a byte 0,
-    // and the key's bytes. None when the subject has no key, or has one made after the event.
-    fn sealing(&self, subject: &str, at: i64) -> Option<Arc<LessSafeKey>> {
-        if self.from(subject) > at {
+    // The key AES-256 takes for a value of these subjects of the event `at`, none when one of them has no key, or has one
+    // made after the event: of one, the SHA-256 of `skelpy personal value`, a byte 0, and the key's bytes; of several, the
+    // SHA-256 of `skelpy people's value`, a byte 0, and the bytes of each of their keys in their order, so without one of
+    // the keys it cannot be made again.
+    fn sealing(&self, subjects: &[String], at: i64) -> Option<Arc<LessSafeKey>> {
+        if subjects.iter().any(|subject| self.from(subject) > at) {
             return None;
         }
+        let subject = match subjects {
+            [] => return None,
+            [one] => one,
+            many => {
+                let keys: Option<Vec<Vec<u8>>> = many.iter().map(|subject| self.bytes_of(subject)).collect();
+                return sealer(b"skelpy people's value\0", &keys?).map(Arc::new);
+            }
+        };
         let mut sealers = self.sealers.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(sealer) = sealers.get(subject) {
             return Some(sealer.clone());
         }
-        let key = self.get(subject)?;
-        let bytes: Option<Vec<u8>> =
-            (0..key.len()).step_by(2).map(|at| u8::from_str_radix(key.get(at..at + 2)?, 16).ok()).collect();
-        let mut hash = Sha256::new();
-        hash.update(b"skelpy personal value\0");
-        hash.update(bytes?);
-        let unbound = UnboundKey::new(&AES_256_GCM, &hash.finish()).ok()?;
-        let sealer = Arc::new(LessSafeKey::new(unbound));
-        sealers.insert(subject.to_string(), sealer.clone());
+        let sealer = Arc::new(sealer(b"skelpy personal value\0", &[self.bytes_of(subject)?])?);
+        sealers.insert(subject.clone(), sealer.clone());
         Some(sealer)
     }
+
+    // The bytes of a subject's key.
+    fn bytes_of(&self, subject: &str) -> Option<Vec<u8>> {
+        let key = self.get(subject)?;
+        (0..key.len()).step_by(2).map(|at| u8::from_str_radix(key.get(at..at + 2)?, 16).ok()).collect()
+    }
+}
+
+fn sealer(what: &[u8], keys: &[Vec<u8>]) -> Option<LessSafeKey> {
+    let mut hash = Sha256::new();
+    hash.update(what);
+    for key in keys {
+        hash.update(key);
+    }
+    Some(LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &hash.finish()).ok()?))
 }
 
 /// The person of a subject: its hex, before the end of a day.
@@ -304,17 +323,22 @@ fn day_of(subject: &str) -> Option<i64> {
     subject.split_once('@').and_then(|(_, day)| day.parse().ok())
 }
 
-/// The subject of a person's value: the hex of whose it is, and, for one kept for a time, `@` and the end of its day.
+/// The subjects of a person's value: the hex of whose it is, of each when it is several people's, and, for one kept for
+/// a time, `@` and the end of its day; none when it is not a person's yet.
 #[must_use]
-pub fn subject_of(whose: &Value, until: Option<i64>) -> Option<String> {
-    let Value::Id(_) = whose else { return None };
-    Some(match until {
-        Some(day) => format!("{}@{day}", whose.key()),
-        None => whose.key(),
-    })
+pub fn subjects_of(whose: &Value, until: Option<i64>) -> Vec<String> {
+    let people = people_of(whose);
+    if !people.iter().all(|one| matches!(one, Value::Id(_))) {
+        return Vec::new();
+    }
+    let subject = |person: &Value| match until {
+        Some(day) => format!("{}@{day}", person.key()),
+        None => person.key(),
+    };
+    people.into_iter().map(subject).collect()
 }
 
-/// Whether a value as the log keeps it holds a person's value that still opens: one sealed with a key the log still
+/// Whether a value as the log keeps it holds a person's value that still opens: one sealed with keys the log still
 /// holds and that sealed the event, and, of one kept for a time, whose day has not ended by `now`. An event that holds
 /// none holds nothing of a person's, which a retention may remove.
 #[must_use]
@@ -322,9 +346,10 @@ pub fn opens_personal(event: &Value, keys: &Keys, now: i64) -> bool {
     let at = int_of(event, "seq");
     event.any(&|item| match item {
         Value::Locked(locked) => {
+            let subjects = subjects_of(&locked.subject, locked.until);
             locked.until.is_none_or(|until| until > now)
-                && subject_of(&locked.subject, locked.until)
-                    .is_some_and(|subject| keys.get(&subject).is_some() && keys.from(&subject) <= at)
+                && !subjects.is_empty()
+                && subjects.iter().all(|subject| keys.get(subject).is_some() && keys.from(subject) <= at)
         }
         Value::Personal(_) => true,
         _ => false,
@@ -359,32 +384,34 @@ fn nonce() -> [u8; 12] {
 /// # Panics
 /// When the system gives no randomness, without which nothing is sealed.
 pub fn lock_value(value: &Value, keys: &mut Keys, at: i64) -> Value {
-    match value {
-        Value::Personal(personal) => {
-            let Some(subject) = subject_of(&personal.subject, personal.until) else { return value.clone() };
-            if keys.make(&subject, at).is_none() {
-                return Value::Forgotten;
-            }
-            let Some(key) = keys.sealing(&subject, at) else { return Value::Forgotten };
-            let nonce = nonce();
-            let Ok(mut held) = skelpy_core::value::codec::encode(&personal.value) else { return value.clone() };
-            let Ok(tag) = key.seal_in_place_separate_tag(
-                Nonce::assume_unique_for_key(nonce),
-                Aad::from(subject.as_bytes()),
-                &mut held,
-            ) else {
-                return value.clone();
-            };
-            let mut sealed = nonce.to_vec();
-            sealed.extend_from_slice(tag.as_ref());
-            sealed.extend_from_slice(&held);
-            Value::Locked(Arc::new(Locked { subject: personal.subject.clone(), sealed, until: personal.until }))
-        }
-        Value::List(_) | Value::Rec(_) | Value::Some(_) => {
-            value.clone().map_children(&mut |child| lock_value(&child, keys, at))
-        }
-        other => other.clone(),
+    locked(value, keys, at).unwrap_or_else(|| value.clone())
+}
+
+// A value sealed as `lock_value` seals it, or none when it holds nothing of a person's: most of what a log holds, which
+// is then not copied. Whatever holds others is walked, so a person's value is sealed wherever it is.
+fn locked(value: &Value, keys: &mut Keys, at: i64) -> Option<Value> {
+    let Value::Personal(personal) = value else { return value.map_changed(&mut |child| locked(child, keys, at)) };
+    let subjects = subjects_of(&personal.subject, personal.until);
+    if subjects.is_empty() {
+        return None;
     }
+    if subjects.iter().any(|subject| keys.make(subject, at).is_none()) {
+        return Some(Value::Forgotten);
+    }
+    let Some(key) = keys.sealing(&subjects, at) else { return Some(Value::Forgotten) };
+    let nonce = nonce();
+    let mut held = skelpy_core::value::codec::encode(&personal.value).ok()?;
+    let tag = key
+        .seal_in_place_separate_tag(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(subjects.join("+").as_bytes()),
+            &mut held,
+        )
+        .ok()?;
+    let mut sealed = nonce.to_vec();
+    sealed.extend_from_slice(tag.as_ref());
+    sealed.extend_from_slice(&held);
+    Some(Value::Locked(Arc::new(Locked { subject: personal.subject.clone(), sealed, until: personal.until })))
 }
 
 /// A value as the log reads it from disk, of the event `at` or of a checkpoint of it: each sealed value opened with its
@@ -396,9 +423,8 @@ pub fn lock_value(value: &Value, keys: &mut Keys, at: i64) -> Value {
 pub fn open_value(value: &Value, keys: &Keys, at: i64) -> Result<Value, Sealed> {
     match value {
         Value::Locked(locked) => {
-            let subject = subject_of(&locked.subject, locked.until);
-            let key = subject.as_deref().and_then(|subject| keys.sealing(subject, at));
-            let (Some(subject), Some(key)) = (subject, key) else { return Ok(Value::Forgotten) };
+            let subjects = subjects_of(&locked.subject, locked.until);
+            let Some(key) = keys.sealing(&subjects, at) else { return Ok(Value::Forgotten) };
             if locked.sealed.len() < 28 {
                 return Ok(Value::Forgotten);
             }
@@ -406,7 +432,8 @@ pub fn open_value(value: &Value, keys: &Keys, at: i64) -> Result<Value, Sealed> 
             // The bytes are the nonce, the tag, and what is sealed; the cipher takes what is sealed and the tag after it.
             let nonce = Nonce::try_assume_unique_for_key(&locked.sealed[..12]).map_err(|_| refused())?;
             let mut held: Vec<u8> = locked.sealed[28..].iter().chain(&locked.sealed[12..28]).copied().collect();
-            let opened = key.open_in_place(nonce, Aad::from(subject.as_bytes()), &mut held).map_err(|_| refused())?;
+            let opened =
+                key.open_in_place(nonce, Aad::from(subjects.join("+").as_bytes()), &mut held).map_err(|_| refused())?;
             let inner = skelpy_core::value::codec::decode(opened).map_err(|_| refused())?;
             Ok(Value::Personal(Arc::new(Personal {
                 subject: locked.subject.clone(),
@@ -415,17 +442,24 @@ pub fn open_value(value: &Value, keys: &Keys, at: i64) -> Result<Value, Sealed> 
                 readers: Vec::new(),
             })))
         }
-        Value::List(_) | Value::Rec(_) | Value::Some(_) | Value::Personal(_) => {
+        other => {
             let mut failed = None;
-            let opened = value.clone().map_children(&mut |child| match open_value(&child, keys, at) {
-                Ok(opened) => opened,
-                Err(err) => {
-                    failed.get_or_insert(err);
-                    child
-                }
-            });
-            failed.map_or(Ok(opened), Err)
+            let opened = opened(other, keys, at, &mut failed);
+            failed.map_or_else(|| Ok(opened.unwrap_or_else(|| other.clone())), Err)
         }
-        other => Ok(other.clone()),
     }
+}
+
+// What a value holds opened, or none when it holds nothing sealed, and is then not copied.
+fn opened(value: &Value, keys: &Keys, at: i64, failed: &mut Option<Sealed>) -> Option<Value> {
+    value.map_changed(&mut |child| match child {
+        Value::Locked(_) => match open_value(child, keys, at) {
+            Ok(opened) => Some(opened),
+            Err(err) => {
+                failed.get_or_insert(err);
+                None
+            }
+        },
+        other => opened(other, keys, at, failed),
+    })
 }

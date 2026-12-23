@@ -2110,7 +2110,7 @@ impl Parser {
             let path = self.path()?;
             if self.is_sym("<-") {
                 let span = self.eat_sym("<-")?;
-                return Ok(stmt(span, StmtKind::Write { path, expr: self.expr()?, files: None }));
+                return Ok(stmt(span, StmtKind::Write { path, expr: self.expr()? }));
             }
             if self.is_sym("=") && path.steps.is_empty() {
                 let span = self.eat_sym("=")?;

@@ -5,6 +5,7 @@
 #![allow(clippy::missing_panics_doc)]
 
 pub mod compile;
+mod declassify;
 pub mod domain;
 pub mod effects;
 pub mod expand;
@@ -16,6 +17,7 @@ pub mod modules;
 pub mod names;
 pub mod payload;
 pub mod personal;
+mod personal_effect;
 pub mod place;
 pub mod program;
 pub mod pure;
@@ -24,9 +26,11 @@ pub mod relation;
 pub mod replica;
 pub mod schema;
 pub mod screen;
+mod sent;
 pub mod shapes;
 pub mod tenant;
 pub mod typecheck;
 pub mod types;
 pub mod value_kind;
 pub mod walk;
+mod whose;

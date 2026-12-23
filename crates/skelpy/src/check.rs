@@ -170,7 +170,16 @@ pub fn run(args: &Parsed) -> End {
         // Read as a server opens it, without its lock and without running what waits in it: what it refuses, this
         // says.
         match World::reading(&prog, Path::new(log)) {
-            Ok(world) => println!("{log}: the program reads it whole ({})", count(world.log().len(), "event")),
+            Ok(world) => {
+                println!("{log}: the program reads it whole ({})", count(world.log().len(), "event"));
+                let plain = world.held_plain();
+                if plain > 0 {
+                    println!(
+                        "{log}: {} of an earlier version hold what a call was given as it was, where forget cannot clear it: the server that opens it next seals them, and a copy made before is to be made again",
+                        count(plain, "event")
+                    );
+                }
+            }
             Err(lines) => {
                 for line in lines.iter().flat_map(|line| line.split('\n')) {
                     eprintln!("{log}: {line}");
