@@ -4,9 +4,9 @@
 
 use super::World;
 use skelpy_core::check::program::Program;
-use skelpy_core::log::checkpoint::CheckpointData;
-use skelpy_core::log::event::{Crossing, PendingJob, text_of};
-use skelpy_core::log::rename::{rename_answered, rename_cross_key, rename_gate_key, rename_value};
+use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
+use skelpy_core::log::event::{Crossing, Event, LOG_FORMAT, PendingJob, text_of};
+use skelpy_core::log::rename::{rename_answered, rename_cross_key, rename_gate_key, rename_job_key, rename_value};
 use skelpy_core::log::times::Times;
 use skelpy_core::ordered::Ordered;
 use skelpy_core::value::Value;
@@ -84,16 +84,30 @@ pub(crate) fn renamed(prog: &Program, start: &CheckpointData) -> CheckpointData 
     for (key, seq) in start.answered.iter() {
         out.answered.insert(rename_answered(renames, key), *seq);
     }
-    // A name after its kind, `effect:place`, is the program's name now; a job's mark is its own.
+    // A name after its kind, `clock:place`, is the program's name now, and so is the effect a job's key begins with.
     out.every_last = Ordered::default();
     for (key, at) in start.every_last.iter() {
         let key = match key.split_once(':') {
-            Some((kind, held)) if kind != "job" => format!("{kind}:{}", name(held)),
-            _ => key.to_string(),
+            Some(("job", held)) => format!("job:{}", rename_job_key(renames, held)),
+            Some((kind, held)) => format!("{kind}:{}", name(held)),
+            None => key.to_string(),
         };
         out.every_last.insert(key, *at);
     }
     Times::of(prog).checkpoint(out)
+}
+
+/// What an event of the clock is a run of, as `every_last` keeps it: `job:` and the key of each job of `every` it says it
+/// ran, or, when it says none, `clock:` and its effect.
+pub(crate) fn note_runs(event: &Event, note: &mut impl FnMut(String)) {
+    let mut said = false;
+    for op in event.schedule.items().iter().filter(|op| text_of(op, "op") == "every") {
+        note(format!("job:{}", text_of(op, "job")));
+        said = true;
+    }
+    if !said {
+        note(format!("clock:{}", event.name));
+    }
 }
 
 impl World {
@@ -110,8 +124,16 @@ impl World {
             answers.insert(key, seq);
         }
         let mut shared = Ordered::default();
-        for (at, name) in self.c.shared.iter().enumerate() {
+        for (at, name) in self.c.shared.iter().enumerate().filter(|(at, _)| self.st.written[*at]) {
             shared.insert(&**name, self.st.shared[at].clone());
+        }
+        // The hours the calls were answered in, each with its first event: the calls are in the order of both.
+        let mut answered_hours: Vec<(i64, i64)> = Vec::new();
+        for (at, _, seq) in &self.answers.answered_at {
+            let start = at.div_euclid(GATE_HOUR_MS) * GATE_HOUR_MS;
+            if answered_hours.last().is_none_or(|(held, _)| *held < start) {
+                answered_hours.push((start, *seq));
+            }
         }
         let mut schema = Ordered::default();
         for (name, version) in &self.prog.version {
@@ -129,15 +151,12 @@ impl World {
         }
         let mut forget_done: Vec<String> = self.st.forget_done.iter().cloned().collect();
         forget_done.sort_unstable();
-        let mut cross_hash: Vec<(&String, &String)> = self.cross_hash.iter().collect();
-        cross_hash.sort_unstable();
-        let mut hashes = Ordered::default();
-        for (key, hash) in cross_hash {
-            hashes.insert(key.as_str(), hash.clone());
+        let mut sent = Ordered::default();
+        for (name, keys) in self.sent.entries() {
+            sent.insert(name, keys);
         }
-        let mut gate_keys: Vec<String> = self.gate_keys.texts().cloned().collect();
-        gate_keys.sort_unstable();
         CheckpointData {
+            format: LOG_FORMAT,
             seq: self.st.seq,
             time: self.st.time,
             next_id: i64::from(self.next_id),
@@ -148,15 +167,17 @@ impl World {
             gate_ids,
             legacy_keys: Ordered::default(),
             forget_done,
-            pending: self.st.pending.clone(),
+            pending: self.st.pending.to_vec(),
             outbox: self.st.outbox.iter().map(|(_, job)| job.clone()).collect(),
-            cross_hash: hashes,
+            sent,
+            cross_hash: Ordered::default(),
             gate_hours: self.gate_keys.hours(),
-            gate_keys,
+            gate_keys: Vec::new(),
             released: self.released_rows(),
             deliveries: self.deliveries.clone(),
             marks: self.log_marks(),
             answered: answers,
+            answered_hours,
             every_last: self.last_times(&base),
         }
     }
@@ -201,7 +222,7 @@ impl World {
         released
     }
 
-    // The last time of each effect, of each effect the clock ran, and of each daily job by its mark.
+    // The last time of each effect the clock ran with no job of `every` said, and of each job by its mark.
     fn last_times(&self, base: &Base) -> Ordered<i64> {
         let mut every_last: Vec<(String, i64)> = base.every_last.iter().map(|(key, at)| (key.clone(), *at)).collect();
         every_last.sort_unstable();
@@ -210,17 +231,10 @@ impl World {
             last.insert(key, at);
         }
         for event in &self.st.log {
-            last.insert(format!("effect:{}", event.name), event.time);
-            if event.caller != self.st.clock_id {
-                continue;
-            }
-            let jobs: Vec<&Value> =
-                event.schedule.items().iter().filter(|op| text_of(op, "op") == "every").collect::<Vec<_>>();
-            if jobs.is_empty() {
-                last.insert(format!("clock:{}", event.name), event.time);
-            }
-            for op in jobs {
-                last.insert(format!("job:{}", text_of(op, "job")), event.time);
+            if event.caller == self.st.clock_id {
+                note_runs(event, &mut |key| {
+                    last.insert(key, event.time);
+                });
             }
         }
         last

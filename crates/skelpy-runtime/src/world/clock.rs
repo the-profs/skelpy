@@ -16,13 +16,17 @@ use std::sync::Arc;
 /// The longest a job that could not run waits before it is tried again.
 const RETRY_MAX: i64 = 3_600_000;
 
-/// A job of `every`: its place among the program's, and when it is next due. A job at a time of day is known by its
-/// effect, its time, and its zone, and by its place among the jobs that share all three.
+/// A job of `every`: its place among the program's, what it is known by in the log, and when it is next due. A job is
+/// known by its effect and its period, or its time of day and its zone, and by its place among the jobs that share them.
 #[derive(Clone, Debug)]
 pub(crate) struct EveryJob {
     at_job: usize,
     at: i64,
-    daily: Option<String>,
+    pub(crate) key: String,
+    daily: bool,
+    // Whether the log says when it last ran, or when a server first had it: one it says neither of is placed when the
+    // clock starts.
+    pub(crate) placed: bool,
 }
 
 /// When a job of `every` is next due after a time: a period later, or the next time of day in its zone.
@@ -41,10 +45,10 @@ pub(crate) fn jobs(c: &Compiled, time: i64) -> Vec<EveryJob> {
         .iter()
         .enumerate()
         .map(|(at_job, job)| {
-            let Some(daily) = &job.daily else {
-                return EveryJob { at_job, at: next_every(c, at_job, time), daily: None };
+            let base = match &job.daily {
+                Some(daily) => format!("{} at {} in {}", job.name, daily.minute, daily.zone),
+                None => format!("{} every {}", job.name, job.ms),
             };
-            let base = format!("{} at {} in {}", job.name, daily.minute, daily.zone);
             let count = if let Some(seen) = keys.iter_mut().find(|(key, _)| *key == base) {
                 seen.1 += 1;
                 seen.1
@@ -53,12 +57,12 @@ pub(crate) fn jobs(c: &Compiled, time: i64) -> Vec<EveryJob> {
                 1
             };
             let key = if count == 1 { base } else { format!("{base} #{count}") };
-            EveryJob { at_job, at: next_every(c, at_job, time), daily: Some(key) }
+            EveryJob { at_job, at: next_every(c, at_job, time), key, daily: job.daily.is_some(), placed: false }
         })
         .collect()
 }
 
-/// What an event of the clock says when it is a run of a job at a time of day: which job, by its key.
+/// What an event of the clock says when it is a run of a job of `every`: which job, by its key.
 pub(crate) fn every_mark(key: &str) -> Value {
     record(vec![("op", Value::text("every")), ("job", Value::text(key))])
 }
@@ -69,21 +73,46 @@ impl EveryJob {
         self.at_job
     }
 
-    /// When it is next due after a time: a period later, or the next time of day in its zone.
+    /// The same job, next due after a time nothing in the log says of it.
+    pub(crate) fn after(self, c: &Compiled, time: i64) -> EveryJob {
+        EveryJob { at: next_every(c, self.at_job, time), placed: false, ..self }
+    }
+
+    /// When it is next due after a time the log says it ran at, or was first had by a server at: a period later, or the
+    /// next time of day in its zone.
     pub(crate) fn due_after(&mut self, c: &Compiled, last: i64) {
         self.at = next_every(c, self.at_job, last);
+        self.placed = true;
     }
 }
 
 impl World {
-    /// Each job at a time of day whose time came twice or more by `now` made due once, now.
-    pub(crate) fn catch_up_daily(&mut self, now: i64) {
+    /// Each job whose time came twice or more by `now` made due once: one at a time of day now, and one with a period at
+    /// the last time it came, so its periods go on from where they were.
+    pub(crate) fn catch_up(&mut self, now: i64) {
         let c = &self.c;
         for job in &mut self.every {
-            if job.daily.is_some() && job.at <= now && next_every(c, job.at_job, job.at) <= now {
-                job.at = now;
+            if job.at > now || next_every(c, job.at_job, job.at) > now {
+                continue;
             }
+            let ms = c.everies[job.at_job].ms;
+            job.at = if job.daily || ms <= 0 { now } else { now - (now - job.at) % ms };
         }
+    }
+
+    /// The jobs the log says nothing of placed from `now`, when a server first has them, which the root says from then
+    /// on: a job of a week in a server started again each day is due a week after the first of them. Whether any was.
+    pub(crate) fn place_jobs(&mut self, now: i64) -> bool {
+        let c = self.c.clone();
+        let mut placed = false;
+        for job in self.every.iter_mut().filter(|job| !job.placed) {
+            job.due_after(&c, now);
+            self.placed.insert(job.key.clone(), now);
+            placed = true;
+        }
+        // What the root says of the jobs is of those the program has.
+        self.placed.retain(|key, _| self.every.iter().any(|job| job.key == *key));
+        placed
     }
 
     /// The clock moves on by `ms`, and what falls due runs.
@@ -131,9 +160,14 @@ impl World {
     pub(crate) fn job_due(&self) -> Option<i64> {
         let c = &self.c;
         // A job whose call waits off the world is not due again meanwhile.
-        let after = self.st.pending.iter().filter(|job| !self.in_flight.contains(&job_key(job))).map(|job| job.at);
+        let after = if self.in_flight.is_empty() {
+            self.st.pending.first_due()
+        } else {
+            let waits = |job: &&PendingJob| !self.in_flight.contains(&job_key(job));
+            self.st.pending.iter().filter(waits).map(|job| job.at).min()
+        };
         let every = self.every.iter().filter(|job| c.everies[job.at_job].ms > 0).map(|job| job.at);
-        after.chain(every).min()
+        after.into_iter().chain(every).min()
     }
 
     // The jobs of `after` that are due, and then the jobs of `every`, each as often as its period came. What is due by
@@ -193,42 +227,62 @@ impl World {
             }
             // Each time that came while the clock moved runs once.
             while self.every[place].at <= now {
-                let clock = self.st.clock_id.clone();
-                let mut args = Vec::new();
-                for arg in &job.args {
-                    args.push(self.eval(arg, &[], Mode::Effect, &clock)?);
-                }
-                // On a node of a cluster, a job of `every` runs on one node: its domain's, or for one that touches
-                // none, the node its name falls on.
-                let daily = self.every[place].daily.clone();
-                if !self.every_here(&job.name, daily.as_deref().unwrap_or(&job.name), &args) {
-                    let at = self.every[place].at;
-                    self.every[place].at =
-                        if daily.is_some() { next_every(&c, self.every[place].at_job, at) } else { at + job.ms };
-                    continue;
-                }
-                let Some(key) = self.every[place].daily.clone() else {
-                    // A call that waits off the world ends on its own, and the next period is not held for it.
-                    self.clock_call(&job.name, args, super::call::Origin::Reply)?;
-                    self.every[place].at += job.ms;
-                    continue;
-                };
-                // A run at a time of day is written to the log whether it commits or not, with the job it was, so a
-                // restart knows the day's run happened and does not run it again.
-                let before = self.st.seq;
-                self.running_every = Some(key.clone());
-                let daily =
-                    super::call::Origin::Daily { name: job.name.to_string(), args: args.clone(), key: key.clone() };
-                let outcome = self.clock_call(&job.name, args.clone(), daily);
-                self.running_every = None;
-                if let Some(outcome) = outcome?
-                    && self.st.seq == before
-                {
-                    self.refused(&job.name, args, &outcome, vec![every_mark(&key)]);
-                }
+                // Its next time is set before it runs, so one that stops with a mistake is not run again at once, for ever.
                 let at = self.every[place].at;
                 self.every[place].at = next_every(&c, self.every[place].at_job, at);
+                if let Err(thrown) = self.run_every(place) {
+                    // A test stops at the mistake; a server says it, and goes on with what else is due.
+                    if self.devices.clock.is_none() {
+                        return Err(thrown);
+                    }
+                    self.server_log(format!("every {}: {}", self.every[place].key, thrown.said()));
+                }
             }
+        }
+        Ok(())
+    }
+
+    // One run of a job of `every`, whose event says which job it was, so a restart knows when it last ran, whatever else
+    // calls its effect. A run at a time of day is written to the log whether it commits or not, so the day's run is not
+    // done again; and so is one whose arguments could not be worked out.
+    fn run_every(&mut self, place: usize) -> Result<(), Thrown> {
+        let c = self.c.clone();
+        let job = &c.everies[self.every[place].at_job];
+        let EveryJob { key, daily, .. } = self.every[place].clone();
+        let clock = self.st.clock_id.clone();
+        let mut args = Vec::new();
+        for arg in &job.args {
+            match self.eval(arg, &[], Mode::Effect, &clock) {
+                Ok(arg) => args.push(arg),
+                Err(thrown) => {
+                    if daily {
+                        let outcome = Outcome::Rejected("unavailable".into());
+                        self.refused(&job.name, Vec::new(), &outcome, vec![every_mark(&key)]);
+                    }
+                    return Err(thrown);
+                }
+            }
+        }
+        // On a node of a cluster, a job of `every` runs on one node: its domain's, or for one that touches none, the node
+        // its name falls on.
+        if !self.every_here(&job.name, if daily { &key } else { &job.name }, &args) {
+            return Ok(());
+        }
+        let before = self.st.seq;
+        // A call that waits off the world ends on its own, and the next period is not held for it.
+        let origin = if daily {
+            super::call::Origin::Daily { name: job.name.to_string(), args: args.clone(), key: key.clone() }
+        } else {
+            super::call::Origin::Every(key.clone())
+        };
+        self.running_every = Some(key.clone());
+        let outcome = self.clock_call(&job.name, args.clone(), origin);
+        self.running_every = None;
+        if let Some(outcome) = outcome?
+            && daily
+            && self.st.seq == before
+        {
+            self.refused(&job.name, args, &outcome, vec![every_mark(&key)]);
         }
         Ok(())
     }
@@ -335,7 +389,7 @@ impl World {
             return;
         }
         self.keys.expire(self.st.time);
-        if self.holding {
+        if self.holding || self.disk_failed.is_some() {
             return;
         }
         if let Err(why) = self.delete_gone_keys() {
@@ -383,6 +437,7 @@ impl World {
         };
         for item in &rewritten {
             self.st.shared[item.at] = item.after.clone();
+            self.st.written[item.at] = true;
             // The rows of a collection patched are each known by an id still, as a commit's are.
             self.st.keyed[item.at] = item.rows.is_some().then_some(true);
         }

@@ -80,17 +80,22 @@ fn rename_op(renames: &Renames, op: &Value) -> Value {
                 "name" if db.is_empty() => renamed(renames, text).to_string(),
                 "name" => format!("{}.exec", renamed(renames, db)),
                 "key" if matches!(kind, "after" | "then") => rename_cross_key(renames, text),
-                // A run of a job at a time of day is known by `effect at minute in zone`.
-                "job" if kind == "every" => match text.find(" at ") {
-                    Some(at) => format!("{}{}", renamed(renames, &text[..at]), &text[at..]),
-                    None => text.to_string(),
-                },
+                "job" if kind == "every" => rename_job_key(renames, text),
                 _ => text.to_string(),
             };
             (key.clone(), Value::text(new))
         })
         .collect();
     Value::Rec(Rec::new(fields, rec.ty().clone()))
+}
+
+/// The key of a job of `every`, `effect every period` or `effect at minute in zone`, which starts with its effect.
+#[must_use]
+pub fn rename_job_key(renames: &Renames, key: &str) -> String {
+    match key.split_once(' ') {
+        Some((effect, rest)) => format!("{} {rest}", renamed(renames, effect)),
+        None => key.to_string(),
+    }
 }
 
 /// What a gate's message is known by, its call id `gate:<gate>:<key>`: a renamed gate keeps the messages it took.

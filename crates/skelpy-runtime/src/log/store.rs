@@ -7,13 +7,14 @@
 
 use super::archive::{Archive, anchor_of, check_file};
 use super::find::{Finder, finder_bytes, terms_of};
-use crate::disk::{replace_file, sync_dir};
+use super::restore::RESTORED;
+use crate::disk::{self, replace_file, sync_dir};
 use skelpy_core::log::frame::{
     Found, Skimmed, frame_into, frame_kind, read_frame, read_value_frame, salt_of, skim_frame,
 };
 use skelpy_core::value::Value;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// The first bytes of the root's file.
@@ -118,8 +119,19 @@ pub struct Opened {
     pub checkpoint: Option<Checkpoint>,
     /// The frames after the checkpoint, or after the root when there is none, in their order.
     pub frames: Vec<Value>,
+    /// How many bytes those frames take.
+    pub grown: u64,
     /// What a crash cut from the end.
     pub cut: Option<Cut>,
+}
+
+impl Opened {
+    /// The number of the last event read: of the frames, or of the checkpoint they come after.
+    #[must_use]
+    pub fn last_seq(&self) -> i64 {
+        let held = self.checkpoint.as_ref().and_then(|one| i64::try_from(one.seq).ok()).unwrap_or(0);
+        self.frames.iter().rev().find_map(seq_of).and_then(|seq| i64::try_from(seq).ok()).unwrap_or(held)
+    }
 }
 
 // A segment: the number of its first frame, its path, and how long it is.
@@ -152,10 +164,21 @@ pub struct Store {
     archive: Option<Archive>,
     // The time of each checkpoint of `checkpoints/` by its frame, as it was written or read once.
     times: std::collections::HashMap<u64, i64>,
-    // Opened only to be looked at: nothing is written.
-    look: bool,
-    // Archiving stopped, after a panic left what the store holds of its archive in doubt.
-    archive_off: bool,
+    trust: Trust,
+}
+
+// What of a store may be written, by what is known of what it holds on the disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trust {
+    // Everything.
+    Whole,
+    // Not its archive: a panic or the disk left what the store holds of it in doubt.
+    NotArchive,
+    // Nothing more at its end: a write the disk refused could not be cut away, so what follows the last frame is not
+    // known.
+    NotEnd,
+    // Nothing: it was opened only to be looked at.
+    Nothing,
 }
 
 fn segment_name(first: u64) -> String {
@@ -204,27 +227,26 @@ fn seq_of(value: &Value) -> Option<u64> {
 }
 
 impl Store {
-    /// A new store in a folder that is not there, with its root.
+    /// A new store, in a folder that is not there, or that holds nothing but what a stop left of one begun: its root is
+    /// written last, once the rest is on the disk, so a folder is a store from the moment it holds one.
     ///
     /// # Errors
-    /// When the folder is there, or the disk refuses.
+    /// When the folder holds a store or anything else, or the disk refuses.
     pub fn create(dir: &Path, root: &Value) -> Result<Store, Trouble> {
-        fs::create_dir(dir)?;
-        fs::create_dir(dir.join("segments"))?;
-        fs::create_dir(dir.join("checkpoints"))?;
+        unbegun(dir)?;
+        disk::make_dir(dir)?;
+        disk::make_dir(&dir.join("segments"))?;
+        disk::make_dir(&dir.join("checkpoints"))?;
+        let segment = first_segment(dir)?;
         write_root(dir, root)?;
-        let path = dir.join("segments").join(segment_name(1));
-        let mut last = File::create(&path)?;
-        last.write_all(&SEGMENT)?;
-        last.write_all(&1u64.to_le_bytes())?;
-        last.sync_all()?;
-        sync_dir(&dir.join("segments"))?;
-        sync_dir(dir)?;
-        let segments = vec![Segment { first: 1, path, len: 12 }];
+        if let Some(beside) = dir.parent().filter(|beside| !beside.as_os_str().is_empty()) {
+            sync_dir(beside)?;
+        }
+        let last = OpenOptions::new().append(true).open(&segment.path)?;
         Ok(Store {
             dir: dir.to_path_buf(),
             salt: salt_of(root),
-            segments,
+            segments: vec![segment],
             last,
             next: 1,
             index: Vec::new(),
@@ -234,8 +256,7 @@ impl Store {
             segment_bytes: SEGMENT_BYTES,
             archive: None,
             times: std::collections::HashMap::new(),
-            look: false,
-            archive_off: false,
+            trust: Trust::Whole,
         })
     }
 
@@ -246,22 +267,34 @@ impl Store {
     /// When what is on the disk is damaged, or the disk refuses.
     #[allow(clippy::too_many_lines)]
     pub fn open(dir: &Path, reading: Reading) -> Result<(Store, Opened), Trouble> {
+        if dir.join(RESTORED).exists() {
+            return damage(format!(
+                "a copy was being put back in {} when the process stopped: the next server or command that writes to the log finishes it",
+                dir.display()
+            ));
+        }
         let Some(root) = one_frame(&fs::read(dir.join("root"))?, ROOT, 0) else {
             return damage(format!("the root of {} is unreadable", dir.display()));
         };
         let salt = salt_of(&root);
         if !reading.looks() {
-            fs::create_dir_all(dir.join("checkpoints"))?;
+            disk::make_dir(&dir.join("checkpoints"))?;
         }
         let (checkpoint, from) = starting(dir, reading)?;
         let archive = open_archive(dir, &root, reading, salt.as_deref())?;
-        let mut segments = segments_of(dir)?;
+        let mut segments = begun_segments(dir, reading.looks())?;
         if segments.is_empty() {
-            return damage(format!("{} has no segment", dir.display()));
+            // A build before 0.7 wrote the root of a new store before its first segment, and a stop left it so.
+            let written = archive.is_some() || !matches!(root.field("seq"), Some(Value::Int(0)));
+            if written || reading.looks() {
+                return damage(format!("{} has no segment", dir.display()));
+            }
+            segments.push(first_segment(dir)?);
         }
         let mut frames = Vec::new();
+        let mut grown = 0;
         if let Some(archive) = &archive {
-            archived_frames(archive, from, salt.as_deref(), reading == Reading::Look, &mut frames)?;
+            grown += archived_frames(archive, from, salt.as_deref(), reading == Reading::Look, &mut frames)?;
         }
         let mut index = Vec::new();
         let (mut finds, mut finds_whole) = (Vec::new(), true);
@@ -305,41 +338,38 @@ impl Store {
                     place = next;
                     continue;
                 }
-                match read_frame(&bytes, place, salt.as_deref()) {
-                    Found::Frame(value, next) => {
-                        if last && let Some(seq) = seq_of(&value) {
-                            index.push((seq, place as u64));
-                            finds.extend(terms_of(&value).into_iter().map(|hash| (hash, seq)));
-                        }
-                        if n > from {
-                            frames.push(value);
-                        }
-                        n += 1;
-                        place = next;
+                if let Found::Frame(value, next) = read_frame(&bytes, place, salt.as_deref()) {
+                    if last && let Some(seq) = seq_of(&value) {
+                        index.push((seq, place as u64));
+                        finds.extend(terms_of(&value).into_iter().map(|hash| (hash, seq)));
                     }
-                    found => {
-                        if place == bytes.len() {
-                            break;
-                        }
-                        let later = (place + 1..bytes.len().saturating_sub(7))
-                            .any(|j| matches!(read_frame(&bytes, j, salt.as_deref()), Found::Frame(..)));
-                        if (found == Found::Not && later) || !last {
-                            return damage(format!(
-                                "unreadable log record at byte {place} of {}",
-                                segment.path.display()
-                            ));
-                        }
-                        // The end of the last segment, cut by a crash: cut away, so the next commit follows the last
-                        // that was whole.
-                        cut = Some(Cut { bytes: (bytes.len() - place) as u64, frames: tail_frames(&bytes, place) });
-                        if !reading.looks() {
-                            let file = OpenOptions::new().write(true).open(&segment.path)?;
-                            file.set_len(place as u64)?;
-                            file.sync_all()?;
-                        }
-                        break;
+                    if n > from {
+                        frames.push(value);
+                        grown += (next - place) as u64;
                     }
+                    n += 1;
+                    place = next;
+                    continue;
                 }
+                if place == bytes.len() {
+                    break;
+                }
+                // A write a crash cut has nothing whole after it: a frame that has, though its length says it is cut
+                // short, is one whose length was changed.
+                let later = || {
+                    (place + 1..bytes.len().saturating_sub(7))
+                        .any(|j| matches!(read_frame(&bytes, j, salt.as_deref()), Found::Frame(..)))
+                };
+                if !last || later() {
+                    return damage(format!("unreadable log record at byte {place} of {}", segment.path.display()));
+                }
+                // The end of the last segment, cut by a crash: cut away, so the next commit follows the last that was
+                // whole.
+                cut = Some(Cut { bytes: (bytes.len() - place) as u64, frames: tail_frames(&bytes, place) });
+                if !reading.looks() {
+                    disk::cut(&OpenOptions::new().write(true).open(&segment.path)?, place as u64)?;
+                }
+                break;
             }
             segment.len = place as u64;
             expected = n;
@@ -365,10 +395,9 @@ impl Store {
             segment_bytes: SEGMENT_BYTES,
             archive,
             times,
-            look: reading.looks(),
-            archive_off: false,
+            trust: if reading.looks() { Trust::Nothing } else { Trust::Whole },
         };
-        Ok((store, Opened { root, checkpoint, frames, cut }))
+        Ok((store, Opened { root, checkpoint, frames, grown, cut }))
     }
 
     /// The store, with segments of this many bytes, as a test of many segments asks.
@@ -402,15 +431,20 @@ impl Store {
     }
 
     /// Frames appended to the last segment, one write, which is on disk when `sync` returns: the frames of a commit,
-    /// or of the commits of a turn, which share it.
+    /// or of the commits of a turn, which share it. A write the disk refuses leaves the segment as it was: what of it was
+    /// written is cut away, and where that is refused too, nothing more is appended.
     ///
     /// # Errors
-    /// When the disk refuses.
+    /// When the disk refuses, or refused to cut an earlier write away.
     pub fn append(&mut self, values: &[Value]) -> Result<(), Trouble> {
+        if matches!(self.trust, Trust::NotEnd | Trust::Nothing) {
+            return damage("an earlier write was left half made, and is cut away when the log is next opened");
+        }
         if self.segments.last().expect("a segment").len >= self.segment_bytes {
             self.begin_segment()?;
         }
         let segment = self.segments.last_mut().expect("a segment");
+        let (indexed, found) = (self.index.len(), self.finds.len());
         let mut bytes = Vec::new();
         for value in values {
             if let Some(seq) = seq_of(value) {
@@ -419,41 +453,49 @@ impl Store {
             }
             frame_into(value, self.salt.as_deref(), &mut bytes).expect("a value of the log has bytes");
         }
-        self.last.write_all(&bytes)?;
+        if let Err(err) = disk::write(&mut self.last, &bytes) {
+            self.index.truncate(indexed);
+            self.finds.truncate(found);
+            if disk::cut(&self.last, segment.len).is_err() {
+                self.trust = Trust::NotEnd;
+            }
+            return Err(err.into());
+        }
         segment.len += bytes.len() as u64;
         self.next += values.len() as u64;
         Ok(())
     }
 
-    /// What was appended, on disk.
+    /// What was appended, on disk. When the disk refuses, what it holds of it is not known, and nothing more is
+    /// appended until the log is opened again.
     ///
     /// # Errors
     /// When the disk refuses.
     pub fn sync(&mut self) -> Result<(), Trouble> {
-        self.last.sync_data()?;
+        if let Err(err) = disk::sync(&self.last) {
+            self.trust = Trust::NotEnd;
+            return Err(err.into());
+        }
         Ok(())
     }
 
-    // The last segment full: its index written, and a new one begun with the next frame.
+    // The last segment full: its index written, and a new one begun with the next frame, written whole beside its place
+    // and moved there, so a segment is there with its head or not at all.
     fn begin_segment(&mut self) -> Result<(), Trouble> {
-        self.last.sync_all()?;
+        self.sync()?;
         let full = self.segments.last().expect("a segment");
         replace_file(&full.path.with_extension("idx"), &index_bytes(&self.index))?;
         // Its finder, when the store read each of its events; otherwise it is made when the segment is archived.
-        let finds = std::mem::take(&mut self.finds);
-        if std::mem::replace(&mut self.finds_whole, true) {
-            replace_file(&full.path.with_extension("find"), &finder_bytes(full.first, finds))?;
+        if self.finds_whole {
+            replace_file(&full.path.with_extension("find"), &finder_bytes(full.first, self.finds.clone()))?;
         }
         let path = self.dir.join("segments").join(segment_name(self.next));
-        let mut last = File::create(&path)?;
-        last.write_all(&SEGMENT)?;
-        last.write_all(&self.next.to_le_bytes())?;
-        last.sync_all()?;
-        sync_dir(&self.dir.join("segments"))?;
+        replace_file(&path, &segment_head(self.next))?;
         self.last = OpenOptions::new().append(true).open(&path)?;
-        self.segments.push(Segment { first: self.next, path, len: 12 });
+        self.segments.push(Segment { first: self.next, path, len: HEAD });
         self.index.clear();
         self.finds.clear();
+        self.finds_whole = true;
         Ok(())
     }
 
@@ -556,7 +598,7 @@ impl Store {
     // The index of a full segment made from its frames, and written beside it, unless the log is only looked at.
     fn make_index(&self, segment: &Segment) -> Result<Vec<(u64, u64)>, Trouble> {
         let index = make_index_of(&segment.path, self.salt.as_deref())?;
-        if !self.look {
+        if self.trust != Trust::Nothing {
             replace_file(&segment.path.with_extension("idx"), &index_bytes(&index))?;
         }
         Ok(index)
@@ -724,7 +766,7 @@ impl Store {
     /// # Errors
     /// When a segment does not read, or the disk refuses.
     pub fn find_unfound(&mut self, bytes: u64) -> Result<bool, Trouble> {
-        if self.look || self.archive_off {
+        if self.trust != Trust::Whole {
             return Ok(false);
         }
         let Some(archive) = &self.archive else { return Ok(false) };
@@ -766,7 +808,7 @@ impl Store {
         let mut held = checkpoint_paths(&dir)?;
         while held.len() > KEPT {
             let gone = held.remove(0);
-            fs::remove_file(&gone)?;
+            disk::remove(&gone)?;
             if let Some(n) = number_of(&gone) {
                 self.times.remove(&n);
             }
@@ -816,7 +858,7 @@ impl Store {
             if n.is_some() && n == keep {
                 continue;
             }
-            fs::remove_file(&path)?;
+            disk::remove(&path)?;
             if let Some(n) = n {
                 self.times.remove(&n);
             }
@@ -859,7 +901,7 @@ impl Store {
             // out of date is not there, and is made again from the segment.
             let idx = segment.path.with_extension("idx");
             if !last && idx.exists() {
-                fs::remove_file(&idx)?;
+                disk::remove(&idx)?;
                 sync_dir(&self.dir.join("segments"))?;
             }
             replace_file(&segment.path, &out)?;
@@ -892,7 +934,7 @@ impl Store {
     /// # Errors
     /// When a segment does not read, or the disk refuses.
     pub fn archive_segments(&mut self, spacing: Option<i64>) -> Result<bool, Trouble> {
-        if self.archive_off || self.look {
+        if self.trust != Trust::Whole {
             return Ok(false);
         }
         let paths = checkpoint_paths(&self.dir.join("checkpoints"))?;
@@ -944,7 +986,16 @@ impl Store {
                 replace_file(&find, &make_finder_of(&segment, self.salt.as_deref())?)?;
             }
             let archive = self.archive.as_mut().expect("an archive");
-            archive.take(segment.first, Some(frames), &segment.path, &idx, self.salt.as_deref())?;
+            if let Err(err) = archive.take(segment.first, Some(frames), &segment.path, &idx, self.salt.as_deref()) {
+                // A segment moved whose record the disk refused is read where it is, and sealed when the log is next
+                // opened; nothing more is archived before then.
+                self.trust = Trust::NotArchive;
+                let moved = archive.dir().join(segment_name(segment.first));
+                if moved.exists() && !segment.path.exists() {
+                    self.segments[0].path = moved;
+                }
+                return Err(err);
+            }
             self.segments.remove(0);
         }
         Ok(true)
@@ -963,7 +1014,7 @@ impl Store {
         remove: &mut dyn FnMut(&Value) -> bool,
     ) -> Result<bool, Trouble> {
         let salt = self.salt.clone();
-        let Some(archive) = self.archive.as_mut().filter(|_| !self.archive_off && !self.look) else { return Ok(false) };
+        let Some(archive) = self.archive.as_mut().filter(|_| self.trust == Trust::Whole) else { return Ok(false) };
         if let Some(seqs) = only {
             archive.forgotten(&[], seqs, i64::MIN, &|_| true)?;
         }
@@ -984,14 +1035,16 @@ impl Store {
         remove: &mut dyn FnMut(&Value) -> bool,
     ) -> Result<bool, Trouble> {
         let salt = self.salt.clone();
-        let Some(archive) = self.archive.as_mut().filter(|_| !self.archive_off && !self.look) else { return Ok(false) };
+        let Some(archive) = self.archive.as_mut().filter(|_| self.trust == Trust::Whole) else { return Ok(false) };
         archive.prune(salt.as_deref(), before, now, holds, remove)
     }
 
     /// Nothing more archived or removed from the archive by this store: what it holds of its archive may no longer be
     /// what is on the disk, after a panic as it changed it. Opening the log again reads it afresh.
     pub fn stop_archiving(&mut self) {
-        self.archive_off = true;
+        if self.trust == Trust::Whole {
+            self.trust = Trust::NotArchive;
+        }
     }
 
     /// The segments of the archive that hold a value of these people, or one of these events, looked at again by the
@@ -1429,16 +1482,17 @@ fn open_archive(dir: &Path, root: &Value, reading: Reading, salt: Option<&[u8]>)
 // The frames of the archive after one, in order: when the archive ends at or before it, none of it is read; a segment
 // whose frames all come at or before it is not read, and one it falls inside is read from it, which a segment events
 // were removed from cannot be, since its frames are no longer where they were counted. Of a log only looked at, each
-// file is held to its record as it is read.
+// file is held to its record as it is read. How many bytes the frames take.
 fn archived_frames(
     archive: &Archive,
     from: u64,
     salt: Option<&[u8]>,
     verify: bool,
     frames: &mut Vec<Value>,
-) -> Result<(), Trouble> {
+) -> Result<u64, Trouble> {
+    let mut grown = 0;
     if from + 1 >= archive.end() && !verify {
-        return Ok(());
+        return Ok(grown);
     }
     for segment in archive.all()? {
         if segment.first + segment.frames <= from + 1 && !verify {
@@ -1473,15 +1527,16 @@ fn archived_frames(
             };
             if n > from {
                 frames.push(value);
+                grown += (next - place) as u64;
             }
             n += 1;
             place = next;
         }
     }
-    Ok(())
+    Ok(grown)
 }
 
-fn write_root(dir: &Path, root: &Value) -> io::Result<()> {
+pub(super) fn write_root(dir: &Path, root: &Value) -> io::Result<()> {
     let mut bytes = ROOT.to_vec();
     bytes.extend_from_slice(&framed(root, None));
     replace_file(&dir.join("root"), &bytes)
@@ -1561,6 +1616,63 @@ fn read_index(path: &Path) -> Result<Vec<(u64, u64)>, Trouble> {
         return damage(format!("{} is not an index", path.display()));
     }
     Ok(bytes.chunks(16).map(|pair| (u64_at(pair, 0), u64_at(pair, 8))).collect())
+}
+
+// The bytes a segment begins with: its magic and the number of its first frame.
+const HEAD: u64 = 12;
+
+fn segment_head(first: u64) -> Vec<u8> {
+    let mut head = SEGMENT.to_vec();
+    head.extend_from_slice(&first.to_le_bytes());
+    head
+}
+
+// The first segment of a store, with nothing in it yet.
+fn first_segment(dir: &Path) -> Result<Segment, Trouble> {
+    let path = dir.join("segments").join(segment_name(1));
+    replace_file(&path, &segment_head(1))?;
+    Ok(Segment { first: 1, path, len: HEAD })
+}
+
+// Whether a folder may be made a store: it is not there, or holds only what a stop left of a store begun, whose root was
+// not written, and no frame.
+fn unbegun(dir: &Path) -> Result<(), Trouble> {
+    let entries = match fs::read_dir(dir) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let path = entry?.path();
+        let begun = match path.file_name().and_then(|name| name.to_str()) {
+            Some("lock" | "holder" | "keys" | "root.tmp") => true,
+            Some("checkpoints") => checkpoint_paths(&path)?.is_empty(),
+            Some("segments") => segments_of(dir)?
+                .iter()
+                .all(|one| one.first == 1 && fs::metadata(&one.path).is_ok_and(|meta| meta.len() <= HEAD)),
+            Some("root") => return damage(format!("{} is a log already", dir.display())),
+            _ => false,
+        };
+        if !begun {
+            return damage(format!("{} has no root, and holds {}: it is no log", dir.display(), path.display()));
+        }
+    }
+    Ok(())
+}
+
+// The segments of a store but one a build before 0.7 had begun when it stopped, shorter than its head, which holds no
+// frame: it is taken away, but from a log only looked at, and the one before it is the last.
+fn begun_segments(dir: &Path, looks: bool) -> Result<Vec<Segment>, Trouble> {
+    let mut segments = segments_of(dir)?;
+    if let Some(last) = segments.last()
+        && fs::metadata(&last.path)?.len() < HEAD
+    {
+        if !looks {
+            disk::remove(&last.path)?;
+            sync_dir(&dir.join("segments"))?;
+        }
+        segments.pop();
+    }
+    Ok(segments)
 }
 
 // The segments of a store, in the order of their first frames.

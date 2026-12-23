@@ -5,6 +5,15 @@
 // A file's kind is its extension as it is written, the same on every system: `a.SKY` is not a module.
 #![allow(clippy::case_sensitive_file_extension_comparisons)]
 
+// What a command prints: said by `skelpy_runtime::said` and not by the macros of the standard library, which stop the
+// process with a mistake when its reader has gone.
+macro_rules! println {
+    ($($line:tt)*) => { skelpy_runtime::said::out(format_args!("{}\n", format_args!($($line)*))) };
+}
+macro_rules! eprintln {
+    ($($line:tt)*) => { skelpy_runtime::said::err(format_args!("{}\n", format_args!($($line)*))) };
+}
+
 mod agents;
 mod args;
 mod build;

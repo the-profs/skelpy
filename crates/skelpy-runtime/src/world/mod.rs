@@ -15,6 +15,7 @@ mod disk;
 mod flow;
 pub mod forget;
 mod gatekeys;
+mod jobs;
 mod journal;
 mod network;
 mod node;
@@ -42,8 +43,9 @@ use session::Sessions;
 use skelpy_core::check::program::Program;
 use skelpy_core::eval::Stop;
 use skelpy_core::eval::machine::Machine;
-use skelpy_core::log::event::{Event, PendingJob, args_hash};
+use skelpy_core::log::event::{Event, args_hash};
 use skelpy_core::log::outbox::Outbox;
+use skelpy_core::log::sent::Sent;
 use skelpy_core::log::times::undated;
 use skelpy_core::value::personal::{Forgotten, Marks};
 use skelpy_core::value::{Value, codec};
@@ -170,6 +172,8 @@ pub(crate) struct State {
     pub(crate) shared: Vec<Value>,
     /// What the call now running wrote, by the same places; none outside a call.
     pub(crate) draft: Option<Vec<Option<Value>>>,
+    /// Whether an event wrote each shared value, so it is the log's and not only how the program starts.
+    pub(crate) written: Vec<bool>,
     /// Whether each collection's rows are all known by an `id`, when it is known.
     pub(crate) keyed: Vec<Option<bool>>,
     /// What a test said its state starts from.
@@ -181,7 +185,7 @@ pub(crate) struct State {
     pub(crate) time: i64,
     /// The time of the event being made, fixed when its call starts, so `now`, an `after`, and the event agree.
     pub(crate) turn_time: Option<i64>,
-    pub(crate) pending: Vec<PendingJob>,
+    pub(crate) pending: jobs::Jobs,
     pub(crate) outbox: Outbox,
     /// Where each person's values are, and the people whose forget is done.
     pub(crate) marks: Marks,
@@ -237,6 +241,7 @@ impl State {
         State {
             shared: vec![Value::None; count],
             draft: None,
+            written: vec![false; count],
             keyed: vec![None; count],
             starts: vec![None; count],
             sessions: Sessions::default(),
@@ -245,7 +250,7 @@ impl State {
             seq: 0,
             time: START,
             turn_time: None,
-            pending: Vec::new(),
+            pending: jobs::Jobs::default(),
             outbox: Outbox::default(),
             marks: Marks::new(),
             forget_done: Forgotten::new(),
@@ -412,9 +417,11 @@ pub struct World {
     last_outcome: Outcome,
     gate_keys: gatekeys::GateKeys,
     usage: queue::Buckets,
-    cross_hash: skelpy_core::map::Map<String, String>,
-    done_cross: skelpy_core::map::Set<String>,
+    // The messages this log sent and took, by their keys.
+    sent: Sent,
     every: Vec<clock::EveryJob>,
+    // When a server first had each job of `every` that had not run yet, by its key, as the root of the log says it.
+    placed: std::collections::BTreeMap<String, i64>,
     // The organisation a message, a job, or a test gives the calls it makes, over a window's: none when it gives none,
     // and some of none when it says the call runs in none.
     given_tenant: tenant::Given,
@@ -426,7 +433,7 @@ pub struct World {
     dropping: Option<Vec<(usize, Value)>>,
     // How many times each job of `after` that could not run was tried.
     retries: HashMap<String, u32>,
-    // The job of `every` at a time of day that the clock is running now, so its event says which job it is.
+    // The job of `every` that the clock is running now, so its event says which job it is.
     running_every: Option<String>,
     // The commits of one pass of the clock are one change to the people watching.
     carrying: bool,
@@ -496,8 +503,6 @@ pub struct World {
     // The records whose fields the header of the log being read does not say, whose rows are held to the record as they
     // are read.
     unsaid_rows: HashSet<String>,
-    // The least format the log is of: the last, once it may hold numbers of the kinds an earlier build does not read.
-    least_format: i64,
     // Whether commits are held for the server's turn, to share one wait for the disk.
     holding: bool,
     // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
@@ -575,9 +580,9 @@ impl World {
             last_outcome: Outcome::Done(Value::None),
             gate_keys,
             usage: queue::Buckets::default(),
-            cross_hash: skelpy_core::map::Map::default(),
-            done_cross: skelpy_core::map::Set::default(),
+            sent: Sent::default(),
             every: Vec::new(),
+            placed: std::collections::BTreeMap::new(),
             given_tenant: tenant::Given::Not,
             closing: None,
             dropping: None,
@@ -618,7 +623,6 @@ impl World {
             disk_failed: None,
             unmigrated: None,
             unsaid_rows: HashSet::new(),
-            least_format: skelpy_core::log::event::STORE_FORMAT,
             holding: false,
             forgetting: Vec::new(),
             redacted: Vec::new(),
@@ -737,7 +741,7 @@ impl World {
     pub fn server_log(&mut self, detail: impl Into<String>) {
         let detail = detail.into();
         if self.logs.echo {
-            eprintln!("{detail}");
+            crate::said::err(format_args!("{detail}\n"));
         }
         self.logs.lines.push(detail);
         if self.logs.lines.len() > LOGS_KEPT {
@@ -748,7 +752,7 @@ impl World {
 
     /// The hash of a message's arguments, with each person's value sealed by that person's key.
     pub fn hash_args(&mut self, args: &[Value]) -> String {
-        hash_args(&mut self.keys, args)
+        hash_args(&mut self.keys, args, self.st.seq + 1)
     }
 
     // Whether a caller is the clock.
@@ -762,12 +766,13 @@ impl World {
     }
 }
 
-/// The hash of arguments, each person's value sealed by the person's key: the HMAC-SHA256 of its bytes.
-pub(crate) fn hash_args(keys: &mut Keys, args: &[Value]) -> String {
+/// The hash of arguments of a message the event `at` sends, each person's value sealed by the person's key: the
+/// HMAC-SHA256 of its bytes.
+pub(crate) fn hash_args(keys: &mut Keys, args: &[Value], at: i64) -> String {
     let mut sealed: HashMap<String, String> = HashMap::new();
     // The keys are made first, so the hash reads them without changing them.
     collect_subjects(args, &mut |subject| {
-        let key = keys.make(&subject).to_string();
+        let key = keys.make(&subject, at).unwrap_or_default().to_string();
         sealed.insert(subject, key);
     });
     let seal = |value: &Value| -> Value {

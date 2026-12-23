@@ -340,7 +340,7 @@ impl World {
         if !sent.is_empty() {
             self.st.outbox = Outbox::from(jobs);
         }
-        for job in &mut self.st.pending {
+        for job in self.st.pending.iter_mut() {
             job.args = job.args.iter().map(walk).collect();
         }
         self.st.forget_done.insert(key.clone());

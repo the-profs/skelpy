@@ -10,6 +10,8 @@ use crate::value::list::List;
 /// What a checkpoint holds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckpointData {
+    /// The format of the log it was written in; 0 for one written before format 6, which did not say it.
+    pub format: i64,
     /// The last event's number.
     pub seq: i64,
     /// Its time.
@@ -20,7 +22,8 @@ pub struct CheckpointData {
     pub events: i64,
     /// The version of each record its values are at.
     pub schema: Ordered<i64>,
-    /// The value of each name of the state.
+    /// The value of each name of the state an event wrote; one no event did is as the program starts it. A checkpoint
+    /// of a format before 6 holds those too.
     pub shared: Ordered<Value>,
     /// The people of the devices, by the hash of each token.
     pub accounts: Ordered<Value>,
@@ -34,12 +37,15 @@ pub struct CheckpointData {
     pub pending: Vec<PendingJob>,
     /// The messages not yet settled.
     pub outbox: Vec<Crossing>,
-    /// The hash of the arguments of each key of a message.
+    /// The messages sent and taken, by the name each key starts with, as `Sent::entries` says them.
+    pub sent: Ordered<Vec<u8>>,
+    /// Of a checkpoint of a format before 6, the hash of the arguments of each key of a message.
     pub cross_hash: Ordered<String>,
     /// The keys of the gates' calls already run, by gate and by the hour each was taken in.
     pub gate_hours: Vec<GateHour>,
-    /// The keys of the crossings settled, `cross\0...`, by their texts; and, of a checkpoint written before the keys of
-    /// gates were kept by the hour, those too, which a reader takes as taken at the checkpoint's time.
+    /// Of a checkpoint of a format before 6, the keys of the crossings settled, `cross\0...`, by their texts; and, of one
+    /// written before the keys of gates were kept by the hour, those too, which a reader takes as taken at the
+    /// checkpoint's time.
     pub gate_keys: Vec<String>,
     /// What each delivery let go of.
     pub released: Ordered<Vec<Vec<String>>>,
@@ -49,6 +55,9 @@ pub struct CheckpointData {
     pub marks: Ordered<Vec<String>>,
     /// The event that answered each call, by its key.
     pub answered: Ordered<i64>,
+    /// Of each hour a call was answered in, when it starts and the first event that answered one, so the time each was
+    /// answered survives a restart to within the hour.
+    pub answered_hours: Vec<(i64, i64)>,
     /// When each job of `every` last ran.
     pub every_last: Ordered<i64>,
 }
@@ -175,6 +184,7 @@ pub fn checkpoint_value(data: &CheckpointData) -> Value {
         .collect();
     record(vec![
         ("k", Value::text("checkpoint")),
+        ("format", Value::Int(data.format)),
         ("seq", Value::Int(data.seq)),
         ("time", Value::Int(data.time)),
         ("next", Value::Int(data.next_id)),
@@ -186,6 +196,7 @@ pub fn checkpoint_value(data: &CheckpointData) -> Value {
         ("forgotten", texts(&data.forget_done)),
         ("pending", Value::List(data.pending.iter().map(job).collect())),
         ("outbox", Value::List(data.outbox.iter().map(crossing_value).collect())),
+        ("sent", pairs(&data.sent, |keys| Value::Bytes(keys.as_slice().into()))),
         ("crossHash", pairs(&data.cross_hash, |hash| Value::text(hash.as_str()))),
         ("gateHours", Value::List(data.gate_hours.iter().map(hour_value).collect())),
         ("gateKeys", texts(&data.gate_keys)),
@@ -193,6 +204,15 @@ pub fn checkpoint_value(data: &CheckpointData) -> Value {
         ("deliveries", Value::List(deliveries)),
         ("marks", pairs(&data.marks, |marks| texts(marks))),
         ("answered", pairs(&data.answered, |n| Value::Int(*n))),
+        (
+            "answeredHours",
+            Value::List(
+                data.answered_hours
+                    .iter()
+                    .map(|(start, seq)| Value::List(vec![Value::Int(*start), Value::Int(*seq)].into()))
+                    .collect(),
+            ),
+        ),
         ("everyLast", pairs(&data.every_last, |n| Value::Int(*n))),
     ])
 }
@@ -205,6 +225,7 @@ pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
     }
     let field = |name: &str| value.field(name);
     Some(CheckpointData {
+        format: int(field("format")),
         seq: int(field("seq")),
         time: int(field("time")),
         next_id: int(field("next")),
@@ -217,6 +238,7 @@ pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
         forget_done: texts_of(field("forgotten")),
         pending: field("pending").map_or(List::empty(), Value::items).iter().map(job_of).collect(),
         outbox: field("outbox").map_or(List::empty(), Value::items).iter().map(crossing_of).collect(),
+        sent: unpair(field("sent"), |keys| if let Value::Bytes(keys) = keys { keys.to_vec() } else { Vec::new() }),
         cross_hash: unpair(field("crossHash"), |hash| text(Some(hash))),
         gate_hours: field("gateHours").map_or(List::empty(), Value::items).iter().map(hour_of).collect(),
         gate_keys: texts_of(field("gateKeys")),
@@ -228,6 +250,11 @@ pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
             .collect(),
         marks: unpair(field("marks"), |marks| texts_of(Some(marks))),
         answered: unpair(field("answered"), |n| int(Some(n))),
+        answered_hours: field("answeredHours")
+            .map_or(List::empty(), Value::items)
+            .iter()
+            .map(|pair| (int(pair.items().get(0)), int(pair.items().get(1))))
+            .collect(),
         every_last: unpair(field("everyLast"), |n| int(Some(n))),
     })
 }

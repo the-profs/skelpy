@@ -138,7 +138,7 @@ fn a_person_s_value_is_sealed_in_the_store_and_a_forget_deletes_their_key_and_cl
     // A crash between the log and the keys: the forget is in the log, its people's keys are not yet deleted. Opening
     // deletes them.
     let mut keys = skelpy_runtime::log::keyfile::KeyFile::open(&path.join("keys")).expect("the keys");
-    keys.insert(&anna.key(), &[9u8; 32]).expect("put back");
+    keys.insert(&anna.key(), &[9u8; 32], 0).expect("put back");
     keys.sync().expect("on disk");
     drop(keys);
     let seq = again.log().last().map_or(0, |event| event.seq);

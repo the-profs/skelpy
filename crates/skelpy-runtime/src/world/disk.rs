@@ -7,24 +7,27 @@
 use super::checkpoint::renamed;
 use super::journal::{events_of, readable};
 use super::{Ids, World};
+use crate::log::archive::Archive;
 use crate::log::find;
 use crate::log::keyfile::{KeyFile, read_forgets, write_forgets};
 use crate::log::keys::{Sealed, lock_value, open_value, opens_personal};
 use crate::log::lock::{Held, Lock};
-use crate::log::store::{Checkpoint, Reading, SEGMENT_BYTES, Store, Trouble, checkpoint_spacing};
+use crate::log::restore;
+use crate::log::store::{Checkpoint, Opened, Reading, SEGMENT_BYTES, Store, Trouble, checkpoint_spacing};
 use crate::log::takeover::{key_bytes, take_over};
 use skelpy_core::check::program::Program;
-use skelpy_core::check::schema::schema_header;
-use skelpy_core::log::checkpoint::{checkpoint_of, checkpoint_value};
-use skelpy_core::log::event::{
-    ARCHIVE_FORMAT, Event, LOG_FORMAT, STORE_FORMAT, event_from, event_value, int_of, record,
-};
+use skelpy_core::check::schema::{RecordHeader, schema_header};
+use skelpy_core::log::checkpoint::{CheckpointData, checkpoint_of, checkpoint_value};
+use skelpy_core::log::event::{Event, LOG_FORMAT, event_from, event_value, int_of, record, text_of};
+use skelpy_core::log::frame::frame_kind;
+use skelpy_core::log::kinds::kind_hashes;
 use skelpy_core::log::rename::rename_event;
 use skelpy_core::log::times::Times;
 use skelpy_core::log::why::{value_path, why_history};
 use skelpy_core::value::codec;
 use skelpy_core::value::personal::redact;
 use skelpy_core::value::{Rec, Value, hex};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -35,8 +38,9 @@ pub(crate) struct Disk {
     lock: Lock,
     store: Store,
     keys: KeyFile,
-    // How many of the world's events are on disk.
+    // How many of the world's events are on disk, and the number and the time of the last of them.
     durable: usize,
+    last: (i64, i64),
     // Whether every key the world holds was written, after which only the keys made since are.
     keys_written: bool,
     // A checkpoint is written once this many events and as many bytes as the last checkpoint came after it, so a large
@@ -45,6 +49,12 @@ pub(crate) struct Disk {
     since: usize,
     grown: u64,
     last_checkpoint: u64,
+    // What the root on the disk says of the program that wrote the last event, and what it is to say once this one
+    // writes one; and whether it says something else than it is to, that, its format, its gates, or the people of the
+    // devices, which it held before they were frames. It is written again before the next event is.
+    says: Says,
+    program: Says,
+    root_behind: bool,
     // What each checkpoint this world wrote stands for, the oldest first: the world lets go of the events before the
     // last of them that is at least `kept_events` events old, so a server that runs long holds in memory the events
     // since about then and not every event since it started, and a window that comes back after a moment, or a call
@@ -73,6 +83,13 @@ fn bytes_under(dir: &Path) -> u64 {
     })
 }
 
+// What the root of a log says of a program: its records, and the kind of each name it shares.
+#[derive(Clone, PartialEq)]
+struct Says {
+    header: Value,
+    kinds: Value,
+}
+
 // The process a log's holder names.
 fn holder_pid(said: Option<&str>) -> Option<String> {
     match skelpy_core::value::json::parse_json(said?)? {
@@ -97,6 +114,11 @@ fn locked(path: &Path) -> Result<Lock, Vec<String>> {
     })
 }
 
+// How many events a stop cut from the end of a log, said.
+fn lost_events(lost: u64) -> String {
+    format!("{lost} event{}", if lost == 1 { "" } else { "s" })
+}
+
 fn trouble(path: &Path) -> impl Fn(Trouble) -> String + '_ {
     move |err| format!("{}: {err}", path.display())
 }
@@ -112,10 +134,8 @@ fn forgets_finished(path: &Path, keys: &mut KeyFile, last: i64) -> std::io::Resu
     if forgets.is_empty() {
         return Ok(false);
     }
-    let held: Vec<&str> = forgets.iter().filter(|(_, seq)| *seq <= last).map(|(subject, _)| subject.as_str()).collect();
-    let subjects = people_keys(keys, &held);
-    let subjects: Vec<&str> = subjects.iter().map(String::as_str).collect();
-    keys.delete(&subjects)?;
+    let held: Vec<String> = forgets.into_iter().filter(|(_, seq)| *seq <= last).map(|(person, _)| person).collect();
+    keys.delete_people(&held)?;
     write_forgets(&path.join("forgets"), &[])?;
     Ok(!held.is_empty())
 }
@@ -146,35 +166,50 @@ impl World {
         World::open_as(prog, path, World::on_node(prog.clone(), ids, placed, None, None))
     }
 
+    // A world on a new log, made in its folder.
+    fn begin_log(mut self, path: &Path, lock: Lock) -> Result<World, Vec<String>> {
+        let mut salt = [0u8; 16];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt).expect("the system's randomness");
+        let root = self.log_root(&hex(&salt), None, &Says::of(&self.prog), (self.st.seq, self.st.time));
+        let store = Store::create(path, &root).map_err(|err| vec![trouble(path)(err)])?;
+        let keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
+        self.disk = Some(Disk::new(&self.prog, path, lock, store, keys, 0, (self.st.seq, self.st.time)));
+        Ok(self)
+    }
+
     // A world, as it starts, on its log.
     fn open_as(prog: &Arc<Program>, path: &Path, made: World) -> Result<World, Vec<String>> {
-        take_over(path).map_err(|why| vec![why])?;
+        let taken = take_over(path).map_err(|why| vec![why])?;
         let mut world = made;
-        world.least_format = if prog.has_newer_kinds() { LOG_FORMAT } else { STORE_FORMAT };
-        if !path.exists() {
-            let mut salt = [0u8; 16];
-            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt)
-                .expect("the system's randomness");
-            let root = world.log_root(&hex(&salt));
-            let store = Store::create(path, &root).map_err(|err| vec![trouble(path)(err)])?;
-            let lock = locked(path)?;
-            let keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
-            world.disk = Some(Disk::new(path, lock, store, keys, 0));
-            return Ok(world);
-        }
+        crate::disk::make_dir(path).map_err(|err| vec![io_trouble(path)(err)])?;
         let lock = locked(path)?;
+        restore::finish(path).map_err(|err| vec![io_trouble(path)(err)])?;
+        if !path.join("root").exists() {
+            return world.begin_log(path, lock);
+        }
         let (store, mut opened) = Store::open(path, Reading::FromCheckpoint).map_err(|err| vec![trouble(path)(err)])?;
+        // What a stop cut from the end is said, whichever build wrote it: no commit it held was answered.
+        if let Some(cut) = &opened.cut {
+            world.server_log(format!("log: trimmed {} bytes, lost {}", cut.bytes, lost_events(cut.frames)));
+        } else if let Some(lost) = taken.map(|taken| taken.lost).filter(|lost| *lost > 0) {
+            world.server_log(format!("log: lost {}", lost_events(lost as u64)));
+        }
         readable(prog, &opened.root)?;
         let mut keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
+        // The keys a stop left of a forget the log holds go before anything is opened with them.
+        let recovered =
+            forgets_finished(path, &mut keys, opened.last_seq()).map_err(|err| vec![io_trouble(path)(err)])?;
         // The last checkpoint stands for the events before it; one that does not read is passed over for the one before
         // it, of `checkpoints/` and then of the archive, and with none the log is read whole: none is ever needed to be
         // right, but in a log whose archive no longer holds every event, where one is, and where events were removed
         // after one, it is not read from.
         let fits = |checkpoint: &Checkpoint| {
-            let value = open_value(&checkpoint.value, keys.keys()).ok()?;
+            let at = i64::try_from(checkpoint.seq).unwrap_or(i64::MAX);
+            let value = open_value(&checkpoint.value, keys.keys(), at).ok()?;
             checkpoint_of(&value).filter(|start| u64::try_from(start.seq).ok() == Some(checkpoint.seq))
         };
         let removed_after = |store: &Store, seq: u64| store.archive().is_some_and(|archive| archive.removed_after(seq));
+        let mut spacing = opened.checkpoint.as_ref().map_or(0, |one| spacing_of(&one.value));
         let first = opened.checkpoint.as_ref().filter(|one| !removed_after(&store, one.seq)).and_then(&fits);
         let (store, start) = match first {
             Some(start) => (store, Some(renamed(prog, &start))),
@@ -185,12 +220,13 @@ impl World {
                 let found = files.into_iter().find_map(|file| {
                     file.seq().filter(|seq| !removed_after(&store, *seq))?;
                     let one = file.read().ok().flatten()?;
-                    fits(&one).map(|start| (one.n, start))
+                    fits(&one).map(|start| (one.n, spacing_of(&one.value), start))
                 });
                 let removed = store.archive().is_some_and(crate::log::archive::Archive::removed_any);
                 drop(store);
                 match found {
-                    Some((n, start)) => {
+                    Some((n, bytes, start)) => {
+                        spacing = bytes;
                         let (store, after) =
                             Store::open(path, Reading::After(n)).map_err(|err| vec![trouble(path)(err)])?;
                         opened = after;
@@ -215,32 +251,34 @@ impl World {
         let counted = crate::log::archive::anchor_of(&opened.root).ok().flatten().map_or(0, |(count, _)| count);
         let unsealed = store.archive().is_some_and(|archive| archive.head().0 != counted);
         let events = events_of(prog, &opened.frames, keys.keys())?;
-        let last = events.iter().map(|event| event.seq).max().unwrap_or(0);
-        let recovered = forgets_finished(path, &mut keys, last).map_err(|err| vec![io_trouble(path)(err)])?;
+        // A key made after the last event of the log, in one a copy was put back in place of, seals from the next.
+        let last = opened.last_seq().max(int_of(&opened.root, "seq")).max(start.as_ref().map_or(0, |start| start.seq));
+        keys.from_the_next(last).map_err(|err| vec![io_trouble(path)(err)])?;
         world.keys = keys.keys().clone();
         world.read_whole(&opened.root, start.as_ref(), events)?;
-        // The people of the devices, as the root holds them.
-        if let Some(Value::Rec(accounts)) = opened.root.field("accounts") {
-            world.devices.accounts = accounts.iter().map(|(key, id)| (key.to_string(), id.clone())).collect();
-        }
+        let people = People::of(&opened, start.as_ref());
+        world.next_id = world.next_id.max(people.next);
+        let people_in_root = !people.unsaved.is_empty();
+        world.devices.accounts = people.accounts;
+        world.devices.unsaved = people.unsaved;
         let durable = world.st.log.len();
-        let salt = match opened.root.field("salt") {
-            Some(Value::Text(salt)) => salt.to_string(),
-            _ => String::new(),
-        };
         // A gate the log did not know is new to the program, and the root says its identity from now on.
         let known = super::journal::root_of(&opened.root).gates;
         let gates_new = world.st.gates.iter().any(|(name, _)| !known.iter().any(|(held, _)| **held == **name));
-        world.disk = Some(Disk::new(path, lock, store, keys, durable));
+        let mut disk = Disk::new(prog, path, lock, store, keys, durable, (world.st.seq, world.st.time));
+        // What the log grew by since its last checkpoint counts whoever wrote it, so one written to by hand, a process
+        // for each call, has its checkpoints too.
+        disk.since = opened.frames.len();
+        disk.grown = opened.grown;
+        disk.last_checkpoint = spacing;
+        // A root of another program than this one, of the records it has now or of their fields, is written again before
+        // the first event of this program is, and not before: one that only opens the log changes nothing of it.
+        disk.read_root(&opened.root, gates_new || people_in_root);
+        world.disk = Some(disk);
         // The checkpoint may hold where people's values are in events archived after it was written.
         world.drop_archived_marks();
-        // A log is of the last format from the first value of a kind an earlier build does not read, said before it is
-        // written, and stays so, as its events may hold them.
-        let format = int_of(&opened.root, "format");
-        world.least_format = world.least_format.max(if format >= LOG_FORMAT { format } else { STORE_FORMAT });
-        if gates_new || unsealed || format < world.least_format {
-            let root = world.log_root(&salt);
-            world.write_root(&root).map_err(|why| vec![why])?;
+        if unsealed {
+            world.seal_root().map_err(|why| vec![why])?;
         }
         // A forget a stop cut between its keys and the removal of the events of the archive that held nothing else that
         // opens has them removed now: the segments whose kept events held its keys are looked at again.
@@ -253,67 +291,79 @@ impl World {
         Ok(world)
     }
 
-    // The root of the log: its form, its salt, the records it holds, where it stands, and the people the server knows.
-    fn log_root(&self, salt: &str) -> Value {
-        let header: Vec<Value> = schema_header(&self.prog)
-            .iter()
-            .map(|item| {
-                record(vec![
-                    ("name", Value::text(item.name.as_str())),
-                    ("version", Value::Int(item.version)),
-                    ("hash", Value::text(item.hash.as_str())),
-                    (
-                        "fields",
-                        Value::List(item.fields.iter().flatten().map(|field| Value::text(field.as_str())).collect()),
-                    ),
-                ])
-            })
-            .collect();
+    // The root of the log: its form, its salt, the records and the kinds it holds, and where it stands.
+    fn log_root(&self, salt: &str, archive: Option<&Archive>, says: &Says, last: (i64, i64)) -> Value {
         let mut forgotten: Vec<&String> = self.st.forget_done.iter().collect();
         forgotten.sort_unstable();
-        // A store with an archive is of the format that has one, and its root seals the archive's chain; one with values
-        // of the kinds an earlier build does not read is of the last, whose root says whether there is an archive.
-        let archive = self.disk.as_ref().and_then(|disk| disk.store.archive());
-        let format = self.least_format.max(if archive.is_some() { ARCHIVE_FORMAT } else { STORE_FORMAT });
-        let mut fields = vec![
+        let gates = self.st.gates.iter().map(|(name, id)| (name.clone(), id.clone())).collect();
+        record(vec![
             ("k", Value::text("skelpy-log")),
             ("salt", Value::text(salt)),
-            ("format", Value::Int(format)),
-            ("header", Value::List(header.into())),
+            ("format", Value::Int(LOG_FORMAT)),
+            ("header", says.header.clone()),
+            ("kinds", says.kinds.clone()),
             ("next", Value::Int(i64::from(self.next_id))),
-            ("seq", Value::Int(self.st.seq)),
-            ("time", Value::Int(self.st.time)),
-            ("accounts", self.accounts_value()),
-            (
-                "gates",
-                Value::Rec(Rec::sorted(self.st.gates.iter().map(|(name, id)| (name.clone(), id.clone())).collect())),
-            ),
+            // The last event the disk holds: a commit being written is after the root it follows.
+            ("seq", Value::Int(last.0)),
+            ("time", Value::Int(last.1)),
+            // The people of the devices are frames of the log, each as they came, and none is in its root.
+            ("accounts", Value::Rec(Rec::empty())),
+            ("gates", Value::Rec(Rec::sorted(gates))),
             ("events", Value::List(Vec::new().into())),
+            (
+                "every",
+                Value::Rec(Rec::sorted(
+                    self.placed.iter().map(|(key, at)| (key.as_str().into(), Value::Int(*at))).collect(),
+                )),
+            ),
             ("forgotten", Value::List(forgotten.into_iter().map(|key| Value::text(key.as_str())).collect())),
-        ];
-        if let Some(archive) = archive {
-            fields.push(("archive", archive.anchor()));
-        } else if format == LOG_FORMAT {
-            fields.push(("archive", Value::None));
-        }
-        record(fields)
+            // The root of a store with an archive seals its chain.
+            ("archive", archive.map_or(Value::None, Archive::anchor)),
+        ])
     }
 
-    /// The people of the devices written with the log, which the next server that opens it knows: a device that came or
-    /// went is said in the root, whole. A root that cannot be written is said, and the log takes no more commits.
-    pub(crate) fn save_accounts(&mut self) {
-        let Some(disk) = &self.disk else { return };
-        let salt = disk.store_salt().map(|salt| hex(&salt)).unwrap_or_default();
-        let root = self.log_root(&salt);
-        if let Err(why) = self.write_root(&root) {
+    // The root written again for the first event this program writes: it says its records and its kinds from now on.
+    fn renew_root(&mut self) -> Result<(), String> {
+        if let Some(disk) = &mut self.disk {
+            disk.says = disk.program.clone();
+        }
+        self.seal_root()?;
+        if let Some(disk) = &mut self.disk {
+            disk.root_behind = false;
+        }
+        Ok(())
+    }
+
+    /// When the jobs of `every` were first had by a server, said by the root of the log.
+    pub(crate) fn say_jobs(&mut self) {
+        if let Err(why) = self.seal_root() {
             self.server_log(format!("the log could not be written: {why}"));
             self.disk_failed = Some(why);
         }
     }
 
-    fn write_root(&mut self, root: &Value) -> Result<(), String> {
-        let Some(disk) = &mut self.disk else { return Ok(()) };
-        disk.store.write_root(root).map_err(trouble(&disk.path))
+    // The root written again, with what it says of the world and the archive's seal as they are now: once the people of
+    // the devices a root before it may hold are on the disk as frames, since it holds none.
+    fn seal_root(&mut self) -> Result<(), String> {
+        let people = std::mem::take(&mut self.devices.unsaved);
+        if let Some(disk) = &mut self.disk
+            && !people.is_empty()
+        {
+            disk.append(&people)?;
+        }
+        let Some(disk) = &self.disk else { return Ok(()) };
+        let salt = disk.store.salt().map(hex).unwrap_or_default();
+        let root = self.log_root(&salt, disk.store.archive(), &disk.says, disk.last);
+        if let Some(disk) = &mut self.disk {
+            disk.store.write_root(&root).map_err(trouble(&disk.path))?;
+        }
+        Ok(())
+    }
+
+    /// A device that came, with its person, or went, said in the log: a frame of its own, on the disk with the commits
+    /// of its turn, so a person who comes costs what a person is.
+    pub(crate) fn save_account(&mut self, device: &str, id: Option<&Value>) {
+        self.devices.unsaved.push(account_frame(device, id, i64::from(self.next_id)));
     }
 
     /// The log let go of, once what was committed is on disk, as a server does that hands it to a new version: the world
@@ -337,18 +387,14 @@ impl World {
         let keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
         // What is on the disk is what the log holds, the last event read from it: an event the world holds after it,
         // which no write made durable, is written with the next commit, and is never taken as written.
-        let last = opened
-            .frames
-            .iter()
-            .rev()
-            .find_map(|frame| match frame.field("seq") {
-                Some(Value::Int(seq)) => Some(*seq),
-                _ => None,
-            })
-            .or_else(|| opened.checkpoint.as_ref().and_then(|checkpoint| i64::try_from(checkpoint.seq).ok()))
-            .unwrap_or(0);
+        let last = opened.last_seq();
         let durable = self.st.log.partition_point(|event| event.seq <= last);
-        let mut disk = Disk::new(path, lock, store, keys, durable);
+        let time = self.st.log[..durable].last().map_or_else(|| int_of(&opened.root, "time"), |event| event.time);
+        let mut disk = Disk::new(&self.prog, path, lock, store, keys, durable, (last, time));
+        disk.read_root(&opened.root, false);
+        disk.since = opened.frames.len();
+        disk.grown = opened.grown;
+        disk.last_checkpoint = opened.checkpoint.as_ref().map_or(0, |one| spacing_of(&one.value));
         // Every key the world holds was written before it let go.
         disk.keys_written = true;
         self.disk = Some(disk);
@@ -445,15 +491,25 @@ impl World {
         written
     }
 
-    /// What was committed, on disk before it is answered. A log that cannot be written takes no more commits.
+    /// What was committed, on disk before it is answered. A log that could not be written takes no more commits, and is
+    /// not written to again: what it holds is what it held at the last commit that was answered.
     pub(crate) fn persist(&mut self) {
-        if self.holding {
+        // A forget ends what a turn holds: it is on the disk, and the keys it deletes are gone from it, before anything
+        // is written after it, so a person who comes back in the same turn has a key of their own, and no event is ever
+        // sealed with a key the disk does not hold.
+        if (self.holding && self.forgetting.is_empty()) || self.disk_failed.is_some() {
             return;
         }
         if let Err(why) = self.save() {
             self.server_log(format!("the log could not be written: {why}"));
             self.disk_failed = Some(why);
         }
+    }
+
+    /// Why the log could not be written, after which the world commits nothing: none while it can.
+    #[must_use]
+    pub fn unwritten(&self) -> Option<&str> {
+        self.disk_failed.as_deref()
     }
 
     // Of a program that says how long its log is kept, the archive's segments whose kept events held a forgotten
@@ -479,8 +535,18 @@ impl World {
         let forgetting = std::mem::take(&mut self.forgetting);
         let redacted = std::mem::take(&mut self.redacted);
         let redacted_base = std::mem::take(&mut self.redacted_base);
-        let Some(disk) = &self.disk else { return Ok(()) };
-        if disk.durable >= self.st.log.len() && redacted.is_empty() && redacted_base.is_empty() {
+        let Some(disk) = &self.disk else {
+            // A world in memory keeps its keys and its people nowhere else; one that let go of its log for a new version
+            // writes who came meanwhile when it takes the log back.
+            self.keys.take_gone();
+            self.keys.take_fresh();
+            if self.answered_meanwhile.is_none() {
+                self.devices.unsaved.clear();
+            }
+            return Ok(());
+        };
+        let nothing = redacted.is_empty() && redacted_base.is_empty() && self.devices.unsaved.is_empty();
+        if disk.durable >= self.st.log.len() && nothing && !self.keys.any_gone() {
             return Ok(());
         }
         // An event the archive holds is not written again: the person's key, deleted, is what clears it there, and the
@@ -505,7 +571,8 @@ impl World {
         in_archive.sort_unstable();
         in_archive.dedup();
         let fresh: Vec<Event> = self.st.log[disk.durable..].to_vec();
-        let frames: Vec<Value> = fresh.iter().map(|event| lock_value(&event_value(event), &mut self.keys)).collect();
+        let frames: Vec<Value> =
+            fresh.iter().map(|event| lock_value(&event_value(event), &mut self.keys, event.seq)).collect();
         let cleared: Vec<(u64, Value)> = redacted
             .iter()
             .filter_map(|seq| {
@@ -516,7 +583,7 @@ impl World {
         let cleared: Vec<(u64, Value)> = cleared
             .into_iter()
             .chain(base_cleared)
-            .map(|(seq, value)| (seq, lock_value(&value, &mut self.keys)))
+            .map(|(seq, value)| (seq, lock_value(&value, &mut self.keys, i64::try_from(seq).unwrap_or(i64::MAX))))
             .collect();
         let last = fresh.last().map_or(self.st.seq, |event| event.seq);
         let cleared_any = !cleared.is_empty();
@@ -529,7 +596,7 @@ impl World {
             if disk.keys_written { fresh } else { self.keys.subjects().into_iter().map(str::to_string).collect() };
         for subject in &subjects {
             if let Some(key) = self.keys.get(subject).and_then(key_bytes) {
-                disk.keys.insert(subject, &key).map_err(io_trouble(&path))?;
+                disk.keys.insert(subject, &key, self.keys.from(subject)).map_err(io_trouble(&path))?;
             }
         }
         if !subjects.is_empty() {
@@ -542,11 +609,18 @@ impl World {
             let planned: Vec<(String, i64)> = forgetting.iter().map(|subject| (subject.clone(), last)).collect();
             write_forgets(&path.join("forgets"), &planned).map_err(io_trouble(&path))?;
         }
-        disk.store.append(&frames).map_err(trouble(&path))?;
-        disk.store.sync().map_err(trouble(&path))?;
+        // The root says the records and the kinds of the program before the first of its events is there.
+        if self.disk.as_ref().is_some_and(|disk| disk.root_behind) {
+            self.renew_root()?;
+        }
+        let mut written = std::mem::take(&mut self.devices.unsaved);
+        written.extend(frames);
+        let Some(disk) = &mut self.disk else { return Ok(()) };
+        if !written.is_empty() {
+            disk.append(&written)?;
+        }
         disk.durable = self.st.log.len();
-        disk.since += frames.len();
-        disk.grown += frames.iter().map(|frame| codec::size(frame).map_or(0, |size| size as u64 + 8)).sum::<u64>();
+        disk.last = (self.st.seq, self.st.time);
         // The events a forget cleared, written again once the forget is on disk: a stop before leaves them sealed with
         // keys that opening the log deletes, as the forgets begun say, so nothing of the person is read either way. The
         // checkpoints, which hold what it cleared, are taken away, and one of the state after it written first, so the
@@ -568,15 +642,9 @@ impl World {
         }
         self.delete_gone_keys()?;
         let sealed = self.prune_forgotten(&forgetting, &in_archive).map_err(trouble(&path))?;
-        let Some(disk) = &mut self.disk else { return Ok(()) };
         if !forgetting.is_empty() || sealed {
             write_forgets(&path.join("forgets"), &[]).map_err(io_trouble(&path))?;
-            let salt = match disk.store_salt() {
-                Some(salt) => hex(&salt),
-                None => String::new(),
-            };
-            let root = self.log_root(&salt);
-            self.write_root(&root)?;
+            self.seal_root()?;
         }
         Ok(())
     }
@@ -615,15 +683,16 @@ impl World {
 
     fn checkpoint(&mut self) -> Result<(), String> {
         let Some(disk) = &self.disk else { return Ok(()) };
-        // A checkpoint is of the commits on disk, and of no commit held.
-        if disk.since < disk.every || disk.grown < disk.last_checkpoint || disk.durable < self.st.log.len() {
+        // A checkpoint is of the commits on disk, and of no commit held; its records are those the root says.
+        let held = disk.durable < self.st.log.len() || !self.devices.unsaved.is_empty() || disk.root_behind;
+        if disk.since < disk.every || disk.grown < disk.last_checkpoint || held {
             return Ok(());
         }
         self.let_go_of_old_answers();
         let now = self.st.now();
         self.gate_keys.let_go(now);
         let data = self.checkpoint_data();
-        let value = lock_value(&checkpoint_value(&data), &mut self.keys);
+        let value = lock_value(&checkpoint_value(&data), &mut self.keys, self.st.seq);
         let Some(disk) = &mut self.disk else { return Ok(()) };
         let n = disk.store.next() - 1;
         let seq = u64::try_from(self.st.seq).unwrap_or(0);
@@ -652,7 +721,12 @@ impl World {
         // values are in the events archived is let go of: a forget clears them there by deleting their keys.
         match self.archive_old() {
             Ok(()) => self.drop_archived_marks(),
-            Err(why) => self.server_log(format!("the log's old segments could not be archived: {why}")),
+            Err(why) => {
+                if let Some(disk) = &mut self.disk {
+                    disk.store.stop_archiving();
+                }
+                self.server_log(format!("the log's old segments could not be archived: {why}"));
+            }
         }
         Ok(())
     }
@@ -664,7 +738,7 @@ impl World {
             return Ok(None);
         }
         let data = self.checkpoint_data();
-        let value = lock_value(&checkpoint_value(&data), &mut self.keys);
+        let value = lock_value(&checkpoint_value(&data), &mut self.keys, self.st.seq);
         let Some(disk) = &mut self.disk else { return Ok(None) };
         let n = disk.store.next() - 1;
         let seq = u64::try_from(self.st.seq).unwrap_or(0);
@@ -708,7 +782,6 @@ impl World {
         let changed = match pass {
             Ok(changed) => changed.map_err(trouble(&path))?,
             Err(panicked) => {
-                disk.store.stop_archiving();
                 let said = panicked
                     .downcast_ref::<String>()
                     .map(String::as_str)
@@ -721,14 +794,6 @@ impl World {
             self.seal_root()?;
         }
         Ok(())
-    }
-
-    // The root written again, with the archive's seal as it is now.
-    fn seal_root(&mut self) -> Result<(), String> {
-        let Some(disk) = &self.disk else { return Ok(()) };
-        let salt = disk.store_salt().map(|salt| hex(&salt)).unwrap_or_default();
-        let root = self.log_root(&salt);
-        self.write_root(&root)
     }
 
     // The events up to a checkpoint let go of: the store holds them, read from it when something asks for the whole
@@ -772,7 +837,7 @@ impl World {
                 place
             } else {
                 let Some(frame) = disk.store.event(at).map_err(trouble(&disk.path))? else { continue };
-                let opened = open_value(&frame, &self.keys).map_err(|Sealed(why)| why)?;
+                let opened = open_value(&frame, &self.keys, *seq).map_err(|Sealed(why)| why)?;
                 let event = rename_event(&self.prog.renames, &event_from(&opened));
                 out.push((at, times.event(event)));
                 out.len() - 1
@@ -796,7 +861,7 @@ impl World {
     /// world let go of.
     pub(crate) fn stored_result(&self, seq: i64) -> Option<Value> {
         let frame = self.store()?.event(u64::try_from(seq).ok()?).ok()??;
-        let opened = open_value(&frame, &self.keys).ok()?;
+        let opened = open_value(&frame, &self.keys, seq).ok()?;
         Some(event_from(&opened).result)
     }
 
@@ -897,18 +962,30 @@ fn spacing_of(checkpoint: &Value) -> u64 {
 }
 
 impl Disk {
-    fn new(path: &Path, lock: Lock, store: Store, keys: KeyFile, durable: usize) -> Disk {
+    fn new(
+        prog: &Program,
+        path: &Path,
+        lock: Lock,
+        store: Store,
+        keys: KeyFile,
+        durable: usize,
+        last: (i64, i64),
+    ) -> Disk {
         Disk {
             path: path.to_path_buf(),
             lock,
             store,
             keys,
             durable,
+            last,
             keys_written: false,
             every: CHECKPOINT_EVERY,
             since: 0,
             grown: 0,
             last_checkpoint: 0,
+            says: Says::of(prog),
+            program: Says::of(prog),
+            root_behind: false,
             written: std::collections::VecDeque::new(),
             kept_events: KEPT_EVENTS,
         }
@@ -916,17 +993,85 @@ impl Disk {
 }
 
 impl Disk {
-    fn store_salt(&self) -> Option<Vec<u8>> {
-        self.store.salt().map(<[u8]>::to_vec)
+    // What the root on the disk says, and whether it is to say something else: `more` when it is for what it says of the
+    // world.
+    fn read_root(&mut self, root: &Value, more: bool) {
+        let said = |name: &str| root.field(name).cloned().unwrap_or(Value::None);
+        self.says = Says { header: said("header"), kinds: said("kinds") };
+        self.root_behind = more || int_of(root, "format") < LOG_FORMAT || self.says != self.program;
+    }
+
+    // Frames appended to the log, on the disk when it returns, and counted to its next checkpoint.
+    fn append(&mut self, frames: &[Value]) -> Result<(), String> {
+        self.store.append(frames).map_err(trouble(&self.path))?;
+        self.store.sync().map_err(trouble(&self.path))?;
+        self.since += frames.len();
+        self.grown += frames.iter().map(|frame| codec::size(frame).map_or(0, |size| size as u64 + 8)).sum::<u64>();
+        Ok(())
     }
 }
 
-// The subjects of the keys of these people: each person's own, and each of a value they keep for a time.
-fn people_keys(keys: &KeyFile, people: &[&str]) -> Vec<String> {
-    keys.keys()
-        .subjects()
-        .into_iter()
-        .filter(|subject| people.contains(&subject.split('@').next().unwrap_or(subject)))
-        .map(str::to_string)
-        .collect()
+impl Says {
+    fn of(prog: &Program) -> Says {
+        let item = |item: &RecordHeader| {
+            let fields = item.fields.iter().flatten().map(|field| Value::text(field.as_str())).collect();
+            record(vec![
+                ("name", Value::text(item.name.as_str())),
+                ("version", Value::Int(item.version)),
+                ("hash", Value::text(item.hash.as_str())),
+                ("fields", Value::List(fields)),
+            ])
+        };
+        let kinds = kind_hashes(prog).into_iter().map(|(name, hash)| (name.into(), Value::text(hash))).collect();
+        Says {
+            header: Value::List(schema_header(prog).iter().map(item).collect()),
+            kinds: Value::Rec(Rec::sorted(kinds)),
+        }
+    }
+}
+
+// The people of the devices of a log as it opens.
+struct People {
+    accounts: HashMap<String, Value>,
+    // Those the root holds, as one written before they were frames does: each becomes a frame before it is written again.
+    unsaved: Vec<Value>,
+    // The next identity to hand out after the last who came.
+    next: u32,
+}
+
+impl People {
+    // Those the last checkpoint holds, or an earlier root, and each who came or went after, in the order of the frames.
+    fn of(opened: &Opened, start: Option<&CheckpointData>) -> People {
+        let mut accounts: HashMap<String, Value> = start
+            .iter()
+            .flat_map(|start| start.accounts.iter().map(|(device, id)| (device.to_string(), id.clone())))
+            .collect();
+        let mut unsaved = Vec::new();
+        if let Some(Value::Rec(held)) = opened.root.field("accounts")
+            && !held.is_empty()
+        {
+            accounts = held.iter().map(|(device, id)| (device.to_string(), id.clone())).collect();
+            unsaved = held.iter().map(|(device, id)| account_frame(device, Some(id), 0)).collect();
+        }
+        let mut next = 0;
+        for frame in opened.frames.iter().filter(|frame| frame_kind(frame) == "account") {
+            let device = text_of(frame, "token").to_string();
+            match frame.field("id") {
+                Some(id @ Value::Id(_)) => accounts.insert(device, id.clone()),
+                _ => accounts.remove(&device),
+            };
+            next = next.max(u32::try_from(int_of(frame, "next")).unwrap_or(0));
+        }
+        People { accounts, unsaved, next }
+    }
+}
+
+// A device that came, with its person, or that went, as a frame of the log.
+fn account_frame(device: &str, id: Option<&Value>, next: i64) -> Value {
+    record(vec![
+        ("k", Value::text("account")),
+        ("token", Value::text(device)),
+        ("id", id.cloned().unwrap_or(Value::None)),
+        ("next", Value::Int(next)),
+    ])
 }

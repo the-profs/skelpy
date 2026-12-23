@@ -5,7 +5,6 @@ use super::types::{Ty, TyKind};
 use crate::errors::Span;
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Expr, Item, ItemKind, SType, TextTable};
-use crate::value::number::Number;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -249,43 +248,6 @@ macro_rules! by_name {
 }
 
 impl Program {
-    /// Whether the program has values of a kind that a log before format 6 does not hold: a number besides `Int`, a
-    /// time, or a kind of data that came with them.
-    #[must_use]
-    pub fn has_newer_kinds(&self) -> bool {
-        fn written(ty: &SType) -> bool {
-            Number::of(&ty.name).is_some_and(|kind| kind != Number::Int)
-                || matches!(
-                    ty.name.as_str(),
-                    "Time" | "Duration" | "Date" | "Zoned" | "Bytes" | "Map" | "Set" | crate::syntax::ast::TUPLE
-                )
-                || ty.args.iter().any(written)
-        }
-        fn found(ty: &Ty) -> bool {
-            matches!(ty.kind, TyKind::Number(kind) if kind != Number::Int)
-                || matches!(
-                    ty.kind,
-                    TyKind::Time
-                        | TyKind::Duration
-                        | TyKind::Date
-                        | TyKind::Zoned
-                        | TyKind::Bytes
-                        | TyKind::Map(..)
-                        | TyKind::Set(_)
-                        | TyKind::Tuple(_)
-                )
-                || ty.holds().into_iter().any(found)
-        }
-        let mut kinds = self
-            .records
-            .keys()
-            .filter_map(|name| self.record(name))
-            .flat_map(|record| record.fields.iter().map(|field| &field.ty))
-            .chain(self.effects().flat_map(|effect| effect.params.iter().map(|param| &param.ty)))
-            .chain(self.shared.keys().filter_map(|name| self.shared_of(name)?.ty.as_ref()));
-        kinds.any(written) || self.types.values().any(found)
-    }
-
     /// Whether a window may read a time zone: a `Zoned` is in what the program keeps or an effect takes, which a window
     /// may be sent, or an expression that is not of the server alone gives one.
     #[must_use]

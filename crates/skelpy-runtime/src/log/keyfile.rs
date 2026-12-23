@@ -2,7 +2,9 @@
 //! 128 bytes, each a key or nothing. A key is written into a free slot, and deleted by writing its slot over with zeros
 //! where it is, then made durable, so no other place on the disk holds it.
 
-use super::keys::Keys;
+use super::keys::{Keys, person_of};
+use super::takeover::key_bytes;
+use crate::disk;
 use skelpy_core::log::event::record;
 use skelpy_core::log::frame::{Found, crc32, frame, read_value_frame};
 use skelpy_core::value::Value;
@@ -10,7 +12,7 @@ use skelpy_core::value::codec::encode;
 use skelpy_core::value::hex;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{self, Read as _};
 use std::path::Path;
 
 /// The bytes of a slot.
@@ -28,12 +30,17 @@ pub struct KeyFile {
     keys: Keys,
 }
 
-// A slot that holds a key: a byte 1, the subject and zeros after it, the key's bytes, zeros, and the sum of the rest.
-fn slot_bytes(subject: &str, key: &[u8; 32]) -> [u8; SLOT] {
+// Where in a slot the first event its key seals is.
+const FROM: usize = 1 + SUBJECT + 32;
+
+// A slot that holds a key: a byte 1, the subject and zeros after it, the key's bytes, the first event it seals, zeros, and
+// the sum of the rest.
+fn slot_bytes(subject: &str, key: &[u8; 32], from: i64) -> [u8; SLOT] {
     let mut slot = [0u8; SLOT];
     slot[0] = 1;
     slot[1..=subject.len()].copy_from_slice(subject.as_bytes());
-    slot[1 + SUBJECT..1 + SUBJECT + 32].copy_from_slice(key);
+    slot[1 + SUBJECT..FROM].copy_from_slice(key);
+    slot[FROM..FROM + 8].copy_from_slice(&from.to_le_bytes());
     let sum = crc32(&slot[..SLOT - 4], None);
     slot[SLOT - 4..].copy_from_slice(&sum.to_le_bytes());
     slot
@@ -49,7 +56,11 @@ impl KeyFile {
         options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let made = !path.exists();
         let mut file = options.open(path)?;
+        if made && let Some(folder) = path.parent() {
+            disk::sync_dir(folder)?;
+        }
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         let mut keys = KeyFile { file, slots: HashMap::new(), free: Vec::new(), count: 0, keys: Keys::new() };
@@ -67,7 +78,9 @@ impl KeyFile {
             }
             let end = slot[1..=SUBJECT].iter().position(|byte| *byte == 0).unwrap_or(SUBJECT);
             let subject = String::from_utf8_lossy(&slot[1..=end]).into_owned();
-            keys.keys.adopt(&subject, &hex(&slot[1 + SUBJECT..1 + SUBJECT + 32]));
+            let mut from = [0u8; 8];
+            from.copy_from_slice(&slot[FROM..FROM + 8]);
+            keys.keys.adopt(&subject, &hex(&slot[1 + SUBJECT..FROM]), i64::from_le_bytes(from));
             keys.slots.insert(subject, at);
         }
         Ok(keys)
@@ -79,25 +92,29 @@ impl KeyFile {
         &self.keys
     }
 
-    /// A key written, unless the subject has one; durable when `sync` returns.
+    /// A key written with the first event it seals, in the place of the one the subject has, if any; durable when `sync`
+    /// returns. A slot lies in one sector, so it holds the one or the other.
     ///
     /// # Errors
     /// When the subject is too long for a slot, or the disk refuses.
-    pub fn insert(&mut self, subject: &str, key: &[u8; 32]) -> io::Result<()> {
-        if self.slots.contains_key(subject) {
-            return Ok(());
-        }
+    pub fn insert(&mut self, subject: &str, key: &[u8; 32], from: i64) -> io::Result<()> {
         if subject.is_empty() || subject.len() > SUBJECT || subject.contains('\0') {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{subject} is not the subject of a key")));
         }
-        let at = self.free.pop().unwrap_or_else(|| {
+        let held = self.slots.get(subject).copied();
+        let at = held.or_else(|| self.free.pop()).unwrap_or_else(|| {
             self.count += 1;
             self.count - 1
         });
-        self.file.seek(SeekFrom::Start(at * SLOT as u64))?;
-        self.file.write_all(&slot_bytes(subject, key))?;
+        if let Err(err) = disk::write_sector(&mut self.file, at * SLOT as u64, &slot_bytes(subject, key, from)) {
+            if held.is_none() {
+                self.free.push(at);
+            }
+            return Err(err);
+        }
         self.slots.insert(subject.to_string(), at);
-        self.keys.adopt(subject, &hex(key));
+        self.keys.drop_one(subject);
+        self.keys.adopt(subject, &hex(key), from);
         Ok(())
     }
 
@@ -106,7 +123,7 @@ impl KeyFile {
     /// # Errors
     /// When the disk refuses.
     pub fn sync(&mut self) -> io::Result<()> {
-        self.file.sync_data()
+        disk::sync(&self.file)
     }
 
     /// Keys deleted where they are, on disk when it returns.
@@ -115,9 +132,9 @@ impl KeyFile {
     /// When the disk refuses.
     pub fn delete(&mut self, subjects: &[&str]) -> io::Result<()> {
         for subject in subjects {
-            if let Some(at) = self.slots.remove(*subject) {
-                self.file.seek(SeekFrom::Start(at * SLOT as u64))?;
-                self.file.write_all(&[0u8; SLOT])?;
+            if let Some(at) = self.slots.get(*subject).copied() {
+                disk::write_sector(&mut self.file, at * SLOT as u64, &[0u8; SLOT])?;
+                self.slots.remove(*subject);
                 self.free.push(at);
             }
         }
@@ -125,12 +142,40 @@ impl KeyFile {
             let mut keys = Keys::new();
             for subject in self.slots.keys() {
                 if let Some(key) = self.keys.get(subject) {
-                    keys.adopt(subject, key);
+                    keys.adopt(subject, key, self.keys.from(subject));
                 }
             }
             keys
         };
-        self.file.sync_data()
+        disk::sync(&self.file)
+    }
+
+    /// The keys of a log whose last event is `last` said to seal from the next at the latest, on the disk when it
+    /// returns ([`Keys::from_the_next`]).
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn from_the_next(&mut self, last: i64) -> io::Result<()> {
+        let changed = self.keys.from_the_next(last);
+        if changed.is_empty() {
+            return Ok(());
+        }
+        for subject in changed {
+            if let Some(key) = self.keys.get(&subject).and_then(key_bytes) {
+                self.insert(&subject, &key, last + 1)?;
+            }
+        }
+        self.sync()
+    }
+
+    /// The keys of these people deleted, each person's own and those of the values they keep for a time.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn delete_people(&mut self, people: &[String]) -> io::Result<()> {
+        let subjects: Vec<String> =
+            self.slots.keys().filter(|subject| people.iter().any(|one| one == person_of(subject))).cloned().collect();
+        self.delete(&subjects.iter().map(String::as_str).collect::<Vec<_>>())
     }
 }
 

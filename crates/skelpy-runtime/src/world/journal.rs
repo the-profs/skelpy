@@ -3,23 +3,28 @@
 //! messages, is read back from the events that sent them and the events that took them.
 
 use super::World;
-use super::checkpoint::Base;
+use super::checkpoint::{Base, note_runs};
 use super::scope::Mode;
 use crate::log::keys::{Sealed, open_value};
 use crate::log::old::read_old;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::schema::{RecordHeader, schema_problems};
 use skelpy_core::check::types::is_kind;
-use skelpy_core::check::value_kind::argument_error;
-use skelpy_core::log::checkpoint::CheckpointData;
+use skelpy_core::check::value_kind::{argument_error, kind_error};
+use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
 use skelpy_core::log::event::{
-    CROSS, Event, LOG_FORMAT, PendingJob, carried_key, event_from, foreign_deliveries, int_of, replay_pending, text_of,
+    CROSS, Event, LOG_FORMAT, PendingJob, carried_key, event_from, foreign_deliveries, forgotten_by, int_of,
+    replay_pending, text_of,
 };
 use skelpy_core::log::frame::{Damage, Scanned, frame_kind, framed, legacy_frames, scan_frames};
+use skelpy_core::log::kinds::kind_hashes;
 use skelpy_core::log::outbox::{Outbox, fold_crossings};
 use skelpy_core::log::rename::{Renames, rename_event, rename_field};
 use skelpy_core::log::rows::{RowFold, is_row_patch};
+use skelpy_core::log::sent::Sent;
 use skelpy_core::log::times::Times;
+use skelpy_core::syntax::ast::SType;
+use skelpy_core::syntax::show::show_type;
 use skelpy_core::value::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -38,6 +43,9 @@ pub struct Root {
     pub gates: Vec<(String, Value)>,
     /// The people forgotten, by their hex.
     pub forgotten: Vec<String>,
+    /// When a server first had each job of `every` that had not run yet, by the job's key; none in the root of a log
+    /// written before events said which job of a period they ran.
+    pub placed: Option<Vec<(String, i64)>>,
 }
 
 // What keeps a row the last step of a migration made from being a row of its record now: a field it lacks, a field the
@@ -50,7 +58,7 @@ fn unlike_record(prog: &Program, name: &str, row: &Value) -> Option<String> {
             None if field.implicit => {}
             None => return Some(format!("it has no {}", field.name)),
             Some(value) => {
-                if let Some(why) = skelpy_core::check::value_kind::kind_error(prog, value, &field.ty) {
+                if let Some(why) = kind_error(prog, value, &field.ty) {
                     return Some(format!("its {} is {why}", field.name));
                 }
             }
@@ -132,6 +140,7 @@ impl World {
             next: i64::from(self.next_id),
             gates: self.st.gates.iter().map(|(name, id)| (name.to_string(), id.clone())).collect(),
             forgotten,
+            placed: Some(self.placed.iter().map(|(key, at)| (key.clone(), *at)).collect()),
         }
     }
 
@@ -169,11 +178,12 @@ impl World {
             for (name, value) in start.shared.iter() {
                 if let Some(&at) = self.c.shared_at.get(name) {
                     self.st.shared[at] = self.migrate(value.clone(), &schema);
+                    self.st.written[at] = true;
                 }
             }
         }
         self.fold(&events);
-        self.st.pending = replay_pending(&events, start.map(|start| start.pending.clone()).unwrap_or_default());
+        self.st.pending = replay_pending(&events, start.map(|start| start.pending.clone()).unwrap_or_default()).into();
         // Each key a gate took, with when: those the checkpoint kept by the hour each was taken in, and those of the
         // events after it at their times. A checkpoint written before the keys were kept by the hour kept them without
         // their times, and they are taken as of its time; a crossing's key is kept by its text.
@@ -182,33 +192,29 @@ impl World {
             for hour in &start.gate_hours {
                 self.gate_keys.restore(hour);
             }
-            for key in &start.gate_keys {
-                self.gate_keys.take(key.clone(), start.time);
+            for key in start.gate_keys.iter().filter(|key| !key.starts_with(CROSS)) {
+                self.gate_keys.take(key, start.time);
             }
         }
         for event in &events {
-            if !event.gate_key.is_empty() {
-                self.gate_keys.take(event.gate_key.clone(), event.time);
+            if !event.gate_key.is_empty() && !event.gate_key.starts_with(CROSS) {
+                self.gate_keys.take(&event.gate_key, event.time);
             }
         }
         self.gate_keys.let_go(self.st.now());
-        self.done_cross = self
-            .gate_keys
-            .texts()
-            .filter(|key| key.starts_with(CROSS))
-            .map(|key| carried_key(key).to_string())
-            .collect();
-        self.cross_hash = start
-            .map(|start| start.cross_hash.iter().map(|(key, hash)| (key.to_string(), hash.clone())).collect())
-            .unwrap_or_default();
+        self.sent = start.map_or_else(Sent::default, |start| sent_of(&self.prog, start));
         let outbox = start.map_or_else(Outbox::default, |start| Outbox::from(start.outbox.clone()));
-        self.st.outbox = fold_crossings(&events, outbox, &mut self.done_cross, &mut self.cross_hash, false);
+        self.st.outbox = fold_crossings(&events, outbox, &mut self.sent, false);
+        self.sent.pass(self.st.time);
         self.st.forget_done = root
             .forgotten
             .iter()
             .cloned()
             .chain(start.map(|start| start.forget_done.clone()).unwrap_or_default())
             .collect();
+        // Whom the events forgot, whether or not the stop of a process left the root to say it: what they gave since is
+        // found again below.
+        self.st.forget_done.extend(events.iter().flat_map(forgotten_by));
         self.deliveries = foreign_deliveries(&events, start.map_or(&[], |start| &start.deliveries));
         if let Some(start) = start {
             for (key, sets) in start.released.iter() {
@@ -219,10 +225,60 @@ impl World {
         for event in &events {
             self.note_release(event);
         }
-        // Each call that committed with an id is answered again from its event, and never run again, with when each
-        // was answered: those the checkpoint stands for as of its time, which it does not keep.
+        self.recall_answers(start, &events);
+        self.base = start.map(|start| Base {
+            count: start.events,
+            seq: start.seq,
+            marks: self.opening_marks(start),
+            every_last: start.every_last.iter().map(|(key, at)| (key.to_string(), *at)).collect(),
+        });
+        self.st.log = events;
+        self.reindex();
+        self.recall_every(root);
+    }
+
+    // When each job of `every` is next due: after its last run, as the event of the run says it, or, of one that has not
+    // run, after a server first had it, as the root says. In a log written before events said which job of a period they
+    // ran, its last run is taken to be the last time the clock ran its effect.
+    fn recall_every(&mut self, root: &Root) {
+        self.placed = root.placed.iter().flatten().cloned().collect();
+        let mut ran: HashMap<String, i64> = HashMap::new();
+        if let Some(base) = &self.base {
+            ran.extend(base.every_last.iter().map(|(key, at)| (key.clone(), *at)));
+        }
+        for event in self.st.log.iter().filter(|event| self.is_clock(&event.caller)) {
+            note_runs(event, &mut |key| {
+                ran.insert(key, event.time);
+            });
+        }
+        let c = self.c.clone();
+        for job in &mut self.every {
+            let last = ran.get(&format!("job:{}", job.key)).copied().max(self.placed.get(&job.key).copied());
+            if let Some(last) = last {
+                job.due_after(&c, last);
+            } else if root.placed.is_none()
+                && let Some(last) = ran.get(&format!("clock:{}", c.everies[job.at_job()].name)).copied()
+            {
+                self.placed.insert(job.key.clone(), last);
+                job.due_after(&c, last);
+            } else {
+                *job = job.clone().after(&c, self.st.time);
+            }
+        }
+    }
+
+    // Each call that committed with an id is answered again from its event, and never run again, with when each was
+    // answered: those the checkpoint stands for at the end of the hour it says, or, of a checkpoint that says none, at
+    // its time.
+    fn recall_answers(&mut self, start: Option<&CheckpointData>, events: &[Event]) {
         let mut answered: Vec<(i64, String, i64)> = start
-            .map(|start| start.answered.iter().map(|(key, seq)| (start.time, key.to_string(), *seq)).collect())
+            .map(|start| {
+                let at = |seq: i64| {
+                    let hour = start.answered_hours.partition_point(|(_, first)| *first <= seq).checked_sub(1);
+                    hour.map_or(start.time, |hour| (start.answered_hours[hour].0 + GATE_HOUR_MS - 1).min(start.time))
+                };
+                start.answered.iter().map(|(key, seq)| (at(*seq), key.to_string(), *seq)).collect()
+            })
             .unwrap_or_default();
         answered.sort_by_key(|(_, _, seq)| *seq);
         answered.extend(
@@ -233,22 +289,23 @@ impl World {
         );
         self.answers.answered = answered.iter().map(|(_, key, seq)| (key.clone(), *seq)).collect();
         self.answers.answered_at = answered.into();
-        self.base = start.map(|start| Base {
-            count: start.events,
-            seq: start.seq,
-            marks: start.marks.iter().map(|(subject, places)| (subject.to_string(), places.clone())).collect(),
-            every_last: start.every_last.iter().map(|(key, at)| (key.to_string(), *at)).collect(),
-        });
-        self.st.log = events;
-        self.reindex();
-        for at in 0..self.every.len() {
-            let name = self.c.everies[self.every[at].at_job()].name.clone();
-            let last = self.st.log.iter().rev().find(|event| *event.name == *name).map(|event| event.time);
-            let last = last
-                .or_else(|| self.base.as_ref().and_then(|base| base.every_last.get(&format!("effect:{name}")).copied()))
-                .unwrap_or(self.st.time);
-            self.every[at].due_after(&self.c, last);
+        self.let_go_of_old_answers();
+    }
+
+    // Where each person's values are in the events before a checkpoint, of those a key still opens: one written before a
+    // forget, or in a copy put back after it, says where values are that no longer open, which are no one's.
+    fn opening_marks(&self, start: &CheckpointData) -> HashMap<String, Vec<String>> {
+        let first = self.keys.first_sealed();
+        let mut marks = HashMap::new();
+        for (person, places) in start.marks.iter() {
+            let Some(from) = first.get(person) else { continue };
+            let opens = |place: &&String| super::checkpoint::log_seq(place).is_none_or(|seq| seq >= *from);
+            let places: Vec<String> = places.iter().filter(opens).cloned().collect();
+            if !places.is_empty() {
+                marks.insert(person.to_string(), places);
+            }
         }
+        marks
     }
 
     /// The state as it was at an instant: what the events up to it fold to, from what each name starts with, for a
@@ -307,6 +364,7 @@ impl World {
                     continue;
                 }
                 let Some(&at) = self.c.shared_at.get(&**name) else { continue };
+                self.st.written[at] = true;
                 if !is_row_patch(value) {
                     folds.remove(&at);
                     let value = self.migrate(committed(value).clone(), &schema);
@@ -383,7 +441,7 @@ impl World {
         }
         if version == now
             && self.unsaid_rows.contains(&*name)
-            && let Some(why) = skelpy_core::check::value_kind::kind_error(
+            && let Some(why) = kind_error(
                 &self.prog,
                 moved.as_ref().unwrap_or(value),
                 &skelpy_core::syntax::ast::SType {
@@ -412,8 +470,9 @@ impl World {
             // the step before made, which it was checked against.
             let wrong = match (value, kind) {
                 (None, _) => Some(format!("it has no {field}")),
-                (Some(value), Some(kind)) => skelpy_core::check::value_kind::kind_error(&self.prog, value, kind)
-                    .map(|why| format!("its {field} is {why}")),
+                (Some(value), Some(kind)) => {
+                    kind_error(&self.prog, value, kind).map(|why| format!("its {field} is {why}"))
+                }
                 (Some(_), None) => None,
             };
             if let Some(why) = wrong {
@@ -568,6 +627,20 @@ fn lost_by_program(prog: &Program, written: &[String], pending: &[PendingJob], o
     lost
 }
 
+// The messages a checkpoint says were sent and taken; those of one of a format before 6, which did not say when, as of
+// its time.
+fn sent_of(prog: &Program, start: &CheckpointData) -> Sent {
+    let entries = start.sent.iter().map(|(name, keys)| (name, keys.as_slice()));
+    let mut sent = Sent::from_entries(entries, &prog.renames, start.time);
+    for (key, hash) in start.cross_hash.iter() {
+        sent.send(key, hash);
+    }
+    for key in start.gate_keys.iter().filter(|key| key.starts_with(CROSS)) {
+        sent.take(carried_key(key));
+    }
+    sent
+}
+
 // What waits in the log for an effect the program no longer has, or that no longer takes what it was sent.
 fn waiting(prog: &Program, effect: &str, args: &[Value], what: &str) -> Option<String> {
     if effect.is_empty() {
@@ -606,7 +679,7 @@ impl Point {
         if !self.read {
             self.read = true;
             self.data = self.file.read().ok().flatten().and_then(|one| {
-                let value = open_value(&one.value, keys).ok()?;
+                let value = open_value(&one.value, keys, i64::try_from(one.seq).unwrap_or(i64::MAX)).ok()?;
                 let start = skelpy_core::log::checkpoint::checkpoint_of(&value)?;
                 (u64::try_from(start.seq).ok() == Some(one.seq)).then(|| super::checkpoint::renamed(prog, &start))
             });
@@ -661,7 +734,7 @@ impl World {
         if let Some(Value::Rec(held)) = root.field("keys") {
             for (subject, key) in held.iter() {
                 if let Value::Text(key) = key {
-                    keys.adopt(subject, key);
+                    keys.adopt(subject, key, 0);
                 }
             }
         }
@@ -670,7 +743,7 @@ impl World {
                 && let (Some(Value::Text(subject)), Some(Value::Text(key))) =
                     (value.field("subject"), value.field("key"))
             {
-                keys.adopt(subject, key);
+                keys.adopt(subject, key, 0);
             }
         }
         let embedded = root.field("events").map(|events| events.items().to_vec()).unwrap_or_default();
@@ -699,9 +772,10 @@ impl World {
         readable(prog, &opened.root)?;
         let file = crate::log::keyfile::KeyFile::open(&path.join("keys")).map_err(|err| shown(&err))?;
         let mut keys = file.keys().clone();
+        keys.drop_people(&forgets_held(path, opened.last_seq()).map_err(|err| shown(&err))?);
         let removed_after = |seq: u64| store.archive().is_some_and(|archive| archive.removed_after(seq));
         let start = opened.checkpoint.as_ref().filter(|checkpoint| !removed_after(checkpoint.seq)).and_then(|one| {
-            let value = open_value(&one.value, &keys).ok()?;
+            let value = open_value(&one.value, &keys, i64::try_from(one.seq).unwrap_or(i64::MAX)).ok()?;
             skelpy_core::log::checkpoint::checkpoint_of(&value).filter(|start| u64::try_from(start.seq) == Ok(one.seq))
         });
         let Some(start) = start else {
@@ -709,11 +783,6 @@ impl World {
             return World::looking(prog, path);
         };
         let events = events_of(prog, &opened.frames, &keys)?;
-        let last = events.last().map_or(start.seq, |event| event.seq);
-        let forgets = crate::log::keyfile::read_forgets(&path.join("forgets")).map_err(|err| shown(&err))?;
-        let done: Vec<String> =
-            forgets.into_iter().filter(|(_, seq)| *seq <= last).map(|(subject, _)| subject).collect();
-        keys.drop_people(&done);
         let mut world = World::new(prog.clone(), super::Ids::Random);
         world.delivery.auto = false;
         world.keys = keys;
@@ -733,11 +802,13 @@ impl World {
         let (store, opened) =
             crate::log::store::Store::open(path, crate::log::store::Reading::Look).map_err(|err| shown(&err))?;
         readable(prog, &opened.root)?;
-        let keys = crate::log::keyfile::KeyFile::open(&path.join("keys")).map_err(|err| shown(&err))?;
-        let mut events = events_of(prog, &opened.frames, keys.keys())?;
+        let mut keys =
+            crate::log::keyfile::KeyFile::open(&path.join("keys")).map_err(|err| shown(&err))?.keys().clone();
+        keys.drop_people(&forgets_held(path, opened.last_seq()).map_err(|err| shown(&err))?);
+        let mut events = events_of(prog, &opened.frames, &keys)?;
         let mut world = World::new(prog.clone(), super::Ids::Random);
         world.delivery.auto = false;
-        world.keys = keys.keys().clone();
+        world.keys = keys.clone();
         let Some(archive) = store.archive().filter(|archive| archive.removed_any()) else {
             world.read_whole(&opened.root, None, events)?;
             return Ok(world);
@@ -756,7 +827,7 @@ impl World {
             if point.file.seq().is_none_or(after_removed) {
                 continue;
             }
-            if let Some(data) = point.data(prog, keys.keys()) {
+            if let Some(data) = point.data(prog, &keys) {
                 start = Some(data.clone());
                 break;
             }
@@ -785,7 +856,7 @@ impl World {
         events: Vec<Event>,
     ) -> Result<(), Vec<String>> {
         let prog = self.prog.clone();
-        let written: Vec<String> = events
+        let mut written: Vec<String> = events
             .iter()
             .filter_map(|event| match &event.writes {
                 Value::Rec(writes) => Some(writes.iter().map(|(name, _)| name.to_string()).collect::<Vec<_>>()),
@@ -794,20 +865,101 @@ impl World {
             .flatten()
             .filter(|name| !prog.shared.contains(name) && !prog.retired.contains(name))
             .collect();
+        // And what a checkpoint holds, which stands for the events before it: one of a format before 6 holds the names
+        // no event wrote too, and one of them that holds nothing loses nothing.
+        if let Some(start) = start {
+            let lost = |(name, value): &(&str, &Value)| {
+                !prog.shared.contains(name)
+                    && !prog.retired.contains(name)
+                    && (start.format >= LOG_FORMAT || !holds_nothing(value))
+            };
+            written.extend(start.shared.iter().filter(lost).map(|(name, _)| name.to_string()));
+        }
         // A log whose header does not say a record's fields, as one written before they were kept, has its rows of it held
-        // to the record as they are read.
+        // to the record as they are read; and so does one that holds rows at a version after the header's, whose fields
+        // it does not say, as a build before 0.7 left it.
+        let versions = events
+            .iter()
+            .flat_map(|event| event.schema.iter().map(|(name, version)| (name.as_str(), *version)))
+            .chain(start.iter().flat_map(|start| start.schema.iter().map(|(name, version)| (name, *version))));
+        let mut latest: HashMap<&str, i64> = HashMap::new();
+        for (name, version) in versions {
+            let held = latest.entry(name).or_insert(version);
+            *held = (*held).max(version);
+        }
         let header = header_of(&prog, root);
         self.unsaid_rows = prog
             .records
             .keys()
-            .filter(|name| !header.iter().any(|record| record.name == **name && record.fields.is_some()))
+            .filter(|name| {
+                let said = header.iter().find(|record| record.name == **name).filter(|record| record.fields.is_some());
+                said.is_none_or(|record| latest.get(*name).is_some_and(|version| *version > record.version))
+            })
             .map(str::to_string)
             .collect();
         self.read_from(&root_of(root), start, events);
         self.unsaid_rows.clear();
         let mut lost = lost_by_program(&prog, &written, &self.st.pending, &self.st.outbox);
         lost.extend(self.unmigrated.take());
+        if lost.is_empty() {
+            lost.extend(self.unlike_kinds(root.field("kinds")));
+        }
         if lost.is_empty() { Ok(()) } else { Err(lost) }
+    }
+}
+
+impl World {
+    // Each value the log wrote under a name whose kind the program changed, that is not of the kind it says now. A name
+    // whose kind is the one the root says the log was written with is not looked at.
+    fn unlike_kinds(&self, held: Option<&Value>) -> Vec<String> {
+        let prog = &self.prog;
+        let mut lost = Vec::new();
+        for (name, hash) in kind_hashes(prog) {
+            let Some(&at) = self.c.shared_at.get(name.as_str()) else { continue };
+            let same = matches!(held.and_then(|held| held.field(&name)), Some(Value::Text(held)) if **held == *hash);
+            if same || !self.st.written[at] {
+                continue;
+            }
+            let kind = &prog.kept[&name];
+            if let Some(why) = unlike_kind(prog, &self.st.shared[at], kind) {
+                lost.push(format!(
+                    "the log holds {name} as it was before its kind changed, and the program says it is {}: {why}; keep its kind, or give the new one another name and this one up with retired {name}",
+                    show_type(kind)
+                ));
+            }
+        }
+        lost
+    }
+}
+
+// What keeps a value of the state from being of a kind: the rows of a collection and a record held as a step of a
+// migration holds one, a field the compiler adds not asked of a row written before it.
+fn unlike_kind(prog: &Program, value: &Value, kind: &SType) -> Option<String> {
+    let row = |name: &str, value: &Value| {
+        if prog.record(name).is_some() && !matches!(value, Value::Forgotten) {
+            unlike_record(prog, name, value)
+        } else {
+            kind_error(prog, value, &SType { name: name.to_string(), args: Vec::new(), span: kind.span.clone() })
+        }
+    };
+    match (value, kind.args.first()) {
+        (Value::List(rows), Some(of)) if kind.name == "List" && of.args.is_empty() => {
+            rows.iter().find_map(|item| row(&of.name, item))
+        }
+        (_, None) => row(&kind.name, value),
+        _ => kind_error(prog, value, kind),
+    }
+}
+
+// Whether a value is one a name starts with before anything is written to it: nothing, none of something, or empty.
+fn holds_nothing(value: &Value) -> bool {
+    match value {
+        Value::None | Value::Int(0) | Value::Bool(false) => true,
+        Value::Text(text) => text.is_empty(),
+        Value::List(items) => items.is_empty(),
+        Value::Map(map) => map.is_empty(),
+        Value::Set(set) => set.is_empty(),
+        _ => false,
     }
 }
 
@@ -831,6 +983,12 @@ pub(crate) fn readable(prog: &Program, root: &Value) -> Result<(), Vec<String>> 
     Ok(())
 }
 
+// The people of the forgets begun that a log holds, whose keys a stop left: taken as deleted by what only looks at it.
+fn forgets_held(path: &std::path::Path, last: i64) -> std::io::Result<Vec<String>> {
+    let begun = crate::log::keyfile::read_forgets(&path.join("forgets"))?;
+    Ok(begun.into_iter().filter(|(_, seq)| *seq <= last).map(|(person, _)| person).collect())
+}
+
 /// The events among the frames of a log, each person's value opened with its key, under the names the program gives now.
 pub(crate) fn events_of(
     prog: &Program,
@@ -840,7 +998,7 @@ pub(crate) fn events_of(
     let mut events = Vec::with_capacity(frames.len());
     let times = Times::of(prog);
     for frame in frames.iter().filter(|value| frame_kind(value).is_empty()) {
-        let opened = open_value(frame, keys).map_err(|Sealed(why)| vec![why])?;
+        let opened = open_value(frame, keys, int_of(frame, "seq")).map_err(|Sealed(why)| vec![why])?;
         events.push(times.event(rename_event(&prog.renames, &event_from(&opened))));
     }
     Ok(events)
@@ -861,5 +1019,12 @@ pub(crate) fn root_of(root: &Value) -> Root {
             })
             .collect()
     });
-    Root { seq: int_of(root, "seq"), time: int_of(root, "time"), next: int_of(root, "next"), gates, forgotten }
+    let placed = match root.field("every") {
+        Some(Value::Rec(jobs)) => {
+            let at = |at: &Value| if let Value::Int(at) = at { *at } else { 0 };
+            Some(jobs.iter().map(|(key, placed)| (key.to_string(), at(placed))).collect())
+        }
+        _ => None,
+    };
+    Root { seq: int_of(root, "seq"), time: int_of(root, "time"), next: int_of(root, "next"), gates, forgotten, placed }
 }

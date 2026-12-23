@@ -615,10 +615,10 @@ fn secure(shared: &Shared, req: &Request<Incoming>) -> bool {
         || (shared.opts.trust_proxy && forwarded.is_some_and(|proto| proto.eq_ignore_ascii_case("https")));
     let host = header(req, "host");
     if !secure && !page::loopback(host) && !shared.warned_plain.swap(true, Ordering::Relaxed) {
-        eprintln!(
-            "{} is served over plain http, so its session cookie is not Secure. Serve it over https, or behind a proxy that does with SKELPY_TRUST_PROXY=1.",
+        skelpy_runtime::said::err(format_args!(
+            "{} is served over plain http, so its session cookie is not Secure. Serve it over https, or behind a proxy that does with SKELPY_TRUST_PROXY=1.\n",
             host.unwrap_or("")
-        );
+        ));
     }
     secure
 }

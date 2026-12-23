@@ -408,7 +408,7 @@ impl World {
         if self.mismatch(job) {
             let hash = self.hash_of(job);
             let mark = conflict_mark(&job.key, &hash);
-            if self.done_cross.contains(&mark) {
+            if self.sent.done(&mark) {
                 return Ok("duplicate");
             }
             self.last_crossing = Some(job.clone());
@@ -420,7 +420,7 @@ impl World {
                 },
             );
         }
-        if self.done_cross.contains(&job.key) {
+        if self.sent.done(&job.key) {
             return Ok("duplicate");
         }
         self.last_crossing = Some(job.clone());
@@ -444,7 +444,7 @@ impl World {
 
     // A forget another node asked for: what this node holds of the person, and what its copy of the others holds, goes.
     fn accept_forget(&mut self, job: &Crossing) -> &'static str {
-        if self.done_cross.contains(&job.key) {
+        if self.sent.done(&job.key) {
             return "duplicate";
         }
         let Some(subject) = job.args.iter().find(|arg| matches!(arg, Value::Id(_))).cloned() else { return "retry" };
@@ -577,7 +577,7 @@ impl World {
         if self.st.seq > before {
             let stops = skelpy_core::value::list::List::from(vec![stop]);
             self.st.pending =
-                skelpy_core::log::event::apply_schedule(&stops, std::mem::take(&mut self.st.pending), None);
+                skelpy_core::log::event::apply_schedule(&stops, std::mem::take(&mut *self.st.pending), None).into();
         }
     }
 
