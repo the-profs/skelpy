@@ -1416,11 +1416,9 @@ impl World {
         self.asks.retain(|(ticket, _)| ended.iter().all(|(gone, _, _)| gone != ticket));
         self.after_writes.retain(|read| ended.iter().all(|(gone, _, _)| *gone != read.ticket));
         ended.sort_unstable_by_key(|(ticket, _, _)| *ticket);
-        let windows: HashMap<Arc<str>, Value> =
-            self.st.sessions.named().map(|(name, state)| (name.clone(), state.id.clone())).collect();
         let (mut waiting, mut behind) = (Vec::new(), Vec::new());
         for call in std::mem::take(&mut self.waiters) {
-            if theirs(&call, windows.get(&call.as_)) {
+            if theirs(&call, self.st.sessions.get(&call.as_).map(|window| &window.id)) {
                 behind.push(call);
             } else {
                 waiting.push(call);
