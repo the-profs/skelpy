@@ -175,11 +175,11 @@ impl SimNetwork {
         self.say(format!("restart {name}"));
     }
 
-    // The messages first of their intention whose effect runs on the node that sent them.
+    // The messages first of their intention that the node that sent them delivers itself, as a server delivers them.
     fn local(&self) -> Vec<(String, Crossing)> {
         let mut out = Vec::new();
         for name in self.names() {
-            for job in self.node(name).local_heads() {
+            for job in self.node(name).ready(&skelpy_core::map::Set::default()) {
                 out.push((name.clone(), job));
             }
         }
@@ -231,8 +231,8 @@ impl SimNetwork {
     pub fn pending(&self) -> Vec<(String, String, Crossing)> {
         let mut out = Vec::new();
         for from in self.names() {
-            for (job, to) in self.node(from).remote_heads() {
-                out.push((from.clone(), to, job));
+            for (job, to) in self.node(from).remote_heads(|_, _| true) {
+                out.push((from.clone(), to.to_string(), job));
             }
         }
         out
@@ -243,8 +243,16 @@ impl SimNetwork {
         items[at].clone()
     }
 
+    // What a node sent itself, delivered: by the pass a server makes at the end of a turn, every message that is due in
+    // the server's order, or one alone, in an order the seed chooses, which no server takes and a program may not count
+    // on.
     fn deliver_local(&mut self, local: &[(String, Crossing)]) -> Result<bool, Thrown> {
         let (node, job) = self.pick(local);
+        if self.roll.below(2) == 0 {
+            let count = self.node(&node).deliver_crossings()?;
+            self.say(format!("deliver what {node} sent itself: {count}"));
+            return Ok(true);
+        }
         let done = self.node(&node).step(&job)?;
         self.say(format!("deliver {} ({}) at {node}: {done}", job.name, job.key));
         Ok(true)

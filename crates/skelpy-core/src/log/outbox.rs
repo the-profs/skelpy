@@ -4,7 +4,8 @@
 //! out since it was last asked, so the marks of a person's values in the messages are changed for those alone.
 
 use super::event::{
-    CROSS, Crossing, Event, args_hash, carried_key, conflict_mark, crossing_from, list_of, same_args, text_of,
+    CROSS, Crossing, Event, args_hash, carried_hash, carried_key, conflict_mark, crossing_from, list_of, same_args,
+    stops_one, text_of,
 };
 use crate::map::Map;
 use std::cmp::Reverse;
@@ -248,6 +249,13 @@ pub fn fold_crossings<S: BuildHasher, T: BuildHasher>(
         if event.gate_key.starts_with(CROSS) {
             let carried = carried_key(&event.gate_key).to_string();
             done.insert(carried.clone());
+            // What another log sent under this key is known by its arguments too, so one sent under it again with
+            // others is told apart, as one of this log's own is.
+            if let Some(hash) = carried_hash(&event.gate_key)
+                && !hashes.contains_key(&carried)
+            {
+                hashes.insert(carried.clone(), hash.to_string());
+            }
             // What the event took is settled: the messages of its key, or of the key a conflict marks.
             for id in box_.with_key(key_of_done(&carried)) {
                 if box_.get(id).is_some_and(|job| settled(job, done, hashes)) {
@@ -258,7 +266,7 @@ pub fn fold_crossings<S: BuildHasher, T: BuildHasher>(
         let mut ord = 0;
         for op in event.schedule.items() {
             let kind = text_of(op, "op");
-            if kind == "stop" {
+            if kind == "stop" && !stops_one(op) {
                 let name = text_of(op, "name");
                 let args = list_of(op.field("args"));
                 let stopped: Vec<JobId> = box_

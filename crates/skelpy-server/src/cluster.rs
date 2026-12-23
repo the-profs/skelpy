@@ -14,7 +14,7 @@ use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use skelpy_core::log::event::{crossing_of, crossing_value, record};
+use skelpy_core::log::event::{Crossing, crossing_of, crossing_value, record};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::cluster::{Node, Placed, parse_nodes};
@@ -44,6 +44,8 @@ const SKEW_MS: i64 = 5 * 60_000;
 const PASS: Duration = Duration::from_millis(100);
 /// The longest a node waits before it tries again a node that did not answer, twice as long each time.
 const BACKOFF_MS: u64 = 10_000;
+/// How many messages a node hands another at once; the others wait in its outbox, in their order.
+const MESSAGES_AT_ONCE: usize = 64;
 /// How often a node says its windows when they are as they were, so a node started again knows them.
 const PRESENCE_AGAIN: Duration = Duration::from_secs(10);
 /// How often a node lets go of the windows of nodes gone quiet.
@@ -732,7 +734,8 @@ fn stopped() -> Answer {
 // with when, since a node started again knows none and is told again within ten seconds.
 #[derive(Default)]
 struct Sending {
-    flying: HashSet<String>,
+    // The id of each request on its way, with the node it goes to.
+    flying: HashMap<String, String>,
     wait_until: HashMap<String, Instant>,
     backoff: HashMap<String, u64>,
     theirs: HashMap<String, i64>,
@@ -741,8 +744,29 @@ struct Sending {
 
 impl Sending {
     fn may_send(&self, id: &str, node: &str) -> bool {
-        !self.flying.contains(id) && self.wait_until.get(node).is_none_or(|until| *until <= Instant::now())
+        !self.flying.contains_key(id) && self.answers(node)
     }
+
+    // Whether a node is not waited for after it did not answer.
+    fn answers(&self, node: &str) -> bool {
+        self.wait_until.get(node).is_none_or(|until| *until <= Instant::now())
+    }
+
+    // How many more messages may go to a node now.
+    fn room(&self, node: &str) -> usize {
+        if !self.answers(node) {
+            return 0;
+        }
+        let flying = self.flying.iter().filter(|(id, to)| *to == node && id.starts_with(MESSAGE)).count();
+        MESSAGES_AT_ONCE.saturating_sub(flying)
+    }
+}
+
+// What the id of a message on its way starts with, and its id.
+const MESSAGE: &str = "job:";
+
+fn message_id(job: &Crossing) -> String {
+    format!("{MESSAGE}{}:{}:{}", job.intent, job.ord, job.key)
 }
 
 /// The loop that hands this node's messages to the nodes of their effects' domains, each first of its intention, one at
@@ -785,22 +809,34 @@ pub(crate) fn start_sender(link: Arc<Link>, handle: Handle) {
 
 // One pass of the sender: false once the world's thread has ended.
 async fn pass(link: &Arc<Link>, handle: &Handle, sending: &Arc<Mutex<Sending>>) -> bool {
-    // What the other nodes' copies hold, for those a copy is not on its way to.
-    let since: Vec<(String, i64)> = {
+    // What the other nodes' copies hold, for those a copy is not on its way to; and how many messages may go to each,
+    // of those not on their way.
+    let (since, mut room, flying) = {
         let Ok(state) = sending.lock() else { return false };
-        link.cluster
+        let since: Vec<(String, i64)> = link
+            .cluster
             .others()
             .filter(|node| state.may_send(&format!("copy:{}", node.name), &node.name))
             .map(|node| (node.name.clone(), state.theirs.get(&node.name).copied().unwrap_or(0)))
-            .collect()
+            .collect();
+        let room: HashMap<String, usize> =
+            link.cluster.others().map(|node| (node.name.clone(), state.room(&node.name))).collect();
+        let flying: HashSet<String> = state.flying.keys().filter(|id| id.starts_with(MESSAGE)).cloned().collect();
+        (since, room, flying)
     };
     let Some((heads, copies, summary)) = handle
         .ask(move |host: &mut Host| {
-            let heads: Vec<(Value, String, String, skelpy_core::log::event::Crossing)> = host
+            let mut wanted = |job: &Crossing, node: &str| {
+                let Some(left) = room.get_mut(node).filter(|left| **left > 0) else { return false };
+                let wanted = !flying.contains(&message_id(job));
+                *left -= usize::from(wanted);
+                wanted
+            };
+            let heads: Vec<(Value, String, String, Crossing)> = host
                 .world
-                .remote_heads()
+                .remote_heads(&mut wanted)
                 .into_iter()
-                .map(|(job, node)| (crossing_value(&job), host.world.hand_group(&job), node, job))
+                .map(|(job, node)| (crossing_value(&job), host.world.hand_group(&job), node.to_string(), job))
                 .collect();
             let copies: Vec<(String, Value)> = since
                 .into_iter()
@@ -813,10 +849,11 @@ async fn pass(link: &Arc<Link>, handle: &Handle, sending: &Arc<Mutex<Sending>>) 
         return false;
     };
     for (value, group, node, job) in heads {
-        let id = format!("job:{}:{}:{}", job.intent, job.ord, job.key);
+        let id = message_id(&job);
         let Ok(body) = codec::encode(&record(vec![("group", Value::text(group.as_str())), ("job", value)])) else {
             continue;
         };
+        let kicked = link.clone();
         attempt(link, handle, sending, id, node, ACCEPT, body, move |handle, answer| {
             let result: &'static str = match std::str::from_utf8(&answer).unwrap_or("") {
                 "done" => "done",
@@ -824,8 +861,14 @@ async fn pass(link: &Arc<Link>, handle: &Handle, sending: &Arc<Mutex<Sending>>) 
                 "held" => "held",
                 _ => "retry",
             };
+            let link = kicked.clone();
             handle.tell(move |host| {
+                let before = host.world.seq();
                 host.world.settle_handed(&job, result);
+                // The next message of its intention may go now, and does not wait for the next pass.
+                if host.world.seq() != before {
+                    link.kick.notify_one();
+                }
             });
             None
         });
@@ -887,7 +930,7 @@ fn attempt(
         if !state.may_send(&id, &node) {
             return;
         }
-        state.flying.insert(id.clone());
+        state.flying.insert(id.clone(), node.clone());
     }
     let (link, handle, sending) = (link.clone(), handle.clone(), sending.clone());
     tokio::spawn(async move {

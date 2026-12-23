@@ -69,6 +69,14 @@ pub fn carried_key(gate: &str) -> &str {
     body.split('\0').next().unwrap_or(body)
 }
 
+/// The hash of the arguments of the message of another log an event took, from the key of its gate's call, which says
+/// the key, the message's intention and place there, and the hash; none of one of this log's own, or written before the
+/// hash was kept.
+#[must_use]
+pub fn carried_hash(gate: &str) -> Option<&str> {
+    gate.strip_prefix(CROSS)?.split('\0').nth(3)
+}
+
 /// A call, by who made it and the id its window gave it.
 #[must_use]
 pub fn call_key(caller: &Value, call: &str) -> String {
@@ -398,8 +406,15 @@ pub struct PendingJob {
     pub tenant: Option<Value>,
 }
 
+/// Whether a `stop` takes away one job alone, the one due at its time, as a node does with a job it sends to the node
+/// of its effect; a program's `stop` takes away every job, and every message, of its effect and arguments.
+#[must_use]
+pub fn stops_one(op: &Value) -> bool {
+    matches!(op.field("one"), Some(Value::Bool(true)))
+}
+
 /// The jobs waiting after an event's schedule: each `after` without a key added, and each `stop` taking away the jobs
-/// of its effect and arguments.
+/// of its effect and arguments, or one of them.
 #[must_use]
 pub fn apply_schedule(ops: &List, pending: Vec<PendingJob>, owner: Option<&str>) -> Vec<PendingJob> {
     let mut open = pending;
@@ -417,7 +432,14 @@ pub fn apply_schedule(ops: &List, pending: Vec<PendingJob>, owner: Option<&str>)
             });
         }
         if kind == "stop" {
-            open.retain(|job| job.name != name || !same_args(&job.args, &args));
+            let of = |job: &PendingJob| job.name == name && same_args(&job.args, &args);
+            if stops_one(op) {
+                if let Some(at) = open.iter().position(|job| of(job) && job.at == int_of(op, "at")) {
+                    open.remove(at);
+                }
+            } else {
+                open.retain(|job| !of(job));
+            }
         }
     }
     open

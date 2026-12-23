@@ -9,7 +9,9 @@ use super::{Ids, Outcome, World};
 use crate::cluster::{Placed, row_domain};
 use skelpy_core::check::place::Placement;
 use skelpy_core::log::event::{CROSS, Crossing, Event, conflict_mark, record, text_of};
+use skelpy_core::log::outbox::JobId;
 use skelpy_core::value::{Rec, Value};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -59,6 +61,19 @@ pub(crate) struct Node {
     // The people of a test on many nodes, each the same person on every node.
     people: Option<Arc<Mutex<HashMap<String, Value>>>>,
     reach: Option<Arc<dyn Reach>>,
+    // The node each message that waits is handed to, once found, by its number in the outbox: a hash of its domain with
+    // each node's name, which a message that waits for a node that is down would cost again at each commit.
+    found: RefCell<HashMap<JobId, Option<Arc<str>>>>,
+}
+
+impl Node {
+    fn new(
+        placed: Arc<Placed>,
+        people: Option<Arc<Mutex<HashMap<String, Value>>>>,
+        reach: Option<Arc<dyn Reach>>,
+    ) -> Node {
+        Node { placed, people, reach, found: RefCell::default() }
+    }
 }
 
 /// What a node last received of the others' state: for each other node, by its name, the number of its last commit the
@@ -129,7 +144,7 @@ impl World {
         reach: Option<Arc<dyn Reach>>,
     ) -> World {
         let origin = format!("node {}", placed.own);
-        World::made(prog, ids, origin, Some(Box::new(Node { placed, people, reach })))
+        World::made(prog, ids, origin, Some(Box::new(Node::new(placed, people, reach))))
     }
 
     // This node's name.
@@ -139,9 +154,7 @@ impl World {
 
     /// The node this world is, with the copies of the others' state left behind, as a node that started again.
     pub(crate) fn node_again(&self) -> Option<Box<Node>> {
-        self.node.as_ref().map(|node| {
-            Box::new(Node { placed: node.placed.clone(), people: node.people.clone(), reach: node.reach.clone() })
-        })
+        self.node.as_ref().map(|node| Box::new(Node::new(node.placed.clone(), node.people.clone(), node.reach.clone())))
     }
 
     /// The person a name is on every node, when this world is a node of a test on many nodes.
@@ -334,42 +347,43 @@ impl World {
         self.st.unsee();
     }
 
-    // The first message of each intention of the outbox, due, earliest intention first, that `allow` lets through.
-    fn heads_ready(&self, allow: impl Fn(&Crossing) -> bool) -> Vec<Crossing> {
-        let mut heads: BTreeMap<i64, &Crossing> = BTreeMap::new();
-        for (_, job) in self.st.outbox.iter() {
-            match heads.get(&job.intent) {
-                Some(seen) if seen.ord <= job.ord => {}
-                _ => {
-                    heads.insert(job.intent, job);
-                }
-            }
+    /// The node a message that waits is handed to, when it is another: its effect's domain's. One this node sent under
+    /// a key it sent before with other arguments is refused here, where that is known, and is handed to none.
+    pub(crate) fn handed_to(&self, id: JobId, job: &Crossing) -> Option<Arc<str>> {
+        let node = self.node.as_ref()?;
+        let mut found = node.found.borrow_mut();
+        if let Some(to) = found.get(&id) {
+            return to.clone();
         }
-        let mut ready: Vec<Crossing> =
-            heads.into_values().filter(|job| job.at <= self.st.time && allow(job)).cloned().collect();
-        ready.sort_by(|a, b| a.intent.cmp(&b.intent).then(a.ord.cmp(&b.ord)));
-        ready
+        // What was found of messages that wait no more is let go of, once they are more than those that do.
+        if found.len() > 2 * self.st.outbox.len() + 64 {
+            found.retain(|id, _| self.st.outbox.get(*id).is_some());
+        }
+        let sent_before = job.kind != "forget"
+            && !job.hash.is_empty()
+            && self.cross_hash.get(&job.key).is_some_and(|known| *known != job.hash);
+        let to = node.placed.node_of_job(job, &self.st.clock_id);
+        let to = (!sent_before && to != node.placed.own).then(|| Arc::from(to));
+        found.insert(id, to.clone());
+        to
     }
 
-    /// The messages first of their intention, due, whose effect runs on this node.
+    /// The messages first of their intention, due, that another node takes, earliest intention first, each with that
+    /// node's name: those `wanted` asks for, which is told of each its node before it is copied.
     #[must_use]
-    pub fn local_heads(&self) -> Vec<Crossing> {
-        let Some(node) = self.node.as_ref() else { return Vec::new() };
-        let clock = self.st.clock_id.clone();
-        self.heads_ready(|job| job.kind != "forget" && node.placed.node_of_job(job, &clock) == node.placed.own)
-    }
-
-    /// The messages first of their intention, due, whose effect runs on another node, with that node's name.
-    #[must_use]
-    pub fn remote_heads(&self) -> Vec<(Crossing, String)> {
-        let Some(node) = self.node.as_ref() else { return Vec::new() };
-        let clock = self.st.clock_id.clone();
-        self.heads_ready(|_| true)
-            .into_iter()
-            .filter_map(|job| {
-                let to = node.placed.node_of_job(&job, &clock);
-                (to != node.placed.own).then_some((job, to))
-            })
+    pub fn remote_heads(&self, mut wanted: impl FnMut(&Crossing, &str) -> bool) -> Vec<(Crossing, Arc<str>)> {
+        if self.node.is_none() {
+            return Vec::new();
+        }
+        // The writes to databases, the other groups, are this node's own.
+        self.st
+            .outbox
+            .heads_of("")
+            .filter_map(|id| Some((id, self.st.outbox.get(id)?)))
+            .filter(|(_, job)| job.at <= self.st.time)
+            .filter_map(|(id, job)| Some((job, self.handed_to(id, job)?)))
+            .filter(|(job, to)| wanted(job, to))
+            .map(|(job, to)| (job.clone(), to))
             .collect()
     }
 
@@ -409,8 +423,10 @@ impl World {
         if job.kind == "forget" {
             return Ok(self.accept_forget(job));
         }
-        if self.mismatch(job) {
-            let hash = self.hash_of(job);
+        // What was taken under a key before is known here by the hash of its arguments, made with this node's keys of
+        // the people in them, whichever node sends it.
+        let hash = self.hash_args(&job.args);
+        if self.cross_hash.get(&job.key).is_some_and(|known| *known != hash) {
             let mark = conflict_mark(&job.key, &hash);
             if self.done_cross.contains(&mark) {
                 return Ok("duplicate");
@@ -428,7 +444,7 @@ impl World {
             return Ok("duplicate");
         }
         self.last_crossing = Some(job.clone());
-        let gate = format!("{CROSS}{}\0{group}\0{}", job.key, job.ord);
+        let gate = format!("{CROSS}{}\0{group}\0{}\0{hash}", job.key, job.ord);
         let then = if job.then_name.is_empty() { None } else { Some(job) };
         match self.run_crossing(job.tenant.as_ref(), &job.name, &job.args, Some(gate.clone()), then)? {
             Ran::Done => return Ok("done"),
@@ -545,13 +561,16 @@ impl World {
         node.placed.node_of(&domain) == node.placed.own
     }
 
-    /// A job of `after` without a key, due here, whose domain is another node's: this node stops it and sends it there
-    /// as a message with a key of its own, by one event, so it is sent once and runs once there.
+    /// A job of `after` without a key, due here, whose domain is another node's: this node stops it, and no other job of
+    /// the same effect and arguments, and sends it there as a message with a key of its own, by one event, so it is sent
+    /// once and runs once there.
     pub(crate) fn send_job(&mut self, job: &skelpy_core::log::event::PendingJob) {
         let stop = record(vec![
             ("op", Value::text("stop")),
             ("name", Value::text(job.name.as_str())),
             ("args", Value::List(job.args.clone().into())),
+            ("at", Value::Int(job.at)),
+            ("one", Value::Bool(true)),
         ]);
         let mut fields = vec![
             ("op", Value::text("after")),

@@ -100,7 +100,7 @@ today's.
 | `writes` | What it changed: a record, each field a name of the state and how it changed, below |
 | `schema` | The version of each record when it was written, by its name |
 | `schedule` | What it sends, below, in order |
-| `gate` | Empty; the key of a gate's call; or `cross`, a byte 0, and a message's key: then, for an event that runs the message, a byte 0, the event that sent it, a byte 0, and its place among what that event sent, and for an `ack`, nothing more |
+| `gate` | Empty; the key of a gate's call; or `cross`, a byte 0, and a message's key: then, for an event that runs the message, a byte 0, the event that sent it, a byte 0, and its place among what that event sent, for one that runs a message of another log, a byte 0 and the hash of its arguments too, by which one sent under the same key with others is told apart, and for an `ack`, nothing more |
 | `declassify` | What `declassify` let out of a person's values, or none |
 | `next` | The next identity to hand out after it, so that none is handed out twice after a restart; -1 in an event written before it was kept |
 | `call` | The id the window gave the call, so that a call sent again after a restart is answered and not run again; absent when there is none |
@@ -132,7 +132,7 @@ Each item of `schedule` is a record whose `op` says what it is:
 | `op` | Fields |
 | --- | --- |
 | `after` | `name`, the effect; `args`; `at`, when it is due, in milliseconds since 1970; and, for a message with a key, `key`, the effect and the key the program gave it, `name\|key`; `hash`, which tells two messages with one key apart, the SHA-256, as hex, of the bytes of the list of its arguments, each person's value in them written as a text, the HMAC-SHA-256, as hex, of the bytes of the value it holds, keyed with the 64 hex digits of the person's key, and each `Time`, wherever in them it is, a person's among them, written as an `int`, its milliseconds since 1970, so that a message sent by a build before format 6 is known by its hash; `from`, the log that sent it; `undo` and `undoArgs`, its `else`; and `then` and `thenArgs`, its `then`, when it has one. A write to a database adds `db`, the connection, and `sql`, the statement. `tenant`, in a program with a tenant, is the organisation it runs in |
-| `stop` | `name` and `args`: the job of `after` without a key, of that effect with those arguments, is not run |
+| `stop` | `name` and `args`: the jobs of `after` without a key, of that effect with those arguments, are not run; with `one`, true, and `at`, one job alone, the one due then, which a node hands to the node of its domain in the same event |
 | `then` | The `then` of a message the event took, as `after` with a key: `name\|` and the message's key |
 | `forget` | `name` `forget`, `args` the person's `Id`, `at`, `key`, `hash`, `from`, and `node`, on a cluster, the node it is for: a forget sent to another log |
 | `every` | `job`: the key of a job of `every` at a time of day, which this event of the clock ran |

@@ -5,6 +5,7 @@
 use super::{Outcome, Thrown, World};
 use crate::outside::{Asked, Written};
 use skelpy_core::log::event::{CROSS, Crossing, Event, conflict_mark, record};
+use skelpy_core::log::outbox::JobId;
 use skelpy_core::map::{Map, Set};
 use skelpy_core::syntax::ast::Source;
 use skelpy_core::value::personal::subjects;
@@ -89,18 +90,23 @@ impl World {
         }
     }
 
-    // The messages that are due and first of their intention, earliest intention first: to effects, and to each
-    // database as many writes as it takes at once, which it answers before the pass goes on.
-    // A write in flight is one of those a database takes at once, and is left where it is until it is answered.
-    fn ready(&self, skip: &Set<i64>) -> Vec<Crossing> {
-        let due = |job: &&Crossing| job.at <= self.st.time && !skip.contains(&job.intent);
+    /// The messages that are due, first of their intention, and delivered here, earliest intention first: to effects,
+    /// and to each database as many writes as it takes at once, which it answers before the pass goes on. On a node of
+    /// a cluster, one whose effect's domain another node holds is not among them: it is handed to that node
+    /// (`remote_heads`). A server delivers these, in this order, and so does a simulation, in an order of its own.
+    ///
+    /// A write in flight is one of those a database takes at once, and is left where it is until it is answered.
+    pub(crate) fn ready(&self, skip: &Set<i64>) -> Vec<Crossing> {
+        let due = |(_, job): &(JobId, &Crossing)| job.at <= self.st.time && !skip.contains(&job.intent);
         let mut ready: Vec<Crossing> = Vec::new();
         for group in self.st.outbox.head_groups() {
-            let heads = self.st.outbox.heads_of(group).filter_map(|id| self.st.outbox.get(id));
+            let heads = self.st.outbox.heads_of(group).filter_map(|id| Some((id, self.st.outbox.get(id)?)));
             if group.is_empty() {
-                ready.extend(heads.filter(|job| job.kind != "forget").filter(due).cloned());
+                let here = |(id, job): &(JobId, &Crossing)| job.kind != "forget" && self.handed_to(*id, job).is_none();
+                ready.extend(heads.filter(due).filter(here).map(|(_, job)| job.clone()));
             } else {
-                ready.extend(heads.filter(due).take(WRITERS).filter(|job| !self.writing.holds(&job.key)).cloned());
+                let writes = heads.filter(due).take(WRITERS).map(|(_, job)| job);
+                ready.extend(writes.filter(|job| !self.writing.holds(&job.key)).cloned());
             }
         }
         ready.sort_by(|a, b| a.intent.cmp(&b.intent).then(a.ord.cmp(&b.ord)));
@@ -411,7 +417,14 @@ impl World {
             ("name", Value::text(name)),
             ("args", Value::List(args.to_vec().into())),
             ("at", Value::Int(self.st.time)),
-            ("key", Value::text(format!("{tag}|{}", job.key))),
+            // Of a message sent again under its key with other arguments, the key says which, as its mark does.
+            (
+                "key",
+                Value::text(match gate.as_deref().map(skelpy_core::log::event::carried_key) {
+                    Some(mark) if mark.starts_with('~') => format!("{tag}|{mark}"),
+                    _ => format!("{tag}|{}", job.key),
+                }),
+            ),
             ("hash", Value::text(self.hash_args(args))),
             ("from", Value::text(self.origin.as_str())),
             ("undo", Value::text("")),
@@ -451,7 +464,8 @@ impl World {
             return Ok(Ran::Done);
         }
         Ok(match outcome {
-            Outcome::Failed(failure) if failure == "busy" || failure == "quota" => Ran::Later,
+            // An effect of another node's domain did not refuse the message: it is not one this node may run.
+            Outcome::Failed(failure) if failure == "busy" || failure == "quota" || failure == "elsewhere" => Ran::Later,
             Outcome::Waiting => Ran::Later,
             _ => Ran::Refused,
         })
@@ -476,9 +490,14 @@ impl World {
         record(fields)
     }
 
-    // An event of the clock that marks a message done.
+    // An event of the clock that marks a message done; one marked before, which waits still, waits no more.
     pub(crate) fn acknowledge(&mut self, job: &Crossing) -> bool {
         if self.done_cross.contains(&job.key) {
+            for id in self.st.outbox.with_key(&job.key) {
+                if self.st.outbox.get(id) == Some(job) {
+                    self.st.outbox.delete(id);
+                }
+            }
             return true;
         }
         let mut people: Vec<Value> = Vec::new();

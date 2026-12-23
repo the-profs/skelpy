@@ -10,7 +10,6 @@ use super::scope::Mode;
 use super::{Ids, Thrown, World};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::Crossing;
-use skelpy_core::log::outbox::JobId;
 use skelpy_core::value::{Value, codec};
 use std::sync::Arc;
 
@@ -99,11 +98,11 @@ impl Run {
 
     // One message that can be delivered now, and sometimes the same one again, which must change nothing.
     fn deliver_one(&mut self, twice: bool) -> Result<bool, Failure> {
-        let heads = self.world.ready_heads();
+        let heads = self.world.ready(&skelpy_core::map::Set::default());
         if heads.is_empty() {
             return Ok(false);
         }
-        let (_, job) = heads[self.roll.below(heads.len())].clone();
+        let job = heads[self.roll.below(heads.len())].clone();
         let done = self.world.step(&job)?;
         let said = if done == "done" { String::new() } else { format!(": {done}") };
         self.trace.push(format!("deliver {} ({}){said}", job.name, job.key));
@@ -185,20 +184,6 @@ impl Run {
 }
 
 impl World {
-    /// The first message of each intention that is due, earliest intention first.
-    pub(crate) fn ready_heads(&self) -> Vec<(JobId, Crossing)> {
-        let outbox = &self.st.outbox;
-        let mut heads: Vec<(JobId, Crossing)> = outbox
-            .head_groups()
-            .into_iter()
-            .flat_map(|group| outbox.heads_of(group))
-            .filter_map(|id| outbox.get(id).map(|job| (id, job.clone())))
-            .filter(|(_, job)| job.kind != "forget" && job.at <= self.st.time)
-            .collect();
-        heads.sort_by(|a, b| a.1.intent.cmp(&b.1.intent).then(a.1.ord.cmp(&b.1.ord)));
-        heads
-    }
-
     /// A message delivered now, as the network of a server would deliver it: `duplicate` when it was taken already.
     pub(crate) fn step(&mut self, job: &Crossing) -> Result<&'static str, Thrown> {
         if self.st.outbox.with_key(&job.key).into_iter().all(|id| self.st.outbox.get(id) != Some(job)) {
@@ -446,7 +431,7 @@ mod tests {
 
     // The first message that waits, delivered.
     fn deliver(world: &mut World) -> &'static str {
-        let (_, job) = world.ready_heads().into_iter().next().expect("a message waits");
+        let job = world.ready(&skelpy_core::map::Set::default()).into_iter().next().expect("a message waits");
         world.step(&job).expect("the message is taken")
     }
 
