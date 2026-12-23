@@ -42,6 +42,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 - `skelpy check --db` writes the cast it suggests as the database reads it, `cast(round(price * 100) as integer)` for SQLite and `cast(id as char)` for MySQL, where it was PostgreSQL's.
 - A `real` or a `double precision` read from PostgreSQL has all its digits whatever the server is set to round to, and one that is not a number, or without end, is said as such.
+- Two servers that write to a PostgreSQL database for the first time at the same moment both write: one of them could be refused as it made the table of the keys, and its write went to `else`.
 - In the `memory://` stand-in of a database, a parameter that is an `Option` is kept as what it holds or as NULL, as a database keeps it, and matches a value given without one.
 - `skelpy map` and `skelpy security` say how long each gate keeps the keys it took, `keep 90.days` or the thirty days of one that says none, and that what another system answers an effect which then changes something is kept in the log, in the event of its call; neither said it. The security report said of a system that is sent a person's data that "it keeps keeps nothing of it".
 - An answer of another system that came while a server handed its log to a new version committed its call with no log, and the window was told it was done: the call was never on the disk. Such answers wait until the log is taken back.

@@ -70,6 +70,39 @@ fn rows_of_every_kind_come_back_and_a_write_runs_once_by_its_key() {
     );
 }
 
+// Servers that write to a database for the first time at once each find the table of the keys is not there, and make it:
+// each write is done, and none is given up for the race. They write as a person whose tables are in a schema of its own.
+#[test]
+fn servers_that_first_write_at_once_all_write() {
+    let Some(url) = url() else { return };
+    let (_, place) = url.split_once('@').expect("an address with its person");
+    let mut db = Postgres::new(&url).expect("the address reads");
+    let mut run = |sql: &str, key: &str| {
+        let key = format!("{key}-{}", std::process::id());
+        assert_eq!(db.exec(sql, &[], &key, "h"), Ok(Written::Done), "{sql}");
+    };
+    for round in 0..5 {
+        let own = format!("skelpy_race_{}_{round}", std::process::id());
+        run(&format!("create role {own} login password 'race'"), &format!("role-{round}"));
+        run(&format!("create schema {own} authorization {own}"), &format!("place-{round}"));
+        run(&format!("alter role {own} set search_path = {own}"), &format!("path-{round}"));
+        let (address, start) = (format!("postgres://{own}:race@{place}"), std::sync::Barrier::new(6));
+        std::thread::scope(|scope| {
+            for server in 0..6 {
+                let (address, start) = (&address, &start);
+                scope.spawn(move || {
+                    let mut db = Postgres::new(address).expect("the address reads");
+                    start.wait();
+                    let written = db.exec("select 1", &[], &format!("first-{server}"), "h");
+                    assert_eq!(written, Ok(Written::Done), "server {server} of round {round}");
+                });
+            }
+        });
+        run(&format!("drop schema {own} cascade"), &format!("gone-{round}"));
+        run(&format!("drop role {own}"), &format!("left-{round}"));
+    }
+}
+
 #[test]
 fn a_number_of_each_kind_is_kept_by_the_column_it_is_written_to() {
     let Some(url) = url() else { return };
