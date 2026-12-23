@@ -96,6 +96,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A device signed out, a window that was the operator and is no longer, and one closed for what it sent went on acting when its client did not heed the close.
 - Connections that asked nothing used up the files a server may have open, after which it took no more and ran a core at full; and a post of `/account/join` too large was read as one with no code, and is answered 413.
 - After a database of PostgreSQL or MySQL restarted, or let an idle connection go, the next read or write on each connection the server held to it failed. It is asked again at once on a new connection; a write is held to once by its key.
+- A file of SQLite that another program held, or a query of one that ran long, stopped every call of a server for 5 s at each write, or for as long as the query ran. A statement that does not end in a moment is stopped and done again off the server's thread, for 5 s at most, where a query had no limit; the writes keep their order, and a read after them reads what they wrote ([reference](docs/reference.md#databases)).
 
 ## [0.6.0] - 2026-12-17
 

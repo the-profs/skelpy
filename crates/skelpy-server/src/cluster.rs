@@ -79,7 +79,7 @@ fn call_wait(prog: &skelpy_core::check::program::Program, effect: &str) -> Durat
         .secrets()
         .filter_map(|secret| match secret.source {
             Source::Model | Source::Http => Some(bounds::ask_ms(secret.wait_ms())),
-            Source::Postgres | Source::Mysql => Some(bounds::DATABASE_ASK_MS),
+            Source::Postgres | Source::Mysql | Source::Sqlite => Some(bounds::DATABASE_ASK_MS),
             _ => None,
         })
         .max();

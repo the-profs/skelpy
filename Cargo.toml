@@ -23,7 +23,7 @@ rustls-platform-verifier = "0.7"
 # The addresses of services, read as a browser reads a URL.
 url = "2"
 # SQLite, its source compiled into the binary, so a server needs nothing installed.
-rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "column_decltype"] }
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "column_decltype", "hooks"] }
 skelpy-core = { path = "crates/skelpy-core" }
 skelpy-runtime = { path = "crates/skelpy-runtime" }
 skelpy-server = { path = "crates/skelpy-server" }

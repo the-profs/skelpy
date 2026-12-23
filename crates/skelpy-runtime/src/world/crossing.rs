@@ -6,7 +6,7 @@ use super::{Outcome, Thrown, World};
 use crate::outside::{Asked, Written};
 use skelpy_core::log::event::{CROSS, Crossing, Event, conflict_mark, record};
 use skelpy_core::log::outbox::JobId;
-use skelpy_core::map::{Map, Set};
+use skelpy_core::map::Set;
 use skelpy_core::syntax::ast::Source;
 use skelpy_core::value::personal::subjects;
 use skelpy_core::value::{Rec, Value};
@@ -16,32 +16,6 @@ const WRITERS: usize = 8;
 
 /// The longest a message that was not delivered waits before it is tried again.
 const RETRY_MAX: i64 = 3_600_000;
-
-/// The writes a server sent off the world, by their tickets and by their keys, so a write in flight is known as one at
-/// once, and its message is left in the outbox untouched until it is answered.
-#[derive(Default)]
-pub(crate) struct Flying {
-    by_ticket: Map<u64, String>,
-    keys: Set<String>,
-}
-
-impl Flying {
-    fn send(&mut self, ticket: u64, key: &str) {
-        self.by_ticket.insert(ticket, key.to_string());
-        self.keys.insert(key.to_string());
-    }
-
-    /// The key of a write answered, which is in flight no more.
-    pub(crate) fn answered(&mut self, ticket: u64) -> Option<String> {
-        let key = self.by_ticket.remove(&ticket)?;
-        self.keys.remove(&key);
-        Some(key)
-    }
-
-    fn holds(&self, key: &str) -> bool {
-        self.keys.contains(key)
-    }
-}
 
 /// What became of a message: taken, refused, or to be run later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +69,9 @@ impl World {
     /// a cluster, one whose effect's domain another node holds is not among them: it is handed to that node
     /// (`remote_heads`). A server delivers these, in this order, and so does a simulation, in an order of its own.
     ///
-    /// A write in flight is one of those a database takes at once, and is left where it is until it is answered.
+    /// A write in flight is one of those a database takes at once, and is left where it is until it is answered. A file
+    /// of SQLite takes one write at a time, so while one is in flight no other goes, and they are made in the order they
+    /// were sent, whether off the world or not.
     pub(crate) fn ready(&self, skip: &Set<i64>) -> Vec<Crossing> {
         let due = |(_, job): &(JobId, &Crossing)| job.at <= self.st.time && !skip.contains(&job.intent);
         let mut ready: Vec<Crossing> = Vec::new();
@@ -105,12 +81,19 @@ impl World {
                 let here = |(id, job): &(JobId, &Crossing)| job.kind != "forget" && self.handed_to(*id, job).is_none();
                 ready.extend(heads.filter(due).filter(here).map(|(_, job)| job.clone()));
             } else {
-                let writes = heads.filter(due).take(WRITERS).map(|(_, job)| job);
-                ready.extend(writes.filter(|job| !self.writing.holds(&job.key)).cloned());
+                let flying = self.outside.writing.to(group);
+                let room = if self.one_at_a_time(group) && flying > 0 { 0 } else { WRITERS.saturating_sub(flying) };
+                let writes = heads.filter(due).map(|(_, job)| job);
+                ready.extend(writes.filter(|job| !self.outside.writing.holds(&job.key)).take(room).cloned());
             }
         }
         ready.sort_by(|a, b| a.intent.cmp(&b.intent).then(a.ord.cmp(&b.ord)));
         ready
+    }
+
+    // Whether a database takes one write at a time, in the order they were sent.
+    fn one_at_a_time(&self, db: &str) -> bool {
+        self.prog.secret(db).is_some_and(|secret| secret.source == Source::Sqlite)
     }
 
     // Whether a message was sent before under its key with other arguments.
@@ -176,12 +159,16 @@ impl World {
         if self.st.outbox.head(job.intent) != Some(listed) {
             return Ok("held");
         }
-        // A write that goes off the world leaves its message where it is, first of its intention, until it is answered.
-        if let Some((db, sql)) = &job.exec
-            && let Some(ask) = self.off_world_ask(job, db, sql)
-        {
-            self.write_off(job, ask);
-            return Ok("held");
+        // A write that goes off the world leaves its message where it is, first of its intention, until it is answered;
+        // and so does one that waits for the write before it.
+        if let Some((db, sql)) = &job.exec {
+            if self.one_at_a_time(db) && self.outside.writing.to(db) > 0 {
+                return Ok("held");
+            }
+            if let Some(ask) = self.off_world_ask(job, db, sql) {
+                self.write_off(job, db, ask);
+                return Ok("held");
+            }
         }
         let listed = self.st.outbox.delete(listed).expect("the message just found");
         self.last_crossing = Some(listed.clone());
@@ -287,11 +274,11 @@ impl World {
             if let Some(answer) = self.written.remove(&job.key) {
                 return Some(answer);
             }
-            if self.writing.holds(&job.key) {
+            if self.outside.writing.holds(&job.key) {
                 return None;
             }
             if let Some(ask) = self.off_world_ask(job, db, sql) {
-                self.write_off(job, ask);
+                self.write_off(job, db, ask);
                 return None;
             }
         }
@@ -312,11 +299,11 @@ impl World {
         Some(self.send_to_database(job, db, sql))
     }
 
-    // The ask of a write that a server does off the world now: to a database over the network, or the delete a forget
-    // asks of a service; none for one answered here, at once or with what is wrong with it, and for one whose answer has
-    // come or is awaited.
+    // The ask of a write that a server does off the world now: to a database, or the delete a forget asks of a service;
+    // none for one answered here, at once or with what is wrong with it, and for one whose answer has come or is
+    // awaited. A write of a file of SQLite is made here first, and most are done at once.
     fn off_world_ask(&mut self, job: &Crossing, db: &str, sql: &str) -> Option<crate::outside::Ask> {
-        if !self.outside.off_world || self.written.contains_key(&job.key) || self.writing.holds(&job.key) {
+        if !self.outside.off_world || self.written.contains_key(&job.key) || self.outside.writing.holds(&job.key) {
             return None;
         }
         let prog = self.prog.clone();
@@ -332,7 +319,14 @@ impl World {
         }
         // A database that is down, and a write of a person forgotten before it was sent, are answered here.
         let forgotten = job.args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Forgotten)));
-        if !matches!(secret.source, Source::Postgres | Source::Mysql) || material == "down" || forgotten {
+        let over = matches!(secret.source, Source::Postgres | Source::Mysql | Source::Sqlite);
+        if !over || material == "down" || forgotten {
+            return None;
+        }
+        if secret.source == Source::Sqlite
+            && let Some(written) = self.write_at_once(job, db, secret, &material, sql)
+        {
+            self.written.insert(job.key.clone(), written);
             return None;
         }
         Some(crate::outside::Ask::Write {
@@ -347,10 +341,35 @@ impl World {
         })
     }
 
+    // What a write of a file of SQLite came to, made here: none when another writer holds the file, when it does not end
+    // in a moment, or when the last one did not.
+    fn write_at_once(
+        &mut self,
+        job: &Crossing,
+        db: &str,
+        secret: &skelpy_core::syntax::ast::Secret,
+        address: &str,
+        sql: &str,
+    ) -> Option<Result<Written, (String, bool)>> {
+        if !self.outside.pools.quick(db) {
+            return None;
+        }
+        let mut databases = self.outside.databases();
+        let file = match databases.link(db, secret, address, &self.outside.data_dir) {
+            Ok(crate::outside::Link::Sqlite(file)) => file,
+            Ok(_) => return None,
+            Err(why) => return Some(Err((why, true))),
+        };
+        let began = std::time::Instant::now();
+        let written = file.exec_at_once(sql, &job.args, &job.key, &job.hash)?;
+        self.outside.pools.wrote(db, began.elapsed());
+        Some(written)
+    }
+
     // A write's ask, done off the world by the server; its answer is delivered when it comes.
-    fn write_off(&mut self, job: &Crossing, ask: crate::outside::Ask) {
+    fn write_off(&mut self, job: &Crossing, db: &str, ask: crate::outside::Ask) {
         self.tickets += 1;
-        self.writing.send(self.tickets, &job.key);
+        self.outside.writing.send(self.tickets, db, &job.key);
         self.asks.push((self.tickets, ask));
     }
 

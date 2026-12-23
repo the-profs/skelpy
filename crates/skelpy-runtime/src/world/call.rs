@@ -10,7 +10,7 @@ use skelpy_core::check::value_kind::argument_error;
 use skelpy_core::log::event::{Event, apply_schedule, call_key, foreign_deliveries, record, text_of};
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
-use skelpy_core::syntax::ast::ItemKind;
+use skelpy_core::syntax::ast::{ItemKind, Source};
 use skelpy_core::value::list::List;
 use skelpy_core::value::personal::{Mark, seal_value, sealed};
 use skelpy_core::value::{Personal, Rec, Value, codec};
@@ -130,6 +130,15 @@ pub(crate) struct Suspended {
     gate_key: String,
 }
 
+/// A read of a database that waits for the writes sent to it before it: the ticket of its call, the database, the last
+/// commit there was, and the read.
+pub(crate) struct AfterWrites {
+    ticket: u64,
+    db: String,
+    seq: i64,
+    ask: crate::outside::Ask,
+}
+
 /// What made a call that waits off the world, which says what is done when it ends: a window or the operator is
 /// answered; a job of `after` leaves the jobs, and is written refused when it did not commit; a day's run of `every` is
 /// written refused when it did not commit; a gate's message is taken by its key once it committed, and its sender is
@@ -210,6 +219,20 @@ impl World {
     /// What the calls that wait asked of other systems since this was last asked, each by its ticket: to be done off the
     /// world, and its answer given back to `answered` with the ticket.
     pub fn take_asks(&mut self) -> Vec<(u64, crate::outside::Ask)> {
+        // A read that waits for the writes sent before it goes once none of them is due.
+        for read in std::mem::take(&mut self.after_writes) {
+            let waits = self
+                .st
+                .outbox
+                .heads_of(&read.db)
+                .filter_map(|id| self.st.outbox.get(id))
+                .any(|job| job.at <= self.st.time && job.intent <= read.seq);
+            if waits {
+                self.after_writes.push(read);
+            } else {
+                self.asks.push((read.ticket, read.ask));
+            }
+        }
         std::mem::take(&mut self.asks)
     }
 
@@ -221,7 +244,7 @@ impl World {
             return;
         }
         // A write is delivered with what it came to when the outbox is next delivered.
-        if let Some(key) = self.writing.answered(ticket) {
+        if let Some(key) = self.outside.writing.answered(ticket) {
             let written = match answer {
                 Ok(crate::outside::Answer::Written(written)) => written,
                 Ok(_) => Err(("the database answered a write with something else".into(), true)),
@@ -531,7 +554,17 @@ impl World {
             };
             self.suspended
                 .insert(self.tickets, Suspended { key, memo: kept_by, by: caller, call, answers, origin, gate_key });
-            self.asks.push((self.tickets, ask));
+            // A read of a file of SQLite made while a write of it is off the world reads what the calls answered before
+            // it wrote, as it does when each is done at once.
+            match &ask {
+                crate::outside::Ask::Read { secret, .. }
+                    if secret.source == Source::Sqlite && self.outside.writing.to(&secret.name) > 0 =>
+                {
+                    let (ticket, db, seq) = (self.tickets, secret.name.clone(), self.st.seq);
+                    self.after_writes.push(AfterWrites { ticket, db, seq, ask });
+                }
+                _ => self.asks.push((self.tickets, ask)),
+            }
             return Ok(answer);
         }
         if matches!(answer.0, Outcome::Waiting) {

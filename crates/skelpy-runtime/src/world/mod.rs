@@ -443,8 +443,9 @@ pub struct World {
     suspended: HashMap<u64, call::Suspended>,
     asks: Vec<(u64, crate::outside::Ask)>,
     tickets: u64,
-    // The writes a server sent off the world, and what each came to once answered.
-    writing: crossing::Flying,
+    // The reads that wait for the writes sent before them; and what each write came to that a server sent off the world,
+    // once answered.
+    after_writes: Vec<call::AfterWrites>,
     written: HashMap<String, Result<crate::outside::Written, (String, bool)>>,
     rerun: Option<HashMap<String, Result<crate::outside::Answer, String>>>,
     // While the log is let go of for a new version, what other systems answered meanwhile, given to the world once it
@@ -591,7 +592,7 @@ impl World {
             suspended: HashMap::new(),
             asks: Vec::new(),
             tickets: 0,
-            writing: crossing::Flying::default(),
+            after_writes: Vec::new(),
             written: HashMap::new(),
             rerun: None,
             answered_meanwhile: None,
