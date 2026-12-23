@@ -1,5 +1,6 @@
 //! What `declassify` publishes (docs/design/personal.md, "What declassify lets out").
 
+use super::library::is_asked;
 use super::personal::personal_access;
 use super::program::Program;
 use super::types::{Ty, TyKind};
@@ -117,7 +118,7 @@ fn mentions_personal_field(expr: &Expr, prog: &Program) -> bool {
 fn of_many(prog: &Program, item: &str, part: &Expr) -> Result<()> {
     let brought = free_names(part, &BTreeSet::from([item.to_string()]))
         .into_iter()
-        .find(|name| !prog.shared.contains(name) && !prog.tags.contains(name) && name != "now");
+        .find(|name| !prog.shared.contains(name) && !prog.tags.contains(name) && !is_asked(name) && name != "now");
     if let Some(name) = brought {
         return fail_help(
             &part.span,

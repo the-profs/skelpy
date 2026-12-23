@@ -184,6 +184,12 @@
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"9a491687535dd4ce564bb3b8"}
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"d765826c72a265c6fcab4327"}
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"2ffb0d4e3d97609939c2dc28"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":1,"broken":null,"steps":41,"trace":"c5aae04c3ec31846d95d0744"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":2,"broken":null,"steps":38,"trace":"ca6c6f1c6052306bc21e9ca0"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":3,"broken":null,"steps":43,"trace":"f904c48eb6e541ecc50b3303"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":1,"broken":"expected before == 5 at seq 8","steps":55,"trace":"f577c700c55493f3769443b2"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":2,"broken":null,"steps":63,"trace":"1746a8e0696a8f340b6b92b3"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":3,"broken":null,"steps":54,"trace":"9bc520c124e90a889a2de357"}
 {"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"360641d6e54c018054fa379e"}
 {"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"aaa07591bd678391e0d5341b"}
 {"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"c1db06e4ab991c54123a58f1"}

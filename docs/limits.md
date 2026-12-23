@@ -41,8 +41,10 @@ Measured by the bench of the world, `cargo bench -p skelpy-runtime --bench world
 - The file of keys, `<file.sky>.log/keys`, is a file on the disk the log is on. A backup of it taken before a forget still holds that person's key, and so does a disk that keeps what was overwritten. A key held by a separate service, which forgets at once wherever it is, is to come.
 - A value written to a database the program connects to is that database's, and `forget` does not reach it there: the program clears it with its own statement.
 - A copy on another log is deleted only after that log confirms. A node that never answers leaves `forgotten` false.
-- A flow neither filters nor sorts by a personal field, also when every row it keeps is the caller's own: a person's own rows, sorted by their own names, are sorted on the device.
-- A personal value goes to another effect as itself, a parameter or a field of a row, or as a `let` made from the values of one person, as a model's answer about them. A `let` made from two people's values, or from a pure that reads the state or is given a row, is no one's the compiler can name, and is refused where it would be filed.
+- A value made from two people's values, as `a.name + b.name`, is no one's the compiler can name, and is refused where it would be filed: a field is one person's.
+- What the log keeps of a call that wrote of several people is all of theirs, so a `forget` of one clears the arguments and the result of the call for all: `skelpy why` then shows them `forgotten`. The rows of the others stay.
+- A call that stops on a mistake made from another person's value, a division by their number of 0, tells its caller that it stopped. Every other thing a condition on such a value could tell is refused when the program compiles.
+- A log of 0.6.0 or before with something of a person's in it is written again whole the first time this version opens it to write, and needs room on the disk for a second one meanwhile. The copies made before it hold what a call was given as it was, where no forget reaches: they are to be made again.
 - A model or a service is sent a person's data only when the program says it keeps nothing of what it is sent, or, for a service, where it deletes a person, which `forget` asks. Both are the program's word: that a system keeps nothing, and that its delete deletes everything it holds of the person, are not checked.
 
 ## The language

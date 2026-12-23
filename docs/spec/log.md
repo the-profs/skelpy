@@ -109,8 +109,8 @@ log that does not say, each value is held to its kind.
 | `time` | When it was committed, in milliseconds since 1970: never before the event before it |
 | `caller` | Who called, an `Id`: a person; the clock, whose sixteen bytes are 0; the operator, whose first byte is 1 and the others 0; or a gate, whose identity the root names |
 | `name` | The effect called, or what the clock did: `keep`, a person's values cleared at the end of their day; `close`, the rows of an organisation taken away; `forget`, a person forgotten; `ack`, a message marked taken; and `sent`, a job handed to the node of its domain |
-| `args` | Its arguments, a `list`, in the order of its parameters. A `secret` one is left out, and a `personal` one, or one a write put in someone's personal field, is that person's |
-| `result` | What it gave back |
+| `args` | Its arguments, a `list`, in the order of its parameters. A `secret` one is left out. When the call wrote, sent, or gave back something of a person's, in it or in an effect it called, or took a `personal` parameter, each of them is a value of the people of the call, below |
+| `result` | What it gave back, a value of the people of the call when it has any |
 | `reads` | The replicas it read that may be old, each `{name, seq}`: the name, and the event it read them as of |
 | `writes` | What it changed: a record, each field a name of the state and how it changed, below |
 | `schema` | The version of each record when it was written, by its name |
@@ -119,7 +119,9 @@ log that does not say, each value is held to its kind.
 | `declassify` | What `declassify` let out of a person's values, or none |
 | `next` | The next identity to hand out after it, so that none is handed out twice after a restart; -1 in an event written before it was kept |
 | `call` | The id the window gave the call, so that a call sent again after a restart is answered and not run again; absent when there is none |
-| `answers` | What came back to an effect that asked a database, a model, or a service and then wrote, a list in the order asked of `{from, answer}`: the name of the secret, and the answer as the program read it, none for a call that was sent a person's data, whose answer the log holds only where the program wrote it under its person; absent when the effect asked nothing |
+| `answers` | What came back to an effect that asked a database, a model, or a service and then wrote, a list in the order asked of `{from, answer}`: the name of the secret, and the answer as the program read it, a value of the people of the call when it has any, and none for a call that was sent a person's data, whose answer the log holds only where the program wrote it under its person; absent when the effect asked nothing |
+
+The people of a call are each person whose value it newly wrote, sent, or gave back, and each a `personal` parameter it was given names, over every effect it called. What the event keeps of the call is a [person's value](#a-persons-value) whose subject is that person, or the list of them when they are several, and which is kept until the first of the days those values are. The writes hold what a server reads again; these are for who asks why.
 
 A field a build does not know is kept, and read as nothing. Of two fields with one name, the first is the one read.
 
@@ -146,12 +148,18 @@ Each item of `schedule` is a record whose `op` says what it is:
 
 | `op` | Fields |
 | --- | --- |
-| `after` | `name`, the effect; `args`; `at`, when it is due, in milliseconds since 1970; and, for a message with a key, `key`, the effect and the key the program gave it, `name\|key`; `hash`, which tells two messages with one key apart, the SHA-256, as hex, of the bytes of the list of its arguments, each person's value in them written as a text, the HMAC-SHA-256, as hex, of the bytes of the value it holds, keyed with the 64 hex digits of the person's key, and each `Time`, wherever in them it is, a person's among them, written as an `int`, its milliseconds since 1970, so that a message sent by a build before format 6 is known by its hash; `from`, the log that sent it; `undo` and `undoArgs`, its `else`; and `then` and `thenArgs`, its `then`, when it has one. A write to a database adds `db`, the connection, and `sql`, the statement. `tenant`, in a program with a tenant, is the organisation it runs in |
+| `after` | `name`, the effect; `args`; `at`, when it is due, in milliseconds since 1970; for one without a key, `job`, its place among those the event sends; and, for a message with a key, `key`, the effect and the key the program gave it, `name\|key`; `hash`, which tells two messages with one key apart, the SHA-256, as hex, of the bytes of the list of its arguments, each person's value in them written as a text, the HMAC-SHA-256, as hex, of the bytes of the value it holds, keyed with the 64 hex digits of the person's key, and each `Time`, wherever in them it is, a person's among them, written as an `int`, its milliseconds since 1970, so that a message sent by a build before format 6 is known by its hash; `by`, which call sent it, the first 16 hex digits of the hash, made in the same way, of the name of its effect and the list of what the event keeps of its arguments; `from`, the log that sent it; `undo` and `undoArgs`, its `else`; and `then` and `thenArgs`, its `then`, when it has one. A write to a database adds `db`, the connection, and `sql`, the statement. `tenant`, in a program with a tenant, is the organisation it runs in |
+| `again` | `key` and `by`: a call that wrote something names a message sent before with the same arguments, which is not sent again, and is the last to have used the key. A call whose `by` is that of the last to use every key it names is that call made again, is answered as it was, and has no event |
+| `ran` | `seq` and `ord`: this event ran, or handed to another node, the job of `after` without a key that the event `seq` sent as its `job` `ord` |
 | `stop` | `name` and `args`: the job of `after` without a key, of that effect with those arguments, is not run |
 | `then` | The `then` of a message the event took, as `after` with a key: `name\|` and the message's key |
 | `forget` | `name` `forget`, `args` the person's `Id`, `at`, `key`, `hash`, `from`, and `node`, on a cluster, the node it is for: a forget sent to another log |
 | `forgot` | `args`: the people the call forgot, each their `Id`. It sends nothing: a server that opens the log knows from it who was forgotten, whether or not a stop left the root to say it |
 | `every` | `job`: the key of the job of `every` this event of the clock ran: the effect, ` every `, and its period in milliseconds, or the effect, ` at `, the minute of the day, ` in `, and the zone; and, of the second job of a program with one key, and each after, ` #2` and so on. A log written before format 6 says it only of a job at a time of day |
+
+An event of the clock written before format 6 does not say which job it ran: it ran those due of its effect with its arguments.
+
+Each argument in `args`, `undoArgs`, and `thenArgs` that a `personal` parameter of its effect takes is that person's value, and so is each personal field of a record in them; one whose effect keeps what it takes for a time is kept until the end of that time after `at`.
 
 A message is settled by the event that runs it, or an `ack`: its `gate` says the message's key. A message with a key and
 other arguments than one before it of that key is a conflict, and settled under `~`, the hash, `:`, and the key.
@@ -178,10 +186,27 @@ An `int` of a field of a version the program knows nothing of stays an `int`, an
 A `personal` value is written as `locked`: whose it is, and its bytes sealed with that person's key, or their key for
 the day it is cleared after. The seal is AES-256-GCM. The key is the SHA-256 of `skelpy personal value`, a byte 0, and
 the 32 bytes of the person's key; the additional data is the text of the key's subject, below; and the sealed bytes are
-the 12 bytes of the nonce, a new one for each value, the 16 bytes of the tag, and then the bytes of the value. A value
+the 12 bytes of the nonce, a new one for each value, the 16 bytes of the tag, and then the bytes of the value. A value of several people has the list of their `Id`s as its subject, in the order of their hex: its key is the SHA-256 of `skelpy people's value`, a byte 0, and the 64 hex digits of the key of each, in that order; the additional data is the text of each key's subject, joined with `+`; and it opens only while the key of every one is there, so a `forget` of any of them clears it. A value
 written before its subject was known, whose subject is `none`, has no key, and is kept as it is. A value
 whose key is gone, as `forget` deletes it, is read as `forgotten`. One whose key is there and which does not open is
 damage, and the log is not read.
+
+### A call kept as it was
+
+A build before format 6 wrote what a call was given, gave back, and was answered as they came, but an argument that one
+of its writes named. A log of an earlier format, when the program that opens it to write says something is personal or
+the log has a key, is written again whole, once, in a store beside it that takes its place as [a copy put
+back](#a-copy-put-back) does, with a salt and a chain of its own and a root of this format:
+
+- the people of an event are the subjects of every value in it, and its `args`, its `result`, and each `answer` are
+  written as theirs; an event that holds a value whose key is gone has them `forgotten`;
+- what an event sends is written with the values its effect takes as personal, by the program that opens the log, as
+  their person's, and the `hash` of its message made again;
+- the key of a message that holds a text of a person's is written as the effect, `|x:`, and 32 random hex digits, the
+  same in the `gate` of each event that says it;
+- an event of the clock is given its `ran`, or a `stop`, for the jobs it ran.
+
+A log no person's value is in stays as it was, and so does one that is only read.
 
 ## A person who came
 
@@ -273,7 +298,7 @@ they look up. `SKN1`, `53 4B 4E 31`, then `n`, the segment's first frame, and ho
 for each stretch of 256 entries, the hash of its first, a `u64`; then the entries, each a hash and the `seq` of an event,
 two `u64`s, in the order of the hashes and then of the events, each once. An event is found by the FNV-1a hash of 64
 bits, offset basis `0xcbf29ce484222325` and prime `0x100000001b3`, of the bytes of: `c` and the hex of its `caller`; for
-each name it writes, `w` and the name as the event holds it; of a name it writes whole, `W` and the name; and of a name it
+each name it writes, `w` and the name as the event holds it; of a name it writes whole, `W` and the name; `p` and the hex of each person whose value it holds, wherever in it; and of a name it
 writes by its rows, for each row, `r`, the name, a byte 0, and the row's `id` as `why` writes it, or `W` and the name
 when that `id` is sealed. Two things may have one hash: a reader holds each event it finds to what it looks for.
 
@@ -419,14 +444,15 @@ What a log remembers of each key a message was sent with or taken by, for a year
 it was sent or taken in: in that time the same key with the same arguments is the same message, which is not sent again
 and runs once, and with others it is a conflict; after it, the key is a new one. `sent` is a map by the name a key starts
 with, what comes before its first `|`, or no text for a key without one; a conflict's key, `~<hash>:<key>`, is under the
-name of the key it holds. Each value is `Bytes`, 29 for each key, in the order of the first 16:
+name of the key it holds. Each value is `Bytes`, 37 for each key, in the order of the first 16:
 
 | Bytes | What |
 | --- | --- |
 | 0 | The first 16 bytes of the SHA-256 of the rest of the key, from its first `\|` on, after `~<hash>:` in a conflict's |
 | 16 | The first 8 bytes of the hash of the arguments it was sent with; 0 when it was only taken |
-| 24 | The last hour it was sent or taken in, counted from 1970, a `u32` |
-| 28 | 1 when it was sent from this log, 2 when it was taken, 3 when both |
+| 24 | The 8 bytes of the `by` of the call that used it last; 0 when none is known |
+| 32 | The last hour it was sent or taken in, counted from 1970, a `u32` |
+| 36 | The sum of 1 when it was sent from this log, 2 when it was taken, and 4 when the call that used it last is known |
 
 A checkpoint of a format before 6 does not say when, and a reader takes each as of its `time`.
 
@@ -481,4 +507,4 @@ only, and took over a lock whose process was gone.
 | 3 | The salt, which makes a frame sum right in its place only; the people's keys kept in the log, and their values as they are |
 | 4 | Each person's value sealed with their key, which is kept apart, in the keys; a value kept for a time sealed with the key of its day |
 | 5 | The archive of a store, sealed by its chain, which the root anchors |
-| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md), and the kinds of time and of data, bytes 20 to 27: a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tuple, a map, and a set, whose earlier times are whole numbers ([how they are read](#the-times-of-a-log-written-before)); the people of the devices as frames; the kinds in the root; the first event a key seals; and what a checkpoint says of its format, of the hours calls were answered in, and of the messages sent. A build writes a log in it from the first event it writes there, and a build of an earlier format then refuses the log as newer |
+| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md), and the kinds of time and of data, bytes 20 to 27: a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tuple, a map, and a set, whose earlier times are whole numbers ([how they are read](#the-times-of-a-log-written-before)); the people of the devices as frames; the kinds in the root; the first event a key seals; and what a checkpoint says of its format, of the hours calls were answered in, and of the messages sent; what a call was given, gave back, and was answered kept as the values of the people it wrote of, which a log written before is written again for ([how](#a-call-kept-as-it-was)); and the job each event of the clock ran. A build writes a log in it from the first event it writes there, and a build of an earlier format then refuses the log as newer |

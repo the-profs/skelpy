@@ -9,6 +9,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{Global, Hooks, Names, Site, Stop, Totalled};
 use skelpy_core::log::event::record;
+use skelpy_core::value::number::Number;
 use skelpy_core::value::{Personal, Rec, Value};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -627,20 +628,19 @@ impl Hooks for Server<'_> {
     }
 
     fn on_aggregate(&mut self, total: &Totalled, rows: &[Value], each: &[Value]) {
-        // The rows that went into a sum or a count; every row a mean reads moves it, a zero too. Each is known by a
+        // The rows that went into a sum or a count; every row a mean reads moves it, a zero too, and one whose value was
+        // forgotten moves nothing. Each is known by a
         // hash in which a person's values are sealed when a `declassify` asks for them, and not before, since most
         // aggregates are never released.
         let counted: Vec<Value> = rows
             .iter()
             .zip(each)
-            .filter(|(_, value)| {
-                total.mean
-                    || match value {
-                        Value::Bool(held) => *held,
-                        Value::Int(n) => *n != 0,
-                        Value::Money { amount, .. } => *amount != 0,
-                        _ => true,
-                    }
+            .filter(|(_, value)| match value {
+                Value::Forgotten => false,
+                _ if total.mean => true,
+                Value::Bool(held) => *held,
+                Value::Money { amount, .. } | Value::Duration(amount) => *amount != 0,
+                number => Number::of_value(number).is_none_or(|kind| kind.zero() != **number),
             })
             .map(|(row, _)| row.clone())
             .collect();

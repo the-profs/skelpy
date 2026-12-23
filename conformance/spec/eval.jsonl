@@ -98,6 +98,10 @@
 {"file":"flows/command/numbers/numbers.sky","shared":"limits","value":"060300000013000000000000f03f130000000000000440130000000000408f40"}
 {"file":"flows/command/numbers/numbers.sky","pure":"crc","args":["0600000000"],"value":"1182ffff"}
 {"file":"flows/command/operator/app.sky","shared":"count","value":"020000000000000000"}
+{"file":"flows/command/options/forgotten.sky","shared":"people","value":"0600000000"}
+{"file":"flows/command/options/forgotten.sky","shared":"before","value":"020000000000000000"}
+{"file":"flows/command/options/forgotten.sky","shared":"years","value":"020000000000000000"}
+{"file":"flows/command/options/forgotten.sky","shared":"eldest","value":"020000000000000000"}
 {"file":"flows/command/options/options.sky","shared":"orders","value":"0600000000"}
 {"file":"flows/command/options/options.sky","shared":"admins","value":"1a00000000"}
 {"file":"flows/command/options/options.sky","shared":"seen","value":"06020000000913000000000000f03f00"}
