@@ -11,7 +11,7 @@
 
 use super::expr::{is_database, second_statement};
 use super::library::{Method, Takes, asked, gives, is_asked, library};
-use super::personal::personal_access;
+use super::personal::{personal_access, personal_of};
 use super::program::{Program, WindowName};
 use super::pure::pure_reads;
 use super::replica::replica_record;
@@ -1189,11 +1189,17 @@ impl<'a> Checker<'a> {
         let mut scope = self.globals();
         if let Some(record) = self.prog.record(record) {
             for field in &record.fields {
-                let t = self.declared(&field.ty);
+                let t = self.row_field(field);
                 scope.set(field.name.clone(), t);
             }
         }
         scope
+    }
+
+    // A field of a row as a name: a personal one is its person's, someone the row does not say is the caller.
+    fn row_field(&mut self, field: &ast::Field) -> Ty {
+        let t = self.declared(&field.ty);
+        if field.personal.is_some() { t.personal(Whose::Other) } else { t }
     }
 
     fn param_scope(&mut self, params: &[Param], scope: &Scope) -> Scope {
@@ -1416,7 +1422,7 @@ impl<'a> Checker<'a> {
             // A row's own fields are what the condition names. The caller and the parameters stay what they are.
             for field in &record.fields {
                 if field.name != "caller" && !flow.params.iter().any(|param| param.name == field.name) {
-                    let t = self.declared(&field.ty);
+                    let t = self.row_field(field);
                     scope.set(field.name.clone(), t);
                 }
             }
@@ -2327,6 +2333,15 @@ impl<'a> Checker<'a> {
             .iter()
             .map(|child| self.types.get(&child.id).map(|t| t.marks.clone()).unwrap_or_default())
             .collect();
+        // What a record holds in a person's field is theirs there, and the record itself is no one's: it is read, shown,
+        // and forgotten by its fields.
+        if let ExprKind::Record { name, fields } = &e.kind {
+            for (field, marks) in fields.iter().zip(&mut from) {
+                if personal_of(prog, Some(name), &field.name) == Some(true) {
+                    marks.personal = None;
+                }
+            }
+        }
         if let ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } = &e.kind
             && prog.pures.contains(name)
         {

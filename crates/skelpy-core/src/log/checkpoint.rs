@@ -156,6 +156,10 @@ fn job(job: &PendingJob) -> Value {
     if let Some(tenant) = &job.tenant {
         fields.push(("tenant", tenant.clone()));
     }
+    if let Some((seq, ord)) = job.sent {
+        fields.push(("seq", Value::Int(seq)));
+        fields.push(("ord", Value::Int(ord)));
+    }
     record(fields)
 }
 
@@ -169,6 +173,10 @@ fn job_of(value: &Value) -> PendingJob {
             _ => None,
         },
         tenant: value.field("tenant").cloned(),
+        sent: match (value.field("seq"), value.field("ord")) {
+            (Some(Value::Int(seq)), Some(Value::Int(ord))) => Some((*seq, *ord)),
+            _ => None,
+        },
     }
 }
 

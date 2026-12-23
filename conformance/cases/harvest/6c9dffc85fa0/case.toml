@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":14,\"col\":13,\"reason\":\"body is personal, and which rows a window gets would tell it something of it\",\"help\":\"filter by a field that is not personal, or in an effect behind its allow\",\"kind\":\"personal-leak\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":14,\"col\":13,\"reason\":\"body is personal, and which rows a window gets would tell it something of it\",\"help\":\"filter by a field that is not personal, or in an effect behind its allow, or, for the rows of the window's own person, filter by them first: where owner == caller and ...\",\"kind\":\"personal-leak\"}]}\n"

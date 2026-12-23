@@ -67,6 +67,9 @@ pub(crate) struct Session {
 pub(crate) struct Sessions {
     order: Vec<Option<(Arc<str>, Session)>>,
     at: Map<Arc<str>, usize>,
+    // The places of the windows on each screen, in their order, so the windows a window sees beside it are found
+    // without looking through those on the others.
+    on: Map<Arc<str>, std::collections::BTreeSet<usize>>,
 }
 
 impl Sessions {
@@ -82,7 +85,29 @@ impl Sessions {
 
     fn insert(&mut self, name: Arc<str>, session: Session) {
         self.at.insert(name.clone(), self.order.len());
+        self.on.entry(session.screen.clone()).or_default().insert(self.order.len());
         self.order.push(Some((name, session)));
+    }
+
+    /// A window on another screen, which is where the screen of one is changed.
+    fn moved(&mut self, name: &str, screen: &str) {
+        let Some(at) = self.at.get(name).copied() else { return };
+        let Some((_, session)) = self.order[at].as_mut() else { return };
+        if *session.screen == *screen {
+            return;
+        }
+        let was = std::mem::replace(&mut session.screen, screen.into());
+        self.left(&was, at);
+        self.on.entry(screen.into()).or_default().insert(at);
+    }
+
+    fn left(&mut self, screen: &str, at: usize) {
+        if let Some(places) = self.on.get_mut(screen) {
+            places.remove(&at);
+            if places.is_empty() {
+                self.on.remove(screen);
+            }
+        }
     }
 
     /// A window put in, in place of one of its name, after the others.
@@ -98,12 +123,16 @@ impl Sessions {
 
     fn remove(&mut self, name: &str) {
         let Some(at) = self.at.remove(name) else { return };
-        self.order[at] = None;
+        if let Some((_, session)) = self.order[at].take() {
+            self.left(&session.screen, at);
+        }
         // The places of the windows that closed are given back once they are half of them.
         if self.order.len() > 16 && self.at.len() * 2 < self.order.len() {
             self.order.retain(Option::is_some);
-            for (at, (name, _)) in self.order.iter().flatten().enumerate() {
+            self.on.clear();
+            for (at, (name, session)) in self.order.iter().flatten().enumerate() {
                 self.at.insert(name.clone(), at);
+                self.on.entry(session.screen.clone()).or_default().insert(at);
             }
         }
     }
@@ -111,6 +140,12 @@ impl Sessions {
     /// The windows, in the order they opened.
     pub(crate) fn named(&self) -> impl Iterator<Item = (&Arc<str>, &Session)> {
         self.order.iter().flatten().map(|(name, session)| (name, session))
+    }
+
+    /// The windows on a screen, in the order they opened.
+    pub(crate) fn on_screen(&self, screen: &str) -> impl Iterator<Item = (&Arc<str>, &Session)> {
+        let places = self.on.get(screen).into_iter().flatten();
+        places.filter_map(|at| self.order[*at].as_ref()).map(|(name, session)| (name, session))
     }
 
     /// The window opened last on this node, which a test's line without `as` is: a window of another node is not one.
@@ -318,13 +353,13 @@ impl World {
                 tenant: state.tenant.clone(),
             });
         }
-        state.screen = screen.into();
         state.args = args;
         state.tenant = into;
         state.locals = locals;
         state.presence = presence;
-        self.screen = screen.into();
         self.screen_args = state.args.clone();
+        self.st.sessions.moved(session, screen);
+        self.screen = screen.into();
         Ok(true)
     }
 

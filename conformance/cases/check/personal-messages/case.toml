@@ -1,0 +1,26 @@
+about = "what an effect writes as a person's goes in a message as theirs, and is never its key, whatever it went through on the way: another effect, an effect's result, or the answer of another system"
+
+[[step]]
+run = ["check", "key.sky"]
+exit = 1
+stderr = "error: name is written as a person's, and is the key of a message, which the log keeps as it is\n  --> key.sky:18:24\n   |\n18 |   after 1.s bump() key name else bump()\n   |                        ^^^^\n   = help: key the message by an Id: let attempt = Id.new(), and key attempt\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "plain.sky"]
+exit = 1
+stderr = "error: name is written as a person's, and goes to say in a message, which the log keeps as it is\n  --> plain.sky:23:17\n   |\n23 |   after 1.s say(\"hello {name}\")\n   |                 ^\n   = help: say whose it is where say takes it: say(who: Id, personal what of who: Text)\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "answer.sky"]
+exit = 1
+stderr = "error: the answer of crm.get is written as a person's, and goes to say in a message, which the log keeps as it is\n  --> answer.sky:20:17\n   |\n20 |   after 1.s say(said)\n   |                 ^^^^\n   = help: say whose it is where say takes it: say(who: Id, personal what of who: Text)\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "filed_later.sky"]
+exit = 1
+stderr = "error: file writes name as a person's, and takes it in a message, which the log keeps as it is\n  --> filed_later.sky:17:23\n   |\n17 |   after 1.s file(who, name)\n   |                       ^^^^\n   = help: say whose it is where file takes it: file(who: Id, personal name of who: Text)\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "callers.sky"]
+exit = 1
+stderr = "error: a message runs as the clock, and file takes name as its caller's\n  --> callers.sky:17:18\n   |\n17 |   after 1.s file(name)\n   |                  ^^^^\n   = help: name the person: file(who: Id, personal name of who: ...)\n   = see: skelpy explain personal-leak\n"

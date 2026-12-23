@@ -259,12 +259,21 @@ fn history(st: &State) -> Value {
     record(vec![("empty", Value::Bool(st.log.is_empty())), ("last", last), ("names", Value::List(names.into()))])
 }
 
-/// What `declassify` keeps: the rows each aggregate read, by the expression, the rows of each release by its line,
-/// each `key:value`, the hash of the key the row answers to and of its value, and when each collection was last
-/// released.
+/// What an aggregate read, for a `declassify` of it: the collection, what it adds up, the rows that went into it, and
+/// whether one of them makes more than half of it.
+pub(crate) struct Aggregated {
+    collection: String,
+    shown: String,
+    rows: Vec<Value>,
+    dominated: bool,
+}
+
+/// What `declassify` keeps: what each aggregate read, by the expression; the rows of each release by its collection and
+/// what it added up, `people@<hash>`, each row `key:value`, the hash of the key it answers to and of its value; and when
+/// each collection was last released.
 #[derive(Default)]
 pub(crate) struct Releases {
-    pub(crate) aggregates: HashMap<u32, (String, Vec<Value>)>,
+    pub(crate) aggregates: HashMap<u32, Aggregated>,
     pub(crate) past: HashMap<String, Vec<HashSet<String>>>,
     pub(crate) at: HashMap<String, i64>,
 }
@@ -342,6 +351,24 @@ fn differ(now: &HashMap<&str, &str>, before: &HashSet<String>) -> usize {
         return gone.max(come);
     }
     (before.len() - same) + (now.len() - both)
+}
+
+// Whether one of the values of a total makes more than half of it: of amounts and numbers, by their size; a count is
+// of rows that each count one.
+fn dominated(each: &[Value]) -> bool {
+    #[allow(clippy::cast_precision_loss)]
+    let size = |value: &Value| match value.reveal() {
+        Value::Int(n) | Value::Duration(n) | Value::Money { amount: n, .. } => (*n as f64).abs(),
+        Value::Bool(held) => f64::from(u8::from(*held)),
+        number => number.show().parse::<f64>().map_or(0.0, f64::abs),
+    };
+    let (mut most, mut all) = (0.0_f64, 0.0_f64);
+    for value in each {
+        let size = size(value);
+        most = most.max(size);
+        all += size;
+    }
+    most * 2.0 > all
 }
 
 /// What only the server does, for an evaluation.
@@ -617,7 +644,13 @@ impl Hooks for Server<'_> {
             })
             .map(|(row, _)| row.clone())
             .collect();
-        self.rel.aggregates.insert(total.site.id, (total.collection.clone(), counted));
+        let of = Aggregated {
+            collection: total.collection.clone(),
+            shown: total.shown.clone(),
+            rows: counted,
+            dominated: dominated(each),
+        };
+        self.rel.aggregates.insert(total.site.id, of);
     }
 
     fn declassify(&mut self, site: &Site, least: usize, value: Value) -> Result<Value, Stop> {
@@ -629,9 +662,14 @@ impl Hooks for Server<'_> {
         if !matches!(self.turn.declassify, Value::None) {
             return Err(halt("quota"));
         }
-        let Some((collection, counted)) = self.rel.aggregates.get(&site.id) else { return Err(halt("forbidden")) };
-        let collection = collection.clone();
-        let key = format!("{collection}@{}:{}", site.span.line, site.span.col);
+        let Some(of) = self.rel.aggregates.get(&site.id) else { return Err(halt("forbidden")) };
+        // A total that one row makes most of says nearly that row's value, however many others are in it.
+        if of.dominated {
+            return Err(halt("too_few"));
+        }
+        let (collection, counted) = (of.collection.clone(), &of.rows);
+        // A release is known by what it adds up and not by its line, which moves when the program is edited.
+        let key = format!("{collection}@{}", &skelpy_core::hash::sha256_hex(of.shown.as_bytes())[..32]);
         // Each row once, by the key it answers to, with the hash of its value, in the order the aggregate read them.
         let mut contributors: Vec<String> = Vec::with_capacity(counted.len());
         let mut seen: HashMap<String, usize> = HashMap::with_capacity(counted.len());
@@ -648,14 +686,20 @@ impl Hooks for Server<'_> {
         if contributors.len() < least {
             return Err(halt("too_few"));
         }
-        if let Some(earlier) = self.rel.past.get(&key) {
-            let now: HashMap<&str, &str> = contributors.iter().filter_map(|row| row.split_once(':')).collect();
-            if earlier.iter().any(|before| differ(&now, before) < least) {
+        // Every earlier release of the collection is compared, whatever it added up: two totals over rows that differ by few
+        // say those few by their difference. Two that add up something else of the very same rows do not differ by any.
+        let now: HashMap<&str, &str> = contributors.iter().filter_map(|row| row.split_once(':')).collect();
+        for (other, earlier) in &self.rel.past {
+            let same = *other == key;
+            if !same && other.rsplit_once('@').is_none_or(|(of, _)| *of != *collection) {
+                continue;
+            }
+            if earlier.iter().map(|before| differ(&now, before)).any(|rows| rows < least && (same || rows > 0)) {
                 return Err(halt("too_few"));
             }
         }
         if let Some(last) = self.rel.at.get(&collection)
-            && self.st.time - last < skelpy_core::bounds::DECLASSIFY_EVERY_MS
+            && self.st.now() - last < skelpy_core::bounds::DECLASSIFY_EVERY_MS
         {
             return Err(halt("quota"));
         }

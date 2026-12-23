@@ -21,9 +21,9 @@ effect leave() {
   forget caller
 }
 
-effect count_before(day: Date) locks people {
+effect count_before() locks people {
   allow anyone
-  let held = count(people) { p in p.born < day }
+  let held = count(people) { p in p.born < Date.of(2000, 1, 1) }
   before <- declassify(held)
 }
 
@@ -48,7 +48,7 @@ test "the others are counted once one of them is gone" {
   join(Date.of(1994, 1, 1), 5) as elena
   join(Date.of(1995, 1, 1), 6) as fabio
   leave() as anna
-  count_before(Date.of(2000, 1, 1)) as gaia
+  count_before() as gaia
   expect before == 5
   find_eldest() as gaia
   expect eldest == 2

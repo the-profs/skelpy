@@ -7,13 +7,13 @@ use super::scope::Mode;
 use super::surface::{Changes, merged, put};
 use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, Tell, Thrown, Touched, Turn, World};
 use skelpy_core::check::value_kind::argument_error;
-use skelpy_core::log::event::{CROSS, Event, apply_schedule, call_key, foreign_deliveries, record, text_of};
+use skelpy_core::log::event::{CROSS, Event, apply_schedule, call_key, foreign_deliveries, record, set_field, text_of};
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::value::list::List;
-use skelpy_core::value::personal::{Mark, seal_value, sealed};
-use skelpy_core::value::{Personal, Rec, Value, codec};
+use skelpy_core::value::personal::{Filed, Mark, is_of, redact, seal_value, sealed};
+use skelpy_core::value::{Rec, Value, codec};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -150,6 +150,24 @@ pub struct Woken {
     pub outcome: Outcome,
 }
 
+/// A call that waited when a person it was made by, or was given, was forgotten: it ends, and brings nothing of them
+/// back. What made it, the effect and what it was given, and the window and the id it is answered by.
+pub(crate) struct Ending {
+    origin: Origin,
+    effect: String,
+    args: Vec<Value>,
+    answer: Option<(Arc<str>, String)>,
+}
+
+/// What a forget leaves to do once its commit is made: the calls it ended while they waited, to be answered, and the
+/// tickets of what was asked of other systems when it was, since a service is asked to delete a person once each is
+/// answered: one that was on its way may bring it something of them.
+#[derive(Default)]
+pub(crate) struct Ended {
+    calls: Vec<Ending>,
+    pub(crate) trailing: std::collections::HashSet<u64>,
+}
+
 /// The answers of the calls a window gave an id, by who made each and its id, with when each was kept, the oldest first
 /// in `order`; the event of each that committed, so a call is never run twice; and the key and the id of the window's
 /// call now running.
@@ -209,6 +227,18 @@ impl World {
             meanwhile.push((ticket, answer));
             return;
         }
+        // What was on its way when a person was forgotten has arrived: the services may be asked to delete them.
+        let last = self.ended.trailing.remove(&ticket) && self.ended.trailing.is_empty();
+        self.answer_given(ticket, answer);
+        if last
+            && self.delivery.auto
+            && let Err(thrown) = self.deliver_crossings()
+        {
+            self.server_log(thrown.said().to_string());
+        }
+    }
+
+    fn answer_given(&mut self, ticket: u64, answer: Result<crate::outside::Answer, String>) {
         // A write is delivered with what it came to when the outbox is next delivered.
         if let Some(key) = self.writing.answered(ticket) {
             let written = match answer {
@@ -248,9 +278,13 @@ impl World {
         let outer_gate = std::mem::replace(&mut self.turn.gate_key, gate_key);
         let every = match &origin {
             Origin::Daily { key, .. } | Origin::Every(key) => Some(key.clone()),
-            _ => self.running_every.clone(),
+            _ => self.running.every.clone(),
         };
-        let outer_every = std::mem::replace(&mut self.running_every, every);
+        let job = match &origin {
+            Origin::Job(key) => self.job_of(key).map(super::clock::ran),
+            _ => None,
+        };
+        let outer_running = std::mem::replace(&mut self.running, super::clock::Running { every, job });
         self.made_by = origin.clone();
         self.rerun = Some(answers);
         self.parked = None;
@@ -258,7 +292,7 @@ impl World {
             self.call_asked(&call.effect, &call.as_, call.args, call.caller, Asked { keep: false, ..call.asked });
         self.rerun = None;
         self.made_by = Origin::Reply;
-        self.running_every = outer_every;
+        self.running = outer_running;
         self.turn.gate_key = outer_gate;
         self.given_tenant = outer;
         if self.parked.take().is_some() {
@@ -287,10 +321,10 @@ impl World {
                     return;
                 }
                 if let Some(place) = self.st.pending.iter().position(|job| super::clock::job_key(job) == key) {
-                    self.st.pending.remove(place);
+                    let job = self.st.pending.remove(place);
                     self.retries.remove(&key);
                     if !outcome.ok() {
-                        self.refused(effect, args, outcome, Vec::new());
+                        self.refused(effect, args, outcome, vec![super::clock::ran(&job)]);
                     }
                 }
             }
@@ -417,7 +451,7 @@ impl World {
             && let Some(saved) =
                 self.answers.memo.get(key).map(|(_, outcome)| outcome.clone()).or_else(|| self.answered_before(key))
         {
-            return Ok((saved, Kept::default()));
+            return Ok((given_back(saved), Kept::default()));
         }
         // A call sent again while it waits for another system is the same call: it is answered when that one ends, at
         // the window that sent it last, and the other system is not asked twice.
@@ -543,6 +577,23 @@ impl World {
             });
         }
         Ok(answer)
+    }
+
+    // The job of `after` a key is of, while it waits.
+    fn job_of(&self, key: &str) -> Option<&skelpy_core::log::event::PendingJob> {
+        self.st.pending.iter().find(|job| super::clock::job_key(job) == key)
+    }
+
+    // The answer a call was given, kept for its id as its event keeps it, `filed`; the outcomes that a call sent again
+    // would give the same.
+    fn remember_filed(&mut self, outcome: Outcome, filed: &Filed) -> Outcome {
+        if !filed.is_empty()
+            && let Outcome::Done(result) = &outcome
+        {
+            self.remember(Outcome::Done(filed.keep(result)));
+            return outcome;
+        }
+        self.remember(outcome)
     }
 
     // The answer a call was given, kept for its id; the outcomes that a call sent again would give the same.
@@ -867,6 +918,7 @@ impl World {
             self.refused_call(&code.name, caller);
             return Ok(self.remember(Outcome::Failed("forbidden".into())));
         }
+        self.file_params(at, args, caller);
         self.writes = Some(Vec::new());
         self.st.draft = Some(vec![None; c.shared.len()]);
         match self.run_stmts(&code.body, frame, as_, caller, Mode::Effect).and_then(|()| self.put_back()) {
@@ -885,7 +937,7 @@ impl World {
             // What it asked is done off the world, and the call is run again with the answer.
             Err(Thrown::Wait) => return Ok(Outcome::Waiting),
         }
-        let result = std::mem::take(&mut self.turn.result);
+        let result = self.sealed_result();
         let written = self.writes.clone().unwrap_or_default();
         let sent = std::mem::take(&mut self.turn.schedule);
         let mut schedule = self.stamped(sent, &written);
@@ -894,10 +946,15 @@ impl World {
             let then = self.stamped(vec![then], &written);
             schedule.splice(0..0, then);
         }
-        if let Some(job) = self.running_every.clone()
+        if let Some(job) = self.running.every.clone()
             && self.is_clock(caller)
         {
             schedule.push(super::clock::every_mark(&job));
+        }
+        if self.is_clock(caller)
+            && let Some(ran) = self.running.job.take()
+        {
+            schedule.push(ran);
         }
         let forgets = std::mem::take(&mut self.turn.forgets);
         let reads: Vec<Value> = self
@@ -937,10 +994,13 @@ impl World {
             commit;
         let c = self.c.clone();
         let code = &c.effects[at];
-        // A message with a key that was sent before with the same arguments is not sent again; a call whose every
-        // message was is answered as it was.
         self.sent.pass(self.st.now());
-        let mut keyed = 0;
+        let filed = std::mem::take(&mut self.turn.filed);
+        // A message with a key that was sent before with the same arguments is not sent again. The call that sent it made
+        // again, with what it was given, is the one it was, and is answered so: it writes nothing twice. Another call,
+        // which was given something else and names the same message, writes what it writes beside it.
+        let mut by = String::new();
+        let mut again = true;
         let mut duplicates: Vec<usize> = Vec::new();
         for (place, op) in schedule.iter().enumerate() {
             if text_of(op, "op") != "after" {
@@ -950,28 +1010,48 @@ impl World {
             if key.is_empty() {
                 continue;
             }
-            keyed += 1;
             let hash = match text_of(op, "hash") {
                 "" => self.hash_args(&op.field("args").map(|args| args.items().to_vec()).unwrap_or_default()),
                 hash => hash.to_string(),
             };
+            if by.is_empty() {
+                let given = Value::List(self.kept_args(at, args, &filed).into());
+                by = self.hash_args(&[Value::text(&*code.name), given])[..16].to_string();
+            }
             if self.sent.same(key, &hash) == Some(true) {
                 duplicates.push(place);
+                again &= self.sent.called_by(key, &by) != Some(false);
+            } else {
+                again = false;
             }
         }
-        if keyed > 0 && duplicates.len() == keyed {
+        if again && !duplicates.is_empty() {
             self.tells.truncate(tells_before);
-            return self.remember(Outcome::Done(result));
+            return self.remember_filed(Outcome::Done(result), &filed);
         }
-        for place in duplicates.into_iter().rev() {
-            schedule.remove(place);
+        for (place, op) in schedule.iter_mut().enumerate() {
+            if text_of(op, "op") != "after" || text_of(op, "key").is_empty() {
+                continue;
+            }
+            *op = if duplicates.contains(&place) {
+                record(vec![
+                    ("op", Value::text("again")),
+                    ("key", Value::text(text_of(op, "key"))),
+                    ("by", Value::text(by.as_str())),
+                ])
+            } else {
+                set_field(op, "by", Value::text(by.as_str()))
+            };
         }
         let added = schedule.iter().filter(|op| text_of(op, "op") == "after").count();
-        // Who sent what waits, by their hex, worked out only when anything waits or is sent.
-        let owner = if added > 0 || !self.st.pending.is_empty() { caller.key() } else { String::new() };
-        let waiting = self.st.pending.iter().filter(|job| job.owner.as_deref() == Some(owner.as_str())).count();
-        if waiting + added > AFTER_QUOTA {
-            return Outcome::Failed("quota".into());
+        // Who sent what waits, by their hex, worked out only when anything is sent. What the clock and the gates send is
+        // bounded by the program's own schedule, as their calls are, and waits beside it.
+        let owner = if added > 0 { caller.key() } else { String::new() };
+        if added > 0 && !self.is_clock(caller) && !self.is_gate(caller) {
+            let waiting = self.st.pending.iter().filter(|job| job.owner.as_deref() == Some(owner.as_str())).count();
+            if waiting + added > AFTER_QUOTA {
+                return Outcome::Failed("quota".into());
+            }
         }
         for id in &forgets {
             for op in self.forget_ops(id) {
@@ -981,6 +1061,12 @@ impl World {
         // The event says whom it forgot, so a stop between it and the checkpoint after it leaves them forgotten.
         if !forgets.is_empty() {
             schedule.push(skelpy_core::log::event::forgot_op(&forgets));
+        }
+        // A job without a key is known by its place among what this event sends.
+        for (place, op) in schedule.iter_mut().enumerate() {
+            if text_of(op, "op") == "after" && text_of(op, "key").is_empty() {
+                *op = set_field(op, "job", Value::Int(i64::try_from(place).unwrap_or(i64::MAX)));
+            }
         }
         // The last value written of each name, in the order the names were first written.
         let writes = self.writes.take().unwrap_or_default();
@@ -1053,8 +1139,15 @@ impl World {
             self.server_log(format!("patch is {bytes} bytes, above {most}, as {} commits", code.name));
             return Outcome::Rejected("unavailable".into());
         }
-        // What came back from the systems the call asked is kept in its event, which is bounded as what it writes is.
-        let answers = std::mem::take(&mut self.turn.answers);
+        // What came back from the systems the call asked is kept in its event, which is bounded as what it writes is; and
+        // it may be what the call wrote as a person's, so it is kept as theirs then.
+        let mut answers = std::mem::take(&mut self.turn.answers);
+        if !filed.is_empty() {
+            for answer in &mut answers {
+                let kept = filed.keep(answer.field("answer").unwrap_or(&Value::None));
+                *answer = set_field(answer, "answer", kept);
+            }
+        }
         let answers = if answers.is_empty() { Value::None } else { Value::List(answers.into()) };
         // A call that changed nothing has no event: the log holds what changed. What still needs an event is anything
         // done once: a job of the clock, a call through a gate, and a call that handed out an identity.
@@ -1089,7 +1182,7 @@ impl World {
             }
             self.surf.last_patch_bytes = 0;
             self.note_session(&code.name, None);
-            return self.remember(Outcome::Done(result));
+            return self.remember_filed(Outcome::Done(result), &filed);
         }
         self.st.seq += 1;
         let turn_time = self.st.turn_time.unwrap_or(0);
@@ -1099,8 +1192,8 @@ impl World {
             time: self.st.time,
             caller: caller.clone(),
             name: code.name.to_string(),
-            args: Value::List(self.mark_args(at, args, caller).into()),
-            result: result.clone(),
+            args: Value::List(self.kept_args(at, args, &filed).into()),
+            result: filed.keep(&result),
             reads: Value::List(reads.into()),
             writes: Value::Rec(Rec::sorted(logged)),
             schema: self.schema(),
@@ -1135,7 +1228,10 @@ impl World {
         };
         if !ops.is_empty() {
             let pending = std::mem::take(&mut *self.st.pending);
-            self.st.pending = apply_schedule(&ops, pending, Some(&owner)).into();
+            self.st.pending = apply_schedule(&ops, pending, Some(&owner), self.st.seq).into();
+        }
+        if ops.iter().any(|op| text_of(op, "op") == "stop") {
+            self.let_go_of_stopped();
         }
         // A commit that forgot has put its writes in the marks already, and cleared them since.
         self.note_event(Some(if forgets.is_empty() { &rewritten } else { &[] }));
@@ -1164,11 +1260,122 @@ impl World {
         self.surf.last_patch_bytes = bytes;
         // The rows of a root of a domain this commit took away go with it, in events that follow it at once.
         self.clear_dropped_now();
+        self.end_waiting();
         self.note_session(&code.name, None);
         if let Some(state) = self.st.sessions.get_mut(as_) {
             state.cursor = self.st.seq;
         }
-        self.remember(Outcome::Done(result))
+        self.remember_filed(Outcome::Done(result), &filed)
+    }
+
+    // What a call gives back, each person's value in it theirs, as a write of it would be.
+    fn sealed_result(&mut self) -> Value {
+        let result = std::mem::take(&mut self.turn.result);
+        if !self.c.personal {
+            return result;
+        }
+        self.note_filed(&result);
+        let c = &self.c;
+        seal_value(result, &|record, field| c.mark(record, field), Some(self.st.now()))
+    }
+
+    // The people whose values an effect says it is given.
+    fn file_params(&mut self, at: usize, args: &[Value], caller: &Value) {
+        let c = self.c.clone();
+        let params = &c.effects[at].params;
+        for (param, arg) in params.iter().zip(args) {
+            let Some(whose) = &param.personal else { continue };
+            // One a message brought says until when it is kept.
+            let until = if let Value::Personal(personal) = arg { personal.until } else { None };
+            if whose == "caller" {
+                self.turn.filed.add(caller, until);
+            } else if let Some(place) = params.iter().position(|other| *other.name == **whose)
+                && let Some(subject) = args.get(place)
+            {
+                self.turn.filed.add(subject.reveal(), until);
+            }
+        }
+    }
+
+    // A job that `stop` stopped while its call waited for another system does not go on when the answer comes.
+    fn let_go_of_stopped(&mut self) {
+        if self.in_flight.is_empty() {
+            return;
+        }
+        let waits: std::collections::HashSet<String> = self.st.pending.iter().map(super::clock::job_key).collect();
+        let stopped = |origin: &Origin| matches!(origin, Origin::Job(key) if !waits.contains(key));
+        self.suspended.retain(|_, held| !stopped(&held.origin));
+        self.waiters.retain(|held| held.resumed.as_ref().is_none_or(|resumed| !stopped(&resumed.origin)));
+        self.in_flight.retain(|key| waits.contains(key));
+    }
+
+    /// The calls that wait, for another system or behind another call, that these people made or that were given
+    /// something of theirs: each ends, since what it was given would bring them back.
+    pub(crate) fn end_calls_of(&mut self, people: &[Value]) {
+        let theirs = |call: &Waiter, by: Option<&Value>| {
+            let by = by.or(call.caller.as_ref());
+            by.is_some_and(|by| people.contains(by))
+                || call.args.iter().any(|arg| {
+                    arg.any(&|held| match held {
+                        Value::Personal(personal) => people.iter().any(|one| is_of(&personal.subject, one)),
+                        held => people.contains(held),
+                    })
+                })
+        };
+        self.ended.trailing.extend(self.suspended.keys());
+        let mut ended: Vec<(u64, Waiter, Origin)> = Vec::new();
+        let tickets: Vec<u64> =
+            self.suspended.iter().filter(|(_, held)| theirs(&held.call, Some(&held.by))).map(|(at, _)| *at).collect();
+        for ticket in tickets {
+            if let Some(held) = self.suspended.remove(&ticket) {
+                ended.push((ticket, held.call, held.origin));
+            }
+        }
+        ended.sort_unstable_by_key(|(ticket, _, _)| *ticket);
+        let windows: HashMap<Arc<str>, Value> =
+            self.st.sessions.named().map(|(name, state)| (name.clone(), state.id.clone())).collect();
+        let (mut waiting, mut behind) = (Vec::new(), Vec::new());
+        for call in std::mem::take(&mut self.waiters) {
+            if theirs(&call, windows.get(&call.as_)) {
+                behind.push(call);
+            } else {
+                waiting.push(call);
+            }
+        }
+        self.waiters = waiting;
+        let behind = behind.into_iter().map(|mut call| {
+            let origin = call.resumed.take().map_or(Origin::Reply, |resumed| resumed.origin);
+            (0, call, origin)
+        });
+        for (_, call, origin) in ended.into_iter().chain(behind) {
+            let args =
+                people.iter().fold(call.args, |args, person| args.into_iter().map(|arg| redact(arg, person)).collect());
+            self.ended.calls.push(Ending {
+                origin,
+                effect: call.effect,
+                args,
+                answer: call.asked.id.map(|id| (call.as_, id)),
+            });
+        }
+        // The answers kept for the calls that made no event, which no event clears.
+        for (_, outcome) in self.answers.memo.values_mut() {
+            if let Outcome::Done(value) = outcome {
+                for person in people {
+                    *value = redact(std::mem::take(value), person);
+                }
+            }
+        }
+    }
+
+    // The calls a forget ended are answered, and written refused when they are jobs, once its commit is made.
+    fn end_waiting(&mut self) {
+        for Ending { origin, effect, args, answer } in std::mem::take(&mut self.ended.calls) {
+            let outcome = Outcome::Rejected("unavailable".into());
+            self.ended(origin, &effect, args, &outcome);
+            if let Some((window, id)) = answer {
+                self.woken.push(Woken { window, id, outcome });
+            }
+        }
     }
 
     // A value sealed as the state keeps it: of a collection whose write says which rows it touched, those rows alone.
@@ -1211,43 +1418,12 @@ impl World {
         self.c.schema.clone()
     }
 
-    // The arguments as the log keeps them: a person's parameter as theirs, and a secret not at all.
-    fn mark_args(&self, at: usize, args: &[Value], caller: &Value) -> Vec<Value> {
+    // The arguments as the log keeps them: a secret not at all, and, of a call that wrote, sent, or gave back anything as a
+    // person's, each as every such person's, since any of them may have become it. The state is made again from what the
+    // call wrote, so nothing needs them open but the person's own copy of what they sent.
+    fn kept_args(&self, at: usize, args: &[Value], filed: &Filed) -> Vec<Value> {
         let params = &self.c.effects[at].params;
-        let mut logged = Vec::new();
-        for (param, arg) in params.iter().zip(args) {
-            if param.secret {
-                continue;
-            }
-            let subject = match &param.personal {
-                None => {
-                    // A parameter a write put in someone's personal field is kept as theirs.
-                    let Some(subject) = self.turn_filed(&param.name) else {
-                        logged.push(arg.clone());
-                        continue;
-                    };
-                    subject
-                }
-                Some(whose) if whose == "caller" => caller.clone(),
-                Some(whose) => params
-                    .iter()
-                    .position(|other| *other.name == **whose)
-                    .and_then(|place| args.get(place))
-                    .cloned()
-                    .unwrap_or(Value::None),
-            };
-            logged.push(Value::Personal(Arc::new(Personal {
-                subject,
-                value: arg.reveal().clone(),
-                until: None,
-                readers: Vec::new(),
-            })));
-        }
-        logged
-    }
-
-    fn turn_filed(&self, name: &str) -> Option<Value> {
-        self.turn.filed.iter().find(|(held, _)| held == name).map(|(_, subject)| subject.clone())
+        params.iter().zip(args).filter(|(param, _)| !param.secret).map(|(_, arg)| filed.keep(arg)).collect()
     }
 
     // After an event: the deliveries of other logs it took, the messages it sent and took, and the marks of the people
@@ -1314,6 +1490,7 @@ impl World {
         if !self.allowed(at, &frame, &caller)? {
             return Err(Thrown::halt("forbidden"));
         }
+        self.file_params(at, args, &caller);
         let c = self.c.clone();
         let code = &c.effects[at];
         let params: Vec<&str> = code.params.iter().map(|param| &*param.name).collect();
@@ -1351,6 +1528,14 @@ impl World {
     /// A window is told to go somewhere or go back when the call that tells it commits.
     pub(crate) fn tell(&mut self, told: Tell) {
         self.tells.push(told);
+    }
+}
+
+// The answer of a call as its caller is told it: the log keeps it as the values of the people the call wrote of.
+fn given_back(outcome: Outcome) -> Outcome {
+    match outcome {
+        Outcome::Done(Value::Personal(personal)) => Outcome::Done(personal.value.clone()),
+        other => other,
     }
 }
 

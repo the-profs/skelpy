@@ -1,0 +1,11 @@
+record Person {
+  id: Id
+  personal salary of id: Int
+}
+shared people: List[Person] = []
+export shared over = false
+shared n = 0
+effect above(who: Id, g: Int) -> Bool {
+  allow anyone
+  if people[who] is some(p) and p.salary > g { true } else { false }
+}

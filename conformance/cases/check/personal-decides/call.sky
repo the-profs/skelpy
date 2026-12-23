@@ -1,0 +1,15 @@
+record Person {
+  id: Id
+  personal salary of id: Int
+}
+shared people: List[Person] = []
+export shared over = false
+shared n = 0
+effect probe(who: Id, g: Int) {
+  allow anyone
+  if people[who] is some(p) and p.salary > g { deny() }
+}
+effect deny() {
+  allow anyone
+  reject "over"
+}

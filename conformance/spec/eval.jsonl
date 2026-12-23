@@ -1,4 +1,12 @@
 {"file":"check/a-program-that-compiles/app.sky","shared":"stock","value":"020500000000000000"}
+{"file":"check/personal-declassify/fine.sky","shared":"people","value":"0600000000"}
+{"file":"check/personal-declassify/fine.sky","shared":"total","value":"020000000000000000"}
+{"file":"check/personal-declassify/fine.sky","shared":"least","value":"026400000000000000"}
+{"file":"check/personal-legitimate/app.sky","shared":"people","value":"0600000000"}
+{"file":"check/personal-legitimate/app.sky","shared":"pays","value":"0600000000"}
+{"file":"check/personal-legitimate/app.sky","shared":"n","value":"020000000000000000"}
+{"file":"check/personal-legitimate/app.sky","shared":"total","value":"020000000000000000"}
+{"file":"check/personal-legitimate/shapes.sky","shared":"books","value":"0600000000"}
 {"file":"databases/sqlite/data/app.sky","shared":"done","value":"020000000000000000"}
 {"file":"databases/sqlite/data/app.sky","shared":"refused","value":"020000000000000000"}
 {"file":"flows/command/again/app.sky","shared":"lines","value":"0600000000"}
@@ -90,10 +98,6 @@
 {"file":"flows/command/numbers/numbers.sky","shared":"limits","value":"060300000013000000000000f03f130000000000000440130000000000408f40"}
 {"file":"flows/command/numbers/numbers.sky","pure":"crc","args":["0600000000"],"value":"1182ffff"}
 {"file":"flows/command/operator/app.sky","shared":"count","value":"020000000000000000"}
-{"file":"flows/command/options/forgotten.sky","shared":"people","value":"0600000000"}
-{"file":"flows/command/options/forgotten.sky","shared":"before","value":"020000000000000000"}
-{"file":"flows/command/options/forgotten.sky","shared":"years","value":"020000000000000000"}
-{"file":"flows/command/options/forgotten.sky","shared":"eldest","value":"020000000000000000"}
 {"file":"flows/command/options/options.sky","shared":"orders","value":"0600000000"}
 {"file":"flows/command/options/options.sky","shared":"admins","value":"1a00000000"}
 {"file":"flows/command/options/options.sky","shared":"seen","value":"06020000000913000000000000f03f00"}
@@ -733,6 +737,8 @@
 {"file":"flows/logs/numbers/after.sky","shared":"last","value":"020000000000000000"}
 {"file":"flows/logs/numbers/before.sky","shared":"readings","value":"0600000000"}
 {"file":"flows/logs/numbers/before.sky","shared":"last","value":"020000000000000000"}
+{"file":"flows/logs/plain/app.sky","shared":"people","value":"0600000000"}
+{"file":"flows/logs/plain/app.sky","shared":"n","value":"020000000000000000"}
 {"file":"flows/logs/sqlite/app.sky","shared":"notes","value":"0600000000"}
 {"file":"flows/logs/sqlite/app.sky","shared":"count","value":"020000000000000000"}
 {"file":"flows/logs/store/notes.sky","shared":"notes","value":"0600000000"}
@@ -857,6 +863,7 @@
 {"file":"harvest/02dc720a8a33/app.sky","shared":"total","value":"05000000000000000003000000455552"}
 {"file":"harvest/03736e2c45b4/app.sky","shared":"total","value":"020000000000000000"}
 {"file":"harvest/03e16c24f97f/app.sky","shared":"bookings","value":"0600000000"}
+{"file":"harvest/043e449d66c8/app.sky","shared":"pairs","value":"0600000000"}
 {"file":"harvest/04643c1220dd/app.sky","shared":"n","value":"020100000000000000"}
 {"file":"harvest/04c781656da1/app.sky","shared":"m","value":"020000000000000000"}
 {"file":"harvest/05e6f18cdf92/app.sky","shared":"total","value":"020000000000000000"}
@@ -884,6 +891,7 @@
 {"file":"harvest/0bef383ad26a/app.sky","shared":"stock","value":"020a00000000000000"}
 {"file":"harvest/0c5d2908e8ed/app.sky","shared":"bookings","value":"0600000000"}
 {"file":"harvest/0c9008e2dc33/app.sky","shared":"n","value":"020000000000000000"}
+{"file":"harvest/0d3fd9873d98/app.sky","shared":"notes","value":"0600000000"}
 {"file":"harvest/0d56255cd4d4/app.sky","shared":"members","value":"0600000000"}
 {"file":"harvest/0e5b65960df8/app.sky","shared":"n","value":"020000000000000000"}
 {"file":"harvest/0f49f5a31f51/app.sky","shared":"companies","value":"0600000000"}
@@ -1765,6 +1773,8 @@
 {"file":"harvest/4d2c3e9d5835/app.sky","shared":"orgs","value":"0600000000"}
 {"file":"harvest/4d2c3e9d5835/app.sky","shared":"members","value":"0600000000"}
 {"file":"harvest/4d2c3e9d5835/app.sky","shared":"items","value":"0600000000"}
+{"file":"harvest/4d8fe4874fc7/shop.sky","shared":"orders","value":"0600000000"}
+{"file":"harvest/4d8fe4874fc7/shop.sky","shared":"stock","value":"020500000000000000"}
 {"file":"harvest/4dcf69b64061/app.sky","shared":"orders","value":"0600000000"}
 {"file":"harvest/4e83546da7ad/app.sky","shared":"notes","value":"0600000000"}
 {"file":"harvest/4f46602452c5/draft.sky","shared":"n","value":"020000000000000000"}

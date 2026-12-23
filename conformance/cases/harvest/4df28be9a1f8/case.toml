@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":11,\"reason\":\"a personal condition cannot reject or tell\",\"kind\":\"personal-leak\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":60,\"reason\":\"a personal condition cannot reject or tell\",\"help\":\"mine == Note { id: other, body: \\\"guess\\\" } reads personal data: write a personal field of the same person, decide by what is not personal, publish a total with declassify, or let the person call the effect themselves\",\"kind\":\"personal-leak\"}]}\n"

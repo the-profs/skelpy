@@ -604,6 +604,26 @@ impl Store {
         Ok(index)
     }
 
+    /// Each frame after the root, in order, a segment read at a time.
+    ///
+    /// # Errors
+    /// When a segment does not read, or what `visit` says.
+    pub fn each_frame(&self, visit: &mut dyn FnMut(Value) -> Result<(), Trouble>) -> Result<(), Trouble> {
+        for segment in self.archived_segments()?.iter().chain(&self.segments) {
+            let bytes = fs::read(&segment.path)?;
+            let end = usize::try_from(segment.len).unwrap_or(usize::MAX).min(bytes.len());
+            let mut place = 12;
+            while place < end {
+                let Found::Frame(value, next) = read_frame(&bytes, place, self.salt.as_deref()) else {
+                    return damage(format!("unreadable log record at byte {place} of {}", segment.path.display()));
+                };
+                visit(value)?;
+                place = next;
+            }
+        }
+        Ok(())
+    }
+
     /// The events up to this number, in their order, read from the segments that hold them.
     ///
     /// # Errors

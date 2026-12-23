@@ -526,7 +526,7 @@ impl World {
         Some(changed)
     }
 
-    // What an event let out by `declassify`, kept by the line of the release, so a total after a restart still differs
+    // What an event let out by `declassify`, kept by its collection and what it added up, so a total after a restart still differs
     // by as many rows from every earlier one, and its collection is not released again sooner than it may be.
     pub(crate) fn note_release(&mut self, event: &Event) {
         let Some(Value::Text(key)) = event.declassify.field("key") else { return };
@@ -856,6 +856,7 @@ impl World {
         events: Vec<Event>,
     ) -> Result<(), Vec<String>> {
         let prog = self.prog.clone();
+        self.read_format = int_of(root, "format");
         let mut written: Vec<String> = events
             .iter()
             .filter_map(|event| match &event.writes {

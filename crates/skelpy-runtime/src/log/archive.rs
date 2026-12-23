@@ -8,7 +8,7 @@
 //! read, without its links, the first time something asks of a segment, and kept in memory as a summary. What looks at
 //! the log as evidence reads the chain whole and checks every link.
 
-use super::keys::{person_of, subject_of};
+use super::keys::{person_of, subjects_of};
 use super::store::{SEGMENT, Trouble};
 use crate::disk::{self, sync_dir};
 use skelpy_core::hash::Sha256;
@@ -293,19 +293,19 @@ impl Holds {
         let found = std::cell::RefCell::new(Vec::new());
         let _ = value.any(&|item| {
             if let Value::Locked(locked) = item {
-                found.borrow_mut().push((subject_of(&locked.subject, locked.until), locked.until));
+                found.borrow_mut().push((subjects_of(&locked.subject, locked.until), locked.until));
             }
             false
         });
-        for (subject, until) in found.into_inner() {
-            let Some(subject) = subject else { continue };
-            if until.is_some_and(|until| until <= now) || !holds(&subject) {
+        for (subjects, until) in found.into_inner() {
+            // A value of several people opens while each has a key.
+            if until.is_some_and(|until| until <= now) || !subjects.iter().all(|subject| holds(subject)) {
                 continue;
             }
             if let Some(until) = until {
                 self.until = Some(self.until.map_or(until, |was| was.min(until)));
             }
-            self.subjects.insert(subject);
+            self.subjects.extend(subjects);
         }
     }
 }

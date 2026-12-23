@@ -1190,17 +1190,23 @@ impl World {
         Ok(worked)
     }
 
-    // The other windows that a window sees in a presence: awake, at its place, and allowed on the screen they are on.
+    // The other windows that a window sees in a presence: awake, at its place, in its organisation, and allowed on the
+    // screen they are on. An organisation is a wall that `across` does not reach over: it is the other rows of a screen
+    // that it brings together, and not the other companies.
     fn others_here(&mut self, session: &str, on: &On, across: bool) -> Result<Vec<super::session::Session>, Thrown> {
-        let args = self.st.sessions.get(session).map(|state| state.args.clone()).unwrap_or_default();
+        let (args, tenant) = self
+            .st
+            .sessions
+            .get(session)
+            .map_or_else(Default::default, |state| (state.args.clone(), state.tenant.clone()));
         let others: Vec<(Arc<str>, super::session::Session)> = self
             .st
             .sessions
-            .named()
+            .on_screen(&on.name)
             .filter(|(other, state)| {
                 ***other != *session
                     && self.st.present.contains(&***other)
-                    && *state.screen == *on.name
+                    && state.tenant == tenant
                     && (across || state.args == args)
             })
             .map(|(name, state)| (name.clone(), state.clone()))

@@ -59,7 +59,7 @@ mod tests {
             ("args", Value::List(vec![Value::Int(at)].into())),
             ("at", Value::Int(at)),
         ]);
-        apply_schedule(&vec![forgot_op(&[]), after].into(), Vec::new(), None).remove(0)
+        apply_schedule(&vec![forgot_op(&[]), after].into(), Vec::new(), None, 1).remove(0)
     }
 
     #[test]

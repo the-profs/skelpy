@@ -1,0 +1,14 @@
+record Card {
+  id: Id
+  author: Id
+  note: Text
+}
+shared cards: List[Card] = []
+pure is_draft(id: Id) -> Bool { if cards[id] is some(c) { c.note == "draft" } else { false } }
+view Row(Card) {
+  allow anyone
+  id
+  author
+  note to author
+}
+flow drafts(cards) as Row limit 5 where is_draft(id)

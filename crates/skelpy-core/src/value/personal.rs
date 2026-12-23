@@ -8,6 +8,84 @@ use std::sync::Arc;
 /// A day, in milliseconds: a value kept for a time is cleared at the end of a day.
 pub const DAY: i64 = 86_400_000;
 
+/// Whether a value of this subject is a person's: theirs, or of several people of whom they are one.
+#[must_use]
+pub fn is_of(subject: &Value, person: &Value) -> bool {
+    match subject {
+        Value::List(people) => people.iter().any(|one| one == person),
+        one => one == person,
+    }
+}
+
+/// The people a subject names: one, or each of several.
+#[must_use]
+pub fn people_of(subject: &Value) -> Vec<&Value> {
+    match subject {
+        Value::List(people) => people.iter().collect(),
+        one => vec![one],
+    }
+}
+
+/// Whose values a call wrote, sent, or gave back as a person's, and the first end of a day one of them is kept until.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Filed {
+    people: Vec<Value>,
+    until: Option<i64>,
+}
+
+impl Filed {
+    /// A person's value filed, kept until the end of a day or for good. One whose subject is not a person yet is no
+    /// one's.
+    pub fn add(&mut self, subject: &Value, until: Option<i64>) {
+        for person in people_of(subject) {
+            if !matches!(person, Value::Id(_)) {
+                continue;
+            }
+            if !self.people.contains(person) {
+                self.people.push(person.clone());
+            }
+            self.until = match (self.until, until) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+        }
+    }
+
+    /// Whether nothing was filed.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.people.is_empty()
+    }
+
+    /// A value that may hold what is any of these people's, as all of theirs: it opens while the log holds the key of
+    /// each, so a forget of one, or the end of the first day one of the values is kept until, clears it. A value that
+    /// says nothing, and any when nothing was filed, stays as it is.
+    #[must_use]
+    pub fn keep(&self, value: &Value) -> Value {
+        if self.is_empty() || matches!(value, Value::None | Value::Forgotten) {
+            return value.clone();
+        }
+        // What the value itself holds of others is theirs too.
+        let mut people = self.people.clone();
+        people.extend(subjects(value).into_iter().filter(|one| !self.people.contains(one)));
+        let subject = match people.as_slice() {
+            [one] => one.clone(),
+            many => {
+                let mut many = many.to_vec();
+                many.sort_unstable_by_key(Value::key);
+                Value::List(many.into())
+            }
+        };
+        let value = match value {
+            Value::Personal(personal) if people_of(&personal.subject).into_iter().all(|one| people.contains(one)) => {
+                personal.value.clone()
+            }
+            other => other.clone(),
+        };
+        Value::Personal(Arc::new(Personal { subject, value, until: self.until, readers: Vec::new() }))
+    }
+}
+
 /// What the program says of a field of a record, as sealing a value asks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -82,7 +160,7 @@ fn sealed_field(
     let whose = fields.get(&subject).map_or(Value::None, |whose| whose.reveal().clone());
     let kept = if let Value::Personal(personal) = field { personal.until } else { None };
     let until = match (keep, now) {
-        (Some(keep), Some(now)) => Some(kept.unwrap_or_else(|| (now + keep + DAY - 1).div_euclid(DAY) * DAY)),
+        (Some(keep), Some(now)) => Some(kept.unwrap_or_else(|| day_after(now, keep))),
         _ => None,
     };
     if let Value::Personal(personal) = field
@@ -95,6 +173,38 @@ fn sealed_field(
     }
     let value = inner.unwrap_or_else(|| revealed.clone());
     Some(Value::Personal(Arc::new(Personal { subject: whose, value, until, readers: Vec::new() })))
+}
+
+/// Notes each person's value a call puts in a value now: a field of a person's that holds a value the state has not
+/// marked as theirs. One the call only carries, in a row it writes again, is marked already.
+pub fn note_filed(value: &Value, mark: &impl Fn(&str, &str) -> Mark, now: i64, filed: &mut Filed) {
+    match value {
+        Value::Rec(rec) => {
+            let ty = rec.ty();
+            for (key, field) in rec.iter() {
+                if let Some((name, _)) = ty
+                    && let Mark::Personal { subject, keep } = mark(name, key)
+                    && !matches!(field, Value::Personal(_) | Value::Forgotten)
+                {
+                    let whose = rec.get(&subject).map_or(&Value::None, |whose| whose.reveal());
+                    filed.add(whose, keep.map(|keep| day_after(now, keep)));
+                }
+                note_filed(field.reveal(), mark, now, filed);
+            }
+        }
+        Value::List(items) => items.iter().for_each(|item| note_filed(item, mark, now, filed)),
+        Value::Tuple(items) => items.iter().for_each(|item| note_filed(item, mark, now, filed)),
+        Value::Map(map) => map.iter().for_each(|(_, item)| note_filed(item, mark, now, filed)),
+        Value::Some(inner) => note_filed(inner, mark, now, filed),
+        Value::Personal(personal) => note_filed(&personal.value, mark, now, filed),
+        _ => {}
+    }
+}
+
+/// The end of the day a value written at `now` and kept for `keep` is cleared at.
+#[must_use]
+pub fn day_after(now: i64, keep: i64) -> i64 {
+    (now + keep + DAY - 1).div_euclid(DAY) * DAY
 }
 
 /// The value with each person's value whose day has ended by `now` forgotten.
@@ -118,7 +228,7 @@ pub fn redact(value: Value, person: &Value) -> Value {
 
 fn redacted(value: &Value, person: &Value) -> Option<Value> {
     match value {
-        Value::Personal(personal) if personal.subject == *person => Some(Value::Forgotten),
+        Value::Personal(personal) if is_of(&personal.subject, person) => Some(Value::Forgotten),
         other => other.map_changed(&mut |child| redacted(child, person)),
     }
 }
@@ -129,8 +239,10 @@ pub fn subjects(value: &Value) -> Vec<Value> {
     fn walk(value: &Value, out: &mut Vec<Value>) {
         match value {
             Value::Personal(personal) => {
-                if matches!(personal.subject, Value::Id(_)) && !out.contains(&personal.subject) {
-                    out.push(personal.subject.clone());
+                for person in people_of(&personal.subject) {
+                    if matches!(person, Value::Id(_)) && !out.contains(person) {
+                        out.push(person.clone());
+                    }
                 }
                 walk(&personal.value, out);
             }
@@ -195,7 +307,9 @@ fn walk_marks<'a>(value: &'a Value, rows: &mut Vec<&'a Value>, domain: &str, vis
     match value {
         Value::Personal(personal) => {
             let place = rows.iter().fold(domain.to_string(), |place, id| format!("{place}:{}", id.reveal().key()));
-            visit(personal.subject.key(), place);
+            for person in people_of(&personal.subject) {
+                visit(person.key(), place.clone());
+            }
             walk_marks(&personal.value, rows, domain, visit);
         }
         Value::List(items) => {

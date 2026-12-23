@@ -29,6 +29,7 @@ mod stmt;
 mod surface;
 mod tenant;
 mod test;
+mod upgrade;
 pub mod window;
 
 pub use call::{Kept, Outcome, Woken};
@@ -47,7 +48,7 @@ use skelpy_core::log::event::{Event, args_hash};
 use skelpy_core::log::outbox::Outbox;
 use skelpy_core::log::sent::Sent;
 use skelpy_core::log::times::undated;
-use skelpy_core::value::personal::{Forgotten, Marks};
+use skelpy_core::value::personal::{Forgotten, Marks, people_of};
 use skelpy_core::value::{Value, codec};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -126,8 +127,8 @@ impl From<Stop> for Thrown {
 }
 
 /// What a call keeps while it runs, put aside for a call it makes and put back after: the shared names it read, what
-/// it sends, what `declassify` let out, the people it forgets, the parameters a write filed under a person, what it
-/// gives back, and the key of the gate it came through.
+/// it sends, what `declassify` let out, the people it forgets, the people whose values it writes, sends, or gives back,
+/// what it gives back, and the key of the gate it came through.
 #[derive(Default)]
 pub(crate) struct Turn {
     reads_on: bool,
@@ -135,7 +136,7 @@ pub(crate) struct Turn {
     schedule: Vec<Value>,
     declassify: Value,
     forgets: Vec<Value>,
-    filed: Vec<(String, Value)>,
+    filed: skelpy_core::value::personal::Filed,
     // What came back from each system the call asked, in the order it asked, which its event keeps.
     answers: Vec<Value>,
     result: Value,
@@ -433,8 +434,8 @@ pub struct World {
     dropping: Option<Vec<(usize, Value)>>,
     // How many times each job of `after` that could not run was tried.
     retries: HashMap<String, u32>,
-    // The job of `every` that the clock is running now, so its event says which job it is.
-    running_every: Option<String>,
+    // The job the clock is running now, so its event says which job it is.
+    running: clock::Running,
     // The commits of one pass of the clock are one change to the people watching.
     carrying: bool,
     // The time the clock's pass is at, which the events it makes are stamped with.
@@ -450,6 +451,8 @@ pub struct World {
     suspended: HashMap<u64, call::Suspended>,
     asks: Vec<(u64, crate::outside::Ask)>,
     tickets: u64,
+    // The calls a forget ended while they waited, and what was on its way to other systems when it did.
+    ended: call::Ended,
     // The writes a server sent off the world, and what each came to once answered.
     writing: crossing::Flying,
     written: HashMap<String, Result<crate::outside::Written, (String, bool)>>,
@@ -503,6 +506,8 @@ pub struct World {
     // The records whose fields the header of the log being read does not say, whose rows are held to the record as they
     // are read.
     unsaid_rows: HashSet<String>,
+    // The format of the log the world was read from; the last of one it began.
+    read_format: i64,
     // Whether commits are held for the server's turn, to share one wait for the disk.
     holding: bool,
     // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
@@ -587,7 +592,7 @@ impl World {
             closing: None,
             dropping: None,
             retries: HashMap::new(),
-            running_every: None,
+            running: clock::Running::default(),
             carrying: false,
             due_now: None,
             answers: call::Answers::default(),
@@ -596,6 +601,7 @@ impl World {
             suspended: HashMap::new(),
             asks: Vec::new(),
             tickets: 0,
+            ended: call::Ended::default(),
             writing: crossing::Flying::default(),
             written: HashMap::new(),
             rerun: None,
@@ -623,6 +629,7 @@ impl World {
             disk_failed: None,
             unmigrated: None,
             unsaid_rows: HashSet::new(),
+            read_format: skelpy_core::log::event::LOG_FORMAT,
             holding: false,
             forgetting: Vec::new(),
             redacted: Vec::new(),
@@ -777,7 +784,9 @@ pub(crate) fn hash_args(keys: &mut Keys, args: &[Value], at: i64) -> String {
     });
     let seal = |value: &Value| -> Value {
         let Value::Personal(personal) = value else { return value.clone() };
-        let key = sealed.get(&personal.subject.key()).map_or("", String::as_str);
+        // A value of several people is hashed with the keys of each, in their order.
+        let key: String =
+            people_of(&personal.subject).iter().filter_map(|one| sealed.get(&one.key()).map(String::as_str)).collect();
         let value = undated(&personal.value);
         let bytes = codec::encode(value.as_ref().unwrap_or(&personal.value)).unwrap_or_default();
         let tag = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes()), &bytes);
@@ -789,7 +798,7 @@ pub(crate) fn hash_args(keys: &mut Keys, args: &[Value], at: i64) -> String {
 fn collect_subjects(values: &[Value], visit: &mut impl FnMut(String)) {
     fn walk(value: &Value, visit: &mut impl FnMut(String)) {
         match value {
-            Value::Personal(personal) => visit(personal.subject.key()),
+            Value::Personal(personal) => people_of(&personal.subject).iter().for_each(|one| visit(one.key())),
             Value::List(items) => items.iter().for_each(|item| walk(item, visit)),
             Value::Rec(rec) => rec.iter().for_each(|(_, item)| walk(item, visit)),
             Value::Tuple(items) => items.iter().for_each(|item| walk(item, visit)),

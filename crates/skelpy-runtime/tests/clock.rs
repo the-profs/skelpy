@@ -288,11 +288,11 @@ effect undo() {
     }
     assert_eq!(int(&world, "mails"), 2000);
     drop(world);
-    // What a checkpoint holds of each message is 29 bytes, where it held 160.
+    // What a checkpoint holds of each message is 37 bytes, where it held 160.
     let checkpoints = std::fs::read_dir(log.join("checkpoints")).expect("a folder");
     let sizes: Vec<u64> = checkpoints.map(|entry| entry.expect("an entry").metadata().expect("a file").len()).collect();
     let largest = sizes.into_iter().max().expect("a checkpoint");
-    assert!(largest < 2000 * 32 + 2000, "{largest} bytes");
+    assert!(largest < 2000 * 40 + 2000, "{largest} bytes");
     // After a restart, the same message is not sent again, and another under its key goes to its `else`.
     pass(300 * DAY);
     let mut world = served(text, &log);

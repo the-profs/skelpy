@@ -1,0 +1,10 @@
+record Person {
+  id: Id
+  personal salary of id: Int
+}
+shared people: List[Person] = []
+pure rich(who: Id) -> Bool { if people[who] is some(p) { p.salary > 100 } else { false } }
+view Row(Person) {
+  allow rich(id)
+  id
+}

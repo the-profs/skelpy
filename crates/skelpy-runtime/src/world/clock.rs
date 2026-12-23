@@ -6,7 +6,7 @@ use super::compile::Compiled;
 use super::scope::Mode;
 use super::{Outcome, Thrown, World};
 use crate::world::call::Rewritten;
-use skelpy_core::log::event::{Event, PendingJob, record};
+use skelpy_core::log::event::{Event, PendingJob, ran_mark, record};
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::value::personal::clear_ended;
 use skelpy_core::value::{Rec, Value};
@@ -60,6 +60,28 @@ pub(crate) fn jobs(c: &Compiled, time: i64) -> Vec<EveryJob> {
             EveryJob { at_job, at: next_every(c, at_job, time), key, daily: job.daily.is_some(), placed: false }
         })
         .collect()
+}
+
+/// The job the clock is running: of `every`, its key, and of `after`, what its event says of it.
+#[derive(Default)]
+pub(crate) struct Running {
+    pub(crate) every: Option<String>,
+    pub(crate) job: Option<Value>,
+}
+
+/// What the event that runs a job of `after` says of it: which it was, by the event that scheduled it and its place; and
+/// of one written before events said it, that the jobs of its effect and its arguments are done.
+pub(crate) fn ran(job: &PendingJob) -> Value {
+    job.sent.map_or_else(
+        || {
+            record(vec![
+                ("op", Value::text("stop")),
+                ("name", Value::text(job.name.as_str())),
+                ("args", Value::List(job.args.clone().into())),
+            ])
+        },
+        ran_mark,
+    )
 }
 
 /// What an event of the clock says when it is a run of a job of `every`: which job, by its key.
@@ -193,7 +215,9 @@ impl World {
             let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(job.tenant.as_ref()));
             // On a server, a job whose call asks another system waits for it off the world, and stays a job until its
             // call ends.
+            self.running.job = Some(ran(&job));
             let outcome = self.clock_call(&job.name, job.args.clone(), super::call::Origin::Job(job_key(&job)));
+            self.running.job = None;
             self.given_tenant = outer;
             let Some(outcome) = outcome? else {
                 self.in_flight.insert(job_key(&job));
@@ -217,7 +241,7 @@ impl World {
                 self.st.pending.remove(place);
             }
             self.retries.remove(&job_key(&job));
-            self.refused(&job.name, job.args.clone(), &outcome, Vec::new());
+            self.refused(&job.name, job.args.clone(), &outcome, vec![ran(&job)]);
         }
         let c = self.c.clone();
         for place in 0..self.every.len() {
@@ -275,9 +299,9 @@ impl World {
         } else {
             super::call::Origin::Every(key.clone())
         };
-        self.running_every = Some(key.clone());
+        self.running.every = Some(key.clone());
         let outcome = self.clock_call(&job.name, args.clone(), origin);
-        self.running_every = None;
+        self.running.every = None;
         if let Some(outcome) = outcome?
             && daily
             && self.st.seq == before
@@ -456,8 +480,12 @@ impl World {
     }
 }
 
-// What a job of `after` is known by while it waits to be tried again: its effect, its arguments, and who sent it.
+// What a job of `after` is known by while it waits: the event that scheduled it and its place there; and one written
+// before events said it, its effect, its arguments, and who sent it.
 pub(crate) fn job_key(job: &PendingJob) -> String {
+    if let Some((seq, ord)) = job.sent {
+        return format!("{seq}:{ord}");
+    }
     let args: Vec<String> = job.args.iter().map(Value::key).collect();
     format!("{}\0{}\0{}", job.name, job.owner.as_deref().unwrap_or(""), args.join("\0"))
 }

@@ -155,7 +155,7 @@ fn a_checkpoint_of_before_is_read_with_its_times() {
     now.shared.insert("holds", list(vec![hold(1), hold(2)]));
     now.shared.insert("last", some(at(8)));
     now.shared.insert("total", Value::Int(1_766_488_320_000));
-    now.pending.push(PendingJob { name: "hold".into(), args: args(1), at: 5, owner: None, tenant: None });
+    now.pending.push(PendingJob { name: "hold".into(), args: args(1), at: 5, owner: None, tenant: None, sent: None });
     now.outbox.push(Crossing {
         intent: 1,
         ord: 0,
