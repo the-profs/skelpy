@@ -38,7 +38,7 @@ fn skelpy_in(dir: &std::path::Path, args: &[&str]) -> (bool, String, String) {
 
 #[test]
 fn a_backup_the_first_build_wrote_is_restored_into_the_store_and_its_people_keep_their_keys() {
-    let dir = std::env::temp_dir().join(format!("skelpy-restore-{}", std::process::id()));
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("restore");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a folder");
     let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/cases/flows/logs/sqlite");

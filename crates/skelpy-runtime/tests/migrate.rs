@@ -17,7 +17,7 @@ const FIRST: &str = "record Order {\n  id: Id\n  price: Int\n}\n\nshared orders:
 
 // A log of the first version, with anna's order of 5, in a folder of its own.
 fn written(name: &str) -> PathBuf {
-    let base = std::env::temp_dir().join(format!("skelpy-migrate-{name}-{}", std::process::id()));
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("migrate-{name}"));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("a folder");
     let path = base.join("app.sky.log");
@@ -135,7 +135,7 @@ effect touch(id: Id) {
 
 #[test]
 fn a_record_inside_a_row_goes_through_its_steps_before_the_row_goes_through_its_own() {
-    let base = std::env::temp_dir().join(format!("skelpy-migrate-nested-{}", std::process::id()));
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("migrate-nested");
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("a folder");
     let path = base.join("app.sky.log");

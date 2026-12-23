@@ -14,7 +14,7 @@ fn compiled(text: &str) -> Arc<Program> {
 }
 
 fn written(name: &str, program: &str, effect: &str, arg: Value) -> PathBuf {
-    let base = std::env::temp_dir().join(format!("skelpy-steps-{name}-{}", std::process::id()));
+    let base = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("steps-{name}"));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("a folder");
     let path = base.join("app.sky.log");
