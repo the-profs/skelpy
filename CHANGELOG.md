@@ -184,6 +184,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A node of a cluster read and held a body of up to 256 MiB before it looked at who sent it; and it let in any number of new people from one address.
 - A device signed out while a node was down stayed the person's there when the node that was asked stopped too; and a `forget` waited for a node that was down before it was sent to the others.
 - On a cluster, the rows a `shared` collection starts with were read once for each node.
+- A command waits for a log that a server opens or takes back, ten seconds at most ([the lock](docs/spec/log.md#the-lock)), where it said to try again; and one that looks who holds a log no longer stands in the way of a server that starts at that moment.
 
 ## [0.6.0] - 2026-12-17
 

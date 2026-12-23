@@ -310,6 +310,23 @@ fn a_server_takes_its_log_back_from_a_new_version_that_ended() {
     assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
 }
 
+// A command that finds the log held by one that does not answer yet, as a server that opens it, waits for it.
+#[test]
+fn a_command_waits_for_the_one_that_opens_the_log() {
+    let shop = Program::new(
+        "shared stock = 0\n\neffect set_stock(to: Int) -> Int {\n  allow anyone\n  stock <- to\n  to\n}\n",
+    );
+    assert_eq!(shop.call("set_stock", &["5"]), "5");
+    let lock = skelpy_runtime::log::lock::Lock::take(&shop.0.join("app.sky.log")).expect("the lock");
+    std::thread::scope(|scope| {
+        let called = scope.spawn(|| shop.call("set_stock", &["6"]));
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!called.is_finished(), "it waits");
+        drop(lock);
+        assert_eq!(called.join().expect("it ran"), "6");
+    });
+}
+
 // A node gives its log to a new version as any server does, and the other nodes find it where it was: what they send it
 // meanwhile waits.
 #[test]

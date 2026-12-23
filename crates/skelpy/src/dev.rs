@@ -3,13 +3,14 @@
 use crate::End;
 use crate::args::{Kind, Parsed, Usage, flag_value};
 use crate::check::{Wrong, compiled_from, entry_of, folder_of};
+use crate::operate::OPENS;
 use crate::watch::{Seen, Watched};
 use skelpy_core::check::program::Program;
 use skelpy_core::package::Tree;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::zones::{Zone, read_instant};
 use skelpy_runtime::disk::DiskTree;
-use skelpy_runtime::log::lock::holder;
+use skelpy_runtime::log::lock::serving;
 use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
 use skelpy_runtime::world::{Dev, Ids, World};
@@ -322,7 +323,7 @@ fn take_over(
     port: u16,
     open: impl Fn() -> Result<World, String>,
 ) -> Result<World, String> {
-    let Some(held) = holder(Path::new(log)) else { return open() };
+    let Some(held) = serving(Path::new(log), OPENS) else { return open() };
     let pid = held.pid;
     let (Some(control), Some(token), Some(held_port)) = (held.control, held.token, held.port) else {
         return Err(format!(

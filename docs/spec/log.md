@@ -503,7 +503,8 @@ A log has one writer. A store is held by the system's lock of its file `lock`, w
 process that holds it ends, however it ends; beside it, `holder`, readable by its owner only, says who holds it, in JSON: `pid`, the process that
 writes the log, and, for a server, `port` and `token`, where its operator route answers on this machine, and `control`,
 the port on which it gives the log to a new version. Another process that wants the log reads `holder` and asks that
-server. The first build kept the same JSON in `app.sky.log.lock`, made only if it was not there, readable by its owner
+server; a holder without a `port` opens the log, or writes to it, and is waited for, ten seconds at most. A process that
+only looks whether the log is held takes the system's lock shared, a moment, and writes nothing. The first build kept the same JSON in `app.sky.log.lock`, made only if it was not there, readable by its owner
 only, and took over a lock whose process was gone.
 
 ## The formats

@@ -11,7 +11,7 @@ use skelpy_core::log::event::record;
 use skelpy_core::syntax::show::show_type;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Rec, Value, codec, hex};
-use skelpy_runtime::log::lock::holder;
+use skelpy_runtime::log::lock::{holder, serving};
 use skelpy_runtime::outside::http::post;
 use skelpy_runtime::outside::words::words_args;
 use skelpy_runtime::world::operator::operator_text;
@@ -19,12 +19,15 @@ use skelpy_runtime::world::serve::wall_clock;
 use skelpy_runtime::world::{Ids, Outcome, World};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a command waits for the server it asks.
 const ASK: Duration = Duration::from_secs(30);
 /// How long a read of a running server waits.
 const READ: Duration = Duration::from_secs(10);
+/// How long a command waits for a log that another process holds and does not answer for: a server that opens it, or
+/// takes it back, or another command that writes to it.
+pub(crate) const OPENS: Duration = Duration::from_secs(10);
 
 /// What the operator's route answered: its JSON, by its fields.
 pub struct Answered(pub Vec<(String, Json)>);
@@ -123,7 +126,7 @@ pub fn ask_operator(
 ) -> Result<Option<Answered>, Unasked> {
     let (address, headers, body, who) = match running {
         Running::Log(log) => {
-            let Some(held) = holder(Path::new(log)) else { return Ok(None) };
+            let Some(held) = serving(Path::new(log), OPENS) else { return Ok(None) };
             let (Some(port), Some(token)) = (held.port, held.token) else {
                 return Err(Unasked::Said(format!("{log} is open in process {}; try again when it is done", held.pid)));
             };
@@ -244,6 +247,34 @@ fn ask_local(log: &str, asked: &Value) -> Result<Option<Answered>, String> {
     ask_operator(&Running::Log(log.to_string()), asked, &signs, ASK).map_err(Unasked::said)
 }
 
+// What a command did its work with: the server that holds the log, by its answer, or the log itself, opened.
+enum Reached {
+    Server(Answered),
+    Log(Box<World>),
+}
+
+// The server that holds a log asked, or the log opened when none does; asked again when a server took the log in
+// between.
+fn reached(prog: &Arc<Program>, log: &str, asked: &Value) -> Result<Reached, End> {
+    let path = Path::new(log);
+    let until = Instant::now() + OPENS;
+    loop {
+        if let Some(answer) = ask_local(log, asked).map_err(End::Failed)? {
+            return Ok(Reached::Server(answer));
+        }
+        match World::open(prog, path, Ids::Random) {
+            Ok(mut world) => {
+                if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+                    world.outside.data_dir = dir.to_path_buf();
+                }
+                return Ok(Reached::Log(Box::new(world)));
+            }
+            Err(_) if holder(path).is_some() && Instant::now() < until => {}
+            Err(why) => return Err(End::Failed(why.join("\n"))),
+        }
+    }
+}
+
 fn read_answer((status, text): (u16, String), who: &str) -> Result<Answered, String> {
     let answer = match parse_json(&text) {
         Some(Json::Object(fields)) => Some(Answered(fields)),
@@ -333,19 +364,12 @@ pub fn call(args: &Parsed) -> End {
         };
     }
     let log = format!("{sky}.log");
-    match ask_local(&log, &called.asked) {
-        Ok(Some(answer)) => return said_answer(&answer, "ok"),
-        Ok(None) => {}
-        Err(why) => return End::Failed(why),
-    }
-    // No server holds the log: the call is made on it, as the operator.
-    let mut world = match World::open(&prog, Path::new(&log), Ids::Random) {
-        Ok(world) => world,
-        Err(why) => return End::Failed(why.join("\n")),
+    // When no server holds the log, the call is made on it, as the operator.
+    let mut world = match reached(&prog, &log, &called.asked) {
+        Ok(Reached::Server(answer)) => return said_answer(&answer, "ok"),
+        Ok(Reached::Log(world)) => world,
+        Err(end) => return end,
     };
-    if let Some(dir) = Path::new(&log).parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        world.outside.data_dir = dir.to_path_buf();
-    }
     world.start_clock(wall_clock);
     match world.operator_call(effect, called.args, called.tenant.as_ref(), None, None) {
         Outcome::Done(result) => said(true, None, Some(&result.result_text()), "ok"),
@@ -369,13 +393,14 @@ pub fn operator(args: &Parsed) -> End {
         Err(end) => return end,
     };
     let log = format!("{sky}.log");
-    let served = match ask_local(&log, &record(vec![("op", Value::text(format!("operator-{what}").as_str()))])) {
-        Ok(served) => served,
-        Err(why) => return End::Failed(why),
-    };
+    let asked = record(vec![("op", Value::text(format!("operator-{what}").as_str()))]);
     if what == "link" {
-        let Some(served) = served else {
-            return End::Failed(format!("no server runs {sky}: the code is held by the server, so start it first"));
+        let served = match ask_local(&log, &asked) {
+            Ok(Some(served)) => served,
+            Ok(None) => {
+                return End::Failed(format!("no server runs {sky}: the code is held by the server, so start it first"));
+            }
+            Err(why) => return End::Failed(why),
         };
         println!(
             "{}\nGive it at /account in the window that is to be the operator, within {} minutes. It works once.",
@@ -384,18 +409,16 @@ pub fn operator(args: &Parsed) -> End {
         );
         return End::Code(0);
     }
-    let (gone, waiting) = match served {
-        Some(served) => (served.int("gone").unwrap_or(0), served.texts("waiting")),
-        None => match World::open(&prog, Path::new(&log), Ids::Random) {
-            Ok(mut world) => {
-                let gone = world.unlink_operator();
-                if let Some(why) = world.unwritten() {
-                    return End::Failed(format!("the log could not be written: {why}"));
-                }
-                (i64::try_from(gone).unwrap_or(i64::MAX), Vec::new())
+    let (gone, waiting) = match reached(&prog, &log, &asked) {
+        Ok(Reached::Server(served)) => (served.int("gone").unwrap_or(0), served.texts("waiting")),
+        Ok(Reached::Log(mut world)) => {
+            let gone = world.unlink_operator();
+            if let Some(why) = world.unwritten() {
+                return End::Failed(format!("the log could not be written: {why}"));
             }
-            Err(why) => return End::Failed(why.join("\n")),
-        },
+            (i64::try_from(gone).unwrap_or(i64::MAX), Vec::new())
+        }
+        Err(end) => return end,
     };
     match gone {
         0 => println!("no window was the operator"),
@@ -436,20 +459,11 @@ pub fn forget(args: &Parsed) -> End {
     };
     let log = format!("{sky}.log");
     let asked = record(vec![("effect", Value::text("forget")), ("args", Value::List(vec![id.clone()].into()))]);
-    match ask_local(&log, &asked) {
-        Ok(Some(answer)) => {
-            return said_answer(&answer, &forgotten_text(&answer.texts("erasing")));
-        }
-        Ok(None) => {}
-        Err(why) => return End::Failed(why),
-    }
-    let mut world = match World::open(&prog, Path::new(&log), Ids::Random) {
-        Ok(world) => world,
-        Err(why) => return End::Failed(why.join("\n")),
+    let mut world = match reached(&prog, &log, &asked) {
+        Ok(Reached::Server(answer)) => return said_answer(&answer, &forgotten_text(&answer.texts("erasing"))),
+        Ok(Reached::Log(world)) => world,
+        Err(end) => return end,
     };
-    if let Some(dir) = Path::new(&log).parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        world.outside.data_dir = dir.to_path_buf();
-    }
     world.start_clock(wall_clock);
     // A service that deletes a person is asked as the forget commits; a person is forgotten once each has said it did.
     match world.operator_call("forget", vec![id.clone()], None, None, None) {
@@ -470,22 +484,18 @@ pub fn copy(args: &Parsed) -> End {
     let dest = args.pos[1].clone();
     let absolute = std::path::absolute(&dest).map_or_else(|_| dest.clone(), |path| path.display().to_string());
     let asked = record(vec![("op", Value::text("copy")), ("dest", Value::text(absolute.as_str()))]);
-    let copied = match ask_local(&log, &asked) {
-        Ok(Some(answer)) if answer.ok() => {
+    let copied = match reached(&prog, &log, &asked) {
+        Ok(Reached::Server(answer)) if answer.ok() => {
             (answer.int("bytes").unwrap_or(0), answer.text("path").unwrap_or(&dest).to_string())
         }
-        Ok(Some(answer)) => return End::Failed(answer.text("failure").unwrap_or("the copy failed").to_string()),
-        Ok(None) => {
-            let world = match World::open(&prog, Path::new(&log), Ids::Random) {
-                Ok(world) => world,
-                Err(why) => return End::Failed(why.join("\n")),
-            };
-            match world.copy_log(&dest) {
-                Ok((bytes, path)) => (i64::try_from(bytes).unwrap_or(i64::MAX), path),
-                Err(why) => return End::Failed(why),
-            }
+        Ok(Reached::Server(answer)) => {
+            return End::Failed(answer.text("failure").unwrap_or("the copy failed").to_string());
         }
-        Err(why) => return End::Failed(why),
+        Ok(Reached::Log(world)) => match world.copy_log(&dest) {
+            Ok((bytes, path)) => (i64::try_from(bytes).unwrap_or(i64::MAX), path),
+            Err(why) => return End::Failed(why),
+        },
+        Err(end) => return end,
     };
     let (bytes, path) = copied;
     let events =

@@ -15,7 +15,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use skelpy_runtime::log::lock::{Held, Lock};
+use skelpy_runtime::log::lock::holder;
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -100,7 +100,7 @@ pub(crate) async fn control(shared: Arc<Shared>, listener: tokio::net::TcpListen
 async fn take_back(shared: &Shared) {
     let log = shared.opts.log.clone().unwrap_or_default();
     while *shared.hand.borrow() == Hand::Handing {
-        if matches!(Lock::take(&log), Err(Held::By(_))) {
+        if holder(&log).is_some() {
             tokio::time::sleep(LOOK).await;
             continue;
         }

@@ -627,6 +627,42 @@ fn one_process_holds_a_store_and_says_where_it_is() {
 }
 
 #[test]
+fn a_look_at_who_holds_a_store_does_not_stand_in_the_way_of_one_that_takes_it() {
+    use skelpy_runtime::log::lock::{Lock, holder, serving};
+    let dir = scratch("looks");
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    // A holder is one that says who it is.
+                    assert_ne!(holder(&dir).map(|held| held.pid), Some(0));
+                }
+            });
+        }
+        for _ in 0..200 {
+            let taken = Lock::take(&dir);
+            if taken.is_err() {
+                done.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            drop(taken.expect("no one holds it"));
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    // One that opens the store is waited for until it says where it answers, or lets go.
+    let long = std::time::Duration::from_secs(20);
+    let lock = Lock::take(&dir).expect("the lock");
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| serving(&dir, long));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        lock.announce("{\"pid\":1,\"port\":4000}").expect("said");
+        assert_eq!(asked.join().expect("it looked").and_then(|held| held.port), Some(4000));
+    });
+    drop(lock);
+    assert_eq!(serving(&dir, long), None);
+}
+
+#[test]
 fn the_forgets_begun_are_kept_until_they_end() {
     let path = scratch("forgets").join("forgets");
     assert_eq!(skelpy_runtime::log::keyfile::read_forgets(&path).expect("none"), Vec::new());
