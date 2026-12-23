@@ -16,6 +16,9 @@ use std::io::{Read, Write};
 /// The table that holds the key of each write that was done.
 const DONE_TABLE: &str = super::sqlite::DONE_TABLE;
 
+/// The lock of the database under which that table is made: the letters of `skelpy`, a number of no one else's.
+const DONE_LOCK: i64 = 0x736b_656c_7079;
+
 /// How long a statement runs before the database stops it, in milliseconds.
 use skelpy_core::bounds::STATEMENT_MS;
 
@@ -113,17 +116,11 @@ impl Postgres {
         let ran = (|| -> Result<Written, Failure> {
             // A table that could not be made is tried again by the next write.
             if !made {
-                let table = format!(
-                    "create table if not exists {DONE_TABLE} (key text primary key, hash text not null, done_at timestamptz not null default now())"
-                );
-                // Two servers that make it at once both find it is not there, and PostgreSQL refuses the second once the
-                // first is done: by then it is there, and asking again says so.
-                conn.simple(&table).or_else(|failure| match failure {
-                    Failure::Server { ref code, .. } if matches!(code.as_str(), "23505" | "42P07") => {
-                        conn.simple(&table)
-                    }
-                    failure => Err(failure),
-                })?;
+                // Servers that make it at once would each find it is not there, and PostgreSQL refuses all but one, with
+                // a mistake that says where each was; so one makes it at a time, and the next finds it.
+                conn.simple(&format!(
+                    "select pg_advisory_xact_lock({DONE_LOCK}); create table if not exists {DONE_TABLE} (key text primary key, hash text not null, done_at timestamptz not null default now())"
+                ))?;
             }
             conn.simple("begin")?;
             let written = (|| -> Result<Written, Failure> {
