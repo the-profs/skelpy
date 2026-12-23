@@ -67,11 +67,12 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A call that names a message sent before writes what it writes and answers so: its writes were dropped with `ok`. The call that sent the message, made again, is answered as it was.
 - The jobs the clock and the gates send are not counted against the hundred a caller may have waiting, which stopped a busy schedule.
 - `stop` stops a job that waits for another system, whose answer ran it to its end; and a job is done by its own event, where a call of the same effect with the same arguments, or one of two equal jobs, took it away.
+- A `presence` shows and counts the windows of the window's organisation only.
 - `skelpy person` prints what waits of a person's in a message, `waiting`, and what the log still holds of theirs from before, `history`.
 - A purpose follows a value into a tuple, a map, an `Option`, and the condition a service is asked under.
 - A row with a personal field is written in a map, a tuple, or an `Option` as in a list, `[1: Person { id: who, name: name }]`, which did not compile.
 - A flow filters and sorts by a personal field when every row it keeps is its own person's, `where owner == caller and amount > 3 sort amount`.
-- A `forget` changes only the messages that carry the person, where it copied them all.
+- What a window sees beside it in a `presence` is found among the windows of its screen, and not of the server; and a `forget` changes only the messages that carry the person, where it copied them all.
 - A stop at any step of a new log's beginning, of a segment begun, or of `skelpy restore` leaves a log that opens: a new store is a log only once its root is written, last, a segment is begun whole, and a copy is put back in one step, finished by the next command or server that opens the log ([the store](docs/spec/log.md#the-store)). A log an earlier version left so is finished or undone.
 - A write of the log the disk refused, as when it is full for a moment, is cut away and nothing is written after it, where what followed left a log that did not open; `skelpy call` and `skelpy forget` say `unavailable` and exit 1, where they said `ok` and `forgotten`.
 - A log one of whose frames had its length changed is refused as damaged, where the commits after it were deleted without a word. A write a crash cut from the end is said when the log opens, `log: trimmed 13 bytes, lost 1 event`.

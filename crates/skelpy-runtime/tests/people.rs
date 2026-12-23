@@ -1,6 +1,6 @@
 //! What the world keeps of the people whose values a program holds (docs/design/personal.md): what the log keeps of a
 //! call, over every effect it runs and each person it wrote of; the calls and the jobs that wait when a person is
-//! forgotten; what a `declassify` lets out; and a log an earlier build wrote, written again
+//! forgotten; what a `declassify` lets out; who is seen in a presence; and a log an earlier build wrote, written again
 //! whatever step a stop cut.
 
 use skelpy_core::check::program::Program;
@@ -17,6 +17,21 @@ fn compiled(text: &str) -> Arc<Program> {
     let source = skelpy_core::syntax::lexer::read_source(text);
     let tree = skelpy_runtime::disk::DiskTree::new(std::env::temp_dir());
     Arc::new(skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles"))
+}
+
+// The program of a folder with its screens beside it.
+fn with_screens(text: &str, screens: &[(&str, &str)]) -> Arc<Program> {
+    let base = folder("screens");
+    std::fs::write(base.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#).expect("made");
+    std::fs::write(base.join("app.sky"), text).expect("made");
+    for (name, page) in screens {
+        std::fs::write(base.join(name), page).expect("made");
+    }
+    let source = skelpy_core::syntax::lexer::read_source(text);
+    let tree = skelpy_runtime::disk::DiskTree::new(base.clone());
+    let prog = skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles");
+    let _ = std::fs::remove_dir_all(&base);
+    Arc::new(prog)
 }
 
 fn world(text: &str) -> World {
@@ -56,6 +71,85 @@ fn on_disk(dir: &Path, text: &str) -> bool {
         }
         std::fs::read(&path).expect("a file").windows(text.len()).any(|window| window == text.as_bytes())
     })
+}
+
+const COMPANIES: &str = "record Company {
+  id: Id
+  name: Text
+}
+record Member {
+  id: Id
+  person: Id
+}
+export shared companies: List[Company] = []
+export shared members: List[Member] = []
+tenant Company members Member
+export effect open_company(name: Text) -> Id outside tenant {
+  allow anyone
+  let company = Id.new()
+  companies[company] <- Company { id: company, name: name }
+  let member = Id.new()
+  members[member] <- Member { id: member, person: caller, company: company }
+  company
+}
+export effect invite(who: Id) {
+  allow anyone
+  let member = Id.new()
+  members[member] <- Member { id: member, person: who }
+}
+";
+
+const START: &str = "<skelpy setup screen home>
+  outside tenant
+  import app { open_company }
+</skelpy>
+
+<template>
+  <main><button type=\"button\" @click=\"open_company('a')\">open</button></main>
+</template>
+";
+
+const BOARD: &str = "<skelpy setup screen>
+  presence typing = \"\"
+  presence room = \"\" across
+  local draft = \"\"
+</skelpy>
+
+<template>
+  <main>
+    <p>{presence.count}</p>
+    <p s-for=\"text in presence.typing\">{text}</p>
+    <p s-for=\"text in presence.room\">{text}</p>
+    <label>draft <input s-model=\"draft\" /></label>
+    <button type=\"button\" @click=\"typing = draft\">type</button>
+    <button type=\"button\" @click=\"room = draft\">say</button>
+  </main>
+</template>
+";
+
+#[test]
+fn a_presence_shows_no_window_of_another_organisation() {
+    let mut world =
+        World::new(with_screens(COMPANIES, &[("Start.skyview", START), ("Board.skyview", BOARD)]), Ids::Seeded(5));
+    world.logs.echo = false;
+    let mut companies = Vec::new();
+    for who in ["anna", "bruno"] {
+        world.session(who, None);
+        let made = world.call("open_company", who, vec![Value::text(who)], None);
+        let Outcome::Done(company) = made else { panic!("{made:?}") };
+        assert!(world.go(who, "Board", Vec::new(), false, Some(company.clone())).expect("the screen"));
+        companies.push(company);
+    }
+    let carla = world.session("carla", None);
+    assert!(world.call("invite", "anna", vec![carla], None).ok());
+    assert!(world.go("carla", "Board", Vec::new(), false, Some(companies[0].clone())).expect("the screen"));
+    world.set_local("anna", "typing", Value::text("typed by anna")).expect("typed");
+    world.set_local("anna", "room", Value::text("said by anna")).expect("said");
+    let mut seen = |who: &str| world.snapshot(who, true).expect("a snapshot").show();
+    let (colleague, stranger) = (seen("carla"), seen("bruno"));
+    assert!(colleague.contains("typed by anna") && colleague.contains("said by anna"), "{colleague}");
+    assert!(!stranger.contains("by anna"), "{stranger}");
+    assert!(colleague.contains("count: 2") && stranger.contains("count: 1"), "{colleague}\n{stranger}");
 }
 
 const IMPORT: &str = "record Person {
