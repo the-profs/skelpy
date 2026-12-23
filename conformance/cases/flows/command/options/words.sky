@@ -1,0 +1,7 @@
+enum State { Open, Closed }
+record Line { name: Text, count: Int }
+
+effect take(on: Bool, state: State, left: Option[Int], names: List[Text], fees: Map[(Int, Bool), Decimal], line: Line, at: Zoned) -> Text {
+  allow anyone
+  "{on} {state} {if left is some(n) { n } else { 0 }} {names.length()} {line.count} {at}"
+}

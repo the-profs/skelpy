@@ -125,14 +125,14 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("arguments", r" takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$", None),
     (
         "unknown-name",
-        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named | has no method | has no methods$|^(Time|Duration|Date|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, ",
+        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named | has no method | has no methods$|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, ",
         None,
     ),
     ("unknown-name", r"^\S+ has no \S+$", Some(r"^\S+ has no field ")),
     ("no-field", r" has no field |^\(.+\) has no \d+$|^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",
-        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$",
+        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$|^if expression needs else$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|is named twice$|^\S+ is a part of \(.+\) here$",
         Some(r"^expected a List, found "),
     ),
     (
@@ -153,7 +153,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
         "wrong-kind",
-        r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, |, which is one value, and is written whole$|, and an input holds a Text, |, and a widget gives a number, |^an answer is read as a record, ",
+        r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, |, which is one value, and is written whole$|, and an input holds a Text, |, and a widget gives a number, |^an answer is read as a record, |^money cannot be divided$| gives no result$",
         None,
     ),
 ];

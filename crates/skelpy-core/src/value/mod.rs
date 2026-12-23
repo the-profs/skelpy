@@ -108,6 +108,43 @@ impl Currency {
         // Three letters A to Z are always UTF-8.
         std::str::from_utf8(&self.0).unwrap_or_default()
     }
+
+    /// How many digits an amount of it has after the point, as ISO 4217 says: two, but for the currencies with none,
+    /// as the yen, those of three, as the dinar of Kuwait, and those of four. Its smallest unit is that part of it, so
+    /// `100 jpy` is a hundred yen and `100 eur` one euro.
+    #[must_use]
+    pub fn digits(self) -> u32 {
+        match &self.0 {
+            b"BIF" | b"CLP" | b"DJF" | b"GNF" | b"ISK" | b"JPY" | b"KMF" | b"KRW" | b"PYG" | b"RWF" | b"UGX"
+            | b"UYI" | b"VND" | b"VUV" | b"XAF" | b"XOF" | b"XPF" => 0,
+            b"BHD" | b"IQD" | b"JOD" | b"KWD" | b"LYD" | b"OMR" | b"TND" => 3,
+            b"CLF" | b"UYW" => 4,
+            _ => 2,
+        }
+    }
+
+    /// An amount of its smallest units as a number of it, `-12.50`, `1200` of a yen.
+    #[must_use]
+    pub fn write(self, amount: i64) -> String {
+        let (abs, unit, digits) = (amount.unsigned_abs(), 10u64.pow(self.digits()), self.digits() as usize);
+        let sign = if amount < 0 { "-" } else { "" };
+        if digits == 0 { format!("{sign}{abs}") } else { format!("{sign}{}.{:0digits$}", abs / unit, abs % unit) }
+    }
+
+    /// The amount a text writes as a number of it, `-12.5`, in its smallest units: digits, and a point with at most as
+    /// many after it as it has; none of any other text, and of one that 64 bits do not hold.
+    #[must_use]
+    pub fn read(self, text: &str) -> Option<i64> {
+        let plain = text.strip_prefix('-').unwrap_or(text);
+        let (whole, part) = plain.split_once('.').map_or((plain, None), |(whole, part)| (whole, Some(part)));
+        let digits = self.digits() as usize;
+        let held = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        if !held(whole) || part.is_some_and(|part| !held(part) || part.len() > digits) {
+            return None;
+        }
+        let sign = if plain.len() < text.len() { "-" } else { "" };
+        format!("{sign}{whole}{:0<digits$}", part.unwrap_or_default()).parse().ok()
+    }
 }
 
 impl std::fmt::Display for Currency {
@@ -432,7 +469,7 @@ impl Value {
     }
 
     /// The value as a word, as `skelpy call` and a gate say what a call gave: nothing for none, an amount of money in
-    /// cents, and anything else as it is shown.
+    /// its smallest units, and anything else as it is shown.
     #[must_use]
     pub fn result_text(&self) -> String {
         match self.reveal() {
@@ -453,9 +490,11 @@ impl Value {
             Value::Text(text) => text.to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Money { amount, currency } => {
-                let sign = if *amount < 0 { "-" } else { "" };
-                let abs = amount.unsigned_abs();
-                format!("{sign}{currency} {}.{:02}", abs / 100, abs % 100)
+                let shown = currency.write(*amount);
+                match shown.strip_prefix('-') {
+                    Some(size) => format!("-{currency} {size}"),
+                    None => format!("{currency} {shown}"),
+                }
             }
             Value::Id(bytes) => hex(bytes),
             Value::Time(at) => iso_instant(*at),
@@ -499,6 +538,7 @@ impl Value {
             "Date" => Date::parse(text).map(Value::Date),
             "Duration" => time::parse_duration(text).map(Value::Duration),
             "Time" => read_time(text).map(Value::Time),
+            "Zoned" => Zoned::parse(text).map(Value::Zoned),
             "Bytes" => unhex(text).map(|bytes| Value::Bytes(bytes.into())),
             _ => Number::of(kind)?.parse(text),
         }

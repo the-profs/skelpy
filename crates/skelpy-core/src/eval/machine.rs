@@ -3,7 +3,7 @@
 
 use super::code::{Code, FieldCode, Func, NO_FIELD, Op, Piece, Shape as Asked, Src};
 use super::data::{self, Ask};
-use super::library::{Bin, Lib, bin, checked, chosen, library, mean, of_kind, one, order};
+use super::library::{Bin, Lib, bin, checked, chosen, library, mean, of_kind, one, order, unknown};
 use super::{Global, Hooks, Names, Stop, TEXT_MAX};
 use crate::text;
 use crate::value::key::map_of;
@@ -212,6 +212,8 @@ impl Machine {
                     let total = at.base + usize::from(total);
                     let value = read(&self.frames, &self.walks, &mut self.places, code, at, src)?;
                     let sum = match (&self.frames[total], value) {
+                        // A forgotten value adds nothing.
+                        (_, Value::Forgotten) => continue,
                         (Value::Int(x), Value::Int(y)) => checked(x.checked_add(*y), "+").map(Value::Int)?,
                         (held, value) => bin(Bin::Add, held, value)?,
                     };
@@ -295,9 +297,6 @@ impl Machine {
                 }
                 Op::Call { dst, func, first, n } => {
                     let callee = &code.funcs[func as usize];
-                    if run.hooks.pure_depth().is_some_and(|depth| self.calls.len() >= depth) {
-                        return Err(Stop::said(format!("{} calls pures too deep", callee.name)));
-                    }
                     self.calls.push(Back { func: at.func, pc, base: at.base, walk: at.walk, dst });
                     // The arguments are the first places of the callee's frame, where they were worked out.
                     let base = at.base + usize::from(first);
@@ -377,7 +376,10 @@ impl Machine {
                     let mut all = self.take_all(at, first, n).into_iter();
                     let mut entries = Vec::with_capacity(usize::from(n / 2));
                     while let (Some(at), Some(value)) = (all.next(), all.next()) {
-                        entries.push((data::key(&at)?, value));
+                        // What is at a forgotten key is at none.
+                        if !unknown(&[&at]) {
+                            entries.push((data::key(&at)?, value));
+                        }
                     }
                     put!(dst, Value::Map(map_of(entries)));
                 }
@@ -391,6 +393,7 @@ impl Machine {
                                 Value::Int(n) => {
                                     let _ = write!(out, "{n}");
                                 }
+                                Value::Forgotten => {}
                                 other => out.push_str(&other.show()),
                             },
                         }
@@ -464,10 +467,12 @@ impl Machine {
                     put!(dst, run.hooks.declassify(&code.sites[site as usize], rows as usize, value)?);
                 }
                 Op::Currency { dst, src, currency } => {
-                    let Value::Int(amount) = get!(src) else {
-                        return Err(Stop::said("money suffix expects an int"));
+                    let amount = match get!(src) {
+                        Value::Int(amount) => Value::Money { amount: *amount, currency },
+                        Value::Forgotten => Value::Forgotten,
+                        _ => return Err(Stop::said("money suffix expects an int")),
                     };
-                    put!(dst, Value::Money { amount: *amount, currency });
+                    put!(dst, amount);
                 }
                 Op::IfMessage { name, other } => {
                     if !run.hooks.is_message(&code.strs[name as usize]) {
@@ -480,8 +485,13 @@ impl Machine {
                 }
                 Op::Least { dst, a, b, min } => {
                     let (a, b) = (get!(a).reveal(), get!(b).reveal());
-                    let less = order(a, b)?.is_le();
-                    put!(dst, if less == min { a.clone() } else { b.clone() });
+                    // Of a forgotten value and another, the other.
+                    let first = match (a, b) {
+                        (Value::Forgotten, _) => false,
+                        (_, Value::Forgotten) => true,
+                        _ => order(a, b)?.is_le() == min,
+                    };
+                    put!(dst, if first { a.clone() } else { b.clone() });
                 }
                 Op::ListOf { src, text } => {
                     if !matches!(get!(src), Value::List(_)) {
@@ -514,10 +524,11 @@ impl Machine {
                 }
                 Op::IdNew { dst } => put!(dst, run.hooks.id_new()?),
                 Op::IdParse { dst, src } => {
-                    let Value::Text(given) = get!(src).reveal() else {
-                        return Err(Stop::said("Id.parse takes a Text"));
+                    let id = match get!(src).reveal() {
+                        Value::Text(given) => Value::id_of_hex(&text::trim(given).to_lowercase()),
+                        Value::Forgotten => None,
+                        _ => return Err(Stop::said("Id.parse takes a Text")),
                     };
-                    let id = Value::id_of_hex(&text::trim(given).to_lowercase());
                     put!(dst, id.map_or(Value::None, |id| Value::Some(Arc::new(id))));
                 }
                 Op::OfKind { dst, kind, asks, src } => put!(dst, of_kind(kind, asks, get!(src).reveal())?),
@@ -532,20 +543,26 @@ impl Machine {
                     let value = if let Value::Some(inner) = value { inner } else { value };
                     let held = match value.reveal() {
                         Value::None => Value::None,
+                        Value::Forgotten => Value::Forgotten,
                         Value::Tuple(items) if (place as usize) < items.len() => items[place as usize].reveal().clone(),
                         other => return Err(Stop::said(format!("{} has no {place}", other.kind_name()))),
                     };
                     put!(dst, held);
                 }
                 Op::Short { dst, src } => {
-                    let short = get!(src).short().ok_or_else(|| Stop::said("short is asked of an Id"))?;
-                    put!(dst, Value::text(short));
+                    let short = match get!(src) {
+                        Value::Forgotten => Value::Forgotten,
+                        id => Value::text(id.short().ok_or_else(|| Stop::said("short is asked of an Id"))?),
+                    };
+                    put!(dst, short);
                 }
                 Op::Contains { dst, whole, part } => {
-                    let (Value::Text(whole), Value::Text(part)) = (get!(whole), get!(part)) else {
-                        return Err(Stop::said("contains expects text"));
+                    let held = match (get!(whole), get!(part)) {
+                        (Value::Text(whole), Value::Text(part)) => whole.contains(&**part),
+                        (whole, part) if unknown(&[whole, part]) => false,
+                        _ => return Err(Stop::said("contains expects text")),
                     };
-                    put!(dst, Value::Bool(whole.contains(&**part)));
+                    put!(dst, Value::Bool(held));
                 }
                 Op::Of { dst, names, name } => {
                     let (recv, name) = (get!(names), get!(name));
@@ -588,14 +605,14 @@ impl Machine {
                     put!(dst, Value::Int(i64::try_from(held).unwrap_or(i64::MAX)));
                 }
                 Op::Mean { dst } => {
-                    let (_, each) = self.gathered.pop().expect("a map gathers");
-                    put!(dst, mean(&each)?);
+                    let (_, mut each) = self.gathered.pop().expect("a map gathers");
+                    put!(dst, mean(&mut each)?);
                 }
                 Op::Sum { dst, start } => {
                     let mut total = self.own(code, at, start)?;
                     let (_, each) = self.gathered.pop().expect("a map gathers");
-                    for value in each {
-                        total = bin(Bin::Add, &total, &value)?;
+                    for value in each.iter().filter(|value| !unknown(&[value])) {
+                        total = bin(Bin::Add, &total, value)?;
                     }
                     put!(dst, total);
                 }
@@ -655,9 +672,13 @@ fn row(walks: &[Cursor<u64, Value>], at: At, depth: u16) -> &Value {
 // Whether a value is of a shape. What reaches only another window is sealed here, and is nothing.
 fn is(code: &Code, value: &Value, shape: Asked) -> bool {
     match shape {
-        Asked::None => matches!(value, Value::None | Value::Sealed),
+        Asked::None => matches!(value, Value::None | Value::Sealed | Value::Forgotten),
         Asked::Some => matches!(value, Value::Some(_)),
-        Asked::Tag(name) => matches!(value, Value::Tag(tag) if *tag == code.strs[name as usize]),
+        Asked::Tag(name) => {
+            // What may be missing is the tag when it is there and is it.
+            let value = if let Value::Some(held) = value { held } else { value };
+            matches!(value, Value::Tag(tag) if *tag == code.strs[name as usize])
+        }
     }
 }
 
@@ -765,6 +786,7 @@ fn found<'v>(
     field: u32,
 ) -> Result<&'v Value, Stop> {
     static NONE: Value = Value::None;
+    static FORGOTTEN: Value = Value::Forgotten;
     let FieldCode { name, .. } = code.fields[field as usize];
     let name = &*code.strs[name as usize];
     let value = match value {
@@ -773,6 +795,7 @@ fn found<'v>(
     };
     let held = match value {
         Value::None => return Ok(&NONE),
+        Value::Forgotten => return Ok(&FORGOTTEN),
         Value::Rec(rec) => rec.shape().position(name).map(|place| {
             places[field as usize] = Some((rec.shape().clone(), place));
             &rec.values()[place]

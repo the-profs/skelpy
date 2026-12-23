@@ -8,7 +8,7 @@ use super::walk::{each_stmt, walk_stmts};
 use crate::errors::{Result, Span, fail, fail_help};
 use crate::syntax::ast::{self, ExprKind, StmtKind};
 use crate::syntax::show::show_expr;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 /// `reads catalog[product]`: an effect says what it reads of a replica, which may be old, and which row, so the map and
 /// the log say it, and a reader of the effect knows that what it read was a copy. A replica the effect writes itself is
@@ -70,9 +70,9 @@ pub fn check_reads(prog: &Program, effect: &ast::Effect) -> Result<()> {
         if let ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } = &e.kind
             && prog.pures.contains(name)
         {
-            for read in pure_reads(prog, name, &mut BTreeSet::new()) {
-                if replica(&read) && !written.contains(&read) {
-                    whole.push((read, e.span.clone()));
+            for read in pure_reads(prog, name) {
+                if replica(read) && !written.contains(read) {
+                    whole.push((read.clone(), e.span.clone()));
                 }
             }
         }

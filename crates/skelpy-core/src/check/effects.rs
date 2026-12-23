@@ -1,7 +1,7 @@
 //! What an effect touches: the rows it names, by a parameter, by `caller`, or by an identity it makes; the collections
 //! and scalars it holds whole; and what it must lock and does not. From them, what it holds while it runs.
 
-use super::program::{Mode, Program, PureKind, QueueNeed};
+use super::program::{Mode, Program, QueueNeed};
 use super::pure::pure_reads;
 use super::walk::{children, inner_blocks, stmt_exprs, walk_expr, walk_ui};
 use crate::errors::Span;
@@ -20,7 +20,7 @@ enum Origin {
 #[must_use]
 pub fn reachable_pures(prog: &Program, screen: &ast::Screen) -> Vec<String> {
     fn consider(prog: &Program, name: &str, names: &mut Vec<String>) {
-        if names.iter().any(|one| one == name) || prog.pure_kind.get(name) == Some(&PureKind::Server) {
+        if names.iter().any(|one| one == name) || prog.server_pures.contains(name) {
             return;
         }
         let Some(pure) = prog.pure(name) else { return };
@@ -260,14 +260,14 @@ impl Walk<'_> {
             && prog.pures.contains(name)
             && !prog.effects.contains(name)
         {
-            for read in pure_reads(prog, name, &mut BTreeSet::new()) {
-                if self.replica(&read) {
+            for read in pure_reads(prog, name) {
+                if self.replica(read) {
                     continue;
                 }
-                if is_collection(prog, &read) {
-                    self.demand(&read, &e.span);
+                if is_collection(prog, read) {
+                    self.demand(read, &e.span);
                 } else {
-                    add(&mut self.scalars, &read);
+                    add(&mut self.scalars, read);
                 }
             }
         }

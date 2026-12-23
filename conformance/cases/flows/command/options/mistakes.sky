@@ -1,0 +1,40 @@
+record Row {
+  id: Id
+  done: Option[Bool]
+}
+
+shared rows: List[Row] = []
+shared admins: Map[Id, Bool] = [:]
+shared twice: Map[(Int, Text), Int] = [(1, "a"): 1, (1, "a"): 2]
+shared below: Map[Int, Int] = [-1: 1, -1: 2]
+shared days: Map[Date, Int] = [Date.of(2026, 1, 1): 1, Date.of(2026, 1, 1): 2]
+shared names: List[Text] = []
+shared said = ""
+
+effect enter() { allow admins[caller] }
+
+effect clean() locks rows {
+  allow anyone
+  if rows.first() { said <- "none" }
+}
+
+effect either(big: Bool) locks names {
+  allow anyone
+  names <- if big { [1] } else { [] }
+}
+
+effect some_way(big: Bool) -> Int {
+  allow anyone
+  if big { 1 }
+}
+
+pure next(n: Int) -> Int { n + 1 }
+
+effect lost() {
+  allow anyone
+  next(1)
+  said <- "a"
+}
+
+pure not_done(of: List[Row]) -> Int { count(of) { r in not r.done } }
+pure done(of: List[Row]) -> Int { sum(of) { r in 1 where r.done } }

@@ -5,7 +5,7 @@ use super::library::is_asked;
 use super::program::Program;
 use super::walk::children;
 use crate::errors::suggest::slip_in_file;
-use crate::errors::{CompileError, Replace, Result};
+use crate::errors::{CompileError, Replace, Result, Span, foreign};
 use crate::syntax::ast::{Expr, ExprKind, Pattern, Secret, Source};
 
 /// Whether a secret is a connection to a database: the memory stand-in, or a database a program reads and writes.
@@ -60,6 +60,15 @@ fn is_option_expr(e: &Expr) -> bool {
     matches!(e.kind, ExprKind::None | ExprKind::Some(_) | ExprKind::Index { .. })
 }
 
+fn unknown_tag(prog: &Program, at: &Span, name: &str) -> CompileError {
+    let near = foreign::value(name)
+        .map_or_else(|| slip_in_file(at, name, prog.tags.keys()), |ours| foreign::written(at, name, ours));
+    let mut err = CompileError::new(at.clone(), format!("unknown tag {name}"));
+    err.help = near.help;
+    err.replace = near.replace;
+    err
+}
+
 fn starts_upper(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_uppercase())
 }
@@ -86,18 +95,10 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
             }
         }
         ExprKind::Name(n) if starts_upper(n) && !is_asked(n) && !prog.tags.contains(n) => {
-            let near = slip_in_file(&e.span, n, prog.tags.keys());
-            let mut err = CompileError::new(e.span.clone(), format!("unknown tag {n}"));
-            err.help = near.help;
-            err.replace = near.replace;
-            return Err(err);
+            return Err(unknown_tag(prog, &e.span, n));
         }
         ExprKind::Is { pattern: Pattern::Tag(name), .. } if !prog.tags.contains(name) => {
-            let near = slip_in_file(&e.span, name, prog.tags.keys());
-            let mut err = CompileError::new(e.span.clone(), format!("unknown tag {name}"));
-            err.help = near.help;
-            err.replace = near.replace;
-            return Err(err);
+            return Err(unknown_tag(prog, &e.span, name));
         }
         ExprKind::Method { recv, name, args, kind, .. }
             if (name == "query" || name == "one") && is_connection(prog, recv) =>

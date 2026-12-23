@@ -219,7 +219,8 @@ pub fn expr_json<S: std::hash::BuildHasher>(
             maybe(&mut fields, "in", in_.as_deref().map(sub));
             node("call", fields)
         }
-        ExprKind::Field { a, name, at: place, rec, blank } => {
+        // Whether what it is read of may be missing is what the checker found, and no step says it.
+        ExprKind::Field { a, name, at: place, rec, blank, maybe: _ } => {
             let mut fields = vec![("a", sub(a)), ("name", text(name))];
             maybe(&mut fields, "at", place.as_ref().filter(|_| at).map(span));
             maybe(&mut fields, "rec", rec.as_deref().map(text));
@@ -246,6 +247,8 @@ pub fn expr_json<S: std::hash::BuildHasher>(
             )],
         ),
         ExprKind::None => node("none", Vec::new()),
+        // A `some` the program does not write is not a part of what its step says.
+        ExprKind::Some(value) if e.lifted().is_some() => sub(value),
         ExprKind::Some(value) => node("some", vec![("value", sub(value))]),
         ExprKind::Is { a, pattern } => {
             let pattern = match pattern {

@@ -275,7 +275,8 @@ pub fn unpersonal(t: &Ty) -> Ty {
     out
 }
 
-/// Whether a value of kind `got` may be put where `want` is asked for.
+/// Whether a value of kind `got` is one of kind `want`, as far as either is known. A value is not an `Option` of it: a
+/// place that asks for an `Option` takes one, and the checker writes `some(value)` there.
 #[must_use]
 pub fn fits(got: &Ty, want: &Ty) -> bool {
     use TyKind as K;
@@ -286,22 +287,25 @@ pub fn fits(got: &Ty, want: &Ty) -> bool {
     if got.is_any() || want.is_any() {
         return true;
     }
-    if let K::Opt(of) = &got.kind {
-        return matches!(&want.kind, K::Opt(want) if fits(of, want));
-    }
-    if let K::Opt(want) = &want.kind {
-        return fits(got, want);
-    }
     match (&got.kind, &want.kind) {
         (K::Money(a), K::Money(b)) | (K::Tag(a), K::Tag(b)) => a.is_none() || b.is_none() || a == b,
         (K::Rec(a), K::Rec(b)) => a == b,
         (K::Number(a), K::Number(b)) => a == b,
-        (K::List(a), K::List(b)) | (K::Set(a), K::Set(b)) => fits(a, b),
+        (K::List(a), K::List(b)) | (K::Set(a), K::Set(b)) | (K::Opt(a), K::Opt(b)) => fits(a, b),
         (K::Map(a, x), K::Map(b, y)) => fits(a, b) && fits(x, y),
         (K::Tuple(a), K::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b)),
-        (K::Number(_) | K::Money(_) | K::Tag(_) | K::Rec(_) | K::List(_) | K::Set(_) | K::Map(..) | K::Tuple(_), _) => {
-            false
-        }
+        (
+            K::Number(_)
+            | K::Money(_)
+            | K::Tag(_)
+            | K::Rec(_)
+            | K::List(_)
+            | K::Set(_)
+            | K::Map(..)
+            | K::Tuple(_)
+            | K::Opt(_),
+            _,
+        ) => false,
         (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
 }
@@ -315,15 +319,17 @@ pub fn join(a: &Ty, b: &Ty) -> Option<Ty> {
     if b.is_any() {
         return Some(a.clone());
     }
-    if let (TyKind::Opt(x), TyKind::Opt(y)) = (&a.kind, &b.kind) {
-        return join(x, y).map(Ty::opt);
-    }
-    // Two tuples, two maps, and two sets share the kinds each place of them shares.
-    if matches!(
-        (&a.kind, &b.kind),
-        (TyKind::Tuple(_), TyKind::Tuple(_)) | (TyKind::Map(..), TyKind::Map(..)) | (TyKind::Set(_), TyKind::Set(_))
-    ) {
-        return each(a, b, join);
+    // A value and one that may be missing are one that may be missing.
+    match (&a.kind, &b.kind) {
+        (TyKind::Opt(x), TyKind::Opt(y)) => return join(x, y).map(Ty::opt),
+        (TyKind::Opt(x), _) => return join(x, b).map(Ty::opt),
+        (_, TyKind::Opt(y)) => return join(a, y).map(Ty::opt),
+        // Two lists, two tuples, two maps, and two sets share the kinds each place of them shares.
+        (TyKind::List(_), TyKind::List(_))
+        | (TyKind::Tuple(_), TyKind::Tuple(_))
+        | (TyKind::Map(..), TyKind::Map(..))
+        | (TyKind::Set(_), TyKind::Set(_)) => return each(a, b, join),
+        _ => {}
     }
     if fits(a, b) {
         let vague = matches!(b.kind, TyKind::Money(None) | TyKind::Tag(None));

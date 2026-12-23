@@ -1,0 +1,5 @@
+shared n = 0
+effect more() {
+  allow anyone
+  n += 1
+}

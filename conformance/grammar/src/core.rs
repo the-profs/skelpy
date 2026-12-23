@@ -654,8 +654,11 @@ impl Builder {
         inside: &HashSet<String>,
     ) -> Result<Node, String> {
         let mut items: Vec<Node> = Vec::new();
+        // The space before each choice of the part just written, when it was said for each.
+        let mut before_each: Option<Vec<Node>> = None;
         let mut i = 0;
         while i < work.len() {
+            let gaps = before_each.take();
             let item = &work[i];
             let next = work.get(i + 1);
             if let Work::Gap { kind, prev, next: after, inline } = item
@@ -671,7 +674,7 @@ impl Builder {
                     let marked = marks.iter().any(Option::is_some);
                     if (needs.iter().any(|x| *x) && needs.iter().any(|x| !*x)) || marked {
                         let deeper = within(inside, next);
-                        let mut alts = Vec::new();
+                        let (mut alts, mut spaces) = (Vec::new(), Vec::new());
                         for (choice, mark) in choices.iter().zip(&marks) {
                             let kind = match mark {
                                 Some(Mark::Line) => Gap::Line,
@@ -681,8 +684,10 @@ impl Builder {
                             let gap =
                                 Work::Gap { kind, inline: *inline, prev: prev.clone(), next: vec![choice.clone()] };
                             let gap = self.finish(&gap, sets, diffs, rule, &deeper)?;
+                            spaces.push(gap.clone());
                             alts.push(Node::Seq(vec![gap, self.finish(choice, sets, diffs, rule, &deeper)?]));
                         }
+                        before_each = Some(spaces);
                         items.push(Node::Alt(alts));
                         i += 2;
                         continue;
@@ -701,7 +706,7 @@ impl Builder {
                         items.pop();
                         let deeper = within(inside, &work[i - 1]);
                         let mut alts = Vec::new();
-                        for choice in &choices {
+                        for (at, choice) in choices.iter().enumerate() {
                             let gap = Work::Gap {
                                 kind: *kind,
                                 inline: *inline,
@@ -709,7 +714,10 @@ impl Builder {
                                 next: after.clone(),
                             };
                             let before = self.finish(choice, sets, diffs, rule, &deeper)?;
-                            alts.push(Node::Seq(vec![before, self.finish(&gap, sets, diffs, rule, &deeper)?]));
+                            let after = self.finish(&gap, sets, diffs, rule, &deeper)?;
+                            // The space before the choice, when it was said for each, is said with it.
+                            let space = gaps.as_ref().map(|gaps| gaps[at].clone());
+                            alts.push(Node::Seq(space.into_iter().chain([before, after]).collect()));
                         }
                         items.push(Node::Alt(alts));
                         i += 1;

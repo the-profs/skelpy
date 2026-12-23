@@ -184,6 +184,48 @@
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"9a491687535dd4ce564bb3b8"}
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"d765826c72a265c6fcab4327"}
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"2ffb0d4e3d97609939c2dc28"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":1,"broken":null,"steps":41,"trace":"c5aae04c3ec31846d95d0744"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":2,"broken":null,"steps":38,"trace":"ca6c6f1c6052306bc21e9ca0"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":3,"broken":null,"steps":43,"trace":"f904c48eb6e541ecc50b3303"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":1,"broken":"expected before == 5 at seq 8","steps":55,"trace":"f577c700c55493f3769443b2"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":2,"broken":null,"steps":63,"trace":"1746a8e0696a8f340b6b92b3"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":3,"broken":null,"steps":54,"trace":"9bc520c124e90a889a2de357"}
+{"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"360641d6e54c018054fa379e"}
+{"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"aaa07591bd678391e0d5341b"}
+{"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"c1db06e4ab991c54123a58f1"}
+{"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"4005a913b4037154b76f545e"}
+{"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":3,"seed":2,"broken":null,"steps":21,"trace":"cfd454ed6b12ca59d9d90284"}
+{"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"e4077c1cc85706bfac775d41"}
+{"file":"flows/command/options/options.sky","test":"a Bool that says no keeps out","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"6055d1434112b2dd36fe5f3c"}
+{"file":"flows/command/options/options.sky","test":"a Bool that says no keeps out","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"38ac1a864767637f112073a8"}
+{"file":"flows/command/options/options.sky","test":"a Bool that says no keeps out","nodes":2,"seed":3,"broken":null,"steps":17,"trace":"dbee931ecd7105e7c21c4666"}
+{"file":"flows/command/options/options.sky","test":"a Bool that says no keeps out","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"20c3bf2c3eb4c337790741c2"}
+{"file":"flows/command/options/options.sky","test":"a Bool that says no keeps out","nodes":3,"seed":2,"broken":null,"steps":28,"trace":"c34ba6d8aed7271401a1fe1c"}
+{"file":"flows/command/options/options.sky","test":"a Bool that says no keeps out","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"4c02675b0866b2aea2f89da0"}
+{"file":"flows/command/options/options.sky","test":"a value is some where an Option is asked for","nodes":2,"seed":1,"broken":null,"steps":15,"trace":"49577f55b3e601293c275620"}
+{"file":"flows/command/options/options.sky","test":"a value is some where an Option is asked for","nodes":2,"seed":2,"broken":null,"steps":14,"trace":"dcb43c9196dc13003bd5db7c"}
+{"file":"flows/command/options/options.sky","test":"a value is some where an Option is asked for","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"3c49e30570021696e6e090c3"}
+{"file":"flows/command/options/options.sky","test":"a value is some where an Option is asked for","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"7c5e411bd80d248a7fad93ef"}
+{"file":"flows/command/options/options.sky","test":"a value is some where an Option is asked for","nodes":3,"seed":2,"broken":null,"steps":19,"trace":"5088f21c34e25b6ac1bf5e9e"}
+{"file":"flows/command/options/options.sky","test":"a value is some where an Option is asked for","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"8c51f38389f73f0af9167a7e"}
+{"file":"flows/command/options/options.sky","test":"names of what a tuple holds","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"68e330b1f579b2be609c3e4b"}
+{"file":"flows/command/options/options.sky","test":"names of what a tuple holds","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"b8fa12aa854153d1b9e8b6d1"}
+{"file":"flows/command/options/options.sky","test":"names of what a tuple holds","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"54a0c845a1e54bf4bdd6a934"}
+{"file":"flows/command/options/options.sky","test":"names of what a tuple holds","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"03527905a9828951cda5c80b"}
+{"file":"flows/command/options/options.sky","test":"names of what a tuple holds","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"e3b56ba4174b47faa9a54e26"}
+{"file":"flows/command/options/options.sky","test":"names of what a tuple holds","nodes":3,"seed":3,"broken":null,"steps":12,"trace":"49ea1e62548e3c5164409965"}
+{"file":"flows/command/options/options.sky","test":"a pure on the last line is the result, and an amount is doubled from either side","nodes":2,"seed":1,"broken":null,"steps":8,"trace":"a70c25f5547afbde3a99496e"}
+{"file":"flows/command/options/options.sky","test":"a pure on the last line is the result, and an amount is doubled from either side","nodes":2,"seed":2,"broken":null,"steps":6,"trace":"43bdf1746e1230b1d64157d2"}
+{"file":"flows/command/options/options.sky","test":"a pure on the last line is the result, and an amount is doubled from either side","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"ecdc081c87c9caf21151b455"}
+{"file":"flows/command/options/options.sky","test":"a pure on the last line is the result, and an amount is doubled from either side","nodes":3,"seed":1,"broken":null,"steps":12,"trace":"76fbb49adb2292ba8c409ca9"}
+{"file":"flows/command/options/options.sky","test":"a pure on the last line is the result, and an amount is doubled from either side","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"16106a79518d14bbb74e91f2"}
+{"file":"flows/command/options/options.sky","test":"a pure on the last line is the result, and an amount is doubled from either side","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"a5b04db3373a73a321df7576"}
+{"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"4e1b70dfbc91bc219f72f269"}
+{"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"1240816a2138dffcc6dcbe3c"}
+{"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"1240816a2138dffcc6dcbe3c"}
+{"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":3,"seed":1,"broken":null,"steps":7,"trace":"f2bc8d697a96ae89e990d374"}
+{"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":3,"seed":2,"broken":null,"steps":7,"trace":"dc2edcec0c88c01bf28b651a"}
+{"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":3,"seed":3,"broken":null,"steps":7,"trace":"bc12181353a5f3d73a707c1f"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":1,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":24,"trace":"515b6c5a2b96869e6c1c253b"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":2,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":17,"trace":"bbbf6e4d7c6f0ec44499294f"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":3,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":18,"trace":"68f074a4748c29ed8ebc2b2c"}

@@ -66,7 +66,7 @@ effect add(text: Text) {
 
 ## wrong-kind
 
-A value of one kind where another is asked for: a `Text` into an `Int`, an `Int` into a `Float`, an amount of one currency into another, a list where a set is declared, a condition that is not a `Bool`. The message says what was asked and what was found. Mend the value, not the declaration, unless the declaration is what is wrong.
+A value of one kind where another is asked for: a `Text` into an `Int`, an `Int` into a `Float`, an amount of one currency into another, a list where a set is declared, a condition that is not a `Bool`, an effect that says what it gives, `-> Int`, and has a way through it that gives nothing. The message says what was asked and what was found. Mend the value, not the declaration, unless the declaration is what is wrong.
 
 ```sky wrong
 shared stock = 5
@@ -362,6 +362,8 @@ effect visit() {
 ## option-not-tested
 
 A row read by its id may not be there, `orders[id]`, and so may a field of it: the value is an `Option`. It is tested with `is some` before it is used, and `is some(found)` names what is there.
+
+A condition does not take an `Option` either, `allow admins[caller]` of a `Map[Id, Bool]`: `some(false)` is there, and would let in whom the program keeps out. `admins[caller] is some(held) and held` asks for what it holds, and `admins[caller] is some` whether there is one.
 
 ```sky wrong
 record Order {
@@ -1289,7 +1291,9 @@ export effect add(a: Int, b: Int) {
 
 ## syntax
 
-The text is not read as Skelpy at this place: the mistake says what was expected there and what was found. What other languages write differently is said by name: a kind holds what it holds in brackets, `List[Order]`, and not in `< >`, which `skelpy check --fix` mends, every one at once; a pure, and a hole of a view, is one expression, with no `let`, so a part of it is named by `if ... is some(found)` or by another pure; and `expect reject "..."` and `expect failure ...` say how the call on the line before them ended, and take no block.
+The text is not read as Skelpy at this place: the mistake says what was expected there and what was found. What other languages write differently is said by name: a kind holds what it holds in brackets, `List[Order]`, and not in `< >`, which `skelpy check --fix` mends, every one at once; a pure, and a hole of a view, is one expression, with no `let`, so a part of it is named by `if ... is some(found)` or by another pure; and `expect reject "..."` and `expect failure ...` say how the call on the line before them ended, and take no block. `a && b` is `a and b`, `!a` is `not a`, `a ? b : c` is `if a { b } else { c }`, `n += 1` is `n <- n + 1`, `return` is the last line of an effect, a comment starts with `//`, and a text is between double quotes. The kinds, the values, and the methods of other languages are said so too, `Array`, `String`, `null`, `xs.filter(...)`, and `skelpy check --fix` writes ours for a kind and a value.
+
+A character that changes the order a line is shown in, U+202A to U+202E and U+2066 to U+2069, is refused wherever it is: whoever reads such a program reads another one than runs.
 
 ```sky wrong
 record Order {

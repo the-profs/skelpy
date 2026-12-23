@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":10,\"col\":16,\"reason\":\"cannot + Int and Text\",\"kind\":\"wrong-kind\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":10,\"col\":16,\"reason\":\"cannot + Int and Text\",\"help\":\"a text shows a value in a hole: \\\"{item}a\\\"\",\"kind\":\"wrong-kind\"}]}\n"

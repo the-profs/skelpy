@@ -34,6 +34,16 @@ pub fn next_id() -> u32 {
 }
 
 impl Expr {
+    /// What a `some` the checker wrote around a value holds, where an Option of it was asked for: it is at the very
+    /// place of the value, which one a program writes is not. None for any other expression.
+    #[must_use]
+    pub fn lifted(&self) -> Option<&Expr> {
+        match &self.kind {
+            ExprKind::Some(value) if value.span == self.span => Some(value),
+            _ => None,
+        }
+    }
+
     /// An expression at a place, with a name of its own.
     #[must_use]
     pub fn new(span: Span, kind: ExprKind) -> Expr {
@@ -141,7 +151,7 @@ pub enum ExprKind {
         /// The organisation it runs in.
         in_: Option<Box<Expr>>,
     },
-    /// A field read, `a.name`. `rec` and `blank` are the checker's.
+    /// A field read, `a.name`. `rec`, `blank`, and `maybe` are the checker's.
     Field {
         /// What it is read of.
         a: Box<Expr>,
@@ -153,6 +163,8 @@ pub enum ExprKind {
         rec: Option<String>,
         /// What a person's field reads as once forgotten.
         blank: Option<Box<Expr>>,
+        /// Whether what it is read of may be missing, so what is read is an Option of the field: `orders[id].total`.
+        maybe: bool,
     },
     /// `a[i]`.
     Index {

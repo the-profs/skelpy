@@ -6,7 +6,6 @@ use crate::End;
 use crate::args::{Parsed, Usage};
 use crate::check::{compiled, entry_of};
 use skelpy_core::check::program::Program;
-use skelpy_core::check::value_kind::words_args;
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::log::event::record;
 use skelpy_core::syntax::show::show_type;
@@ -14,6 +13,7 @@ use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Rec, Value, codec, hex};
 use skelpy_runtime::log::lock::holder;
 use skelpy_runtime::outside::http::post;
+use skelpy_runtime::outside::words::words_args;
 use skelpy_runtime::world::operator::operator_text;
 use skelpy_runtime::world::serve::wall_clock;
 use skelpy_runtime::world::{Ids, Outcome, World};
@@ -221,7 +221,7 @@ pub fn operator_call_of(
             nearest(effect, prog.effects.keys()).map(|near| format!("; did you mean {near}?")).unwrap_or_default();
         return Err(CallMistake::Said(format!("{place} has no effect {effect}{near}")));
     };
-    let args = words_args(effect, &decl.params, words).map_err(CallMistake::Words)?;
+    let args = words_args(prog, effect, &decl.params, words).map_err(CallMistake::Words)?;
     let tenant = within.map(id_from_hex).transpose().map_err(CallMistake::Said)?;
     if tenant.is_some() && prog.tenant.is_none() {
         return Err(CallMistake::Usage(format!("--in names an organisation, and {place} keeps none apart")));

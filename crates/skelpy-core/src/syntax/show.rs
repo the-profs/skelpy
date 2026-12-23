@@ -177,6 +177,7 @@ fn show(expr: &Expr, written: bool) -> String {
                 .join(", ")
         ),
         ExprKind::None => "none".to_string(),
+        ExprKind::Some(value) if expr.lifted().is_some() => show_expr(value),
         ExprKind::Some(value) => format!("some({})", show_expr(value)),
         ExprKind::Record { name, fields } => format!(
             "{name} {{ {} }}",

@@ -60,6 +60,11 @@ fn tag_like(name: &str) -> bool {
     last.starts_with(|c: char| c.is_ascii_uppercase()) && last.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+// Whether an expression reads what may be missing, of which `found` makes no `Option`.
+fn missing(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Index { .. } | ExprKind::Field { maybe: true, .. })
+}
+
 // Whether an operator says whether, and nothing else.
 fn compares(op: Bin) -> bool {
     matches!(op, Bin::Eq | Bin::Ne | Bin::Lt | Bin::Gt | Bin::Le | Bin::Ge)
@@ -68,7 +73,7 @@ fn compares(op: Bin) -> bool {
 impl Builder<'_> {
     /// The function of an expression, given the names of its parameters; `bound` when it is a condition whose names
     /// what it guards reads.
-    pub(super) fn compile(code: &mut Code, name: &str, params: &[&str], expr: &Expr, bound: bool) -> Func {
+    pub(super) fn compile(code: &mut Code, params: &[&str], expr: &Expr, bound: bool) -> Func {
         let mut builder = Builder {
             code,
             ops: Vec::new(),
@@ -100,13 +105,7 @@ impl Builder<'_> {
             let value = builder.src(expr);
             builder.op(Op::Return(value));
         }
-        Func {
-            name: name.to_string(),
-            ops: builder.ops,
-            params: params.len(),
-            slots: usize::from(builder.slots),
-            binds,
-        }
+        Func { ops: builder.ops, params: params.len(), slots: usize::from(builder.slots), binds }
     }
 
     fn op(&mut self, op: Op) -> usize {
@@ -256,17 +255,15 @@ impl Builder<'_> {
         match &e.kind {
             ExprKind::Is { a, pattern: Pattern::Some(name) } if !name.is_empty() => {
                 let dst = self.slot();
-                let before = self.next;
-                let at = if let ExprKind::Index { a: held, i } = &a.kind {
-                    let (held, key) = (self.src(held), self.src(i));
-                    self.op(Op::BindAt { dst, held, key, to: 0 })
-                } else {
-                    let src = self.src(a);
-                    self.op(Op::BindSome { dst, src, to: 0 })
-                };
-                self.next = before;
-                unless.push(at);
+                self.found(a, dst, unless);
                 self.scope.push((name.clone(), Src::Slot(dst)));
+            }
+            ExprKind::Is { a, pattern: Pattern::Tag(tag) } if missing(a) => {
+                let held = self.slot();
+                self.found(a, held, unless);
+                self.next = held;
+                let shape = Shape::Tag(self.code.str(tag.clone()));
+                unless.push(self.op(Op::UnlessIs { src: Src::Slot(held), shape, to: 0 }));
             }
             ExprKind::Is { a, pattern } => {
                 let before = self.next;
@@ -310,6 +307,45 @@ impl Builder<'_> {
                 self.next = before;
                 unless.push(self.op(Op::Unless { src, to: 0 }));
             }
+        }
+    }
+
+    // What an expression that is an Option holds, to a place, and elsewhere, at a place the caller patches, when it
+    // holds nothing: `rows[id]` and `rows[id].total`, the most of them, which make no `Option` for it.
+    fn found(&mut self, e: &Expr, dst: u16, unless: &mut Vec<usize>) {
+        let before = self.next;
+        match &e.kind {
+            ExprKind::Index { a: held, i } => {
+                let (held, key) = (self.src(held), self.src(i));
+                unless.push(self.op(Op::BindAt { dst, held, key, to: 0 }));
+            }
+            ExprKind::Some(value) => self.into(value, dst),
+            ExprKind::Field { a, name, blank, maybe: true, .. } => {
+                let row = self.slot();
+                self.found(a, row, unless);
+                if let Some(at) = tuple_place(name) {
+                    self.op(Op::Place { dst, src: Src::Slot(row), at });
+                } else {
+                    self.read_field(Src::Slot(row), name, blank.as_deref(), dst);
+                }
+            }
+            _ => {
+                let src = self.src(e);
+                unless.push(self.op(Op::BindSome { dst, src, to: 0 }));
+            }
+        }
+        self.next = before;
+    }
+
+    // A field of a value to a place, and what it reads as when it is forgotten.
+    fn read_field(&mut self, src: Src, name: &str, blank: Option<&Expr>, dst: u16) {
+        let field = self.field(src, name);
+        if let Some(blank) = blank {
+            let at = self.op(Op::FieldOr { dst, src, field, to: 0 });
+            self.into(blank, dst);
+            self.patch(at);
+        } else {
+            self.op(Op::FieldOf { dst, src, field });
         }
     }
 
@@ -448,6 +484,18 @@ impl Builder<'_> {
                     self.fail(format!("cannot {op} these"));
                 }
             }
+            // The field of what may be missing: an Option of it.
+            ExprKind::Field { maybe: true, .. } => {
+                let mut unless = Vec::new();
+                let held = self.slot();
+                self.found(e, held, &mut unless);
+                self.op(Op::Some { dst, src: Src::Take(held) });
+                let to_end = self.op(Op::Jump(0));
+                self.patch_all(unless);
+                let none = self.constant(Value::None);
+                self.op(Op::Move { dst, src: none });
+                self.patch(to_end);
+            }
             ExprKind::Field { a, name, blank, .. } => {
                 if let Some(at) = tuple_place(name) {
                     let src = self.src(a);
@@ -455,14 +503,7 @@ impl Builder<'_> {
                     return;
                 }
                 let src = self.src(a);
-                let field = self.field(src, name);
-                if let Some(blank) = blank {
-                    let at = self.op(Op::FieldOr { dst, src, field, to: 0 });
-                    self.into(blank, dst);
-                    self.patch(at);
-                } else {
-                    self.op(Op::FieldOf { dst, src, field });
-                }
+                self.read_field(src, name, blank.as_deref(), dst);
             }
             ExprKind::Index { a, i } => {
                 let (held, key) = (self.src(a), self.src(i));

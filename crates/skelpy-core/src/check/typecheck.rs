@@ -16,13 +16,13 @@ use super::program::{Program, WindowName};
 use super::pure::pure_reads;
 use super::replica::replica_record;
 use super::types::{
-    ANY_SOURCE, KINDS, Marks, Ty, TyKind, Whose, each, fits, join, mixed_source, show, show_marked, unpersonal,
+    ANY_SOURCE, KINDS, Marks, Ty, TyKind, Whose, each, fits, is_kind, join, mixed_source, show, show_marked, unpersonal,
 };
 use super::value_kind::type_of;
 use super::walk::{any_stmt, children, each_stmt, inner_blocks, inner_uis_mut, walk_expr, walk_stmts, walk_ui};
 use crate::bounds::FOR_ITEMS_MOST;
 use crate::errors::suggest::{did_you_mean, slip, slip_in_file};
-use crate::errors::{CompileError, Found, Replace, Result, Span};
+use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
     self, Action, Aggregate, El, Expr, ExprKind, Form, ItemKind, Param, Part, Path, Pattern, SType, Source, Step, Stmt,
@@ -121,7 +121,7 @@ fn blank_of(ty: &Ty, span: &Span) -> Option<Expr> {
 // Whether an expression is numbers written in the program, whose kind the place they are in says, or holds some.
 fn is_literal(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Literal(_) => true,
+        ExprKind::Int(_) | ExprKind::Literal(_) | ExprKind::None => true,
         ExprKind::Unop { op, a } => *op != Unop::Not && is_literal(a),
         ExprKind::Binop { op, a, b } => {
             matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>")
@@ -242,20 +242,43 @@ fn turned(got: &Ty, want: &Ty) -> Option<String> {
     )
 }
 
+// Two values put in one text, `"n {a}"` for `"n " + a`.
+fn shown_whole(a: &Expr, b: &Expr) -> String {
+    let part = |e: &Expr| match &e.kind {
+        ExprKind::Text(s) => s.clone(),
+        _ => format!("{{{}}}", show_expr(e)),
+    };
+    format!("a text shows a value in a hole: \"{}{}\"", part(a), part(b))
+}
+
 // How two numbers of two kinds are brought to one, as a mistake says it.
 fn into_one(x: Number, y: Number) -> String {
     format!("both sides are of one kind: {}.of(...) or {}.of(...) gives a number in the other's", x.name(), y.name())
 }
 
-// Of kinds of numbers written, the one that takes them all: a `Float`, then a `Decimal`, then an `Int`.
+// Of the kinds of values written side by side, the one that takes them all: where two numbers are written, a `Float`,
+// then a `Decimal`, then an `Int`, wherever in the kinds they are. None when nothing takes both.
 fn widest(kinds: &[Ty]) -> Option<Ty> {
-    let rank = |t: &Ty| match t.kind {
-        TyKind::Number(Number::Float) => Some(2),
-        TyKind::Number(Number::Decimal) => Some(1),
-        TyKind::Number(_) => Some(0),
-        _ => None,
-    };
-    kinds.iter().filter(|t| rank(t).is_some()).max_by_key(|t| rank(t)).cloned()
+    fn wide(a: &Ty, b: &Ty) -> Option<Ty> {
+        let rank = |kind: Number| match kind {
+            Number::Float => 2,
+            Number::Decimal => 1,
+            _ => 0,
+        };
+        match (&a.kind, &b.kind) {
+            (TyKind::Number(x), TyKind::Number(y)) => Some(if rank(*y) > rank(*x) { b.clone() } else { a.clone() }),
+            (TyKind::Opt(x), TyKind::Opt(y)) => wide(x, y).map(Ty::opt),
+            (TyKind::Opt(x), _) if !b.is_any() => wide(x, b).map(Ty::opt),
+            (_, TyKind::Opt(y)) if !a.is_any() => wide(a, y).map(Ty::opt),
+            (TyKind::List(_), TyKind::List(_))
+            | (TyKind::Tuple(_), TyKind::Tuple(_))
+            | (TyKind::Map(..), TyKind::Map(..))
+            | (TyKind::Set(_), TyKind::Set(_)) => each(a, b, wide),
+            _ => join(a, b),
+        }
+    }
+    let (first, rest) = kinds.split_first()?;
+    rest.iter().try_fold(first.clone(), |all, next| wide(&all, next))
 }
 
 // What each shared value's own name gives a value read from it: a copy of its source, for a replica, and the source as
@@ -353,6 +376,12 @@ impl Ctx<'_> {
 struct Notes {
     rec: HashMap<u32, Option<String>>,
     blank: HashMap<u32, Expr>,
+    // The fields read of what may be missing, each an Option of the field.
+    maybe: HashSet<u32>,
+    // The values put where an Option of them is asked for, each with how many times `some` is written around it.
+    lifted: HashMap<u32, u32>,
+    // The value `some` was just written around, which is read next and has it already.
+    wrapped: Option<u32>,
     step_rec: HashMap<usize, Option<String>>,
     model_kind: HashMap<usize, &'static str>,
     // The value of each number written whose kind is not `Int`, and of a sum without a start the zero it starts from.
@@ -365,6 +394,7 @@ fn place_of<T>(node: &T) -> usize {
     std::ptr::from_ref(node) as usize
 }
 
+#[allow(clippy::struct_excessive_bools)]
 struct Checker<'a> {
     prog: &'a Program,
     errors: Vec<TypeError>,
@@ -417,8 +447,10 @@ struct Checker<'a> {
     result_places: HashSet<Place>,
     // The shared values some effect or test writes.
     written: HashSet<String>,
-    // Whether what is found is kept: a reading that only learns kinds says nothing.
+    // Whether this reads the program only to learn kinds, and says nothing.
     quiet: bool,
+    // Whether the body of a fold is read only for the kind it goes on with, which says nothing: it is read again.
+    probing: bool,
 }
 
 impl<'a> Checker<'a> {
@@ -463,6 +495,7 @@ impl<'a> Checker<'a> {
             result_places: HashSet::new(),
             written: HashSet::new(),
             quiet: false,
+            probing: false,
         }
     }
 
@@ -676,8 +709,13 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // Whether what is found is not said: it is said by the reading that keeps it.
+    fn silent(&self) -> bool {
+        self.quiet || self.probing
+    }
+
     fn err(&mut self, span: &Span, message: impl Into<String>, help: Option<String>) {
-        if self.quiet {
+        if self.silent() {
             return;
         }
         self.errors.push(TypeError {
@@ -690,7 +728,7 @@ impl<'a> Checker<'a> {
     }
 
     fn err_edit(&mut self, span: &Span, message: impl Into<String>, help: Option<String>, replace: Vec<Replace>) {
-        if self.quiet {
+        if self.silent() {
             return;
         }
         self.errors.push(TypeError {
@@ -710,10 +748,12 @@ impl<'a> Checker<'a> {
         word: &str,
         names: impl IntoIterator<Item = &'n str>,
     ) {
-        if self.quiet {
+        if self.silent() {
             return;
         }
-        let found = slip_in_file(span, word, names);
+        let message = message.into();
+        let ours = if message.starts_with("unknown type") { foreign::kind(word) } else { foreign::value(word) };
+        let found = ours.map_or_else(|| slip_in_file(span, word, names), |ours| foreign::written(span, word, ours));
         self.err_edit(span, message, found.help, found.replace);
     }
 
@@ -760,7 +800,7 @@ impl<'a> Checker<'a> {
     // body gives (`bare_result`), and not by whatever reads it first.
     fn says_nothing(&mut self, ty: &SType) -> bool {
         is_bare(ty)
-            && !self.quiet
+            && !self.silent()
             && !self.result_places.contains(&place(&ty.span))
             && self.bare.insert(place(&ty.span))
     }
@@ -788,7 +828,7 @@ impl<'a> Checker<'a> {
             "Money" | "List" | "Option" | "Personal" | "Replica" | "Set" => 1,
             _ => 0,
         };
-        if !ty.args.is_empty() && ty.args.len() != takes {
+        if !ty.args.is_empty() && ty.args.len() != takes && (takes > 0 || is_kind(&ty.name)) {
             let (message, help) = match takes {
                 0 => (format!("{} holds no other kind, and is written alone", ty.name), ty.name.clone()),
                 1 => (
@@ -856,13 +896,10 @@ impl<'a> Checker<'a> {
         if prog.records.contains(&ty.name) || prog.messages.contains(&ty.name) {
             return rec(&ty.name);
         }
-        // The names other languages give two of the kinds.
-        let same = match ty.name.as_str() {
-            "i64" => Some("Int"),
-            "f64" => Some("Float"),
-            _ => None,
-        };
-        if let Some(same) = same {
+        // The names other languages give two of the kinds, each of which is no name of ours.
+        if ["i64", "f64"].contains(&ty.name.as_str())
+            && let Some(same) = foreign::kind(&ty.name)
+        {
             let edit = Replace::Text { span: ty.span.clone(), old: ty.name.clone(), text: same.into(), short: None };
             self.err_edit(&ty.span, format!("{} is {same}", ty.name), Some(format!("write {same}")), vec![edit]);
             return number(if same == "Int" { Number::Int } else { Number::Float });
@@ -1065,9 +1102,9 @@ impl<'a> Checker<'a> {
         walk_expr(&item.init, &mut |e| {
             if let ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } = &e.kind
                 && self.prog.pures.contains(name)
-                && let Some(read) = pure_reads(self.prog, name, &mut BTreeSet::new()).into_iter().next()
+                && let Some(read) = pure_reads(self.prog, name).first()
             {
-                reading.push((&e.span, name, read));
+                reading.push((&e.span, name, read.clone()));
             }
         });
         for (span, name, read) in reading {
@@ -1137,8 +1174,8 @@ impl<'a> Checker<'a> {
             return found.clone();
         }
         let mut out = Marks::default();
-        for read in pure_reads(self.prog, pure, &mut BTreeSet::new()) {
-            if let Some(marks) = self.marks.get(&read) {
+        for read in pure_reads(self.prog, pure) {
+            if let Some(marks) = self.marks.get(read) {
                 out.copies.extend(marks.copies.iter().cloned());
                 out.sources.extend(marks.sources.iter().cloned());
             }
@@ -1414,9 +1451,13 @@ impl<'a> Checker<'a> {
     fn pure_marks(&mut self, name: &str) -> Marks {
         let pure = self.prog.pure(name).expect("a pure");
         if !self.types.contains_key(&pure.body.id) && !self.typing.contains(name) {
+            // It is read as itself, and not as a part of the body that calls it: once, with what it says kept.
             let at = std::mem::replace(&mut self.at, format!("pure {name}"));
+            let asserting = std::mem::replace(&mut self.asserting, false);
+            let probing = std::mem::replace(&mut self.probing, false);
+            let unsaid = self.unsaid.take();
             self.pure(pure);
-            self.at = at;
+            (self.at, self.asserting, self.probing, self.unsaid) = (at, asserting, probing, unsaid);
         }
         self.types.get(&pure.body.id).map(|t| t.marks.clone()).unwrap_or_default()
     }
@@ -1446,10 +1487,17 @@ impl<'a> Checker<'a> {
             self.bare_result(ret, ctx.result.as_ref());
         }
         if let Some(want) = want
-            && ctx.result.is_none()
-            && !any_stmt(&effect.body, &|stmt| matches!(stmt.kind, StmtKind::Result(_)))
+            && !ends(&effect.body)
         {
-            self.err(span, format!("{} returns {} and gives no result", effect.name, show(&want)), None);
+            if any_stmt(&effect.body, &|stmt| matches!(stmt.kind, StmtKind::Result(_))) {
+                self.err(
+                    span,
+                    format!("{} returns {}, and a way through it gives no result", effect.name, show(&want)),
+                    Some("each branch of its last if gives one, or rejects: if found { a } else { b }".into()),
+                );
+            } else {
+                self.err(span, format!("{} returns {} and gives no result", effect.name, show(&want)), None);
+            }
         }
         ctx.result
     }
@@ -1460,7 +1508,7 @@ impl<'a> Checker<'a> {
     fn bare_result(&mut self, ret: &SType, got: Option<&Ty>) {
         let mut places = Vec::new();
         bare_places(ret, got, &mut places);
-        if places.is_empty() || self.quiet || !self.bare.insert(place(&ret.span)) {
+        if places.is_empty() || self.silent() || !self.bare.insert(place(&ret.span)) {
             return;
         }
         let whole = filled(ret, got);
@@ -1897,12 +1945,12 @@ impl<'a> Checker<'a> {
     }
 
     // `x is some(found)` names what x holds, for the rest of an `and` and for the block the condition guards.
-    fn bind_pattern(&mut self, cond: &'a Expr, scope: &mut Scope) {
+    fn bind_pattern(&self, cond: &'a Expr, scope: &mut Scope) {
         match &cond.kind {
             ExprKind::Is { a, pattern: Pattern::Some(name) } if !name.is_empty() => {
-                let subject = self.expr(a, scope);
-                let held = match &subject.kind {
-                    TyKind::Opt(of) => of.with_marks([&subject.marks]),
+                // The condition was read just before, and what it asks of with it.
+                let held = match self.types.get(&a.id) {
+                    Some(Ty { kind: TyKind::Opt(of), marks }) => of.with_marks([marks]),
                     _ => Ty::any(),
                 };
                 scope.set(name.clone(), held);
@@ -1917,15 +1965,29 @@ impl<'a> Checker<'a> {
 
     fn condition(&mut self, cond: &'a Expr, scope: &mut Scope) {
         let got = self.expr(cond, scope);
-        if !matches!(got.kind, TyKind::Opt(_) | TyKind::Any | TyKind::Bool) {
-            self.err(&cond.span, format!("a condition is a Bool, found {}", show(&got)), None);
-        }
+        self.truth(cond, &got, "a condition is");
+    }
+
+    // What says whether is a Bool. An Option is asked whether it holds anything, or for what it holds: `some(false)`
+    // taken for a yes would let in whom a program keeps out.
+    fn truth(&mut self, e: &Expr, got: &Ty, what: &str) {
+        let help = match &got.kind {
+            TyKind::Any | TyKind::Bool => return,
+            TyKind::Opt(of) if of.kind == TyKind::Bool => {
+                format!("{} is some(held) and held", show_expr(e))
+            }
+            TyKind::Opt(_) => {
+                format!("{} is some, whether there is one", show_expr(e))
+            }
+            _ => String::new(),
+        };
+        self.err(&e.span, format!("{what} a Bool, found {}", show(got)), (!help.is_empty()).then_some(help));
     }
 
     fn need(&mut self, expr: &'a Expr, scope: &mut Scope, want: &Ty) {
         let got = self.expr(expr, scope);
-        // An Option tested as it stands is a test of whether it holds anything.
         if want.kind == TyKind::Bool && matches!(got.kind, TyKind::Opt(_)) {
+            self.truth(expr, &got, "expected");
             return;
         }
         let got = self.settle(expr, got, want);
@@ -2054,6 +2116,11 @@ impl<'a> Checker<'a> {
         }
         for arg in args {
             self.expr(arg, scope);
+        }
+        if prog.pures.contains(name) {
+            let help = format!("let found = {name}(...), or an effect that changes something");
+            self.err(span, format!("{name} is a pure, and what it gives is not used here"), Some(help));
+            return;
         }
         self.err_name(span, format!("unknown effect {name}"), name, prog.effects.keys());
     }
@@ -2253,6 +2320,7 @@ fn field_record(t: &Ty) -> Option<String> {
 impl<'a> Checker<'a> {
     fn expr(&mut self, e: &'a Expr, scope: &mut Scope) -> Ty {
         let prog = self.prog;
+        self.found.lifted.remove(&e.id);
         let t = self.kind_of(e, scope);
         // A value made from others came from what they came from, and a pure's from what it reads too.
         let mut from: Vec<Marks> = children(e)
@@ -2361,9 +2429,7 @@ impl<'a> Checker<'a> {
             ExprKind::Unop { op, a } => {
                 let t = self.expr(a, scope);
                 if *op == Unop::Not {
-                    if !matches!(t.kind, TyKind::Any | TyKind::Bool | TyKind::Opt(_)) {
-                        self.err(&a.span, format!("not wants a Bool, found {}", show(&t)), None);
-                    }
+                    self.truth(a, &t, "not wants");
                     return boolean();
                 }
                 self.found.number.remove(&e.id);
@@ -2411,7 +2477,23 @@ impl<'a> Checker<'a> {
                 let personal = record.as_deref().and_then(|record| prog.record(record)).is_some_and(|record| {
                     record.fields.iter().any(|field| field.name == *name && field.personal.is_some())
                 });
-                if personal && let Some(blank) = blank_of(&t, &e.span) {
+                // The field of what may be missing is an Option of it, but for a field that is one already.
+                let maybe = matches!(base.kind, TyKind::Opt(_)) && !self.asserting;
+                let field = match (&base.kind, &record) {
+                    (TyKind::Opt(_), Some(record)) => self.field_type(record, name),
+                    (TyKind::Opt(of), None) => match &of.kind {
+                        TyKind::Tuple(all) => name.parse::<usize>().ok().and_then(|at| all.get(at)).cloned(),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let maybe = maybe && !matches!(&field, Some(Ty { kind: TyKind::Opt(_), .. }));
+                if maybe {
+                    self.found.maybe.insert(e.id);
+                } else {
+                    self.found.maybe.remove(&e.id);
+                }
+                if personal && let Some(blank) = blank_of(field.as_ref().unwrap_or(&t), &e.span) {
                     self.found.blank.insert(e.id, blank);
                 }
                 // A personal field of a row is its subject's, someone the effect does not know to be the caller.
@@ -2442,11 +2524,10 @@ impl<'a> Checker<'a> {
                 }
                 // A key written twice says two values, one of which would be lost.
                 let mut seen: HashSet<String> = HashSet::new();
-                for key in keys.iter().filter(|key| children(key).is_empty() && !matches!(key.kind, ExprKind::Name(_)))
-                {
-                    // A number is one key however it is written, `1.5` and `1.50`.
-                    let said = self.found.number.get(&key.id).map_or_else(|| show_expr(key), Value::show);
-                    if !seen.insert(said) {
+                for key in keys {
+                    if let Some(said) = self.key_written(key)
+                        && !seen.insert(said)
+                    {
                         self.err(&key.span, format!("{} is a key twice", show_expr(key)), None);
                     }
                 }
@@ -2459,7 +2540,7 @@ impl<'a> Checker<'a> {
                 self.bind_pattern(cond, &mut inner);
                 let a = self.expr(then, &mut inner);
                 let b = self.expr(els, scope);
-                let (a, b) = self.settle_pair((then, &a), (els, &b));
+                let (a, b) = self.settle_both((then, &a), (els, &b));
                 join(&a, &b).unwrap_or_else(|| {
                     self.err(&els.span, format!("the branches of an if are {} and {}", show(&a), show(&b)), None);
                     Ty::any()
@@ -2474,9 +2555,14 @@ impl<'a> Checker<'a> {
                 // A number written as the start is of the kind the body goes on with, which is read once for it alone.
                 if is_literal(init) {
                     inner.set(acc.clone(), Ty::any());
-                    let quiet = std::mem::replace(&mut self.quiet, true);
+                    let probing = std::mem::replace(&mut self.probing, true);
                     let goes = self.expr(body, &mut inner);
-                    self.quiet = quiet;
+                    self.probing = probing;
+                    // Read for a fold around this one, which only asks what it goes on with, so folds in folds are read
+                    // as often as they are deep and not twice for each.
+                    if probing {
+                        return refine(&goes, &start).unwrap_or(start);
+                    }
                     if !is_literal(body) {
                         start = self.settle(init, start, &goes);
                     }
@@ -2504,12 +2590,43 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // A key the program writes whole, as a text that another writing of it shares, `1.5` and `1.50`; none for one that is
+    // worked out.
+    fn key_written(&self, key: &Expr) -> Option<String> {
+        if let Some(value) = self.found.number.get(&key.id) {
+            return Some(value.show());
+        }
+        match &key.kind {
+            ExprKind::Int(_) | ExprKind::Text(_) | ExprKind::Bool(_) | ExprKind::Money { .. } | ExprKind::Number(_) => {
+                Some(show_expr(key))
+            }
+            ExprKind::Unop { op: Unop::Neg, a } => Some(format!("-{}", self.key_written(a)?)),
+            ExprKind::Tuple(items) => {
+                let items: Option<Vec<String>> = items.iter().map(|item| self.key_written(item)).collect();
+                Some(format!("({})", items?.join(", ")))
+            }
+            // `Date.of(2026, 12, 25)`.
+            ExprKind::Method { recv, name, args, .. } if name == "of" && matches!(recv.kind, ExprKind::Name(_)) => {
+                let args: Option<Vec<String>> = args.iter().map(|arg| self.key_written(arg)).collect();
+                Some(format!("{}.of({})", show_expr(recv), args?.join(", ")))
+            }
+            ExprKind::Name(name) if self.prog.tags.contains(name) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
     // The one kind of values side by side, of a list, or of the keys or the values of a map: the numbers written among
     // them are of the kind of the first that is not one written.
     fn of_one(&mut self, items: &[&'a Expr], what: &str, scope: &mut Scope) -> Ty {
         let given: Vec<Ty> = items.iter().map(|x| self.expr(x, scope)).collect();
-        let kind = items.iter().zip(&given).find(|(x, t)| !is_literal(x) && !t.is_any()).map(|(_, t)| t.clone());
-        let kind = kind.or_else(|| widest(&given));
+        // What those not written share, and then what takes those written with it.
+        let known = items.iter().zip(&given).filter(|(x, _)| !is_literal(x));
+        let known = known.fold(Ty::any(), |all, (_, t)| join(&all, t).unwrap_or(all));
+        let kind = if known.is_any() {
+            widest(&given)
+        } else {
+            Some(given.iter().fold(known, |all, t| join(&all, t).unwrap_or(all)))
+        };
         let mut of = Ty::any();
         for (x, t) in items.iter().zip(given) {
             let t = match &kind {
@@ -2887,9 +3004,7 @@ impl<'a> Checker<'a> {
         }
         if op == "and" || op == "or" {
             for (side, t) in [(left, &a), (right, &b)] {
-                if !matches!(t.kind, TyKind::Any | TyKind::Bool | TyKind::Opt(_)) {
-                    self.err(&side.span, format!("{op} wants a Bool, found {}", show(t)), None);
-                }
+                self.truth(side, t, &format!("{op} wants"));
             }
             return boolean();
         }
@@ -2964,7 +3079,7 @@ impl<'a> Checker<'a> {
             | (TyKind::Bytes, TyKind::Bytes, "+")
             | (TyKind::Money(_), TyKind::Number(Number::Int), "*") => return a,
             (TyKind::Duration, TyKind::Time | TyKind::Zoned, "+")
-            | (TyKind::Number(Number::Int), TyKind::Duration, "*")
+            | (TyKind::Number(Number::Int), TyKind::Duration | TyKind::Money(_), "*")
             | (TyKind::Number(Number::Int), TyKind::Date, "+") => return b,
             // Two maps are one, the right one's value where both have a key; of two sets, what is in either, in both, or
             // in the left one alone.
@@ -3004,10 +3119,20 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         if (matches!(ka, TyKind::Money(_)) || matches!(kb, TyKind::Money(_))) && (op == "/" || op == "%") {
-            self.err(&e.span, "money cannot be divided", None);
+            let help = match &e.kind {
+                ExprKind::Binop { a: price, b: by, .. } => {
+                    let (price, by) = (asked_of(price), show_expr(by));
+                    format!(
+                        "{price}.split({by}) is a List of parts that add back to it, and {price}.times(0.5, \"half_even\") a part of it"
+                    )
+                }
+                _ => String::new(),
+            };
+            self.err(&e.span, "money cannot be divided", Some(help));
             return a;
         }
         let help = match (ka, kb) {
+            (TyKind::Text, _) | (_, TyKind::Text) if op == "+" => Some(shown_whole(left, right)),
             (TyKind::Money(_), TyKind::Number(Number::Float)) | (TyKind::Number(Number::Float), TyKind::Money(_)) => {
                 Some("an amount is exact and a Float is not: a rate is a Decimal, a.times(rate, \"half_even\")".into())
             }
@@ -3072,10 +3197,31 @@ impl<'a> Checker<'a> {
         number(kind)
     }
 
-    // The kind of a value put where `want` is asked for, when it is numbers written in the program: they are then of the
-    // kind asked for. Any other value is of the kind it is, whatever the place asks for.
+    // The kind of a value put where `want` is asked for. Numbers written in the program are of the kind asked for, and a
+    // value put where an Option of it is asked for is put there as `some(value)`, in a branch of an `if` and an item of
+    // a list, a tuple, or a map as well. Any other value is of the kind it is, whatever the place asks for.
+    #[allow(clippy::too_many_lines)]
     fn settle(&mut self, e: &'a Expr, got: Ty, want: &Ty) -> Ty {
-        if fits(&got, want) || !is_literal(e) {
+        if fits(&got, want) {
+            return got;
+        }
+        if let TyKind::Opt(of) = &want.kind
+            && !matches!(got.kind, TyKind::Opt(_) | TyKind::Secret)
+        {
+            let inner = self.settle(e, got.clone(), of);
+            if !fits(&inner, of) {
+                return got;
+            }
+            *self.found.lifted.entry(e.id).or_insert(0) += 1;
+            let settled = Ty { kind: TyKind::Opt(Box::new(inner)), marks: got.marks };
+            self.types.insert(e.id, settled.clone());
+            return settled;
+        }
+        let holds = matches!(
+            e.kind,
+            ExprKind::Some(_) | ExprKind::List(_) | ExprKind::Tuple(_) | ExprKind::Entries(_) | ExprKind::If { .. }
+        );
+        if !holds && !is_literal(e) {
             return got;
         }
         let kind = match (&e.kind, &want.kind) {
@@ -3084,15 +3230,17 @@ impl<'a> Checker<'a> {
                 TyKind::Opt(Box::new(self.settle(value, inner, of)))
             }
             (ExprKind::List(items), TyKind::List(of)) => {
-                let mut inner = got.inner().cloned().unwrap_or_else(Ty::any);
+                let mut all = Ty::any();
                 for item in items {
                     let kind = self.types.get(&item.id).cloned().unwrap_or_else(Ty::any);
-                    inner = self.settle(item, kind, of);
-                    if !fits(&inner, of) {
+                    let kind = self.settle(item, kind, of);
+                    let Some(joined) = join(&all, &kind) else { return got };
+                    all = joined;
+                    if !fits(&all, of) {
                         break;
                     }
                 }
-                TyKind::List(Box::new(inner))
+                TyKind::List(Box::new(all))
             }
             (ExprKind::Tuple(items), TyKind::Tuple(all)) if items.len() == all.len() => {
                 let kinds = items.iter().zip(all).map(|(item, of)| {
@@ -3123,7 +3271,6 @@ impl<'a> Checker<'a> {
                 }
                 want.kind.clone()
             }
-            (_, TyKind::Opt(of)) => return self.settle(e, got, of),
             (ExprKind::Int(_) | ExprKind::Literal(_), TyKind::Number(kind)) => {
                 let (text, form) = written(e);
                 if !holds_form(*kind, form) {
@@ -3171,6 +3318,16 @@ impl<'a> Checker<'a> {
         let settled = Ty { kind, marks: got.marks };
         self.types.insert(e.id, settled.clone());
         settled
+    }
+
+    // The two values of an `if`, which are of one kind: numbers written of the kind of the other, and a value beside one
+    // that may be missing put as one that may be.
+    fn settle_both(&mut self, (left, a): (&'a Expr, &Ty), (right, b): (&'a Expr, &Ty)) -> (Ty, Ty) {
+        let (a, b) = self.settle_pair((left, a), (right, b));
+        match join(&a, &b) {
+            Some(both) => (self.settle(left, a, &both), self.settle(right, b, &both)),
+            None => (a, b),
+        }
     }
 
     // Two values that are to be of one kind, each with its expression: a number written is of the kind of the other,
@@ -3404,6 +3561,10 @@ impl<'a> Checker<'a> {
             for arg in args {
                 self.expr(arg, scope);
             }
+            if let Some(help) = foreign::method(name) {
+                self.err(span, format!("unknown pure {name}"), Some(help.into()));
+                return Ty::any();
+            }
             self.err_name(span, format!("unknown pure {name}"), name, prog.pures.keys());
             return Ty::any();
         };
@@ -3501,16 +3662,19 @@ impl<'a> Checker<'a> {
         answer(self)
     }
 
-    // A kind an answer of JSON is read as: what a value holds, a record of such kinds, or a list or an Option of one.
+    // A kind an answer of JSON is read as: what a value holds, a record of such kinds, or a list, an Option, a set, a
+    // map, or a tuple of them.
     fn answer_kind(&mut self, kind: &SType, seen: &mut HashSet<String>) {
-        if (kind.name == "Option" || kind.name == "List")
-            && let Some(arg) = kind.args.first()
-        {
-            return self.answer_kind(arg, seen);
+        if ["Option", "List", "Set", "Map", TUPLE].contains(&kind.name.as_str()) && !kind.args.is_empty() {
+            for arg in &kind.args {
+                self.answer_kind(arg, seen);
+            }
+            return;
         }
         let prog = self.prog;
         if Number::of(&kind.name).is_some()
             || COLUMN_KINDS.contains(&kind.name.as_str())
+            || kind.name == "Zoned"
             || prog.enums.contains(&kind.name)
         {
             return;
@@ -3839,14 +4003,14 @@ impl<'a> Checker<'a> {
         } else {
             slip(&e.span, name, names.iter().copied())
         };
+        // What another language names so is said with what is written here.
+        let ours = foreign::method(name).filter(|_| !names.contains(&name.as_str()));
         if names.is_empty() {
-            self.err(&e.span, format!("{shown} has no methods"), None);
+            self.err(&e.span, format!("{shown} has no methods"), ours.map(str::to_string));
         } else if near.replace.is_empty() {
-            self.err(
-                &e.span,
-                format!("{shown} has no method {name}"),
-                Some(format!("the methods of {shown} are {}", names.join(", "))),
-            );
+            let has = format!("the methods of {shown} are {}", names.join(", "));
+            let help = ours.map_or_else(|| has.clone(), |ours| format!("{ours}; {has}"));
+            self.err(&e.span, format!("{shown} has no method {name}"), Some(help));
         } else {
             self.err_edit(&e.span, format!("{shown} has no method {name}"), near.help, near.replace);
         }
@@ -4245,7 +4409,7 @@ fn form_resets(ui: &mut [Ui], locals: &[Stmt], form: Option<&mut Vec<(String, Ex
 pub fn check_types(prog: &mut Program) -> Result<()> {
     let mut checker = Checker::new(prog);
     checker.run();
-    let Checker { errors, types, windows, found: notes, shared, results, shapes, .. } = checker;
+    let Checker { errors, mut types, windows, found: mut notes, shared, results, shapes, .. } = checker;
     let said = |ty: &Ty| type_of(ty, &Span::default());
     let kept = shared.iter().filter_map(|(name, ty)| Some((name.to_string(), said(ty)?))).collect();
     let gives = results.iter().filter_map(|(name, ty)| Some((name.clone(), said(ty)?))).collect();
@@ -4262,10 +4426,9 @@ pub fn check_types(prog: &mut Program) -> Result<()> {
         }
     }
     (prog.kept, prog.gives, prog.made) = (kept, gives, made);
-    prog.types = types;
     prog.windows = windows;
     for item in &mut prog.items {
-        super::walk::walk_item_mut(item, &mut |e| note(e, &notes));
+        super::walk::walk_item_mut(item, &mut |e| note(e, &mut notes, &mut types));
         if let ItemKind::Screen(screen) = &mut item.kind {
             let ast::Screen { ui, locals, .. } = screen.as_mut();
             form_resets(ui, locals, None, &HashMap::new());
@@ -4292,8 +4455,9 @@ pub fn check_types(prog: &mut Program) -> Result<()> {
         }
     }
     for total in prog.totals.values_mut() {
-        super::walk::walk_expr_mut(&mut total.expr, &mut |e| note(e, &notes));
+        super::walk::walk_expr_mut(&mut total.expr, &mut |e| note(e, &mut notes, &mut types));
     }
+    prog.types = types;
     let mut found = Found::default();
     for error in errors {
         let mut err = CompileError::new(error.span, error.message);
@@ -4306,8 +4470,25 @@ pub fn check_types(prog: &mut Program) -> Result<()> {
 
 // What the checker found of an expression: the value of a number written, the start of a sum that has none, and of a
 // field read the record it is read from, and what it is read as once forgotten.
-fn note(e: &mut Expr, notes: &Notes) {
+fn note(e: &mut Expr, notes: &mut Notes, types: &mut HashMap<u32, Ty>) {
     let id = e.id;
+    // A value put where an Option of it is asked for: `some` is written around it, and it is read next, on its own.
+    if notes.wrapped == Some(id) {
+        notes.wrapped = None;
+    } else if let Some(times) = notes.lifted.get(&id).copied() {
+        notes.wrapped = Some(id);
+        let mut t = types.get(&id).cloned().unwrap_or_else(Ty::any);
+        for _ in 0..times {
+            let inner = std::mem::replace(e, Expr::new(e.span.clone(), ExprKind::None));
+            types.insert(e.id, t.clone());
+            let marks = t.marks.clone();
+            t = t.inner().map_or_else(Ty::any, |of| of.with_marks([&marks]));
+            types.insert(id, t.clone());
+            e.level = inner.level;
+            e.kind = ExprKind::Some(Box::new(inner));
+        }
+        return;
+    }
     if let Some(value) = notes.number.get(&id) {
         if let ExprKind::Map { init, .. } = &mut e.kind {
             *init = Some(Box::new(Expr::new(e.span.clone(), ExprKind::Number(value.clone()))));
@@ -4319,13 +4500,23 @@ fn note(e: &mut Expr, notes: &Notes) {
         }
         return;
     }
-    if let ExprKind::Field { rec, blank, .. } = &mut e.kind {
+    if let ExprKind::Field { rec, blank, maybe, .. } = &mut e.kind {
+        *maybe = notes.maybe.contains(&id);
         if let Some(found) = notes.rec.get(&id) {
             rec.clone_from(found);
         }
         if let Some(found) = notes.blank.get(&id) {
             *blank = Some(Box::new(found.clone()));
         }
+    }
+}
+
+// Whether each way through a body ends with a result, or rejects.
+fn ends(body: &[Stmt]) -> bool {
+    match body.last().map(|stmt| &stmt.kind) {
+        Some(StmtKind::Result(_) | StmtKind::Reject(_)) => true,
+        Some(StmtKind::If { then, els, .. }) => ends(then) && ends(els),
+        _ => false,
     }
 }
 

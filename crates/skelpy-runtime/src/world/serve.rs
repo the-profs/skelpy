@@ -5,7 +5,7 @@
 
 use super::queue::{self, Quota};
 use super::{Outcome, Thrown, World};
-use skelpy_core::check::value_kind::words_args;
+use crate::outside::words::words_args;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Rec, Value, hex};
 use std::sync::Arc;
@@ -588,7 +588,7 @@ impl World {
         let Some(words) = words else {
             return refused("unavailable", Some("args is a list of texts, one for each argument".into()));
         };
-        let args = match words_args(&listed.name, &listed.params, &words) {
+        let args = match words_args(&prog, &listed.name, &listed.params, &words) {
             Ok(args) => args,
             Err(why) => return refused("unavailable", Some(why)),
         };

@@ -1,0 +1,4 @@
+effect give() -> Int {
+  allow anyone
+  return 1
+}

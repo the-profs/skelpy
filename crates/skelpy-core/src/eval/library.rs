@@ -233,6 +233,9 @@ impl Asks {
 pub(crate) fn of_kind(kind: Number, asks: Asks, value: &Value) -> Result<Value, Stop> {
     let name = kind.name();
     match asks {
+        Asks::Holds if unknown(&[value]) => Ok(Value::Bool(false)),
+        Asks::Parse if unknown(&[value]) => Ok(Value::None),
+        _ if unknown(&[value]) => Ok(Value::Forgotten),
         Asks::Parse => {
             let Value::Text(text) = value else { return Err(Stop::said(format!("{name}.parse takes a Text"))) };
             Ok(kind.parse(text).map_or(Value::None, |n| Value::Some(Arc::new(n))))
@@ -314,6 +317,7 @@ pub(crate) fn one(op: OneOp, value: &Value) -> Result<Value, Stop> {
         }
         Value::Duration(ms) if op == OneOp::Neg => return Ok(Value::Duration(checked(ms.checked_neg(), text)?)),
         Value::Int(_) | Value::Fixed(_) => one_op(op, value),
+        Value::Forgotten => return Ok(Value::Forgotten),
         _ => return Err(Stop::said(format!("cannot {text} {}", kind(value)))),
     };
     held(result, text, Number::of_value(value).unwrap_or(Number::Int))
@@ -340,6 +344,13 @@ pub(crate) fn order(a: &Value, b: &Value) -> Result<Ordering, Stop> {
     }
 }
 
+/// Whether a value among these is one a person took back, `forget`, of a kind that reads as no empty value: a `Date`, a
+/// `Time`, an `Id`, or what was worked out of one. An expression goes on without it, so a person forgotten stops
+/// nothing that others count on.
+pub(crate) fn unknown(values: &[&Value]) -> bool {
+    values.iter().any(|value| matches!(value, Value::Forgotten))
+}
+
 /// An operator of two values.
 pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
     let text = op.text();
@@ -350,7 +361,7 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
                     "cannot compare an Option: a row that may be missing is tested with `is some` or `is none`, or named with `is some(found)`",
                 ));
             }
-            if matches!(a, Value::Tag(_)) != matches!(b, Value::Tag(_)) {
+            if !unknown(&[a, b]) && matches!(a, Value::Tag(_)) != matches!(b, Value::Tag(_)) {
                 return Err(Stop::said("cannot compare a tag with another type"));
             }
             return Ok(Value::Bool((a == b) == (op == Bin::Eq)));
@@ -379,8 +390,13 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
         }
         _ => {}
     }
+    // What is worked out of a forgotten value is as unknown as it is, and stands in no order to any other.
+    if unknown(&[a, b]) {
+        return Ok(if op.order(Ordering::Equal).is_some() { Value::Bool(false) } else { Value::Forgotten });
+    }
     match (a, b, op) {
-        (Value::Money { amount, currency }, Value::Int(n), Bin::Mul) => {
+        (Value::Money { amount, currency }, Value::Int(n), Bin::Mul)
+        | (Value::Int(n), Value::Money { amount, currency }, Bin::Mul) => {
             return Ok(Value::Money { amount: checked(amount.checked_mul(*n), text)?, currency: *currency });
         }
         (Value::Money { .. }, _, Bin::Div | Bin::Rem) | (_, Value::Money { .. }, Bin::Div | Bin::Rem) => {
@@ -399,14 +415,14 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
 }
 
 /// The mean of whole numbers of one kind, of amounts of one currency, or of lengths of time, to the nearest unit, a half
-/// up, or of `Float`s;
-/// none of no values.
-pub(crate) fn mean(values: &[Value]) -> Result<Value, Stop> {
+/// up, or of `Float`s; none of no values. A forgotten value is not one of them.
+pub(crate) fn mean(values: &mut Vec<Value>) -> Result<Value, Stop> {
+    values.retain(|value| !unknown(&[value]));
     let Some(first) = values.first() else { return Ok(Value::None) };
     let of_wrong = || Stop::said("mean expects numbers, Money, or Durations");
     if let Value::Float(_) = first {
         let mut total = 0.0;
-        for value in values {
+        for value in &*values {
             let Value::Float(n) = value else { return Err(of_wrong()) };
             total += n.get();
         }
@@ -417,7 +433,7 @@ pub(crate) fn mean(values: &[Value]) -> Result<Value, Stop> {
     let kind = Number::of_value(first).unwrap_or(Number::Int);
     // The sizes above zero and below it apart, which 128 bits hold for all but the largest kinds.
     let (mut above, mut below) = (0u128, 0u128);
-    for value in values {
+    for value in &*values {
         let whole = match value {
             Value::Money { amount, .. } | Value::Duration(amount) => Whole::of(i128::from(*amount)),
             other => Whole::of_value(other).ok_or_else(of_wrong)?,
@@ -462,6 +478,9 @@ pub(crate) fn chosen(rows: &[Value], held: &[Value], last: bool, by: Option<&str
         let key = row.reveal().field(by).map_or(Value::None, |key| key.reveal().clone());
         let better = match &best {
             None => true,
+            // A row whose field was forgotten comes after every row that has one, whichever is asked for.
+            Some((_, best_key)) if unknown(&[&key]) => last && unknown(&[best_key]),
+            Some((_, best_key)) if unknown(&[best_key]) => true,
             Some((_, best_key)) if last => order(&key, best_key)?.is_ge(),
             Some((_, best_key)) => order(&key, best_key)?.is_lt(),
         };
@@ -520,9 +539,13 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<V
             None => None,
         },
         (Value::Duration(ms), Lib::Abs) => Some(Value::Duration(checked(ms.checked_abs(), "abs")?)),
+        (Value::Forgotten, _) => Some(Value::Forgotten),
         (_, Lib::Data(what)) => return data::ask(recv, what, args),
         (Value::Bytes(_) | Value::Map(_) | Value::Set(_), Lib::Length) => data::length(recv),
-        _ => return number_library(recv, lib, args),
+        _ => match number_library(recv, lib, args)? {
+            None if args.iter().any(|arg| unknown(&[arg])) => Some(Value::Forgotten),
+            made => made,
+        },
     })
 }
 
@@ -634,11 +657,11 @@ mod tests {
     fn a_mean_is_to_the_nearest_unit_a_half_up() {
         let ints = |xs: &[i64]| xs.iter().map(|n| Value::Int(*n)).collect::<Vec<_>>();
         let some = |n| Value::Some(Arc::new(Value::Int(n)));
-        assert_eq!(mean(&ints(&[1, 2])), Ok(some(2)));
-        assert_eq!(mean(&ints(&[1, 2, 2])), Ok(some(2)));
-        assert_eq!(mean(&ints(&[-1, -2])), Ok(some(-1)));
-        assert_eq!(mean(&ints(&[-1, -2, -2])), Ok(some(-2)));
-        assert_eq!(mean(&[]), Ok(Value::None));
+        assert_eq!(mean(&mut ints(&[1, 2])), Ok(some(2)));
+        assert_eq!(mean(&mut ints(&[1, 2, 2])), Ok(some(2)));
+        assert_eq!(mean(&mut ints(&[-1, -2])), Ok(some(-1)));
+        assert_eq!(mean(&mut ints(&[-1, -2, -2])), Ok(some(-2)));
+        assert_eq!(mean(&mut Vec::new()), Ok(Value::None));
     }
 
     #[test]

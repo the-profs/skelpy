@@ -6,7 +6,7 @@ use super::effects::reachable_pures;
 use super::expr::reject_id_new;
 use super::library::is_asked;
 use super::personal::show_owned;
-use super::program::{Program, PureKind, Total};
+use super::program::{Program, Total};
 use super::pure::pure_reads;
 use super::walk::{children_mut, each_ui, free_names, inner_uis_mut, ui_exprs_mut, walk_expr, walk_ui};
 use crate::bounds::FLOW_ROWS_MOST;
@@ -139,7 +139,7 @@ fn read_in_screen(prog: &Program, e: &Expr, own: &HashSet<String>, hidden: &Hash
             format!("flow ... ({n}) of a view, or a total that an effect keeps in a shared value"),
         ),
         ExprKind::Call { name, .. } if prog.pures.contains(name) => {
-            match pure_reads(prog, name, &mut BTreeSet::new()).into_iter().find(|read| is_collection(prog, read)) {
+            match pure_reads(prog, name).iter().find(|read| is_collection(prog, read)) {
                 Some(read) => fail_help(
                     &e.span,
                     format!("{name} reads {read}, a collection, and a screen reads its rows through a flow"),
@@ -152,7 +152,7 @@ fn read_in_screen(prog: &Program, e: &Expr, own: &HashSet<String>, hidden: &Hash
             if !prog.pures.contains(name) {
                 return fail(&e.span, format!("unknown pure {name}"));
             }
-            if prog.pure_kind.get(name) == Some(&PureKind::Server) {
+            if prog.server_pures.contains(name) {
                 return fail(&e.span, format!("preview {name} reads data the screen does not have"));
             }
             Ok(())
@@ -595,8 +595,8 @@ pub fn screen_reads(prog: &Program, screen: &ast::Screen) -> Ordered<Option<Vec<
         }
     });
     for pure in reachable_pures(prog, screen) {
-        for name in pure_reads(prog, &pure, &mut BTreeSet::new()) {
-            whole(&mut reads, &name);
+        for name in pure_reads(prog, &pure) {
+            whole(&mut reads, name);
         }
     }
     reads

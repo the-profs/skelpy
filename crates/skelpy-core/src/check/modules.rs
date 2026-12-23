@@ -985,6 +985,7 @@ impl Resolver<'_> {
                                 at: None,
                                 rec: None,
                                 blank: None,
+                                maybe: false,
                             },
                         );
                     }

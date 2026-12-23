@@ -200,7 +200,6 @@ pub(crate) struct FieldCode {
 
 /// A function: its operations, and how many places its frame has, the first its parameters.
 pub(crate) struct Func {
-    pub(crate) name: String,
     pub(crate) ops: Vec<Op>,
     pub(crate) params: usize,
     pub(crate) slots: usize,
@@ -326,16 +325,10 @@ impl Code {
         let pures: Vec<(&str, Vec<&str>, &Expr)> = pures.into_iter().collect();
         for (at, (name, _, _)) in pures.iter().enumerate() {
             code.pures.insert((*name).to_string(), at);
-            code.funcs.push(Func {
-                name: (*name).to_string(),
-                ops: Vec::new(),
-                params: 0,
-                slots: 0,
-                binds: Vec::new(),
-            });
+            code.funcs.push(Func { ops: Vec::new(), params: 0, slots: 0, binds: Vec::new() });
         }
-        for (at, (name, params, body)) in pures.iter().enumerate() {
-            code.funcs[at] = Builder::compile(&mut code, name, params, body, false);
+        for (at, (_, params, body)) in pures.iter().enumerate() {
+            code.funcs[at] = Builder::compile(&mut code, params, body, false);
         }
         code
     }
@@ -361,7 +354,7 @@ impl Code {
 
     /// An expression as a function of the names given, in their order: its value.
     pub fn add(&mut self, expr: &Expr, params: &[&str]) -> usize {
-        let func = Builder::compile(self, "", params, expr, false);
+        let func = Builder::compile(self, params, expr, false);
         self.funcs.push(func);
         self.funcs.len() - 1
     }
@@ -369,7 +362,7 @@ impl Code {
     /// A condition as a function of the names given: its value, and the names it binds when it holds, `rows[id] is
     /// some(row) and row.n > 3` binds `row`, for the block it guards.
     pub fn add_bound(&mut self, expr: &Expr, params: &[&str]) -> usize {
-        let func = Builder::compile(self, "", params, expr, true);
+        let func = Builder::compile(self, params, expr, true);
         self.funcs.push(func);
         self.funcs.len() - 1
     }

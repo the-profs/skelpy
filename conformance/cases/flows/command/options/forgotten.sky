@@ -1,0 +1,59 @@
+// A person taken back leaves what the others count on: their day, which has no empty value, is in no order to any.
+record Person {
+  id: Id
+  owner: Id
+  personal born of owner: Date
+  n: Int
+}
+
+shared people: List[Person] = []
+shared before = 0
+shared years = 0
+shared eldest = 0
+
+effect join(personal born of caller: Date, n: Int) {
+  allow anyone
+  people[caller] <- Person { id: caller, owner: caller, born: born, n: n }
+}
+
+effect leave() {
+  allow anyone
+  forget caller
+}
+
+effect count_before(day: Date) locks people {
+  allow anyone
+  let held = count(people) { p in p.born < day }
+  before <- declassify(held)
+}
+
+effect add_years() locks people {
+  allow anyone
+  let all = sum(people) { p in p.born.year() - 1900 }
+  years <- declassify(all)
+}
+
+effect find_eldest() locks people {
+  allow anyone
+  if first(people) { p in true } by born is some(found) {
+    eldest <- found.n
+  }
+}
+
+test "the others are counted once one of them is gone" {
+  join(Date.of(1980, 1, 1), 1) as anna
+  join(Date.of(1991, 1, 1), 2) as bruno
+  join(Date.of(1992, 1, 1), 3) as carla
+  join(Date.of(1993, 1, 1), 4) as dario
+  join(Date.of(1994, 1, 1), 5) as elena
+  join(Date.of(1995, 1, 1), 6) as fabio
+  leave() as anna
+  count_before(Date.of(2000, 1, 1)) as gaia
+  expect before == 5
+  find_eldest() as gaia
+  expect eldest == 2
+  at 2.min {
+    add_years() as gaia
+    expect years == 465
+  }
+}

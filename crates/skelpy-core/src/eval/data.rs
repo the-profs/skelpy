@@ -91,6 +91,7 @@ pub(crate) enum Make {
     Time,
     Duration,
     Date,
+    Zoned,
     DateOf,
     Bytes,
     BytesOfHex,
@@ -106,6 +107,7 @@ impl Make {
             ("Time", "parse") => Make::Time,
             ("Duration", "parse") => Make::Duration,
             ("Date", "parse") => Make::Date,
+            ("Zoned", "parse") => Make::Zoned,
             ("Date", "of") => Make::DateOf,
             ("Bytes", "of") => Make::Bytes,
             ("Bytes", "of_hex") => Make::BytesOfHex,
@@ -148,12 +150,18 @@ pub(crate) fn key(value: &Value) -> Result<Key, Stop> {
     Key::of(value.clone()).ok_or_else(|| Stop::said(format!("{} is not a key", value.kind_name())))
 }
 
+// The key a value is, when a program may look for one: what was forgotten is no key, and nothing is found at it.
+fn sought(value: &Value) -> Result<Option<Key>, Stop> {
+    if let Value::Forgotten = value { Ok(None) } else { key(value).map(Some) }
+}
+
 /// A value of a kind made of others or read from a text, each revealed; none when they are not what it is made of.
 pub(crate) fn make(what: Make, args: &[Value]) -> Result<Option<Value>, Stop> {
     Ok(Some(match (what, args) {
         (Make::Time, [Value::Text(text)]) => option(read_time(text).map(Value::Time)),
         (Make::Duration, [Value::Text(text)]) => option(parse_duration(text).map(Value::Duration)),
         (Make::Date, [Value::Text(text)]) => option(Date::parse(text).map(Value::Date)),
+        (Make::Zoned, [Value::Text(text)]) => option(Zoned::parse(text).map(Value::Zoned)),
         (Make::DateOf, [Value::Int(y), Value::Int(m), Value::Int(d)]) => Value::Date(
             Date::of(*y, *m, *d)
                 .ok_or_else(|| Stop::said(format!("{y}-{m:02}-{d:02} is not a day of the calendar")))?,
@@ -173,16 +181,21 @@ pub(crate) fn make(what: Make, args: &[Value]) -> Result<Option<Value>, Stop> {
                 None => return Ok(None),
             }
         }
-        (Make::Set, [Value::List(items)]) => Value::Set(set_of(items.iter().map(key).collect::<Result<_, _>>()?)),
+        (Make::Set, [Value::List(items)]) => {
+            Value::Set(set_of(items.iter().filter_map(|item| sought(item).transpose()).collect::<Result<_, _>>()?))
+        }
         (Make::Map, [Value::List(items)]) => {
             let mut entries = Vec::with_capacity(items.len());
             for item in items.iter() {
                 let Value::Tuple(pair) = item.reveal() else { return Ok(None) };
                 let [at, value] = &**pair else { return Ok(None) };
-                entries.push((key(at)?, value.clone()));
+                if let Some(at) = sought(at)? {
+                    entries.push((at, value.clone()));
+                }
             }
             Value::Map(map_of(entries))
         }
+        (_, args) if args.iter().any(|arg| matches!(arg, Value::Forgotten)) => Value::Forgotten,
         _ => return Ok(None),
     }))
 }
@@ -196,13 +209,13 @@ pub(crate) fn ask(recv: &Value, what: Ask, args: &[Value]) -> Result<Option<Valu
         (Value::Date(date), ..) => return of_date(*date, what, args),
         (Value::Zoned(at), ..) => return of_zoned(*at, what, args),
         (Value::Bytes(bytes), ..) => return Ok(of_bytes(bytes, what, args)),
-        (Value::Map(map), Ask::Has, [at]) => Value::Bool(map.get(&key(at)?).is_some()),
+        (Value::Map(map), Ask::Has, [at]) => Value::Bool(sought(at)?.is_some_and(|at| map.get(&at).is_some())),
         (Value::Map(map), Ask::Keys, []) => Value::List(map.iter().map(|(key, _)| key.value().clone()).collect()),
         (Value::Map(map), Ask::Values, []) => Value::List(map.iter().map(|(_, value)| value.clone()).collect()),
         (Value::Map(map), Ask::Entries, []) => Value::List(
             map.iter().map(|(key, value)| Value::Tuple([key.value().clone(), value.clone()].into())).collect(),
         ),
-        (Value::Set(set), Ask::Has, [item]) => Value::Bool(set.get(&key(item)?).is_some()),
+        (Value::Set(set), Ask::Has, [item]) => Value::Bool(sought(item)?.is_some_and(|item| set.get(&item).is_some())),
         (Value::Set(set), Ask::Within, [Value::Set(other)]) => {
             Value::Bool(set.len() <= other.len() && set.iter().all(|(item, ())| other.get(item).is_some()))
         }
@@ -216,15 +229,23 @@ pub(crate) fn ask(recv: &Value, what: Ask, args: &[Value]) -> Result<Option<Valu
 pub(crate) fn changed(recv: Value, what: Ask, args: &mut [Value]) -> Result<Option<Value>, Stop> {
     Ok(Some(match (recv, what, args) {
         (Value::Map(mut map), Ask::With, [at, value]) => {
-            map.put(key(at)?, std::mem::take(value));
+            if let Some(at) = sought(at)? {
+                map.put(at, std::mem::take(value));
+            }
             Value::Map(map)
         }
-        (Value::Map(map), Ask::Without, [at]) => Value::Map(map.remove(&key(at)?)),
+        (Value::Map(map), Ask::Without, [at]) => {
+            Value::Map(sought(at)?.map_or_else(|| map.clone(), |at| map.remove(&at)))
+        }
         (Value::Set(mut set), Ask::With, [item]) => {
-            set.put(key(item)?, ());
+            if let Some(item) = sought(item)? {
+                set.put(item, ());
+            }
             Value::Set(set)
         }
-        (Value::Set(set), Ask::Without, [item]) => Value::Set(set.remove(&key(item)?)),
+        (Value::Set(set), Ask::Without, [item]) => {
+            Value::Set(sought(item)?.map_or_else(|| set.clone(), |item| set.remove(&item)))
+        }
         _ => return Ok(None),
     }))
 }
@@ -303,7 +324,7 @@ pub(crate) fn length(value: &Value) -> Option<Value> {
 /// What a map has at a key, or bytes at a place, as an `Option`; none of another kind.
 pub(crate) fn at(value: &Value, index: &Value) -> Option<Result<Value, Stop>> {
     match (value, index) {
-        (Value::Map(map), at) => Some(key(at).map(|at| option(map.get(&at).cloned()))),
+        (Value::Map(map), at) => Some(sought(at).map(|at| option(at.and_then(|at| map.get(&at).cloned())))),
         (Value::Bytes(bytes), Value::Int(n)) => {
             Some(Ok(option(usize::try_from(*n).ok().and_then(|at| bytes.get(at)).map(|n| byte(*n)))))
         }

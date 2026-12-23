@@ -456,10 +456,6 @@ impl Hooks for Server<'_> {
         }
     }
 
-    fn pure_depth(&self) -> Option<usize> {
-        Some(32)
-    }
-
     fn query(
         &mut self,
         db: &Value,

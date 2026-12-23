@@ -8,6 +8,7 @@ use skelpy_core::check::types::TyKind;
 use skelpy_core::check::walk::{inner_blocks, walk_stmts};
 use skelpy_core::errors::Span;
 use skelpy_core::syntax::ast::{ExprKind, ItemKind, SType, Source, Stmt, StmtKind};
+use skelpy_core::value::Currency;
 use skelpy_core::value::number::{Number, Width, an};
 
 /// A statement of the program: the connection, the text, for a query the record its rows are read as, whether it
@@ -214,11 +215,8 @@ fn number_reads_as(kind: Number, column: &Column, dialect: Dialect) -> Option<St
 
 // The kinds of the database that a field of a record is read from, and what to write instead when it is not one.
 fn reads_as(prog: &Program, type_: &SType, column: &Column, dialect: Dialect) -> Option<String> {
-    let name = if type_.name == "Option" {
-        type_.args.first().map_or("", |arg| arg.name.as_str())
-    } else {
-        type_.name.as_str()
-    };
+    let held = if type_.name == "Option" { type_.args.first()? } else { type_ };
+    let name = held.name.as_str();
     let t = column.type_.as_str();
     let c = column.name.as_str();
     if t.is_empty() {
@@ -229,13 +227,18 @@ fn reads_as(prog: &Program, type_: &SType, column: &Column, dialect: Dialect) ->
             if INTEGER.contains(&t) {
                 return None;
             }
+            // The smallest units of a currency are its cents, but for one that has none, or thousandths.
+            let digits =
+                held.args.first().and_then(|arg| Currency::of(&arg.name.to_uppercase())).map_or(2, Currency::digits);
+            let units = if digits == 2 { "cents" } else { "smallest units" };
+            let whole = if digits == 0 { format!("round({c})") } else { format!("round({c} * {})", 10u32.pow(digits)) };
             Some(if t.starts_with("numeric") || t == "money" || t == "double precision" || t == "real" {
                 format!(
-                    "an amount is read as whole cents; read {c} as {}, or keep cents in the table",
-                    dialect.whole(&format!("round({c} * 100)"))
+                    "an amount is read as whole {units}; read {c} as {}, or keep {units} in the table",
+                    dialect.whole(&whole)
                 )
             } else {
-                format!("an amount is read from whole cents, and {c} is {t}")
+                format!("an amount is read from whole {units}, and {c} is {t}")
             })
         }
         name if let Some(kind) = Number::of(name) => number_reads_as(kind, column, dialect),

@@ -2,7 +2,7 @@
 //! instant read in a zone, `2026-12-25T09:30:00+01:00 Europe/Rome`. The calendar is the proleptic one of ISO 8601, and
 //! the zones are those of the binary (`zones`), so each is worked out alike on every machine.
 
-use crate::zones::{Zone, civil, days_of, instant_of};
+use crate::zones::{Zone, civil, days_of, instant_of, read_time};
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 
@@ -235,6 +235,26 @@ impl Zoned {
         Some(Zoned { at, zone: self.zone })
     }
 
+    /// The instant and the zone a text writes, as `show` does, `2026-12-25T09:30:00+01:00 Europe/Rome`, or with an
+    /// offset alone, which is then its zone; none of a text that says neither.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Zoned> {
+        let (at, zone) = text.split_once(' ').map_or((text, None), |(at, name)| (at, Some(name)));
+        let clock = at.find('T')?;
+        let sign = clock + at.get(clock..)?.find(['+', '-', 'Z'])?;
+        let (wall, offset) = at.split_at(sign);
+        // An offset is of hours and minutes, but for a few zones before 1973, whose offset has seconds.
+        let (minutes, seconds) = match offset.len() {
+            9 => (offset.get(..6)?, offset.get(6..)?.strip_prefix(':')?),
+            _ => (offset, "0"),
+        };
+        let fixed = if offset == "Z" { Zone::Offset(0) } else { Zone::of(minutes)? };
+        let seconds: i64 = Some(seconds).filter(|s| s.bytes().all(|b| b.is_ascii_digit()))?.parse().ok()?;
+        let ahead = fixed.offset_at(0) + if offset.starts_with('-') { -seconds } else { seconds } * 1000;
+        let at = read_time(&format!("{wall}Z"))?.checked_sub(ahead)?;
+        Some(Zoned { at, zone: zone.map_or(Some(fixed), Zone::of)? })
+    }
+
     /// The instant as ISO 8601 writes it, with its offset and its zone when the zone has a name:
     /// `2026-12-25T09:30:00+01:00 Europe/Rome`, with the thousandths of a second when there are some.
     #[must_use]
@@ -353,6 +373,16 @@ mod tests {
         let offset = Zoned { at: 1, zone: Zone::Offset(-330) };
         assert_eq!(offset.show(), "1969-12-31T18:30:00.001-05:30");
         assert_eq!(offset.date(), Date::parse("1969-12-31"));
+        // What it shows is read back, an offset of seconds and an hour shown twice among them.
+        let paris = Zoned { at: -2_000_000_000_000, zone: Zone::of("Europe/Paris").expect("a zone") };
+        let twice = Zoned { at: at("2026-10-25", "02:30").at + 3_600_000, zone: rome };
+        for one in [next, offset, twice, paris, Zoned { at: 0, zone: Zone::Offset(0) }] {
+            assert_eq!(Zoned::parse(&one.show()), Some(one), "{}", one.show());
+        }
+        assert_eq!(Zoned::parse("1970-01-01T00:00:00Z"), Some(Zoned { at: 0, zone: Zone::Offset(0) }));
+        for wrong in ["2026-12-25", "2026-12-25T09:30:00", "2026-12-25T09:30:00+01:00 Mars/One", "T+01:00", "+01:00"] {
+            assert_eq!(Zoned::parse(wrong), None, "{wrong}");
+        }
         for wrong in ["9:30", "24:00", "09:60", "09:30:60", "09:30:1", "0930", "09-30", "09:30:15.5"] {
             assert_eq!(parse_clock(wrong), None, "{wrong}");
         }

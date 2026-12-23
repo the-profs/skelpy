@@ -215,6 +215,28 @@ fn a_division_is_the_nearest_its_rounding_says() {
 }
 
 #[test]
+fn a_division_keeps_a_result_whose_digits_end_in_zeros() {
+    let small = format!("0.{}125", "0".repeat(35));
+    let large = format!("96{}", "0".repeat(36));
+    let (third, sixth) = ("3".repeat(38), format!("{}7", "6".repeat(37)));
+    for (a, b, places, gives) in [
+        ("10.5", "3", 38, Some("3.5")),
+        ("-100", "8", 38, Some("-12.5")),
+        // Its units have 114 digits on the way, and 38 when it is there.
+        ("120", small.as_str(), 38, Some(large.as_str())),
+        ("1200", small.as_str(), 38, None),
+        ("1", "3", 38, Some(&*format!("0.{third}"))),
+        ("2", "3", 38, Some(&*format!("0.{sixth}"))),
+        ("100", "3", 38, None),
+        ("100", "3", 36, Some(&*format!("33.{}", "3".repeat(36)))),
+    ] {
+        let of = |text: &str| Decimal::parse(text).unwrap_or_else(|| panic!("{text}"));
+        let given = of(a).divide(&of(b), places, Rounding::HalfEven).map(|n| n.show());
+        assert_eq!(given.as_deref(), gives, "{a} by {b} at {places}");
+    }
+}
+
+#[test]
 fn a_decimal_has_one_form() {
     for (written, shown) in [("1.50", "1.5"), ("-0.0", "0"), ("007", "7"), ("100", "100"), ("0.10", "0.1")] {
         assert_eq!(Decimal::parse(written).map(|n| n.show()), Some(shown.to_string()));

@@ -2,6 +2,7 @@
 
 pub mod diagnostics;
 pub mod fix;
+pub mod foreign;
 pub mod kinds;
 pub mod render;
 pub mod suggest;

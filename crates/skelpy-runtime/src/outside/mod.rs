@@ -11,6 +11,7 @@ pub mod rows;
 pub mod sqlite;
 pub mod tls;
 pub mod wire;
+pub mod words;
 
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;

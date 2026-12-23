@@ -1,0 +1,12 @@
+shared names: Array[String] = []
+shared table: HashMap[Text, Int] = [:]
+shared open: Boolean = true
+shared price = 500 eur
+
+pure found(n: Int) -> Option[Int] { if n > 1 { null } else { some(n) } }
+pure size(xs: List[Int]) -> Int { xs.size() }
+pure kept(xs: List[Int]) -> List[Int] { xs.filter(1) }
+pure held(n: Option[Int]) -> Int { n.unwrap() }
+pure line(n: Int) -> Text { "n " + n }
+pure half() -> Money[eur] { price / 2 }
+pure one(a: Int) -> Int { b }

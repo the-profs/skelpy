@@ -1,0 +1,151 @@
+//! What other languages write, and what Skelpy writes for it. A person comes from one of them, and a model has read them
+//! all, so a word or a sign of theirs is said with ours beside it, instead of as a thing never heard of.
+
+use super::suggest::Slip;
+use super::{Replace, Span};
+
+/// A word of another language and ours for it, as a slip the compiler is sure of: what to try, and the edit.
+#[must_use]
+pub fn written(span: &Span, word: &str, ours: &str) -> Slip {
+    let edit = Replace::Text { span: span.clone(), old: word.into(), text: ours.into(), short: None };
+    Slip { help: Some(format!("it is written {ours}")), replace: vec![edit] }
+}
+
+/// The kind of Skelpy that another language names so; none of a name that is of no kind.
+#[must_use]
+pub fn kind(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Array" | "Vec" | "Vector" | "Sequence" | "Seq" | "Slice" | "list" | "array" => "List",
+        "String" | "string" | "str" | "Str" | "text" => "Text",
+        "Boolean" | "boolean" | "bool" => "Bool",
+        "Integer" | "integer" | "int" | "Number" | "number" | "Long" | "long" | "i64" => "Int",
+        "Double" | "double" | "float" | "f64" => "Float",
+        "BigDecimal" | "decimal" => "Decimal",
+        "Dict" | "Dictionary" | "HashMap" | "BTreeMap" | "map" | "dict" => "Map",
+        "HashSet" | "BTreeSet" | "set" => "Set",
+        "Optional" | "Maybe" | "Nullable" | "option" => "Option",
+        "DateTime" | "Datetime" | "Timestamp" | "Instant" => "Time",
+        "LocalDate" | "date" => "Date",
+        "ZonedDateTime" => "Zoned",
+        "UUID" | "Uuid" | "uuid" => "Id",
+        "Blob" | "Buffer" | "bytes" => "Bytes",
+        _ => return None,
+    })
+}
+
+/// The value of Skelpy that another language names so.
+#[must_use]
+pub fn value(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "null" | "nil" | "undefined" | "None" | "Nothing" | "NULL" => "none",
+        "True" | "TRUE" => "true",
+        "False" | "FALSE" => "false",
+        _ => return None,
+    })
+}
+
+/// What a program writes for a method, or a call, that another language has: the method of ours when it is one of the
+/// same name's sense, and the form that does it otherwise.
+#[must_use]
+pub fn method(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "len" | "size" | "count" => "xs.length() says how many there are, and count(xs) { x in x > 1 } how many hold",
+        "map" => "map(xs) { x in x + 1 }",
+        "filter" => "map(xs) { x in x where x > 1 }",
+        "find" => "first(xs) { x in x > 1 } is an Option of the one it finds",
+        "reduce" | "fold" => "fold(xs, 0) { total, x in total + x }",
+        "sum" => "sum(xs) { x in x }",
+        "any" | "some" | "every" | "all" => "count(xs) { x in x > 1 } > 0",
+        "push" | "append" | "add" | "concat" => "xs + [x], or rows <- append(rows, row)",
+        "get" => "xs[at] is an Option of what is there",
+        "unwrap" | "unwrap_or" | "or" | "expect" => "if x is some(found) { found } else { 0 }",
+        "to_string" | "toString" | "str" | "format" => "a text shows a value in a hole: \"{x}\"",
+        "to_upper" | "toUpperCase" | "to_uppercase" => "text.upper()",
+        "to_lower" | "toLowerCase" | "to_lowercase" => "text.lower()",
+        "strip" => "text.trim()",
+        "startsWith" => "text.starts_with(\"a\")",
+        "endsWith" => "text.ends_with(\"a\")",
+        "includes" => "text.contains(\"a\")",
+        _ => return None,
+    })
+}
+
+/// What a program writes where another language writes these signs or this word: the one before, and the one where the
+/// reading stopped, with the one after it. None when they are of no other language.
+#[must_use]
+pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
+    Some(match (before, here, after) {
+        ("&", "&", _) => "both is written `and`: a and b",
+        ("|", "|", _) => "either is written `or`: a or b",
+        (_, "!", _) => "the opposite is written `not`: not a",
+        ("+" | "-" | "*" | "/" | "%", "=", _) | ("+", "+", _) => {
+            "a shared value is written again whole, n <- n + 1, and a value of the screen, n = n + 1"
+        }
+        (_, "?", "?") => "what may be missing is tested: if a is some(found) { found } else { 0 }",
+        (_, "?", ".") => "a field of what may be missing is an Option of it: rows[id].name is some(name)",
+        (_, "?", _) => "one of two values is an if: if a { 1 } else { 2 }",
+        (_, "=", ">") | (_, "->", _) => "a block names each value before `in`: map(xs) { x in x + 1 }",
+        (_, "#", _) => "a comment starts with //",
+        (_, ";", _) => "a line ends where it ends, with nothing to close it",
+        (_, "'" | "`", _) => "a text is between double quotes, \"tea\"",
+        (_, "fn" | "func" | "function" | "def" | "fun", _) => {
+            "pure f(a: Int) -> Int { a + 1 } gives a value, and effect f(a: Int) { ... } changes the state"
+        }
+        (_, "struct" | "class" | "interface" | "type" | "trait", _) => "record Order { id: Id, total: Int }",
+        (_, "while" | "loop", _) => "a loop ends with the list it walks: for row in rows limit 20 { ... }",
+        (_, "elif" | "elsif" | "elseif", _) => "if a { 1 } else if b { 2 } else { 3 }",
+        (_, "switch" | "case", _) => "if state is Open { 1 } else if state is Closed { 2 } else { 3 }",
+        (_, "var" | "const" | "mut", _) => "let total = 1 names a value, and shared total = 1 one of the state",
+        (_, "return", _) => "the last line of an effect is what it gives, and a pure is one expression",
+        (_, "throw" | "raise", _) => "reject \"why\" ends an effect, and changes nothing",
+        (_, "async" | "await", _) => "a call waits by itself, and says nothing of it",
+        (number, digits, _) if digits.starts_with('_') && number.ends_with(|c: char| c.is_ascii_digit()) => {
+            "each _ of a number is between two digits, 1_000"
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::check::compile::compile;
+    use crate::syntax::parser::parse;
+
+    // What a mistake of a program says to do.
+    fn help(program: &str) -> String {
+        let err = match parse(program, None) {
+            Ok(items) => compile(items).expect_err("a mistake"),
+            Err(err) => err,
+        };
+        let first = err.all.into_iter().next().map_or(err.help, |first| first.help);
+        first.unwrap_or_default()
+    }
+
+    #[test]
+    fn what_another_language_writes_is_said_with_what_is_written_here() {
+        for (program, says) in [
+            ("pure f(a: Bool, b: Bool) -> Bool { a && b }", "a and b"),
+            ("pure f(a: Bool, b: Bool) -> Bool { a || b }", "a or b"),
+            ("pure f(a: Bool) -> Bool { !a }", "not a"),
+            ("shared n = 0\neffect f() {\n  allow anyone\n  n += 1\n}", "n <- n + 1"),
+            ("pure f(a: Bool) -> Int { a ? 1 : 2 }", "if a { 1 } else { 2 }"),
+            ("pure f(a: Option[Int]) -> Int { a ?? 1 }", "is some(found)"),
+            ("pure f(xs: List[Int]) -> List[Int] { map(xs) { x -> x + 1 } }", "{ x in x + 1 }"),
+            ("# a\nshared a = 1", "//"),
+            ("shared a = 'tea'", "double quotes"),
+            ("fn f(a: Int) -> Int { a }", "pure f"),
+            ("effect f() -> Int {\n  allow anyone\n  return 1\n}", "the last line"),
+            ("pure f(a: Int) -> Int { if a > 1 { 1 } elif a > 2 { 2 } else { 3 } }", "else if"),
+            ("pure f() -> Int { 1_ }", "1_000"),
+            ("shared a: Array[Int] = []", "List"),
+            ("shared a: String = \"\"", "Text"),
+            ("pure f(a: Int) -> Option[Int] { if a > 1 { null } else { some(a) } }", "none"),
+            ("pure f(xs: List[Int]) -> Int { xs.len() }", "xs.length()"),
+            ("pure f(a: Option[Int]) -> Int { a.unwrap() }", "is some(found)"),
+            ("pure f(a: Int) -> Text { \"n \" + a }", "\"n {a}\""),
+            ("pure f(a: Money[eur]) -> Money[eur] { a / 2 }", "split"),
+        ] {
+            assert!(help(program).contains(says), "{program}: {}", help(program));
+        }
+    }
+}

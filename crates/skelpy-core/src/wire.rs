@@ -163,6 +163,7 @@ pub fn action_value(action: &Action) -> Value {
 
 /// An expression as the window reads it.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn expr_value(e: &Expr) -> Value {
     let node = |k: &str, mut fields: Vec<(&str, Value)>| {
         fields.push(("k", text(k)));
@@ -211,7 +212,13 @@ pub fn expr_value(e: &Expr) -> Value {
             node("binop", vec![("op", text(op)), ("a", expr_value(a)), ("b", expr_value(b))])
         }
         ExprKind::Preview { name, args } => node("preview", vec![("name", text(name)), ("args", exprs(args))]),
-        ExprKind::Field { a, name, .. } => node("field", vec![("a", expr_value(a)), ("name", text(name))]),
+        ExprKind::Field { a, name, maybe, .. } => {
+            let mut fields = vec![("a", expr_value(a)), ("name", text(name))];
+            if *maybe {
+                fields.push(("maybe", Value::Bool(true)));
+            }
+            node("field", fields)
+        }
         ExprKind::Index { a, i } => node("index", vec![("a", expr_value(a)), ("i", expr_value(i))]),
         ExprKind::None => node("none", Vec::new()),
         ExprKind::Some(value) => node("some", vec![("value", expr_value(value))]),
@@ -268,6 +275,7 @@ pub fn expr_value(e: &Expr) -> Value {
 /// An expression as a window reads it from what it was sent, as the first build reads one: a kind it does not know is
 /// a name no one gives, and a field missing is what the first build takes for it.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn expr_of(v: &Value) -> Expr {
     use crate::errors::Span;
     let make = |kind: ExprKind| Expr { span: Span::at(1, 1, None), kind, level: 0, id: 0 };
@@ -315,7 +323,14 @@ pub fn expr_of(v: &Value) -> Expr {
         }
         "binop" => ExprKind::Binop { op: text_at("op", "+"), a: boxed("a"), b: boxed("b") },
         "preview" => ExprKind::Preview { name: text_at("name", ""), args: args("args") },
-        "field" => ExprKind::Field { a: boxed("a"), name: text_at("name", ""), at: None, rec: None, blank: None },
+        "field" => ExprKind::Field {
+            a: boxed("a"),
+            name: text_at("name", ""),
+            at: None,
+            rec: None,
+            blank: None,
+            maybe: v.field("maybe") == Some(&Value::Bool(true)),
+        },
         "index" => ExprKind::Index { a: boxed("a"), i: boxed("i") },
         "currency" => ExprKind::Currency { a: boxed("a"), cur: text_at("cur", "EUR") },
         "none" => ExprKind::None,

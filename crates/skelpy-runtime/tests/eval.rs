@@ -16,16 +16,12 @@ use std::collections::HashMap;
 
 mod common;
 
-// What the record's evaluator was given: the versions of the records, and pures that call each other 32 deep.
+// What the record's evaluator was given: the versions of the records.
 struct Server<'p>(&'p Program);
 
 impl Hooks for Server<'_> {
     fn version(&self, record: &str) -> Option<i64> {
         self.0.version.get(record).copied()
-    }
-
-    fn pure_depth(&self) -> Option<usize> {
-        Some(32)
     }
 }
 

@@ -90,6 +90,80 @@
 {"file":"flows/command/numbers/numbers.sky","shared":"limits","value":"060300000013000000000000f03f130000000000000440130000000000408f40"}
 {"file":"flows/command/numbers/numbers.sky","pure":"crc","args":["0600000000"],"value":"1182ffff"}
 {"file":"flows/command/operator/app.sky","shared":"count","value":"020000000000000000"}
+{"file":"flows/command/options/forgotten.sky","shared":"people","value":"0600000000"}
+{"file":"flows/command/options/forgotten.sky","shared":"before","value":"020000000000000000"}
+{"file":"flows/command/options/forgotten.sky","shared":"years","value":"020000000000000000"}
+{"file":"flows/command/options/forgotten.sky","shared":"eldest","value":"020000000000000000"}
+{"file":"flows/command/options/options.sky","shared":"orders","value":"0600000000"}
+{"file":"flows/command/options/options.sky","shared":"admins","value":"1a00000000"}
+{"file":"flows/command/options/options.sky","shared":"seen","value":"06020000000913000000000000f03f00"}
+{"file":"flows/command/options/options.sky","shared":"nested","value":"0602000000060100000013000000000000f03f0601000000130000000000000440"}
+{"file":"flows/command/options/options.sky","shared":"pairs","value":"060200000019020000000201000000000000001201190000000000000000000000000000001902000000020200000000000000120003000000000000000000000000000000"}
+{"file":"flows/command/options/options.sky","shared":"biggest","value":"020000000000000000"}
+{"file":"flows/command/options/options.sky","shared":"entered","value":"020000000000000000"}
+{"file":"flows/command/options/options.sky","shared":"last","value":"00"}
+{"file":"flows/command/options/options.sky","shared":"prices","value":"1a020000000305000000636f636f61029001000000000000030300000074656102fa00000000000000"}
+{"file":"flows/command/options/options.sky","shared":"line","value":"0300000000"}
+{"file":"flows/command/options/options.sky","pure":"shown","args":["00"],"value":"03040000006e6f6e65"}
+{"file":"flows/command/options/options.sky","pure":"shown","args":["0909020000000000000080"],"value":"03140000002d39323233333732303336383534373735383038"}
+{"file":"flows/command/options/options.sky","pure":"shown","args":["0900"],"value":"030900000068656c64206e6f6e65"}
+{"file":"flows/command/options/options.sky","pure":"shown","args":["0900"],"value":"030900000068656c64206e6f6e65"}
+{"file":"flows/command/options/options.sky","pure":"shown","args":["00"],"value":"03040000006e6f6e65"}
+{"file":"flows/command/options/options.sky","pure":"shown","args":["00"],"value":"03040000006e6f6e65"}
+{"file":"flows/command/options/options.sky","pure":"shown","args":["09090240420f0000000000"],"value":"030700000031303030303030"}
+{"file":"flows/command/options/options.sky","pure":"shown","args":["0900"],"value":"030900000068656c64206e6f6e65"}
+{"file":"flows/command/options/options.sky","pure":"shown","args":["0909020100000000000000"],"value":"030100000031"}
+{"file":"flows/command/options/options.sky","pure":"shown","args":["0909020100000000000000"],"value":"030100000031"}
+{"file":"flows/command/options/options.sky","pure":"either","args":["0101","0600000000"],"value":"0600000000"}
+{"file":"flows/command/options/options.sky","pure":"either","args":["0100","0604000000020000000000000080020000000000000080020000000000000080020000000000000080"],"value":"0600000000"}
+{"file":"flows/command/options/options.sky","pure":"either","args":["0101","0604000000020200000000000000020300000000000000020100000000000000020000000000000000"],"value":"0604000000020200000000000000020300000000000000020100000000000000020000000000000000"}
+{"file":"flows/command/options/options.sky","pure":"either","args":["0100","06030000000201000000000000000240420f0000000000020000000000000080"],"value":"0600000000"}
+{"file":"flows/command/options/options.sky","pure":"either","args":["0101","0603000000020200000000000000020700000000000000026400000000000000"],"value":"0603000000020200000000000000020700000000000000026400000000000000"}
+{"file":"flows/command/options/options.sky","pure":"either","args":["0101","06040000000240420f000000000002ffffffffffffff7f020000000000000080020300000000000000"],"value":"06040000000240420f000000000002ffffffffffffff7f020000000000000080020300000000000000"}
+{"file":"flows/command/options/options.sky","pure":"either","args":["0100","060400000002ffffffffffffffff0240420f0000000000026400000000000000020200000000000000"],"value":"0600000000"}
+{"file":"flows/command/options/options.sky","pure":"either","args":["0101","0604000000020200000000000000022a00000000000000022a00000000000000020000000000000080"],"value":"0604000000020200000000000000022a00000000000000022a00000000000000020000000000000080"}
+{"file":"flows/command/options/options.sky","pure":"either","args":["0100","0600000000"],"value":"0600000000"}
+{"file":"flows/command/options/options.sky","pure":"either","args":["0100","0604000000026400000000000000020000000000000000020000000000000080020100000000000000"],"value":"0600000000"}
+{"file":"flows/command/options/options.sky","pure":"small","args":["0101"],"value":"09118101"}
+{"file":"flows/command/options/options.sky","pure":"small","args":["0100"],"value":"00"}
+{"file":"flows/command/options/options.sky","pure":"small","args":["0101"],"value":"09118101"}
+{"file":"flows/command/options/options.sky","pure":"small","args":["0100"],"value":"00"}
+{"file":"flows/command/options/options.sky","pure":"small","args":["0101"],"value":"09118101"}
+{"file":"flows/command/options/options.sky","pure":"small","args":["0100"],"value":"00"}
+{"file":"flows/command/options/options.sky","pure":"small","args":["0100"],"value":"00"}
+{"file":"flows/command/options/options.sky","pure":"small","args":["0101"],"value":"09118101"}
+{"file":"flows/command/options/options.sky","pure":"small","args":["0100"],"value":"00"}
+{"file":"flows/command/options/options.sky","pure":"small","args":["0100"],"value":"00"}
+{"file":"flows/command/options/options.sky","pure":"twice","args":["05000000000000000003000000455552"],"value":"05000000000000000003000000455552"}
+{"file":"flows/command/options/options.sky","pure":"twice","args":["05ffffffffffffff7f03000000455552"],"error":"* gives a number outside 64 bits"}
+{"file":"flows/command/options/options.sky","pure":"twice","args":["05ffffffffffffff7f03000000455552"],"error":"* gives a number outside 64 bits"}
+{"file":"flows/command/options/options.sky","pure":"twice","args":["05ffffffffffffff7f03000000455552"],"error":"* gives a number outside 64 bits"}
+{"file":"flows/command/options/options.sky","pure":"twice","args":["05000000000000000003000000455552"],"value":"05000000000000000003000000455552"}
+{"file":"flows/command/options/options.sky","pure":"twice","args":["05960000000000000003000000455552"],"value":"052c0100000000000003000000455552"}
+{"file":"flows/command/options/options.sky","pure":"twice","args":["0506ffffffffffffff03000000455552"],"value":"050cfeffffffffffff03000000455552"}
+{"file":"flows/command/options/options.sky","pure":"twice","args":["05000000000000000003000000455552"],"value":"05000000000000000003000000455552"}
+{"file":"flows/command/options/options.sky","pure":"twice","args":["05010000000000000003000000455552"],"value":"05020000000000000003000000455552"}
+{"file":"flows/command/options/options.sky","pure":"twice","args":["0506ffffffffffffff03000000455552"],"value":"050cfeffffffffffff03000000455552"}
+{"file":"flows/command/options/options.sky","pure":"p1","args":["020000000000000000"],"value":"020100000000000000"}
+{"file":"flows/command/options/options.sky","pure":"p1","args":["020000000000000080"],"value":"020100000000000080"}
+{"file":"flows/command/options/options.sky","pure":"p1","args":["02ffffffffffffffff"],"value":"020000000000000000"}
+{"file":"flows/command/options/options.sky","pure":"p1","args":["020300000000000000"],"value":"020400000000000000"}
+{"file":"flows/command/options/options.sky","pure":"p1","args":["020000000000000080"],"value":"020100000000000080"}
+{"file":"flows/command/options/options.sky","pure":"p1","args":["0240420f0000000000"],"value":"0241420f0000000000"}
+{"file":"flows/command/options/options.sky","pure":"p1","args":["020a00000000000000"],"value":"020b00000000000000"}
+{"file":"flows/command/options/options.sky","pure":"p1","args":["020a00000000000000"],"value":"020b00000000000000"}
+{"file":"flows/command/options/options.sky","pure":"p1","args":["02ffffffffffffff7f"],"error":"+ gives a number outside 64 bits"}
+{"file":"flows/command/options/options.sky","pure":"p1","args":["02ffffffffffffff7f"],"error":"+ gives a number outside 64 bits"}
+{"file":"flows/command/options/options.sky","pure":"p2","args":["020000000000000000"],"value":"020200000000000000"}
+{"file":"flows/command/options/options.sky","pure":"p2","args":["020000000000000080"],"value":"020200000000000080"}
+{"file":"flows/command/options/options.sky","pure":"p2","args":["02ffffffffffffff7f"],"error":"+ gives a number outside 64 bits"}
+{"file":"flows/command/options/options.sky","pure":"p2","args":["020700000000000000"],"value":"020900000000000000"}
+{"file":"flows/command/options/options.sky","pure":"p2","args":["020200000000000000"],"value":"020400000000000000"}
+{"file":"flows/command/options/options.sky","pure":"p2","args":["020a00000000000000"],"value":"020c00000000000000"}
+{"file":"flows/command/options/options.sky","pure":"p2","args":["02ffffffffffffff7f"],"error":"+ gives a number outside 64 bits"}
+{"file":"flows/command/options/options.sky","pure":"p2","args":["02ffffffffffffffff"],"value":"020100000000000000"}
+{"file":"flows/command/options/options.sky","pure":"p2","args":["0240420f0000000000"],"value":"0242420f0000000000"}
+{"file":"flows/command/options/options.sky","pure":"p2","args":["020300000000000000"],"value":"020500000000000000"}
 {"file":"flows/command/place/app.sky","shared":"rooms","value":"0600000000"}
 {"file":"flows/command/place/app.sky","shared":"bookings","value":"0600000000"}
 {"file":"flows/command/place/app.sky","shared":"opened","value":"020000000000000000"}

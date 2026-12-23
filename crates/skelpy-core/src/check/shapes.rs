@@ -6,7 +6,7 @@ use super::expr::reject_id_new;
 use super::program::Program;
 use super::walk::{each_stmt, each_ui, free_names, inner_blocks, walk_expr, walk_item};
 use crate::errors::suggest::did_you_mean;
-use crate::errors::{CompileError, Result, Span, fail, fail_help};
+use crate::errors::{CompileError, Result, Span, fail, fail_help, foreign};
 use crate::syntax::ast::{Expr, ExprKind, FieldValue, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
 use crate::syntax::parser::stmt_kind;
 use crate::syntax::show::show_expr;
@@ -65,6 +65,7 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
         let mut found = Ok(());
         match &item.kind {
             ItemKind::Effect(effect) => {
+                foreign_words(&effect.body)?;
                 let mut made: BTreeSet<String> = effect.params.iter().map(|param| param.name.clone()).collect();
                 each_stmt(&effect.body, &mut |stmt| {
                     first(&mut found, || {
@@ -403,6 +404,21 @@ fn assignment(prog: &Program, name: &str, span: &Span, window_names: &[String], 
             format!("{name} is not a local or a presence of any screen"),
             near.unwrap_or_else(|| "`=` changes a `local` or a `presence` of the screen".into()),
         );
+    }
+    Ok(())
+}
+
+// A word of another language before what it says, `return total` and `var total = 1`, is read as a value on a line of its
+// own, and what follows it as another line.
+fn foreign_words(body: &[Stmt]) -> Result<()> {
+    for (at, stmt) in body.iter().enumerate() {
+        if let StmtKind::Result(Expr { kind: ExprKind::Name(word), span, .. }) = &stmt.kind
+            && let Some(help) = foreign::sign("", word, "")
+            && at + 1 < body.len()
+        {
+            return fail_help(span, format!("{word} is no word of the language"), help);
+        }
+        inner_blocks(stmt).into_iter().try_for_each(|block| foreign_words(block))?;
     }
     Ok(())
 }

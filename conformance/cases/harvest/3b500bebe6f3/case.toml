@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":28,\"reason\":\"money cannot be divided\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":28,\"reason\":\"money cannot be divided\",\"help\":\"m.split(2) is a List of parts that add back to it, and m.times(0.5, \\\"half_even\\\") a part of it\",\"kind\":\"wrong-kind\"}]}\n"

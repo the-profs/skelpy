@@ -1,0 +1,136 @@
+// What may be missing: where a value becomes an Option, what a field of one is, and what a condition asks.
+enum State { Open, Paid }
+
+record Order {
+  id: Id
+  total: Int
+  state: State
+  paid_at: Option[Time]
+  flags: Option[Bool]
+}
+
+shared orders: List[Order] = []
+shared admins: Map[Id, Bool] = [:]
+shared seen: List[Option[Float]] = [some(1), none]
+shared nested: List[List[Float]] = [[1], [2.5]]
+shared pairs: List[(Int, Decimal)] = [(1, 2.5), (2, 3)]
+shared biggest = 0
+shared entered = 0
+shared last: Option[Int] = none
+shared prices: Map[Text, Int] = ["tea": 250, "cocoa": 400]
+shared line = ""
+
+effect add(total: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total, state: Open, paid_at: none, flags: false }
+  last <- total
+  id
+}
+
+effect pay(id: Id) {
+  allow orders[id] is some
+  orders[id].paid_at <- now
+  orders[id].state <- Paid
+}
+
+effect note(id: Id) {
+  allow anyone
+  if orders[id].total is some(total) and total > biggest {
+    biggest <- total
+  }
+}
+
+effect who() -> Id {
+  allow anyone
+  caller
+}
+
+effect let_in(person: Id, yes: Bool) {
+  allow caller == operator
+  admins <- admins.with(person, yes)
+}
+
+effect enter() {
+  allow admins[caller] is some(held) and held
+  entered <- entered + 1
+}
+
+// Each name between the parentheses is what a tuple of the list holds there.
+effect tell_prices() {
+  allow anyone
+  for (product, price) in prices.entries() limit 10 {
+    line <- line + "{product} {price} "
+  }
+}
+
+effect found(big: Bool) -> Option[Int] {
+  allow anyone
+  if big { biggest } else { none }
+}
+
+pure over(of: Map[Text, Int], price: Int) -> List[Text] {
+  map(of.entries()) { (product, each) in product where each > price }
+}
+pure sum_of(of: Map[Text, Int]) -> Int { fold(of.entries(), 0) { total, (product, price) in total + price } }
+pure all_pairs(of: Map[Text, Int]) -> Int {
+  sum(of.entries()) { (one, price) in count(of.entries()) { (other, less) in less < price and other != one } }
+}
+pure shown(of: Option[Option[Int]]) -> Text {
+  if of is some(held) { if held is some(n) { "{n}" } else { "held none" } } else { "none" }
+}
+pure either(first_one: Bool, xs: List[Int]) -> List[Int] { if first_one { xs } else { [] } }
+pure small(yes: Bool) -> Option[u8] { if yes { some(1) } else { none } }
+pure twice(price: Money[eur]) -> Money[eur] { 2 * price }
+effect doubled(price: Money[eur]) -> Money[eur] {
+  allow anyone
+  twice(price)
+}
+
+pure p1(n: Int) -> Int { n + 1 }
+pure p2(n: Int) -> Int { p1(n) + 1 }
+
+test "a field of a row that is there is some" {
+  let id = add(7) as anna
+  note(id) as anna
+  expect biggest == 7 and last is some(held) and held == 7
+  expect orders[id].paid_at is none and orders[id].state is Open and orders[id].flags is some(on) and not on
+  pay(id) as anna
+  expect orders[id].paid_at is some and orders[id].state is Paid
+}
+
+test "a Bool that says no keeps out" {
+  let me = who() as anna
+  let_in(me, false) as operator
+  enter() as anna
+  expect failure forbidden
+  let_in(me, true) as operator
+  enter() as anna
+  expect entered == 1
+}
+
+test "a value is some where an Option is asked for" {
+  let none_yet = found(false) as anna
+  expect none_yet is none
+  let zero = found(true) as anna
+  expect zero is some(n) and n == 0
+  expect shown(3) == "3" and shown(some(none)) == "held none" and shown(none) == "none"
+  expect small(true) is some(n) and n == 1
+  expect seen.length() == 2 and nested.length() == 2 and pairs.length() == 2
+  expect either(false, [1]) == [] and either(true, [1]) == [1]
+}
+
+test "names of what a tuple holds" {
+  tell_prices() as anna
+  expect line == "cocoa 400 tea 250 "
+  expect over(prices, 300) == ["cocoa"] and sum_of(prices) == 650 and all_pairs(prices) == 1
+}
+
+test "a pure on the last line is the result, and an amount is doubled from either side" {
+  let price = doubled(150 eur) as anna
+  expect price == 300 eur and price == 150 eur * 2 and p2(1) == 3
+}
+
+test "an amount has the digits of its currency" {
+  expect "{100 jpy}" == "JPY 100" and "{1500 kwd}" == "KWD 1.500" and "{-5 eur}" == "-EUR 0.05"
+}

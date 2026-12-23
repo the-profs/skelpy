@@ -5,7 +5,7 @@
 
 use super::ast;
 use super::ast::{Action, Arg, Attr, El, Expr, Item, ItemKind, On, Part, Slot, Ui, UiKind};
-use super::lexer::read_source;
+use super::lexer::{check_order, read_source};
 use super::parser::{
     ViewHead, js_space, js_trim, on_stack, parse_action_at, parse_condition_at, parse_expr_at, parse_for_at,
     parse_on_at, parse_setup,
@@ -79,7 +79,9 @@ pub fn view_code(text: &str, file: &Arc<str>) -> Result<Vec<(String, Span)>> {
 }
 
 fn read_view(text: &str, file: &Arc<str>, pieces: Option<&Pieces>) -> Result<Vec<Item>> {
-    let source: Vec<char> = read_source(text).chars().collect();
+    let source = read_source(text);
+    check_order(&source, Some(file))?;
+    let source: Vec<char> = source.chars().collect();
     let name = base_name(file, ".skyview").to_string();
     let mut reader = Reader { src: &source, i: 0, line: 1, col: 1, file: file.clone() };
     let mut blocks = reader.blocks()?;

@@ -717,8 +717,7 @@ fn let_subject(prog: &Program, effect: &ast::Effect, name: &str, seen: &mut Hash
         if let ExprKind::Call { name, args, .. } | ExprKind::Preview { name, args } = &e.kind
             && prog.pures.contains(name)
         {
-            if !pure_reads(prog, name, &mut BTreeSet::new()).is_empty() || args.iter().any(|given| carries(prog, given))
-            {
+            if !pure_reads(prog, name).is_empty() || args.iter().any(|given| carries(prog, given)) {
                 unknown = true;
             }
             return;

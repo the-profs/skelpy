@@ -356,6 +356,26 @@ pub fn read_source(text: &str) -> String {
     if bare.contains('\r') { bare.replace("\r\n", "\n").replace('\r', "\n") } else { bare.to_string() }
 }
 
+/// Refuses a source with a character that turns the order what follows it is shown in, U+202A to U+202E and U+2066 to
+/// U+2069: a person who reads the program would read another one than runs. A text in a language written from right to
+/// left has none of them.
+///
+/// # Errors
+///
+/// The first of them, where it is.
+pub fn check_order(source: &str, file: Option<&Arc<str>>) -> Result<()> {
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    // Each is three bytes that start so, which a source in most languages has none of.
+    let Some(at) = source.bytes().any(|b| b == 0xe2).then(|| source.find(turns)).flatten() else { return Ok(()) };
+    let before = &source[..at];
+    let count = |n: usize| u32::try_from(n + 1).unwrap_or(u32::MAX);
+    let line = count(before.matches('\n').count());
+    let col = count(before.rsplit('\n').next().unwrap_or_default().encode_utf16().count());
+    let code = source[at..].chars().next().map_or(0, u32::from);
+    let reason = format!("U+{code:04X} here changes the order the line is shown in, and not the one it is read in");
+    Err(CompileError::new(Span::at(line, col, file), reason).help("take the character out: it is not seen"))
+}
+
 /// How tightly each operator binds: the parser reads by it, and `show` writes an expression back by it.
 #[must_use]
 pub fn prec(op: &str) -> Option<u8> {

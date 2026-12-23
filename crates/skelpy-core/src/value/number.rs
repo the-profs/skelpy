@@ -832,16 +832,21 @@ impl Decimal {
         let up = places + u32::from(by.scale);
         let down = u32::from(self.scale);
         let (mut n, mut d) = (Wide::of(x), Wide::of(y));
-        // A size past 256 bits over one of at most 38 digits is more than a decimal holds; a divisor past them is
-        // greater than twice any number, and it does not go past them: 38 digits and 38 zeros.
-        for _ in down..up {
-            n = n.tenfold()?;
-        }
+        // A divisor does not go past 256 bits: 38 digits and 38 zeros.
         for _ in up..down {
             d = d.tenfold()?;
         }
-        let size = rounded(n, d, rounding)?;
-        Decimal::made(x_minus != y_minus, size, places)
+        for given in down..up {
+            let Some(next) = n.tenfold() else {
+                // What is left of 256 bits over at most 38 digits has more digits than a decimal holds, so the result
+                // is held only when it is exact here and they end in zeros.
+                let (size, left) = n.div_rem(d);
+                let places = places.checked_sub(up - given)?;
+                return if left == Wide::ZERO { Decimal::made_wide(x_minus != y_minus, size, places) } else { None };
+            };
+            n = next;
+        }
+        Decimal::made_wide(x_minus != y_minus, rounded(n, d, rounding)?, places)
     }
 
     /// The number with this many digits after the point.
@@ -869,7 +874,9 @@ impl Decimal {
             Wide::product(u128::from(amount.unsigned_abs()), size),
             Wide::of(10u128.pow(u32::from(self.scale))),
             rounding,
-        )?;
+        )
+        .filter(|size| size.high == 0)?
+        .low;
         i64::try_from(Whole { minus: minus != (amount < 0), size }.signed()?).ok()
     }
 
@@ -919,18 +926,19 @@ impl PartialOrd for Decimal {
     }
 }
 
-// A size divided by another, rounded as it says, when 128 bits hold the result.
-fn rounded(n: Wide, d: Wide, rounding: Rounding) -> Option<u128> {
+// A size divided by another, rounded as it says, when 256 bits hold the result.
+fn rounded(n: Wide, d: Wide, rounding: Rounding) -> Option<Wide> {
     let (size, left) = n.div_rem(d);
-    if size.high != 0 {
-        return None;
-    }
     if left == Wide::ZERO {
-        return Some(size.low);
+        return Some(size);
     }
     // What is left over against a half is it against the rest of the divisor, which goes past no bits.
     let half = left.cmp(&d.less(left));
-    size.low.checked_add(u128::from(rounding.goes_up(size.low % 2 == 1, half)))
+    if !rounding.goes_up(size.low % 2 == 1, half) {
+        return Some(size);
+    }
+    let (low, carried) = size.low.overflowing_add(1);
+    Some(Wide { high: size.high.checked_add(u128::from(carried))?, low })
 }
 
 /// A size of 256 bits, which the product of two decimals and a division need on their way.
@@ -980,6 +988,22 @@ impl Wide {
         }
         if self < by {
             return (Wide::ZERO, self);
+        }
+        // By a divisor of 64 bits, as ten and most of those a program writes are, 64 bits after another.
+        if by.high == 0
+            && let Ok(small) = u64::try_from(by.low)
+        {
+            const HALF: u128 = (1 << 64) - 1;
+            let small = u128::from(small);
+            let mut left = 0;
+            let mut part = |bits: u128| {
+                let whole = (left << 64) | bits;
+                left = whole % small;
+                whole / small
+            };
+            let high = (part(self.high >> 64) << 64) | part(self.high & HALF);
+            let low = (part(self.low >> 64) << 64) | part(self.low & HALF);
+            return (Wide { high, low }, Wide::of(left));
         }
         // One bit after another, from the highest. What is left is below the divisor, which has fewer than 255 bits,
         // so its double is held.

@@ -126,11 +126,6 @@ pub trait Hooks {
         None
     }
 
-    /// How deep pures may call each other, when there is a bound.
-    fn pure_depth(&self) -> Option<usize> {
-        None
-    }
-
     /// A new identity, `Id.new()`.
     ///
     /// # Errors

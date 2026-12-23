@@ -1,0 +1,2 @@
+pure all(xs: List[Int]) -> Int { fold(xs, 0) { a, x in a + bad(x) } }
+pure bad(x: Int) -> Int { "a" }

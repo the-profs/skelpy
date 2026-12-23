@@ -10,7 +10,7 @@ use super::walk::{each_stmt, each_stmt_mut, stmt_exprs, stmt_exprs_mut, walk_exp
 use crate::errors::{Found, Result, Span};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Expr, ExprKind, Field, FieldValue, ItemKind, SType, Step, StmtKind};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 // The field a row of a domain holds, named after the record of its root, `order` of `Order`.
 fn field_of(record: &str) -> String {
@@ -308,8 +308,8 @@ fn check_effects(prog: &mut Program) -> Result<()> {
                     if let ExprKind::Call { name: called, .. } = &e.kind
                         && prog.pures.contains(called)
                     {
-                        for read in pure_reads(prog, called, &mut BTreeSet::new()) {
-                            let name_expr = Expr::new(e.span.clone(), ExprKind::Name(read));
+                        for read in pure_reads(prog, called) {
+                            let name_expr = Expr::new(e.span.clone(), ExprKind::Name(read.clone()));
                             look(&name_expr, None, false, &mut wrong);
                         }
                     }

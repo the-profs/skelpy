@@ -3,11 +3,12 @@
 //! each checked field by field before the program sees it.
 
 use skelpy_core::check::program::Program;
-use skelpy_core::syntax::ast::SType;
+use skelpy_core::syntax::ast::{SType, TUPLE};
 use skelpy_core::syntax::show::show_type;
 use skelpy_core::value::json::{Json, js_number, parse_json};
+use skelpy_core::value::key::{Key, map_of, set_of};
 use skelpy_core::value::number::{Float, Number, written_out};
-use skelpy_core::value::time::Date;
+use skelpy_core::value::time::{Date, Zoned};
 use skelpy_core::value::{Currency, Rec, Value, unbase64};
 use skelpy_core::zones::read_time;
 use std::sync::Arc;
@@ -408,8 +409,11 @@ pub fn answer_value(prog: &Program, kind: &SType, text: &str, at: &str) -> Resul
     json_value(prog, kind, &data, at)
 }
 
-// A JSON value read as a kind: a record from an object, field by field, with no key that is not a field; a list from
-// an array of at most 1000 items; an Option from null or what it holds; and a value of one field as a row's column.
+// A JSON value read as a kind, as `json_of` writes one: a record from an object, field by field, with no key that is not
+// a field; a list and a set from an array of at most 1000 items, a tuple from one of as many as it holds, and a map from
+// an object of at most 1000, whose names are each the JSON of a key; an Option from null or what it holds; and a value of
+// one field as a row's column.
+#[allow(clippy::too_many_lines)]
 fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Value, String> {
     if type_.name == "Option" {
         if matches!(data, Json::Null) {
@@ -418,20 +422,72 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
         let inner = type_.args.first().ok_or_else(|| format!("{at} is of no kind"))?;
         return Ok(Value::Some(Arc::new(json_value(prog, inner, data, at)?)));
     }
-    if type_.name == "List" {
+    let held = |n: usize| type_.args.get(n).ok_or_else(|| format!("{at} is of no kind"));
+    let no_key = |value: Value| format!("{at} holds {}, which is no key", value.kind_name());
+    if type_.name == "List" || type_.name == "Set" {
         let Json::List(items) = data else {
             return Err(format!("{at} is not a list, which {} is read from", show_type(type_)));
         };
         if items.len() > QUERY_ROWS {
             return Err(format!("{at} holds more than {QUERY_ROWS} items"));
         }
-        let inner = type_.args.first().ok_or_else(|| format!("{at} is of no kind"))?;
+        let inner = held(0)?;
         let values = items
             .iter()
             .enumerate()
             .map(|(i, item)| json_value(prog, inner, item, &format!("item {} of {at}", i + 1)))
             .collect::<Result<Vec<_>, _>>()?;
-        return Ok(Value::List(values.into()));
+        if type_.name == "List" {
+            return Ok(Value::List(values.into()));
+        }
+        let keys = values.into_iter().map(|value| Key::of(value.clone()).ok_or_else(|| no_key(value)));
+        return Ok(Value::Set(set_of(keys.collect::<Result<_, _>>()?)));
+    }
+    if type_.name == TUPLE {
+        let items = match data {
+            Json::List(items) if items.len() == type_.args.len() => items,
+            _ => {
+                return Err(format!(
+                    "{at} is not a list of {}, which {} is read from",
+                    type_.args.len(),
+                    show_type(type_)
+                ));
+            }
+        };
+        let values = items
+            .iter()
+            .zip(&type_.args)
+            .enumerate()
+            .map(|(i, (item, of))| json_value(prog, of, item, &format!("{i} of {at}")))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(Value::Tuple(values.into()));
+    }
+    if type_.name == "Map" {
+        let Json::Object(entries) = data else {
+            return Err(format!("{at} is not an object, which {} is read from", show_type(type_)));
+        };
+        if entries.len() > QUERY_ROWS {
+            return Err(format!("{at} holds more than {QUERY_ROWS} items"));
+        }
+        let (key, value) = (held(0)?, held(1)?);
+        // A kind whose JSON is a text is its own name there, and any other is read from the JSON the name writes.
+        let plain = ["Text", "Id", "Date", "Zoned", "Decimal", "Bytes"].contains(&key.name.as_str())
+            || prog.enum_of(&key.name).is_some();
+        let mut read = Vec::with_capacity(entries.len());
+        for (name, item) in entries {
+            let at = format!("\"{name}\" of {at}");
+            let written = if plain { None } else { parse_json(name) };
+            let found = json_value(prog, key, &written.unwrap_or_else(|| Json::Text(name.clone())), &at)?;
+            let found = Key::of(found.clone()).ok_or_else(|| no_key(found))?;
+            read.push((found, json_value(prog, value, item, &at)?));
+        }
+        return Ok(Value::Map(map_of(read)));
+    }
+    if type_.name == "Zoned" {
+        let read = if let Json::Text(text) = data { Zoned::parse(text) } else { None };
+        return read.map(Value::Zoned).ok_or_else(|| {
+            format!("{at} is not a time in a zone, 2026-12-25T09:30:00+01:00 Europe/Rome, which Zoned is read from")
+        });
     }
     if let Some(record) = prog.record(&type_.name) {
         let Json::Object(item) = data else {
@@ -466,12 +522,8 @@ fn cell_of(type_: &SType, data: &Json, at: &str) -> Result<Cell, String> {
         Json::Object(fields) if type_.name == "Money" => {
             let code = type_.args.first().map_or_else(String::new, |arg| arg.name.to_ascii_uppercase());
             let get = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, value)| value);
-            let amount = match get("amount") {
-                Some(Json::Text(amount)) if is_amount(amount) => amount.clone(),
-                _ => return Err(format!("{at} is an amount whose amount is not a number of at most two decimals")),
-            };
-            match get("currency") {
-                Some(Json::Text(currency)) if currency.to_ascii_uppercase() == code => {}
+            let currency = match get("currency") {
+                Some(Json::Text(currency)) if currency.to_ascii_uppercase() == code => Currency::of(&code),
                 other => {
                     let said = match other {
                         Some(Json::Text(text)) => text.clone(),
@@ -483,12 +535,14 @@ fn cell_of(type_: &SType, data: &Json, at: &str) -> Result<Cell, String> {
                     };
                     return Err(format!("{at} is in {said}, where {code} is asked for"));
                 }
+            };
+            let digits = currency.map_or(2, Currency::digits);
+            match (get("amount"), currency) {
+                (Some(Json::Text(amount)), Some(currency)) if let Some(units) = currency.read(amount) => {
+                    Ok(Cell::Integer(units))
+                }
+                _ => Err(format!("{at} is an amount whose amount is not a number of at most {digits} decimals")),
             }
-            let negative = amount.starts_with('-');
-            let plain = amount.trim_start_matches('-');
-            let (whole, frac) = plain.split_once('.').unwrap_or((plain, ""));
-            let cents = whole.parse::<i128>().unwrap_or(0) * 100 + format!("{frac:0<2}").parse::<i128>().unwrap_or(0);
-            Ok(Cell::Text((if negative { -cents } else { cents }).to_string()))
         }
         Json::Text(text) if type_.name == "Id" && text.len() == 32 => match hex16(text) {
             Some(bytes) => Ok(Cell::Bytes(bytes.to_vec())),
@@ -510,13 +564,4 @@ fn cell_of(type_: &SType, data: &Json, at: &str) -> Result<Cell, String> {
         Json::Null => Ok(Cell::Null),
         number => Ok(Cell::Number(number.clone())),
     }
-}
-
-// `12.50`, `-3`: a number of at most two decimals.
-fn is_amount(text: &str) -> bool {
-    let plain = text.strip_prefix('-').unwrap_or(text);
-    let (whole, frac) = plain.split_once('.').map_or((plain, None), |(whole, frac)| (whole, Some(frac)));
-    is_whole(whole)
-        && !whole.starts_with('-')
-        && frac.is_none_or(|frac| (1..=2).contains(&frac.len()) && is_whole(frac))
 }

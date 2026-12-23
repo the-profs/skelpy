@@ -17,7 +17,9 @@ fn place(e: &Expr) -> usize {
 pub(super) fn read_in_place(e: &Expr) -> Option<&str> {
     match &e.kind {
         ExprKind::Name(name) => Some(name),
-        ExprKind::Field { a, name, blank: None, .. } if !name.starts_with(|c: char| c.is_ascii_digit()) => {
+        ExprKind::Field { a, name, blank: None, maybe: false, .. }
+            if !name.starts_with(|c: char| c.is_ascii_digit()) =>
+        {
             match &a.kind {
                 ExprKind::Name(held) => Some(held),
                 _ => None,

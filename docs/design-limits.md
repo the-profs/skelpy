@@ -89,7 +89,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *Forbids:* adding, comparing, or assigning `Money[eur]` and `Money[usd]`, or a `Money` and a number. `<` and `>` order two `Money` of one currency. An amount is multiplied by an `Int`, or by a `Decimal` with the rounding said, `price.times(rate, "half_even")`; no `Float` multiplies, divides, or becomes one ([numbers](design/numbers.md)).
 
 **16. A row that may be missing is an Option.**
-*Forbids:* `orders[id].total + 1` and `allow orders[id].owner == caller`. A program says `is some(held)` first. In an `expect`, a missing row fails the line.
+*Forbids:* `orders[id].total + 1` and `allow orders[id].owner == caller`. A program says `is some(held)` first, and a condition is a `Bool` and never an `Option`. In an `expect`, a missing row fails the line.
 *Why:* a missing row is a case, not an error that appears later.
 
 **17. Every kind is known, by inference where the program does not write it.**

@@ -30,6 +30,8 @@ static RULES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ("end-tag", r"^</\S+> closes <\S+>$"),
         ("once", r" says (.+ )?once\b|^\S+ is already set$| is written twice in <| is given twice$"),
         ("int", r" is larger than (an Int|an amount|any whole number) holds, "),
+        ("order", r"^U\+[0-9A-F]+ here changes the order "),
+        ("tuple-name", r"^\S+ is named twice$|^\S+ is a part of \(.+\) here$"),
         ("depth", r" is nested deeper than \d+ levels$"),
         (
             "address",

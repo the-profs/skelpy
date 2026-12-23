@@ -18,6 +18,8 @@
  allow anyone
  if count > 1 {
  count
+ } else {
+ 0
  }
  }
  effect f() {

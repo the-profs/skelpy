@@ -52,10 +52,8 @@ pub fn json_of(value: &Value, personal: &mut impl FnMut(&Value) -> Json) -> Json
         Value::Bool(b) => Json::Bool(*b),
         Value::Money { amount, currency } => {
             // The amount with its sign, `-12.50`, and the currency alone, as a service reads them back.
-            let abs = amount.unsigned_abs();
-            let sign = if *amount < 0 { "-" } else { "" };
             Json::Object(vec![
-                ("amount".to_string(), Json::Text(format!("{sign}{}.{:02}", abs / 100, abs % 100))),
+                ("amount".to_string(), Json::Text(currency.write(*amount))),
                 ("currency".to_string(), Json::Text(currency.to_string())),
             ])
         }

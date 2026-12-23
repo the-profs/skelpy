@@ -11,7 +11,7 @@ use super::modules::{Unit, link_modules};
 use super::payload::{check_crossings, check_payload};
 use super::personal::{check_owned, check_personal};
 use super::program::{Program, Texts};
-use super::pure::{check_pure, propagate_server_pures};
+use super::pure::check_pures;
 use super::purpose::check_purposes;
 use super::relation::{makes_with_ties, settle_relations};
 use super::replica::{check_lookups, check_reads};
@@ -79,6 +79,36 @@ fn check_starts(prog: &Program) -> Result<()> {
     found.settle()
 }
 
+// A pure called on the last line of an effect is the effect's result, as any other expression there is: a line that
+// reads as a call is one of an effect, and only the program says which of the two the name is.
+fn settle_results(prog: &mut Program) {
+    fn last(body: &mut [ast::Stmt], pures: &HashSet<String>) {
+        let Some(stmt) = body.last_mut() else { return };
+        match &mut stmt.kind {
+            StmtKind::If { then, els, .. } => {
+                last(then, pures);
+                last(els, pures);
+            }
+            StmtKind::Call { name, args, as_: None, in_: None } if pures.contains(name) => {
+                let kind = ast::ExprKind::Call {
+                    name: std::mem::take(name),
+                    args: std::mem::take(args),
+                    as_: None,
+                    in_: None,
+                };
+                stmt.kind = StmtKind::Result(ast::Expr::new(stmt.span.clone(), kind));
+            }
+            _ => {}
+        }
+    }
+    let pures = prog.pures.keys().map(str::to_string).collect();
+    for item in &mut prog.items {
+        if let ItemKind::Effect(effect) = &mut item.kind {
+            last(&mut effect.body, &pures);
+        }
+    }
+}
+
 // A mistake said with each local declared again under the name the program wrote.
 fn written(mut err: CompileError) -> CompileError {
     use crate::errors::Replace;
@@ -122,6 +152,7 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     found.settle()?;
     items.push(operator_forget());
     let mut prog = index_items(items)?;
+    settle_results(&mut prog);
     found.attempt(settle_tenant(&mut prog));
     found.attempt(settle_relations(&mut prog));
     found.attempt(super::domain::settle_domains(&mut prog));
@@ -181,12 +212,7 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     found.attempt(check_secrets(&prog));
     found.settle()?;
     // What a pure reads is known before an effect that calls one is checked.
-    let pures: Vec<String> = prog.pures.keys().map(str::to_string).collect();
-    for name in &pures {
-        found.attempt(check_pure(&mut prog, name));
-    }
-    found.settle()?;
-    propagate_server_pures(&mut prog);
+    check_pures(&mut prog)?;
     found.attempt(check_effects(&prog));
     found.attempt(check_replicas(&prog));
     found.attempt(check_messages(&prog));

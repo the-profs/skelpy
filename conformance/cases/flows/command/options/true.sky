@@ -1,0 +1,2 @@
+shared open = True
+shared last: Option[Int] = None

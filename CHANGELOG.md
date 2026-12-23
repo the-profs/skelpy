@@ -22,8 +22,26 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - Rows that are one thing are one domain, written in one transaction ([design](docs/design/domains.md#domains-of-several-rows), [reference](docs/reference.md#crossing), design limits rule 1): `record Line of Order` adds the field `order`, and `effect add_line(order: Id, ...) locks orders[order]` reads that order's lines as the collection, fills the field of each line it makes, and writes them with the order. An effect that makes an order makes its first lines with it, dropping the order drops its lines, and the domain is placed on the node of its order. What reaches a domain's rows from outside it does not compile ([domain](docs/errors.md#domain)).
 - A local is declared again by a `let`, as in Rust, `let total = total + line.price` ([reference](docs/reference.md#names), design limits rule 11): a parameter, a `let`, a row of a `for`, or a name a test of `if` holds, from its line to the end of its block. A declaration of the program, a session, `caller`, `operator`, and `clock` still mean one thing, and every rule read from names, a key made with `Id.new()` among them, reads the local each line means.
 
+- What each tuple of a list holds is named where it is walked: `for (product, price) in prices.entries() limit 100`, `sum(stock.entries()) { (product, left) in left }`, and so in `map`, `fold`, `count`, `mean`, `first`, and `last` ([reference](docs/reference.md#forms)).
+- `Zoned.parse(text)` reads what a text shows of a `Zoned`, and the answer of a service or a model is read as a `Map`, a `Set`, a tuple, and a `Zoned` too, which were only sent.
+- `skelpy call` and a gate take an argument of any kind: `true`, a tag by its name, `none`, and JSON for a list, a tuple, a map, a set, and a record, where a `Bool`, a tag, an `Option`, and these were refused, so a gate that listed such an effect could never call it.
+- `2 * price` is `price * 2`.
+- What another language writes is said with what Skelpy writes for it: `a && b`, `!a`, `n += 1`, `return`, `null`, `String`, `Array[Int]`, `xs.filter(...)`; for a kind and a value `check --fix` writes it.
+
 ### Changed
 
+- An `Option` is one everywhere ([reference](docs/reference.md#what-the-compiler-checks), [option-not-tested](docs/errors.md#option-not-tested)):
+  - A condition is a `Bool`. `allow admins[caller]`, `if found`, `not found`, and `where row.done` of an `Option` do not compile, where they asked whether there was one: `some(false)`, a person kept out by a `Bool` that says so, was let in. The mistake says the two tests that say which is meant.
+  - A value written where an `Option` of it is asked for is kept as `some(value)`, in a field, an argument, a result, a branch of an `if`, and an item of a list. It was kept as it was, and `is some` and `is none` were then both false of it.
+  - A field of what may be missing is an `Option` of it when the program runs too: `orders[id].total is some(total)` did not hold for a row that is there. `orders[id].state is Paid` and `is` of a tag of any `Option` ask of what it holds, where they were false.
+  - A window sends an `Option` as `none` or `some`, as it always has; the bare value is refused.
+- An effect that says what it gives, `-> Int`, gives it on every way through that does not reject, or does not compile. The call was answered with nothing on the others.
+- An amount is shown, sent, and read with the digits its currency has, as ISO 4217 says: `100 jpy` is `JPY 100` and `1500 kwd` `KWD 1.500`, where every currency had two.
+- Pures call each other as deep as they are written: a chain of more than 32 compiled and stopped every call of it.
+- A key written twice in a map does not compile when it is a tuple, a number below zero, or a `Date.of(...)`, as any other.
+- A character that changes the order a line is shown in, U+202A to U+202E and U+2066 to U+2069, is refused in a program and a view: whoever reviews it would read another program than runs.
+- Expressions run on a machine whose operands are read where they are, and a list, a map, or a set that nothing else holds is changed in its place: a report of 100,000 rows takes 17.6 ms, where it took 52; a map of 10,000 keys made by a `fold` 1.3 ms, where it took 7.2; and a list made by a `fold` costs each item the same, and not one more for each before it.
+- `skelpy check` takes time that grows with the pures of a program, and not its square: 4000 pures that call each other in 0.06 s, where they took 5; and a `fold` in a `fold`, or a test in a test, no longer doubles it at each level, 24 of which took 18 s.
 - A `Time` is a kind of its own and no longer an `Int` of milliseconds, and a program that took it for one must change; `skelpy check` says each place, and [time](docs/errors.md#time) the form:
   - A `Time` moves by a `Duration`. `10.min` is one, so `now + 10.min` stays as it is, and `now + ms` becomes `now + ms * 1.ms`.
   - `now - t` is a `Duration`. `now - t > 10.min` stays as it is; where an `Int` is asked for, it is divided, `(now - t) / 1.ms` for the milliseconds and `(now - t) / 1.min` for the minutes. A field that kept such a length is a `Duration`, by a `migrate`, or stays an `Int` and is written so.
@@ -55,6 +73,14 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- A person who was forgotten stopped what others count on: a comparison, a sum, or `first ... by` over rows with a personal `Date`, `Time`, `Id`, tuple, or tag failed the call once one of them was gone. Such a value is equal to none and in no order, and the others are counted ([reference](docs/reference.md#crossing)).
+- `if big { rows } else { [] }`, `[xs, []]`, and a `fold` from `[]` lost what the list holds: a list of one kind was written where one of another is declared, and the call that read it failed.
+- `[some(1), none]`, `[[1], [2.5]]`, `[(1, 2.5), (2, 3)]`, and `if big { some(1) } else { none }` are of the kind of their place, `List[Option[Float]]` and the like, and no longer refused.
+- A pure called first from the body of a `fold` was not checked: what was wrong in it compiled, and stopped the call that ran it.
+- A pure called on the last line of an effect, `total(id)`, is what the effect gives, as any other expression there; it was refused as an unknown effect, and `check --fix` put an effect's name in its place.
+- `skelpy check` ended without a word on expressions of `if` nested some thousands deep; it says they are nested deeper than 200 levels.
+- `divide` stopped on a result that a `Decimal` holds when its digits before the zeros at its end are few, `10.5` by `3` with 38 digits.
+- A name of one letter is no slip of another: `b` was said to be `a`, and `check --fix` wrote it.
 - A person's value that a call was given as a plain parameter, and that went into their field through an operator, `b.people + [Person { ... }]`, `append`, a pure, a name a test finds, a `map`, or a `fold`, was kept in the event's arguments as anyone's, where `forget` did not reach it. The compiler follows a parameter through each of them, and the log keeps it as the person's.
 - A record inside a row, `lines: List[Line]`, did not go through its steps of `migrate` when a log opened: it stayed as it was written, without the fields the step gives, and a program read them as nothing. It goes through its own steps before the row that holds it goes through its, wherever the row holds it.
 - A log copied by a tool that leaves out empty folders, as git does, did not open when it had no checkpoint yet.

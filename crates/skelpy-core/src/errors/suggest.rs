@@ -32,7 +32,9 @@ fn distance(a: &str, b: &str) -> usize {
 /// over, so `t` and the `t` bound again are one name and not two as near.
 pub fn nearest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     // JavaScript rounds a half up: a word of 4 letters takes 1, one of 5 takes 2.
-    let limit = ((word.chars().count() * 2 + 3) / 6).max(1);
+    let letters = word.chars().count();
+    // One letter for another is another name, and no slip: `a` is not `b`, though it is `A`.
+    let limit = if letters == 1 { 0 } else { ((letters * 2 + 3) / 6).max(1) };
     let lower = word.to_lowercase();
     let mut best = None;
     let mut best_distance = limit + 1;
@@ -115,6 +117,8 @@ mod tests {
         assert_eq!(nearest("lable", ["label", "price"]), Some("label"));
         assert_eq!(nearest("totally", ["label"]), None);
         assert_eq!(nearest("stokc", ["stock"]), Some("stock"));
+        assert_eq!(nearest("b", ["a"]), None);
+        assert_eq!(nearest("A", ["a"]), Some("a"));
         let span = Span::default();
         assert_eq!(slip(&span, "lable", ["label"]).replace.len(), 1);
         assert!(slip(&span, "cat", ["bat", "rat"]).replace.is_empty());

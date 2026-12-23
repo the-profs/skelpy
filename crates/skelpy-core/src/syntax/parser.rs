@@ -8,13 +8,15 @@ use super::ast::{
     Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName, WidgetEvent,
 };
 use super::ast::{TUPLE, next_id};
-use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, lex, prec, read_source};
+use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read_source};
 use super::show::{quoted, show_expr, show_type};
-use crate::errors::{CompileError, Replace, Result, Span};
+use crate::check::walk::{children, children_mut};
+use crate::errors::{CompileError, Replace, Result, Span, foreign};
 use crate::value::Value;
 use crate::value::number::Number;
 use crate::value::time::{UNITS, unit_ms};
 use std::collections::HashSet;
+use std::iter;
 use std::sync::Arc;
 
 /// The calls whose block, `count(rows) { r in r.paid }`, says what they do with each row.
@@ -55,7 +57,9 @@ const MAX_DEPTH: u32 = 200;
 /// The mistakes of its syntax: the one that stopped it, with those read past before it.
 pub fn parse(source: &str, file: Option<&Arc<str>>) -> Result<Vec<Item>> {
     on_stack(|| {
-        let mut parser = Parser::new(lex(&read_source(source), file, None)?);
+        let source = read_source(source);
+        check_order(&source, file)?;
+        let mut parser = Parser::new(lex(&source, file, None)?);
         parser.finish(Parser::program)
     })
 }
@@ -198,17 +202,82 @@ fn three_letters(s: &str) -> bool {
     s.len() == 3 && s.bytes().all(|b| b.is_ascii_lowercase())
 }
 
-// An expression, its level counted from what it holds: past `MAX_DEPTH` it is a mistake.
-fn deeper(span: Span, kind: ExprKind, kids: &[&Expr]) -> Result<Expr> {
-    let level = 1 + kids.iter().map(|kid| kid.level.max(1)).max().unwrap_or(0);
-    if level > MAX_DEPTH {
+// An expression that holds others, its level counted from theirs: past `MAX_DEPTH` it is a mistake.
+fn holding(span: Span, kind: ExprKind) -> Result<Expr> {
+    let mut e = plain(span, kind);
+    e.level = 1 + children(&e).iter().map(|kid| kid.level.max(1)).max().unwrap_or(0);
+    if e.level > MAX_DEPTH {
         return fail_help(
-            &span,
+            &e.span,
             format!("this expression is nested deeper than {MAX_DEPTH} levels"),
             "name a part of it with let, or split it into pures",
         );
     }
-    Ok(Expr { span, kind, level, id: next_id() })
+    Ok(e)
+}
+
+// The names between the parentheses of `(k, v)`, each with where it is; none in a place whose name is another's.
+type PartName = (Span, Option<String>);
+type Parts = Vec<PartName>;
+
+// The names between parentheses of `(k, v) in body`, made in the body the places of the tuple they name.
+fn unpack(e: &mut Expr, whole: &str, names: &[PartName]) -> Result<()> {
+    let place = |name: &str| names.iter().position(|(_, one)| one.as_deref() == Some(name));
+    match &mut e.kind {
+        ExprKind::Name(name) => {
+            if let Some(place) = place(name) {
+                e.kind = place_of(whole, place, &e.span);
+            }
+            return Ok(());
+        }
+        // A name bound again inside is what it is bound to there.
+        ExprKind::Fold { list, init, acc, item, body } => {
+            unpack(list, whole, names)?;
+            unpack(init, whole, names)?;
+            return unpack(body, whole, &without(names, &[acc, item]));
+        }
+        ExprKind::Map { list, item, body, init, where_, .. } => {
+            unpack(list, whole, names)?;
+            let left = without(names, &[item]);
+            init.iter_mut().try_for_each(|e| unpack(e, whole, names))?;
+            return iter::once(body).chain(where_).try_for_each(|e| unpack(e, whole, &left));
+        }
+        ExprKind::Is { pattern: Pattern::Some(name), .. } if place(name).is_some() => {
+            return fail_help(
+                &e.span,
+                format!("{name} is a part of {whole} here"),
+                format!("is some(other), with a name that is not between the parentheses of {whole}"),
+            );
+        }
+        _ => {}
+    }
+    children_mut(e).into_iter().try_for_each(|kid| unpack(kid, whole, names))
+}
+
+fn without(names: &[PartName], again: &[&String]) -> Parts {
+    // Each keeps its place.
+    names.iter().map(|(at, name)| (at.clone(), name.clone().filter(|name| !again.contains(&name)))).collect()
+}
+
+// Each name between the parentheses of `(count, name) = pair`, bound to its place of the tuple.
+fn lets(whole: &str, names: Parts) -> Vec<Stmt> {
+    (names.into_iter().enumerate())
+        .filter_map(|(place, (at, name))| Some((place, at, name?)))
+        .map(|(place, at, name)| {
+            let expr = plain(at.clone(), place_of(whole, place, &at));
+            stmt(at, StmtKind::Let { name, expr })
+        })
+        .collect()
+}
+
+// A field of a value, as the parser reads it: the checker finds the record it is of.
+fn field(of: Expr, name: String, at: Span) -> ExprKind {
+    ExprKind::Field { a: Box::new(of), name, at: Some(at), rec: None, blank: None, maybe: false }
+}
+
+// What a tuple of this name holds at a place.
+fn place_of(whole: &str, place: usize, at: &Span) -> ExprKind {
+    field(plain(at.clone(), ExprKind::Name(whole.to_string())), place.to_string(), at.clone())
 }
 
 fn plain(span: Span, kind: ExprKind) -> Expr {
@@ -345,7 +414,13 @@ impl Parser {
 
     // What `read` gives, or every mistake it met: those read past, and the one that stopped it.
     fn finish<T>(&mut self, read: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
-        let out = read(self);
+        let mut out = read(self);
+        if let Err(err) = &mut out
+            && err.help.is_none()
+            && err.all.is_empty()
+        {
+            err.help = self.foreign(&err.span).map(str::to_string);
+        }
         let mut slips = std::mem::take(&mut self.slips);
         slips.sort_by_key(|slip| (slip.span.line, slip.span.col));
         match out {
@@ -359,6 +434,18 @@ impl Parser {
             Ok(_) if !slips.is_empty() => Err(CompileError::many(slips)),
             Ok(out) => Ok(out),
         }
+    }
+
+    // What a program writes for what another language writes at a mistake, `a && b`.
+    fn foreign(&self, at: &Span) -> Option<&'static str> {
+        let place = self.toks.iter().position(|tok| tok.span == *at)?;
+        let text = |at: usize| match self.toks.get(at).map(|tok| &tok.kind) {
+            Some(TokKind::Sym(s) | TokKind::Kw(s) | TokKind::Id(s)) => s.clone(),
+            Some(TokKind::Num(n)) => n.to_string(),
+            _ => String::new(),
+        };
+        let before = place.checked_sub(1).map_or_else(String::new, text);
+        foreign::sign(&before, &text(place), &text(place + 1))
     }
 
     fn enter<T>(&mut self, parse: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
@@ -1920,27 +2007,36 @@ impl Parser {
             return Ok(());
         }
         let span = self.eat_kw("let")?;
-        self.eat_sym("(")?;
+        let (whole, names) = self.item_names()?;
+        self.eat_sym("=")?;
+        body.push(stmt(span, StmtKind::Let { name: whole.clone(), expr: self.expr()? }));
+        body.extend(lets(&whole, names));
+        Ok(())
+    }
+
+    // The name of an item, or the names of what a tuple holds, `(k, v)`, with where each is: the whole is then under
+    // the names between its parentheses as the program writes them, which no other name is.
+    fn item_names(&mut self) -> Result<(String, Parts)> {
+        if !self.is_sym("(") {
+            return Ok((self.eat_id()?, Vec::new()));
+        }
+        let span = self.eat_sym("(")?;
         let mut names = vec![(self.peek().span.clone(), self.eat_id()?)];
         while self.is_sym(",") {
             self.eat_sym(",")?;
-            names.push((self.peek().span.clone(), self.eat_id()?));
+            let at = self.peek().span.clone();
+            let name = self.eat_id()?;
+            if names.iter().any(|(_, one)| *one == name) {
+                return fail(&at, format!("{name} is named twice"));
+            }
+            names.push((at, name));
         }
         self.eat_sym(")")?;
-        if names.len() == 1 {
-            return fail_help(&span, "one name is bound without parentheses", format!("let {} = ...", names[0].1));
+        if let [(_, one)] = names.as_slice() {
+            return fail_help(&span, "one name is bound without parentheses", one.clone());
         }
-        self.eat_sym("=")?;
-        let expr = self.expr()?;
         let whole = format!("({})", names.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", "));
-        body.push(stmt(span, StmtKind::Let { name: whole.clone(), expr }));
-        for (place, (at, name)) in names.into_iter().enumerate() {
-            let tuple = Box::new(plain(at.clone(), ExprKind::Name(whole.clone())));
-            let kind =
-                ExprKind::Field { a: tuple, name: place.to_string(), at: Some(at.clone()), rec: None, blank: None };
-            body.push(stmt(at.clone(), StmtKind::Let { name, expr: plain(at, kind) }));
-        }
-        Ok(())
+        Ok((whole, names.into_iter().map(|(at, name)| (at, Some(name))).collect()))
     }
 
     fn call_ref(&mut self) -> Result<CallRef> {
@@ -2037,7 +2133,7 @@ impl Parser {
             }
             Some("for") => {
                 let span = self.eat_kw("for")?;
-                let item = self.eat_id()?;
+                let (item, names) = self.item_names()?;
                 self.eat_kw("in")?;
                 let list = self.condition()?;
                 if !self.is_id("limit") {
@@ -2049,7 +2145,9 @@ impl Parser {
                 }
                 self.i += 1;
                 let limit = self.eat_num()?;
-                return Ok(stmt(span, StmtKind::For { item, list, limit, body: self.stmts()? }));
+                let mut body = lets(&item, names);
+                body.extend(self.stmts()?);
+                return Ok(stmt(span, StmtKind::For { item, list, limit, body }));
             }
             Some("session") => {
                 let span = self.eat_kw("session")?;
@@ -2517,10 +2615,7 @@ impl Parser {
             return Ok(plain(t.span, ExprKind::Text(s.clone())));
         }
         let (_, parts) = self.eat_text()?;
-        let kids: Vec<Expr> =
-            parts.iter().filter_map(|part| if let Part::Expr(e) = part { Some(e.clone()) } else { None }).collect();
-        let refs: Vec<&Expr> = kids.iter().collect();
-        deeper(t.span, ExprKind::Interp(parts), &refs)
+        holding(t.span, ExprKind::Interp(parts))
     }
 
     // A text that a screen shows: what is written, and each hole parsed where it stands in the file.
@@ -2684,20 +2779,24 @@ impl Parser {
         let span = self.eat_kw("if")?;
         let cond = Box::new(self.condition()?);
         self.eat_sym("{")?;
-        let then = Box::new(if self.is_kw("if") { self.if_expr()? } else { self.expr()? });
+        let then = Box::new(self.expr()?);
         self.eat_sym("}")?;
         if !self.is_kw("else") {
-            return fail(&span, "if expression needs else");
+            // The word another language goes on with is where the mistake is.
+            let next = self.peek();
+            let at =
+                if foreign::sign("", self.word_at(0).unwrap_or_default(), "").is_some() { &next.span } else { &span };
+            return fail(at, "if expression needs else");
         }
         self.eat_kw("else")?;
         if self.is_kw("if") {
             let els = Box::new(self.enter(Parser::if_expr)?);
-            return Ok(plain(span, ExprKind::If { cond, then, els }));
+            return holding(span, ExprKind::If { cond, then, els });
         }
         self.eat_sym("{")?;
-        let els = Box::new(if self.is_kw("if") { self.if_expr()? } else { self.expr()? });
+        let els = Box::new(self.expr()?);
         self.eat_sym("}")?;
-        Ok(plain(span, ExprKind::If { cond, then, els }))
+        holding(span, ExprKind::If { cond, then, els })
     }
 
     fn expr(&mut self) -> Result<Expr> {
@@ -2711,7 +2810,7 @@ impl Parser {
             if matches!(&op.kind, TokKind::Kw(k) if k == "is") && 3 >= min {
                 self.i += 1;
                 let pattern = self.is_pattern()?;
-                left = deeper(op.span, ExprKind::Is { a: Box::new(left.clone()), pattern }, &[&left])?;
+                left = holding(op.span, ExprKind::Is { a: Box::new(left), pattern })?;
                 continue;
             }
             // `caller in project.members as owner`: whether a row of a relation ties the person to the row.
@@ -2740,10 +2839,8 @@ impl Parser {
                     }
                     roles = Some(said);
                 }
-                let kids = [&left, &*row];
-                let level = deeper(op.span.clone(), ExprKind::None, &kids)?.level;
                 let kind = ExprKind::Related { who: Box::new(left), row, relation, roles, rows: None, by: None };
-                left = Expr { span: op.span, kind, level, id: next_id() };
+                left = holding(op.span, kind)?;
                 continue;
             }
             // Two `>` side by side shift bits; apart, or in a kind, each is its own.
@@ -2759,13 +2856,7 @@ impl Parser {
             let Some(p) = prec(&text).filter(|p| *p >= min) else { break };
             self.i += if shifts { 2 } else { 1 };
             let right = self.bin(p + 1)?;
-            let level = deeper(op.span.clone(), ExprKind::None, &[&left, &right])?.level;
-            left = Expr {
-                span: op.span,
-                kind: ExprKind::Binop { op: text, a: Box::new(left), b: Box::new(right) },
-                level,
-                id: next_id(),
-            };
+            left = holding(op.span, ExprKind::Binop { op: text, a: Box::new(left), b: Box::new(right) })?;
         }
         Ok(left)
     }
@@ -2780,14 +2871,13 @@ impl Parser {
             let span = self.peek().span.clone();
             self.i += 1;
             let a = self.enter(Parser::unary)?;
-            let level = deeper(span.clone(), ExprKind::None, &[&a])?.level;
-            return Ok(Expr { span, kind: ExprKind::Unop { op, a: Box::new(a) }, level, id: next_id() });
+            return holding(span, ExprKind::Unop { op, a: Box::new(a) });
         }
         if self.is_kw("preview") {
             let span = self.eat_kw("preview")?;
             let name = self.qname()?;
             let args = if self.is_sym("(") { self.args()? } else { Vec::new() };
-            return Ok(plain(span, ExprKind::Preview { name, args }));
+            return holding(span, ExprKind::Preview { name, args });
         }
         // `refusal name` is why the window's last call of an effect was refused.
         if self.is_id("refusal") && self.is_id_tok(1) && self.on_line_at(1) {
@@ -2802,7 +2892,7 @@ impl Parser {
         }
         if self.is_kw("forgotten") {
             let span = self.eat_kw("forgotten")?;
-            return Ok(plain(span, ExprKind::Forgotten(Box::new(self.unary()?))));
+            return holding(span, ExprKind::Forgotten(Box::new(self.enter(Parser::unary)?)));
         }
         if self.is_kw("declassify") {
             let span = self.eat_kw("declassify")?;
@@ -2819,7 +2909,7 @@ impl Parser {
                 None
             };
             self.eat_sym(")")?;
-            return Ok(plain(span, ExprKind::Declassify { expr: Box::new(expr), rows }));
+            return holding(span, ExprKind::Declassify { expr: Box::new(expr), rows });
         }
         if self.is_kw("if") {
             return self.if_expr();
@@ -2857,15 +2947,7 @@ impl Parser {
                     as_ = Some(self.eat_id()?);
                     in_ = self.organisation()?;
                 }
-                let mut kids: Vec<&Expr> = args.iter().collect();
-                kids.extend(in_.iter());
-                let level = deeper(e.span.clone(), ExprKind::None, &kids)?.level;
-                e = Expr {
-                    span: e.span,
-                    kind: ExprKind::Call { name, args, as_, in_: in_.map(Box::new) },
-                    level,
-                    id: next_id(),
-                };
+                e = holding(e.span, ExprKind::Call { name, args, as_, in_: in_.map(Box::new) })?;
                 continue;
             }
             if self.is_sym(".") {
@@ -2875,11 +2957,7 @@ impl Parser {
                 if let Some(places) = self.places() {
                     self.i += 1;
                     for name in places {
-                        let level = deeper(e.span.clone(), ExprKind::None, &[&e])?.level;
-                        let span = e.span.clone();
-                        let kind =
-                            ExprKind::Field { a: Box::new(e), name, at: Some(at.clone()), rec: None, blank: None };
-                        e = Expr { span, kind, level, id: next_id() };
+                        e = holding(e.span.clone(), field(e, name, at.clone()))?;
                     }
                     continue;
                 }
@@ -2906,14 +2984,9 @@ impl Parser {
                         let span = self.peek().span.clone();
                         purpose = Some(Box::new(CallPurpose { name: self.eat_id()?, span }));
                     }
-                    let mut kids: Vec<&Expr> = vec![&e];
-                    kids.extend(args.iter());
-                    kids.extend(in_.iter());
-                    let level = deeper(e.span.clone(), ExprKind::None, &kids)?.level;
                     let span = e.span.clone();
-                    let kind =
-                        ExprKind::Method { recv: Box::new(e), name, args, kind, as_, in_: in_.map(Box::new), purpose };
-                    e = Expr { span, kind, level, id: next_id() };
+                    let in_ = in_.map(Box::new);
+                    e = holding(span, ExprKind::Method { recv: Box::new(e), name, args, kind, as_, in_, purpose })?;
                 } else if let Some(kind) = kind {
                     return fail_help(
                         &at,
@@ -2924,14 +2997,7 @@ impl Parser {
                     // `Time.epoch`, the start of 1970, which the milliseconds of a Time are counted from.
                     e = plain(e.span, ExprKind::Number(Value::Time(0)));
                 } else {
-                    let level = deeper(e.span.clone(), ExprKind::None, &[&e])?.level;
-                    let span = e.span.clone();
-                    e = Expr {
-                        span,
-                        kind: ExprKind::Field { a: Box::new(e), name, at: Some(at), rec: None, blank: None },
-                        level,
-                        id: next_id(),
-                    };
+                    e = holding(e.span.clone(), field(e, name, at))?;
                 }
                 continue;
             }
@@ -2939,9 +3005,7 @@ impl Parser {
                 self.eat_sym("[")?;
                 let i = self.expr()?;
                 self.eat_sym("]")?;
-                let level = deeper(e.span.clone(), ExprKind::None, &[&e, &i])?.level;
-                let span = e.span.clone();
-                e = Expr { span, kind: ExprKind::Index { a: Box::new(e), i: Box::new(i) }, level, id: next_id() };
+                e = holding(e.span.clone(), ExprKind::Index { a: Box::new(e), i: Box::new(i) })?;
                 continue;
             }
             // On the line of the value's last token, as `5 eur` is on its amount's: a value written over lines has its
@@ -2955,7 +3019,7 @@ impl Parser {
                 let cur = word.to_uppercase();
                 let span = self.peek().span.clone();
                 self.i += 1;
-                e = plain(span, ExprKind::Currency { a: Box::new(e), cur });
+                e = holding(span, ExprKind::Currency { a: Box::new(e), cur })?;
                 continue;
             }
             break;
@@ -3035,7 +3099,7 @@ impl Parser {
                     self.eat_sym("(")?;
                     let value = self.expr()?;
                     self.eat_sym(")")?;
-                    return Ok(plain(span, ExprKind::Some(Box::new(value))));
+                    return holding(span, ExprKind::Some(Box::new(value)));
                 }
                 _ => {}
             }
@@ -3062,7 +3126,7 @@ impl Parser {
                 fields.push(FieldValue { name: fname, value: self.expr()?, at: Some(at) });
             }
             self.eat_sym("}")?;
-            return Ok(plain(t.span, ExprKind::Record { name, fields }));
+            return holding(t.span, ExprKind::Record { name, fields });
         }
         match &t.kind {
             TokKind::Id(name) => {
@@ -3095,7 +3159,7 @@ impl Parser {
                         }
                     }
                     p.eat_sym("]")?;
-                    Ok(plain(t.span.clone(), ExprKind::List(xs)))
+                    holding(t.span.clone(), ExprKind::List(xs))
                 });
             }
             TokKind::Sym(s) if s == "(" => {
@@ -3112,7 +3176,7 @@ impl Parser {
                     items.push(self.bracketed(Parser::expr)?);
                 }
                 self.eat_sym(")")?;
-                return Ok(plain(t.span, ExprKind::Tuple(items)));
+                return holding(t.span, ExprKind::Tuple(items));
             }
             // A pure, and a hole of a view, is one expression, where a line of an effect may name a value first.
             TokKind::Kw(k) if k == "let" => {
@@ -3138,7 +3202,7 @@ impl Parser {
             entries.push((key, self.expr()?));
         }
         self.eat_sym("]")?;
-        Ok(plain(span, ExprKind::Entries(entries)))
+        holding(span, ExprKind::Entries(entries))
     }
 
     // Whether what was just read goes on as an expression: an operator, a field, an index, or a method follows.
@@ -3180,13 +3244,14 @@ impl Parser {
             }
             let acc = self.eat_id()?;
             self.eat_sym(",")?;
-            let item = self.eat_id()?;
+            let (item, names) = self.item_names()?;
             self.eat_kw("in")?;
-            let body = Box::new(self.expr()?);
+            let mut body = Box::new(self.expr()?);
+            unpack(&mut body, &item, &without(&names, &[&acc]))?;
             self.eat_sym("}")?;
             let init = Box::new(args.pop().expect("two"));
             let list = Box::new(args.pop().expect("two"));
-            return Ok(plain(span, ExprKind::Fold { list, init, acc, item, body }));
+            return holding(span, ExprKind::Fold { list, init, acc, item, body });
         }
         if name == "sum" {
             if args.is_empty() || args.len() > 2 {
@@ -3199,9 +3264,10 @@ impl Parser {
         } else if args.len() != 1 {
             return fail(&span, format!("{name} takes a list"));
         }
-        let item = self.eat_id()?;
+        let (item, names) = self.item_names()?;
         self.eat_kw("in")?;
-        let body = Box::new(self.expr()?);
+        let mut body = Box::new(self.expr()?);
+        unpack(&mut body, &item, &names)?;
         // A map, a sum, a count, or a mean reads the rows its `where` keeps.
         let mut where_ = None;
         if self.is_id("where") {
@@ -3214,7 +3280,9 @@ impl Parser {
                     format!("its body says which rows it finds: {name}(rows) {{ r in r.paid }}"),
                 );
             }
-            where_ = Some(Box::new(self.expr()?));
+            let mut kept = Box::new(self.expr()?);
+            unpack(&mut kept, &item, &names)?;
+            where_ = Some(kept);
         }
         self.eat_sym("}")?;
         let init = if args.len() > 1 { args.pop().map(Box::new) } else { None };
@@ -3234,11 +3302,11 @@ impl Parser {
                 self.i += 1;
                 by = Some(self.eat_id()?);
             }
-            return Ok(plain(span, ExprKind::Map { list, item, body, agg, init: None, by, where_: None }));
+            return holding(span, ExprKind::Map { list, item, body, agg, init: None, by, where_: None });
         }
         // A map takes no start.
         let init = if agg == Some(Aggregate::Sum) { init } else { None };
-        Ok(plain(span, ExprKind::Map { list, item, body, agg, init, by: None, where_ }))
+        holding(span, ExprKind::Map { list, item, body, agg, init, by: None, where_ })
     }
 
     // What a model's or a service's secret says after its address: that it keeps nothing of what it is sent, or the

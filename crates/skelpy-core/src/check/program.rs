@@ -6,18 +6,8 @@ use crate::errors::Span;
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Expr, Item, ItemKind, SType, TextTable};
 use crate::value::number::Number;
-use std::collections::{HashMap, HashSet};
-
-/// What a pure reads: its arguments alone, what a window sees, or what only the server holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PureKind {
-    /// Its arguments alone.
-    Closed,
-    /// What a window may see.
-    View,
-    /// What only the server holds.
-    Server,
-}
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
 
 /// How an effect holds what it needs while it runs: alone, or beside others that hold rows of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,8 +189,10 @@ pub struct Program {
     pub tests: Vec<usize>,
     /// The rules of the state.
     pub invariants: Vec<usize>,
-    /// What each pure reads.
-    pub pure_kind: HashMap<String, PureKind>,
+    /// The pures that read what only the server holds.
+    pub server_pures: HashSet<String>,
+    /// The shared names each pure reads (`pure::pure_reads`), once they are asked for.
+    pub pure_reads: OnceLock<HashMap<String, BTreeSet<String>>>,
     /// The names the log knew, each to the name of the declaration now.
     pub renames: Ordered<String>,
     /// The names the log knew that the program gave up.

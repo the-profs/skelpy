@@ -227,14 +227,15 @@ keyword_statement = "allow" value
   | "at" duration statements
   | "gate" name "key" plain statements
   | "queue" name "full" statements
-  | "let" (name | "(" name ("," name)+ ")") "=" (value | acting(name))
+  | "let" item_name "=" (value | acting(name))
   | if_statement
   | "session" name
   | "close" "session" name
   | "database" ~ qname ("from" plain | plain)
   | tell
   | "expect" ("failure" qname | "reject" plain | value)
-for_statement = "for" name "in" condition "limit" int statements
+item_name = name | "(" name ("," name)+ ")"
+for_statement = "for" item_name "in" condition "limit" int statements
 named_statement(n, s) = path(n) "<-" value | n "=" value | leading(text, record(text), bare_aggregate(text), n, s)
   | acting(n)
 acting(n) = n ("." name)* ~ arguments(text) "as" name ("in" postfix(text, record(text), bare_aggregate(text)))?
@@ -334,10 +335,10 @@ arguments(t) = "(" (full(t) ("," full(t))*)? ")"
 call(t, r, a) = (name - aggregate_name) ~ arguments(t)
 aggregate_name := "fold" | "map" | "sum" | "count" | "mean" | "first" | "last"
 bare_aggregate(t) = aggregate_name ~ arguments(t)
-aggregate(t, r, a) = "fold" ~ "(" full(t) "," full(t) ")" "{" name "," name "in" expr(t, r, a) "}"
-  | "sum" ~ "(" full(t) ("," full(t))? ")" "{" name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
-  | ("map" | "count" | "mean") ~ "(" full(t) ")" "{" name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
-  | ("first" | "last") ~ "(" full(t) ")" "{" name "in" expr(t, r, a) "}" (~ "by" name)?
+aggregate(t, r, a) = "fold" ~ "(" full(t) "," full(t) ")" "{" name "," item_name "in" expr(t, r, a) "}"
+  | "sum" ~ "(" full(t) ("," full(t))? ")" "{" item_name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
+  | ("map" | "count" | "mean") ~ "(" full(t) ")" "{" item_name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
+  | ("first" | "last") ~ "(" full(t) ")" "{" item_name "in" expr(t, r, a) "}" (~ "by" name)?
 ```
 
 How tightly each operator binds, from the loosest; the operators of a line are read from the left.
@@ -497,6 +498,8 @@ refused, with the mistake that says which.
 | `end-tag` | An end tag names the element it closes: `<div>` ... `</div>` |
 | `once` | A part said once of what holds it is said once: an attribute of an element, a slot given to a component, and `allow`, `was`, `params`, `props`, `outside tenant`, and `texts` of a view, `where` and `sort` of a flow, `keep` and `for` of a field, `for` and where an effect runs among the organisations |
 | `int` | A whole number is at most 340282366920938463463374607431768211455, the largest a `u128` holds, and where the form of the language asks for one at most 9223372036854775807, the largest an `Int` holds |
+| `order` | No character changes the order a line is shown in, U+202A to U+202E and U+2066 to U+2069 |
+| `tuple-name` | A name between the parentheses of what a tuple holds is said once there, and no `is some(name)` inside names another so |
 | `depth` | An expression, or a block, is nested at most 200 deep |
 | `address` | The address of a model or a service is one of HTTPS, or of HTTP on this machine, with no password, no `?`, and no `#`, and a model is named; or it is `memory://` and the secret's name, and a model is not named |
 | `character` | A character HTML writes by its number, `&#...;`, is a character |

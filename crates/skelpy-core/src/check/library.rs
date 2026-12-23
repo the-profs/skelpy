@@ -300,6 +300,7 @@ pub(super) fn asked(name: &str) -> Option<(Ty, &'static [Method])> {
         "Time" => (Ty::of(TyKind::Time), TIME),
         "Duration" => (Ty::of(TyKind::Duration), TIME),
         "Date" => (Ty::of(TyKind::Date), DATE),
+        "Zoned" => (Ty::of(TyKind::Zoned), TIME),
         "Bytes" => (Ty::of(TyKind::Bytes), BYTES),
         "Map" => (Ty::map(Ty::any(), Ty::any()), OF),
         "Set" => (Ty::set(Ty::any()), OF),
