@@ -79,7 +79,7 @@ fn rename_op(renames: &Renames, op: &Value) -> Value {
                 "undo" | "then" | "db" => renamed(renames, text).to_string(),
                 "name" if db.is_empty() => renamed(renames, text).to_string(),
                 "name" => format!("{}.exec", renamed(renames, db)),
-                "key" if matches!(kind, "after" | "then") => rename_cross_key(renames, text),
+                "key" if matches!(kind, "after" | "again" | "then") => rename_cross_key(renames, text),
                 "job" if kind == "every" => rename_job_key(renames, text),
                 _ => text.to_string(),
             };

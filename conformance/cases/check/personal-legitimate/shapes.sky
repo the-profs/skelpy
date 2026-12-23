@@ -1,0 +1,15 @@
+record Person {
+  id: Id
+  personal name of id: Text
+}
+record Book {
+  id: Id
+  by_n: Map[Int, Person]
+  first: Option[Person]
+}
+shared books: List[Book] = []
+effect write(id: Id, personal name of caller: Text) {
+  allow anyone
+  let one = Person { id: caller, name: name }
+  books[id] <- Book { id: id, by_n: [1: Person { id: caller, name: name }], first: some(one) }
+}

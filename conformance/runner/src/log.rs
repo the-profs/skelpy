@@ -241,18 +241,35 @@ impl Events<'_> {
                 Value::Personal(owner.clone(), Box::new(self.opened(inner, at)?), *until)
             }
             Value::Locked(owner, sealed, until) => {
-                let Value::Id(id) = **owner else { return Err(format!("a locked value of {}", owner.text())) };
-                let mut subject = id.iter().fold(String::new(), |mut hex, byte| {
-                    let _ = write!(hex, "{byte:02x}");
-                    hex
-                });
-                if let Some(day) = until {
-                    let _ = write!(subject, "@{day}");
+                // A value of several people is of each, in the order of their hex, and opens while each has a key.
+                let people: Vec<&Value> = match &**owner {
+                    Value::List(people) => people.iter().collect(),
+                    one => vec![one],
+                };
+                let mut subjects = Vec::with_capacity(people.len());
+                for person in people {
+                    let Value::Id(id) = person else { return Err(format!("a locked value of {}", owner.text())) };
+                    let mut subject = id.iter().fold(String::new(), |mut hex, byte| {
+                        let _ = write!(hex, "{byte:02x}");
+                        hex
+                    });
+                    if let Some(day) = until {
+                        let _ = write!(subject, "@{day}");
+                    }
+                    subjects.push(subject);
                 }
-                match self.keys.get(&subject).filter(|(_, from)| *from <= at) {
+                if !subjects.is_sorted() {
+                    return Err(format!("the people of a value out of their order: {}", owner.text()));
+                }
+                let keys: Option<Vec<&[u8; 32]>> = subjects
+                    .iter()
+                    .map(|subject| self.keys.get(subject).filter(|(_, from)| *from <= at).map(|(key, _)| key))
+                    .collect();
+                let subject = subjects.join("+");
+                match keys {
                     None => Value::Forgotten,
-                    Some((key, _)) => {
-                        let bytes = open(key, &subject, sealed)
+                    Some(keys) => {
+                        let bytes = open(&keys, &subject, sealed)
                             .ok_or_else(|| format!("the value of {subject} does not open"))?;
                         let inner =
                             value::decode(&bytes).map_err(|why| format!("the value of {subject}: {}", why.0))?;
@@ -266,10 +283,14 @@ impl Events<'_> {
 }
 
 // The bytes a person's value sealed: AES-256-GCM, with the SHA-256 of `skelpy personal value`, a byte 0, and the
-// person's key; the subject as additional data; and the nonce, the tag, and then the bytes.
-fn open(key: &[u8; 32], subject: &str, sealed: &[u8]) -> Option<Vec<u8>> {
-    let mut material = b"skelpy personal value\0".to_vec();
-    material.extend_from_slice(key);
+// person's key, or, of several people's, of `skelpy people's value`, a byte 0, and each of their keys; the subject as
+// additional data; and the nonce, the tag, and then the bytes.
+fn open(keys: &[&[u8; 32]], subject: &str, sealed: &[u8]) -> Option<Vec<u8>> {
+    let mut material =
+        if keys.len() == 1 { b"skelpy personal value\0".to_vec() } else { b"skelpy people's value\0".to_vec() };
+    for key in keys {
+        material.extend_from_slice(*key);
+    }
     let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, digest(&SHA256, &material).as_ref()).ok()?);
     let (nonce, rest) = sealed.split_at_checked(12)?;
     let (tag, bytes) = rest.split_at_checked(16)?;

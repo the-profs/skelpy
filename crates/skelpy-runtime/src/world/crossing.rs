@@ -170,6 +170,12 @@ impl World {
         if self.st.outbox.head(job.intent) != Some(listed) {
             return Ok("held");
         }
+        // A service is asked to delete a person after what was on its way to it when they were forgotten.
+        if !self.ended.trailing.is_empty()
+            && job.exec.as_ref().is_some_and(|(db, _)| job.name == format!("{db}{}", super::forget::ERASE))
+        {
+            return Ok("held");
+        }
         // A write that goes off the world leaves its message where it is, first of its intention, until it is answered.
         if let Some((db, sql)) = &job.exec
             && let Some(ask) = self.off_world_ask(job, db, sql)

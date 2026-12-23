@@ -5,7 +5,7 @@
 //! is bounded by those of a year and not by every one it ever sent.
 //!
 //! A key is kept as the 16 bytes of its hash, by the name it starts with, so an effect renamed keeps its messages; with
-//! 8 bytes of the hash of its arguments, and its hour. Whether a key is known is one look in a table, and depends on
+//! 8 bytes of the hash of its arguments, 8 of that of the call that used it last, and its hour. Whether a key is known is one look in a table, and depends on
 //! the time asked at and on nothing else, so a log read again knows at each event what the server that wrote it did.
 
 use super::rename::Renames;
@@ -16,19 +16,22 @@ use std::collections::BTreeMap;
 
 /// The time a message's key is kept by: an hour.
 const HOUR_MS: i64 = 3_600_000;
-/// The bytes of a key in a checkpoint: its hash, that of its arguments, its hour, and what is known of it.
-const ENTRY: usize = 29;
+/// The bytes of a key in a checkpoint: its hash, that of its arguments, that of the call that used it last, its hour, and
+/// what is known of it.
+const ENTRY: usize = 37;
 /// How often what is past its time is swept out of the tables.
 const SWEEP_MS: i64 = 86_400_000;
 
 const HASHED: u8 = 1;
 const DONE: u8 = 2;
+const CALLED: u8 = 4;
 
-// What is known of a key: the hash of the arguments it was first sent with, when it was sent from here, and whether it
-// was taken; and the hour it was last sent or taken in, counted since the epoch.
+// What is known of a key: the hash of the arguments it was first sent with, when it was sent from here, that of the call
+// that used it last, and whether it was taken; and the hour it was last sent or taken in, counted since the epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Known {
     args: u64,
+    by: u64,
     hour: u32,
     says: u8,
 }
@@ -107,19 +110,19 @@ impl Sent {
     }
 
     // What is known of a key changed, now.
-    fn note(&mut self, key: &str, says: u8, args: Option<u64>) {
+    fn note(&mut self, key: &str, says: u8, change: impl FnOnce(&mut Known)) {
         let (name, id) = split(key);
         let now = self.now;
         if !self.names.contains_key(name) {
             self.names.insert(name.to_string(), Map::default());
         }
         let Some(keys) = self.names.get_mut(name) else { return };
-        let known = keys.entry(id).or_insert(Known { args: 0, hour: 0, says: 0 });
+        let known = keys.entry(id).or_insert(Known { args: 0, by: 0, hour: 0, says: 0 });
         if !known.kept(now) {
-            *known = Known { args: 0, hour: 0, says: 0 };
+            *known = Known { args: 0, by: 0, hour: 0, says: 0 };
         }
         known.says |= says;
-        known.args = args.unwrap_or(known.args);
+        change(known);
         known.hour = known.hour.max(hour_of(now));
     }
 
@@ -132,8 +135,19 @@ impl Sent {
     /// A message sent with a key, and the hash of its arguments, unless one was before it.
     pub fn send(&mut self, key: &str, hash: &str) {
         if self.same(key, hash).is_none() {
-            self.note(key, HASHED, Some(args_of(hash)));
+            self.note(key, HASHED, |known| known.args = args_of(hash));
         }
+    }
+
+    /// Whether the call that used a key last was this one, by the hash of what it is; none when no call is known.
+    #[must_use]
+    pub fn called_by(&self, key: &str, call: &str) -> Option<bool> {
+        self.known(key).filter(|known| known.says & CALLED != 0).map(|known| known.by == args_of(call))
+    }
+
+    /// A key used by a call, by the hash of what the call is, whether it sent the message or found it sent.
+    pub fn call(&mut self, key: &str, call: &str) {
+        self.note(key, CALLED, |known| known.by = args_of(call));
     }
 
     /// Whether the message of a key, or of the mark of a conflict, was taken.
@@ -144,7 +158,7 @@ impl Sent {
 
     /// The message of a key, or of the mark of a conflict, taken.
     pub fn take(&mut self, key: &str) {
-        self.note(key, DONE, None);
+        self.note(key, DONE, |_| ());
     }
 
     /// How many keys are held, those past their time and not yet swept out among them.
@@ -160,8 +174,8 @@ impl Sent {
     }
 
     /// What is held, as a checkpoint keeps it: by each name, its keys one after another in the order of their hashes,
-    /// each its hash and that of its arguments, big-endian, its hour, little-endian, and a byte, 1 when it was sent from
-    /// here and 2 when it was taken.
+    /// each its hash, that of its arguments, and that of the call that used it last, big-endian, its hour, little-endian,
+    /// and a byte, 1 when it was sent from here, 2 when it was taken, and 4 when that call is known.
     #[must_use]
     pub fn entries(&self) -> BTreeMap<String, Vec<u8>> {
         let mut out = BTreeMap::new();
@@ -173,6 +187,7 @@ impl Sent {
             for (id, known) in held {
                 bytes.extend_from_slice(&id.to_be_bytes());
                 bytes.extend_from_slice(&known.args.to_be_bytes());
+                bytes.extend_from_slice(&known.by.to_be_bytes());
                 bytes.extend_from_slice(&known.hour.to_le_bytes());
                 bytes.push(known.says);
             }
@@ -196,11 +211,17 @@ impl Sent {
             let keys = sent.names.entry(name.to_string()).or_default();
             keys.reserve(bytes.len() / ENTRY);
             for entry in bytes.chunks_exact(ENTRY) {
-                let (mut id, mut args, mut hour) = ([0u8; 16], [0u8; 8], [0u8; 4]);
+                let (mut id, mut args, mut by, mut hour) = ([0u8; 16], [0u8; 8], [0u8; 8], [0u8; 4]);
                 id.copy_from_slice(&entry[..16]);
                 args.copy_from_slice(&entry[16..24]);
-                hour.copy_from_slice(&entry[24..28]);
-                let known = Known { args: u64::from_be_bytes(args), hour: u32::from_le_bytes(hour), says: entry[28] };
+                by.copy_from_slice(&entry[24..32]);
+                hour.copy_from_slice(&entry[32..36]);
+                let known = Known {
+                    args: u64::from_be_bytes(args),
+                    by: u64::from_be_bytes(by),
+                    hour: u32::from_le_bytes(hour),
+                    says: entry[36],
+                };
                 keys.insert(u128::from_be_bytes(id), known);
             }
         }
@@ -247,6 +268,7 @@ mod tests {
         sent.pass(500_000 * HOUR_MS);
         sent.send("place|t:a", HASH);
         sent.take("place|t:a");
+        sent.call("place|t:a", OTHER);
         sent.take(&conflict_mark("place|t:a", OTHER));
         sent.take("f:00ff");
         let entries = sent.entries();
@@ -256,6 +278,8 @@ mod tests {
         assert!(read.done("put|t:a") && read.done(&conflict_mark("put|t:a", OTHER)) && read.done("f:00ff"));
         assert!(!read.done("place|t:a") && !read.done(&conflict_mark("put|t:a", HASH)));
         assert_eq!(read.same("put|t:a", HASH), Some(true));
+        assert_eq!((read.called_by("put|t:a", OTHER), read.called_by("put|t:a", HASH)), (Some(true), Some(false)));
+        assert_eq!(read.called_by("f:00ff", HASH), None);
         assert_eq!((read.len(), entries.values().map(Vec::len).sum::<usize>()), (3, 3 * super::ENTRY));
     }
 }

@@ -1,0 +1,9 @@
+about = "what a person's value may decide and where it may go: the caller's own refuses and writes; someone else's writes a field of theirs, by a message too; a total is published; rows of the caller's own are filtered and sorted by it; what a caller sends is filed for many, in a map and a tuple too"
+
+[[step]]
+run = ["check", "app.sky"]
+stdout = "app.sky: ok (0 screens, 12 effects)\n"
+
+[[step]]
+run = ["check", "shapes.sky"]
+stdout = "shapes.sky: ok (0 screens, 1 effect)\n"

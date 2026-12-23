@@ -1,0 +1,86 @@
+record Person {
+  id: Id
+  personal salary of id: Int
+  personal band of id: Text
+  personal friend of id: Id
+}
+record Pay {
+  id: Id
+  owner: Id
+  personal amount of owner: Int
+  personal note of owner: Text
+  open: Bool
+}
+record Line {
+  who: Id
+  salary: Int
+}
+shared people: List[Person] = []
+shared pays: List[Pay] = []
+shared n = 0
+shared total = 0
+
+view Mine(Pay) {
+  allow anyone
+  id
+  owner
+  amount
+}
+flow mine(pays) as Mine limit 5 sort amount where owner == caller and amount > 3
+
+effect join(salary: Int) {
+  allow anyone
+  people[caller] <- Person { id: caller, salary: salary, band: "", friend: caller }
+}
+effect buy(cost: Int) {
+  allow people[caller] is some(me) and me.salary >= cost
+  if people[caller] is some(me) {
+    if me.salary > 100000 { reject "too rich" }
+    n <- n + 1
+  }
+}
+effect amend(id: Id, more: Int) {
+  allow pays[id] is some(p) and p.owner == caller
+  if pays[id] is some(p) {
+    if p.amount + more < 0 { reject "below zero" }
+    pays[id] <- Pay { id: id, owner: caller, amount: p.amount + more, note: p.note, open: true }
+  }
+}
+effect bands() locks people {
+  allow caller == operator
+  for p in people limit 100 {
+    if p.salary > 1000 { after 1.s late_band(p.id, "high") key p.id else no_band(p.id) } else { after 1.s late_band(p.id, "low") key p.id else no_band(p.id) }
+  }
+}
+effect set_band(who: Id, band: Text) {
+  allow caller == operator
+  people[who].band <- band
+}
+effect no_band(who: Id) {
+  allow caller == clock
+  people[who].band <- ""
+}
+effect late_band(who: Id, personal band of who: Text) {
+  allow caller == clock
+  people[who].band <- band
+}
+effect import_people(lines: List[Line]) locks people {
+  allow caller == operator
+  people <- map(lines) { l in Person { id: l.who, salary: l.salary, band: "", friend: l.who } }
+}
+effect import_later(lines: List[Line]) {
+  allow caller == operator
+  for l in lines limit 10 { after 1.ms one(l.who, l.salary) key l.who else no() }
+}
+effect one(who: Id, personal salary of who: Int) {
+  allow caller == clock
+  people[who] <- Person { id: who, salary: salary, band: "", friend: who }
+}
+effect no() {
+  allow caller == clock
+  n <- n + 1
+}
+effect publish() locks people {
+  allow caller == operator
+  total <- declassify(sum(people) { p in p.salary where p.salary > 10 })
+}

@@ -284,8 +284,8 @@ effect write(personal text of caller: Text) for help {
     world.tick().expect("the clock moves");
     let note = world.read("notes").and_then(|notes| notes.items().first().cloned()).expect("the note's row");
     assert_eq!(note.field("text"), Some(&Value::Forgotten));
-    // The argument of the call, which the parameter does not keep for a time, is sealed with anna's own key, which stays.
-    assert_eq!(subjects(&path), vec![anna.key()]);
+    // What the event keeps of the call was sealed with the key of the day too, for the note holds the same text.
+    assert_eq!(subjects(&path), Vec::<String>::new());
     assert_eq!(world.next_due(), None);
     drop(world);
     let _ = std::fs::remove_dir_all(&base);

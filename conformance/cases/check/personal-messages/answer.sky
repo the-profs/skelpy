@@ -1,0 +1,21 @@
+record Person {
+  id: Id
+  personal name of id: Text
+}
+shared people: List[Person] = []
+shared n = 0
+effect say(what: Text) {
+  allow caller == clock
+  n <- n + 1
+}
+effect bump() {
+  allow caller == clock
+  n <- n + 1
+}
+secret crm = http("memory://crm") keeps nothing
+effect fetch(who: Id) {
+  allow anyone
+  let said = crm.get("/bio")
+  people[who] <- Person { id: who, name: said }
+  after 1.s say(said)
+}

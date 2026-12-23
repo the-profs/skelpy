@@ -8,13 +8,14 @@
 //! made from, however many lets and pures it went through.
 
 use super::expr::{is_database, waits_on};
+use super::personal::whose;
 use super::program::{Program, Send};
 use super::typecheck::carries_personal;
 use super::types::{Ty, TyKind};
-use super::walk::{each_stmt, walk_expr, walk_stmts};
+use super::walk::{children, each_stmt, inner_blocks, stmt_exprs, walk_expr, walk_stmts};
 use crate::errors::{Found, Result, Span};
-use crate::syntax::ast::{self, Expr, ExprKind, SType, Source, Step, StmtKind};
-use crate::syntax::show::show_type;
+use crate::syntax::ast::{self, Expr, ExprKind, Pattern, SType, Source, Step, StmtKind};
+use crate::syntax::show::{show_expr, show_type};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 // A declaration that uses a person's field: an effect, a pure, a view, or a message.
@@ -230,7 +231,7 @@ fn check_sends(
 ) {
     let mut fields = MadeFrom::new(prog, effect);
     let sender = User::Effect(effect);
-    walk_stmts(&effect.body, &mut |e| {
+    each_asked(prog, &effect.body, &mut Vec::new(), &mut |e, conds| {
         let ExprKind::Method { recv, name, args, purpose, .. } = &e.kind else { return };
         let call = format!("{}.{name}(...)", if let ExprKind::Name(n) = &recv.kind { n.as_str() } else { "..." });
         let Some(secret) = waits_on(prog, e) else {
@@ -250,7 +251,12 @@ fn check_sends(
             .iter()
             .filter(|arg| type_of(arg).is_some_and(|t| t.marks.personal.is_some() || carries_personal(prog, t)))
             .collect();
+        // What a person's value decides to send says something of it, whatever is sent.
+        let decided = personal.is_empty() && !conds.is_empty();
         let mut from: BTreeSet<String> = BTreeSet::new();
+        for cond in conds {
+            from.extend(fields.of_expr(cond));
+        }
         for arg in &personal {
             from.extend(fields.of_expr(arg));
             if let Some(t) = type_of(arg) {
@@ -266,7 +272,7 @@ fn check_sends(
             })
             .collect();
         let Some(purpose) = purpose else {
-            if personal.is_empty() {
+            if personal.is_empty() && !decided {
                 return;
             }
             let offered = kept
@@ -280,13 +286,21 @@ fn check_sends(
             };
             found.err(
                 &e.span,
-                format!("{call} sends a person's data to {}, and says no purpose", secret.name),
+                if decided {
+                    format!(
+                        "{call} is sent only when {} holds, which tells {} a person's data, and says no purpose",
+                        conds.iter().map(|cond| show_expr(cond)).collect::<Vec<_>>().join(" and "),
+                        secret.name
+                    )
+                } else {
+                    format!("{call} sends a person's data to {}, and says no purpose", secret.name)
+                },
                 Some(help),
             );
             return;
         };
         let wanted = &purpose.name;
-        if personal.is_empty() {
+        if personal.is_empty() && !decided {
             found.err(
                 &purpose.span,
                 format!("{call} sends nothing of a person's, and needs no purpose"),
@@ -358,8 +372,53 @@ fn check_sends(
     });
 }
 
-// The personal fields of records a value of an effect is made from, as `Record.field`: those it reads, those the lets
-// and the items of loops it names were made from, and those the pures it calls read, through the pures they call. A
+// Each expression of an effect, with the conditions on a person's value that decide whether it is worked out: of each
+// `if` around it and each `for` over a list one chose.
+fn each_asked<'a>(
+    prog: &Program,
+    stmts: &'a [ast::Stmt],
+    conds: &mut Vec<&'a Expr>,
+    visit: &mut impl FnMut(&'a Expr, &[&'a Expr]),
+) {
+    fn within<'a>(
+        prog: &Program,
+        e: &'a Expr,
+        conds: &mut Vec<&'a Expr>,
+        visit: &mut impl FnMut(&'a Expr, &[&'a Expr]),
+    ) {
+        visit(e, conds);
+        let guard = match &e.kind {
+            ExprKind::If { cond, .. } => Some(&**cond),
+            ExprKind::Binop { op, a, .. } if op == "and" || op == "or" => Some(&**a),
+            _ => None,
+        };
+        for child in children(e) {
+            let guarded = guard.filter(|guard| !std::ptr::eq(*guard, child) && whose(prog, guard).is_some());
+            conds.extend(guarded);
+            within(prog, child, conds, visit);
+            conds.truncate(conds.len() - usize::from(guarded.is_some()));
+        }
+    }
+    for stmt in stmts {
+        for e in stmt_exprs(stmt) {
+            within(prog, e, conds, visit);
+        }
+        let guard = match &stmt.kind {
+            StmtKind::If { cond, .. } => Some(cond),
+            StmtKind::For { list, .. } => Some(list),
+            _ => None,
+        }
+        .filter(|guard| whose(prog, guard).is_some());
+        conds.extend(guard);
+        for block in inner_blocks(stmt) {
+            each_asked(prog, block, conds, visit);
+        }
+        conds.truncate(conds.len() - usize::from(guard.is_some()));
+    }
+}
+
+// The personal fields of records a value of an effect is made from, as `Record.field`: those it reads, those the lets,
+// the items of loops, and the names a condition finds were made from, and those the pures it calls read, through the pures they call. A
 // name the effect does not make, a parameter, is made from no field.
 struct MadeFrom<'a> {
     prog: &'a Program,
@@ -374,6 +433,14 @@ impl<'a> MadeFrom<'a> {
             StmtKind::Let { name, expr } => made.entry(name.clone()).or_default().push(expr),
             StmtKind::For { item, list, .. } => made.entry(item.clone()).or_default().push(list),
             _ => {}
+        });
+        // `name is some(found)`, in a condition or inside an expression.
+        walk_stmts(&effect.body, &mut |e| {
+            if let ExprKind::Is { a, pattern: Pattern::Some(found) } = &e.kind
+                && !found.is_empty()
+            {
+                made.entry(found.clone()).or_default().push(a);
+            }
         });
         MadeFrom { prog, made, pures: HashMap::new() }
     }
@@ -454,8 +521,7 @@ fn carried(prog: &Program, ty: &Ty) -> Vec<String> {
         out
     }
     match &ty.kind {
-        TyKind::List(of) | TyKind::Opt(of) => carried(prog, of),
         TyKind::Rec(name) => held(prog, name, &mut HashSet::new()),
-        _ => Vec::new(),
+        _ => ty.holds().into_iter().flat_map(|of| carried(prog, of)).collect(),
     }
 }

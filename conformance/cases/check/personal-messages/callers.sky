@@ -1,0 +1,22 @@
+record Person {
+  id: Id
+  personal name of id: Text
+}
+shared people: List[Person] = []
+shared n = 0
+effect say(what: Text) {
+  allow caller == clock
+  n <- n + 1
+}
+effect bump() {
+  allow caller == clock
+  n <- n + 1
+}
+effect save(name: Text) {
+  allow anyone
+  after 1.s file(name)
+}
+effect file(personal name of caller: Text) {
+  allow anyone
+  people[caller] <- Person { id: caller, name: name }
+}

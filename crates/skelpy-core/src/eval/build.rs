@@ -9,6 +9,7 @@ use super::library::{Asks, Bin, Lib};
 use super::uses::{Last, read_in_place};
 use super::{Read, Site, TEXT_MAX, Totalled};
 use crate::syntax::ast::{Aggregate, Expr, ExprKind, Part, Pattern, SType, Unop};
+use crate::syntax::show::show_expr;
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
 use std::collections::HashSet;
@@ -661,7 +662,8 @@ impl Builder<'_> {
         });
         let totalled = |builder: &mut Self, mean: bool| {
             let collection = name_of(list);
-            builder.code.totals.push(Totalled { site: Site { id: e.id, span: e.span.clone() }, collection, mean });
+            let site = Site { id: e.id, span: e.span.clone() };
+            builder.code.totals.push(Totalled { site, collection, shown: show_expr(e), mean });
             builder.op(Op::Totalled(place(builder.code.totals.len() - 1)));
         };
         match agg {

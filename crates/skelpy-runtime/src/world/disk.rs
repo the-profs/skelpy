@@ -25,7 +25,7 @@ use skelpy_core::log::rename::rename_event;
 use skelpy_core::log::times::Times;
 use skelpy_core::log::why::{value_path, why_history};
 use skelpy_core::value::codec;
-use skelpy_core::value::personal::redact;
+use skelpy_core::value::personal::{redact, subjects};
 use skelpy_core::value::{Rec, Value, hex};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -119,17 +119,17 @@ fn lost_events(lost: u64) -> String {
     format!("{lost} event{}", if lost == 1 { "" } else { "s" })
 }
 
-fn trouble(path: &Path) -> impl Fn(Trouble) -> String + '_ {
+pub(super) fn trouble(path: &Path) -> impl Fn(Trouble) -> String + '_ {
     move |err| format!("{}: {err}", path.display())
 }
 
-fn io_trouble(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
+pub(super) fn io_trouble(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |err| format!("{}: {err}", path.display())
 }
 
 // A forget the log holds whose keys were not deleted, as when the process stopped between the two, deletes them now;
 // one the log does not hold was never answered, and its people keep their keys. Whether there was one of the first.
-fn forgets_finished(path: &Path, keys: &mut KeyFile, last: i64) -> std::io::Result<bool> {
+pub(super) fn forgets_finished(path: &Path, keys: &mut KeyFile, last: i64) -> std::io::Result<bool> {
     let forgets = read_forgets(&path.join("forgets"))?;
     if forgets.is_empty() {
         return Ok(false);
@@ -187,6 +187,7 @@ impl World {
         if !path.join("root").exists() {
             return world.begin_log(path, lock);
         }
+        world.upgraded(path).map_err(|why| vec![why])?;
         let (store, mut opened) = Store::open(path, Reading::FromCheckpoint).map_err(|err| vec![trouble(path)(err)])?;
         // What a stop cut from the end is said, whichever build wrote it: no commit it held was answered.
         if let Some(cut) = &opened.cut {
@@ -924,6 +925,20 @@ impl World {
     pub fn calls_of(&self, who: &Value) -> Result<Vec<Event>, String> {
         let mut events = self.events_found(&[find::caller(&who.key())])?;
         events.retain(|event| event.caller == *who);
+        Ok(events)
+    }
+
+    /// The events that hold a value of a person, in order, wherever in them it is: read of the events before the world's
+    /// checkpoint are only those a segment's finder says hold one.
+    ///
+    /// # Errors
+    /// When the store does not read.
+    pub fn events_with(&self, who: &Value) -> Result<Vec<Event>, String> {
+        let mut events = self.events_found(&[find::person(&who.key())])?;
+        events.retain(|event| {
+            let parts = [&event.writes, &event.args, &event.result, &event.answers, &event.schedule];
+            parts.into_iter().any(|part| subjects(part).contains(who))
+        });
         Ok(events)
     }
 

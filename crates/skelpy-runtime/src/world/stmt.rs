@@ -7,7 +7,7 @@ use super::scope::Mode;
 use super::{Outcome, Tell, Thrown, Touched, World};
 use skelpy_core::log::event::{crossing_text, record};
 use skelpy_core::value::list::same_row;
-use skelpy_core::value::personal::{Mark, seal_value, subjects};
+use skelpy_core::value::personal::{Mark, day_after, note_filed, seal_value};
 use skelpy_core::value::{Personal, Rec, Value};
 use std::sync::Arc;
 
@@ -99,6 +99,7 @@ impl World {
             Sk::After(after) => self.after(after, frame, caller, mode)?,
             Sk::Stop { name, args } => {
                 let args = self.eval_all(args, frame, mode, caller)?;
+                let args = self.filed(name, args, self.st.now());
                 self.turn.schedule.push(record(vec![
                     ("op", Value::text("stop")),
                     ("name", Value::text(&**name)),
@@ -335,18 +336,14 @@ impl World {
                     });
                 };
                 let row = rows.row(slot).cloned().unwrap_or_default();
+                self.note_filed_field(&row, field, &value);
                 let next_row = keep_type(&row, set_field(&row, field, value));
                 self.own_row(root, &next_row)?;
-                if let Some(files) = &write.files {
-                    self.file(files, &next_row);
-                }
                 self.written(root, Value::List(rows.set(slot, next_row)), Touched::Rows(vec![slot]));
             }
             Shape::Row { key } => {
                 let key = self.eval(key, frame, mode, caller)?;
-                if let Some(files) = &write.files {
-                    self.file(files, &value);
-                }
+                self.note_filed(&value);
                 // A row is found by its id, so the row written at a key has that key.
                 if matches!(value, Value::Rec(_)) && value.field("id").is_some() && !same_row(&value, &key) {
                     return Err(Thrown::halt("unavailable"));
@@ -367,9 +364,7 @@ impl World {
                 self.written(root, Value::List(next), Touched::Rows(vec![slot]));
             }
             Shape::Whole => {
-                if let Some(files) = &write.files {
-                    self.file(files, &value);
-                }
+                self.note_filed(&value);
                 // In a domain, its rows are written whole, and put back among the others'.
                 if let Some((merged, slots)) = self.whole_in_domain(root, &value)? {
                     self.written(root, merged, Touched::Rows(slots));
@@ -382,9 +377,7 @@ impl World {
                 if !matches!(current, Value::Rec(_)) {
                     return Err(Thrown::halt("unavailable"));
                 }
-                if let Some(files) = &write.files {
-                    self.file(files, &value);
-                }
+                self.note_filed_field(&current, field, &value);
                 let next = keep_type(&current, set_field(&current, field, value));
                 self.written(root, next, Touched::Whole);
             }
@@ -393,29 +386,34 @@ impl World {
         Ok(())
     }
 
-    // The parameters a write puts in a personal field are the person's whose field it is: the one the field's record
-    // names, read from the row written. The first person a parameter is filed under keeps it.
-    fn file(&mut self, files: &[String], written: &Value) {
-        let c = &self.c;
-        // Whose a value is, and not until when: a filed parameter is the person's for as long as the log holds it.
-        let mark = |record: &str, field: &str| -> Mark {
-            match c.mark(record, field) {
-                Mark::Personal { subject, .. } => Mark::Personal { subject, keep: None },
-                other => other,
-            }
-        };
-        let Some(subject) = subjects(&seal_value(written.clone(), &mark, None)).into_iter().next() else { return };
-        for name in files {
-            if !self.turn.filed.iter().any(|(held, _)| held == name) {
-                self.turn.filed.push((name.clone(), subject.clone()));
-            }
+    // Whose values a write or a message puts in a field of a person's, for what the log keeps of the call.
+    pub(crate) fn note_filed(&mut self, value: &Value) {
+        if self.c.personal {
+            let World { c, turn, st, .. } = self;
+            note_filed(value, &|record, field| c.mark(record, field), st.now(), &mut turn.filed);
         }
+    }
+
+    // The same, of a value written into one field of a row.
+    fn note_filed_field(&mut self, row: &Value, field: &str, value: &Value) {
+        if !self.c.personal {
+            return;
+        }
+        if let Value::Rec(rec) = row
+            && let Some((record, _)) = rec.ty()
+            && let Mark::Personal { subject, keep } = self.c.mark(record, field)
+        {
+            let whose = rec.get(&subject).map_or(Value::None, |whose| whose.reveal().clone());
+            let now = self.st.now();
+            self.turn.filed.add(&whose, keep.map(|keep| day_after(now, keep)));
+        }
+        self.note_filed(value);
     }
 
     fn after(&mut self, after: &After, frame: &[Value], caller: &Value, mode: Mode) -> Result<(), Thrown> {
         let at = self.st.now() + after.ms;
         let given = self.eval_all(&after.args, frame, mode, caller)?;
-        let mut args = self.filed(&after.name, given);
+        let mut args = self.filed(&after.name, given, at);
         let mut name = after.name.to_string();
         let mut hashed = args.clone();
         let mut target: Option<(String, Value)> = None;
@@ -477,13 +475,13 @@ impl World {
             op.push(("hash", Value::text(self.hash_args(&hashed))));
             if let Some(then) = &after.then {
                 let given = self.eval_all(&then.args, frame, mode, caller)?;
-                let args = self.filed(&then.name, given);
+                let args = self.filed(&then.name, given, at);
                 op.push(("then", Value::text(&*then.name)));
                 op.push(("thenArgs", Value::List(args.into())));
             }
             op.push(("from", Value::text(self.origin.as_str())));
             let given = self.eval_all(&undo.args, frame, mode, caller)?;
-            let args = self.filed(&undo.name, given);
+            let args = self.filed(&undo.name, given, at);
             op.push(("undo", Value::text(&*undo.name)));
             op.push(("undoArgs", Value::List(args.into())));
         }
@@ -492,13 +490,28 @@ impl World {
     }
 
     // A message holds its arguments until it runs, in the log and in the outbox. One that the effect it calls files as
-    // personal is marked with its person there, so `forget` finds it before it is delivered.
-    pub(crate) fn filed(&self, name: &str, args: Vec<Value>) -> Vec<Value> {
-        let Some(&at) = self.c.effect_at.get(name) else { return args };
-        let params: Vec<&super::compile::ParamOf> = self.c.effects[at].params.iter().filter(|p| !p.secret).collect();
+    // personal is marked with its person there, and so is what a record it carries holds of a person's, so `forget` finds
+    // it before it is delivered. What the effect keeps for a time the log keeps no longer than if it were written when
+    // the message is `due`.
+    pub(crate) fn filed(&mut self, name: &str, args: Vec<Value>, due: i64) -> Vec<Value> {
+        if !self.c.personal {
+            return args;
+        }
+        let args: Vec<Value> = args
+            .into_iter()
+            .map(|arg| {
+                self.note_filed(&arg);
+                let c = &self.c;
+                seal_value(arg, &|record, field| c.mark(record, field), Some(self.st.now()))
+            })
+            .collect();
+        let c = self.c.clone();
+        let Some(&at) = c.effect_at.get(name) else { return args };
+        let params: Vec<&super::compile::ParamOf> = c.effects[at].params.iter().filter(|p| !p.secret).collect();
         if !params.iter().any(|param| param.personal.as_deref().is_some_and(|whose| whose != "caller")) {
             return args;
         }
+        let until = c.effects[at].keep.map(|keep| day_after(due, keep));
         args.iter()
             .enumerate()
             .map(|(place, arg)| {
@@ -512,12 +525,8 @@ impl World {
                     .position(|other| *other.name == *whose)
                     .and_then(|at| args.get(at))
                     .map_or(Value::None, |subject| subject.reveal().clone());
-                Value::Personal(Arc::new(Personal {
-                    subject,
-                    value: arg.reveal().clone(),
-                    until: None,
-                    readers: Vec::new(),
-                }))
+                self.turn.filed.add(&subject, until);
+                Value::Personal(Arc::new(Personal { subject, value: arg.reveal().clone(), until, readers: Vec::new() }))
             })
             .collect()
     }

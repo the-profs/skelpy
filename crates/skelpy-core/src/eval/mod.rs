@@ -61,6 +61,8 @@ pub struct Totalled {
     pub site: Site,
     /// The collection it reads, or nothing when the list is not a name.
     pub collection: String,
+    /// What it adds up, as the program writes it, whatever line it is on.
+    pub shown: String,
     /// Whether it is a mean, which every row it reads moves.
     pub mean: bool,
 }

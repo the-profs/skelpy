@@ -1,0 +1,10 @@
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text
+}
+shared tickets: List[Ticket] = []
+effect take(id: Id) {
+  allow anyone
+  tickets[id].owner <- caller
+}

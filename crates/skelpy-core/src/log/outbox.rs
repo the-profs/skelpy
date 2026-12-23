@@ -8,6 +8,7 @@ use super::event::{
 };
 use super::sent::Sent;
 use crate::map::Map;
+use crate::value::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 
@@ -114,6 +115,14 @@ impl Outbox {
             self.removed.push(job.clone());
         }
         Some(job)
+    }
+
+    /// What a message carries changed where it waits, as a forget clears it: its key, its times, and who sent it stay.
+    pub fn change_args(&mut self, id: JobId, change: &mut impl FnMut(&Value) -> Value) {
+        let Some(job) = self.jobs.get_mut(&id) else { return };
+        for arg in job.args.iter_mut().chain(&mut job.else_args).chain(&mut job.then_args) {
+            *arg = change(arg);
+        }
     }
 
     /// The messages of a key, in the order they came.
@@ -243,6 +252,9 @@ pub fn fold_crossings(events: &[Event], open: Outbox, sent: &mut Sent, live: boo
                 }
             }
             let key = text_of(op, "key");
+            if matches!(kind, "after" | "again") && !text_of(op, "by").is_empty() {
+                sent.call(key, text_of(op, "by"));
+            }
             if !matches!(kind, "after" | "forget" | "then") || key.is_empty() {
                 continue;
             }

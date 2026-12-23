@@ -52,14 +52,28 @@ pub fn record(fields: Vec<(&str, Value)>) -> Value {
     Value::Rec(Rec::sorted(fields.into_iter().map(|(name, value)| (name.into(), value)).collect()))
 }
 
+/// A record of the log with a field given a value, in the place of the one it had, its fields in the order of their
+/// names.
+#[must_use]
+pub fn set_field(value: &Value, name: &str, item: Value) -> Value {
+    let Value::Rec(rec) = value else { return value.clone() };
+    let mut fields: Vec<(Arc<str>, Value)> = rec.fields().into_iter().filter(|(held, _)| **held != *name).collect();
+    fields.push((name.into(), item));
+    Value::Rec(Rec::sorted_as(fields, rec.ty().clone()))
+}
+
 fn list(items: Vec<Value>) -> Value {
     Value::List(items.into())
 }
 
-/// Whether two lists of arguments are the same.
+/// Whether two lists of arguments are the same: a person's value is what it is and whose, however long each is kept.
 #[must_use]
 pub fn same_args(a: &[Value], b: &[Value]) -> bool {
-    a == b
+    a.len() == b.len()
+        && a.iter().zip(b).all(|pair| match pair {
+            (Value::Personal(a), Value::Personal(b)) => a.subject == b.subject && a.value == b.value,
+            (a, b) => a == b,
+        })
 }
 
 /// The key of the message an event took, from the key of its gate's call; empty when it took none.
@@ -396,12 +410,21 @@ pub struct PendingJob {
     pub owner: Option<String>,
     /// The organisation it runs in.
     pub tenant: Option<Value>,
+    /// The event that scheduled it and its place among what that event sends, by which the event that runs it says which
+    /// job it ran; none of a job written before events said it, which is known by its effect and its arguments.
+    pub sent: Option<(i64, i64)>,
 }
 
-/// The jobs waiting after an event's schedule: each `after` without a key added, and each `stop` taking away the jobs
-/// of its effect and arguments.
+/// What an event says of the job it ran, or that it handed to another node: the event that scheduled it, and its place.
 #[must_use]
-pub fn apply_schedule(ops: &List, pending: Vec<PendingJob>, owner: Option<&str>) -> Vec<PendingJob> {
+pub fn ran_mark(sent: (i64, i64)) -> Value {
+    record(vec![("op", Value::text("ran")), ("seq", Value::Int(sent.0)), ("ord", Value::Int(sent.1))])
+}
+
+/// The jobs waiting after the schedule of the event `seq`: each `after` without a key added, each `stop` taking away the
+/// jobs of its effect and arguments, and each `ran` the job it names.
+#[must_use]
+pub fn apply_schedule(ops: &List, pending: Vec<PendingJob>, owner: Option<&str>, seq: i64) -> Vec<PendingJob> {
     let mut open = pending;
     for op in ops {
         let kind = text_of(op, "op");
@@ -414,7 +437,15 @@ pub fn apply_schedule(ops: &List, pending: Vec<PendingJob>, owner: Option<&str>)
                 at: int_of(op, "at"),
                 owner: owner.filter(|owner| !owner.is_empty()).map(str::to_string),
                 tenant: op.field("tenant").cloned(),
+                sent: match op.field("job") {
+                    Some(Value::Int(ord)) => Some((seq, *ord)),
+                    _ => None,
+                },
             });
+        }
+        if kind == "ran" {
+            let ran = Some((int_of(op, "seq"), int_of(op, "ord")));
+            open.retain(|job| job.sent != ran);
         }
         if kind == "stop" {
             open.retain(|job| job.name != name || !same_args(&job.args, &args));
@@ -423,20 +454,23 @@ pub fn apply_schedule(ops: &List, pending: Vec<PendingJob>, owner: Option<&str>)
     open
 }
 
-/// The jobs waiting after these events: each event's schedule applied, and each job its event ran taken away.
+/// The jobs waiting after these events: each event's schedule applied, which says the job the event ran. An event of the
+/// clock written before events said it ran the jobs of its effect and its arguments that were due.
 #[must_use]
 pub fn replay_pending(log: &[Event], open: Vec<PendingJob>) -> Vec<PendingJob> {
     let mut open = open;
     for event in log {
         let ops = event.schedule.items();
         if !ops.is_empty() {
-            open = apply_schedule(ops, open, Some(&event.caller.key()));
+            open = apply_schedule(ops, open, Some(&event.caller.key()), event.seq);
         }
-        if open.is_empty() {
+        if open.iter().all(|job| job.sent.is_some()) || event.caller != Value::Id([0; 16]) {
             continue;
         }
         let fired = event.args.items().to_vec();
-        open.retain(|job| !(job.name == event.name && same_args(&job.args, &fired) && job.at <= event.time));
+        open.retain(|job| {
+            job.sent.is_some() || job.name != event.name || job.at > event.time || !same_args(&job.args, &fired)
+        });
     }
     open
 }
