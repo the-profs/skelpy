@@ -10,6 +10,7 @@ pub mod kinds;
 pub mod outbox;
 pub mod rename;
 pub mod rows;
+pub mod sent;
 pub mod sqlite;
 pub mod times;
 pub mod why;

@@ -168,6 +168,10 @@ pub enum Taken {
     Busy,
 }
 
+/// How far ahead of this machine's clock the last event of a log may be before the server says so: a minute, more than a
+/// clock is set back by as it is kept in time.
+const CLOCK_AHEAD_MS: i64 = 60_000;
+
 /// How long a node may say nothing of its windows before they are no longer counted on the others: it says them at
 /// least every ten seconds.
 const PRESENCE_SAID_MS: i64 = 30_000;
@@ -182,6 +186,20 @@ impl World {
         if self.st.time < now && self.st.seq == 0 {
             self.st.time = now;
         }
+        // The jobs of `every` the log says nothing of are had from now on.
+        if self.place_jobs(now.max(self.st.time)) {
+            self.say_jobs();
+        }
+        // The time of the log goes on from its last event, so one a clock that was wrong left ahead of this one's keeps
+        // what is due waiting until this one is past it.
+        let ahead = self.st.time - now;
+        if ahead > CLOCK_AHEAD_MS {
+            self.server_log(format!(
+                "the last event of the log is of {}, {} after this machine's clock: nothing the clock runs is due before then, so set the clock right, or, if the one that wrote the event was wrong, put back a copy from before it with skelpy restore",
+                Value::Time(self.st.time).show(),
+                Value::Duration(ahead - ahead % 1000).show()
+            ));
+        }
     }
 
     pub(crate) fn wall(&self) -> Option<i64> {
@@ -194,10 +212,10 @@ impl World {
     /// When a call that falls due stops with a mistake the program cannot answer.
     pub fn tick(&mut self) -> Result<(), Thrown> {
         let Some(now) = self.wall() else { return Ok(()) };
-        // A clock that jumped over two times of day of a job is a server that did not run meanwhile, as when its machine
-        // slept: as after a restart, the job runs once, now, and not once for each day. A test that moves its clock
-        // runs each one, by `advance`.
-        self.catch_up_daily(now);
+        // A clock that jumped over two times of a job is a server that did not run meanwhile, was down or its machine
+        // slept: the job runs once, and not once for each time that came. A test that moves its clock runs each one, by
+        // `advance`.
+        self.catch_up(now);
         let ran = self.advance((now - self.st.time).max(0));
         self.expire_waits();
         ran
@@ -211,7 +229,7 @@ impl World {
         // A message due already is delivered at the end of each turn, and one that is held, by a write off the world or
         // by an effect another call holds, is tried again then: the clock wakes for those due later.
         let now = self.st.time;
-        let messages = self.st.outbox.iter().map(|(_, crossing)| crossing.at).filter(|at| *at > now);
+        let messages = self.st.outbox.earliest_after(now);
         // The end of a day a value is kept until, when the clock clears it and deletes its key.
         let kept = self.keys.next_day();
         // The rows of an organisation taken away, cleared at once, a bounded number at each wake; in a program with

@@ -44,6 +44,7 @@ use skelpy_core::eval::Stop;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::log::event::{Event, PendingJob, args_hash};
 use skelpy_core::log::outbox::Outbox;
+use skelpy_core::log::sent::Sent;
 use skelpy_core::log::times::undated;
 use skelpy_core::value::personal::{Forgotten, Marks};
 use skelpy_core::value::{Value, codec};
@@ -415,9 +416,11 @@ pub struct World {
     last_outcome: Outcome,
     gate_keys: gatekeys::GateKeys,
     usage: queue::Buckets,
-    cross_hash: skelpy_core::map::Map<String, String>,
-    done_cross: skelpy_core::map::Set<String>,
+    // The messages this log sent and took, by their keys.
+    sent: Sent,
     every: Vec<clock::EveryJob>,
+    // When a server first had each job of `every` that had not run yet, by its key, as the root of the log says it.
+    placed: std::collections::BTreeMap<String, i64>,
     // The organisation a message, a job, or a test gives the calls it makes, over a window's: none when it gives none,
     // and some of none when it says the call runs in none.
     given_tenant: tenant::Given,
@@ -429,7 +432,7 @@ pub struct World {
     dropping: Option<Vec<(usize, Value)>>,
     // How many times each job of `after` that could not run was tried.
     retries: HashMap<String, u32>,
-    // The job of `every` at a time of day that the clock is running now, so its event says which job it is.
+    // The job of `every` that the clock is running now, so its event says which job it is.
     running_every: Option<String>,
     // The commits of one pass of the clock are one change to the people watching.
     carrying: bool,
@@ -576,9 +579,9 @@ impl World {
             last_outcome: Outcome::Done(Value::None),
             gate_keys,
             usage: queue::Buckets::default(),
-            cross_hash: skelpy_core::map::Map::default(),
-            done_cross: skelpy_core::map::Set::default(),
+            sent: Sent::default(),
             every: Vec::new(),
+            placed: std::collections::BTreeMap::new(),
             given_tenant: tenant::Given::Not,
             closing: None,
             dropping: None,

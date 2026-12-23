@@ -128,6 +128,11 @@ pub const GATE_KEEP_MS_LEAST: i64 = 86_400_000;
 /// a message sent again after a year is one its sender has had a year to know the answer of.
 pub const GATE_KEEP_MS_MOST: i64 = 365 * 86_400_000;
 
+/// How long a log remembers the key of a message it sent, `after 0.ms charge(id) key id`, from when it was last sent or
+/// taken: as long as the longest a gate may say. In that time the same key is the same message, and is not sent again;
+/// after it, it is a new one. It bounds what a server holds of its messages by those of a year.
+pub const MESSAGE_KEEP_MS: i64 = GATE_KEEP_MS_MOST;
+
 /// The shortest a program may keep its log's events that hold nothing of a person's: as long as the ids of calls are
 /// kept, so a call sent again finds its answer in the log. The keys of gates are not read from the events a log lets
 /// go of: a checkpoint keeps them, with the hour each was taken in, whatever the log keeps.

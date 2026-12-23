@@ -3,7 +3,7 @@
 //! messages, is read back from the events that sent them and the events that took them.
 
 use super::World;
-use super::checkpoint::Base;
+use super::checkpoint::{Base, note_runs};
 use super::scope::Mode;
 use crate::log::keys::{Sealed, open_value};
 use crate::log::old::read_old;
@@ -21,6 +21,7 @@ use skelpy_core::log::kinds::kind_hashes;
 use skelpy_core::log::outbox::{Outbox, fold_crossings};
 use skelpy_core::log::rename::{Renames, rename_event, rename_field};
 use skelpy_core::log::rows::{RowFold, is_row_patch};
+use skelpy_core::log::sent::Sent;
 use skelpy_core::log::times::Times;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::syntax::show::show_type;
@@ -42,6 +43,9 @@ pub struct Root {
     pub gates: Vec<(String, Value)>,
     /// The people forgotten, by their hex.
     pub forgotten: Vec<String>,
+    /// When a server first had each job of `every` that had not run yet, by the job's key; none in the root of a log
+    /// written before events said which job of a period they ran.
+    pub placed: Option<Vec<(String, i64)>>,
 }
 
 // What keeps a row the last step of a migration made from being a row of its record now: a field it lacks, a field the
@@ -136,6 +140,7 @@ impl World {
             next: i64::from(self.next_id),
             gates: self.st.gates.iter().map(|(name, id)| (name.to_string(), id.clone())).collect(),
             forgotten,
+            placed: Some(self.placed.iter().map(|(key, at)| (key.clone(), *at)).collect()),
         }
     }
 
@@ -187,27 +192,20 @@ impl World {
             for hour in &start.gate_hours {
                 self.gate_keys.restore(hour);
             }
-            for key in &start.gate_keys {
-                self.gate_keys.take(key.clone(), start.time);
+            for key in start.gate_keys.iter().filter(|key| !key.starts_with(CROSS)) {
+                self.gate_keys.take(key, start.time);
             }
         }
         for event in &events {
-            if !event.gate_key.is_empty() {
-                self.gate_keys.take(event.gate_key.clone(), event.time);
+            if !event.gate_key.is_empty() && !event.gate_key.starts_with(CROSS) {
+                self.gate_keys.take(&event.gate_key, event.time);
             }
         }
         self.gate_keys.let_go(self.st.now());
-        self.done_cross = self
-            .gate_keys
-            .texts()
-            .filter(|key| key.starts_with(CROSS))
-            .map(|key| carried_key(key).to_string())
-            .collect();
-        self.cross_hash = start
-            .map(|start| start.cross_hash.iter().map(|(key, hash)| (key.to_string(), hash.clone())).collect())
-            .unwrap_or_default();
+        self.sent = start.map_or_else(Sent::default, |start| sent_of(&self.prog, start));
         let outbox = start.map_or_else(Outbox::default, |start| Outbox::from(start.outbox.clone()));
-        self.st.outbox = fold_crossings(&events, outbox, &mut self.done_cross, &mut self.cross_hash, false);
+        self.st.outbox = fold_crossings(&events, outbox, &mut self.sent, false);
+        self.sent.pass(self.st.time);
         self.st.forget_done = root
             .forgotten
             .iter()
@@ -236,13 +234,36 @@ impl World {
         });
         self.st.log = events;
         self.reindex();
-        for at in 0..self.every.len() {
-            let name = self.c.everies[self.every[at].at_job()].name.clone();
-            let last = self.st.log.iter().rev().find(|event| *event.name == *name).map(|event| event.time);
-            let last = last
-                .or_else(|| self.base.as_ref().and_then(|base| base.every_last.get(&format!("effect:{name}")).copied()))
-                .unwrap_or(self.st.time);
-            self.every[at].due_after(&self.c, last);
+        self.recall_every(root);
+    }
+
+    // When each job of `every` is next due: after its last run, as the event of the run says it, or, of one that has not
+    // run, after a server first had it, as the root says. In a log written before events said which job of a period they
+    // ran, its last run is taken to be the last time the clock ran its effect.
+    fn recall_every(&mut self, root: &Root) {
+        self.placed = root.placed.iter().flatten().cloned().collect();
+        let mut ran: HashMap<String, i64> = HashMap::new();
+        if let Some(base) = &self.base {
+            ran.extend(base.every_last.iter().map(|(key, at)| (key.clone(), *at)));
+        }
+        for event in self.st.log.iter().filter(|event| self.is_clock(&event.caller)) {
+            note_runs(event, &mut |key| {
+                ran.insert(key, event.time);
+            });
+        }
+        let c = self.c.clone();
+        for job in &mut self.every {
+            let last = ran.get(&format!("job:{}", job.key)).copied().max(self.placed.get(&job.key).copied());
+            if let Some(last) = last {
+                job.due_after(&c, last);
+            } else if root.placed.is_none()
+                && let Some(last) = ran.get(&format!("clock:{}", c.everies[job.at_job()].name)).copied()
+            {
+                self.placed.insert(job.key.clone(), last);
+                job.due_after(&c, last);
+            } else {
+                *job = job.clone().after(&c, self.st.time);
+            }
         }
     }
 
@@ -604,6 +625,20 @@ fn lost_by_program(prog: &Program, written: &[String], pending: &[PendingJob], o
         }
     }
     lost
+}
+
+// The messages a checkpoint says were sent and taken; those of one of a format before 6, which did not say when, as of
+// its time.
+fn sent_of(prog: &Program, start: &CheckpointData) -> Sent {
+    let entries = start.sent.iter().map(|(name, keys)| (name, keys.as_slice()));
+    let mut sent = Sent::from_entries(entries, &prog.renames, start.time);
+    for (key, hash) in start.cross_hash.iter() {
+        sent.send(key, hash);
+    }
+    for key in start.gate_keys.iter().filter(|key| key.starts_with(CROSS)) {
+        sent.take(carried_key(key));
+    }
+    sent
 }
 
 // What waits in the log for an effect the program no longer has, or that no longer takes what it was sent.
@@ -984,5 +1019,12 @@ pub(crate) fn root_of(root: &Value) -> Root {
             })
             .collect()
     });
-    Root { seq: int_of(root, "seq"), time: int_of(root, "time"), next: int_of(root, "next"), gates, forgotten }
+    let placed = match root.field("every") {
+        Some(Value::Rec(jobs)) => {
+            let at = |at: &Value| if let Value::Int(at) = at { *at } else { 0 };
+            Some(jobs.iter().map(|(key, placed)| (key.to_string(), at(placed))).collect())
+        }
+        _ => None,
+    };
+    Root { seq: int_of(root, "seq"), time: int_of(root, "time"), next: int_of(root, "next"), gates, forgotten, placed }
 }

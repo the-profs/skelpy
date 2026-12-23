@@ -48,12 +48,11 @@ pub(crate) struct Disk {
     since: usize,
     grown: u64,
     last_checkpoint: u64,
-    // What the root says of the program: its records, and the kind of each name it shares.
-    header: Value,
-    kinds: Value,
-    // Whether the root on the disk says something else than the program and the world do: its format, the records and the
-    // kinds it was written with, its gates, or the people of the devices, which it held before they were frames. It is
-    // written again before the next event is.
+    // What the root on the disk says of the program that wrote the last event, and what it is to say once this one
+    // writes one; and whether it says something else than it is to, that, its format, its gates, or the people of the
+    // devices, which it held before they were frames. It is written again before the next event is.
+    says: Says,
+    program: Says,
     root_behind: bool,
     // What each checkpoint this world wrote stands for, the oldest first: the world lets go of the events before the
     // last of them that is at least `kept_events` events old, so a server that runs long holds in memory the events
@@ -81,6 +80,13 @@ fn bytes_under(dir: &Path) -> u64 {
             })
             .sum()
     })
+}
+
+// What the root of a log says of a program: its records, and the kind of each name it shares.
+#[derive(Clone, PartialEq)]
+struct Says {
+    header: Value,
+    kinds: Value,
 }
 
 // The process a log's holder names.
@@ -163,7 +169,7 @@ impl World {
     fn begin_log(mut self, path: &Path, lock: Lock) -> Result<World, Vec<String>> {
         let mut salt = [0u8; 16];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt).expect("the system's randomness");
-        let root = self.log_root(&hex(&salt), None, &header_value(&self.prog), &kinds_value(&self.prog));
+        let root = self.log_root(&hex(&salt), None, &Says::of(&self.prog));
         let store = Store::create(path, &root).map_err(|err| vec![trouble(path)(err)])?;
         let keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
         self.disk = Some(Disk::new(&self.prog, path, lock, store, keys, 0));
@@ -266,11 +272,10 @@ impl World {
         disk.last_checkpoint = spacing;
         // A root of another program than this one, of the records it has now or of their fields, is written again before
         // the first event of this program is, and not before: one that only opens the log changes nothing of it.
-        disk.root_behind = gates_new
-            || people_in_root
-            || int_of(&opened.root, "format") < LOG_FORMAT
-            || opened.root.field("header") != Some(&disk.header)
-            || opened.root.field("kinds") != Some(&disk.kinds);
+        let said = |name: &str| opened.root.field(name).cloned().unwrap_or(Value::None);
+        disk.says = Says { header: said("header"), kinds: said("kinds") };
+        disk.root_behind =
+            gates_new || people_in_root || int_of(&opened.root, "format") < LOG_FORMAT || disk.says != disk.program;
         world.disk = Some(disk);
         // The checkpoint may hold where people's values are in events archived after it was written.
         world.drop_archived_marks();
@@ -289,7 +294,7 @@ impl World {
     }
 
     // The root of the log: its form, its salt, the records and the kinds it holds, and where it stands.
-    fn log_root(&self, salt: &str, archive: Option<&Archive>, header: &Value, kinds: &Value) -> Value {
+    fn log_root(&self, salt: &str, archive: Option<&Archive>, says: &Says) -> Value {
         let mut forgotten: Vec<&String> = self.st.forget_done.iter().collect();
         forgotten.sort_unstable();
         let gates = self.st.gates.iter().map(|(name, id)| (name.clone(), id.clone())).collect();
@@ -297,8 +302,8 @@ impl World {
             ("k", Value::text("skelpy-log")),
             ("salt", Value::text(salt)),
             ("format", Value::Int(LOG_FORMAT)),
-            ("header", header.clone()),
-            ("kinds", kinds.clone()),
+            ("header", says.header.clone()),
+            ("kinds", says.kinds.clone()),
             ("next", Value::Int(i64::from(self.next_id))),
             ("seq", Value::Int(self.st.seq)),
             ("time", Value::Int(self.st.time)),
@@ -306,10 +311,36 @@ impl World {
             ("accounts", Value::Rec(Rec::empty())),
             ("gates", Value::Rec(Rec::sorted(gates))),
             ("events", Value::List(Vec::new().into())),
+            (
+                "every",
+                Value::Rec(Rec::sorted(
+                    self.placed.iter().map(|(key, at)| (key.as_str().into(), Value::Int(*at))).collect(),
+                )),
+            ),
             ("forgotten", Value::List(forgotten.into_iter().map(|key| Value::text(key.as_str())).collect())),
             // The root of a store with an archive seals its chain.
             ("archive", archive.map_or(Value::None, Archive::anchor)),
         ])
+    }
+
+    // The root written again for the first event this program writes: it says its records and its kinds from now on.
+    fn renew_root(&mut self) -> Result<(), String> {
+        if let Some(disk) = &mut self.disk {
+            disk.says = disk.program.clone();
+        }
+        self.seal_root()?;
+        if let Some(disk) = &mut self.disk {
+            disk.root_behind = false;
+        }
+        Ok(())
+    }
+
+    /// When the jobs of `every` were first had by a server, said by the root of the log.
+    pub(crate) fn say_jobs(&mut self) {
+        if let Err(why) = self.seal_root() {
+            self.server_log(format!("the log could not be written: {why}"));
+            self.disk_failed = Some(why);
+        }
     }
 
     // The root written again, with what it says of the world and the archive's seal as they are now: once the people of
@@ -323,10 +354,9 @@ impl World {
         }
         let Some(disk) = &self.disk else { return Ok(()) };
         let salt = disk.store.salt().map(hex).unwrap_or_default();
-        let root = self.log_root(&salt, disk.store.archive(), &disk.header, &disk.kinds);
+        let root = self.log_root(&salt, disk.store.archive(), &disk.says);
         if let Some(disk) = &mut self.disk {
             disk.store.write_root(&root).map_err(trouble(&disk.path))?;
-            disk.root_behind = false;
         }
         Ok(())
     }
@@ -580,7 +610,7 @@ impl World {
         }
         // The root says the records and the kinds of the program before the first of its events is there.
         if self.disk.as_ref().is_some_and(|disk| disk.root_behind) {
-            self.seal_root()?;
+            self.renew_root()?;
         }
         let mut written = std::mem::take(&mut self.devices.unsaved);
         written.extend(frames);
@@ -942,8 +972,8 @@ impl Disk {
             since: 0,
             grown: 0,
             last_checkpoint: 0,
-            header: header_value(prog),
-            kinds: kinds_value(prog),
+            says: Says::of(prog),
+            program: Says::of(prog),
             root_behind: false,
             written: std::collections::VecDeque::new(),
             kept_events: KEPT_EVENTS,
@@ -962,23 +992,23 @@ impl Disk {
     }
 }
 
-// The records of a program as the root of its log says them.
-fn header_value(prog: &Program) -> Value {
-    let item = |item: &RecordHeader| {
-        record(vec![
-            ("name", Value::text(item.name.as_str())),
-            ("version", Value::Int(item.version)),
-            ("hash", Value::text(item.hash.as_str())),
-            ("fields", Value::List(item.fields.iter().flatten().map(|field| Value::text(field.as_str())).collect())),
-        ])
-    };
-    Value::List(schema_header(prog).iter().map(item).collect())
-}
-
-// The kind of each name a program shares, as the root of its log says it.
-fn kinds_value(prog: &Program) -> Value {
-    let kinds = kind_hashes(prog).into_iter().map(|(name, hash)| (name.into(), Value::text(hash))).collect();
-    Value::Rec(Rec::sorted(kinds))
+impl Says {
+    fn of(prog: &Program) -> Says {
+        let item = |item: &RecordHeader| {
+            let fields = item.fields.iter().flatten().map(|field| Value::text(field.as_str())).collect();
+            record(vec![
+                ("name", Value::text(item.name.as_str())),
+                ("version", Value::Int(item.version)),
+                ("hash", Value::text(item.hash.as_str())),
+                ("fields", Value::List(fields)),
+            ])
+        };
+        let kinds = kind_hashes(prog).into_iter().map(|(name, hash)| (name.into(), Value::text(hash))).collect();
+        Says {
+            header: Value::List(schema_header(prog).iter().map(item).collect()),
+            kinds: Value::Rec(Rec::sorted(kinds)),
+        }
+    }
 }
 
 // The people of the devices of a log as it opens.

@@ -10,13 +10,14 @@ use skelpy_core::log::frame::{Scanned, frame_kind, framed, legacy_frames, scan_f
 use skelpy_core::log::outbox::{Outbox, fold_crossings};
 use skelpy_core::log::rename::{Renames, rename_event};
 use skelpy_core::log::rows::{RowFold, is_row_patch, row_patch};
+use skelpy_core::log::sent::Sent;
 use skelpy_core::value::Value;
 use skelpy_core::value::codec::decode;
 use skelpy_core::value::codec::encode;
 use skelpy_core::value::json::Json;
 use skelpy_runtime::log::keys::open_value;
 use skelpy_runtime::log::old::{Form, read_old};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 mod common;
@@ -149,7 +150,7 @@ fn said(events: &[Event]) -> Vec<(String, Json)> {
     for (name, fold) in folds {
         written.insert(name, fold.finish());
     }
-    let box_ = fold_crossings(events, Outbox::default(), &mut HashSet::new(), &mut HashMap::new(), false);
+    let box_ = fold_crossings(events, Outbox::default(), &mut Sent::default(), false);
     let outbox: Vec<Value> = box_.iter().map(|(_, job)| crossing_value(job)).collect();
     let pending: Vec<Value> = replay_pending(events, Vec::new())
         .into_iter()

@@ -82,12 +82,14 @@ today's.
 | `accounts` | Empty in a log of format 6, whose people of the devices are frames ([a person who came](#a-person-who-came)). In one before, the people of the devices, a record: each field is the SHA-256, as 64 small hex digits, of `skelpy-account`, a byte 0, and the device's token, and holds the person's `Id`. A log written before tokens were hashed holds tokens of 32 characters, which are hashed when it is read |
 | `gates` | Each gate's identity, by its name |
 | `events` | The events, when the log is given whole in one value, as a server gives it to the one that takes its place; empty in a log on disk |
+| `every` | When a server first had each job of `every` that the log said nothing of, by the job's key, in milliseconds since 1970: it is first due a period, or a time of day, after. Absent in a log of a format before 6, where a job that no event says it ran is taken to have run when the clock last ran its effect |
 | `forgotten` | The people forgotten, each as the 32 small hex digits of their `Id` |
 | `keys` | In a log of format 3, the people's keys by the hex of their `Id`; in no other |
 | `snapshot` | In a log of 0.1, `none`. One that holds a value is a log compacted, which no command made, and is not read |
 | `archive` | `none`, or, in a store with an archive, `{records, link}`: how many records its chain held, and the link of the last, as 64 small hex digits, when the root was last written ([the archive](#the-archive)). A root of a format before 6 without an archive does not have it |
 
-The root is written again when what it says changes: by a `forget`, when segments are archived, and before the first event
+The root is written again when what it says changes: by a `forget`, when segments are archived, when a server has a job of `every` for
+the first time, which changes nothing else it says of the program, and before the first event
 a program writes in a log whose root says another format, other records, other kinds, or no identity of one of its gates.
 So no event is of a version the root does not say, and a program that only opens a log, as while a `migrate` is being
 written, changes nothing of it. The build of 0.6.0 wrote it only for a `forget` and for a person who came: a log whose
@@ -149,7 +151,7 @@ Each item of `schedule` is a record whose `op` says what it is:
 | `then` | The `then` of a message the event took, as `after` with a key: `name\|` and the message's key |
 | `forget` | `name` `forget`, `args` the person's `Id`, `at`, `key`, `hash`, `from`, and `node`, on a cluster, the node it is for: a forget sent to another log |
 | `forgot` | `args`: the people the call forgot, each their `Id`. It sends nothing: a server that opens the log knows from it who was forgotten, whether or not a stop left the root to say it |
-| `every` | `job`: the key of a job of `every` at a time of day, which this event of the clock ran |
+| `every` | `job`: the key of the job of `every` this event of the clock ran: the effect, ` every `, and its period in milliseconds, or the effect, ` at `, the minute of the day, ` in `, and the zone; and, of the second job of a program with one key, and each after, ` #2` and so on. A log written before format 6 says it only of a job at a time of day |
 
 A message is settled by the event that runs it, or an `ack`: its `gate` says the message's key. A message with a key and
 other arguments than one before it of that key is a conflict, and settled under `~`, the hash, `:`, and the key.
@@ -400,15 +402,33 @@ Its value is `{k: "checkpoint", ...}`; a map is a list of pairs, each a list of 
 | `forgotten` | The people forgotten, as the root's |
 | `pending` | The jobs of `after` without a key that wait, each `{name, args, at, owner, tenant}`: `owner` the hex of who sent it, or none |
 | `outbox` | The messages not yet settled, each `{intent, ord, source, callerKey, from, name, args, key, elseName, elseArgs, at, hash, kind, thenName, thenArgs}`, with `db` and `sql` for a write, `tenant`, and `node`: the event that sent it and its place among what it sent, the effect that sent it and its caller's hex, and `kind`, empty, `forget`, `exec`, or `then` |
-| `crossHash` | The hash of the arguments of each key of a message, a map |
+| `sent` | The messages sent and taken, a map by the name each key starts with ([the messages sent](#the-messages-sent)) |
+| `crossHash` | Empty; in a checkpoint of a format before 6, the hash of the arguments of each key of a message, a map |
 | `gateHours` | The keys of the gates' calls already run, of the time each gate keeps them, thirty days unless it says, by gate and by the hour each was taken in: each `{gate, start, keys}`, the gate's name, when the hour starts in milliseconds since the epoch, a multiple of 3600000, and the keys taken in it, each an `Id` of the first 16 bytes of the SHA-256 of what its sender keyed it with, `evt_1` of the key `evt_1` of the gate `stripe`; the hours in the order of the gates' names and of their starts, the keys of each in order. A reader takes each key as taken in its hour, and lets it go of once the whole hour is older than its gate keeps its keys |
-| `gateKeys` | Every key of a crossing, `cross\0...`, as its text. A checkpoint written before `gateHours` holds here the keys of the gates' calls too, `<gate>\0<key>`, without their times; a reader takes each as taken at the checkpoint's time |
+| `gateKeys` | Empty; in a checkpoint of a format before 6, every key of a crossing taken, `cross\0...`, as its text. One written before `gateHours` holds here the keys of the gates' calls too, `<gate>\0<key>`, without their times; a reader takes each as taken at the checkpoint's time |
 | `released` | What each delivery let go of, a map of lists of lists of texts |
 | `deliveries` | Each message this log took from another, `{key, subjects}`, the people in its arguments by hex |
 | `marks` | Where each person's values are in the events before it that the archive did not hold when it was written, `log:<seq>` and the rows under it, a map by the hex of the person: a `forget` clears those of the archive by deleting the person's keys, and `archive/kept` says which of its segments a retention looks at again |
 | `answered` | The event that answered each call by its key, a map, of the calls answered in the thirty days before it; one before that is let go of |
 | `answeredHours` | The hours those calls were answered in, each a list of its start, a multiple of 3600000, and the `seq` of the first event that answered one in it, in order, so a reader lets an id go thirty days after it was answered, within the hour, and not thirty days after it read the checkpoint. Without it, as in a format before 6, each is taken as answered at the checkpoint's `time` |
-| `everyLast` | When each job of `every` last ran, a map |
+| `everyLast` | When the clock last ran each job of `every`, by `job:` and its key, and each effect that no event says a job of, by `clock:` and its name, a map |
+
+### The messages sent
+
+What a log remembers of each key a message was sent with or taken by, for a year of 365 days from the end of the last hour
+it was sent or taken in: in that time the same key with the same arguments is the same message, which is not sent again
+and runs once, and with others it is a conflict; after it, the key is a new one. `sent` is a map by the name a key starts
+with, what comes before its first `|`, or no text for a key without one; a conflict's key, `~<hash>:<key>`, is under the
+name of the key it holds. Each value is `Bytes`, 29 for each key, in the order of the first 16:
+
+| Bytes | What |
+| --- | --- |
+| 0 | The first 16 bytes of the SHA-256 of the rest of the key, from its first `\|` on, after `~<hash>:` in a conflict's |
+| 16 | The first 8 bytes of the hash of the arguments it was sent with; 0 when it was only taken |
+| 24 | The last hour it was sent or taken in, counted from 1970, a `u32` |
+| 28 | 1 when it was sent from this log, 2 when it was taken, 3 when both |
+
+A checkpoint of a format before 6 does not say when, and a reader takes each as of its `time`.
 
 A checkpoint of 0.5.0 also holds `nextOrd`, the next place among the messages of each sender that this log took, which
 is read as nothing: the order of an intention's messages is kept by the sender, which hands each once the one before it

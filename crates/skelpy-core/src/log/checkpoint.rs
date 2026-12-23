@@ -37,12 +37,15 @@ pub struct CheckpointData {
     pub pending: Vec<PendingJob>,
     /// The messages not yet settled.
     pub outbox: Vec<Crossing>,
-    /// The hash of the arguments of each key of a message.
+    /// The messages sent and taken, by the name each key starts with, as `Sent::entries` says them.
+    pub sent: Ordered<Vec<u8>>,
+    /// Of a checkpoint of a format before 6, the hash of the arguments of each key of a message.
     pub cross_hash: Ordered<String>,
     /// The keys of the gates' calls already run, by gate and by the hour each was taken in.
     pub gate_hours: Vec<GateHour>,
-    /// The keys of the crossings settled, `cross\0...`, by their texts; and, of a checkpoint written before the keys of
-    /// gates were kept by the hour, those too, which a reader takes as taken at the checkpoint's time.
+    /// Of a checkpoint of a format before 6, the keys of the crossings settled, `cross\0...`, by their texts; and, of one
+    /// written before the keys of gates were kept by the hour, those too, which a reader takes as taken at the
+    /// checkpoint's time.
     pub gate_keys: Vec<String>,
     /// What each delivery let go of.
     pub released: Ordered<Vec<Vec<String>>>,
@@ -193,6 +196,7 @@ pub fn checkpoint_value(data: &CheckpointData) -> Value {
         ("forgotten", texts(&data.forget_done)),
         ("pending", Value::List(data.pending.iter().map(job).collect())),
         ("outbox", Value::List(data.outbox.iter().map(crossing_value).collect())),
+        ("sent", pairs(&data.sent, |keys| Value::Bytes(keys.as_slice().into()))),
         ("crossHash", pairs(&data.cross_hash, |hash| Value::text(hash.as_str()))),
         ("gateHours", Value::List(data.gate_hours.iter().map(hour_value).collect())),
         ("gateKeys", texts(&data.gate_keys)),
@@ -234,6 +238,7 @@ pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
         forget_done: texts_of(field("forgotten")),
         pending: field("pending").map_or(List::empty(), Value::items).iter().map(job_of).collect(),
         outbox: field("outbox").map_or(List::empty(), Value::items).iter().map(crossing_of).collect(),
+        sent: unpair(field("sent"), |keys| if let Value::Bytes(keys) = keys { keys.to_vec() } else { Vec::new() }),
         cross_hash: unpair(field("crossHash"), |hash| text(Some(hash))),
         gate_hours: field("gateHours").map_or(List::empty(), Value::items).iter().map(hour_of).collect(),
         gate_keys: texts_of(field("gateKeys")),

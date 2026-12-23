@@ -50,7 +50,7 @@ What the server derives from the history today, and where each goes:
 | messages to deliver, their hashes, and their order (`foldCrossings`) | yes | |
 | gate keys already used, and crossings done | yes | |
 | the index of marks of personal values | the marks of the events before it | `forget` reads the events it names, by `seq` |
-| the last run of each daily job | yes | |
+| the last run of each job of `every` | yes | |
 | what each `declassify` published, by key | yes, instead of reading every event at each one | |
 | deliveries to other logs, for `forget` | yes | |
 | answers to calls, by call id | no | a call sent again is looked up by its id in an index of SQLite |

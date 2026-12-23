@@ -7,7 +7,7 @@ use super::scope::Mode;
 use super::surface::{Changes, merged, put};
 use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, Tell, Thrown, Touched, Turn, World};
 use skelpy_core::check::value_kind::argument_error;
-use skelpy_core::log::event::{Event, apply_schedule, call_key, foreign_deliveries, record, text_of};
+use skelpy_core::log::event::{CROSS, Event, apply_schedule, call_key, foreign_deliveries, record, text_of};
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::syntax::ast::ItemKind;
@@ -128,6 +128,8 @@ pub(crate) enum Origin {
     #[default]
     Reply,
     Job(String),
+    /// A run of a job of `every` with a period, by its key.
+    Every(String),
     Daily {
         name: String,
         args: Vec<Value>,
@@ -245,7 +247,7 @@ impl World {
         let outer = std::mem::replace(&mut self.given_tenant, call.tenant);
         let outer_gate = std::mem::replace(&mut self.turn.gate_key, gate_key);
         let every = match &origin {
-            Origin::Daily { key, .. } => Some(key.clone()),
+            Origin::Daily { key, .. } | Origin::Every(key) => Some(key.clone()),
             _ => self.running_every.clone(),
         };
         let outer_every = std::mem::replace(&mut self.running_every, every);
@@ -274,7 +276,7 @@ impl World {
     fn ended(&mut self, origin: Origin, effect: &str, args: Vec<Value>, outcome: &Outcome) {
         match origin {
             // A window or the operator is answered by the caller; a gate's key was taken with its event.
-            Origin::Reply | Origin::Gate => {}
+            Origin::Reply | Origin::Gate | Origin::Every(_) => {}
             Origin::Job(key) => {
                 self.in_flight.remove(&key);
                 // A job that could not run for now is run again later, as the clock runs one.
@@ -937,6 +939,7 @@ impl World {
         let code = &c.effects[at];
         // A message with a key that was sent before with the same arguments is not sent again; a call whose every
         // message was is answered as it was.
+        self.sent.pass(self.st.now());
         let mut keyed = 0;
         let mut duplicates: Vec<usize> = Vec::new();
         for (place, op) in schedule.iter().enumerate() {
@@ -952,7 +955,7 @@ impl World {
                 "" => self.hash_args(&op.field("args").map(|args| args.items().to_vec()).unwrap_or_default()),
                 hash => hash.to_string(),
             };
-            if self.cross_hash.get(key).is_some_and(|known| *known == hash) {
+            if self.sent.same(key, &hash) == Some(true) {
                 duplicates.push(place);
             }
         }
@@ -1250,10 +1253,10 @@ impl World {
     pub(crate) fn note_event(&mut self, rewritten: Option<&[Rewritten]>) {
         self.st.unsee();
         let Some(event) = self.st.log.last().cloned() else { return };
-        // The key of a gate's message or of a crossing is taken with the event that holds it, before any checkpoint
-        // can follow, so a restart finds it in one or the other and the message never runs twice.
-        if !event.gate_key.is_empty() {
-            self.gate_keys.take(event.gate_key.clone(), event.time);
+        // The key of a gate's message is taken with the event that holds it, as a crossing's is below, before any
+        // checkpoint can follow, so a restart finds it in one or the other and the message never runs twice.
+        if !event.gate_key.is_empty() && !event.gate_key.starts_with(CROSS) {
+            self.gate_keys.take(&event.gate_key, event.time);
         }
         let found = foreign_deliveries(std::slice::from_ref(&event), &[]);
         self.deliveries.extend(found);
@@ -1263,8 +1266,7 @@ impl World {
         // A release is spaced from the one before it once it committed, and not when it was only tried.
         self.note_release(&event);
         let outbox = std::mem::take(&mut self.st.outbox);
-        self.st.outbox =
-            fold_crossings(std::slice::from_ref(&event), outbox, &mut self.done_cross, &mut self.cross_hash, true);
+        self.st.outbox = fold_crossings(std::slice::from_ref(&event), outbox, &mut self.sent, true);
         self.reindex_event(rewritten);
         // The event is written once the world is what it is after it, since a forget writes a checkpoint of that.
         self.persist();

@@ -112,9 +112,9 @@ impl World {
         if job.kind == "forget" {
             return false;
         }
-        let Some(known) = self.cross_hash.get(&job.key).cloned() else { return false };
+        self.sent.pass(self.st.time);
         let hash = self.hash_of(job);
-        !hash.is_empty() && known != hash
+        !hash.is_empty() && self.sent.same(&job.key, &hash) == Some(false)
     }
 
     pub(crate) fn hash_of(&mut self, job: &Crossing) -> String {
@@ -128,7 +128,7 @@ impl World {
         if self.mismatch(job) {
             let hash = self.hash_of(job);
             let mark = conflict_mark(&job.key, &hash);
-            if self.done_cross.contains(&mark) {
+            if self.sent.done(&mark) {
                 return Ok("duplicate");
             }
             if job.at > self.st.time {
@@ -154,7 +154,7 @@ impl World {
                 Ran::Refused => self.retry_later(listed),
             });
         }
-        if self.done_cross.contains(&job.key) {
+        if self.sent.done(&job.key) {
             return Ok("duplicate");
         }
         if job.at > self.st.time {
@@ -446,7 +446,16 @@ impl World {
         self.given_tenant = outer;
         self.turn.forced_gate_key = String::new();
         self.turn.forced_then = None;
-        let outcome = outcome?;
+        // An effect whose `allow` stops with a mistake refused the message, as one that stops in its body did: it goes to
+        // its `else`, or is tried again later, and is never lost. A test stops at the mistake.
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(thrown) if self.devices.clock.is_none() => return Err(thrown),
+            Err(thrown) => {
+                self.server_log(thrown.said().to_string());
+                Outcome::Rejected("unavailable".into())
+            }
+        };
         if outcome.ok() && self.st.seq > before {
             return Ok(Ran::Done);
         }
@@ -478,7 +487,7 @@ impl World {
 
     // An event of the clock that marks a message done.
     pub(crate) fn acknowledge(&mut self, job: &Crossing) -> bool {
-        if self.done_cross.contains(&job.key) {
+        if self.sent.done(&job.key) {
             return true;
         }
         let mut people: Vec<Value> = Vec::new();

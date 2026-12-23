@@ -10,8 +10,8 @@
 //! first hour of any gate is due, and nothing is looked at before then. A key is let go of at most an hour after its
 //! time, never before.
 //!
-//! The keys of crossings, `cross\0...`, are not a gate's: the log keeps them by their texts, and they are kept as they
-//! were, as long as the log is.
+//! The keys of crossings, `cross\0...`, are not a gate's: they are kept with the messages sent
+//! (`skelpy_core::log::sent`).
 
 use skelpy_core::log::checkpoint::{GATE_HOUR_MS, GateHour, gate_key_hash};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -105,13 +105,10 @@ impl Gate {
     }
 }
 
-// The gate a key is of and what its sender keyed it with, `stripe` and `evt_1` of `stripe\0evt_1`; none for a
-// crossing's, or for a key of no gate.
-fn gate_of(key: &str) -> Option<(&str, &str)> {
-    if key.starts_with(skelpy_core::log::event::CROSS) {
-        return None;
-    }
-    key.split_once('\0').filter(|(gate, _)| !gate.is_empty())
+// The gate a key is of and what its sender keyed it with, `stripe` and `evt_1` of `stripe\0evt_1`; no gate for a key
+// that names none.
+fn gate_of(key: &str) -> (&str, &str) {
+    key.split_once('\0').unwrap_or(("", key))
 }
 
 // The hour a time is in.
@@ -119,17 +116,16 @@ fn hour_of(at: i64) -> i64 {
     at.div_euclid(GATE_HOUR_MS) * GATE_HOUR_MS
 }
 
-/// The keys taken: by gate and by the hour, and the keys of crossings by their texts.
+/// The keys taken, by gate and by the hour.
 pub(crate) struct GateKeys {
     gates: HashMap<String, Gate>,
-    texts: HashSet<String>,
     // When the first hour of any gate is due: before it, letting go looks at nothing.
     due: i64,
 }
 
 impl Default for GateKeys {
     fn default() -> GateKeys {
-        GateKeys { gates: HashMap::new(), texts: HashSet::new(), due: i64::MAX }
+        GateKeys { gates: HashMap::new(), due: i64::MAX }
     }
 }
 
@@ -154,18 +150,13 @@ impl GateKeys {
 
     /// Whether a key was taken: one look in its gate's table.
     pub(crate) fn contains(&self, key: &str) -> bool {
-        match gate_of(key) {
-            Some((gate, token)) => self.gates.get(gate).is_some_and(|gate| gate.taken.contains(&gate_key_hash(token))),
-            None => self.texts.contains(key),
-        }
+        let (gate, token) = gate_of(key);
+        self.gates.get(gate).is_some_and(|gate| gate.taken.contains(&gate_key_hash(token)))
     }
 
     /// A key taken at a time.
-    pub(crate) fn take(&mut self, key: String, at: i64) {
-        let Some((gate, token)) = gate_of(&key) else {
-            self.texts.insert(key);
-            return;
-        };
+    pub(crate) fn take(&mut self, key: &str, at: i64) {
+        let (gate, token) = gate_of(key);
         let hash = gate_key_hash(token);
         let gate = self.gate(gate);
         gate.take(hash, hour_of(at));
@@ -215,11 +206,6 @@ impl GateKeys {
         }
         out
     }
-
-    /// The keys kept by their texts, those of crossings, in no order.
-    pub(crate) fn texts(&self) -> impl Iterator<Item = &String> {
-        self.texts.iter()
-    }
 }
 
 #[cfg(test)]
@@ -238,8 +224,8 @@ mod tests {
     #[test]
     fn a_key_is_kept_for_the_time_its_gate_keeps_it_and_let_go_of_within_the_hour_after() {
         let mut keys = keys();
-        keys.take("stripe\0evt_1".into(), 10 * GATE_HOUR_MS + 5);
-        keys.take("bank\0t_1".into(), 10 * GATE_HOUR_MS + 5);
+        keys.take("stripe\0evt_1", 10 * GATE_HOUR_MS + 5);
+        keys.take("bank\0t_1", 10 * GATE_HOUR_MS + 5);
         assert!(keys.contains("stripe\0evt_1") && keys.contains("bank\0t_1"));
         assert!(!keys.contains("stripe\0evt_2") && !keys.contains("bank\0evt_1"));
         keys.let_go(10 * GATE_HOUR_MS + 30 * DAY + 6);
@@ -255,10 +241,9 @@ mod tests {
     #[test]
     fn the_hours_a_checkpoint_keeps_give_back_the_same_keys_at_the_same_times() {
         let mut keys = keys();
-        keys.take("stripe\0late".into(), 30 * GATE_HOUR_MS);
-        keys.take("stripe\0early".into(), 2 * GATE_HOUR_MS + 7);
-        keys.take("gone\0k".into(), 3 * GATE_HOUR_MS);
-        keys.take("cross\0place|n\0k".into(), GATE_HOUR_MS);
+        keys.take("stripe\0late", 30 * GATE_HOUR_MS);
+        keys.take("stripe\0early", 2 * GATE_HOUR_MS + 7);
+        keys.take("gone\0k", 3 * GATE_HOUR_MS);
         let hours = keys.hours();
         assert_eq!(
             hours.iter().map(|hour| (hour.gate.as_str(), hour.start)).collect::<Vec<_>>(),
@@ -269,7 +254,6 @@ mod tests {
             again.restore(hour);
         }
         assert!(again.contains("stripe\0late") && again.contains("stripe\0early") && again.contains("gone\0k"));
-        assert!(!again.contains("cross\0place|n\0k"), "a crossing's key is kept by its text, apart");
         again.let_go(3 * GATE_HOUR_MS + 30 * DAY);
         assert!(!again.contains("stripe\0early") && again.contains("stripe\0late"));
     }
