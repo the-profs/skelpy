@@ -95,6 +95,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - Two windows that sent without end, or one that did not read, stopped a server and filled its memory: 666 MB in 20 s, now 54, and another window waits 0.1 s.
 - A device signed out, a window that was the operator and is no longer, and one closed for what it sent went on acting when its client did not heed the close.
 - Connections that asked nothing used up the files a server may have open, after which it took no more and ran a core at full; and a post of `/account/join` too large was read as one with no code, and is answered 413.
+- After a database of PostgreSQL or MySQL restarted, or let an idle connection go, the next read or write on each connection the server held to it failed. It is asked again at once on a new connection; a write is held to once by its key.
 
 ## [0.6.0] - 2026-12-17
 

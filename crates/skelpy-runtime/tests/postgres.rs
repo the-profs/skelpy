@@ -241,3 +241,45 @@ fn each_mode_of_tls_seals_the_connection_and_holds_the_server_to_what_it_asks() 
         )
     );
 }
+
+// A server that restarted, or let an idle connection go, closed what was open to it: the first read and the first write
+// on each failed with "terminating connection due to administrator command", a call for each connection there was.
+#[test]
+fn a_read_and_a_write_on_a_connection_the_server_closed_are_done_on_a_new_one() {
+    let Some(url) = url() else { return };
+    let schema = format!("skelpy_idle_{}", std::process::id());
+    let mut db = Postgres::new(&url).expect("the address reads");
+    for (key, sql) in [
+        ("schema", format!("create schema {schema}")),
+        ("table", format!("create table {schema}.pids (pid int not null)")),
+        ("pid", format!("insert into {schema}.pids values (pg_backend_pid())")),
+    ] {
+        assert_eq!(db.exec(&sql, &[], &format!("{schema}-{key}"), "h"), Ok(Written::Done));
+    }
+    let pids = |db: &mut Postgres| {
+        db.read(&format!("select pid from {schema}.pids union all select pg_backend_pid()"), &[], 10).expect("it reads")
+    };
+    let before = pids(&mut db);
+    let mut other = Postgres::new(&url).expect("the address reads");
+    let end = format!(
+        "select pg_terminate_backend(pid) from pg_stat_activity where pid::text in ({})",
+        before
+            .iter()
+            .map(|row| match &row[0].1 {
+                Cell::Number(Json::Int(pid)) | Cell::Integer(pid) => format!("'{pid}'"),
+                other => panic!("a pid is a number: {other:?}"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    assert_eq!(other.exec(&end, &[], &format!("{schema}-end"), "h"), Ok(Written::Done));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let after = pids(&mut db);
+    assert_ne!(format!("{:?}", before[1]), format!("{:?}", after[1]), "a new connection answered");
+    let write = format!("insert into {schema}.pids values (0)");
+    assert_eq!(db.exec(&write, &[], &format!("{schema}-zero"), "h"), Ok(Written::Done));
+    assert_eq!(
+        db.exec(&format!("drop schema {schema} cascade"), &[], &format!("{schema}-drop"), "h"),
+        Ok(Written::Done)
+    );
+}

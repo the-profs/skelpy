@@ -39,6 +39,8 @@ pub enum Failure {
     },
     /// The connection's.
     Link(String),
+    /// The server did not answer in time, so nothing more is read of the connection.
+    Late(String),
 }
 
 impl Failure {
@@ -46,8 +48,23 @@ impl Failure {
     #[must_use]
     pub fn message(&self) -> &str {
         match self {
-            Failure::Server { message, .. } | Failure::Link(message) => message,
+            Failure::Server { message, .. } | Failure::Link(message) | Failure::Late(message) => message,
         }
+    }
+
+    // Whether the server closed the connection, or closes it with what it said, as one that stops does (57P01 to
+    // 57P03), or lost it (08): a new one may answer at once.
+    fn gone(&self) -> bool {
+        match self {
+            Failure::Server { code, .. } => code.starts_with("57P0") || code.starts_with("08"),
+            Failure::Link(_) => true,
+            Failure::Late(_) => false,
+        }
+    }
+
+    // Whether nothing more is asked on the connection.
+    fn ends_the_connection(&self) -> bool {
+        self.gone() || matches!(self, Failure::Late(_))
     }
 
     // A write that failed: said with its SQLSTATE, and whether the same write may succeed later. The connection (08), a
@@ -60,13 +77,14 @@ impl Failure {
                     ["08", "40", "53", "57", "58"].iter().any(|class| code.starts_with(class)) || code == "25006";
                 (format!("{message} ({code})"), retry)
             }
-            Failure::Link(message) => (message.clone(), true),
+            Failure::Link(message) | Failure::Late(message) => (message.clone(), true),
         }
     }
 }
 
 fn link(err: &std::io::Error) -> Failure {
-    Failure::Link(err.to_string())
+    let late = matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
+    if late { Failure::Late(err.to_string()) } else { Failure::Link(err.to_string()) }
 }
 
 /// A connection to PostgreSQL, opened when it is first asked, and again after it failed.
@@ -96,10 +114,18 @@ impl Postgres {
     pub fn read(&mut self, sql: &str, values: &[Value], limit: usize) -> Result<Vec<Row>, Failure> {
         let text = format!("select * from ({}) as skelpy_rows limit {}", plain(sql), limit + 1);
         let params = params(values).map_err(Failure::Link)?;
-        let (address, tls) = (self.address.clone(), self.tls.clone());
-        let conn = connected(&mut self.reader, &address, &tls, true)?;
-        let ran = conn.extended(&text, &params);
-        if matches!(ran, Err(Failure::Link(_))) {
+        // A connection the server closed while it was idle, as one that restarted did, says so when it is next used:
+        // the read is asked once more, on a new one.
+        let idle = self.reader.is_some();
+        match self.read_once(&text, &params) {
+            Err(failure) if idle && failure.gone() => self.read_once(&text, &params),
+            ran => ran,
+        }
+    }
+
+    fn read_once(&mut self, text: &str, params: &[Option<String>]) -> Result<Vec<Row>, Failure> {
+        let ran = connected(&mut self.reader, &self.address, &self.tls, true)?.extended(text, params);
+        if ran.as_ref().is_err_and(Failure::ends_the_connection) {
             self.reader = None;
         }
         ran
@@ -112,9 +138,18 @@ impl Postgres {
     /// Why the write failed, and whether trying it again may help.
     pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, (String, bool)> {
         let params = params(values).map_err(|why| (why, false))?;
-        let (address, tls) = (self.address.clone(), self.tls.clone());
+        // As a read is, on a connection that was idle: the key holds the write to once, had the first one done it.
+        let idle = self.writer.is_some();
+        match self.exec_once(sql, &params, key, hash) {
+            Err(failure) if idle && failure.gone() => self.exec_once(sql, &params, key, hash),
+            ran => ran,
+        }
+        .map_err(|failure| failure.of_write())
+    }
+
+    fn exec_once(&mut self, sql: &str, params: &[Option<String>], key: &str, hash: &str) -> Result<Written, Failure> {
         let made = self.table_made;
-        let conn = connected(&mut self.writer, &address, &tls, false).map_err(|failure| failure.of_write())?;
+        let conn = connected(&mut self.writer, &self.address, &self.tls, false)?;
         let ran = (|| -> Result<Written, Failure> {
             // A table that could not be made is tried again by the next write.
             if !made {
@@ -142,7 +177,7 @@ impl Postgres {
                         Written::Conflict
                     });
                 }
-                conn.extended(plain(sql), &params)?;
+                conn.extended(plain(sql), params)?;
                 Ok(Written::Done)
             })();
             match written {
@@ -156,18 +191,11 @@ impl Postgres {
                 }
             }
         })();
-        match ran {
-            Ok(written) => {
-                self.table_made = true;
-                Ok(written)
-            }
-            Err(failure) => {
-                if matches!(failure, Failure::Link(_)) {
-                    self.writer = None;
-                }
-                Err(failure.of_write())
-            }
+        self.table_made |= ran.is_ok();
+        if ran.as_ref().is_err_and(Failure::ends_the_connection) {
+            self.writer = None;
         }
+        ran
     }
 }
 
@@ -185,7 +213,7 @@ impl Postgres {
             connected(&mut self.reader, &address, &tls, true).map_err(|failure| failure.message().to_string())?;
         let said = |failure: Failure| match failure {
             Failure::Server { message, code } => format!("{message} ({code})"),
-            Failure::Link(message) => message,
+            Failure::Link(message) | Failure::Late(message) => message,
         };
         conn.simple("begin").map_err(said)?;
         let described = describe_in(conn, plain(sql), write);
