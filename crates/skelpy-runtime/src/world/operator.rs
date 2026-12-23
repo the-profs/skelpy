@@ -112,23 +112,26 @@ impl World {
     }
 
     /// A call of the operator, in an organisation when the program has a tenant: refused as `forbidden` when a stamp
-    /// does not sign it. With an id, a call that waits behind another, or off the world for another system, is answered
-    /// when it runs, as a window's is: a server's waits; a command's asks at once.
+    /// does not sign it. With the number of who waits for it, a call that waits behind another, or off the world for
+    /// another system, is answered when it runs, as a window's is: a server's waits; a command's asks at once.
     pub fn operator_call(
         &mut self,
         effect: &str,
         args: Vec<Value>,
         tenant: Option<&Value>,
         stamp: Option<&Stamp>,
-        id: Option<&str>,
+        reply: Option<u64>,
     ) -> Outcome {
         let outer = std::mem::replace(&mut self.given_tenant, tenant.cloned().map_or(Given::Not, Given::In));
         let outcome = if stamp.is_some_and(|stamp| !self.verify_stamp(effect, &args, stamp, tenant)) {
             Outcome::Failed("forbidden".into())
         } else {
             let operator = self.st.operator_id.clone();
-            let asked =
-                super::call::Asked { id: id.map(str::to_string), keep: false, waits: id.is_some(), began: None };
+            let asked = super::call::Asked {
+                waits: reply.is_some(),
+                replies: reply.into_iter().collect(),
+                ..super::call::Asked::default()
+            };
             self.call_asked(effect, "operator", args, Some(operator), asked).0
         };
         self.given_tenant = outer;

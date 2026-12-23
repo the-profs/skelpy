@@ -81,8 +81,8 @@ pub(crate) struct Host {
     /// worked out for.
     versions: Option<(Arc<Program>, String, String)>,
     /// The calls of the operator and of the gates that wait, behind another call or off the world for another system,
-    /// each answered when it ends, by who made it and the id it was given; and how many ids were given.
-    waits: Map<(Arc<str>, String), Answered>,
+    /// each answered when it ends, by the number it was given here, which is of this process alone; and the last given.
+    waits: Map<u64, Answered>,
     asked: u64,
     /// The calls of inputs that call as they are typed, by the window and the input: the last turn typed, and its call
     /// while it waits for the typing to pause.
@@ -706,6 +706,12 @@ impl Host {
         Ok(())
     }
 
+    // The number of one who waits for an answer.
+    fn next_reply(&mut self) -> u64 {
+        self.asked += 1;
+        self.asked
+    }
+
     /// A call of the operator: answered when it ends, after what it committed is sent to the windows; one that waits
     /// behind another is answered when it runs.
     pub(crate) fn operator_call(
@@ -716,13 +722,12 @@ impl Host {
         stamp: Option<&Stamp>,
     ) -> tokio::sync::oneshot::Receiver<Ended> {
         let (answer, answered) = tokio::sync::oneshot::channel();
-        self.asked += 1;
-        let id = format!("operator-{}", self.asked);
+        let reply = self.next_reply();
         let before = self.world.seq();
         let forgets = (effect == "forget").then(|| args.first().cloned()).flatten();
-        let outcome = self.world.operator_call(effect, args, place, stamp, Some(&id));
+        let outcome = self.world.operator_call(effect, args, place, stamp, Some(reply));
         if matches!(outcome, Outcome::Waiting) {
-            self.waits.insert(("operator".into(), id), answer);
+            self.waits.insert(reply, answer);
             return answered;
         }
         if self.world.seq() != before {
@@ -750,17 +755,14 @@ impl Host {
         tenant: Option<&Value>,
     ) -> tokio::sync::oneshot::Receiver<Ended> {
         let (answer, answered) = tokio::sync::oneshot::channel();
-        self.asked += 1;
-        // A call that waits is answered by the id it waits under: the one the window gave, or one of this server's.
-        let id = id.map_or_else(|| format!("node-{}", self.asked), str::to_string);
-        let as_: Arc<str> = format!("@{}", caller.key()).into();
+        let reply = self.next_reply();
         let before = self.world.seq();
-        let outcome = self.world.call_from(effect, caller, args, Some(&id), tenant);
+        let outcome = self.world.call_from(effect, caller, args, id, tenant, Some(reply));
         if self.world.seq() != before {
             self.committed();
         }
         if matches!(outcome, Outcome::Waiting) {
-            self.waits.insert((as_, id), answer);
+            self.waits.insert(reply, answer);
             return answered;
         }
         let seq = self.world.seq();
@@ -780,28 +782,26 @@ impl Host {
         body: &str,
         signature: &str,
     ) -> Result<Answering<GateEnded>, GateAway> {
-        self.asked += 1;
-        let id = format!("gate-{}", self.asked);
+        let reply = self.next_reply();
         let before = self.world.seq();
-        let delivered = self.world.deliver_as(gate, body, signature, Some(&id));
+        let delivered = self.world.deliver_as(gate, body, signature, Some(reply));
         if let Some(away) = delivered.away {
             return Err(away);
         }
-        Ok(self.delivered(gate, id, before, delivered))
+        Ok(self.delivered(reply, before, delivered))
     }
 
     /// A gate's message another node took, whose effect's domain this node holds: run here once for its key, and
     /// answered as `deliver` answers.
     pub(crate) fn gate_from(&mut self, away: GateAway) -> Answering<GateEnded> {
-        self.asked += 1;
-        let id = format!("gate-{}", self.asked);
+        let reply = self.next_reply();
         let before = self.world.seq();
-        let delivered = self.world.take_gate(&away.gate, &away.effect, away.args, &away.key, Some(&id));
-        self.delivered(&away.gate, id, before, delivered)
+        let delivered = self.world.take_gate(&away.gate, &away.effect, away.args, &away.key, Some(reply));
+        self.delivered(reply, before, delivered)
     }
 
-    // A gate's message taken here: answered when its call ends, by the id it was given.
-    fn delivered(&mut self, gate: &str, id: String, before: i64, delivered: Delivered) -> Answering<GateEnded> {
+    // A gate's message taken here: answered when its call ends, by the number it was given.
+    fn delivered(&mut self, reply: u64, before: i64, delivered: Delivered) -> Answering<GateEnded> {
         let (answer, answered) = tokio::sync::oneshot::channel();
         if self.world.seq() != before {
             self.committed();
@@ -809,7 +809,7 @@ impl Host {
         if matches!(delivered.outcome, Outcome::Waiting) {
             // Answered by the outcome its call ends with, through the same wait as the operator's.
             let (waited, ended) = tokio::sync::oneshot::channel::<Ended>();
-            self.waits.insert((gate.into(), id), waited);
+            self.waits.insert(reply, waited);
             self.net.spawn(async move {
                 if let Ok(ended) = ended.await {
                     let _ = answer.send((ended, false, None));
@@ -828,12 +828,12 @@ impl Host {
     /// The calls of windows, of the operator, and of the gates that waited and have run since, each answered.
     pub(crate) fn answer_woken(&mut self) {
         for woken in self.world.take_woken() {
-            if let Some(answer) = self.waits.remove(&(woken.window.clone(), woken.id.clone())) {
-                let seq = self.world.seq();
+            for reply in &woken.replies {
+                let Some(answer) = self.waits.remove(reply) else { continue };
+                let (outcome, seq) = (woken.outcome.clone(), self.world.seq());
                 self.later(move || {
-                    let _ = answer.send(Ended { outcome: woken.outcome, erasing: Vec::new(), seq });
+                    let _ = answer.send(Ended { outcome, erasing: Vec::new(), seq });
                 });
-                continue;
             }
             let window = woken.window.clone();
             if !self.windows.contains_key(&window) {

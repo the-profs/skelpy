@@ -229,19 +229,19 @@ impl World {
     }
 
     /// A gate's message, opened: run as the gate once for its key, here or sent on from the node it reached; on a
-    /// server, with the id its sender is answered by once a call that waits off the world ends.
+    /// server, with the number its sender is answered by once a call that waits off the world ends.
     pub fn take_gate(
         &mut self,
         gate: &str,
         effect: &str,
         args: Vec<Value>,
         token: &str,
-        id: Option<&str>,
+        reply: Option<u64>,
     ) -> super::serve::Delivered {
         let now = self.st.now();
         self.gate_keys.let_go(now);
         let duplicate = self.gate_keys.contains(token);
-        let outcome = self.take_once(gate, effect, args, token, id);
+        let outcome = self.take_once(gate, effect, args, token, reply);
         super::serve::Delivered { outcome, duplicate, why: None, away: None }
     }
 
@@ -252,15 +252,19 @@ impl World {
     }
 
     // A gate's message run as the gate, unless its key was taken before.
-    fn take_once(&mut self, gate: &str, effect: &str, args: Vec<Value>, token: &str, id: Option<&str>) -> Outcome {
+    fn take_once(&mut self, gate: &str, effect: &str, args: Vec<Value>, token: &str, reply: Option<u64>) -> Outcome {
         if self.gate_keys.contains(token) {
             return Outcome::Done(Value::None);
         }
         let outer = std::mem::replace(&mut self.turn.gate_key, token.to_string());
         let caller = self.gate_caller(gate);
-        let outcome = if self.outside.off_world && id.is_some() {
+        let outcome = if self.outside.off_world && reply.is_some() {
             self.made_by = super::call::Origin::Gate;
-            let asked = super::call::Asked { id: id.map(str::to_string), keep: false, waits: true, began: None };
+            let asked = super::call::Asked {
+                waits: true,
+                replies: reply.into_iter().collect(),
+                ..super::call::Asked::default()
+            };
             let (outcome, _) = self.call_asked(effect, gate, args, Some(caller), asked);
             self.made_by = super::call::Origin::Reply;
             outcome
@@ -932,7 +936,7 @@ impl World {
     }
 
     /// A call another node sent here, its domain's: run as the person who made it, in the organisation it was made in.
-    /// One that waits is woken under the window `@` and the key of its caller, and the id it was given.
+    /// One sent again with the id its window gave it, `id`, runs once; one that waits is answered by its number, `reply`.
     pub fn call_from(
         &mut self,
         effect: &str,
@@ -940,11 +944,16 @@ impl World {
         args: Vec<Value>,
         id: Option<&str>,
         tenant: Option<&Value>,
+        reply: Option<u64>,
     ) -> Outcome {
         let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(tenant));
         let as_ = format!("@{}", caller.key());
-        let asked =
-            super::call::Asked { id: id.map(str::to_string), keep: false, waits: self.outside.off_world, began: None };
+        let asked = super::call::Asked {
+            id: id.map(str::to_string),
+            waits: self.outside.off_world,
+            replies: reply.into_iter().collect(),
+            ..super::call::Asked::default()
+        };
         let (outcome, _) = self.call_asked(effect, &as_, args, Some(caller), asked);
         self.given_tenant = outer;
         outcome

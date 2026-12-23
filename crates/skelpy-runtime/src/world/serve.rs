@@ -538,9 +538,9 @@ impl World {
         self.deliver_as(gate, body, signature, None)
     }
 
-    /// A message through a gate, as a server takes it: with an id, by which a call that waits off the world for another
-    /// system is answered once it ends, as a window's is.
-    pub fn deliver_as(&mut self, gate: &str, body: &str, signature: &str, id: Option<&str>) -> Delivered {
+    /// A message through a gate, as a server takes it: with the number of who waits for it, by which a call that waits
+    /// off the world for another system is answered once it ends, as a window's is.
+    pub fn deliver_as(&mut self, gate: &str, body: &str, signature: &str, reply: Option<u64>) -> Delivered {
         let refused = |failure: &str, why: Option<String>| Delivered {
             outcome: Outcome::Failed(failure.into()),
             duplicate: false,
@@ -605,6 +605,6 @@ impl World {
                 away: Some(away),
             };
         }
-        self.take_gate(gate, &listed.name, args, &token, id)
+        self.take_gate(gate, &listed.name, args, &token, reply)
     }
 }

@@ -65,6 +65,17 @@ pub(crate) struct Asked {
     pub(crate) waits: bool,
     /// When the call began to wait behind another, when it waited and is run again: its wait goes on from then.
     pub(crate) began: Option<Began>,
+    /// The numbers by which the server knows who waits for the answer besides a window: the operator, a gate's sender,
+    /// or another node, and each of them when one call was sent more than once. They are of this process alone, and say
+    /// nothing of the call: what a call is known by, so it runs once, is its `id`, which only its caller gives.
+    pub(crate) replies: Vec<u64>,
+}
+
+impl Asked {
+    // Whether anyone is answered when the call ends later.
+    fn awaited(&self) -> bool {
+        self.id.is_some() || !self.replies.is_empty()
+    }
 }
 
 /// What a call a window made still holds of its queue, which the caller gives back to `unlock` once the call's answer
@@ -136,14 +147,16 @@ pub(crate) enum Origin {
     Gate,
 }
 
-/// A call of a window that waited behind another and has run since: the window, the id it gave the call, and how it
-/// ended, which the window is told then.
+/// A call that waited behind another, or for another system, and has run since: the window that made it, the id it gave
+/// the call, the others who wait for it, and how it ended, which they are told then.
 #[derive(Clone, Debug)]
 pub struct Woken {
     /// The window that made it.
     pub window: Arc<str>,
-    /// The id it gave it.
+    /// The id it gave it; empty when it gave none.
     pub id: String,
+    /// The numbers of those who wait for it besides a window, as the server gave them.
+    pub replies: Vec<u64>,
     /// How it ended.
     pub outcome: Outcome,
 }
@@ -184,7 +197,7 @@ impl World {
             as_,
             args,
             None,
-            Asked { id: id.map(str::to_string), keep: true, waits: true, began: None },
+            Asked { id: id.map(str::to_string), keep: true, waits: true, ..Asked::default() },
         )
     }
 
@@ -238,7 +251,7 @@ impl World {
         origin: Origin,
         gate_key: String,
     ) {
-        let reply = call.asked.id.clone().map(|id| (call.as_.clone(), id));
+        let reply = call.asked.awaited().then(|| (call.as_.clone(), call.asked.clone()));
         let (effect, args) = (call.effect.clone(), call.args.clone());
         // It is run again as it was run: with the gate's key, or as the day's run of `every`, and in its organisation;
         // one that waits again keeps what made it.
@@ -263,11 +276,16 @@ impl World {
             return;
         }
         self.ended(origin, &effect, args, &outcome);
-        if let Some((window, id)) = reply
+        if let Some((window, asked)) = reply
             && !matches!(outcome, Outcome::Waiting)
         {
-            self.woken.push(Woken { window, id, outcome });
+            self.wake(window, asked, outcome);
         }
+    }
+
+    // A call that ended after it waited, to be answered.
+    fn wake(&mut self, window: Arc<str>, asked: Asked, outcome: Outcome) {
+        self.woken.push(Woken { window, id: asked.id.unwrap_or_default(), replies: asked.replies, outcome });
     }
 
     // What is done when a call that waited off the world ends, by what made it.
@@ -418,12 +436,13 @@ impl World {
             return Ok((saved, Kept::default()));
         }
         // A call sent again while it waits for another system is the same call: it is answered when that one ends, at
-        // the window that sent it last, and the other system is not asked twice.
+        // the window that sent it last and to each other who sent it, and the other system is not asked twice.
         if !self.again
             && let Some(key) = &memo_key
             && let Some(waiting) = self.suspended.values_mut().find(|held| held.memo.as_deref() == Some(key.as_str()))
         {
             waiting.call.as_ = as_.into();
+            waiting.call.asked.replies.extend(asked.replies);
             return Ok((Outcome::Waiting, Kept::default()));
         }
         // What a window sends is checked against what the effect asks for before anything reads it.
@@ -622,8 +641,8 @@ impl World {
             if let Some(resumed) = &job.resumed {
                 self.ended(resumed.origin.clone(), &job.effect, job.args.clone(), &outcome);
             }
-            if let Some(id) = job.asked.id.clone() {
-                self.woken.push(Woken { window: job.as_.clone(), id, outcome: outcome.clone() });
+            if job.asked.awaited() {
+                self.wake(job.as_.clone(), job.asked.clone(), outcome.clone());
             }
             self.last_outcome = outcome;
         }
@@ -651,7 +670,7 @@ impl World {
                 }
                 continue;
             }
-            let answer = job.asked.id.clone().map(|id| (job.as_.clone(), id));
+            let answer = job.asked.awaited().then(|| (job.as_.clone(), job.asked.clone()));
             let outcome = if job.began.expired(self.st.time, job.wait) {
                 Outcome::Failed("busy".into())
             } else {
@@ -662,10 +681,10 @@ impl World {
                 outcome
             };
             // A call that waits again is answered when it runs; one that ran is answered now.
-            if let Some((window, id)) = answer
+            if let Some((window, asked)) = answer
                 && !matches!(outcome, Outcome::Waiting)
             {
-                self.woken.push(Woken { window, id, outcome: outcome.clone() });
+                self.wake(window, asked, outcome.clone());
             }
             self.last_outcome = outcome;
         }

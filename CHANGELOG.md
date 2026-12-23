@@ -85,6 +85,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - `surface` said a name the compiler made for a total of a screen, `count(all) { b'1 in true }`, where the program wrote `b`; it says it as written.
 - An effect, a pure, or a view that read `history` or `presence` compiled and failed when it ran; it does not compile. A line of a test reads the history, the sessions, and the names of effects, which only an `expect` could.
 - A step of `migrate` that named a tag, `state: Open`, read it as a field of the row and made the field empty; it is the tag. A step that failed on a row, as a division by zero, left the row as it was and the log opened; the log is refused, saying the step and why. A log written before its header kept the fields of records opened with rows that were not the record of the program, which then read fields they did not have; it is refused.
+- After a server restarted or handed its log over, a call of the operator, a `forget` among them, a gate's message, and a call another node sent could be answered `ok` without running: the server gave each a number from 1 at each start and kept it in the log as the call's id, so the first call after a restart was answered with what the first before it gave. Who waits for an answer is now apart from the id a caller gives, and only a caller's id is kept.
 
 ## [0.6.0] - 2026-12-17
 
