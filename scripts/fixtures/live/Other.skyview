@@ -1,0 +1,9 @@
+<skelpy setup screen>
+</skelpy>
+
+<template>
+  <main>
+    <h1>The other  screen</h1>
+    <button type="button" @click="back">Back</button>
+  </main>
+</template>

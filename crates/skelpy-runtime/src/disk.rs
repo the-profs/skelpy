@@ -18,8 +18,16 @@ impl DiskTree {
         DiskTree { root: root.into() }
     }
 
-    fn full(&self, path: &str) -> PathBuf {
+    /// Where a path of the folder is on the disk.
+    #[must_use]
+    pub fn full(&self, path: &str) -> PathBuf {
         path.split('/').filter(|part| !part.is_empty()).fold(self.root.clone(), |out, part| out.join(part))
+    }
+
+    /// The folder at a path from this one.
+    #[must_use]
+    pub fn beside(&self, relative: &str) -> DiskTree {
+        DiskTree { root: normal(&self.full(relative)) }
     }
 
     fn file(&self, path: &str, most: u64) -> Result<Option<PathBuf>, String> {
@@ -55,7 +63,7 @@ impl Tree for DiskTree {
     }
 
     fn at(&self, relative: &str) -> Option<Box<dyn Tree>> {
-        Some(Box::new(DiskTree { root: normal(&self.full(relative)) }))
+        Some(Box::new(self.beside(relative)))
     }
 }
 

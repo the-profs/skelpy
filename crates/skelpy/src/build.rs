@@ -439,8 +439,9 @@ pub fn serve_carried(program: Carried, words: &[String]) -> End {
         ..Options::default()
     };
     // A path of the program's data, an SQLite file, is read beside its log, and so are the operator's keys.
-    let started = Started { keys: data.join("sky.operator.json"), data, take_over: args.has("--take-over") };
-    launch(&prog, opts, &started)
+    let started =
+        Started { keys: data.join("sky.operator.json"), data, take_over: args.has("--take-over"), watched: None };
+    launch(&prog, opts, started)
 }
 
 #[cfg(test)]

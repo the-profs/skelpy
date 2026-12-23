@@ -59,11 +59,14 @@ impl Handle {
     }
 }
 
-/// A window's socket, as the world's thread holds it: where its frames go, and the device and address it came from.
+/// A window's socket, as the world's thread holds it: where its frames go, the device and address it came from, and
+/// whether the program was swapped under it, and it has not said since where it is: what it sent before is of the
+/// program before, and it sends again what was not answered.
 struct Window {
     out: UnboundedSender<Out>,
     token: String,
     address: String,
+    behind: bool,
 }
 
 /// The world, with the windows of the server and what it works out once for each version of the program.
@@ -101,6 +104,10 @@ pub(crate) struct Host {
     /// domains, one after another, each once the one before it is answered, so they run in the order it made them.
     cluster: Option<Arc<Link>>,
     forwarding: Map<Arc<str>, UnboundedSender<Forwarded>>,
+    /// Under `skelpy dev`, how many times the program was swapped, so what another system answers a call of the program
+    /// before is not given to one of this; and what is wrong with the program as it is written now, or nothing.
+    swaps: u64,
+    mistake: String,
 }
 
 /// A call of a window sent to the node of its domain.
@@ -164,6 +171,8 @@ pub(crate) fn start(
         after: Vec::new(),
         cluster,
         forwarding: Map::default(),
+        swaps: 0,
+        mistake: String::new(),
     };
     std::thread::Builder::new()
         .name("skelpy-world".into())
@@ -286,10 +295,14 @@ impl Host {
     // here, which runs the call again with it.
     fn dispatch(&mut self) {
         for (ticket, ask) in self.world.take_asks() {
-            let jobs = self.jobs.clone();
+            let (jobs, swaps) = (self.jobs.clone(), self.swaps);
             self.net.spawn_blocking(move || {
                 let answer = ask.perform();
-                let _ = jobs.send(Box::new(move |host: &mut Host| host.answered(ticket, answer)));
+                let _ = jobs.send(Box::new(move |host: &mut Host| {
+                    if host.swaps == swaps {
+                        host.answered(ticket, answer);
+                    }
+                }));
             });
         }
     }
@@ -379,7 +392,7 @@ impl Host {
         let name: Arc<str> = format!("window-{}", self.opened).into();
         self.world.bind(&name, &token);
         self.world.seen(&token);
-        self.windows.insert(name.clone(), Window { out, token, address });
+        self.windows.insert(name.clone(), Window { out, token, address, behind: false });
         self.order.push(name.clone());
         name
     }
@@ -415,6 +428,14 @@ impl Host {
         };
         if !matches!(msg, Value::Rec(_)) {
             return;
+        }
+        if let Some(window) = self.windows.get_mut(name)
+            && window.behind
+        {
+            if text(&msg, "k") != "hello" {
+                return;
+            }
+            window.behind = false;
         }
         if let Err(thrown) = self.frame(name, &msg) {
             self.thrown(&thrown);
@@ -579,6 +600,9 @@ impl Host {
             with(with(snapshot, "page", Value::text(page.as_str())), "drawn", Value::text(drawn.as_str()))
         };
         self.send(name, &first);
+        if !self.mistake.is_empty() {
+            self.send(name, &mistaken(&self.mistake));
+        }
         self.world.mark_caught_up(name);
         self.flush_tells();
         self.arrived(name);
@@ -970,6 +994,65 @@ impl Host {
         Ok(())
     }
 
+    /// Under `skelpy dev`, the program swapped for another, on the same log and with the windows as they are: this world
+    /// lets go of the log and `open` opens it with the new one, as a new version that takes a log over does; and each
+    /// window says again where it is and what it holds, as when it connects. When `open` fails, this program goes on.
+    pub(crate) fn swap(&mut self, open: impl FnOnce() -> Result<World, String>, holder: &str) -> Result<(), String> {
+        let log = self.opts.log.clone();
+        if log.is_some() {
+            self.let_go();
+        }
+        let mut world = match open().and_then(|world| world.announce(holder).map(|()| world)) {
+            Ok(world) => world,
+            Err(why) => {
+                if let Some(log) = log {
+                    self.resume(&log, holder)?;
+                }
+                return Err(why);
+            }
+        };
+        world.hold_commits();
+        world.ask_off_world();
+        world.carry_over(&mut self.world);
+        self.world = world;
+        self.swaps += 1;
+        // The calls that waited are gone with the program they were of: a window sends its own again.
+        self.waits.clear();
+        self.live.clear();
+        self.turn_from = None;
+        self.held = None;
+        if !self.mistake.is_empty() {
+            self.mistaken(String::new());
+        }
+        for name in self.order.clone() {
+            if let Some(window) = self.windows.get_mut(&name) {
+                window.behind = true;
+                let token = window.token.clone();
+                self.world.bind(&name, &token);
+            }
+        }
+        self.say_again();
+        Ok(())
+    }
+
+    /// Each window asked to say again where it is, as when it connects, which has it load a page that changed.
+    pub(crate) fn say_again(&mut self) {
+        self.send_all(&record(vec![("k", Value::text("again"))]));
+    }
+
+    /// Under `skelpy dev`, what is wrong with the program as it is written now, shown in every window until it is
+    /// mended, which nothing says.
+    pub(crate) fn mistaken(&mut self, said: String) {
+        self.mistake = said;
+        self.send_all(&mistaken(&self.mistake));
+    }
+
+    fn send_all(&mut self, value: &Value) {
+        for name in self.order.clone() {
+            self.send(&name, value);
+        }
+    }
+
     /// Every window closed, to connect again to the new version that took the log.
     pub(crate) fn close_all(&mut self) {
         for window in self.windows.values() {
@@ -1016,6 +1099,10 @@ fn framed(world: &World, value: &Value, slow: bool) -> Out {
         value
     };
     codec::encode(value).map_or(Out::Close(1009, ""), Out::Frame)
+}
+
+fn mistaken(said: &str) -> Value {
+    record(vec![("k", Value::text("mistake")), ("said", Value::text(said))])
 }
 
 // A snapshot with how the window moved, for its browser's history: `push` an address after the one it is at, `back`

@@ -2,7 +2,10 @@
 
 use crate::End;
 use crate::args::{Kind, Parsed, Usage, flag_value};
-use crate::check::{compiled, entry_of};
+use crate::check::{Wrong, compiled_from, entry_of, folder_of};
+use crate::watch::{Seen, Watched};
+use skelpy_core::check::program::Program;
+use skelpy_core::package::Tree;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::zones::{Zone, read_instant};
 use skelpy_runtime::disk::DiskTree;
@@ -11,9 +14,10 @@ use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
 use skelpy_runtime::world::{Dev, Ids, World};
 use skelpy_server::hand::ask_holder;
-use skelpy_server::{Cluster, Files, Options, TlsFiles, serve};
+use skelpy_server::{Cluster, Files, Options, Running, TlsFiles, serve};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Runs `skelpy dev`.
 pub fn run(args: &Parsed) -> End {
@@ -25,10 +29,13 @@ pub fn run(args: &Parsed) -> End {
         Ok(port) => port,
         Err(usage) => return End::Usage(usage),
     };
-    let prog = match compiled(&file, false) {
+    let tree = Watched::new(&folder_of(&file));
+    let prog = match compiled_from(&tree, &file, false) {
         Ok(prog) => Arc::new(prog),
-        Err(end) => return end,
+        Err(wrong) => return wrong.ends(),
     };
+    // The program's own look, which the server reads as it is served.
+    let _ = tree.read(LOOK);
     let log = format!("{file}.log");
     let operator_token = new_token();
     // `--at`: the state as it was at an instant, read from the log without taking it, and a world that runs nothing.
@@ -38,20 +45,14 @@ pub fn run(args: &Parsed) -> End {
                 "--at takes an instant such as 2026-12-05T10:00:00Z, and {text} is not one"
             )));
         };
-        // A program with no log yet is shown as it starts.
-        let read = if Path::new(&log).exists() {
-            World::reading(&prog, Path::new(&log))
-        } else {
-            Ok(World::new(prog.clone(), Ids::Random))
-        };
-        let mut world = match read {
+        let open: Open = Arc::new({
+            let (log, slow) = (log.clone(), args.has("--slow"));
+            move |prog| world_at(prog, &log, at, slow)
+        });
+        let world = match open(&prog) {
             Ok(world) => world,
-            Err(why) => return End::Failed(why.join("\n")),
+            Err(why) => return End::Failed(why),
         };
-        if let Err(why) = world.rewind(at) {
-            return End::Failed(why);
-        }
-        world.dev = Dev { causes: true, audits: true, slow: args.has("--slow") };
         // A world shown as it was at an instant runs nothing, so it is no node of a cluster: it sends and takes nothing.
         let opts = Options {
             file: Some(file.clone()),
@@ -63,7 +64,7 @@ pub fn run(args: &Parsed) -> End {
             operator_token,
             ..Options::default()
         };
-        return served(world, opts);
+        return served(world, opts, Some(Watch { file, seen: tree.seen(), check: None, open }));
     }
     let dir = folder_of(&file);
     let opts = Options {
@@ -79,23 +80,121 @@ pub fn run(args: &Parsed) -> End {
     // A path of the program's data, an SQLite file, is read beside its log, which `dev` keeps beside the program; and
     // the operator's keys, `{ "keys": [{ "id", "secret", "active" }] }`, for `skelpy call --remote`, are beside it too.
     // They are never in the program a server carries.
-    let started =
-        Started { data: dir.clone(), keys: dir.join("sky.operator.json"), take_over: args.has("--take-over") };
-    launch(&prog, opts, &started)
+    let started = Started {
+        data: dir.clone(),
+        keys: dir.join("sky.operator.json"),
+        take_over: args.has("--take-over"),
+        watched: Some((file, tree.seen())),
+    };
+    launch(&prog, opts, started)
+}
+
+// The stylesheet of a program, beside it.
+const LOOK: &str = "app.css";
+
+// A world of a program as its log was at an instant, read without taking the log; a program with no log yet is shown as
+// it starts.
+fn world_at(prog: &Arc<Program>, log: &str, at: i64, slow: bool) -> Result<World, String> {
+    let mut world = if Path::new(log).exists() {
+        World::reading(prog, Path::new(log)).map_err(|why| why.join("\n"))?
+    } else {
+        World::new(prog.clone(), Ids::Random)
+    };
+    world.rewind(at)?;
+    world.dev = Dev { causes: true, audits: true, slow };
+    Ok(world)
+}
+
+// How a program is opened on its log, again each time it changes.
+type Open = Arc<dyn Fn(&Arc<Program>) -> Result<World, String> + Send + Sync>;
+
+// A program watched while it is served: its file, what it was read from, what a change of it is held to before the one
+// that runs lets go of the log, and how it is opened.
+struct Watch {
+    file: String,
+    seen: Seen,
+    check: Option<Open>,
+    open: Open,
+}
+
+// How often the files are looked at, and how long a change is left to settle, as an editor that saves many files or a
+// tool that writes them one after another.
+const LOOKED_EVERY: Duration = Duration::from_millis(200);
+const SETTLED: Duration = Duration::from_millis(50);
+
+impl Watch {
+    // The program swapped each time what its files hold changes: one with a mistake is said, on the terminal and in the
+    // windows, and the one before goes on until it is mended.
+    fn follow(mut self, running: &Running) {
+        let look = folder_of(&self.file).join(LOOK);
+        // What the program that runs was read from, which one written back as it was is again.
+        let mut runs = self.seen.clone();
+        let mut wrong = false;
+        loop {
+            let began = Instant::now();
+            let holds = self.seen.holds();
+            // Looking at the files of a large program takes no more than a small part of the time.
+            std::thread::sleep(if holds { LOOKED_EVERY.max(began.elapsed() * 20) } else { SETTLED });
+            if holds {
+                continue;
+            }
+            let tree = Watched::new(&folder_of(&self.file));
+            let made = compiled_from(&tree, &self.file, false);
+            let _ = tree.read(LOOK);
+            self.seen = tree.seen();
+            let made = made.map(Arc::new).map_err(Wrong::said);
+            let done = made.and_then(|prog| {
+                if runs.same_but(&self.seen, &look) {
+                    return Ok(None);
+                }
+                if let Some(check) = &self.check {
+                    check(&prog)?;
+                }
+                let open = self.open.clone();
+                running.swap(move || open(&prog))?;
+                Ok(Some(()))
+            });
+            match done {
+                Ok(swapped) => {
+                    let restyled = runs.held(&look) != self.seen.held(&look);
+                    runs = self.seen.clone();
+                    if swapped.is_some() {
+                        println!("skelpy dev: {} changed, and runs as it is written", self.file);
+                    } else {
+                        if wrong {
+                            println!("skelpy dev: {} is as it runs", self.file);
+                            running.mistaken(String::new());
+                        }
+                        if restyled {
+                            running.say_again();
+                        }
+                    }
+                    wrong = false;
+                }
+                Err(said) => {
+                    eprintln!("{said}\nskelpy dev: the program before goes on until this is mended");
+                    running.mistaken(said);
+                    wrong = true;
+                }
+            }
+        }
+    }
 }
 
 /// What a server that runs is started with besides its options: the folder of its data, the file of the operator's
-/// keys, and whether it takes the place of the server that holds its log.
+/// keys, whether it takes the place of the server that holds its log, and, for `skelpy dev`, the program's file and
+/// what it was read from, which is watched.
 pub struct Started {
     pub data: std::path::PathBuf,
     pub keys: std::path::PathBuf,
     pub take_over: bool,
+    pub watched: Option<(String, Seen)>,
 }
 
 /// A program served on its log, as `skelpy dev` and a built server start one: a node of the cluster the environment
 /// names, or the server that takes over the log, or the one that opens it; with its clock started, until the process
 /// ends.
-pub fn launch(prog: &Arc<skelpy_core::check::program::Program>, mut opts: Options, started: &Started) -> End {
+pub fn launch(prog: &Arc<Program>, mut opts: Options, started: Started) -> End {
     let log = opts.log.clone().map(|log| log.to_string_lossy().into_owned()).unwrap_or_default();
     // The cluster this server is a node of, from the environment the operator gives it.
     let cluster = match Cluster::of_env(|name| std::env::var(name).ok()) {
@@ -111,42 +210,65 @@ pub fn launch(prog: &Arc<skelpy_core::check::program::Program>, mut opts: Option
         None if started.take_over => take_over(prog, &log, opts.port),
         None => open(prog, &log),
     };
-    let mut world = match opened {
+    let world = match opened {
         Ok(world) => world,
         Err(why) => return End::Failed(why),
     };
     // A built server is embedded, and says no cause: what a patch says of who called is for the one who writes.
-    world.dev = Dev { causes: !opts.embedded, audits: !opts.embedded, slow: opts.slow };
-    world.outside.data_dir.clone_from(&started.data);
-    match operator_keys(&started.keys) {
-        Ok(keys) => world.set_operator_keys(keys),
+    let dev = Dev { causes: !opts.embedded, audits: !opts.embedded, slow: opts.slow };
+    let ready = {
+        let (data, keys) = (started.data, started.keys);
+        move |mut world: World| -> Result<World, String> {
+            world.dev = dev;
+            world.outside.data_dir.clone_from(&data);
+            world.set_operator_keys(operator_keys(&keys)?);
+            world.start_clock(wall_clock);
+            Ok(world)
+        }
+    };
+    let world = match ready(world) {
+        Ok(world) => world,
         Err(why) => return End::Failed(why),
+    };
+    if cluster.is_some() && started.watched.is_some() {
+        eprintln!(
+            "skelpy dev: a node of a cluster runs the program it was started with: stop it and start it to run another"
+        );
     }
-    world.start_clock(wall_clock);
+    let watch = started.watched.filter(|_| cluster.is_none()).map(|(file, seen)| {
+        let (looked, opened) = (log.clone(), log);
+        Watch {
+            file,
+            seen,
+            // What the log holds that the program would lose is said before the one that runs lets go of the log.
+            check: Some(Arc::new(move |prog| World::reading(prog, Path::new(&looked)).map_err(|why| why.join("\n")))),
+            open: Arc::new(move |prog| ready(open(prog, &opened)?)),
+        }
+    });
     opts.cluster = cluster;
-    served(world, opts)
+    served(world, opts, watch)
 }
 
-// The folder of a program's file, `.` for one named alone.
-fn folder_of(file: &str) -> std::path::PathBuf {
-    Path::new(file)
-        .parent()
-        .map(Path::to_path_buf)
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or_else(|| ".".into())
-}
-
-// The world served, with TLS when the deployment gives a certificate, until the process ends.
-fn served(world: World, mut opts: Options) -> End {
+// The world served, with TLS when the deployment gives a certificate, until the process ends, its program watched when
+// it is written meanwhile.
+fn served(world: World, mut opts: Options, watch: Option<Watch>) -> End {
     opts.tls = match TlsFiles::of_env(|name| std::env::var(name).ok()) {
         Ok(tls) => tls,
         Err(why) => return End::Failed(why),
     };
     opts.trust_proxy = std::env::var("SKELPY_TRUST_PROXY").is_ok_and(|said| said == "1");
-    match serve(world, opts) {
-        Ok(server) => server.wait(),
-        Err(why) => End::Failed(why),
+    let server = match serve(world, opts) {
+        Ok(server) => server,
+        Err(why) => return End::Failed(why),
+    };
+    if let Some(watch) = watch {
+        let running = server.running();
+        let watching = std::thread::Builder::new().name("skelpy-watch".into()).stack_size(skelpy_runtime::THREAD_STACK);
+        if let Err(why) = watching.spawn(move || watch.follow(&running)) {
+            return End::Failed(format!("no thread to watch the program on: {why}"));
+        }
     }
+    server.wait()
 }
 
 // The zone of this machine, by its name, as the system says it: `TZ`, or where `/etc/localtime` leads; UTC else.
@@ -177,12 +299,12 @@ pub fn port_of(args: &Parsed) -> Result<u16, Usage> {
     Ok(given.parse().unwrap_or(4173))
 }
 
-fn open(prog: &Arc<skelpy_core::check::program::Program>, log: &str) -> Result<World, String> {
+fn open(prog: &Arc<Program>, log: &str) -> Result<World, String> {
     World::open(prog, Path::new(log), Ids::Random).map_err(|why| why.join("\n"))
 }
 
 // A node of a cluster on its log, whose rows are checked against the list of nodes: a node does not move rows.
-fn open_node(prog: &Arc<skelpy_core::check::program::Program>, log: &str, cluster: &Cluster) -> Result<World, String> {
+fn open_node(prog: &Arc<Program>, log: &str, cluster: &Cluster) -> Result<World, String> {
     let placed = Arc::new(cluster.placed(prog)?);
     let world = World::open_node(prog, Path::new(log), Ids::Random, placed).map_err(|why| why.join("\n"))?;
     match world.misplaced() {
@@ -197,7 +319,7 @@ fn open_node(prog: &Arc<skelpy_core::check::program::Program>, log: &str, cluste
 // log as it is, given the log by the old one once that one has answered what it was asked, and on the same port. A
 // version that would lose something of the log stops before the old one knows of it, and one that cannot open the log
 // gives it back, so the old one goes on. With no server holding the log, it starts as any server does.
-fn take_over(prog: &Arc<skelpy_core::check::program::Program>, log: &str, port: u16) -> Result<World, String> {
+fn take_over(prog: &Arc<Program>, log: &str, port: u16) -> Result<World, String> {
     let Some(held) = holder(Path::new(log)) else { return open(prog, log) };
     let pid = held.pid;
     let (Some(control), Some(token), Some(held_port)) = (held.control, held.token, held.port) else {

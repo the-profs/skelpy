@@ -27,6 +27,7 @@ mod security;
 mod surface;
 mod test;
 mod views;
+mod watch;
 mod why;
 
 use args::{COMMANDS, Usage, command, parse_args, usage, usage_of};

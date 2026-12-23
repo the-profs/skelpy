@@ -32,6 +32,10 @@ A call a window made during the hand-over is answered by the new server: the win
 
 A window says, when it connects, which version of the program and of the page it was drawn with. A window of the same version is brought up to date with a patch, as today. A window of another version is sent its screen whole, with the new views, and the values it had set there are put back, each where the new screen keeps one of its kind; a value the new screen does not keep is dropped. A window whose screen the new version no longer has, or no longer lets it open, goes to the first screen, as at an address that names no screen, and the address bar says so. A page whose runtime, stylesheets, or fonts changed is loaded again by the window itself, keeping in the browser's session the address and the values it had set, which it gives the new page.
 
+## A program written while it runs
+
+`skelpy dev` does the same in one process each time a file of its program changes ([reference](../reference.md#modules)): the new program is compiled and run through the check, the world that runs lets go of the log, and the new one opens it, or gives it back. The sockets stay open: each window is asked to say again what it says when it connects, `again`, so it is brought to the new program by the same steps, and what it sent the program before and was not answered it sends again. A program with a mistake, or one the check refuses, is said in the terminal and in every window, `mistake`, and the one before goes on. The files are looked at by their size and the time they were written, five times a second: each system has its own way to be told of a change, a library that wraps them is a dependency larger than what it saves here, and asking a hundred files costs a tenth of a millisecond. A file written less than two and a half seconds before it was read is read again until it is older, since a file system may tell two writes apart by no less.
+
 ## Many nodes
 
 A cluster is updated node by node, after this, with its own design: two versions of a program then run side by side for a while, and what one sends the other must mean the same to both.

@@ -184,7 +184,7 @@ A package is built of modules as a program is. Its manifest names its entry file
 - A name that is not reached says why, and how to reach it: `taxed is private to orders.sky`, `Invoice is in billing.invoices, which this file does not import (import billing.invoices { Invoice })`, `billing.internal.tax is internal to billing`.
 - `skelpy check` takes a folder and checks the program in it.
 - `skelpy graph` prints the modules and who imports whom.
-- `skelpy dev` reloads when any file of the program changes, and a built server carries every file of the program, as it carries packages today.
+- `skelpy dev` runs the program as its files are written, looking at each file it read by its size and the time it was written and reading again what may have changed, on every system without a library of its own, and a built server carries every file of the program, as it carries packages today.
 - The editor support goes to the definition across files and lists a module's exports.
 
 ## What is not proposed
