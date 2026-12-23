@@ -890,7 +890,7 @@ impl World {
         }
         // A log whose header does not say a record's fields, as one written before they were kept, has its rows of it held
         // to the record as they are read; and so does one that holds rows at a version after the header's, whose fields
-        // it does not say, as a build before 0.7 left it.
+        // it does not say, as a build before format 6 left it.
         let versions = events
             .iter()
             .flat_map(|event| event.schema.iter().map(|(name, version)| (name.as_str(), *version)))

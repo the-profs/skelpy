@@ -284,7 +284,7 @@ impl Store {
         let archive = open_archive(dir, &root, reading, salt.as_deref())?;
         let mut segments = begun_segments(dir, reading.looks())?;
         if segments.is_empty() {
-            // A build before 0.7 wrote the root of a new store before its first segment, and a stop left it so.
+            // A build before format 6 wrote the root of a new store before its first segment, and a stop left it so.
             let written = archive.is_some() || !matches!(root.field("seq"), Some(Value::Int(0)));
             if written || reading.looks() {
                 return damage(format!("{} has no segment", dir.display()));
@@ -1679,7 +1679,7 @@ fn unbegun(dir: &Path) -> Result<(), Trouble> {
     Ok(())
 }
 
-// The segments of a store but one a build before 0.7 had begun when it stopped, shorter than its head, which holds no
+// The segments of a store but one a build before format 6 had begun when it stopped, shorter than its head, which holds no
 // frame: it is taken away, but from a log only looked at, and the one before it is the last.
 fn begun_segments(dir: &Path, looks: bool) -> Result<Vec<Segment>, Trouble> {
     let mut segments = segments_of(dir)?;

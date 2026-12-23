@@ -189,7 +189,7 @@ fn rows_at_a_version_after_the_one_the_root_says_are_held_to_their_record() {
     done(&mut opened(FIRST, &log).expect("made"), "add", vec![Value::Int(1)]);
     let earlier = std::fs::read(log.join("root")).expect("the root");
     done(&mut opened(&second("city: Text", "city: \"Roma\""), &log).expect("a step"), "add", vec![Value::Int(2)]);
-    // As a build before 0.7 left it: the root still says the first version, which an event is past.
+    // As a build before format 6 left it: the root still says the first version, which an event is past.
     std::fs::write(log.join("root"), earlier).expect("the root as it was");
     let why = opened(&second("tax: Int", "tax: 22"), &log).err().expect("refused");
     assert!(why.contains("a row of Item in the log is not a Item of the program"), "{why}");
