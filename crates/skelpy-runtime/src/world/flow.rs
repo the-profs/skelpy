@@ -5,16 +5,18 @@
 
 use super::compile::Compiled;
 use super::tenant::kept;
+use skelpy_core::check::draws::{Around, Draw, Draws};
 use skelpy_core::check::program::{Program, Total};
-use skelpy_core::check::walk::{each_ui, free_names};
+use skelpy_core::check::walk::{free_names, walk_ui};
 use skelpy_core::eval::code::Code;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{Global, Hooks, Names, Stop};
-use skelpy_core::map::Map;
-use skelpy_core::syntax::ast::{self, Expr, ExprKind, Ui, UiKind};
+use skelpy_core::map::{Map, Set};
+use skelpy_core::syntax::ast::{self, Expr, ExprKind};
 use skelpy_core::value::order::{SortKey, sort_key};
 use skelpy_core::value::personal::holds_personal;
 use skelpy_core::value::{Personal, Rec, Value};
+use skelpy_core::wire::rows_name;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -133,15 +135,51 @@ pub(crate) struct FlowCode {
     pub(crate) tags: Vec<String>,
 }
 
-/// A screen, as windows read it: each name it keeps and its start, over the window's names, its flows and the
-/// arguments it gives each, and its totals.
+/// The rows of a flow a screen draws, as windows read them (`check::draws`).
+#[derive(Debug)]
+pub(crate) struct DrawCode {
+    /// The name the window holds them by, or that its names for them start with.
+    pub(crate) name: Arc<str>,
+    /// The flow, by its place.
+    pub(crate) flow: usize,
+    pub(crate) args: Vec<usize>,
+    /// The arguments that read a row the node is drawn inside, and what gives those rows, the outermost first.
+    pub(crate) by: Vec<usize>,
+    pub(crate) around: Vec<AroundCode>,
+    /// The draws whose rows its arguments read: those it is drawn inside, and those of a flow named alone.
+    pub(crate) needs: Vec<usize>,
+    /// The names its arguments read besides.
+    pub(crate) reads: Vec<String>,
+    /// Whether the rows are the same for every window at the same place: nothing of who is looking is read.
+    pub(crate) same: bool,
+}
+
+/// What gives a name the arguments of a flow read.
+#[derive(Debug)]
+pub(crate) enum AroundCode {
+    /// Each row of a draw, by its place.
+    Rows { item: Arc<str>, draw: usize },
+    /// Each item of a list.
+    Items { item: Arc<str>, list: usize },
+    /// What a condition found.
+    Found { name: Arc<str>, cond: usize },
+}
+
+/// Whether something holds of a draw, or of one whose rows its arguments read.
+pub(crate) fn reaches(draws: &[DrawCode], at: usize, holds: &dyn Fn(&DrawCode) -> bool) -> bool {
+    holds(&draws[at]) || draws[at].needs.iter().any(|one| reaches(draws, *one, holds))
+}
+
+/// A screen, as windows read it: each name it keeps and its start, over the window's names, the rows it draws,
+/// and its totals.
 #[derive(Debug, Default)]
 pub(crate) struct ScreenWindow {
     pub(crate) locals: Vec<(Arc<str>, usize)>,
     pub(crate) presence: Vec<(Arc<str>, usize, bool)>,
-    pub(crate) calls: Vec<(Arc<str>, Vec<usize>)>,
-    /// The names the arguments of each flow it draws read, by the flow, in the order of `calls`.
-    pub(crate) call_reads: Vec<Vec<String>>,
+    /// What it reads of `presence`, `count` or the name of one, or nothing when it reads it whole.
+    pub(crate) presence_read: Option<BTreeSet<String>>,
+    /// Each draw after those whose rows its arguments read.
+    pub(crate) draws: Vec<DrawCode>,
     pub(crate) totals: Vec<(usize, usize)>,
     /// The shared names its conditions read, which a window in an organisation reads of its organisation alone.
     pub(crate) condition_reads: Vec<String>,
@@ -301,6 +339,63 @@ fn flow_code(prog: &Program, code: &mut Code, decl: &ast::Flow) -> FlowCode {
     }
 }
 
+// A draw of a flow that takes arguments, among all the screen's and after `made`, those its arguments may read rows of.
+fn draw_code(
+    code: &mut Code,
+    drawn: &[Draw],
+    draw: &Draw,
+    flow: usize,
+    flows: &[FlowCode],
+    made: &[DrawCode],
+) -> DrawCode {
+    let none = BTreeSet::new();
+    let mut names: Vec<String> = draw.args.iter().flat_map(|arg| free_names(arg, &none)).collect();
+    let around: Vec<AroundCode> = draw
+        .around
+        .iter()
+        .map(|one| match one {
+            Around::Rows { item, draw } => {
+                let name = &drawn[*draw].name;
+                let draw = made.iter().position(|held| *held.name == **name).unwrap_or(0);
+                AroundCode::Rows { item: (*item).into(), draw }
+            }
+            Around::Items { item, source } => {
+                names.extend(free_names(source, &none));
+                AroundCode::Items { item: (*item).into(), list: code.add(source, &[]) }
+            }
+            Around::Found { name, cond } => {
+                names.extend(free_names(cond, &none));
+                AroundCode::Found { name: (*name).into(), cond: code.add_bound(cond, &[]) }
+            }
+        })
+        .collect();
+    let mut needs: Vec<usize> = Vec::new();
+    for one in &around {
+        let (given, inside) = match one {
+            AroundCode::Rows { item, draw } => (item, Some(*draw)),
+            AroundCode::Items { item, .. } | AroundCode::Found { name: item, .. } => (item, None),
+        };
+        names.retain(|name| **given != **name);
+        needs.extend(inside);
+    }
+    names.retain(|name| {
+        let of = made.iter().position(|held| *held.name == **name);
+        needs.extend(of);
+        of.is_none()
+    });
+    let same = names.is_empty() && needs.iter().all(|at| made[*at].same) && same_for_all(&flows[flow]);
+    DrawCode {
+        name: draw.name.as_str().into(),
+        flow,
+        args: draw.args.iter().map(|arg| code.add(arg, &[])).collect(),
+        by: draw.by.clone(),
+        around,
+        needs,
+        reads: names,
+        same,
+    }
+}
+
 fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &[FlowCode]) -> ScreenWindow {
     let mut out = ScreenWindow::default();
     for stmt in &screen.locals {
@@ -313,29 +408,40 @@ fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &
             out.presence.push((name.as_str().into(), code.add(expr, &[]), *across));
         }
     }
-    // The flows the screen draws, each with the arguments of the last node that draws it.
-    let mut calls: Vec<(Arc<str>, Vec<Expr>)> = Vec::new();
-    each_ui(&screen.ui, &mut |node: &Ui| {
-        if let UiKind::For { head, .. } = &node.kind
-            && !head.flow.is_empty()
-        {
-            match calls.iter_mut().find(|(name, _)| **name == *head.flow) {
-                Some(slot) => slot.1.clone_from(&head.args),
-                None => calls.push((head.flow.as_str().into(), head.args.clone())),
-            }
+    out.presence_read = presence_read(screen);
+    let reads = prog.reads.get(&screen.name);
+    let drawn = Draws::of(&screen.ui).list;
+    // The flows without arguments first, whose rows the arguments of the others may read, among them each the screen
+    // reads by its name alone, in a value; and then the others, each after those it is drawn inside.
+    for (at, flow) in flows.iter().enumerate() {
+        if flow.decl.params.is_empty() && reads.is_some_and(|reads| reads.contains(&flow.name)) {
+            out.draws.push(DrawCode {
+                name: flow.name.clone(),
+                flow: at,
+                args: Vec::new(),
+                by: Vec::new(),
+                around: Vec::new(),
+                needs: Vec::new(),
+                reads: Vec::new(),
+                same: same_for_all(flow),
+            });
         }
-    });
-    out.call_reads =
-        calls.iter().map(|(_, args)| args.iter().flat_map(|arg| free_names(arg, &BTreeSet::new())).collect()).collect();
-    out.calls =
-        calls.into_iter().map(|(name, args)| (name, args.iter().map(|arg| code.add(arg, &[])).collect())).collect();
+    }
+    for draw in &drawn {
+        let given = |at: &usize| !flows[*at].decl.params.is_empty();
+        if let Some(flow) = flows.iter().position(|flow| *flow.name == *draw.flow).filter(given) {
+            out.draws.push(draw_code(code, &drawn, draw, flow, flows, &out.draws));
+        }
+    }
+    if out.draws.iter().any(|draw| flows[draw.flow].names.iter().any(|name| name == "presence")) {
+        out.presence_read = None;
+    }
     for (at, total) in prog.totals.values().enumerate() {
         if total.screen == screen.name {
             out.totals.push((at, code.add(&total.expr, &[])));
         }
     }
     // The shared names the conditions of a screen's flows read, and the rows of a relation its views show a field to.
-    let reads = prog.reads.get(&screen.name);
     for flow in flows {
         if !reads.is_some_and(|reads| reads.contains(&flow.name)) {
             continue;
@@ -354,6 +460,83 @@ fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &
         }
     }
     out
+}
+
+// What a screen reads of its `presence`: the fields it names, or none when it reads it whole.
+fn presence_read(screen: &ast::Screen) -> Option<BTreeSet<String>> {
+    let is_presence = |e: &Expr| matches!(&e.kind, ExprKind::Name(name) if name == "presence");
+    let (mut fields, mut named) = (BTreeSet::new(), 0);
+    let mut whole = 0;
+    walk_ui(&screen.ui, &mut |e| {
+        if let ExprKind::Field { a, name, .. } = &e.kind
+            && is_presence(a)
+        {
+            fields.insert(name.clone());
+            named += 1;
+        }
+        whole += usize::from(is_presence(e));
+    });
+    (whole == named).then_some(fields)
+}
+
+/// The rows of a draw for a window: the name it holds them by, and the arguments of the flow.
+pub(crate) type Given = (Arc<str>, Vec<Value>);
+
+/// The rows a draw is made of for a window: the name the window holds each by, and the arguments of its flow, once for
+/// each value of the arguments that read a row, in the order of those rows. The rows of the draws it is inside are in
+/// `env` already, as the window sees them.
+pub(crate) fn given(r: &mut Reader, draws: &[DrawCode], at: usize, env: &Env) -> Result<Vec<Given>, Stop> {
+    let (c, draw) = (r.c, &draws[at]);
+    let run = |r: &mut Reader, funcs: &[usize], over: &[(Arc<str>, Value)]| -> Result<Vec<Value>, Stop> {
+        funcs.iter().map(|func| r.run(*func, Vec::new(), &Scope { c, env, over })).collect()
+    };
+    if draw.by.is_empty() {
+        return Ok(vec![(draw.name.clone(), run(r, &draw.args, &[])?)]);
+    }
+    let mut places: Vec<Vec<(Arc<str>, Value)>> = vec![Vec::new()];
+    for one in &draw.around {
+        let mut next = Vec::new();
+        for place in places {
+            let (item, rows) = match one {
+                AroundCode::Rows { item, draw } => {
+                    let outer = &draws[*draw];
+                    let held = if outer.by.is_empty() {
+                        env.get(c, &outer.name)
+                    } else {
+                        let by: Vec<usize> = outer.by.iter().map(|at| outer.args[*at]).collect();
+                        env.get(c, &rows_name(&outer.name, &run(r, &by, &place)?))
+                    };
+                    (item, held.map(Value::items).cloned().unwrap_or_default())
+                }
+                AroundCode::Items { item, list } => {
+                    (item, r.run(*list, Vec::new(), &Scope { c, env, over: &place })?.items().clone())
+                }
+                AroundCode::Found { name, cond } => {
+                    let mut binds = Vec::new();
+                    let names = Scope { c, env, over: &place };
+                    r.machine.run_bound(&c.window.code, *cond, [], &mut WindowHooks(r.prog), &names, &mut binds)?;
+                    (name, binds.into_iter().take(1).collect())
+                }
+            };
+            for row in rows.iter() {
+                let mut place = place.clone();
+                place.push((item.clone(), row.clone()));
+                next.push(place);
+            }
+        }
+        places = next;
+    }
+    let mut out: Vec<Given> = Vec::new();
+    let mut seen: Set<Arc<str>> = Set::default();
+    for place in places {
+        let args = run(r, &draw.args, &place)?;
+        let by: Vec<Value> = draw.by.iter().map(|at| args[*at].clone()).collect();
+        let name: Arc<str> = rows_name(&draw.name, &by).into();
+        if seen.insert(name.clone()) {
+            out.push((name, args));
+        }
+    }
+    Ok(out)
 }
 
 /// What works out what a window reads: a machine, and the program with its code.
@@ -836,12 +1019,12 @@ fn tied_to(prog: &Program, c: &Compiled, name: &str, id: Option<&Value>, env: &E
     out
 }
 
-/// The flows a screen reads whose rows are the same for every window: no parameters, and conditions that read the row
-/// alone, not who is looking.
+/// Whether the rows of a flow are the same for every window that gives it the same arguments: its conditions read the
+/// row and the arguments alone, not who is looking.
 pub(crate) fn same_for_all(flow: &FlowCode) -> bool {
-    flow.decl.params.is_empty()
-        && flow
-            .names
-            .iter()
-            .all(|name| name != "caller" && flow.fields.as_ref().is_some_and(|fields| fields.contains(name)))
+    let of_flow = |name: &str| {
+        flow.fields.as_ref().is_some_and(|fields| fields.contains(name))
+            || flow.decl.params.iter().any(|param| param.name == name)
+    };
+    flow.names.iter().all(|name| name != "caller" && of_flow(name))
 }

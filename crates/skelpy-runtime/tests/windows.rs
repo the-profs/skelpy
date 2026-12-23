@@ -209,6 +209,10 @@ fn a_window_of_a_long_collection_is_the_window_read_row_by_row() {
 // windows whole. Commits sent to every window at once, a value typed that one flow reads, and scrolls.
 
 fn compiled(name: &str, app: &str, page: &str) -> Arc<Program> {
+    compiled_views(name, app, &[("Page", page)])
+}
+
+fn compiled_views(name: &str, app: &str, views: &[(&str, &str)]) -> Arc<Program> {
     // A folder of its own for each program, as the tests run at once.
     static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -217,7 +221,9 @@ fn compiled(name: &str, app: &str, page: &str) -> Arc<Program> {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#).unwrap();
     std::fs::write(dir.join("app.sky"), app).unwrap();
-    std::fs::write(dir.join("Page.skyview"), page).unwrap();
+    for (view, text) in views {
+        std::fs::write(dir.join(format!("{view}.skyview")), text).unwrap();
+    }
     let source = skelpy_core::syntax::lexer::read_source(app);
     let tree = skelpy_runtime::disk::DiskTree::new(dir.clone());
     let prog = match skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0 {
@@ -542,4 +548,296 @@ fn a_window_sent_no_rows_of_a_flow_yet_is_sent_them_whole() {
     let patch = world.snapshot("again", false).unwrap();
     let up = patch.field("changed").and_then(|changed| changed.field("up")).expect("up is sent");
     assert!(!is_delta(up) && up.items().len() == 11, "{}", up.show());
+}
+
+const SLOTS: &str = "record Slot {
+  id: Id
+  title: Text
+  on: Text
+  owner: Id
+}
+export view Row(Slot) {
+  allow anyone
+  id
+  title
+  on
+}
+export shared slots: List[Slot] = []
+export flow by_day(slots, day: Text) as Row limit 50 where on == day sort title
+export flow all(slots) as Row limit 5 sort title
+export flow mine(slots) as Row limit 5 where owner == caller sort title
+export effect put(title: Text, day: Text) {
+  allow anyone
+  let id = Id.new()
+  slots[id] <- Slot { id: id, title: title, on: day, owner: caller }
+}
+export effect take_out(id: Id) {
+  allow anyone
+  drop slots[id]
+}
+export effect name_it(text: Text) {
+  allow anyone
+  q = text
+}
+export shared rung = 0
+export effect ring() {
+  allow anyone
+  rung <- rung + 1
+}
+";
+
+// The titles of the rows a window was sent under each name.
+fn titles(env: &Value, name: &str) -> Option<Vec<String>> {
+    env.field(name).map(|rows| rows.items().iter().map(|row| field_text(row, "title")).collect())
+}
+
+fn page(body: &str) -> String {
+    format!(
+        "<skelpy setup screen home>\n  import app\n  local q = \"\"\n  presence typing = false\n</skelpy>\n\n<template>\n  <main>\n{body}\n  </main>\n</template>\n"
+    )
+}
+
+fn puts(world: &mut World, rows: &[(&str, &str)]) {
+    for (title, day) in rows {
+        assert!(world.call("put", "w", vec![Value::text(*title), Value::text(*day)], None).ok());
+    }
+}
+
+#[test]
+fn a_flow_drawn_with_other_arguments_has_rows_of_its_own_for_each() {
+    let body = "    <p s-for=\"r in app.by_day('mon') key r.id\">{r.title}</p>\n    <p s-for=\"r in app.by_day('tue') key r.id\">{r.title}</p>\n    <b s-for=\"r in app.by_day('mon') key r.id\">{r.title}</b>\n";
+    let mut world = World::new(compiled("twice", SLOTS, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("w", None);
+    puts(&mut world, &[("a", "mon"), ("b", "tue")]);
+    let sent = world.snapshot("w", true).unwrap();
+    let env = sent.field("env").unwrap();
+    assert_eq!(titles(env, "by_day"), Some(vec!["a".into()]));
+    assert_eq!(titles(env, "by_day@2"), Some(vec!["b".into()]));
+    // The same arguments are the same rows, and a change is sent of the rows it reached.
+    assert_eq!(titles(env, "by_day@3"), None);
+    puts(&mut world, &[("c", "tue")]);
+    let patch = world.snapshot("w", false).unwrap();
+    let changed = patch.field("changed").unwrap();
+    assert!(changed.field("by_day").is_none() && changed.field("by_day@2").is_some(), "{changed:?}");
+}
+
+#[test]
+fn a_flow_drawn_in_each_row_of_another_has_the_rows_of_each_and_lets_go_of_those_of_a_row_that_goes() {
+    use skelpy_core::wire::rows_name;
+    let body = "    <ul><li s-for=\"o in app.all key o.id\">{o.title}<b s-for=\"r in app.by_day(o.on) key r.id\">{r.title}</b></li></ul>\n";
+    let mut world = World::new(compiled("inside", SLOTS, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("w", None);
+    puts(&mut world, &[("a", "mon"), ("b", "tue"), ("c", "tue")]);
+    let (mon, tue) = (rows_name("by_day", &[Value::text("mon")]), rows_name("by_day", &[Value::text("tue")]));
+    let sent = world.snapshot("w", true).unwrap();
+    let env = sent.field("env").unwrap();
+    assert_eq!(titles(env, &mon), Some(vec!["a".into()]));
+    assert_eq!(titles(env, &tue), Some(vec!["b".into(), "c".into()]));
+    // A window that scrolls the rows of one row moves those alone.
+    world.set_scroll("w", &tue, 1).unwrap();
+    let patch = world.snapshot("w", false).unwrap();
+    assert!(patch.field("changed").unwrap().field(&mon).is_none());
+    let gone = world.read("slots").unwrap().items().iter().next().unwrap().field("id").unwrap().clone();
+    assert!(world.call("take_out", "w", vec![gone], None).ok());
+    let patch = world.snapshot("w", false).unwrap();
+    let changed = patch.field("changed").unwrap();
+    assert_eq!(changed.field(&mon), Some(&Value::None));
+    assert!(changed.field(&tue).is_none());
+}
+
+#[test]
+fn a_window_that_reads_its_own_rows_in_a_value_alone_is_not_sent_another_s() {
+    let body = "    <p s-if=\"first(app.mine) { r in true } is some(r)\">{r.title}</p>\n";
+    let mut world = World::new(compiled("mine", SLOTS, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    for name in ["w", "x"] {
+        world.session(name, None);
+        world.snapshot(name, true).unwrap();
+    }
+    puts(&mut world, &[("a", "mon")]);
+    let sent = world.fanout(|world| ["w", "x"].map(|name| world.snapshot(name, false).unwrap()));
+    assert!(sent[0].field("changed").unwrap().field("mine").is_some());
+    assert!(sent[1].field("changed").unwrap().field("mine").is_none(), "{:?}", sent[1]);
+}
+
+#[test]
+fn a_window_shown_again_is_sent_nothing_when_nothing_changed_and_what_was_set_meanwhile() {
+    let body = "    <p s-for=\"r in app.all key r.id\">{r.title}</p>\n";
+    let mut world = World::new(compiled("shown", SLOTS, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("w", None);
+    puts(&mut world, &[("a", "mon")]);
+    world.snapshot("w", true).unwrap();
+    world.suspend("w");
+    assert_eq!(world.resume("w").unwrap(), None);
+    // An effect that sets a value of the window and commits nothing is told to the window alone.
+    assert!(world.call("name_it", "w", vec![Value::text("typed")], None).ok());
+    assert!(world.has_own("w"));
+    let patch = world.snapshot("w", false).unwrap();
+    assert_eq!(patch.field("changed").unwrap().field("q"), Some(&Value::text("typed")));
+    assert!(!world.has_own("w"));
+}
+
+#[test]
+fn a_window_knows_what_it_holds_of_a_presence_another_window_holds_true() {
+    let body = "    <p s-if=\"typing\">typing, {presence.count} of {count(app.all) { r in true }}</p>\n";
+    let mut world = World::new(compiled("presence", SLOTS, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    for name in ["w", "x"] {
+        world.session(name, None);
+    }
+    world.set_local("x", "typing", Value::Bool(true)).unwrap();
+    let sent = world.snapshot("w", true).unwrap();
+    assert_eq!(sent.field("env").unwrap().field("typing"), Some(&Value::Bool(true)));
+    assert_eq!(sent.field("own").unwrap().field("typing"), Some(&Value::Bool(false)));
+    // Only what the screen reads of `presence` is sent.
+    let presence = sent.field("env").unwrap().field("presence").unwrap();
+    assert_eq!((presence.field("count"), presence.field("typing")), (Some(&Value::Int(2)), None));
+    let theirs = world.snapshot("x", true).unwrap();
+    assert!(theirs.field("own").is_none());
+    assert_eq!(theirs.field("keeps").map(|names| names.items().len()), Some(2));
+}
+
+#[test]
+fn a_flow_is_drawn_for_each_item_of_a_list_the_view_writes_and_for_what_a_condition_finds() {
+    use skelpy_core::wire::rows_name;
+    let body = "    <ul><li s-for=\"d in ['mon', 'tue']\"><b s-for=\"r in app.by_day(d) key r.id\">{r.title}</b></li></ul>\n    <p s-if=\"first(app.all) { r in true } is some(f)\"><i s-for=\"r in app.by_day(f.on) key r.id\">{r.title}</i></p>\n";
+    let mut world = World::new(compiled("days", SLOTS, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("w", None);
+    puts(&mut world, &[("a", "mon"), ("b", "tue"), ("c", "wed")]);
+    let sent = world.snapshot("w", true).unwrap();
+    let env = sent.field("env").unwrap();
+    assert_eq!(titles(env, &rows_name("by_day", &[Value::text("tue")])), Some(vec!["b".into()]));
+    assert_eq!(titles(env, &rows_name("by_day", &[Value::text("wed")])), None);
+    assert_eq!(titles(env, &rows_name("by_day@2", &[Value::text("mon")])), Some(vec!["a".into()]));
+}
+
+const COMPANIES: &str = "record Company {
+  id: Id
+  name: Text
+}
+record Member {
+  id: Id
+  person: Id
+}
+export shared companies: List[Company] = []
+export shared members: List[Member] = []
+tenant Company members Member
+export effect found(name: Text) -> Id outside tenant {
+  allow anyone
+  let company = Id.new()
+  companies[company] <- Company { id: company, name: name }
+  let member = Id.new()
+  members[member] <- Member { id: member, person: caller, company: company }
+  company
+}
+export shared notes = 0
+";
+
+#[test]
+fn a_window_sees_who_is_on_its_screen_in_its_own_organisation_alone() {
+    let home =
+        "<skelpy setup screen home>\n  outside tenant\n</skelpy>\n\n<template>\n  <main>home</main>\n</template>\n";
+    let screen = "<skelpy setup screen>\n  import app { notes }\n  presence typing = false\n  presence at = 0 across\n</skelpy>\n\n<template>\n  <main>{presence.count} {typing} {presence.at.length()} {notes}</main>\n</template>\n";
+    let mut world =
+        World::new(compiled_views("companies", COMPANIES, &[("Home", home), ("Page", screen)]), Ids::Seeded(5));
+    world.logs.echo = false;
+    for name in ["anna", "bruno"] {
+        world.session(name, None);
+        let company = match world.call("found", name, vec![Value::text(name)], None) {
+            skelpy_runtime::world::Outcome::Done(company) => company,
+            other => panic!("{other:?}"),
+        };
+        assert!(world.go(name, "Page", Vec::new(), true, Some(company)).unwrap());
+    }
+    world.set_local("bruno", "typing", Value::Bool(true)).unwrap();
+    let sent = world.snapshot("anna", true).unwrap();
+    let env = sent.field("env").unwrap();
+    assert_eq!(env.field("typing"), Some(&Value::Bool(false)));
+    let presence = env.field("presence").unwrap();
+    assert_eq!(presence.field("count"), Some(&Value::Int(1)));
+    assert_eq!(presence.field("at").map(|at| at.items().len()), Some(0));
+}
+
+#[test]
+fn a_window_is_sent_the_totals_its_screen_reads_and_each_again_when_it_changes() {
+    let body = "    <p>{count(app.all) { r in true }} and {count(app.mine) { r in true where r.on == q }}</p>\n";
+    let mut world = World::new(compiled("totals", SLOTS, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("w", None);
+    let whole = world.snapshot("w", true).unwrap();
+    let env = whole.field("env").unwrap();
+    assert_eq!((env.field("all#Page.1"), env.field("mine#Page.2")), (Some(&Value::Int(0)), Some(&Value::Int(0))));
+    // Over every row the window may see, and not the five it is sent.
+    puts(&mut world, &[("a", "mon"), ("b", "mon"), ("c", "mon"), ("d", "mon"), ("e", "mon"), ("f", "tue")]);
+    let patch = world.snapshot("w", false).unwrap();
+    let changed = patch.field("changed").unwrap();
+    assert_eq!(changed.field("all#Page.1"), Some(&Value::Int(6)));
+    assert_eq!(changed.field("mine#Page.2"), Some(&Value::Int(0)));
+    // A value of the window a total reads changes that total alone.
+    world.set_local("w", "q", Value::text("mon")).unwrap();
+    let patch = world.snapshot("w", false).unwrap();
+    let changed = patch.field("changed").unwrap();
+    assert_eq!((changed.field("all#Page.1"), changed.field("mine#Page.2")), (None, Some(&Value::Int(5))));
+}
+
+#[test]
+fn a_window_that_moves_rows_its_screen_does_not_draw_is_told_of_no_effect() {
+    let body = "    <p s-for=\"r in app.all key r.id\">{r.title}</p>\n";
+    let mut world = World::new(compiled("undrawn", SLOTS, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.dev.causes = true;
+    world.session("w", None);
+    world.snapshot("w", true).unwrap();
+    puts(&mut world, &[("a", "mon")]);
+    let patch = world.snapshot("w", false).unwrap();
+    assert_eq!(patch.field("effects").unwrap().items().len(), 1);
+    for flow in ["mine", "all"] {
+        world.set_scroll("w", flow, 0).unwrap();
+        let patch = world.snapshot("w", false).unwrap();
+        assert!(patch.field("effects").unwrap().items().is_empty() && patch.field("cause").is_none(), "{flow}");
+    }
+}
+
+#[test]
+fn a_hidden_window_is_sent_what_it_missed_whoever_changed_it_and_whatever_it_was_told_meanwhile() {
+    let body = "    <p s-for=\"r in app.all key r.id\">{r.title}</p>\n";
+    let mut world = World::new(compiled("hidden", SLOTS, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    for name in ["w", "x"] {
+        world.session(name, None);
+        world.snapshot(name, true).unwrap();
+    }
+    puts(&mut world, &[("a", "mon")]);
+    world.snapshot("w", false).unwrap();
+    // What the window holds of the rows after a patch, which says them whole, as a delta of what it held, or not at all.
+    let take = |held: &mut Value, patch: &Value| {
+        if let Some(sent) = patch.field("env").or(patch.field("changed")).unwrap().field("all") {
+            *held = if is_delta(sent) { apply_delta(Some(held), sent) } else { sent.clone() };
+        }
+    };
+    let titles = |held: &Value| held.items().iter().map(|row| field_text(row, "title")).collect::<String>();
+    let mut held = Value::None;
+    take(&mut held, &world.snapshot("w", true).unwrap());
+    // A row it added itself, by a call that was on its way when it was hidden.
+    world.suspend("w");
+    puts(&mut world, &[("b", "mon")]);
+    take(&mut held, &world.resume("w").unwrap().expect("a row came"));
+    assert_eq!(titles(&held), "ab");
+    // Rows of another window, and meanwhile patches of its own, each of which says the last change alone.
+    world.suspend("w");
+    assert!(world.call("put", "x", vec![Value::text("c"), Value::text("mon")], None).ok());
+    // Of no row: a change of what the window does not read.
+    assert!(world.call("ring", "x", Vec::new(), None).ok());
+    assert!(world.call("name_it", "w", vec![Value::text("typed")], None).ok());
+    take(&mut held, &world.snapshot("w", false).unwrap());
+    world.set_scroll("w", "mine", 0).unwrap();
+    take(&mut held, &world.snapshot("w", false).unwrap());
+    if let Some(patch) = world.resume("w").unwrap() {
+        take(&mut held, &patch);
+    }
+    assert_eq!(titles(&held), "abc");
 }

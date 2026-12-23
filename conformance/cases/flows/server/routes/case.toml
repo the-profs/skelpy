@@ -7,7 +7,7 @@ stdout = "skelpy dev stock.sky on http://localhost:{{port}}, this machine only\n
 [[step]]
 http = { path = "/" }
 status = 200
-body = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>skelpy</title>\n<style>\n@layer skelpy {\n  #note { color: #666; }\n  body:not(.slow) #note { display: none; }\n}\n</style>\n<link rel=\"stylesheet\" href=\"/assets/skelpy.29842868ac24.css\">\n<div id=\"app\"></div><p id=\"note\"></p>\n<script src=\"/runtime.js\"></script>"
+body = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>stock</title>\n<style>\n@layer skelpy {\n  #skelpy-note { color: #666; }\n  body:not(.slow) #skelpy-note { display: none; }\n}\n</style>\n<link rel=\"stylesheet\" href=\"/assets/skelpy.29842868ac24.css\">\n<div id=\"app\"></div><p id=\"skelpy-note\"></p>\n<script src=\"/runtime.js\"></script>"
 headers = { "content-type" = "text/html; charset=utf-8", "cache-control" = "no-store", "content-security-policy" = "frame-ancestors 'none'", "x-frame-options" = "DENY", "x-content-type-options" = "nosniff", "referrer-policy" = "same-origin", "set-cookie" = "skelpy={{id}}; HttpOnly; SameSite=Lax; Path=/" }
 
 [[step]]
@@ -25,13 +25,13 @@ headers = { "content-type" = "text/html; charset=utf-8", "cache-control" = "no-s
 [[step]]
 http = { path = "/app.css" }
 status = 200
-body = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>skelpy</title>\n<style>\n@layer skelpy {\n  #note { color: #666; }\n  body:not(.slow) #note { display: none; }\n}\n</style>\n<link rel=\"stylesheet\" href=\"/assets/skelpy.29842868ac24.css\">\n<div id=\"app\"></div><p id=\"note\"></p>\n<script src=\"/runtime.js\"></script>"
+body = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>stock</title>\n<style>\n@layer skelpy {\n  #skelpy-note { color: #666; }\n  body:not(.slow) #skelpy-note { display: none; }\n}\n</style>\n<link rel=\"stylesheet\" href=\"/assets/skelpy.29842868ac24.css\">\n<div id=\"app\"></div><p id=\"skelpy-note\"></p>\n<script src=\"/runtime.js\"></script>"
 headers = { "content-type" = "text/html; charset=utf-8", "cache-control" = "no-store", "content-security-policy" = "frame-ancestors 'none'", "x-frame-options" = "DENY", "x-content-type-options" = "nosniff", "referrer-policy" = "same-origin", "set-cookie" = "skelpy={{id}}; HttpOnly; SameSite=Lax; Path=/" }
 
 [[step]]
 http = { path = "/nope/at/all" }
 status = 200
-body = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>skelpy</title>\n<style>\n@layer skelpy {\n  #note { color: #666; }\n  body:not(.slow) #note { display: none; }\n}\n</style>\n<link rel=\"stylesheet\" href=\"/assets/skelpy.29842868ac24.css\">\n<div id=\"app\"></div><p id=\"note\"></p>\n<script src=\"/runtime.js\"></script>"
+body = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>stock</title>\n<style>\n@layer skelpy {\n  #skelpy-note { color: #666; }\n  body:not(.slow) #skelpy-note { display: none; }\n}\n</style>\n<link rel=\"stylesheet\" href=\"/assets/skelpy.29842868ac24.css\">\n<div id=\"app\"></div><p id=\"skelpy-note\"></p>\n<script src=\"/runtime.js\"></script>"
 headers = { "content-type" = "text/html; charset=utf-8", "cache-control" = "no-store", "content-security-policy" = "frame-ancestors 'none'", "x-frame-options" = "DENY", "x-content-type-options" = "nosniff", "referrer-policy" = "same-origin", "set-cookie" = "skelpy={{id}}; HttpOnly; SameSite=Lax; Path=/" }
 
 [[step]]

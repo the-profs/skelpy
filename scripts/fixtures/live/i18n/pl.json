@@ -1,0 +1,4 @@
+{
+  "name": "Bistro",
+  "tables": { "by": "count", "one": "{count} stolik", "few": "{count} stoliki", "many": "{count} stolików", "other": "{count} stolika" }
+}

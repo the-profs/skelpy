@@ -1,7 +1,7 @@
 //! Reading a program's files, as `skelpy check` and every command that loads a program reads them.
 
 use super::manifest::{
-    CODE, FILES_MAX, Lock, Manifest, Require, check_lock, check_manifest, is_device, package_file_error,
+    CODE, FILES_MAX, Lock, Manifest, Require, check_lock, check_manifest, is_device, is_language, package_file_error,
     package_name_error, satisfies,
 };
 use super::{ASSET_BYTES, Failure, MANIFEST_BYTES, Tree};
@@ -11,7 +11,8 @@ use crate::check::program::Program;
 use crate::check::walk::each_stmt_mut;
 use crate::errors::{CompileError, Span};
 use crate::hash::{Sha256, sha256_hex};
-use crate::syntax::ast::{Item, ItemKind, SheetRole, StmtKind, TextPart, TextsRead, WasName};
+use crate::plural;
+use crate::syntax::ast::{Item, ItemKind, SheetRole, StmtKind, TextForms, TextPart, TextsRead, WasName};
 use crate::syntax::lexer::read_source;
 use crate::syntax::parser::{EXPORTABLE, item_kind, parse};
 use crate::syntax::view::{parse_icon, parse_view};
@@ -143,6 +144,10 @@ fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mu
     // The styles of the packages the program uses, as they were when their hash was checked.
     for (name, style) in &reading.styles {
         prog.styles.insert(name.clone(), style.clone());
+    }
+    if let Some(text) = tree.read("sky.json").map_err(Failure::Said)? {
+        let manifest = check_manifest(&json_of(&text, "sky.json")?, true).map_err(Failure::Said)?;
+        (prog.name, prog.language) = (manifest.name, manifest.language);
     }
     Ok(prog)
 }
@@ -508,7 +513,11 @@ fn locked_package(tree: &dyn Tree, lock: &Lock, name: &str, span: &Span) -> Out<
     };
     let dir = format!("packages/{name}");
     if tree.read(&format!("{dir}/sky.json")).map_err(Failure::Said)?.is_none() {
-        return fail_help(span, format!("{dir} is missing"), format!("run skelpy add {name}"));
+        return fail_help(
+            span,
+            format!("{dir} is missing"),
+            "run skelpy install, which puts what sky.lock.json holds in packages/",
+        );
     }
     let contents = package_contents(tree, &dir, &dir)?;
     if contents.manifest.name != name {
@@ -1059,14 +1068,7 @@ fn read_texts(tree: &dyn Tree, paths: &[String], span: &Span, reading: &mut Read
         }
         let language =
             path.rsplit('/').next().and_then(|name| name.strip_suffix(".json")).filter(|name| !name.is_empty());
-        let named = language.is_some_and(|language| {
-            let mut parts = language.split('-');
-            let first = parts.next().unwrap_or("");
-            (2..=3).contains(&first.len())
-                && first.bytes().all(|b| b.is_ascii_lowercase())
-                && parts.all(|part| (2..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric()))
-        });
-        let Some(language) = language.filter(|_| named) else {
+        let Some(language) = language.filter(|language| is_language(language)) else {
             return fail_help(span, format!("{path} is not named by its language"), "it.json, en.json, pt-BR.json");
         };
         if languages.iter().any(|one| one.name == language.to_lowercase()) {
@@ -1097,18 +1099,22 @@ fn read_texts(tree: &dyn Tree, paths: &[String], span: &Span, reading: &mut Read
                     "a key is written in lower case, with _: tables_booked",
                 );
             }
-            let Json::Text(value) = value else { return fail(span, format!("{key} in {path} is not a text")) };
-            texts.push((key, value));
+            let written = match value {
+                Json::Text(text) => Written { by: None, forms: vec![("other".into(), text)] },
+                Json::Object(forms) => counted(forms, &key, language, path, span)?,
+                _ => return fail(span, format!("{key} in {path} is not a text")),
+            };
+            texts.push((key, written));
         }
         languages.push(Language { name: language.to_lowercase(), path: path.clone(), texts });
     }
     let Language { path: first_path, texts: first_texts, .. } = &languages[0];
     let mut holes: Vec<(String, Vec<String>)> = Vec::new();
     for (key, text) in first_texts {
-        holes.push((key.clone(), holes_of(text, key, first_path, span)?));
+        holes.push((key.clone(), text.holes(key, first_path, span)?));
     }
     for Language { path: other_path, texts: other_texts, .. } in &languages[1..] {
-        let has = |texts: &[(String, String)], key: &str| texts.iter().any(|(one, _)| one == key);
+        let has = |texts: &[(String, Written)], key: &str| texts.iter().any(|(one, _)| one == key);
         for (key, _) in first_texts {
             if !has(other_texts, key) {
                 return fail(span, format!("{key} is in {first_path} and not in {other_path}"));
@@ -1120,7 +1126,7 @@ fn read_texts(tree: &dyn Tree, paths: &[String], span: &Span, reading: &mut Read
             }
         }
         for (key, text) in other_texts {
-            let mine = holes_of(text, key, other_path, span)?;
+            let mine = text.holes(key, other_path, span)?;
             let theirs = &holes.iter().find(|(one, _)| one == key).expect("a key of the first").1;
             let missing = theirs
                 .iter()
@@ -1138,20 +1144,22 @@ fn read_texts(tree: &dyn Tree, paths: &[String], span: &Span, reading: &mut Read
         let mut parts = Vec::new();
         for (key, text) in texts {
             let order = &holes.iter().find(|(one, _)| one == key).expect("a key").1;
-            let pieces = split_holes(text)
-                .into_iter()
-                .filter(|(piece, _)| !piece.is_empty())
-                .map(|(piece, hole)| {
-                    if hole {
-                        TextPart::Arg(
-                            order.iter().position(|one| *one == piece[1..piece.len() - 1]).unwrap_or(usize::MAX),
-                        )
-                    } else {
-                        TextPart::Lit(piece.to_string())
-                    }
-                })
-                .collect();
-            parts.push((key.clone(), pieces));
+            let place = |hole: &str| order.iter().position(|one| one == hole);
+            let pieces = |text: &str| {
+                split_holes(text)
+                    .into_iter()
+                    .filter(|(piece, _)| !piece.is_empty())
+                    .map(|(piece, hole)| {
+                        if hole {
+                            TextPart::Arg(place(&piece[1..piece.len() - 1]).unwrap_or(usize::MAX))
+                        } else {
+                            TextPart::Lit(piece.to_string())
+                        }
+                    })
+                    .collect()
+            };
+            let forms = text.forms.iter().map(|(form, text)| (form.clone(), pieces(text))).collect();
+            parts.push((key.clone(), TextForms { by: text.by.as_deref().and_then(place), forms }));
         }
         table.push((language.clone(), parts));
     }
@@ -1162,7 +1170,61 @@ fn read_texts(tree: &dyn Tree, paths: &[String], span: &Span, reading: &mut Read
 struct Language {
     name: String,
     path: String,
-    texts: Vec<(String, String)>,
+    texts: Vec<(String, Written)>,
+}
+
+// A text as a file writes it: one, or one for each form a number is counted in, with the hole whose number chooses.
+struct Written {
+    by: Option<String>,
+    forms: Vec<(String, String)>,
+}
+
+impl Written {
+    // The holes of every form, each once, in the order `other` writes them and then the rest do; the one that chooses is
+    // one of them, also when no form shows it.
+    fn holes(&self, key: &str, path: &str, span: &Span) -> Out<Vec<String>> {
+        let mut out: Vec<String> = Vec::new();
+        let (last, rest): (Vec<_>, Vec<_>) = self.forms.iter().partition(|(form, _)| form == "other");
+        for (_, text) in last.into_iter().chain(rest) {
+            for hole in holes_of(text, key, path, span)? {
+                if !out.contains(&hole) {
+                    out.push(hole);
+                }
+            }
+        }
+        out.extend(self.by.iter().filter(|by| !out.contains(by)).cloned().collect::<Vec<_>>());
+        Ok(out)
+    }
+}
+
+// A text written for each form a number is counted in, `{ "by": "count", "one": "{count} table", "other": "{count}
+// tables" }`: the forms of its language, each that its whole numbers are counted in, and no other.
+fn counted(given: Vec<(String, Json)>, key: &str, language: &str, path: &str, span: &Span) -> Out<Written> {
+    let (needed, allowed) = plural::forms(language);
+    let example = || {
+        let forms: Vec<String> = needed.iter().map(|form| format!("\"{form}\": \"...\"")).collect();
+        format!("{{ \"by\": \"count\", {} }}", forms.join(", "))
+    };
+    let (mut by, mut forms) = (None, Vec::new());
+    for (name, value) in given {
+        let Json::Text(text) = value else {
+            return fail_help(span, format!("{name} of {key} in {path} is not a text"), example());
+        };
+        if name == "by" {
+            by = Some(text);
+        } else if allowed.contains(&name.as_str()) {
+            forms.push((name, text));
+        } else {
+            return fail_help(span, format!("{name} of {key} in {path} is no form {language} counts in"), example());
+        }
+    }
+    if let Some(missing) = needed.iter().find(|form| !forms.iter().any(|(one, _)| one == **form)) {
+        return fail_help(span, format!("{key} in {path} has no {missing}, a form {language} counts in"), example());
+    }
+    if by.as_deref().is_none_or(|by| !is_key(by)) {
+        return fail_help(span, format!("{key} in {path} does not say by which hole it is counted"), example());
+    }
+    Ok(Written { by, forms })
 }
 
 // A key of the texts, as a view reads it: `[a-z_][a-z0-9_]*`.

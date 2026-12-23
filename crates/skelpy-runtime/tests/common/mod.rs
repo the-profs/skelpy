@@ -320,7 +320,7 @@ pub fn step(world: &mut World, line: &Json) -> Result<(Option<String>, Vec<Value
     }
     if let Some(who) = text(line, "resume") {
         let sent = world.resume(who).map_err(said)?;
-        return Ok((Some(answered(&sent)), arrived(world, who)?));
+        return Ok((Some(answered(&sent.unwrap_or(Value::None))), arrived(world, who)?));
     }
     if let Some(who) = text(line, "reconnect") {
         let Some(Json::Int(cursor)) = field(line, "cursor") else { panic!("a place in the log") };

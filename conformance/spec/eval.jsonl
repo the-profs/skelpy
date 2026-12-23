@@ -51,6 +51,9 @@
 {"file":"flows/command/domains/teams.sky","shared":"members","value":"0600000000"}
 {"file":"flows/command/domains/teams.sky","shared":"projects","value":"0600000000"}
 {"file":"flows/command/domains/teams.sky","shared":"tasks","value":"0600000000"}
+{"file":"flows/command/due/due.sky","shared":"bookings","value":"0600000000"}
+{"file":"flows/command/due/due.sky","shared":"sent","value":"020000000000000000"}
+{"file":"flows/command/due/due.sky","shared":"shut","value":"0100"}
 {"file":"flows/command/every/app.sky","shared":"runs","value":"020000000000000000"}
 {"file":"flows/command/every/app.sky","shared":"later","value":"020000000000000000"}
 {"file":"flows/command/gate-keys/app.sky","shared":"settled","value":"020000000000000000"}

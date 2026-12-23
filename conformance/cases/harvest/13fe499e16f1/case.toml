@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","program/app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"../ui/Tag.skyview\",\"line\":3,\"col\":3,\"reason\":\"a view of a package takes its look from the package's style, which its sky.json names\",\"help\":\"remove it, and put its CSS in the package's style\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"ui/Tag.skyview\",\"line\":3,\"col\":3,\"reason\":\"a view of a package takes its look from the package's style, which its sky.json names\",\"help\":\"remove it, and put its CSS in the package's style\"}]}\n"

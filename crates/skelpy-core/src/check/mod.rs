@@ -5,8 +5,10 @@
 #![allow(clippy::missing_panics_doc)]
 
 pub mod compile;
+mod control;
 mod declassify;
 pub mod domain;
+pub mod draws;
 pub mod effects;
 pub mod expand;
 pub mod expr;

@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  local note = ""
+</skelpy>
+
+<template>
+  <main>
+    <label>Note <input type="checkbox" s-model="note" /></label>
+  </main>
+</template>

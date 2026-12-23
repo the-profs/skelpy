@@ -1,0 +1,7 @@
+// A program written while it runs: scripts/live.ts.
+export shared tables = 1
+
+export effect add() {
+  allow anyone
+  tables <- tables + 1
+}

@@ -808,8 +808,17 @@ pub struct TextsRead {
     pub table: TextTable,
 }
 
-/// Each language's texts as their parts, by key, in the order their files give them.
-pub type TextTable = Vec<(String, Vec<(String, Vec<TextPart>)>)>;
+/// Each language's texts, by key, in the order their files give them.
+pub type TextTable = Vec<(String, Vec<(String, TextForms)>)>;
+
+/// A text of a language: one, or one for each form a number is counted in (`crate::plural`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextForms {
+    /// The argument whose form chooses the text, by its place; none for a text of one form.
+    pub by: Option<usize>,
+    /// The text of each form, by its name; a text of one form is `other`.
+    pub forms: Vec<(String, Vec<TextPart>)>,
+}
 
 impl TextsRead {
     /// The holes of a key.
@@ -1557,6 +1566,27 @@ pub struct WidgetOn {
     pub span: Span,
 }
 
+/// What a control bound by `s-model` is read as.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelKind {
+    /// A kind of the language, by its name.
+    Of(&'static str),
+    /// One of these tags of an enum.
+    Tags(Vec<String>),
+}
+
+impl ModelKind {
+    /// What a person typed or chose, as a value of the kind: none when it is not one.
+    #[must_use]
+    pub fn read(&self, text: &str) -> Option<Value> {
+        match self {
+            ModelKind::Of("Text") => Some(Value::text(text)),
+            ModelKind::Of(kind) => Value::typed(kind, text.trim()),
+            ModelKind::Tags(tags) => Value::tag_of(tags.iter().map(String::as_str), text),
+        }
+    }
+}
+
 /// An element of a view.
 #[derive(Clone, Debug, PartialEq)]
 pub struct El {
@@ -1576,8 +1606,8 @@ pub struct El {
     pub live_ms: Option<i64>,
     /// What it shows.
     pub children: Vec<Ui>,
-    /// The kind its `s-model` is bound to, which the checker says; none of a text.
-    pub model_kind: Option<&'static str>,
+    /// The kind its `s-model` is bound to, which the checker says.
+    pub model_kind: Option<ModelKind>,
     /// Of an element with `s-form`, each input inside it and the value it starts with, which the checker says.
     pub resets: Option<Vec<(String, Expr)>>,
 }

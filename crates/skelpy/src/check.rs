@@ -7,9 +7,9 @@ use skelpy_core::check::program::Program;
 use skelpy_core::errors::CompileError;
 use skelpy_core::errors::diagnostics::diagnostics;
 use skelpy_core::errors::render::{COMMAND, render_errors};
-use skelpy_core::package::Failure;
 use skelpy_core::package::manifest::check_manifest;
 use skelpy_core::package::read::{Reading, resolve_program};
+use skelpy_core::package::{Failure, Tree};
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::disk::DiskTree;
@@ -78,13 +78,21 @@ pub fn join(dir: &str, file: &str) -> String {
 /// The program of a file, read as the compiler reads it, with every file of its folder it reads; with `tests`, the test
 /// file beside each module is read as part of it.
 pub fn read_program(file: &str, tests: bool) -> Result<(String, Result<Program, Failure>, Reading), String> {
-    let at = Path::new(file);
-    let bytes = if at.is_file() { std::fs::read(at).ok() } else { None };
-    let Some(bytes) = bytes else { return Err(format!("no file {file}")) };
-    let source = read_source(&String::from_utf8_lossy(&bytes));
-    let dir = at.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let entry = at.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let (result, reading) = resolve_program(&source, &DiskTree::new(dir), &entry, tests);
+    read_from(&DiskTree::new(folder_of(file)), file, tests)
+}
+
+/// The folder of a program's file, `.` for one named alone.
+pub fn folder_of(file: &str) -> std::path::PathBuf {
+    let dir = Path::new(file).parent().filter(|dir| !dir.as_os_str().is_empty());
+    dir.map_or_else(|| ".".into(), Path::to_path_buf)
+}
+
+// The program of a file, each file of its folder read from a tree of it.
+fn read_from(tree: &dyn Tree, file: &str, tests: bool) -> Result<(String, Result<Program, Failure>, Reading), String> {
+    let entry = Path::new(file).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let Some(text) = tree.read(&entry)? else { return Err(format!("no file {file}")) };
+    let source = read_source(&text);
+    let (result, reading) = resolve_program(&source, tree, &entry, tests);
     Ok((source, result, reading))
 }
 
@@ -102,15 +110,44 @@ pub fn lines_of<'a>(source: &'a str, reading: &'a Reading) -> impl Fn(Option<&st
 /// The program of a file, checked, as every command that loads one reads it: a mistake in it is shown with its line,
 /// and the command ends. With `tests`, its tests are read with it.
 pub fn compiled(file: &str, tests: bool) -> Result<Program, End> {
-    let (source, result, reading) = read_program(file, tests).map_err(End::Failed)?;
-    match result {
-        Ok(prog) => Ok(prog),
-        Err(Failure::Said(why)) => Err(End::Failed(why)),
-        Err(Failure::Mistake(err)) => {
-            eprintln!("{}", render_errors(&err, file, &lines_of(&source, &reading), &COMMAND));
-            Err(End::Code(1))
+    compiled_from(&DiskTree::new(folder_of(file)), file, tests).map_err(Wrong::ends)
+}
+
+/// Why a program does not run: its mistakes, each shown with its line, or a file that could not be read.
+pub enum Wrong {
+    /// Its mistakes.
+    Mistakes(String),
+    /// A file.
+    Unread(String),
+}
+
+impl Wrong {
+    /// Said on the terminal, as the end of a command.
+    pub fn ends(self) -> End {
+        match self {
+            Wrong::Mistakes(said) => {
+                eprintln!("{said}");
+                End::Code(1)
+            }
+            Wrong::Unread(why) => End::Failed(why),
         }
     }
+
+    /// What it says.
+    pub fn said(self) -> String {
+        match self {
+            Wrong::Mistakes(said) | Wrong::Unread(said) => said,
+        }
+    }
+}
+
+/// The program of a file, checked, its files read from a tree of its folder.
+pub fn compiled_from(tree: &dyn Tree, file: &str, tests: bool) -> Result<Program, Wrong> {
+    let (source, result, reading) = read_from(tree, file, tests).map_err(Wrong::Unread)?;
+    result.map_err(|failure| match failure {
+        Failure::Said(why) => Wrong::Unread(why),
+        Failure::Mistake(err) => Wrong::Mistakes(render_errors(&err, file, &lines_of(&source, &reading), &COMMAND)),
+    })
 }
 
 /// Runs `skelpy check`.

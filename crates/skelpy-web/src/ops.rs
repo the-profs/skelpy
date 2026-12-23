@@ -15,12 +15,13 @@ pub const REMOVE_ATTR: u8 = 5;
 /// The children of an element, in order: the element, how many, and each one's number. What it held besides is taken
 /// away; what had the focus has it again.
 pub const CHILDREN: u8 = 6;
-/// What an input bound to a value shows, unless it has the focus or holds what is not of its kind: the element, and
-/// the text.
+/// What a control bound to a value shows, once its children are there: the element, and the text; `true` ticks a
+/// checkbox, and a radio is ticked by the value it stands for.
 pub const MODEL: u8 = 7;
 /// A node the page no longer holds, whose number is given again to none: its number.
 pub const RELEASE: u8 = 8;
-/// An element that is the window of a flow, moved by the keyboard, the wheel, and a drag: the element, and the flow.
+/// An element that is the window of a flow, moved by the keyboard, the wheel, and a drag: the element, and the flow, as
+/// the window holds its rows; said again when it becomes the window of another.
 pub const FLOW: u8 = 9;
 /// A frame of a widget made: its number, its name, and the address of its code.
 pub const WIDGET: u8 = 10;
@@ -39,8 +40,6 @@ pub const PAINTED: u8 = 15;
 pub const INVALID: u8 = 16;
 /// An element is given the focus: its number.
 pub const FOCUS: u8 = 17;
-/// What an input shows, set even while it has the focus, as a form that is sent empties it: the element, the text.
-pub const VALUE: u8 = 18;
 /// The window of a flow is scrolled to its top or its bottom: the element, and whether to the bottom.
 pub const SCROLL: u8 = 19;
 /// A file the program gives the person: its name, and its text.
@@ -54,6 +53,12 @@ pub const ARRIVED: u8 = 22;
 pub const LOG: u8 = 23;
 /// An input whose calls as it is typed wait for a pause: the element, and the pause in milliseconds.
 pub const LIVE: u8 = 25;
+/// The window is to be told again where it is, as when its socket opened.
+pub const AGAIN: u8 = 26;
+/// Under `skelpy dev`, what is wrong with the program as it is written now, shown over the page until it is empty.
+pub const MISTAKE: u8 = 27;
+/// The language the page is in, which a screen reader reads it in: its tag.
+pub const LANGUAGE: u8 = 28;
 
 /// The operations of one answer of the window, in order.
 #[derive(Default)]
@@ -181,8 +186,6 @@ pub enum Op {
     Invalid(u32, bool),
     /// [`FOCUS`].
     Focus(u32),
-    /// [`VALUE`].
-    Value(u32, String),
     /// [`SCROLL`].
     Scroll(u32, bool),
     /// [`DOWNLOAD`]: the name, and the text.
@@ -195,6 +198,12 @@ pub enum Op {
     Log(String, String),
     /// [`LIVE`].
     Live(u32, u32),
+    /// [`AGAIN`].
+    Again,
+    /// [`MISTAKE`].
+    Mistake(String),
+    /// [`LANGUAGE`].
+    Language(String),
 }
 
 /// The operations of a buffer, in order; none when it is not one the window wrote.
@@ -250,13 +259,15 @@ pub fn read(bytes: &[u8]) -> Option<Vec<Op>> {
             PAINTED => Op::Painted(r.flag()?, r.flag()?, r.flag()?, r.text()?),
             INVALID => Op::Invalid(r.int()?, r.flag()?),
             FOCUS => Op::Focus(r.int()?),
-            VALUE => Op::Value(r.int()?, r.text()?),
             SCROLL => Op::Scroll(r.int()?, r.flag()?),
             DOWNLOAD => Op::Download(r.text()?, r.text()?),
             RELOAD => Op::Reload(r.raw()?),
             ARRIVED => Op::Arrived(r.text()?, r.text()?),
             LOG => Op::Log(r.text()?, r.text()?),
             LIVE => Op::Live(r.int()?, r.int()?),
+            AGAIN => Op::Again,
+            MISTAKE => Op::Mistake(r.text()?),
+            LANGUAGE => Op::Language(r.text()?),
             _ => return None,
         };
         out.push(op);

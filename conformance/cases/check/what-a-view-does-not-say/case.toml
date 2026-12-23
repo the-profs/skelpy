@@ -1,0 +1,76 @@
+about = "what a view does not say of its controls, of the rows it draws in others, of a text counted by a number, and in a component no screen draws"
+
+[[step]]
+run = ["check", "checkbox"]
+exit = 1
+stderr = "error: note is Text, and a checkbox holds a Bool\n --> checkbox/Home.skyview:7:49\n  |\n7 |     <label>Note <input type=\"checkbox\" s-model=\"note\" /></label>\n  |                                                 ^^^^\n  = help: local note = false, or type=\"radio\" with a value for each choice\n  = see: skelpy explain wrong-kind\n"
+
+[[step]]
+run = ["check", "typed-tag"]
+exit = 1
+stderr = "error: size is Size, which is not typed in an <input>\n --> typed-tag/Home.skyview:8:33\n  |\n8 |     <label>Size <input s-model=\"size\" /></label>\n  |                                 ^^^^\n  = help: <select s-model=\"size\"> with an <option> for each tag, or an input of type=\"radio\" for each\n  = see: skelpy explain wrong-kind\n"
+
+[[step]]
+run = ["check", "radio"]
+exit = 1
+stderr = "error: this radio of size does not say which value it stands for\n --> radio/Home.skyview:8:41\n  |\n8 |     <label><input type=\"radio\" s-model=\"size\" /> Small</label>\n  |                                         ^^^^\n  = help: <input type=\"radio\" s-model=\"size\" value=\"...\" />\n  = see: skelpy explain view-markup\n"
+
+[[step]]
+run = ["check", "choice"]
+exit = 1
+stderr = "error: the choice \"Larg\" of size is not a Size\n --> choice/Home.skyview:8:34\n  |\n8 |     <label>Size <select s-model=\"size\"><option>Small</option><option value=\"Larg\">Large</option></select></label>\n  |                                  ^^^^\n  = help: Small, Large\n  = see: skelpy explain wrong-kind\n"
+
+[[step]]
+run = ["check", "multiple"]
+exit = 1
+stderr = "error: a <select multiple> holds many values, and note is one\n --> multiple/Home.skyview:7:44\n  |\n7 |     <label>Notes <select multiple s-model=\"note\"><option>a</option></select></label>\n  |                                            ^^^^\n  = help: a checkbox for each choice, each bound to a Bool\n  = see: skelpy explain view-markup\n"
+
+[[step]]
+run = ["check", "file"]
+exit = 1
+stderr = "error: a file a person chooses is not a value of a window\n --> file/Home.skyview:7:45\n  |\n7 |     <label>File <input type=\"file\" s-model=\"note\" /></label>\n  |                                             ^^^^\n  = help: s-model binds an input of another type\n  = see: skelpy explain view-markup\n"
+
+[[step]]
+run = ["check", "own-argument"]
+exit = 1
+stderr = "error: by_day is given day, which is on the device, and the server that finds its rows does not have it\n --> own-argument/Home.skyview:8:8\n  |\n8 |     <p s-for=\"r in by_day(day) key r.id\">{r.day}</p>\n  |        ^\n  = help: a local of the screen, which the server keeps for the window\n  = see: skelpy explain flow-rows\n"
+
+[[step]]
+run = ["check", "many-rows"]
+exit = 1
+stderr = "error: by_day is drawn up to 200 times, with up to 100 rows each, and a window holds at most 10000 rows drawn inside others\n --> many-rows/Home.skyview:7:50\n  |\n7 |     <ul><li s-for=\"r in all key r.id\">{r.day} <b s-for=\"d in by_day(r.day) key d.id\">{d.day}</b></li></ul>\n  |                                                  ^\n  = help: a lower limit of by_day, or of the flow around it\n  = see: skelpy explain flow-rows\n"
+
+[[step]]
+run = ["check", "no-bound"]
+exit = 1
+stderr = "error: by_day is drawn for each item of r.tags, a list with no bound, and the server would keep rows for each\n --> no-bound/Home.skyview:7:65\n  |\n7 |     <ul><li s-for=\"r in all key r.id\"><p s-for=\"t in r.tags\"><b s-for=\"d in by_day(t) key d.id\">{d.day}</b></p></li></ul>\n  |                                                                 ^\n  = help: draw it for each row of a flow, whose limit is the bound, or for a list the view writes, ['mon', 'tue']\n  = see: skelpy explain flow-rows\n"
+
+[[step]]
+run = ["check", "scroll-around"]
+exit = 1
+stderr = "error: by_day has rows for each t, and s-scroll is around all of them\n --> scroll-around/Home.skyview:7:5\n  |\n7 |     <ul s-scroll=\"by_day\"><li s-for=\"t in ['mon', 'tue']\"><b s-for=\"d in by_day(t) key d.id\">{d.day}</b></li></ul>\n  |     ^\n  = help: s-scroll=\"by_day\" on an element inside the row of t\n  = see: skelpy explain flow-rows\n"
+
+[[step]]
+run = ["check", "scroll-of-two"]
+exit = 1
+stderr = "error: by_day is drawn with other arguments too, and s-scroll does not say which rows it moves\n --> scroll-of-two/Home.skyview:7:5\n  |\n7 |     <div s-scroll=\"by_day\"><b s-for=\"d in by_day('mon') key d.id\">{d.day}</b><i s-for=\"d in by_day('tue') key d.id\">{d.day}</i></div>\n  |     ^\n  = help: s-scroll=\"by_day\" on an element around one s-for of by_day\n  = see: skelpy explain flow-rows\n"
+
+[[step]]
+run = ["check", "name-alone"]
+exit = 1
+stderr = "error: by_day takes arguments, and by_day alone does not say which rows it reads\n --> name-alone/Home.skyview:7:120\n  |\n7 |     <b s-for=\"d in by_day('mon') key d.id\">{d.day}</b><i s-for=\"d in by_day('tue') key d.id\">{d.day}</i><p s-if=\"first(by_day) { r in true } is some(r)\">{r.day}</p>\n  |                                                                                                                        ^^^^^^\n  = see: skelpy explain flow-rows\n"
+
+[[step]]
+run = ["check", "form-missing"]
+exit = 1
+stderr = "error: tables in i18n/pl.json has no few, a form pl counts in\n --> form-missing/Home.skyview:2:3\n  |\n2 |   texts \"i18n/pl.json\"\n  |   ^^^^^\n  = help: { \"by\": \"count\", \"one\": \"...\", \"few\": \"...\", \"many\": \"...\", \"other\": \"...\" }\n  = see: skelpy explain view-texts\n"
+
+[[step]]
+run = ["check", "form-not-counted"]
+exit = 1
+stderr = "error: t.tables is counted by n, which is Text and not a number\n --> form-not-counted/Home.skyview:8:18\n  |\n8 |     <p>{t.tables(n)}</p>\n  |                  ^\n  = see: skelpy explain view-texts\n"
+
+[[step]]
+run = ["check", "component"]
+exit = 1
+stderr = "error: cannot + Int and Text\n --> component/Tag.skyview:6:49\n  |\n6 |   <b><button type=\"button\" @click=\"on_close\">{n + of}</button></b>\n  |                                                 ^\n  = help: a text shows a value in a hole: \"{n}{of}\"\n  = see: skelpy explain wrong-kind\n"

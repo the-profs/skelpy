@@ -131,7 +131,7 @@ impl Domains {
 pub struct Texts {
     /// The languages.
     pub languages: Vec<String>,
-    /// Each language's texts as their parts: a text, or the place of an argument, in the order their files give them.
+    /// Each language's texts, in the order their files give them.
     pub table: TextTable,
 }
 
@@ -213,6 +213,10 @@ pub struct Program {
     /// The fields of each record at a version it had before, by its name and the version, as the steps of its
     /// migrations read and make them.
     pub made: HashMap<(String, i64), Vec<(String, SType)>>,
+    /// What `sky.json` names the program, which its page is titled until a view says otherwise.
+    pub name: String,
+    /// The language `sky.json` says the views are written in, which a page with no texts of a language is in.
+    pub language: Option<String>,
     /// The style of each package the program uses.
     pub styles: Ordered<String>,
     /// The files the views import: each address and the path of its file.

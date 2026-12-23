@@ -1,0 +1,7 @@
+<skelpy setup>
+  props(n: Int, of: Text, on_close: Action)
+</skelpy>
+
+<template>
+  <b><button type="button" @click="on_close">{n + of}</button></b>
+</template>

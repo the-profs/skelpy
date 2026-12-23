@@ -1642,7 +1642,11 @@ pub fn run(args: &Parsed) -> End {
     }
     if let Some(field) = args.value("--field") {
         let Some(line) = field_line(&map, field) else {
-            let near = nearest(field, map.fields.iter().map(|item| item.name.as_str()))
+            // A record of a module is named with it, `enrolments.Enrolment.name`.
+            let names = || map.fields.iter().map(|item| item.name.as_str());
+            let of_module = names().find(|name| name.strip_suffix(field).is_some_and(|rest| rest.ends_with('.')));
+            let near = of_module
+                .or_else(|| nearest(field, names()))
                 .map(|near| format!("; did you mean {near}?"))
                 .unwrap_or_default();
             return End::Failed(format!("no field is named {field}{near}; a field is written Record.field"));

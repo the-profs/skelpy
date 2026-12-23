@@ -16,6 +16,8 @@ use skelpy_core::map::{Map, Set};
 use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, json_of};
 use skelpy_core::value::list::List;
+use skelpy_core::wire::rows_name;
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -88,6 +90,16 @@ pub fn prop_json(value: &Value) -> Json {
         Value::Personal(personal) => prop_json(&personal.value),
         _ => Json::Null,
     })
+}
+
+// Whether an attribute says which option a <select> holds, which is set once its options are there.
+fn is_choice(node: &Value, name: &str) -> bool {
+    name == "value" && text_of(node, "tag") == "select"
+}
+
+// An attribute the template writes, by its name.
+fn written<'v>(node: &'v Value, name: &str) -> Option<&'v Value> {
+    list_of(node, "attrs").into_iter().flat_map(List::iter).find(|attr| text_of(attr, "name") == name)
 }
 
 /// Where a paint is within the children of one element: what they were, by their keys, what they are now, and the key
@@ -352,11 +364,26 @@ impl Window {
         (matched, chosen, if matched { bindings } else { Vec::new() })
     }
 
+    // The name the window holds the rows of a flow by: with the arguments that read a row the node is drawn inside,
+    // `by`, when the flow is given some, since each row has rows of its own.
+    fn rows_of<'n>(&mut self, flow: &'n str, node: &Value, by: &str) -> Cow<'n, str> {
+        match list_of(node, by) {
+            Some(by) if !by.is_empty() => {
+                let given: Vec<Value> = by.iter().map(|arg| self.value(arg)).collect();
+                Cow::Owned(rows_name(flow, &given))
+            }
+            _ => Cow::Borrowed(flow),
+        }
+    }
+
     // One copy of the children for each row, found again by its key.
     fn rows(&mut self, node: &Value, placing: &mut Placing, drawn: &mut Set<Arc<str>>) {
         let list = match node.field("source") {
             Some(source) if !matches!(source, Value::None) => Some(self.value(source)),
-            _ => self.lookup(text_of(node, "flow")).cloned(),
+            _ => {
+                let name = self.rows_of(text_of(node, "flow"), node, "by");
+                self.lookup(&name).cloned()
+            }
         };
         let Some(Value::List(rows)) = list else { return };
         let item = arc_of(node, "item");
@@ -415,9 +442,18 @@ impl Window {
         if &*tag == "dialog" && !svg {
             self.ops.node(ops::DIALOG, id, &[]);
         }
-        let flow = text_of(node, "scroll");
-        if !flow.is_empty() {
-            self.ops.node(ops::FLOW, id, &[flow]);
+        // Of the radios bound to one value one is chosen, and the arrows of the keyboard go from one to the next, which
+        // a browser does for those of one name.
+        if &*tag == "input"
+            && written(node, "name").is_none()
+            && let Some(kind) = written(node, "type")
+            && let Some(model @ Value::Rec(_)) = node.field("model")
+            && list_of(kind, "parts").and_then(|parts| parts.get(0)).is_some_and(|part| text_of(part, "s") == "radio")
+        {
+            let name = text_of(model, "name");
+            let own =
+                self.bound.iter().rev().find(|binding| *binding.name == *name).and_then(|bound| bound.own.clone());
+            self.ops.node(ops::SET_ATTR, id, &["name", own.as_deref().unwrap_or(name)]);
         }
         id
     }
@@ -428,7 +464,12 @@ impl Window {
             held.spec = node.clone();
             held.captured = captured;
         }
-        self.attributes(id, node);
+        // What the person did to a control is taken back once no call of theirs is on its way, unless the data says so too.
+        let again = self.page.nodes.get(&id).is_some_and(|held| held.touched) && !self.session.calling();
+        if again && let Some(held) = self.page.nodes.get_mut(&id) {
+            held.touched = false;
+        }
+        self.attributes(id, node, again);
         let live = match node.field("live") {
             Some(Value::Int(ms)) => *ms,
             _ => 0,
@@ -438,33 +479,75 @@ impl Window {
             held.live = live;
             self.ops.number(ops::LIVE, id, u32::try_from(live.max(0)).unwrap_or(u32::MAX));
         }
-        if let Some(model @ Value::Rec(_)) = node.field("model")
-            && !held.invalid
-        {
-            let mut text = std::mem::take(&mut self.scratch);
-            text.clear();
-            if let Some(value) = self.lookup(text_of(model, "name")) {
-                write_shown(&mut text, value);
+        let flow = text_of(node, "scroll");
+        if !flow.is_empty() {
+            let flow = self.rows_of(flow, node, "scroll_by");
+            if let Some(held) = self.page.nodes.get_mut(&id)
+                && held.flow != flow
+            {
+                self.ops.node(ops::FLOW, id, &[&flow]);
+                held.flow = flow.into_owned();
             }
-            self.ops.node(ops::MODEL, id, &[&text]);
-            self.scratch = text;
         }
         if let Some(children) = list_of(node, "children") {
             self.place(id, children, drawn);
         } else if self.page.nodes.get(&id).is_some_and(|held| !held.children.is_empty()) {
             self.place(id, &List::default(), drawn);
         }
+        self.control(id, node);
+    }
+
+    // What a control shows of the value it is bound to, once its options are there: what a person typed as they typed
+    // it, while that is still the value, and the value once the program changed it, even with the focus.
+    fn control(&mut self, id: u32, node: &Value) {
+        let mut text = std::mem::take(&mut self.scratch);
+        text.clear();
+        let mut bound = true;
+        if let Some(model @ Value::Rec(_)) = node.field("model") {
+            if let Some(value) = self.lookup(text_of(model, "name")) {
+                write_shown(&mut text, value);
+            }
+        } else if text_of(node, "tag") == "select"
+            && let Some(attr) = written(node, "value")
+        {
+            bound = self.attr_value(&mut text, "value", attr);
+        } else {
+            bound = false;
+        }
+        if bound
+            && let Some(held) = self.page.nodes.get_mut(&id)
+            && held.given.as_ref() != Some(&text)
+        {
+            held.given = None;
+            if std::mem::take(&mut held.invalid) {
+                self.ops.flag(ops::INVALID, id, false);
+            }
+            self.ops.node(ops::MODEL, id, &[&text]);
+        }
+        self.scratch = text;
     }
 
     // The attributes of an element as the template sets them now, each compared with what the page holds: those it
-    // holds are in the template's order, so one walk finds what is new, what changed, and what went.
-    fn attributes(&mut self, id: u32, node: &Value) {
+    // holds are in the template's order, so one walk finds what is new, what changed, and what went. `again` says anew
+    // whether a control is ticked, which a person changed since.
+    fn attributes(&mut self, id: u32, node: &Value, again: bool) {
         let mut text = std::mem::take(&mut self.scratch);
         let mut at = 0;
         for attr in list_of(node, "attrs").into_iter().flat_map(List::iter) {
             let Some(Value::Text(name)) = attr.field("name") else { continue };
+            if is_choice(node, name) {
+                continue;
+            }
             text.clear();
-            if !self.attr_value(&mut text, name, attr) {
+            let set = self.attr_value(&mut text, name, attr);
+            if again && &**name == "checked" && matches!(attr.field("bound"), Some(Value::Bool(true))) {
+                if set {
+                    self.ops.node(ops::SET_ATTR, id, &[name, &text]);
+                } else {
+                    self.ops.node(ops::REMOVE_ATTR, id, &[name]);
+                }
+            }
+            if !set {
                 continue;
             }
             let Some(held) = self.page.nodes.get_mut(&id) else { break };

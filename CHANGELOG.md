@@ -30,6 +30,12 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - `2 * price` is `price * 2`.
 - What another language writes is said with what Skelpy writes for it: `a && b`, `!a`, `n += 1`, `return`, `null`, `String`, `Array[Int]`, `xs.filter(...)`; for a kind and a value `check --fix` writes it.
 
+- `skelpy dev` runs a program as its files are written ([reference](docs/reference.md#modules), [design](docs/design/updates.md#a-program-written-while-it-runs)): what they hold now takes the place of what runs within a third of a second, on the same log and with each window as it was, and a mistake is said on the terminal and over the page until it is mended, while the program before goes on. The documents said so and it never did.
+- A flow with arguments is drawn more than once on a screen, `by_day('mon')` and `by_day('tue')`, where every place showed the rows of the last, and inside the rows of another or of a list the view writes, `lines_of(order.id)`, where it showed nothing ([reference](docs/reference.md#declarations), [flow-rows](docs/errors.md#flow-rows)).
+- `s-model` binds a checkbox to a `Bool`, and a radio and a select to a value of any kind an input holds or to a tag of an enum ([reference](docs/reference.md#views)). A choice that is no value of the kind does not compile.
+- A text of a language is written in each form the language counts in, `{ "by": "count", "one": "{count} table", "other": "{count} tables" }`, by the rules of the Unicode CLDR ([reference](docs/reference.md#views), [view-texts](docs/errors.md#view-texts)).
+- A page has a title and a language: the `<title>` of its view, or its first heading, or the program's name; and the language of its texts, or the `"language"` of `sky.json`. Every page was titled `skelpy`, in no language.
+
 ### Changed
 
 - An `Option` is one everywhere ([reference](docs/reference.md#what-the-compiler-checks), [option-not-tested](docs/errors.md#option-not-tested)):
@@ -87,6 +93,13 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - The nodes of a cluster speak to each other in another form, the hash of a body signed in the head of its request ([the protocols](docs/spec/protocols.md#a-cluster)): a node of 0.6.0 and one of this version refuse each other, and what one sends the other waits until both are of this version.
 - A window on a node of a cluster reads a collection at the cost of the rows that changed, where each commit made the rows of every node one list again, and a commit is sent to the other nodes as its rows also when its collection is kept in a group, where the collection was sent whole.
 
+- An address of a screen may be 8 KiB, up from 2048 bytes, and a window does not go where it would be longer.
+- A window shown again that nothing changed for is sent nothing, where it was sent its screen whole. Who is on a screen is worked out once for each place on it and not for each window: with 400 windows on a screen, one that sets its `presence` costs the server 5.5 ms where it cost 125. Of `presence` a window is sent what its screen reads.
+- A mistake names each file of a program from the folder the command runs in, `shop/Home.skyview`, as it named the program's own file.
+- Words of `skelpy call` that are not what the effect takes exit 2, as any other wrong use of a command, where they exited 1. `skelpy map --field` given the name of a record of a module says the name with its module.
+- A component is held to the kinds of its props also when no screen draws it, so `skelpy publish` and `skelpy add` refuse one whose template does not compile. A package in the lock whose folder is missing is brought back by `skelpy install`, as the mistake now says.
+- The first line of a built server names it `skelpy`, and not `skelpy dev`.
+
 ### Fixed
 
 - An effect that stops at a mistake as it runs, `10 / 0` or a number its kind does not hold, a commit above what it `commits`, and a log the disk refuses, are `failure unavailable`, as the reference says, where they were a `reject`: a gate answered 200, refused for good, and now answers 503, so its sender sends the message again by the same key ([outcomes](docs/reference.md#outcomes)).
@@ -121,6 +134,10 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A record given other fields again at a version the log already has rows of is told: the log says the records of a new version before its first event, where it said them only once someone was forgotten or came.
 - A log written to by hand, a process for each `skelpy call`, takes its checkpoints and archives its segments, where only a server that ran for a thousand commits did; and the ids of calls are let go of thirty days after each was answered, where a restart kept them thirty days more.
 - A `forget` stopped between its event and its last step is finished when the log opens, and the person is forgotten, where `forgotten` stayed false until it was run again; so does a restore of a copy made before it, and `skelpy person` shows nothing of them meanwhile. A job of `after` that a call sent as it forgot someone runs, where it ran only after a restart.
+- Of a window: a button inside an `s-scroll` was not pressed by the mouse, and the wheel over one never moved the page; what an effect set of a window without a commit was not shown; an input that had the focus kept what the program had emptied; a select showed its first option until it was changed, and a control with `:checked` or `:value` no longer followed the data once a person had changed it; a form whose effect went to another screen closed its own window's socket; a link to a part of the page lost what was typed, and back after it went nowhere; a window that lost the server came back with values an effect had emptied since and its lists at the first row, and forgot where the person had asked to go; a row that moved loaded the widgets of the rows it passed anew; a color such as `oklch(...)` was taken for black by the check of contrast; a value over 64 KiB closed the socket at each key; the Enter that ends the composing of a word sent the call; an input that held no number sent the number before; a link with `@click` opened with Ctrl moved this window; and an argument `.` or `..` was lost from an address.
+- A screen that read a flow of the caller's own rows in a value alone, `first(mine) { ... }`, was sent the rows of the first window a commit was sent to, and so were the others.
+- A window counted in `presence`, and read as true, what windows of other organisations on its screen held.
+- A server kept what it had sent a window after the window closed, for as long as it ran; and a hidden window told something had every window's patch worked out on its own.
 - A person's value that a call was given as a plain parameter, and that went into their field through an operator, `b.people + [Person { ... }]`, `append`, a pure, a name a test finds, a `map`, or a `fold`, was kept in the event's arguments as anyone's, where `forget` did not reach it. The compiler follows a parameter through each of them, and the log keeps it as the person's.
 - A record inside a row, `lines: List[Line]`, did not go through its steps of `migrate` when a log opened: it stayed as it was written, without the fields the step gives, and a program read them as nothing. It goes through its own steps before the row that holds it goes through its, wherever the row holds it.
 - A log copied by a tool that leaves out empty folders, as git does, did not open when it had no checkpoint yet.

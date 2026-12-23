@@ -1,0 +1,20 @@
+<skelpy setup screen home>
+  import app { add, tables }
+  texts "i18n/en.json", "i18n/pl.json"
+  local language = "en"
+  local note = ""
+  own mine = ""
+</skelpy>
+
+<template>
+  <main>
+    <title>{t.tables(tables)}, {t.name}</title>
+    <h1>{t.name}</h1>
+    <p id="tables">{t.tables(tables)}</p>
+    <button type="button" id="add" @click="add()">Add</button>
+    <label>Language <select id="language" s-model="language"><option>en</option><option>pl</option></select></label>
+    <label>Note <input id="note" s-model="note" /></label>
+    <label>Mine <input id="mine" s-model="mine" /></label>
+    <a id="other" href="/Other" @click="go Other">Other</a>
+  </main>
+</template>

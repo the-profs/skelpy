@@ -11,17 +11,17 @@ stderr = "a quantity is more than nothing\n"
 
 [[step]]
 run = ["call","add","app.sky","nope","tea","3"]
-exit = 1
+exit = 2
 stderr = "skelpy: id is Id: \"nope\" is not 32 hex digits. usage: skelpy call add <file.sky> <id: Id> <name: Text> <qty: Int>\n"
 
 [[step]]
 run = ["call","add","app.sky","tea"]
-exit = 1
+exit = 2
 stderr = "skelpy: add takes 3 arguments, 1 given. usage: skelpy call add <file.sky> <id: Id> <name: Text> <qty: Int>\n"
 
 [[step]]
 run = ["call","add","app.sky","0123456789abcdef0123456789abcdef","tea","three"]
-exit = 1
+exit = 2
 stderr = "skelpy: qty is Int: \"three\" is not a whole number. usage: skelpy call add <file.sky> <id: Id> <name: Text> <qty: Int>\n"
 
 [[step]]

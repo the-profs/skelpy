@@ -3,6 +3,7 @@
 
 use super::scope::Mode;
 use super::{Tell, Thrown, World};
+use skelpy_core::bounds::ADDRESS_MOST;
 use skelpy_core::check::walk::inner_uis;
 use skelpy_core::map::Map;
 use skelpy_core::syntax::ast::{ExprKind, Ui, UiKind};
@@ -231,6 +232,7 @@ impl World {
     pub fn close(&mut self, name: &str) {
         self.st.present.remove(name);
         self.st.sessions.remove(name);
+        self.let_go_of(name);
     }
 
     /// `=` in an effect, or a window's input, changes the name on the window, when the screen it is on keeps that name:
@@ -251,6 +253,7 @@ impl World {
                 "presence",
                 skelpy_core::log::event::record(vec![("count", Value::Int(0))]),
             );
+            self.told_presence(session);
         }
         self.publish_session(session, vec![(name.into(), value)]);
         Ok(())
@@ -342,6 +345,14 @@ impl World {
         if !self.screen_allowed(session, screen, &args, into.clone())? {
             return Ok(false);
         }
+        // A place with an address no browser and no server on the way would carry could not be come back to.
+        let address = self.path_at(screen, &args, into.as_ref()).len();
+        if address > ADDRESS_MOST {
+            self.server_log(format!(
+                "{screen} is not opened: its address would be {address} bytes, and one is at most {ADDRESS_MOST}"
+            ));
+            return Ok(false);
+        }
         let (locals, presence) = self.surface_of(screen);
         let Some(state) = self.st.sessions.get_mut(session) else { return Ok(false) };
         // The same screen with other arguments is another place, which `back` comes back to.
@@ -420,16 +431,18 @@ impl World {
 }
 
 impl World {
-    // `tell scroll top` or `bottom`: every flow of the window from its first row, or its last.
+    // `tell scroll top` or `bottom`: every flow of the window from its first row, or its last, which its next patch
+    // sends.
     fn scroll_word(&mut self, session: &str, word: &str) {
         self.session(session, None);
-        let offset = if word == "bottom" { 1_000_000 } else { 0 };
-        let flows: Vec<Arc<str>> = self.prog.flows.keys().map(Arc::from).collect();
+        let offset = if word == "bottom" { super::surface::BOTTOM } else { 0 };
+        let names = self.rows_drawn(session);
         if let Some(state) = self.st.sessions.get_mut(session) {
-            for flow in flows {
-                state.scroll.insert(flow, offset);
+            for name in &names {
+                state.scroll.insert(name.clone(), offset);
             }
         }
+        self.work_again(session, names);
     }
 }
 

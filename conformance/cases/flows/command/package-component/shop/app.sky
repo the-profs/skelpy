@@ -1,0 +1,5 @@
+use tags
+
+export shared stock = 5
+
+export pure pairs() -> Int { tags.twice(stock) }

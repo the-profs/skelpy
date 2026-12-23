@@ -41,3 +41,9 @@ stdout = "courses.sky: \"a student enrols and takes a seat; the next one waits\"
 run = ["security",".","--check","--runs","10"]
 timeout = 300
 stdout = "courses.sky: the security report has all it asks for\n"
+
+# The record of a module is named with it, and said so when it is not.
+[[step]]
+run = ["map",".","--field","Enrolment.name"]
+exit = 1
+stderr = "skelpy: no field is named Enrolment.name; did you mean enrolments.Enrolment.name?; a field is written Record.field\n"

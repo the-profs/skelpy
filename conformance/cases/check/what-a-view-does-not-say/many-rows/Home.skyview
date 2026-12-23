@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  import app { all, by_day }
+</skelpy>
+
+<template>
+  <main>
+    <ul><li s-for="r in all key r.id">{r.day} <b s-for="d in by_day(r.day) key d.id">{d.day}</b></li></ul>
+  </main>
+</template>

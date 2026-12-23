@@ -531,10 +531,16 @@ impl Value {
 
     /// The value a person types for a kind besides `Text`, in an input of a page or as a word of a command: a number as a
     /// program writes one, a day `2026-12-25`, a length of time `1h 30min`, an instant with its zone
-    /// `2026-12-25T09:30:00Z`, and bytes in hex. None for a text that is not one, and for a kind no one types.
+    /// `2026-12-25T09:30:00Z`, bytes in hex, and `true` or `false`. None for a text that is not one, and for a kind no
+    /// one types.
     #[must_use]
     pub fn typed(kind: &str, text: &str) -> Option<Value> {
         match kind {
+            "Bool" => match text {
+                "true" => Some(Value::Bool(true)),
+                "false" => Some(Value::Bool(false)),
+                _ => None,
+            },
             "Date" => Date::parse(text).map(Value::Date),
             "Duration" => time::parse_duration(text).map(Value::Duration),
             "Time" => read_time(text).map(Value::Time),
@@ -542,6 +548,13 @@ impl Value {
             "Bytes" => unhex(text).map(|bytes| Value::Bytes(bytes.into())),
             _ => Number::of(kind)?.parse(text),
         }
+    }
+
+    /// The tag of an enum that a text names, by the name it is shown with: `Open` for `orders.Open`.
+    #[must_use]
+    pub fn tag_of<'t>(tags: impl IntoIterator<Item = &'t str>, text: &str) -> Option<Value> {
+        let found = tags.into_iter().find(|tag| tag.rsplit('.').next() == Some(text))?;
+        Some(Value::Tag(found.into()))
     }
 
     /// The `Id` that 32 hex digits write, in small letters or capitals, or none for a text that is not them.

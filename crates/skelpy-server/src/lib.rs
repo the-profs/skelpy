@@ -73,9 +73,53 @@ pub struct Server {
     /// The port it listens on.
     pub port: u16,
     runtime: tokio::runtime::Runtime,
+    running: Running,
+}
+
+/// The program a server runs, for `skelpy dev`, which swaps it as it is written.
+#[derive(Clone)]
+pub struct Running {
+    handle: host::Handle,
+    holder: Arc<str>,
+}
+
+impl Running {
+    /// The program swapped for the one `open` opens the log with, the windows staying as they are.
+    ///
+    /// # Errors
+    /// Why the log was not opened with it, and the program before goes on.
+    pub fn swap(&self, open: impl FnOnce() -> Result<World, String> + Send + 'static) -> Result<(), String> {
+        let holder = self.holder.clone();
+        self.done(move |host| host.swap(open, &holder)).unwrap_or_else(|| Err("the server stops".into()))
+    }
+
+    /// What is wrong with the program as it is written now, said in every window until it is said to be nothing.
+    pub fn mistaken(&self, said: String) {
+        self.handle.tell(move |host| host.mistaken(said));
+    }
+
+    /// Each window asked to say again where it is, which has it load a page whose stylesheet changed.
+    pub fn say_again(&self) {
+        self.handle.tell(host::Host::say_again);
+    }
+
+    // A job of the world waited for on a thread that is not the network's.
+    fn done<R: Send + 'static>(&self, job: impl FnOnce(&mut host::Host) -> R + Send + 'static) -> Option<R> {
+        let (answer, answered) = std::sync::mpsc::channel();
+        self.handle.tell(move |host| {
+            let _ = answer.send(job(host));
+        });
+        answered.recv().ok()
+    }
 }
 
 impl Server {
+    /// The program it runs.
+    #[must_use]
+    pub fn running(&self) -> Running {
+        self.running.clone()
+    }
+
     /// Serves until the process ends.
     pub fn wait(self) -> ! {
         self.runtime.block_on(std::future::pending::<()>());
@@ -126,8 +170,10 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         control_port.map(|control| format!(",\"control\":{control}")).unwrap_or_default()
     );
     world.announce(&holder)?;
+    // A built server is named by itself, and `skelpy dev` by the program it serves while it is written.
     skelpy_runtime::said::out(format_args!(
-        "skelpy dev{}{}{} on {where_}\n",
+        "{}{}{}{} on {where_}\n",
+        if opts.embedded { "skelpy" } else { "skelpy dev" },
         opts.file.as_deref().map(|file| format!(" {file}")).unwrap_or_default(),
         if opts.slow { " --slow" } else { "" },
         if opts.at.is_some() { " --at" } else { "" },
@@ -145,6 +191,7 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         let _entered = runtime.enter();
         cluster::start_sender(link.clone(), handle.clone());
     }
+    let running = Running { handle: handle.clone(), holder: holder.as_str().into() };
     let shared = Arc::new(routes::Shared {
         handle,
         opts,
@@ -175,7 +222,7 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
             }
         });
     }
-    Ok(Server { port, runtime })
+    Ok(Server { port, runtime, running })
 }
 
 // Where a server listens, as it says it on its first line, and as the new version that takes its log over reaches it:

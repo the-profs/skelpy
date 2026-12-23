@@ -202,6 +202,15 @@ impl World {
         }
     }
 
+    /// What the server keeps beside the log taken from the world that ran the program before, in the same process: the
+    /// devices and their sockets, which stay open, and the server's log.
+    pub fn carry_over(&mut self, before: &mut World) {
+        self.devices = std::mem::take(&mut before.devices);
+        self.logs.lines = std::mem::take(&mut before.logs.lines);
+        self.logs.echo = before.logs.echo;
+        self.audited = std::mem::take(&mut before.audited);
+    }
+
     pub(crate) fn wall(&self) -> Option<i64> {
         self.devices.clock.map(|clock| clock())
     }

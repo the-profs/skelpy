@@ -2,6 +2,7 @@
 //! not read; the totals the server works out for it; and what of the server's state a window is sent for it. And a
 //! flow: what it filters and sorts by.
 
+use super::draws::check_draws;
 use super::effects::reachable_pures;
 use super::expr::reject_id_new;
 use super::library::is_asked;
@@ -81,6 +82,7 @@ pub fn check_screen(prog: &mut Program, at: usize) -> Result<()> {
     }
     found?;
     check_fors(&screen.ui, prog)?;
+    check_draws(prog, &screen.ui)?;
     // A total is the server's, so the flow it counts is not sent for it.
     let name = screen.name.clone();
     let mut ui = std::mem::take(&mut screen_of_mut(prog, at).ui);

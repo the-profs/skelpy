@@ -108,6 +108,12 @@ impl Window {
         self.session.offset(flow)
     }
 
+    /// Whether the window of a flow is known to show the last of its rows.
+    #[must_use]
+    pub fn ended(&self, flow: &str) -> bool {
+        self.session.ended(flow)
+    }
+
     /// The window of a flow moved by the person.
     pub fn move_window(&mut self, flow: &str, next: i64) {
         self.session.move_window(flow, next);
@@ -121,6 +127,9 @@ impl Window {
                 Happened::Snapshot => self.holes = Holes::new(&self.session.pures),
                 Happened::Reload(kept) => self.ops.bytes(ops::RELOAD, &kept),
                 Happened::Arrived { path, how } => self.ops.texts(ops::ARRIVED, &[&path, &how]),
+                Happened::Again => self.ops.bare(ops::AGAIN),
+                Happened::Language(language) => self.ops.texts(ops::LANGUAGE, &[&language]),
+                Happened::Mistake(said) => self.ops.texts(ops::MISTAKE, &[&said]),
                 Happened::Focus(name) => {
                     if let Some(id) = self.page.modelled(&name) {
                         self.ops.node(ops::FOCUS, id, &[]);
@@ -191,8 +200,12 @@ impl Window {
         Value::List(given.iter().map(|arg| self.value_in(Some(arg), captured)).collect::<Vec<_>>().into())
     }
 
-    /// A local the window sets: shown at once, and told to the server.
+    /// A local the window sets: shown at once, and told to the server, unless it is more than a window keeps.
     pub(crate) fn assign(&mut self, name: &str, value: Value) {
+        if !Session::keepable(&value) {
+            self.warn(&format!("{name} is not set: it would hold more than a window keeps"));
+            return;
+        }
         self.session.assign(name, value);
         self.paint();
     }

@@ -199,8 +199,9 @@ It is HTML, with holes, a few attributes that Skelpy reads, and nothing that run
 | `:attr="expr"` | The attribute's value is the expression: a `Text`, a number, or a `Bool`, which sets or removes it. `:class` and `:style` add to the static ones |
 | `@click`, `@submit`, `@input`, `@change`, `@enter` | An action when that happens: an effect called, `go`, `back`, or `=` on a `local` or `own` |
 | `s-if`, `s-else-if`, `s-else` | The element is there only when its condition holds |
-| `s-for="b in tonight key b.id"` | One element for each row of a flow, or for each item of a list the window has: a field of a row, `b.tags`, a `local`, or what a map or a set gives, `prices.entries()`. A flow's rows need a key |
-| `s-model="name"` | An input, a textarea, or a select bound to a `local` or `own`. A number, a `Date`, or a `Duration` is read with the check of its kind, on the device and on the server |
+| `s-for="b in tonight key b.id"` | One element for each row of a flow, also of one given arguments, which may read a row it is drawn inside, or for each item of a list the window has: a field of a row, `b.tags`, a `local`, or what a map or a set gives, `prices.entries()`. A flow's rows need a key |
+| `s-model="name"` | An input, a textarea, or a select bound to a `local` or `own`. A number, a `Date`, or a `Duration` is read with the check of its kind, on the device and on the server; a checkbox holds a `Bool`, and a radio or a select one of the values it is given, a tag of an enum among them |
+| `<title>` | The name of the page, wherever in the template it stands; without one, the text of the first `<h1>` |
 | `s-live="300.ms"` | An input's `@input` waits until typing stops that long |
 | `s-scroll="tonight"` | The element is the window of that flow: the wheel, a drag, and the keyboard move it, and the server sends the rows of the window |
 | `s-form` | The inputs inside it are cleared when a call of its buttons commits, and Enter presses its first button that calls |

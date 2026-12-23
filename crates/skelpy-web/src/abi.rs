@@ -156,11 +156,11 @@ pub extern "C" fn fire(id: u32, len: u32) -> u32 {
     u32::from(with(|window| window.fire(id, &event)))
 }
 
-/// What an input bound by `s-model` holds now: whether it is of its kind.
+/// What a control a person changed holds now: `true` or `false` of a checkbox, and the value of any other.
 #[unsafe(no_mangle)]
-pub extern "C" fn model(id: u32, len: u32) -> u32 {
+pub extern "C" fn model(id: u32, len: u32) {
     let typed = Reader::take(len).text();
-    u32::from(with(|window| window.model(id, &typed)))
+    with(|window| window.model(id, &typed));
 }
 
 /// An event a widget gave: its name, and its values as JSON.
@@ -179,6 +179,13 @@ pub extern "C" fn offset(len: u32) -> f64 {
     // A row's place is far below 2⁵³, which a double holds exactly.
     #[allow(clippy::cast_precision_loss)]
     with(|window| window.offset(&flow) as f64)
+}
+
+/// Whether the window of a flow is known to show the last of its rows.
+#[unsafe(no_mangle)]
+pub extern "C" fn ended(len: u32) -> u32 {
+    let flow = Reader::take(len).text();
+    u32::from(with(|window| window.ended(&flow)))
 }
 
 /// The window of a flow moved by the person.

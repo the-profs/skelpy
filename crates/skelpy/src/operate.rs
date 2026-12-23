@@ -312,7 +312,9 @@ pub fn call(args: &Parsed) -> End {
                 .filter(|param| !param.secret)
                 .map(|param| format!(" <{}: {}>", param.name, show_type(&param.ty)))
                 .collect();
-            return End::Failed(format!("{why}. usage: skelpy call {effect} <file.sky>{}", params.concat()));
+            // Its own usage, with what this effect takes, in place of the command's.
+            eprintln!("skelpy: {why}. usage: skelpy call {effect} <file.sky>{}", params.concat());
+            return End::Code(2);
         }
     };
     // `--remote <url>` sends the call, signed with the operator's key, to a server that may be on another machine.

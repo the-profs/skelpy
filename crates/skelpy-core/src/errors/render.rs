@@ -30,13 +30,32 @@ pub const COMMAND: Pointers =
 pub const AGENT: Pointers =
     Pointers { see: |kind| format!("get_documentation errors/{kind}"), fix: "check gives the edits" };
 
+/// Where a file of a program is, as who asked for the program named it: `entry`, the program's own file as they gave
+/// it, for none, and any other beside it, so every place of a mistake is found from the same folder.
+pub(super) fn place(entry: &str, file: Option<&str>) -> String {
+    let (Some(file), Some(at)) = (file, entry.rfind(['/', '\\'])) else { return file.unwrap_or(entry).to_string() };
+    // A package beside the program is named from the program's folder, `../ui/Tag.skyview`.
+    let (mut folder, mut file) = (&entry[..at], file);
+    while let Some(rest) = file.strip_prefix("../") {
+        let up = folder.rfind(['/', '\\']).unwrap_or(0);
+        if folder.is_empty() || matches!(&folder[up..], ".." | "/.." | "." | "/.") {
+            break;
+        }
+        (folder, file) = (&folder[..up], rest);
+        if folder.is_empty() {
+            return if entry.starts_with('/') { format!("/{file}") } else { file.to_string() };
+        }
+    }
+    format!("{folder}/{file}")
+}
+
 fn one(
     error: &CompileError,
     program_file: &str,
     lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
     pointers: &Pointers,
 ) -> String {
-    let file = error.span.file.as_deref().unwrap_or(program_file);
+    let file = place(program_file, error.span.file.as_deref());
     let lines = lines_of(error.span.file.as_deref());
     let pad = " ".repeat(error.span.line.to_string().len());
     let mut out =

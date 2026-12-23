@@ -10,7 +10,7 @@ use crate::paths::{relative, resolve};
 use regex::Regex;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use skelpy_core::check::compile::compile_units;
-use skelpy_core::check::modules::{Unit, link_modules};
+use skelpy_core::check::modules::Unit;
 use skelpy_core::errors::render::{COMMAND, render_errors};
 use skelpy_core::errors::{CompileError, Span};
 use skelpy_core::package::manifest::{
@@ -331,8 +331,8 @@ fn sky_json_span(folder: &str) -> Span {
 fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Reading) -> Out<Added> {
     let Contents { manifest, files } = &fetched.contents;
     let name = &manifest.name;
-    // The package is linked as a program would link it, with what it requires as it is installed, so a mistake in it is
-    // found before it is installed.
+    // The package is compiled as a program would compile it, with what it requires as it is installed, so a mistake in
+    // it is found before it is installed.
     let folder = format!("packages/{name}");
     let mut units = required_units(app, manifest, std::slice::from_ref(name), &mut Vec::new(), reading)?;
     let given = package_units(
@@ -344,7 +344,7 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
         reading,
     )?;
     units.extend(uses_as_imports(given, manifest)?);
-    link_modules(units).map_err(Failure::Mistake)?;
+    compile_units(units).map_err(Failure::Mistake)?;
     let hash = package_hash(manifest, files);
     let manifest_path = app.join("sky.json");
     let lock_path = app.join("sky.lock.json");
