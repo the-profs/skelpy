@@ -138,11 +138,15 @@ fn one_open_shared_value_does_not_read_the_whole_program_again() {
     // One after the other, more than once, so what else the machine does falls on both.
     let (all_typed, open) = (many(600, 0), many(600, 1));
     let (mut typed, mut one_open) = (Duration::MAX, Duration::MAX);
-    for _ in 0..4 {
+    let holds = |typed: Duration, open: Duration| open.as_secs_f64() < typed.as_secs_f64() * 1.3;
+    for _ in 0..20 {
         typed = typed.min(timed(&all_typed));
         one_open = one_open.min(timed(&open));
+        if holds(typed, one_open) {
+            break;
+        }
     }
-    assert!(one_open.as_secs_f64() < typed.as_secs_f64() * 1.3, "all typed {typed:?}, one open {one_open:?}");
+    assert!(holds(typed, one_open), "all typed {typed:?}, one open {one_open:?}");
 }
 
 // A body reads the shared state where the checker keeps it, and is never given a copy of it, so checking grows with

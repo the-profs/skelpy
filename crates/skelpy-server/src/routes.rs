@@ -664,8 +664,14 @@ fn gate_answer(outcome: &Outcome, duplicate: bool, why: Option<&str>) -> Answer 
         Outcome::Failed(failure) if failure == "forbidden" => {
             (StatusCode::FORBIDDEN, vec![("ok".into(), Json::Bool(false))])
         }
+        // What is wrong with the message is said, and it is wrong whenever it is sent; an effect that stopped as it ran,
+        // or a log that takes no more, may be mended, and the message then sent again, since its key was not taken.
         Outcome::Failed(failure) => (
-            if failure == "unavailable" { StatusCode::BAD_REQUEST } else { StatusCode::SERVICE_UNAVAILABLE },
+            if failure == "unavailable" && why.is_some() {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            },
             vec![("ok".into(), Json::Bool(false)), ("failure".into(), Json::Text(why.unwrap_or(failure).to_string()))],
         ),
         Outcome::Waiting => (

@@ -280,7 +280,7 @@ impl World {
                 Ok(arg) => args.push(arg),
                 Err(thrown) => {
                     if daily {
-                        let outcome = Outcome::Rejected("unavailable".into());
+                        let outcome = Outcome::Failed("unavailable".into());
                         self.refused(&job.name, Vec::new(), &outcome, vec![every_mark(&key)]);
                     }
                     return Err(thrown);

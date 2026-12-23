@@ -165,7 +165,7 @@ fn a_commit_over_what_its_effect_says_is_refused_and_changes_nothing() {
     assert!(world.call("seed", "anna", vec![Value::text("x".repeat(40_000))], None).ok());
     // 80 000 bytes are over 64 KiB, which an effect that says nothing commits at most.
     let before = world.seq();
-    assert_eq!(world.call("double", "anna", Vec::new(), None), Outcome::Rejected("unavailable".into()));
+    assert_eq!(world.call("double", "anna", Vec::new(), None), Outcome::Failed("unavailable".into()));
     assert_eq!((world.seq(), note_len(&world)), (before, 40_000), "nothing is written");
     let said = last_log(&world);
     assert!(said.starts_with("patch is ") && said.ends_with(" bytes, above 65536, as double commits"), "{said}");
@@ -174,7 +174,7 @@ fn a_commit_over_what_its_effect_says_is_refused_and_changes_nothing() {
     assert!(world.call("double_256", "anna", Vec::new(), None).ok());
     assert_eq!(note_len(&world), 160_000);
     let before = world.seq();
-    assert_eq!(world.call("double_256", "anna", Vec::new(), None), Outcome::Rejected("unavailable".into()));
+    assert_eq!(world.call("double_256", "anna", Vec::new(), None), Outcome::Failed("unavailable".into()));
     assert_eq!((world.seq(), note_len(&world)), (before, 160_000));
     assert!(last_log(&world).ends_with("above 262144, as double_256 commits"), "{}", last_log(&world));
     // One that says 1.mib commits 640 000 bytes, and still refuses 1 280 000.
@@ -182,7 +182,7 @@ fn a_commit_over_what_its_effect_says_is_refused_and_changes_nothing() {
     assert!(world.call("double_mib", "anna", Vec::new(), None).ok());
     assert_eq!(note_len(&world), 640_000);
     let before = world.seq();
-    assert_eq!(world.call("double_mib", "anna", Vec::new(), None), Outcome::Rejected("unavailable".into()));
+    assert_eq!(world.call("double_mib", "anna", Vec::new(), None), Outcome::Failed("unavailable".into()));
     assert_eq!((world.seq(), note_len(&world)), (before, 640_000));
     assert!(last_log(&world).ends_with("above 1048576, as double_mib commits"), "{}", last_log(&world));
 }

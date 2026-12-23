@@ -247,7 +247,7 @@ HMAC-SHA-256, as 64 hex digits, of the body as it is sent, keyed with the gate's
 | 200 | `{ok: false, reject}` | Its effect refused it, for good |
 | 403 | `{ok: false}` | It is not signed so |
 | 400 | `{ok: false, failure}` | It does not say what to call, or not so |
-| 503 | `{ok: false, failure}`, with `retry-after: 1` | It may be sent again later, by the same key |
+| 503 | `{ok: false, failure}`, with `retry-after: 1` | It did not run to its end, as when its effect stopped at a division by zero, the gate has no secret, or the disk is full: it may be sent again later, by the same key, which was not taken |
 
 On a node of a cluster, a message whose effect's domain another node holds is sent on to that node with its key, and taken there once for it, whichever node it reached; when that node does not answer, the answer is 503, and the message is sent again later. A gate has the same identity on every node and in every log, as the clock and the operator have.
 

@@ -571,7 +571,7 @@ Every line has a form that the program can carry out, and the compiler refuses t
 | `failure forbidden` | `allow` is false |
 | `failure busy` | The effect waited longer than its `waits` says, a second when it says none, for the values it needs |
 | `failure quota` | The caller is over a limit, which fills again with time: 10000 calls and 1 MB of arguments an hour, 100 jobs of `after` waiting at once. The clock and the gates are not charged |
-| `failure unavailable` | The effect does not exist, or an argument is not what the effect asks for, or it is a repeat the server cannot answer |
+| `failure unavailable` | The effect does not exist, or an argument is not what the effect asks for; the effect stopped at a mistake as it ran, a division by zero or a number its kind does not hold; its commit is above what it `commits`; the disk refused it; or it is a repeat the server cannot answer. The server's log says which |
 
 A `reject`, a `failure`, and a `live` call overtaken by a newer one append nothing.
 

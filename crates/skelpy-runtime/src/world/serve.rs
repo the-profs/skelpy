@@ -574,7 +574,7 @@ impl World {
         let material = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
         if material.is_empty() {
             self.server_log(format!("gate {}: missing secret {}", found.name, found.secret));
-            return refused("unavailable", Some("the gate is closed".into()));
+            return refused("closed", Some("the gate is closed".into()));
         }
         let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, material.as_bytes());
         let given = (signature.len() == 64).then(|| skelpy_core::value::unhex(signature)).flatten();

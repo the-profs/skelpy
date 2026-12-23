@@ -430,7 +430,7 @@ impl World {
             Err(thrown) => {
                 let said = thrown.said().to_string();
                 self.server_log(said);
-                (Outcome::Rejected("unavailable".into()), Kept::default())
+                (Outcome::Failed("unavailable".into()), Kept::default())
             }
         };
         if self.writes.is_none() {
@@ -491,7 +491,7 @@ impl World {
         asked: Asked,
     ) -> Result<(Outcome, Kept), Thrown> {
         if self.disk_failed.is_some() {
-            return Ok((Outcome::Rejected("unavailable".into()), Kept::default()));
+            return Ok((Outcome::Failed("unavailable".into()), Kept::default()));
         }
         // The identities handed out from here on, the caller's own included, are kept by the event of this call.
         self.ids_from = self.next_id;
@@ -674,8 +674,7 @@ impl World {
     // The answer a call was given, kept for its id; the outcomes that a call sent again would give the same.
     fn remember(&mut self, outcome: Outcome) -> Outcome {
         let kept = match &outcome {
-            Outcome::Done(_) => true,
-            Outcome::Rejected(text) => text != "unavailable",
+            Outcome::Done(_) | Outcome::Rejected(_) => true,
             Outcome::Failed(failure) => failure == "forbidden",
             Outcome::Waiting => false,
         };
@@ -1007,7 +1006,7 @@ impl World {
             }
             Err(Thrown::Error(text)) => {
                 self.server_log(text);
-                return Ok(Outcome::Rejected("unavailable".into()));
+                return Ok(Outcome::Failed("unavailable".into()));
             }
             // What it asked is done off the world, and the call is run again with the answer.
             Err(Thrown::Wait) => return Ok(Outcome::Waiting),
@@ -1204,7 +1203,7 @@ impl World {
         if too_deep {
             self.tells.truncate(tells_before);
             self.server_log(format!("a value written nests deeper than {}", codec::VALUE_DEPTH));
-            return Outcome::Rejected("unavailable".into());
+            return Outcome::Failed("unavailable".into());
         }
         // The cap is on what one commit writes: the changed rows of a collection, not the collection, as its effect says.
         let most = code.commit_bytes;
@@ -1212,7 +1211,7 @@ impl World {
         if bytes > most {
             self.tells.truncate(tells_before);
             self.server_log(format!("patch is {bytes} bytes, above {most}, as {} commits", code.name));
-            return Outcome::Rejected("unavailable".into());
+            return Outcome::Failed("unavailable".into());
         }
         // What came back from the systems the call asked is kept in its event, which is bounded as what it writes is; and
         // it may be what the call wrote as a person's, so it is kept as theirs then.
@@ -1241,7 +1240,7 @@ impl World {
                 "what came back to {} is {kept} bytes, and with the {bytes} it writes above {most}, which an event keeps: ask for less",
                 code.name
             ));
-            return Outcome::Rejected("unavailable".into());
+            return Outcome::Failed("unavailable".into());
         }
         for item in &planned {
             self.st.shared[item.at] = item.sealed.clone();
@@ -1316,7 +1315,7 @@ impl World {
             if let Some(key) = &self.answers.key {
                 self.answers.answered.remove(key);
             }
-            return Outcome::Rejected("unavailable".into());
+            return Outcome::Failed("unavailable".into());
         }
         // The commits that a call sends on to other effects are one change to the people watching.
         let prior: Changes = rewritten
@@ -1447,7 +1446,7 @@ impl World {
     // The calls a forget ended are answered, and written refused when they are jobs, once its commit is made.
     fn end_waiting(&mut self) {
         for Ending { origin, effect, args, window, asked } in std::mem::take(&mut self.ended.calls) {
-            let outcome = Outcome::Rejected("unavailable".into());
+            let outcome = Outcome::Failed("unavailable".into());
             self.ended(origin, &effect, args, &outcome);
             if asked.awaited() {
                 self.wake(window, asked, outcome);

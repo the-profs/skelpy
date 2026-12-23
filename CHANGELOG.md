@@ -87,6 +87,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- An effect that stops at a mistake as it runs, `10 / 0` or a number its kind does not hold, a commit above what it `commits`, and a log the disk refuses, are `failure unavailable`, as the reference says, where they were a `reject`: a gate answered 200, refused for good, and now answers 503, so its sender sends the message again by the same key ([outcomes](docs/reference.md#outcomes)).
 - A person who was forgotten stopped what others count on: a comparison, a sum, or `first ... by` over rows with a personal `Date`, `Time`, `Id`, tuple, or tag failed the call once one of them was gone. Such a value is equal to none and in no order, and the others are counted ([reference](docs/reference.md#crossing)).
 - `if big { rows } else { [] }`, `[xs, []]`, and a `fold` from `[]` lost what the list holds: a list of one kind was written where one of another is declared, and the call that read it failed.
 - `[some(1), none]`, `[[1], [2.5]]`, `[(1, 2.5), (2, 3)]`, and `if big { some(1) } else { none }` are of the kind of their place, `List[Option[Float]]` and the like, and no longer refused.

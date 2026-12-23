@@ -491,7 +491,7 @@ impl World {
             Err(thrown) if self.devices.clock.is_none() => return Err(thrown),
             Err(thrown) => {
                 self.server_log(thrown.said().to_string());
-                Outcome::Rejected("unavailable".into())
+                Outcome::Failed("unavailable".into())
             }
         };
         if outcome.ok() && self.st.seq > before {
