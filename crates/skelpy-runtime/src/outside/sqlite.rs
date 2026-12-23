@@ -9,6 +9,7 @@ use super::Written;
 use super::rows::{Cell, exact};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use skelpy_core::bounds::STATEMENT_MS;
 use skelpy_core::value::Value;
 use skelpy_core::value::number::Number;
 use std::fmt::Write as _;
@@ -27,7 +28,7 @@ struct Within {
 }
 
 /// As long as a statement may take, as one of PostgreSQL may.
-const WHOLE: Within = Within { busy: Duration::from_secs(5), run: Duration::from_secs(5) };
+const WHOLE: Within = Within { busy: Duration::from_secs(5), run: Duration::from_millis(STATEMENT_MS) };
 
 /// As long as a statement may hold a server's own thread, which every other call waits for.
 const AT_ONCE: Within = Within { busy: Duration::ZERO, run: Duration::from_millis(2) };

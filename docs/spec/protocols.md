@@ -221,9 +221,19 @@ its arguments, a `.`, the time, a `.`, the word, and, with `in`, a `.` and the h
 ### A new version
 
 A server that holds a log answers, on loopback and a port of its own, the version that takes its place, which says the
-token of the lock in `x-skelpy-operator`: `POST /let-go`, once the calls running have ended and the log is on disk,
-closes the log; `POST /resume` opens it again, for the old one to go on; `POST /done` hands it what it held, closes the
-windows so they connect to the new one, and ends it. The lock says this port as `control`.
+token of the lock in `x-skelpy-operator` and asks its steps on one connection. The lock says this port as `control`.
+
+- `POST /let-go` is answered once the server let go of the log. It serves meanwhile: a call that has the answer of
+  another system, or waits for one, ends first, and a call that asked nothing yet asks nothing, and is run by the new
+  version. A call does not wait for the writes to databases, which are done once by their keys by either server. When
+  they do not end in five minutes, the answer is 503 and the server goes on. From then on what comes is held.
+- `POST /resume` opens the log again, for the old one to go on with what it held. The old one does so by itself when
+  the connection closes before `done`, as when the new version was killed, once no process holds the log. When the log
+  was written meanwhile, or does not open, the old one has no state to go on with, and ends.
+- `POST /done` stops the old one listening, and it is answered then. The windows close with 1012, to connect to the new
+  one, and each request held, one whose body it was still reading, or whose call had not run, is sent on to the new one
+  and answered with its answer; another node's is answered 503, and sent again by that node. The old one ends when it
+  has answered every request, 30 s after at most.
 
 ## A gate
 

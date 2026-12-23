@@ -154,7 +154,7 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         warned_plain: AtomicBool::new(false),
         hand: tokio::sync::watch::Sender::new(hand::Hand::Serving),
         stop: std::sync::Mutex::new(None),
-        passing: AtomicUsize::new(0),
+        answering: AtomicUsize::new(0),
         reach,
         holder,
         cluster: link,

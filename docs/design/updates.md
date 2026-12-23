@@ -22,8 +22,8 @@ A program that only adds, or moves with `was`, passes. The check is the same one
 A built server, or `skelpy dev` with `--take-over`, started on a log another server holds, takes over from it instead of stopping:
 
 1. It reads the lock of the log, which says the process, its port, and its token, and runs the check against the log. A program that fails it stops here, says why, and the running server never knew it came.
-2. It asks the old server, on a loopback port that server wrote in the lock with its token, to let go of the log. The old one takes no new call and holds what comes, lets the calls it runs end, waits for the disk, closes the log, and says so.
-3. The new one opens the log, as a server that starts does. If it cannot, it gives the log back, and the old one opens it again and goes on with what it held: a failed update leaves the old version running.
+2. It asks the old server, on a loopback port that server wrote in the lock with its token, to let go of the log. The old one serves on while the calls that asked another system wait for their answers and end, and asks nothing for a call that asked nothing yet; then it waits for the disk, closes the log, holds what comes, and says so. A call is run again with the answers of what it asked, which are in the memory of the server that asked: let go of before it ended, the new version would run it from its start, and send a payment twice.
+3. The new one opens the log, as a server that starts does. If it cannot, it gives the log back, and the old one opens it again and goes on with what it held: a failed update leaves the old version running. So does a new version that is killed here: it asks every step on one connection, which the system closes with it, and the old one takes the log back when the connection closes before the last step.
 4. Once the new one has the log, the old one stops listening, and the new one listens on the same port. The old one sends what it held to the new one, closes its windows' sockets, saying that the server restarts, and ends. Each window connects again, to the new one.
 
 A call a window made during the hand-over is answered by the new server: the window sends it again with its id, as it does after any lost connection, and a call that committed before is not run twice.
@@ -34,7 +34,7 @@ A window says, when it connects, which version of the program and of the page it
 
 ## Many nodes
 
-A cluster is updated node by node, after this, with its own design: two versions of a program then run side by side for a while, and what one sends the other must mean the same to both.
+A cluster is updated node by node, each node taken over by its new version as a server alone is: the other nodes keep what they send it, and send it again, and what it sent them is known by its key or its id. Two versions of a program then run side by side for a while, and what one sends the other must mean the same to both: nothing checks that yet, but that a message waits at the sender while the node it goes to has no effect of its name. A version that adds an effect, a field with a `migrate`, or a screen is safe; one that changes what an effect takes is run on every node before its windows are.
 
 ## What is built, in order
 

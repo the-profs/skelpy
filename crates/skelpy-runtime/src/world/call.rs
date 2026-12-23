@@ -233,7 +233,29 @@ impl World {
                 self.asks.push((read.ticket, read.ask));
             }
         }
-        std::mem::take(&mut self.asks)
+        let asks = std::mem::take(&mut self.asks);
+        if !self.outside.leaving {
+            return asks;
+        }
+        let (go, stay) = asks
+            .into_iter()
+            .partition(|(ticket, _)| self.suspended.get(ticket).is_none_or(|call| !call.answers.is_empty()));
+        self.asks = stay;
+        go
+    }
+
+    /// Whether the world prepares to let go of its log, or no more. While it does, a call that asked no other system yet
+    /// asks none, and is run by the world that takes the log, when it is sent again; one that was answered goes on and
+    /// ends here, since what it asked, a service sent something, would be done twice if it ran again elsewhere.
+    pub fn prepare_to_leave(&mut self, leaving: bool) {
+        self.outside.leaving = leaving;
+    }
+
+    /// Whether a call holds the answer of another system and has not ended.
+    #[must_use]
+    pub fn between_answers(&self) -> bool {
+        self.suspended.values().any(|call| !call.answers.is_empty())
+            || self.waiters.iter().any(|call| call.resumed.is_some())
     }
 
     /// What another system answered a call that waits for it: the call is run again with every answer it has, and is

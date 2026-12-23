@@ -11,6 +11,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
 use skelpy_core::value::{Value, base64, codec};
+use skelpy_runtime::outside::Ask;
 use skelpy_runtime::world::operator::Stamp;
 use skelpy_runtime::world::serve::{Delivered, GateAway, wall_clock};
 use skelpy_runtime::world::{Elsewhere, Outcome, Thrown, World};
@@ -21,8 +22,18 @@ use std::time::{Duration, Instant};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::mpsc::UnboundedSender;
 
-/// A job for the world.
-pub(crate) type Job = Box<dyn FnOnce(&mut Host) + Send>;
+/// A job for the world, and whether it is done though the log is let go of, as what hands it over is; any other waits
+/// then until the log is taken back, or goes with this server, unanswered, when a new version took it.
+pub(crate) struct Job {
+    run: Box<dyn FnOnce(&mut Host) + Send>,
+    always: bool,
+}
+
+impl Job {
+    fn new(run: impl FnOnce(&mut Host) + Send + 'static) -> Job {
+        Job { run: Box::new(run), always: false }
+    }
+}
 
 /// How long a turn takes jobs before it ends, and what it committed is written, sent, and answered: four times as long
 /// as the last turn's write took, within these, so a server whose disk is slow spends most of its time on calls and one
@@ -40,24 +51,44 @@ const LIVE_SLOW: Duration = Duration::from_millis(350);
 pub(crate) struct Handle(pub(crate) Sender<Job>);
 
 impl Handle {
-    /// A job run on the world, and what it gave: none once the world's thread has ended.
+    /// A job run on the world, and what it gave: none when it was not run, as the server gave its log to a new version.
     pub(crate) async fn ask<R: Send + 'static>(&self, job: impl FnOnce(&mut Host) -> R + Send + 'static) -> Option<R> {
+        self.asked(job, false).await
+    }
+
+    /// A job run on the world though its log is let go of, and what it gave.
+    pub(crate) async fn ask_always<R: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Host) -> R + Send + 'static,
+    ) -> Option<R> {
+        self.asked(job, true).await
+    }
+
+    async fn asked<R: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Host) -> R + Send + 'static,
+        always: bool,
+    ) -> Option<R> {
         let (answer, answered) = tokio::sync::oneshot::channel();
-        self.0
-            .send(Box::new(move |host: &mut Host| {
-                let answered = job(host);
-                // Answered once what the turn committed is on disk.
-                host.later(move || {
-                    let _ = answer.send(answered);
-                });
-            }))
-            .ok()?;
+        let run = move |host: &mut Host| {
+            let answered = job(host);
+            // Answered once what the turn committed is on disk.
+            host.later(move || {
+                let _ = answer.send(answered);
+            });
+        };
+        self.0.send(Job { always, ..Job::new(run) }).ok()?;
         answered.await.ok()
     }
 
     /// A job run on the world, whose end no one waits for.
     pub(crate) fn tell(&self, job: impl FnOnce(&mut Host) + Send + 'static) {
-        let _ = self.0.send(Box::new(job));
+        let _ = self.0.send(Job::new(job));
+    }
+
+    /// A job run on the world though its log is let go of, whose end no one waits for.
+    pub(crate) fn tell_always(&self, job: impl FnOnce(&mut Host) + Send + 'static) {
+        let _ = self.0.send(Job { always: true, ..Job::new(job) });
     }
 }
 
@@ -93,8 +124,12 @@ pub(crate) struct Host {
     /// The calls of inputs that call as they are typed, by the window and the input: the last turn typed, and its call
     /// while it waits for the typing to pause.
     live: Map<(Arc<str>, String), (i64, Option<Value>)>,
-    /// While the log is handed to a new version, the frames the windows send, held until this server takes it back.
-    held: Option<Vec<(Arc<str>, Received)>>,
+    /// While the server prepares to let go of its log, what is told once it has; and how many asks of calls are with
+    /// other systems, which it waits for.
+    leaving: Option<Box<dyn FnOnce() + Send>>,
+    asking: usize,
+    /// While the log is let go of for a new version, the jobs that came, held until this server takes it back.
+    held: Option<Vec<Job>>,
     /// What the turn sends the windows, and the answers it gives, held until what it committed is on disk; the bytes of
     /// it, and how long a turn is now.
     out: Vec<(Line, Out)>,
@@ -168,6 +203,8 @@ pub(crate) fn start(
         versions: None,
         waits: Map::default(),
         asked: 0,
+        leaving: None,
+        asking: 0,
         held: None,
         live: Map::default(),
         out: Vec::new(),
@@ -213,7 +250,7 @@ fn run(mut host: Host, queue: &Receiver<Job>) {
         }
         let mut next = first;
         while let Some(job) = next {
-            job(&mut host);
+            host.run(job);
             next = if host.turn_over(began) { None } else { queue.try_recv().ok() };
         }
         host.settle();
@@ -221,6 +258,13 @@ fn run(mut host: Host, queue: &Receiver<Job>) {
 }
 
 impl Host {
+    fn run(&mut self, job: Job) {
+        match &mut self.held {
+            Some(held) if !job.always => held.push(job),
+            _ => (job.run)(self),
+        }
+    }
+
     // How long until the next thing falls due on the clock, in milliseconds: none when nothing will.
     fn due_in(&self) -> Option<u64> {
         // A world shown as it was at an instant is not running, and one that let go of its log commits nothing.
@@ -273,6 +317,20 @@ impl Host {
             reply();
         }
         self.dispatch();
+        self.leave();
+    }
+
+    // The log let go of, once the server prepared to: when no call waits for what it asked, nor holds an answer and has
+    // not ended. What was committed is on disk, the clock stops, and what comes is held.
+    fn leave(&mut self) {
+        if self.asking > 0 || self.world.between_answers() {
+            return;
+        }
+        if let Some(gone) = self.leaving.take() {
+            self.held = Some(Vec::new());
+            self.world.close_log();
+            gone();
+        }
     }
 
     // A turn begins: where the log stands, for the one patch of its commits.
@@ -303,10 +361,16 @@ impl Host {
     // here, which runs the call again with it.
     fn dispatch(&mut self) {
         for (ticket, ask) in self.world.take_asks() {
-            let jobs = self.jobs.clone();
+            // A write is done once by its key, by this server or the next, so it is not waited for.
+            let of_call = matches!(ask, Ask::Read { .. } | Ask::Answer { .. });
+            self.asking += usize::from(of_call);
+            let handle = Handle(self.jobs.clone());
             self.net.spawn_blocking(move || {
                 let answer = ask.perform();
-                let _ = jobs.send(Box::new(move |host: &mut Host| host.answered(ticket, answer)));
+                handle.tell(move |host| {
+                    host.asking -= usize::from(of_call);
+                    host.answered(ticket, answer);
+                });
             });
         }
     }
@@ -418,10 +482,6 @@ impl Host {
     /// is answered is bounded too.
     pub(crate) fn receive(&mut self, name: &Arc<str>, received: Received) {
         let Some(window) = self.windows.get_mut(name) else { return };
-        if let Some(held) = &mut self.held {
-            held.push((name.clone(), received));
-            return;
-        }
         if window.missed || !window.waiting.is_empty() || window.line.full() {
             window.waiting.push_back(received);
             return;
@@ -449,7 +509,7 @@ impl Host {
     /// a patch was not sent it, and the frames it sent meanwhile are run, until as much waits for it again.
     pub(crate) fn took(&mut self, name: &Arc<str>) {
         let Some(window) = self.windows.get_mut(name) else { return };
-        if self.held.is_some() || window.line.full() {
+        if window.line.full() {
             return;
         }
         if std::mem::take(&mut window.missed) && self.world.is_awake(name) {
@@ -683,11 +743,11 @@ impl Host {
         if let Some((_, Some(earlier))) = self.live.insert(key, (typed, Some(msg))) {
             self.answer_live(name, text(&earlier, "id"));
         }
-        let (jobs, name, field) = (self.jobs.clone(), name.clone(), field.to_string());
+        let (handle, name, field) = (Handle(self.jobs.clone()), name.clone(), field.to_string());
         let pause = if self.opts.slow { LIVE_SLOW } else { LIVE_PAUSE };
         self.net.spawn(async move {
             tokio::time::sleep(pause).await;
-            let _ = jobs.send(Box::new(move |host: &mut Host| host.land(&name, &field, typed)));
+            handle.tell(move |host| host.land(&name, &field, typed));
         });
     }
 
@@ -979,15 +1039,28 @@ impl Host {
         }
     }
 
-    /// The log let go of, for a new version: what was committed is on disk, the clock stops, and what the windows send
-    /// is held.
-    pub(crate) fn let_go(&mut self) {
-        self.held = Some(Vec::new());
-        self.world.close_log();
+    /// The server prepares to let go of its log for a new version, and says once it has, `gone`: the calls that wait for
+    /// what they asked of another system end first, since run again by the new version they would ask it twice, and the
+    /// calls that asked nothing yet wait for the new version to run them. Everything else goes on meanwhile. False when
+    /// it prepares already, or has let go.
+    pub(crate) fn prepare_to_leave(&mut self, gone: Box<dyn FnOnce() + Send>) -> bool {
+        if self.leaving.is_some() || self.held.is_some() {
+            return false;
+        }
+        self.leaving = Some(gone);
+        self.world.prepare_to_leave(true);
+        true
     }
 
-    /// The log taken back, when the new version could not open it: this server goes on, with its clock and what the
-    /// windows sent meanwhile.
+    /// The server prepares no more to let go of its log, as the one that asked for it went away.
+    pub(crate) fn stay(&mut self) {
+        if self.leaving.take().is_some() {
+            self.world.prepare_to_leave(false);
+        }
+    }
+
+    /// The log taken back, when the new version could not open it, or ended before it said it had: this server goes on,
+    /// with its clock and what came meanwhile.
     pub(crate) fn resume(&mut self, log: &std::path::Path, holder: &str) -> Result<(), String> {
         let before = self.world.seq();
         // Taking the log back runs the calls that other systems answered meanwhile.
@@ -997,14 +1070,18 @@ impl Host {
             self.committed();
         }
         self.answer_woken();
-        for (name, received) in self.held.take().unwrap_or_default() {
-            self.receive(&name, received);
-        }
-        // The windows that took what they were sent meanwhile.
-        for name in self.order.clone() {
-            self.took(&name);
+        self.world.prepare_to_leave(false);
+        for job in self.held.take().unwrap_or_default() {
+            (job.run)(self);
         }
         Ok(())
+    }
+
+    /// The log is a new version's: every window closes, to connect to it, and what was held is let go of.
+    pub(crate) fn done(&mut self) {
+        self.held = Some(Vec::new());
+        self.waits.clear();
+        self.close_all(1012, "the server restarts");
     }
 
     /// Every window closed, with a code and why.

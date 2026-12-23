@@ -456,6 +456,8 @@ pub struct Outside {
     /// Whether a server does off the world what is asked of other systems over the network: a write through the outbox
     /// goes, and the world delivers what it came to when it is answered.
     pub(crate) off_world: bool,
+    /// Whether the world prepares to let go of its log, when a call that asked nothing yet asks nothing.
+    pub(crate) leaving: bool,
     /// The writes a server sent so and that are not answered yet.
     pub(crate) writing: Flying,
 }
@@ -472,6 +474,7 @@ impl Default for Outside {
             answers: HashMap::new(),
             asked: None,
             off_world: false,
+            leaving: false,
             writing: Flying::default(),
         }
     }
@@ -491,6 +494,7 @@ impl Outside {
             answers: HashMap::new(),
             asked: None,
             off_world: false,
+            leaving: false,
             writing: Flying::default(),
         }
     }
