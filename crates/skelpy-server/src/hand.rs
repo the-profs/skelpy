@@ -3,6 +3,8 @@
 //! to take it back, when the new one could not open it; and to be done, when it could, after which this server stops
 //! listening, sends on to the new one what came meanwhile, closes the windows so they connect to it, and ends.
 
+use crate::connection::read_within;
+use crate::page::CLUSTER_BYTES;
 use crate::routes::{Answer, Shared, text};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
@@ -104,7 +106,7 @@ async fn step(shared: &Arc<Shared>, req: Request<Incoming>) -> Answer {
             }
             shared.hand.send_replace(Hand::Done);
             // Each window connects again, to the new version, and sends again what it had not been answered.
-            shared.handle.tell(super::host::Host::close_all);
+            shared.handle.tell(|host| host.close_all(1012, "the server restarts"));
             // It ends once what it held has been sent on, and a moment after, so a reply on its way leaves; and once
             // each window has answered its close, or two seconds on, so no window finds its connection cut instead.
             let passing = shared.clone();
@@ -146,7 +148,7 @@ pub(crate) async fn pass_on(shared: &Arc<Shared>, req: Request<Incoming>) -> Ans
 
 async fn send_on(shared: &Arc<Shared>, req: Request<Incoming>) -> Option<Answer> {
     let (parts, body) = req.into_parts();
-    let body = body.collect().await.ok()?.to_bytes();
+    let body = read_within(body, CLUSTER_BYTES, HAND_OVER).await.ok()?;
     let until = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         // The new one listens a moment after this one stopped.

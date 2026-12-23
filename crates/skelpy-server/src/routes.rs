@@ -4,6 +4,7 @@
 
 use crate::Options;
 use crate::cluster::{self, Link};
+use crate::connection::{Unread, read_whole, source_of};
 use crate::hand::{self, Hand};
 use crate::host::{Ended, Handle};
 use crate::live;
@@ -11,7 +12,7 @@ use crate::page::{
     self, ACCOUNT_BYTES, ACCOUNT_PAGE, OPERATOR_BYTES, PAGE_HEADERS, asset_headers, cookie_token, same_origin,
     session_cookie,
 };
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION};
 use hyper::{Method, Request, Response, StatusCode};
@@ -60,6 +61,17 @@ pub(crate) async fn answer(shared: Arc<Shared>, mut req: Request<Incoming>, peer
     // While the log is handed to a new version, what comes waits; once it took the log, it is sent on to it.
     if !hand::settled(&shared.hand).await {
         return hand::pass_on(&shared, req).await;
+    }
+    // `skelpy dev` is reached by a browser that opens any site too: one whose name was given this machine's address is
+    // no page of this server's, though its origin and the host it asks are the same.
+    if !shared.opts.embedded
+        && !shared.opts.trust_proxy
+        && page::rebound(header(&req, "host"), shared.opts.hostname.as_deref())
+    {
+        return text(
+            StatusCode::FORBIDDEN,
+            "skelpy dev answers to localhost, to an address, or to the name --host gives it; behind a proxy, set SKELPY_TRUST_PROXY=1",
+        );
     }
     let path = req.uri().path().to_string();
     let method = req.method().clone();
@@ -170,8 +182,9 @@ async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> An
 // signed so; 400 when it does not say what to call; 503 when it may be sent again later.
 async fn deliver(shared: &Arc<Shared>, req: Request<Incoming>, gate: String) -> Answer {
     let signature = header(&req, "x-skelpy-signature").unwrap_or("").to_string();
-    let Some(body) = read_body(req, MESSAGE_BYTES).await else {
-        return text(StatusCode::PAYLOAD_TOO_LARGE, "too large");
+    let body = match read_whole(req.into_body(), MESSAGE_BYTES).await {
+        Ok(body) => body,
+        Err(why) => return unread(why),
     };
     let body = String::from_utf8_lossy(&body).into_owned();
     let Some(delivered) = shared.handle.ask(move |host| host.deliver(&gate, &body, &signature)).await else {
@@ -247,8 +260,9 @@ async fn live_socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, peer: So
 // token in the log's lock, which only its user can read.
 async fn operator(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr) -> Answer {
     let given = header(&req, "x-skelpy-operator").map(str::to_string);
-    let Some(body) = read_body(req, OPERATOR_BYTES).await else {
-        return text(StatusCode::PAYLOAD_TOO_LARGE, "too large");
+    let body = match read_whole(req.into_body(), OPERATOR_BYTES).await {
+        Ok(body) => body,
+        Err(why) => return unread(why),
     };
     let Ok(asked) = codec::decode(&body) else { return text(StatusCode::BAD_REQUEST, "bad request") };
     let stamp = asked.field("stamp").and_then(Stamp::of);
@@ -461,7 +475,10 @@ async fn account(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr,
             }
         }
         "join" => {
-            let body = read_json(req).await;
+            let body = match read_json(req).await {
+                Ok(body) => body,
+                Err(why) => return unread(why),
+            };
             let code = match body.as_ref().and_then(|body| field(body, "code")) {
                 Some(Json::Text(code)) => code.clone(),
                 _ => String::new(),
@@ -492,7 +509,10 @@ async fn account(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr,
         "devices" => devices(shared, token).await,
         "others" => {
             // One device the list names, or every other one.
-            let body = read_json(req).await;
+            let body = match read_json(req).await {
+                Ok(body) => body,
+                Err(why) => return unread(why),
+            };
             let device = match body.as_ref().and_then(|body| field(body, "device")) {
                 Some(Json::Text(device)) => Some(device.clone()),
                 _ => None,
@@ -630,29 +650,27 @@ fn address_of(shared: &Shared, req: &Request<Incoming>, peer: SocketAddr) -> Str
         && let Some(forwarded) = header(req, "x-forwarded-for").and_then(|said| said.rsplit(',').next()).map(str::trim)
         && !forwarded.is_empty()
     {
-        return forwarded.to_string();
+        return forwarded.parse().map_or_else(|_| forwarded.to_string(), |address| source_of(address).to_string());
     }
-    peer.ip().to_string()
+    source_of(peer.ip()).to_string()
 }
 
 fn header<'r>(req: &'r Request<Incoming>, name: &str) -> Option<&'r str> {
     req.headers().get(name).and_then(|value| value.to_str().ok())
 }
 
-// A request's body, refused past a limit before it is all read: each route says how much it takes, so a sender no one
-// knows yet cannot make the server hold more.
-async fn read_body(req: Request<Incoming>, max: usize) -> Option<Bytes> {
-    let declared = header(&req, "content-length").and_then(|length| length.parse::<usize>().ok()).unwrap_or(0);
-    if declared > max {
-        return None;
+/// The answer to a request whose body was not read.
+pub(crate) fn unread(why: Unread) -> Answer {
+    match why {
+        Unread::TooLarge => text(StatusCode::PAYLOAD_TOO_LARGE, "too large"),
+        Unread::Cut => text(StatusCode::REQUEST_TIMEOUT, "the body did not come whole"),
     }
-    Limited::new(req.into_body(), max).collect().await.ok().map(http_body_util::Collected::to_bytes)
 }
 
-// A post's body as JSON: none when it is too large or not JSON.
-async fn read_json(req: Request<Incoming>) -> Option<Json> {
-    let body = read_body(req, ACCOUNT_BYTES).await?;
-    parse_json(std::str::from_utf8(&body).ok()?)
+// A post's body as JSON, none when it is not JSON; or why it was not read.
+async fn read_json(req: Request<Incoming>) -> Result<Option<Json>, Unread> {
+    let body = read_whole(req.into_body(), ACCOUNT_BYTES).await?;
+    Ok(std::str::from_utf8(&body).ok().and_then(parse_json))
 }
 
 fn field<'j>(json: &'j Json, name: &str) -> Option<&'j Json> {

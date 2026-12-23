@@ -37,6 +37,17 @@ A server answers these paths itself; a screen's address starts with none of them
 A node of a cluster answers `/cluster/...` too. Any other path is a screen's address, which is answered with the page.
 Of what is left, a request that is not `GET` or `HEAD` is answered 405, with `allow: GET, HEAD`.
 
+An address holds at most 512 connections open, an address of IPv6 being the network of 64 bits it is in; behind a proxy
+that is trusted, `SKELPY_TRUST_PROXY=1`, the proxy bounds them. The line and the headers of a request come whole within
+30 s of its connection, or of the answer before it, or the connection is closed; its body has 10 s for each piece and
+60 s in all, and is answered 408 when it is late and 413 when it is larger than its route takes. When the system gives
+the server no more connections, it says so in its log and tries again after a moment.
+
+`skelpy dev` answers 403 to a request whose `host` is a name of the internet, one with a dot that is no address, does not
+end in `.localhost` or `.local`, and is not the one `--host` says: any site may give its name this machine's address, and
+its page would then be the server's own origin to a browser. A built server, and one behind a proxy that is trusted,
+answers to any name.
+
 A page is never kept by a cache, never drawn in another site's frame, and never read as another kind than it says.
 The `/runtime.js` of the Rust build loads the window, compiled to WebAssembly, from `/runtime.<hash>.wasm`, at an
 address with the first 12 hex digits of the SHA-256 of its bytes. Both are sent compressed as the request's
@@ -61,6 +72,30 @@ when the request came over https, to the server or to a proxy it trusts, `SKELPY
 has not opened too many: a request of another origin is answered 403, and one past the quota 429. Each frame is
 binary and the bytes of one record, at most 2 MiB, the largest commit and room for the JSON around it; one larger, or that is not a value, closes the socket with 1003,
 and a frame of text is not read. A record's `k` says what it is.
+
+### A turn, and what a window may cost
+
+A server runs what its windows, its operator, its gates, its nodes, and its clock ask one after another, in the order
+it came, in turns. A turn runs what fell due on the clock and then what waits, until nothing does, or for four times as
+long as the last turn waited for the disk, 10 ms at least and 100 ms at most, or until it made 16 MiB for the windows.
+At its end, what it committed is written with one wait for the disk, and only then are the windows sent what changed and
+each call its answer. So a window that sends without end holds up another for a turn and for what it sent before it, and
+no longer.
+
+- **What is read of a window** is bounded: its next frame is read once those before it leave room, a sixteenth of 2 MiB
+  each at least and their size when it is more, so 16 small frames wait to be run at once. The room of a call that
+  another node runs is kept until that node answers. A window that sends faster waits in its own network.
+- **What waits for a window** is bounded: past 1 MiB made for it that its socket has not taken, it is sent no patch, and
+  the frames it sends wait unread. Once it has taken half, it is sent its screen whole, a `snap` of the state as it is
+  then, when a patch was left out, and its frames are run. One frame goes past the bound, so a screen of any size is
+  sent.
+- **A window that is not there** is found: after 30 s without a word it is sent a ping, which a browser answers by
+  itself, and one that answers nothing for 30 s more is gone from its screen, its `presence`, and the sockets its person
+  holds. A connection that takes none of what is written to it for 30 s is cut.
+- **A window the server closes** is gone at once: nothing it sends after is run, its connection is not read, and it is
+  cut after 2 s whether or not its client closed too. A device signed out is closed with 1000, a window that sent what
+  no window of the program sends with 1003, one whose screen is too large to write with 1009, every window with 1011
+  when the log cannot be written, and with 1012 when a new version takes the server's place.
 
 ### What a window sends
 
@@ -161,7 +196,7 @@ JSON:
 | Path | Body | Answer |
 | --- | --- | --- |
 | `/account/link` | | `{code, minutes}`: a code of ten characters, `ABCDE-FGHJK`, of the 32 that are not mistaken for others, that makes another device this person, for five minutes, once; 409 for a device with no person yet |
-| `/account/join` | `{code}` | The cookie of the code's person; 404 for no such code, 429 after too many wrong ones |
+| `/account/join` | `{code}` | The cookie of the code's person; 404 for no such code, 413 for a body past 4 KiB, 429 after too many wrong ones |
 | `/account/devices` | | `{devices}`: each device of the person, this one first, and when it was last seen |
 | `/account/others` | `{device}` | `{gone}`: the devices signed out, the one named, or every other one |
 
@@ -255,6 +290,11 @@ documentation, `skelpy://docs/<section>`, and the prompt is `write_program`. The
 | What | At most |
 | --- | --- |
 | A frame of a window | 2 MiB |
+| The frames of a window waiting to be run | 16, and 2 MiB |
+| What waits for a window its socket has not taken | 1 MiB, and one frame |
+| The windows of an address, and of a person | 200, and 16 |
+| The connections of an address | 512 |
+| A post of `/account` | 4 KiB |
 | A request of the operator | 1 MiB |
 | A message through a gate | 2 MiB, and a key of 256 characters |
 | A request between nodes | 256 MiB |

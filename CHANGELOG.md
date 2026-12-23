@@ -52,6 +52,9 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A value kept by an `Id` in a collection is a row, a record with an id, and the mistake says so ([row-key](docs/errors.md#row-key)).
 - The first step of a `migrate` says the fields it reads, with their kinds, `migrate Order 1 -> 2 (id: Id, price: Int)`, which were open ([migrate-reads](docs/errors.md#migrate-reads)). When a log opens, and in `check --log`, they are held to its header, and in a log written before the header kept the fields of records, to each row; a record changed without a step is told the step to write with the fields the log's rows hold. A step before the last is a record literal.
 - A gate keeps the keys of the messages it took thirty days, or as long as it says, `gate bank secret bank_key key transfer: Text keep 90.days { ... }`, a day at least ([reference](docs/reference.md#forms)); it kept them for ever, so what a server held of them grew with every message a gate ever took. A message sent again in that time is a duplicate, as before, and one sent after it runs again. A gate named `cross`, whose keys the log mixed with those of the messages between effects, does not compile.
+- A server runs in turns that end, after 10 to 100 ms by how fast its disk is, and what one window may cost it is bounded ([the protocols](docs/spec/protocols.md#a-turn-and-what-a-window-may-cost)): 16 of its frames wait to be run at once, and at most 1 MiB waits for it, past which it is sent its screen whole once it reads. A window that is not there is found by a ping within a minute, where it stayed on its screen for the others.
+- A connection that asks nothing is closed after 30 s, a body that stops coming is let go of after 10 s, a connection that takes nothing for 30 s is cut, and an address holds at most 512 connections.
+- `skelpy dev` answers only to `localhost`, an address, a name of its own network, and the name `--host` gives, unless `SKELPY_TRUST_PROXY=1`: a site that gave its name this machine's address was taken for the server's own page.
 
 ### Fixed
 
@@ -89,6 +92,9 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - On a cluster, a message whose effect's domain another node holds was refused at home as one of another node's, so its `else` ran where it was sent, and sometimes the other node took it too. It waits for its node and is never refused for that. `skelpy test --simulate --nodes` did not see it, since it delivered another way than a server; both now deliver the same list, and the simulation makes the pass a server makes.
 - On a cluster, a message sent again under its key with other arguments was handed to the other node without end and its `else` never ran; and of two equal jobs of `after` sent to another node, one was lost.
 - A node hands another at most 64 messages at once, where it sent every one that waited in requests of their own, and finding them no longer reads the whole outbox at each commit; the next message of an intention goes as soon as the one before it was taken, and not up to 100 ms later.
+- Two windows that sent without end, or one that did not read, stopped a server and filled its memory: 666 MB in 20 s, now 54, and another window waits 0.1 s.
+- A device signed out, a window that was the operator and is no longer, and one closed for what it sent went on acting when its client did not heed the close.
+- Connections that asked nothing used up the files a server may have open, after which it took no more and ran a core at full; and a post of `/account/join` too large was read as one with no code, and is answered 413.
 
 ## [0.6.0] - 2026-12-17
 

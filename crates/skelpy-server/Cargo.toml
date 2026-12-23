@@ -35,6 +35,8 @@ brotli = "8"
 flate2 = "1"
 # Certificates made for the tests of TLS.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+# A clock the tests move, so what takes a minute is tested at once.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

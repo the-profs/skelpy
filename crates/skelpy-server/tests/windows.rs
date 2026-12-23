@@ -1,0 +1,210 @@
+//! What a window may cost a server, and what it may still do once the server closed it: a window that sends without end
+//! or reads nothing holds up no one and is held to what may wait for it; one whose device was signed out, or that sent
+//! what no window sends, does nothing more, whatever its client does; and a name of another site is no way in.
+
+mod common;
+
+use common::{Window, hello, operator, request, served, token_of};
+use futures_util::{SinkExt, StreamExt};
+use skelpy_core::log::event::record;
+use skelpy_core::value::{Value, codec};
+use skelpy_server::Options;
+use std::time::{Duration, Instant};
+use tokio_tungstenite::tungstenite::Message;
+
+const NOTES: &str = "export shared count = 0
+export shared last = \"\"
+
+export effect add(text: Text) {
+  allow anyone
+  count <- count + 1
+  last <- text
+}
+";
+const VIEW: &str = "<skelpy setup screen home>
+  import app { count, last }
+</skelpy>
+
+<template>
+  <p>{count} {last}</p>
+</template>
+";
+
+fn count(port: u16) -> String {
+    operator(
+        port,
+        &record(vec![("read", Value::text("state")), ("args", Value::List(vec![Value::text("count")].into()))]),
+    )
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime")
+}
+
+fn count_of(frame: &Value) -> Option<i64> {
+    match frame.field("changed").or_else(|| frame.field("env"))?.field("count")? {
+        Value::Int(count) => Some(*count),
+        _ => None,
+    }
+}
+
+// Every patch waited in the server's memory for a window that read none of them.
+#[test]
+fn a_window_that_does_not_read_is_kept_no_more_than_a_bound_and_is_sent_its_screen_whole_once_it_reads() {
+    let (port, dir) = served(NOTES, VIEW, Options::default());
+    let calls = 1000;
+    let text = "x".repeat(50_000);
+    runtime().block_on(async {
+        let mut idle = Window::open(port, None, Some(64 << 10)).await;
+        // Four people, each of whom may send so much in an hour.
+        for _ in 0..4 {
+            let mut busy = Window::open(port, None, None).await;
+            for n in 0..calls / 4 {
+                assert_eq!(busy.call("add", vec![Value::text(format!("{n}{text}"))]).await, "");
+            }
+        }
+        // It reads at last: far less than was made for it, and its screen as it is now.
+        let (mut read, mut whole, mut seen) = (0, false, 0);
+        while seen < calls {
+            let frame = idle.next().await.expect("the window is still open");
+            read += codec::size(&frame).expect("its size");
+            whole |= frame.field("k") == Some(&Value::text("snap"));
+            seen = count_of(&frame).unwrap_or(seen);
+        }
+        let made = text.len() * usize::try_from(calls).expect("a count");
+        assert!(whole, "what it was not sent is made good by its screen whole");
+        assert!(read < made / 2, "{read} bytes of {made} waited for it");
+        // And it is a window as any other again.
+        assert_eq!(idle.call("add", vec![Value::text("after")]).await, "");
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// The jobs of one window were run without end before the turn wrote, sent, or answered anything.
+#[test]
+fn a_window_that_sends_without_end_holds_up_no_one() {
+    let (port, dir) = served(NOTES, VIEW, Options::default());
+    runtime().block_on(async {
+        let flood = Window::open(port, None, None).await;
+        let mut other = Window::open(port, None, None).await;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = stop.clone();
+        let flooding = tokio::spawn(async move {
+            let (mut sink, mut stream) = flood.into_socket().split();
+            let reading = tokio::spawn(async move { while let Some(Ok(_)) = stream.next().await {} });
+            let bytes = codec::encode(&hello()).expect("a frame");
+            while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                if sink.send(Message::Binary(bytes.clone().into())).await.is_err() {
+                    break;
+                }
+            }
+            reading.abort();
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut slowest = Duration::ZERO;
+        for _ in 0..20 {
+            let began = Instant::now();
+            assert_eq!(other.call("add", vec![Value::text("one")]).await, "");
+            slowest = slowest.max(began.elapsed());
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        flooding.await.expect("the flood");
+        assert!(slowest < Duration::from_secs(2), "a call of another window took {slowest:?}");
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// The socket is cut a moment after the server closed it, though its client did not close.
+async fn is_cut(window: &mut Window) {
+    let began = Instant::now();
+    while window.next().await.is_some() {}
+    let mut buffer = [0u8; 1024];
+    loop {
+        let read = tokio::io::AsyncReadExt::read(window.socket().get_mut(), &mut buffer);
+        match tokio::time::timeout(Duration::from_secs(10), read).await.expect("the connection is cut") {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    assert!(began.elapsed() < Duration::from_secs(10));
+}
+
+// The server asked the window to close, and went on running what it sent until it did.
+#[test]
+fn a_device_signed_out_does_nothing_more_whatever_its_client_does() {
+    let (port, dir) = served(NOTES, VIEW, Options::default());
+    let origin = format!("http://127.0.0.1:{port}");
+    runtime().block_on(async {
+        let mut mine = Window::open(port, None, None).await;
+        assert_eq!(mine.call("add", vec![Value::text("mine")]).await, "");
+        let cookie = format!("skelpy={}", mine.token);
+        let own = [("origin", origin.as_str()), ("cookie", cookie.as_str())];
+        let (_, _, said) = request(port, "POST", "/account/link", &own, b"");
+        let said = String::from_utf8(said).expect("text");
+        let code = said.split('"').nth(3).expect("a code");
+        let (status, head, _) =
+            request(port, "POST", "/account/join", &own[..1], format!("{{\"code\":\"{code}\"}}").as_bytes());
+        assert_eq!(status, 200);
+        let token = token_of(&head).expect("the other device's token");
+        let mut other = Window::open(port, Some(&token), None).await;
+        assert_eq!(other.call("add", vec![Value::text("other")]).await, "");
+        let (status, _, said) = request(port, "POST", "/account/others", &own, b"{}");
+        assert_eq!((status, String::from_utf8_lossy(&said).as_ref()), (200, "{\"gone\":1}"));
+        // Its client goes on as if it had not heard.
+        let bytes = codec::encode(&record(vec![
+            ("k", Value::text("call")),
+            ("name", Value::text("add")),
+            ("args", Value::List(vec![Value::text("signed out")].into())),
+            ("id", Value::text("late")),
+        ]))
+        .expect("a frame");
+        for _ in 0..5 {
+            let _ = other.socket().send(Message::Binary(bytes.clone().into())).await;
+        }
+        is_cut(&mut other).await;
+        assert!(count(port).contains("\"value\":2"), "{}", count(port));
+        assert_eq!(mine.call("add", vec![Value::text("mine")]).await, "", "the device that asked goes on");
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_window_that_sent_what_no_window_sends_does_nothing_more() {
+    let (port, dir) = served(NOTES, VIEW, Options::default());
+    runtime().block_on(async {
+        let mut window = Window::open(port, None, None).await;
+        window.socket().send(Message::Binary(vec![0xff, 0xff].into())).await.expect("sent");
+        window.start("add", vec![Value::text("after")]).await;
+        is_cut(&mut window).await;
+    });
+    assert!(count(port).contains("\"value\":0"), "{}", count(port));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// A page of any site whose name was given this machine's address asked `skelpy dev` as its own page does, its origin
+// and the host it asked being the same name.
+#[test]
+fn a_name_of_another_site_that_leads_to_this_machine_is_no_way_in() {
+    let (port, dir) = served(NOTES, VIEW, Options::default());
+    let asked = |port: u16, host: &str| request(port, "GET", "/", &[("host", host)], b"").0;
+    assert_eq!(asked(port, &format!("evil.example:{port}")), 403);
+    assert_eq!(asked(port, &format!("localhost:{port}")), 200);
+    // A built server is reached by the name its owner gives it, and a proxy that is trusted says which it takes.
+    let (built, other) = served(NOTES, VIEW, Options { embedded: true, ..Options::default() });
+    assert_eq!(asked(built, "app.example"), 200);
+    let (behind, third) = served(NOTES, VIEW, Options { trust_proxy: true, ..Options::default() });
+    assert_eq!(asked(behind, "app.example"), 200);
+    for dir in [dir, other, third] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+// A body too large was read as one that held no code, and answered so.
+#[test]
+fn a_post_too_large_is_said_to_be() {
+    let (port, dir) = served(NOTES, VIEW, Options::default());
+    let origin = format!("http://127.0.0.1:{port}");
+    let (status, _, _) = request(port, "POST", "/account/join", &[("origin", &origin)], &vec![b' '; 5000]);
+    assert_eq!(status, 413);
+    let _ = std::fs::remove_dir_all(dir);
+}
