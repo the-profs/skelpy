@@ -14,6 +14,8 @@
 
 - All commits of a program go through one log, one after the other, unless it runs on many nodes ([Many nodes](reference.md#many-nodes)). There a node keeps the copy of the others in memory; a copy a node holds may keep a person's value that the node it came from already forgot, until that node's next copy, which comes after its forget. A list of nodes changed under a log is a move, which a node does not make, and a node that stops is not taken over by another (roadmap 5.3). `skelpy copy` makes a file, not a replica.
 - Commits that are ready at the same time share one `fsync`. The bench of the world measures a commit that waits for its own sync, with the log of the Rust build on disk: about 0.09 ms, on a disk that syncs as a fast one does (`cargo bench -p skelpy-runtime --bench world`, `disk`). The figures depend on the disk. CI holds only that the log gives back every commit, and that a call that only reads writes nothing.
+- A message from one node to another is held to what its effect takes on the node that receives it, and nothing checks beforehand that the programs of two nodes agree on it while they are updated one by one: arguments that no longer fit send it to its `else`. An effect whose parameters change is given another name for as long as two versions run. A device signed out by `skelpy operator unlink` on the log of a node that is stopped is signed out at that node alone.
+- An address holds at most 512 connections, and nothing bounds those of every address together but what the system lets the process open.
 
 ## Cost of a commit
 
