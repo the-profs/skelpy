@@ -129,12 +129,12 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         control_port.map(|control| format!(",\"control\":{control}")).unwrap_or_default()
     );
     world.announce(&holder)?;
-    println!(
-        "skelpy dev{}{}{} on {where_}",
+    skelpy_runtime::said::out(format_args!(
+        "skelpy dev{}{}{} on {where_}\n",
         opts.file.as_deref().map(|file| format!(" {file}")).unwrap_or_default(),
         if opts.slow { " --slow" } else { "" },
         if opts.at.is_some() { " --at" } else { "" },
-    );
+    ));
     let link = match opts.cluster.clone() {
         Some(cluster) => {
             let call_wait = world.program().longest_outside_wait_ms();

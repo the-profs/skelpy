@@ -136,7 +136,7 @@ impl Renewed {
             Ok(renewed) => *held = (renewed, stamp),
             Err(why) => {
                 held.1 = stamp;
-                eprintln!("{why}; the certificate before it is served");
+                skelpy_runtime::said::err(format_args!("{why}; the certificate before it is served\n"));
             }
         }
     }

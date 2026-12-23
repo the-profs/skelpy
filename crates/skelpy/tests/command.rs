@@ -354,3 +354,67 @@ fn a_built_server_serves_the_program_it_carries_and_nothing_beside_it() {
     assert!(data.join("notes.sky.log").exists(), "the log is in the folder of its data");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_command_whose_reader_has_gone_ends_without_a_word() {
+    use std::process::Stdio;
+    let dir = std::env::temp_dir().join(format!("skelpy-pipe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let text = "shared n = 0\n\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\n";
+    std::fs::write(dir.join("app.sky"), text).expect("a program");
+    let anna = "7def50ab7b8fae62bd4447d063fbf555";
+    let commands: [&[&str]; 4] =
+        [&["--help"], &["map", "app.sky"], &["call", "bump", "app.sky"], &["person", anna, "app.sky"]];
+    for args in commands {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_skelpy"))
+            .args(args)
+            .current_dir(&dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the command runs");
+        // The reader goes before the command says anything.
+        drop(child.stdout.take());
+        let out = child.wait_with_output().expect("it ends");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{args:?}");
+        if cfg!(unix) {
+            assert_eq!(out.status.code(), Some(141), "{args:?}");
+        }
+    }
+    // What it did is done.
+    let (ok, said, why) = skelpy_in(&dir, &["call", "bump", "app.sky"]);
+    assert!(ok, "{said}{why}");
+    let (_, history, _) = skelpy_in(&dir, &["why", "app.sky", "n"]);
+    assert_eq!(history.lines().count(), 2, "{history}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_call_the_disk_refused_says_so_and_so_does_a_forget() {
+    let dir = std::env::temp_dir().join(format!("skelpy-full-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let text = "shared last = \"\"\n\neffect say(note: Text) {\n  allow anyone\n  last <- note\n}\n";
+    std::fs::write(dir.join("app.sky"), text).expect("a program");
+    assert!(skelpy_in(&dir, &["call", "say", "app.sky", "first"]).0);
+    // A disk that takes no file past 8 KiB: the note does not fit, and then the forget does not either.
+    let limited = |blocks: u32, args: &str| {
+        let line = format!("trap '' XFSZ; ulimit -f {blocks}; exec {} {args}", env!("CARGO_BIN_EXE_skelpy"));
+        let out = Command::new("bash").args(["-c", &line]).current_dir(&dir).output().expect("it runs");
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let note = "x".repeat(1700);
+    assert_eq!(limited(8, &format!("call say app.sky {note}")), (Some(0), "ok\n".into()));
+    assert_eq!(limited(8, &format!("call say app.sky {note}")), (Some(1), String::new()));
+    let anna = "7def50ab7b8fae62bd4447d063fbf555";
+    assert_eq!(limited(3, &format!("forget {anna} app.sky")), (Some(1), String::new()));
+    // The log is whole, and goes on once there is room.
+    let (ok, said, why) = skelpy_in(&dir, &["check", "app.sky", "--log", "app.sky.log"]);
+    assert!(ok, "{said}{why}");
+    assert!(skelpy_in(&dir, &["call", "say", "app.sky", "second"]).0);
+    let (_, history, _) = skelpy_in(&dir, &["why", "app.sky", "last"]);
+    assert_eq!(history.lines().count(), 3, "{history}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

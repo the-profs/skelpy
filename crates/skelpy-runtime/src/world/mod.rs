@@ -740,7 +740,7 @@ impl World {
     pub fn server_log(&mut self, detail: impl Into<String>) {
         let detail = detail.into();
         if self.logs.echo {
-            eprintln!("{detail}");
+            crate::said::err(format_args!("{detail}\n"));
         }
         self.logs.lines.push(detail);
         if self.logs.lines.len() > LOGS_KEPT {
