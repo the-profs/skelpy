@@ -52,6 +52,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A value kept by an `Id` in a collection is a row, a record with an id, and the mistake says so ([row-key](docs/errors.md#row-key)).
 - The first step of a `migrate` says the fields it reads, with their kinds, `migrate Order 1 -> 2 (id: Id, price: Int)`, which were open ([migrate-reads](docs/errors.md#migrate-reads)). When a log opens, and in `check --log`, they are held to its header, and in a log written before the header kept the fields of records, to each row; a record changed without a step is told the step to write with the fields the log's rows hold. A step before the last is a record literal.
 - A gate keeps the keys of the messages it took thirty days, or as long as it says, `gate bank secret bank_key key transfer: Text keep 90.days { ... }`, a day at least ([reference](docs/reference.md#forms)); it kept them for ever, so what a server held of them grew with every message a gate ever took. A message sent again in that time is a duplicate, as before, and one sent after it runs again. A gate named `cross`, whose keys the log mixed with those of the messages between effects, does not compile.
+- A mistake names each file of a program from the folder the command runs in, `shop/Home.skyview`, as it named the program's own file.
+- Words of `skelpy call` that are not what the effect takes exit 2, as any other wrong use of a command, where they exited 1. `skelpy map --field` given the name of a record of a module says the name with its module.
 
 ### Fixed
 

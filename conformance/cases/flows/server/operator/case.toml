@@ -25,7 +25,7 @@ frames = [
 
 [[step]]
 run = ["call","write",".","two","second"]
-exit = 1
+exit = 2
 stderr = "skelpy: n is Int: \"two\" is not a whole number. usage: skelpy call write <file.sky> <n: Int> <body: Text>\n"
 
 [[step]]

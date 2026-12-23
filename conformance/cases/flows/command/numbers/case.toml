@@ -70,32 +70,32 @@ stdout = "ok\n1.21\n"
 
 [[step]]
 run = ["call", "root", "numbers.sky", "nan"]
-exit = 1
+exit = 2
 stderr = "skelpy: x is Float: \"nan\" is not a number it holds, finite numbers up to about 1.8e308. usage: skelpy call root <file.sky> <x: Float>\n"
 
 [[step]]
 run = ["call", "root", "numbers.sky", "1e999"]
-exit = 1
+exit = 2
 stderr = "skelpy: x is Float: \"1e999\" is not a number it holds, finite numbers up to about 1.8e308. usage: skelpy call root <file.sky> <x: Float>\n"
 
 [[step]]
 run = ["call", "exact", "numbers.sky", "1e3"]
-exit = 1
+exit = 2
 stderr = "skelpy: x is Decimal: \"1e3\" is not a number it holds, up to 38 digits. usage: skelpy call exact <file.sky> <x: Decimal>\n"
 
 [[step]]
 run = ["call", "narrow", "numbers.sky", "1.5"]
-exit = 1
+exit = 2
 stderr = "skelpy: n is Int: \"1.5\" is not a whole number. usage: skelpy call narrow <file.sky> <n: Int>\n"
 
 [[step]]
 run = ["call", "grow", "numbers.sky", "256"]
-exit = 1
+exit = 2
 stderr = "skelpy: n of grow is 256, which is outside u8, 0 to 255. usage: skelpy call grow <file.sky> <n: u8>\n"
 
 [[step]]
 run = ["call", "grow", "numbers.sky", "-1"]
-exit = 1
+exit = 2
 stderr = "skelpy: n of grow is -1, which is outside u8, 0 to 255. usage: skelpy call grow <file.sky> <n: u8>\n"
 
 [[step]]
