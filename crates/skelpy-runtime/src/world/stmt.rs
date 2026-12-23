@@ -2,12 +2,13 @@
 //! "Statements"): what they write goes to the call's draft, what they send to its schedule, and a line of a test that
 //! does not hold stops the test with what it expected.
 
-use super::compile::{After, Invoke, Row, Shape, Sk, St, Write};
+use super::compile::{After, Invoke, Row, Shape, Sk, St, Wait, Write};
 use super::scope::Mode;
 use super::{Outcome, Tell, Thrown, Touched, World};
 use skelpy_core::log::event::{crossing_text, record};
 use skelpy_core::value::list::same_row;
 use skelpy_core::value::personal::{Mark, day_after, note_filed, seal_value};
+use skelpy_core::value::time::Zoned;
 use skelpy_core::value::{Personal, Rec, Value};
 use std::sync::Arc;
 
@@ -410,8 +411,28 @@ impl World {
         self.note_filed(value);
     }
 
+    // When a message is due. One due before now, as the day before an appointment made for today, is due now.
+    fn due(&mut self, wait: &Wait, frame: &[Value], mode: Mode, caller: &Value) -> Result<i64, Thrown> {
+        let now = self.st.now();
+        let wait = match wait {
+            Wait::Ms(ms) => return Ok(now + ms),
+            Wait::Worked(wait) => self.eval(wait, frame, mode, caller)?,
+        };
+        match wait {
+            Value::Time(at) | Value::Zoned(Zoned { at, .. }) => Ok(at.max(now)),
+            Value::Duration(ms) => now.checked_add(ms.max(0)).ok_or_else(|| Thrown::Halt {
+                failure: "unavailable".into(),
+                detail: Some("a message is due at a time a Time does not hold".into()),
+            }),
+            _ => Err(Thrown::Halt {
+                failure: "unavailable".into(),
+                detail: Some("a message waits a Duration, or until a Time, and was given neither".into()),
+            }),
+        }
+    }
+
     fn after(&mut self, after: &After, frame: &[Value], caller: &Value, mode: Mode) -> Result<(), Thrown> {
-        let at = self.st.now() + after.ms;
+        let at = self.due(&after.wait, frame, mode, caller)?;
         let given = self.eval_all(&after.args, frame, mode, caller)?;
         let mut args = self.filed(&after.name, given, at);
         let mut name = after.name.to_string();

@@ -1,0 +1,109 @@
+record Booking {
+  id: Id
+  who: Id
+  start: Time
+  notice: Duration
+  said: Bool
+}
+
+shared bookings: List[Booking] = []
+shared sent = 0
+shared shut = false
+
+effect book(ahead: Duration, notice: Duration) -> Id {
+  allow anyone
+  let id = Id.new()
+  let start = now + ahead
+  bookings[id] <- Booking { id: id, who: caller, start: start, notice: notice, said: false }
+  after (start - notice) remind(id) key id else missed()
+  id
+}
+
+effect remind(id: Id) {
+  allow caller == clock
+  bookings[id].said <- true
+  sent <- sent + 1
+}
+
+effect tell_of(id: Id) {
+  allow caller == clock
+  sent <- sent + 1
+}
+
+effect missed() {
+  allow caller == clock
+  sent <- sent + 100
+}
+
+effect shut_later(wait: Duration) {
+  allow anyone
+  after (wait * 2) shut_now()
+}
+
+effect shut_at(day: Date) {
+  allow anyone
+  after (day.at("09:30", "Europe/Rome")) shut_now()
+}
+
+effect shut_now() {
+  allow caller == clock
+  shut <- true
+}
+
+effect keep_open(wait: Duration) {
+  allow anyone
+  stop shut_now()
+}
+
+effect tell_all(before: Duration) locks bookings {
+  allow anyone
+  for b in bookings limit 20 {
+    after (b.start - before) tell_of(b.id) key b.id else missed()
+  }
+}
+
+test "a message is due at a time of the state" {
+  session anna
+  let id = book(1.day, 2.hours) as anna
+  at 21.hours { expect sent == 0 }
+  at 1.hour { expect sent == 1 }
+  expect bookings[id].said == true
+}
+
+test "each row says when its own message is due" {
+  session anna
+  book(3.hours, 0.s) as anna
+  book(5.hours, 0.s) as anna
+  tell_all(1.hour) as anna
+  at 119.min { expect sent == 0 }
+  at 1.min { expect sent == 1 }
+  at 1.hour { expect sent == 2 }
+  at 1.hour { expect sent == 3 }
+  at 1.day { expect sent == 4 }
+}
+
+test "one whose time is past is due now" {
+  session anna
+  book(1.min, 1.day) as anna
+  at 0.ms { expect sent == 1 }
+}
+
+test "a length of time is worked out" {
+  session anna
+  shut_later(5.min) as anna
+  at 9.min { expect not shut }
+  at 1.min { expect shut }
+}
+
+test "a job at a time worked out is stopped as another is" {
+  session anna
+  shut_later(5.min) as anna
+  keep_open(5.min) as anna
+  at 1.day { expect not shut }
+}
+
+test "a day before now, and one below nothing" {
+  session anna
+  shut_later(0.s - 5.min) as anna
+  at 0.ms { expect shut }
+}

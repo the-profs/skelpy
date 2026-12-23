@@ -2,7 +2,9 @@
 //! expressions, and which hold blocks or nodes of their own: each walk of the checker reads the program through these.
 
 use crate::syntax::ast;
-use crate::syntax::ast::{Action, Expr, ExprKind, Item, ItemKind, Part, Pattern, Step, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{
+    Action, Expr, ExprKind, Item, ItemKind, Part, Pattern, Step, Stmt, StmtKind, Ui, UiKind, Wait,
+};
 use std::collections::BTreeSet;
 
 /// The expressions an expression holds, in the order they are written.
@@ -244,6 +246,9 @@ pub fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
         }
         StmtKind::Stop { args, .. } => out.extend(args),
         StmtKind::After(after) => {
+            if let Wait::Worked(wait) = &after.wait {
+                out.push(wait);
+            }
             out.extend(&after.args);
             out.extend(after.in_.as_ref());
             out.extend(after.key.as_ref());
@@ -289,6 +294,9 @@ pub fn stmt_exprs_mut(stmt: &mut Stmt) -> Vec<&mut Expr> {
         }
         StmtKind::Stop { args, .. } => out.extend(args.iter_mut()),
         StmtKind::After(after) => {
+            if let Wait::Worked(wait) = &mut after.wait {
+                out.push(wait);
+            }
             out.extend(after.args.iter_mut());
             out.extend(after.in_.as_mut());
             out.extend(after.key.as_mut());

@@ -1,0 +1,28 @@
+record Person {
+  id: Id
+  personal born of id: Time
+  day: Date
+}
+
+shared people: List[Person] = []
+shared said = 0
+
+effect greet(id: Id) {
+  allow caller == clock
+  said <- said + 1
+}
+
+effect number(id: Id) {
+  allow anyone
+  after (said) greet(id)
+}
+
+effect day(id: Id) {
+  allow anyone
+  if people[id] is some(p) { after (p.day) greet(id) }
+}
+
+effect maybe(id: Id) {
+  allow anyone
+  after (people[id].born) greet(id)
+}

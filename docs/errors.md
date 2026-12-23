@@ -125,6 +125,7 @@ A time, a length of time, or a day where another of them is asked for, or a whol
 - **`cannot + Date and Duration`.** A `Date` moves by a count of days, `due + 30`, and by `due.plus_months(1)`: a day of the calendar is not always 24 hours.
 - **`cannot compare Date with Time`.** The day of an instant is of a zone, `now.in_zone("Europe/Rome").date()`, and the instant of a day is of one too, `due.start("Europe/Rome").time()`.
 - **`cannot order Zoned and Time`.** The instant of a `Zoned` is its `time()`.
+- **`after waits a Duration, or until a Time or a Zoned, found Date`.** A message is due at an instant, `after (day.at("09:00", "Europe/Rome")) open(id)`. A time that is worked out is written in parentheses, `after (wait) open(id)`, and one that is not without them, `after 5.min open(id)`.
 
 ```sky wrong
 record Loan {

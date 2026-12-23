@@ -239,7 +239,7 @@ for_statement = "for" item_name "in" condition "limit" int statements
 named_statement(n, s) = path(n) "<-" value | n "=" value | leading(text, record(text), bare_aggregate(text), n, s)
   | acting(n)
 acting(n) = n ("." name)* ~ arguments(text) "as" name ("in" postfix(text, record(text), bare_aggregate(text)))?
-after = "after" duration qname arguments(text) ("in" postfix(text, record(text), bare_aggregate(text)))?
+after = "after" (duration | "(" value ")") qname arguments(text) ("in" postfix(text, record(text), bare_aggregate(text)))?
   ("key" leading(text, record(text), bare_aggregate(text), statement_name, text))? ("then" qname arguments(text))?
   ("else" qname arguments(text))?
 if_statement = "if" condition statements ("else" (if_statement | statements))?

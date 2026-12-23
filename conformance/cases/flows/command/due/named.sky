@@ -1,0 +1,11 @@
+shared said = 0
+
+effect greet() {
+  allow caller == clock
+  said <- said + 1
+}
+
+effect wish(wait: Duration) {
+  allow anyone
+  after wait greet()
+}

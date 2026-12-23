@@ -97,7 +97,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("module-state", r"only its effects write it|is written only by its own effects", None),
     (
         "personal-leak",
-        r"a personal value needs a personal field|, and written alone it would give another person what is |is written as personal data of .*, and is made from that of |is written as a person's, and |^\S+ writes \S+ as a person's, and takes it in a message|^a message runs as the clock, and |, and which row changes would tell others something of it$|^the allow of \S+ reads \S+, which reaches only |^declassify (tests|reads) | reaches only the window of .*, would tell the others something of it$|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to a window|a personal value is not written to a database|, and what a caller sends is the caller's|which is personal| is a person's only as a (field|parameter) that names whose it is$| is personal, and (the order of the rows|which rows a window gets)",
+        r"a personal value needs a personal field|, and written alone it would give another person what is |is written as personal data of .*, and is made from that of |is written as a person's, and |^\S+ writes \S+ as a person's, and takes it in a message|^a message runs as the clock, and |, and which row changes would tell others something of it$|^the allow of \S+ reads \S+, which reaches only |^declassify (tests|reads) | reaches only the window of .*, would tell the others something of it$|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to a window|a personal value is not written to a database|^when a message is due is kept in the log as it is, |, and what a caller sends is the caller's|which is personal| is a person's only as a (field|parameter) that names whose it is$| is personal, and (the order of the rows|which rows a window gets)",
         None,
     ),
     ("no-allow", r" must start with allow$| must allow$", None),
@@ -142,7 +142,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "time",
-        r"^cannot \S+ (Time|Duration|Date|Zoned) (and|with) |^cannot \S+ .+ (and|with) (Time|Duration|Date|Zoned)$| (Int|Time|Duration|Date|Zoned), found (Time|Duration|Date|Zoned)$| (Time|Duration|Date|Zoned), found Int$|^a length of time is written here, ",
+        r"^cannot \S+ (Time|Duration|Date|Zoned) (and|with) |^cannot \S+ .+ (and|with) (Time|Duration|Date|Zoned)$| (Int|Time|Duration|Date|Zoned), found (Time|Duration|Date|Zoned)$| (Time|Duration|Date|Zoned), found Int$|^a length of time is written here, |^after waits a Duration, |^a time that is worked out is written in parentheses$",
         None,
     ),
     (
@@ -255,6 +255,8 @@ mod tests {
             ("(x, y) names what a tuple of 2 holds, and this is Int", "wrong-kind"),
             ("prices is a map, which is one value, and is written whole", "wrong-kind"),
             ("a length of time is written here, and not worked out", "time"),
+            ("after waits a Duration, or until a Time or a Zoned, found Int", "time"),
+            ("a time that is worked out is written in parentheses", "time"),
             ("for over notes needs a flow", "screen-reads-collection"),
             ("q is Time, and an input holds a Text, a number, a Date, or a Duration", "wrong-kind"),
         ] {

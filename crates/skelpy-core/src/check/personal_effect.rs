@@ -331,6 +331,15 @@ impl<'a> Walk<'a> {
 
     // The effects a statement sends messages to, with what each is given.
     fn after(&self, stmt: &Stmt, after: &'a ast::After, known: &Known<'a>, under: Option<&Under>) -> Result<()> {
+        if let ast::Wait::Worked(wait) = &after.wait
+            && self.personal(wait)
+        {
+            return fail_help(
+                &wait.span,
+                "when a message is due is kept in the log as it is, where forget could not clear it",
+                "send it at once with the personal value, and let the effect it goes to decide",
+            );
+        }
         if after.exec.is_some() {
             // `forget` clears the log and the state, and could not reach a row of another database.
             if let Some(arg) = after.args.iter().find(|arg| self.personal(arg)) {

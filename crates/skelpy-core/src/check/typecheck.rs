@@ -28,7 +28,7 @@ use crate::syntax::ast::{
     self, Action, Aggregate, El, Expr, ExprKind, Form, ItemKind, Param, Part, Path, Pattern, SType, Source, Step, Stmt,
     StmtKind, TUPLE, Ui, UiKind, Unop,
 };
-use crate::syntax::show::{show_expr, show_type};
+use crate::syntax::show::{show_expr, show_type, show_written};
 use crate::value::Value;
 use crate::value::number::{DIGITS, NUMBERS, Number, ROUNDINGS, Width, an};
 use crate::value::time::{Date, UNITS};
@@ -2132,6 +2132,19 @@ impl<'a> Checker<'a> {
     }
 
     fn after(&mut self, after: &'a ast::After, span: &Span, scope: &mut Scope) {
+        if let ast::Wait::Worked(wait) = &after.wait {
+            let t = self.expr(wait, scope);
+            if !matches!(t.kind, TyKind::Any | TyKind::Duration | TyKind::Time | TyKind::Zoned) {
+                let help = matches!(t.kind, TyKind::Date).then(|| {
+                    format!("an hour of a day is a time, {}.at(\"09:00\", \"Europe/Rome\")", show_written(wait))
+                });
+                self.err(
+                    &wait.span,
+                    format!("after waits a Duration, or until a Time or a Zoned, found {}", show(&t)),
+                    help,
+                );
+            }
+        }
         match &after.exec {
             Some(conn) => self.exec(after, conn, span, scope),
             None => self.call_effect(&after.name, &after.args, scope, span, "after"),

@@ -1,0 +1,28 @@
+about = "when a message is due, worked out: a time of the state, a length of time, one that is past, and what the compiler says of what is no time, of a person's, and of one written without its parentheses"
+
+[[step]]
+run = ["test", "due.sky"]
+stdout = "due.sky: ok\n6 tests in 1 program\n"
+
+[[step]]
+run = ["test", "due.sky", "--simulate", "--runs", "10"]
+stdout = "due.sky: \"a message is due at a time of the state\" holds in 10 runs\ndue.sky: \"each row says when its own message is due\" holds in 10 runs\ndue.sky: \"one whose time is past is due now\" holds in 10 runs\ndue.sky: \"a length of time is worked out\" holds in 10 runs\ndue.sky: \"a job at a time worked out is stopped as another is\" holds in 10 runs\ndue.sky: \"a day before now, and one below nothing\" holds in 10 runs\n6 tests in 1 program\n"
+
+[[step]]
+run = ["map", "due.sky"]
+stdout = "Effects\n- book(ahead: Duration, notice: Duration) -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: bookings (a row)\n  schedules: remind(id) after (start - notice) once by id else missed\n- remind(id: Id)\n  allowed when: caller == clock\n  run by: after, from book\n  changes: bookings (a row); sent\n- tell_of(id: Id)\n  allowed when: caller == clock\n  run by: after, from tell_all\n  changes: sent\n- missed()\n  allowed when: caller == clock\n  run by: else, from book; else, from tell_all\n  changes: sent\n- shut_later(wait: Duration)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: shut_now() after (wait * 2)\n- shut_at(day: Date)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: shut_now() after (day.at(\"09:30\", \"Europe/Rome\"))\n- shut_now()\n  allowed when: caller == clock\n  run by: after, from shut_at; after, from shut_later\n  changes: shut\n- keep_open(wait: Duration)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: stops shut_now()\n- tell_all(before: Duration)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: tell_of(b.id) after (b.start - before) once by b.id else missed, for each b in bookings, at most 20\n\nState\n- bookings: List[Booking]\n  changed by: book, remind\n  shown on: no screen\n- sent: Int\n  changed by: remind, tell_of, missed\n  shown on: no screen\n- shut: Bool\n  changed by: shut_now\n  shown on: no screen\n\nWho sees each field\n- Booking.id: no window sees it\n- Booking.who: no window sees it\n- Booking.start: no window sees it\n- Booking.notice: no window sees it\n- Booking.said: no window sees it\n\nScreens\n\nGuarantees\n- Booking.id reaches no window and no other effect\n- Booking.who reaches no window and no other effect\n- Booking.start reaches no window and no other effect\n- Booking.notice reaches no window and no other effect\n- Booking.said reaches no window and no other effect\n- sent reaches no window\n- shut reaches no window\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: after waits a Duration, or until a Time or a Zoned, found Int\n  --> mistakes.sky:17:10\n   |\n17 |   after (said) greet(id)\n   |          ^^^^\n   = see: skelpy explain time\n\nerror: after waits a Duration, or until a Time or a Zoned, found Date\n  --> mistakes.sky:22:37\n   |\n22 |   if people[id] is some(p) { after (p.day) greet(id) }\n   |                                     ^\n   = help: an hour of a day is a time, p.day.at(\"09:00\", \"Europe/Rome\")\n   = see: skelpy explain time\n\nerror: after waits a Duration, or until a Time or a Zoned, found Option[Time]\n  --> mistakes.sky:27:10\n   |\n27 |   after (people[id].born) greet(id)\n   |          ^^^^^^\n   = see: skelpy explain option-not-tested\n\n3 errors\n"
+
+[[step]]
+run = ["check", "personal.sky"]
+exit = 1
+stderr = "error: when a message is due is kept in the log as it is, where forget could not clear it\n  --> personal.sky:16:41\n   |\n16 |   if people[caller] is some(p) { after (p.born) greet(caller) }\n   |                                         ^\n   = help: send it at once with the personal value, and let the effect it goes to decide\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "named.sky"]
+exit = 1
+stderr = "error: a time that is worked out is written in parentheses\n  --> named.sky:10:9\n   |\n10 |   after wait greet()\n   |         ^^^^\n   = help: after (wait) ...\n   = see: skelpy explain time\n"

@@ -603,11 +603,20 @@ pub enum StmtKind {
     },
 }
 
+/// When a message is due.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Wait {
+    /// A length of time that is written, `15.min`, in milliseconds.
+    Ms(f64),
+    /// What an expression gives, `(booking.start - 1.day)`: a length of time after the call, or the time it is due.
+    Worked(Expr),
+}
+
 /// A message an effect sends after it commits, `after 0.ms name(args) in org key k then done(k) else failed(k)`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct After {
-    /// When, in milliseconds.
-    pub ms: f64,
+    /// When.
+    pub wait: Wait,
     /// What is called.
     pub name: String,
     /// Its arguments.

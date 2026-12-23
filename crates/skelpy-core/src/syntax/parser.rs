@@ -2065,7 +2065,7 @@ impl Parser {
             }
             Some("after") => {
                 let span = self.eat_kw("after")?;
-                let ms = self.duration()?;
+                let wait = self.wait()?;
                 let name = self.qname()?;
                 let args = self.args()?;
                 // `in org`: the organisation the message runs in, said by an effect across them.
@@ -2094,7 +2094,7 @@ impl Parser {
                 } else {
                     None
                 };
-                let after = super::ast::After { ms, name, args, in_, key, exec, then, compensate };
+                let after = super::ast::After { wait, name, args, in_, key, exec, then, compensate };
                 return Ok(stmt(span, StmtKind::After(Box::new(after))));
             }
             Some("stop") => {
@@ -3401,6 +3401,24 @@ impl Parser {
     }
 
     // A duration, `5.min`, in milliseconds, worked out as JavaScript's numbers are.
+    // When a message is due: a length of time that is written, or, in parentheses, a value.
+    fn wait(&mut self) -> Result<super::ast::Wait> {
+        if self.is_sym("(") {
+            self.eat_sym("(")?;
+            let wait = self.expr()?;
+            self.eat_sym(")")?;
+            return Ok(super::ast::Wait::Worked(wait));
+        }
+        if let TokKind::Id(name) = &self.peek().kind {
+            return fail_help(
+                &self.peek().span,
+                "a time that is worked out is written in parentheses",
+                format!("after ({name}) ..."),
+            );
+        }
+        Ok(super::ast::Wait::Ms(self.duration()?))
+    }
+
     fn duration(&mut self) -> Result<f64> {
         const FORM: &str = "a whole number and its unit, 10.min";
         if !matches!(self.peek().kind, TokKind::Num(_) | TokKind::Literal(_)) {

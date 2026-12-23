@@ -562,15 +562,18 @@ fn statements(stmts: &[Stmt], each: &str, done: &mut Statements) {
                     after.compensate.as_ref().map(|els| format!(" else {}", els.name)).unwrap_or_default()
                 );
                 let key = after.key.as_ref().map(|key| format!(" once by {}", show_written(key))).unwrap_or_default();
+                let wait = match &after.wait {
+                    ast::Wait::Ms(ms) => format!("{} ms", js_number(*ms)),
+                    ast::Wait::Worked(wait) => format!("({})", show_written(wait)),
+                };
                 match &after.exec {
                     Some(conn) => {
                         done.writes.push(format!("{conn}: {}{key}{outcome}{each}", sql_line(after.args.first())));
                     }
                     None => done.schedules.push(format!(
-                        "{}({}) after {} ms{key}{outcome}{each}",
+                        "{}({}) after {wait}{key}{outcome}{each}",
                         after.name,
-                        all_shown(&after.args),
-                        js_number(after.ms)
+                        all_shown(&after.args)
                     )),
                 }
             }

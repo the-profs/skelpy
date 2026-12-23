@@ -421,11 +421,12 @@ _keyword_statement_1: SPACE NAME | _module_2 "(" _module_2 NAME _module_2 "," _m
 _keyword_statement_2: value | acting_name
 _keyword_statement_3: SPACE "from" _module_2 PLAIN | _module_2 PLAIN
 _keyword_statement_4: "failure" SPACE qname | "reject" _module_2 PLAIN | value
-after: "after" SPACE DURATION SPACE qname _module_2 arguments_text _after_1 _after_2 _after_3 _after_4
-_after_1: (_module_2 "in" SPACE postfix_text_record_bare_aggregate)?
-_after_2: (SPACE "key" SPACE leading_text_record_bare_aggregate_statement_name_text)?
-_after_3: (SPACE "then" SPACE qname _module_2 arguments_text)?
-_after_4: (SPACE "else" SPACE qname _module_2 arguments_text)?
+after: "after" _after_1 qname _module_2 arguments_text _after_2 _after_3 _after_4 _after_5
+_after_1: SPACE DURATION SPACE | _module_2 "(" _module_2 value _module_2 ")" _module_2
+_after_2: (_module_2 "in" SPACE postfix_text_record_bare_aggregate)?
+_after_3: (SPACE "key" SPACE leading_text_record_bare_aggregate_statement_name_text)?
+_after_4: (SPACE "then" SPACE qname _module_2 arguments_text)?
+_after_5: (SPACE "else" SPACE qname _module_2 arguments_text)?
 # leading(text, record(text), bare_aggregate(text), statement_name, text)
 leading_text_record_bare_aggregate_statement_name_text: leading_and_text_record_bare_aggregate_statement_name_text _or_text_record_bare_aggregate_1
 # leading_and(text, record(text), bare_aggregate(text), statement_name, text)

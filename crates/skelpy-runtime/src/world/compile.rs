@@ -62,10 +62,17 @@ pub(crate) struct Follow {
     pub(crate) args: Vec<Ex>,
 }
 
-/// `after ms name(args) in org key k then done(k) else undone(k)`.
+/// When a message is due: milliseconds after the call, or what an expression gives.
+#[derive(Debug)]
+pub(crate) enum Wait {
+    Ms(i64),
+    Worked(Ex),
+}
+
+/// `after wait name(args) in org key k then done(k) else undone(k)`.
 #[derive(Debug)]
 pub(crate) struct After {
-    pub(crate) ms: i64,
+    pub(crate) wait: Wait,
     pub(crate) name: Arc<str>,
     pub(crate) args: Vec<Ex>,
     pub(crate) in_: Option<Ex>,
@@ -541,9 +548,12 @@ impl Compiled {
                 StmtKind::Result(expr) => Sk::Result(self.ex(expr, scope)),
                 StmtKind::After(after) => {
                     #[allow(clippy::cast_possible_truncation)]
-                    let ms = after.ms as i64;
+                    let wait = match &after.wait {
+                        ast::Wait::Ms(ms) => Wait::Ms(*ms as i64),
+                        ast::Wait::Worked(wait) => Wait::Worked(self.ex(wait, scope)),
+                    };
                     Sk::After(Box::new(After {
-                        ms,
+                        wait,
                         name: after.name.as_str().into(),
                         args: after.args.iter().map(|arg| self.ex(arg, scope)).collect(),
                         in_: after.in_.as_ref().map(|expr| self.ex(expr, scope)),
