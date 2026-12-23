@@ -160,9 +160,14 @@ impl World {
     pub(crate) fn job_due(&self) -> Option<i64> {
         let c = &self.c;
         // A job whose call waits off the world is not due again meanwhile.
-        let after = self.st.pending.iter().filter(|job| !self.in_flight.contains(&job_key(job))).map(|job| job.at);
+        let after = if self.in_flight.is_empty() {
+            self.st.pending.first_due()
+        } else {
+            let waits = |job: &&PendingJob| !self.in_flight.contains(&job_key(job));
+            self.st.pending.iter().filter(waits).map(|job| job.at).min()
+        };
         let every = self.every.iter().filter(|job| c.everies[job.at_job].ms > 0).map(|job| job.at);
-        after.chain(every).min()
+        after.into_iter().chain(every).min()
     }
 
     // The jobs of `after` that are due, and then the jobs of `every`, each as often as its period came. What is due by

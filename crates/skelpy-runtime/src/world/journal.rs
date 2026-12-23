@@ -183,7 +183,7 @@ impl World {
             }
         }
         self.fold(&events);
-        self.st.pending = replay_pending(&events, start.map(|start| start.pending.clone()).unwrap_or_default());
+        self.st.pending = replay_pending(&events, start.map(|start| start.pending.clone()).unwrap_or_default()).into();
         // Each key a gate took, with when: those the checkpoint kept by the hour each was taken in, and those of the
         // events after it at their times. A checkpoint written before the keys were kept by the hour kept them without
         // their times, and they are taken as of its time; a crossing's key is kept by its text.

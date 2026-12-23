@@ -167,7 +167,7 @@ impl World {
             gate_ids,
             legacy_keys: Ordered::default(),
             forget_done,
-            pending: self.st.pending.clone(),
+            pending: self.st.pending.to_vec(),
             outbox: self.st.outbox.iter().map(|(_, job)| job.clone()).collect(),
             sent,
             cross_hash: Ordered::default(),

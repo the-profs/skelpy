@@ -26,6 +26,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 - The key of a message is remembered for a year from when its message was last sent or taken, as the longest a gate may keep its own, where it was kept for ever ([the messages sent](docs/spec/log.md#the-messages-sent)): a server holds its hash and not its text, and a checkpoint 29 bytes of each, where it held 160. The same key a year after is a new message: a program that must never do a thing again says in its state that it was done.
 - A job of `every` with a period runs once for the time a server was down, as one at a time of day does, and its periods go on from where they were: `every 1.s` after three hours down ran 10,800 times. A test that moves its clock still runs each.
+- A server finds when it is next to wake without reading every message and every job that waits, at the end of each turn: the messages are in the order of their times, and the jobs are read again only once one came or went.
 - A new person costs the log what a person is, a frame of about 170 bytes that shares its wait for the disk with the commits of its turn, where it wrote the root whole with every person there is, and waited for the disk alone: 6 ms with 8200 people.
 - A `Time` is a kind of its own and no longer an `Int` of milliseconds, and a program that took it for one must change; `skelpy check` says each place, and [time](docs/errors.md#time) the form:
   - A `Time` moves by a `Duration`. `10.min` is one, so `now + 10.min` stays as it is, and `now + ms` becomes `now + ms * 1.ms`.

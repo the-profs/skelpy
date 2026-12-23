@@ -577,7 +577,7 @@ impl World {
         if self.st.seq > before {
             let stops = skelpy_core::value::list::List::from(vec![stop]);
             self.st.pending =
-                skelpy_core::log::event::apply_schedule(&stops, std::mem::take(&mut self.st.pending), None);
+                skelpy_core::log::event::apply_schedule(&stops, std::mem::take(&mut *self.st.pending), None).into();
         }
     }
 

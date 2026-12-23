@@ -1133,8 +1133,10 @@ impl World {
             Some(event) if !forgets.is_empty() => event.schedule.items().clone(),
             _ => schedule.into(),
         };
-        let pending = std::mem::take(&mut self.st.pending);
-        self.st.pending = apply_schedule(&ops, pending, Some(&owner));
+        if !ops.is_empty() {
+            let pending = std::mem::take(&mut *self.st.pending);
+            self.st.pending = apply_schedule(&ops, pending, Some(&owner)).into();
+        }
         // A commit that forgot has put its writes in the marks already, and cleared them since.
         self.note_event(Some(if forgets.is_empty() { &rewritten } else { &[] }));
         // A commit the disk refused is not one: its caller is not told it was done, and the log takes no more.

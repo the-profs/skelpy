@@ -15,6 +15,7 @@ mod disk;
 mod flow;
 pub mod forget;
 mod gatekeys;
+mod jobs;
 mod journal;
 mod network;
 mod node;
@@ -42,7 +43,7 @@ use session::Sessions;
 use skelpy_core::check::program::Program;
 use skelpy_core::eval::Stop;
 use skelpy_core::eval::machine::Machine;
-use skelpy_core::log::event::{Event, PendingJob, args_hash};
+use skelpy_core::log::event::{Event, args_hash};
 use skelpy_core::log::outbox::Outbox;
 use skelpy_core::log::sent::Sent;
 use skelpy_core::log::times::undated;
@@ -184,7 +185,7 @@ pub(crate) struct State {
     pub(crate) time: i64,
     /// The time of the event being made, fixed when its call starts, so `now`, an `after`, and the event agree.
     pub(crate) turn_time: Option<i64>,
-    pub(crate) pending: Vec<PendingJob>,
+    pub(crate) pending: jobs::Jobs,
     pub(crate) outbox: Outbox,
     /// Where each person's values are, and the people whose forget is done.
     pub(crate) marks: Marks,
@@ -249,7 +250,7 @@ impl State {
             seq: 0,
             time: START,
             turn_time: None,
-            pending: Vec::new(),
+            pending: jobs::Jobs::default(),
             outbox: Outbox::default(),
             marks: Marks::new(),
             forget_done: Forgotten::new(),
