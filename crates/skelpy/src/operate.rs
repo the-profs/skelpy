@@ -127,7 +127,9 @@ pub fn ask_operator(
     let (address, headers, body, who) = match running {
         Running::Log(log) => {
             let Some(held) = serving(Path::new(log), OPENS) else { return Ok(None) };
-            let (Some(port), Some(token)) = (held.port, held.token) else {
+            // Its own port on this machine, whichever address it listens on; a server from before it had one is asked
+            // on the port of the windows.
+            let (Some(port), Some(token)) = (held.port.and(held.control.or(held.port)), held.token) else {
                 return Err(Unasked::Said(format!("{log} is open in process {}; try again when it is done", held.pid)));
             };
             let body = codec::encode(asked).map_err(|_| Unasked::Said("the call is too large".into()))?;
@@ -262,7 +264,7 @@ fn reached(prog: &Arc<Program>, log: &str, asked: &Value) -> Result<Reached, End
         if let Some(answer) = ask_local(log, asked).map_err(End::Failed)? {
             return Ok(Reached::Server(answer));
         }
-        match World::open(prog, path, Ids::Random) {
+        match World::new(prog.clone(), Ids::Random).on_log(path, OPENS) {
             Ok(mut world) => {
                 if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
                     world.outside.data_dir = dir.to_path_buf();

@@ -2,6 +2,7 @@
 //! cluster with a message between them, one server stopped and started again, and one that gives its log to a new
 //! version, alone and as a node.
 
+use skelpy_runtime::log::lock::{Lock, holder};
 use skelpy_server::hand::OldServer;
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
@@ -114,6 +115,8 @@ fn until_says(node: &Program, effect: &str, arg: &str, want: &str) {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+const STOCK: &str = "shared stock = 0\n\neffect set_stock(to: Int) -> Int {\n  allow anyone\n  stock <- to\n  to\n}\n";
 
 const TRANSFERS: &str = "record Account {
   id: Id
@@ -294,30 +297,130 @@ effect total() -> Int {{
 // A new version that ended before it said it had the log left the old one waiting for it, and every window with it.
 #[test]
 fn a_server_takes_its_log_back_from_a_new_version_that_ended() {
-    let shop = Program::new(
-        "shared stock = 0\n\neffect set_stock(to: Int) -> Int {\n  allow anyone\n  stock <- to\n  to\n}\n",
-    );
+    let shop = Program::new(STOCK);
     let [port] = free_ports();
     let _server = shop.serve(port, &[]);
     assert_eq!(shop.call("set_stock", &["5"]), "5");
-    let held = skelpy_runtime::log::lock::holder(&shop.0.join("app.sky.log")).expect("it is held");
-    let mut new = OldServer::reach(held.control.expect("a port"), &held.token.expect("a token")).expect("it answers");
-    assert_eq!(new.ask("let-go").map(|(status, _)| status), Some(200));
-    assert!(skelpy_runtime::log::lock::holder(&shop.0.join("app.sky.log")).is_none(), "the log is free");
-    drop(new);
-    let began = Instant::now();
+    let log = shop.0.join("app.sky.log");
+    let held = holder(&log).expect("it is held");
+    // One that ends, one that gives the log back, as when it does not open for it; and a command that comes while the
+    // log is given waits, and is run by the server that has it then. It took the log, and neither server had it again.
+    for (stock, gives_back) in [("6", false), ("7", true)] {
+        let mut new = OldServer::reach(&held, "app.sky.log").expect("it answers");
+        new.let_go().expect("it lets go");
+        assert_eq!(holder(&log).expect("no one else takes it").port, None);
+        std::thread::scope(|scope| {
+            let called = scope.spawn(|| shop.call("set_stock", &[stock]));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!called.is_finished(), "it waits");
+            if gives_back {
+                new.resume().expect("it goes on");
+            }
+            drop(new);
+            let began = Instant::now();
+            assert_eq!(called.join().expect("it ran"), stock);
+            assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+        });
+    }
+}
+
+// The program saved while a new version waited for the calls of this one ended the wait of that version, which said the
+// calls had not ended in five minutes; and the call that waited was made again, and paid twice.
+#[test]
+fn a_program_saved_while_a_new_version_waits_does_not_end_it() {
+    let (at, payments) = service(Duration::from_secs(3));
+    let source = format!(
+        "secret bank = http(\"http://127.0.0.1:{at}\", env(\"BANK_KEY\")) keeps nothing
+shared paid = 0
+
+effect pay(cents: Int) -> Int {{
+  allow caller == operator
+  let said = bank.post(\"/payments\", cents)
+  paid <- paid + cents
+  paid
+}}
+"
+    );
+    let shop = Program::new(&source);
+    let [port] = free_ports();
+    let env = [("BANK_KEY", "k")];
+    let old = shop.serve(port, &env);
+    std::thread::scope(|scope| {
+        let paying = scope.spawn(|| shop.call("pay", &["7"]));
+        while payments.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let taking = scope.spawn(|| shop.take_over(port, &env, old));
+        std::thread::sleep(Duration::from_millis(300));
+        let more = format!("{source}\neffect total() -> Int {{\n  allow anyone\n  paid\n}}\n");
+        std::fs::write(shop.0.join("app.sky"), more).expect("saved");
+        // The server that waits runs the program as it is saved, before the call has ended.
+        let until = Instant::now() + Duration::from_secs(20);
+        while !shop.run(&["call", "total", "app.sky"]).0 {
+            assert!(Instant::now() < until, "it runs");
+        }
+        assert_eq!(paying.join().expect("it is answered"), "7");
+        let _new = taking.join().expect("it took over");
+        while !shop.run(&["call", "total", "app.sky"]).1.contains('7') {
+            assert!(Instant::now() < until, "the new version runs it too");
+        }
+    });
+    assert_eq!(payments.load(Ordering::SeqCst), 1);
+}
+
+// What a new version is started with was read once the old one had ended: a mistake of it left no server.
+#[test]
+fn a_new_version_started_with_a_mistake_leaves_the_old_one_running() {
+    let shop = Program::new(STOCK);
+    let [port] = free_ports();
+    let mut old = shop.serve(port, &[]);
+    std::fs::write(shop.0.join("sky.operator.json"), "{ \"keys\"").expect("written");
+    let missing = [("SKELPY_TLS_CERT", "missing.pem"), ("SKELPY_TLS_KEY", "missing.pem")];
+    for env in [&[][..], &missing[..]] {
+        let mut new = shop.start(port, env, &["--take-over"]);
+        assert!(!new.0.wait().expect("its end").success());
+        assert_eq!(shop.call("set_stock", &["5"]), "5");
+        assert!(old.0.try_wait().expect("its end").is_none(), "it runs still");
+        let _ = std::fs::remove_file(shop.0.join("sky.operator.json"));
+    }
+}
+
+// The commands of this machine asked the server at the address of the windows, in clear: one that served TLS, or
+// listened on another address, was not reached.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_command_reaches_a_server_whatever_it_listens_on() {
+    let shop = Program::new(STOCK);
+    let [port] = free_ports();
+    let _server = shop.start(port, &[], &["--host", "127.0.0.2"]);
+    let until = Instant::now() + Duration::from_secs(20);
+    while holder(&shop.0.join("app.sky.log")).is_none_or(|held| held.port.is_none()) {
+        assert!(Instant::now() < until, "it starts");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(shop.call("set_stock", &["5"]), "5");
+}
+
+// A server started while a command wrote to the log said it was open in another process, and ended.
+#[test]
+fn a_server_waits_for_a_command_that_writes_to_the_log() {
+    let shop = Program::new(STOCK);
+    assert_eq!(shop.call("set_stock", &["5"]), "5");
+    let lock = Lock::take(&shop.0.join("app.sky.log"), Duration::ZERO).expect("the lock");
+    let [port] = free_ports();
+    let mut server = shop.start(port, &[], &[]);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(server.0.try_wait().expect("its end").is_none(), "it waits");
+    drop(lock);
     assert_eq!(shop.call("set_stock", &["6"]), "6");
-    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
 }
 
 // A command that finds the log held by one that does not answer yet, as a server that opens it, waits for it.
 #[test]
 fn a_command_waits_for_the_one_that_opens_the_log() {
-    let shop = Program::new(
-        "shared stock = 0\n\neffect set_stock(to: Int) -> Int {\n  allow anyone\n  stock <- to\n  to\n}\n",
-    );
+    let shop = Program::new(STOCK);
     assert_eq!(shop.call("set_stock", &["5"]), "5");
-    let lock = skelpy_runtime::log::lock::Lock::take(&shop.0.join("app.sky.log")).expect("the lock");
+    let lock = Lock::take(&shop.0.join("app.sky.log"), Duration::ZERO).expect("the lock");
     std::thread::scope(|scope| {
         let called = scope.spawn(|| shop.call("set_stock", &["6"]));
         std::thread::sleep(Duration::from_millis(400));
@@ -415,6 +518,80 @@ fn a_device_signed_out_is_signed_out_on_a_node_that_was_down_though_the_other_st
     assert_eq!(devices(at_a, &mine), 1);
 }
 
+// A forget said the person was forgotten while a node that was down held them still.
+#[test]
+fn a_forget_says_the_node_that_has_not_forgotten_the_person_yet() {
+    let source = "record Person {
+  id: Id
+  personal name of id: Text
+}
+
+shared people: List[Person] = []
+
+effect enter(personal name of caller: Text) {
+  allow anyone
+  people[caller] <- Person { id: caller, name: name }
+}
+";
+    let (a, b) = (Program::new(source), Program::new(source));
+    let [at_a, at_b] = free_ports();
+    let nodes = format!("a=http://127.0.0.1:{at_a},b=http://127.0.0.1:{at_b}");
+    let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
+    let _a = a.serve(at_a, &env("a"));
+    let first_b = b.serve(at_b, &env("b"));
+    a.call("enter", &["Anna"]);
+    let operator = "01000000000000000000000000000000";
+    let forget = || a.run(&["forget", operator, "app.sky"]);
+    assert_eq!(forget(), (true, "forgotten\n".into()));
+    // Who comes back is someone to forget again.
+    a.call("enter", &["Anna"]);
+    drop(first_b);
+    let (ok, said) = forget();
+    assert!(ok && said.contains("node b has not yet said it deleted the person"), "{said}");
+    let _b = b.serve(at_b, &env("b"));
+    let until = Instant::now() + Duration::from_secs(20);
+    while forget().1 != "forgotten\n" {
+        assert!(Instant::now() < until, "b forgets once it is back");
+    }
+}
+
+// The message that asks a service to delete a person was known by the person alone, so one who came back and was
+// forgotten again was deleted here and not there.
+#[test]
+fn a_person_forgotten_again_is_deleted_again_where_their_data_was_sent() {
+    let (at, asked) = service(Duration::ZERO);
+    let shop = Program::new(&format!(
+        "secret crm = http(\"http://127.0.0.1:{at}\", env(\"CRM_KEY\")) forget \"/people/{{id}}\"
+purpose support \"Answering a person\"
+
+record Person {{
+  id: Id
+  personal name of id: Text for support
+}}
+
+shared people: List[Person] = []
+
+effect enter(crm: secret, personal name of caller: Text) for support {{
+  allow anyone
+  let said = crm.post(\"/people\", name) for support
+  people[caller] <- Person {{ id: caller, name: name }}
+}}
+"
+    ));
+    let [port] = free_ports();
+    let _server = shop.serve(port, &[("CRM_KEY", "k")]);
+    for round in 1..=2 {
+        shop.call("enter", &["Anna"]);
+        let (ok, said) = shop.run(&["forget", "01000000000000000000000000000000", "app.sky"]);
+        assert!(ok, "{said}");
+        let until = Instant::now() + Duration::from_secs(20);
+        while asked.load(Ordering::SeqCst) < 2 * round {
+            assert!(Instant::now() < until, "forget {round} asks the service");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
 // The other nodes held a copy of more commits than the log had once it was put back, and took none until it had made
 // as many again: they went on with rows that were no more, and then with both.
 #[test]
@@ -460,7 +637,7 @@ fn a_node_whose_log_was_put_back_from_a_copy_gives_the_others_what_it_holds() {
 fn asked_state(port: u16, program: &Program, path: &str) -> String {
     use skelpy_core::log::event::record;
     use skelpy_core::value::{Value, codec};
-    let held = skelpy_runtime::log::lock::holder(&program.0.join("app.sky.log")).expect("it is held");
+    let held = holder(&program.0.join("app.sky.log")).expect("it is held");
     let read = record(vec![("read", Value::text("state")), ("args", Value::List(vec![Value::text(path)].into()))]);
     let body = codec::encode(&read).expect("a read");
     asked(port, "POST", "/operator", &[("x-skelpy-operator", &held.token.expect("a token"))], &body).2

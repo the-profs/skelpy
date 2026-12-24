@@ -146,6 +146,7 @@ fn a_server_goes_on_whatever_its_sockets_send() {
     let server = serve(
         world,
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
+        None,
     )
     .expect("it listens");
     let port = server.port;

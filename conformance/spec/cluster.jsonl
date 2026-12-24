@@ -244,12 +244,12 @@
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"5a9388fc62cd6b75109bffb0"}
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"9c8895f7eba2e401c83fcf69"}
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"b8569337c894bb888530b1cf"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":1,"broken":null,"steps":41,"trace":"6ecdd8e4d5592d431b93bea1"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":2,"broken":null,"steps":38,"trace":"019ff8d8ea7a6bd20b28353d"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":3,"broken":null,"steps":43,"trace":"50935e84e6d55c71d6dc3ece"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":1,"broken":"expected before == 5 at seq 8","steps":55,"trace":"5a79b5aa94b3701094731fd5"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":2,"broken":null,"steps":63,"trace":"dbc146484ea83e47c979dd8a"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":3,"broken":null,"steps":54,"trace":"a45fdc6b1ed3fda99b218f69"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":1,"broken":null,"steps":41,"trace":"a764197358125d20086f830c"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":2,"broken":null,"steps":38,"trace":"3bd2a36a70592a8fe47a790e"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":3,"broken":null,"steps":43,"trace":"5ae134986f9b906446e8347f"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":1,"broken":"expected before == 5 at seq 8","steps":55,"trace":"0478bce982908830a4ba3ff4"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":2,"broken":null,"steps":63,"trace":"3f977367caf6c5431a255158"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":3,"broken":null,"steps":54,"trace":"c952dce7036579aaff68b3a4"}
 {"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"af8afd1e5af7a7d833870bd3"}
 {"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"1a51998d32a667f05cedf2ee"}
 {"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"6ac94ab85b9161897431aabc"}
@@ -388,12 +388,12 @@
 {"file":"flows/projects/booking/booking.sky","test":"only the host opens slots","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"4231625ec924ddb44b6a279f"}
 {"file":"flows/projects/booking/booking.sky","test":"only the host opens slots","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"6f3273acea7b6be75dff10f4"}
 {"file":"flows/projects/booking/booking.sky","test":"only the host opens slots","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"d764a071eab7c45cb3e2a168"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"1f45dc5b9062767c8bacc706"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"a6c8a9bef143f9f30a5fd1d1"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"ddbd071eb20a652018b46f03"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":1,"broken":null,"steps":34,"trace":"abd5e624a1681fe526409196"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":2,"broken":null,"steps":27,"trace":"f79af01738a61545ee368b4f"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":3,"broken":null,"steps":29,"trace":"877d8d0fe959e549f7b6efeb"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"cfa051ff0f412ba495536007"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"4b24f51e48c5ded0feaeaa61"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"1fe4ca393953c2f2858d34a0"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":1,"broken":null,"steps":34,"trace":"b803c2ca96a8360ee0b7e1f1"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":2,"broken":null,"steps":27,"trace":"b05f9b10cf208104f2cb9cd4"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":3,"broken":null,"steps":29,"trace":"32772c7cb17540feff4e86af"}
 {"file":"flows/projects/booking/booking.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":1,"broken":null,"steps":19,"trace":"8763d80245639503c2d3c834"}
 {"file":"flows/projects/booking/booking.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"f6b60cee374c3a2bcfb2e048"}
 {"file":"flows/projects/booking/booking.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"89ad77259c7f08c4d10f2912"}
@@ -580,12 +580,12 @@
 {"file":"harvest/3dcddc085d96/app.sky","test":"only the host opens slots","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"4231625ec924ddb44b6a279f"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"only the host opens slots","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"6f3273acea7b6be75dff10f4"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"only the host opens slots","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"d764a071eab7c45cb3e2a168"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"1f45dc5b9062767c8bacc706"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"a6c8a9bef143f9f30a5fd1d1"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"ddbd071eb20a652018b46f03"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":1,"broken":null,"steps":34,"trace":"abd5e624a1681fe526409196"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":2,"broken":null,"steps":27,"trace":"f79af01738a61545ee368b4f"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":3,"broken":null,"steps":29,"trace":"877d8d0fe959e549f7b6efeb"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"cfa051ff0f412ba495536007"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"4b24f51e48c5ded0feaeaa61"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"1fe4ca393953c2f2858d34a0"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":1,"broken":null,"steps":34,"trace":"b803c2ca96a8360ee0b7e1f1"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":2,"broken":null,"steps":27,"trace":"b05f9b10cf208104f2cb9cd4"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":3,"broken":null,"steps":29,"trace":"32772c7cb17540feff4e86af"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":1,"broken":null,"steps":19,"trace":"8763d80245639503c2d3c834"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"f6b60cee374c3a2bcfb2e048"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"89ad77259c7f08c4d10f2912"}
@@ -688,12 +688,12 @@
 {"file":"harvest/645a9c50a379/shop.sky","test":"a sale","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"5effbb2fe1271a50e1ab9553"}
 {"file":"harvest/645a9c50a379/shop.sky","test":"a sale","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"89d7f6e5d10216dbe9156ddb"}
 {"file":"harvest/645a9c50a379/shop.sky","test":"a sale","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"2697b199421c692fe9d6cd8e"}
-{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"cd00d0221053bf086717fbe7"}
-{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":2,"seed":2,"broken":null,"steps":21,"trace":"e4d4c0798e8dc3c9b10a9d18"}
-{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":2,"seed":3,"broken":null,"steps":20,"trace":"2ccb9b7290b096843a1ddf26"}
-{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":3,"seed":1,"broken":null,"steps":31,"trace":"a27db0c03845dd90350aceb2"}
-{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":3,"seed":2,"broken":null,"steps":29,"trace":"b7eb1bd58cb0f76053b17c4f"}
-{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":3,"seed":3,"broken":null,"steps":33,"trace":"d23c914b0a663f7ab8bc129e"}
+{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"5e1010211ec19746935d79fa"}
+{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":2,"seed":2,"broken":null,"steps":21,"trace":"20c60364053c2aa8e7bb834a"}
+{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":2,"seed":3,"broken":null,"steps":20,"trace":"65b1e7b59cb7befb7b9899b7"}
+{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":3,"seed":1,"broken":null,"steps":31,"trace":"cd37afb7ec7cc2090996834f"}
+{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":3,"seed":2,"broken":null,"steps":29,"trace":"18e00b05f0db6f9821992be9"}
+{"file":"harvest/64d219f70411/app.sky","test":"what forget leaves","nodes":3,"seed":3,"broken":null,"steps":33,"trace":"6e6db030c62fd3968979a62c"}
 {"file":"harvest/669b648518ea/app.sky","test":"nothing left","nodes":2,"seed":1,"broken":null,"steps":19,"trace":"39c406d95933f8a9676e4315"}
 {"file":"harvest/669b648518ea/app.sky","test":"nothing left","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"191a65ae2c0af4f60ce7eacc"}
 {"file":"harvest/669b648518ea/app.sky","test":"nothing left","nodes":2,"seed":3,"broken":null,"steps":10,"trace":"1262c20397cdb38a7fdb2ef6"}

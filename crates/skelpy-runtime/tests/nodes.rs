@@ -1,13 +1,16 @@
 //! What one node of a cluster hands another (docs/design/domains.md), on the network of `skelpy test --simulate
 //! --nodes`, whose nodes deliver what they sent themselves by the pass a server makes: a message whose effect runs on
 //! another node goes there and never to its `else` at home; a key used again with other arguments is refused once,
-//! wherever it is; and two equal jobs are two.
+//! wherever it is; and two equal jobs are two. And what a window at a node is let in by: the rows of every node, and
+//! not those of its own alone.
 
 use skelpy_core::check::program::Program;
 use skelpy_core::package::read::resolve_program;
 use skelpy_core::syntax::lexer::read_source;
+use skelpy_core::value::Value;
+use skelpy_runtime::cluster::Placed;
 use skelpy_runtime::disk::DiskTree;
-use skelpy_runtime::world::World;
+use skelpy_runtime::world::{Ids, World};
 use std::sync::Arc;
 
 fn compiled(text: &str) -> Arc<Program> {
@@ -190,4 +193,138 @@ test \"two equal jobs\" {{
 }}
 "
     ));
+}
+
+const TEAMS: &str = "record Company {
+  id: Id
+  name: Text
+}
+record Membership {
+  id: Id
+  person: Id
+}
+record Project {
+  id: Id
+  name: Text
+}
+tenant Company members Membership
+shared companies: List[Company] = []
+shared memberships: List[Membership] = []
+shared projects: List[Project] = []
+
+view ProjectRow(Project) {
+  allow anyone
+  id
+  name
+}
+export flow all_projects(projects) as ProjectRow limit 50 sort name
+
+effect found(name: Text) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  let m = Id.new()
+  companies[id] <- Company { id: id, name: name }
+  memberships[m] <- Membership { id: m, person: caller, company: id }
+  id
+}
+effect hire(who: Id) locks memberships {
+  allow anyone
+  let id = Id.new()
+  memberships[id] <- Membership { id: id, person: who }
+}
+effect nothing() {
+  allow anyone
+}
+";
+
+const TIES: &str = "record Project {
+  id: Id
+  name: Text
+}
+record Tie {
+  id: Id
+  person: Id
+  project: Id
+}
+shared projects: List[Project] = []
+shared ties: List[Tie] = []
+relation members of Project in ties by project
+
+effect make(who: Id) -> Id {
+  allow anyone
+  let id = Id.new()
+  let t = Id.new()
+  projects[id] <- Project { id: id, name: \"one\" }
+  ties[t] <- Tie { id: t, person: who, project: id }
+  id
+}
+";
+
+// Two nodes of a program with its views, none with a log, whose windows are people of their own.
+fn two_nodes(name: &str, source: &str, views: &[(&str, &str)]) -> (World, World) {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#)
+        .expect("the package");
+    for (view, text) in views {
+        std::fs::write(dir.join(view), text).expect("the view");
+    }
+    let prog =
+        Arc::new(resolve_program(&read_source(source), &DiskTree::new(&dir), "app.sky", false).0.expect("it compiles"));
+    let names = vec!["a".to_string(), "b".to_string()];
+    let node = |name: &str, seed: u32| {
+        let placed = Arc::new(Placed::new(&prog, name, &names).expect("placed"));
+        let mut world = World::on_node(prog.clone(), Ids::Seeded(seed), placed, None, None);
+        world.logs.echo = false;
+        world
+    };
+    (node("a", 5), node("b", 6))
+}
+
+fn copied(from: &World, name: &str, to: &mut World) {
+    let copy = from.copy_for(to.copy_up_to(name)).expect("a copy");
+    to.apply_copy(name, &copy);
+}
+
+const HOME: &str =
+    "<skelpy setup screen home OUTSIDE>\n</skelpy>\n<template>\n  <main><h1>Home</h1></main>\n</template>\n";
+
+#[test]
+fn a_window_enters_an_organisation_whose_rows_another_node_holds() {
+    let projects = "<skelpy setup screen>\n  import app\n  presence typing = false\n</skelpy>\n<template>\n  <main><h1>Projects</h1><p>{presence.count}</p><ul><li s-for=\"p in app.all_projects key p.id\">{p.name}</li></ul></main>\n</template>\n";
+    let home = HOME.replace(" OUTSIDE", "").replace("home>", "home>\n  outside tenant");
+    let (mut a, mut b) = two_nodes("node-teams", TEAMS, &[("Home.skyview", &home), ("Projects.skyview", projects)]);
+    a.session("anna", None);
+    let (bruno, _) = (b.session("bruno", None), b.session("carla", None));
+    let skelpy_runtime::world::Outcome::Done(company) = a.call("found", "anna", vec![Value::text("Acme")], None) else {
+        panic!("made")
+    };
+    assert!(a.go("anna", "Projects", Vec::new(), true, Some(company.clone())).expect("asked"));
+    assert!(a.call("hire", "anna", vec![bruno], None).ok());
+    assert!(
+        !b.go("bruno", "Projects", Vec::new(), true, Some(company.clone())).expect("asked"),
+        "the copy is not here"
+    );
+    copied(&a, "a", &mut b);
+    assert!(b.go("bruno", "Projects", Vec::new(), true, Some(company.clone())).expect("asked"), "a member goes in");
+    assert!(!b.go("carla", "Projects", Vec::new(), true, Some(company)).expect("asked"), "and no one else");
+    // A call in it runs where its members are, one that touches none of its rows too.
+    let away = b.route_of("nothing", "bruno", &[], None).expect("it runs on the organisation's node");
+    assert_eq!(away.node, "a");
+}
+
+#[test]
+fn a_screen_whose_allow_reads_a_relation_opens_at_a_node_that_does_not_hold_the_rows() {
+    let one = "<skelpy setup screen>\n  params(id: Id)\n  allow caller in id.members\n</skelpy>\n<template>\n  <main><h1>One</h1></main>\n</template>\n";
+    let home = HOME.replace(" OUTSIDE", "");
+    let (mut a, mut b) = two_nodes("node-ties", TIES, &[("Home.skyview", &home), ("One.skyview", one)]);
+    // What `make` writes in one transaction is one group, which falls on b.
+    b.session("anna", None);
+    let (bruno, _) = (a.session("bruno", None), a.session("carla", None));
+    let made = b.call("make", "anna", vec![bruno], None);
+    let skelpy_runtime::world::Outcome::Done(project) = made else { panic!("{made:?}") };
+    copied(&b, "b", &mut a);
+    assert!(a.go("bruno", "One", vec![project.clone()], true, None).expect("asked"), "one it ties goes in");
+    assert!(!a.go("carla", "One", vec![project], true, None).expect("asked"), "and no one else");
 }

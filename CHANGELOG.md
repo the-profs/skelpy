@@ -195,6 +195,16 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A shared value written from itself inside a tuple, a map, or a set, `xs <- [(xs, 1)]`, is told to say its kind: the compiler did not end. In a list, `xs <- [xs]`, it took two seconds.
 - `percent` takes a share of 37 or 38 digits after the point, which stopped the call.
 - `why 'prices[tea]'` says each change of one entry of a map or a set, as of a row.
+- A command run as a program was saved, or as a new version took over, could take the log between the two: `skelpy dev` then answered nothing for good, or both versions ended. The log is never free between them, and a command waits for the one that has it next ([the lock](docs/spec/log.md#the-lock)).
+- `skelpy dev` and `--take-over`, started while a command wrote to the log, said it was open in another process, and ended; they wait for it.
+- A program saved while a call waited for a service, a model, or a database made it ask twice, and refused the operator's call with 503; the call goes on in the new program with the answer ([a program written while it runs](docs/reference.md#modules)). One saved while a `--take-over` waited ended it, saying that five minutes had passed; it goes on.
+- A new version started with `--take-over` and a certificate or a `sky.operator.json` that does not read ended after the old one had, and left no server; it stops before the old one knows of it.
+- `skelpy call`, `forget`, `copy`, `operator`, and `mcp` did not reach a server of this machine that serves TLS, or that listens on another address with `--host`; and a call held during a take-over was refused by the new version.
+- On a cluster, a window entered an organisation, or a screen whose `allow` reads a relation, only at the node that holds those rows, and `presence` counted no one there; a call inside an organisation that touches none of its rows was refused at every other node ([many nodes](docs/reference.md#many-nodes)).
+- On a cluster, an address could give ten wrong codes of `/account` for each pair of nodes; it gives ten in all.
+- On a cluster, a node that was down heard of a sign-out or a forget up to ten seconds after it was back; it does as soon as it is. `skelpy forget` says which node has not forgotten the person yet, where it said `forgotten`.
+- A person who came back after a `forget` and was forgotten again was not deleted again at the services their data was sent to, nor on the other nodes of a cluster.
+- A cookie that is not 32 small hex digits, `skelpy=../../x`, was taken as a device, and became a person.
 
 ## [0.6.0] - 2026-12-17
 

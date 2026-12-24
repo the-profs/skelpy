@@ -2,7 +2,7 @@
 //! window", "The person of a device"): the same bytes as the first build sends.
 
 use skelpy_core::check::program::Program;
-use skelpy_core::url::{decode_component, encode_component};
+use skelpy_runtime::world::serve::is_token;
 use std::fmt::Write as _;
 
 /// A window's socket.
@@ -249,11 +249,7 @@ document.getElementById(\"others\").onclick = async () => {
 /// encrypted connection, but on this machine, where WebKit does not take a `Secure` cookie from `http://localhost`.
 #[must_use]
 pub fn session_cookie(token: &str, secure: bool) -> String {
-    format!(
-        "skelpy={}; HttpOnly;{} SameSite=Lax; Path=/",
-        encode_component(token),
-        if secure { " Secure;" } else { "" }
-    )
+    format!("skelpy={token}; HttpOnly;{} SameSite=Lax; Path=/", if secure { " Secure;" } else { "" })
 }
 
 /// Whether a request names the server's own origin, so a page of another site cannot ask for it: the host of the
@@ -304,11 +300,10 @@ pub fn rebound(host: Option<&str>, known: Option<&str>) -> bool {
         && known.is_none_or(|known| !known.eq_ignore_ascii_case(&name))
 }
 
-/// The token of a request's cookie.
+/// The token of a request's cookie: none when it holds nothing a server gives a device.
 #[must_use]
-pub fn cookie_token(cookie: Option<&str>) -> Option<String> {
-    let found = cookie?.split(';').map(str::trim).find(|part| part.starts_with("skelpy="))?;
-    decode_component(&found["skelpy=".len()..]).filter(|token| !token.is_empty())
+pub fn cookie_token(cookie: Option<&str>) -> Option<&str> {
+    cookie?.split(';').filter_map(|part| part.trim().strip_prefix("skelpy=")).find(|token| is_token(token))
 }
 
 /// The first 16 hex digits of the SHA-256 of a text: a version a window says it was drawn with.
@@ -322,11 +317,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_cookie_is_written_and_read_as_the_first_build_does() {
+    fn a_cookie_holds_a_token_as_a_server_makes_one_and_nothing_else() {
+        let token = "0123456789abcdef0123456789abcdef";
         assert_eq!(session_cookie("ab12", false), "skelpy=ab12; HttpOnly; SameSite=Lax; Path=/");
-        assert_eq!(session_cookie("a b", true), "skelpy=a%20b; HttpOnly; Secure; SameSite=Lax; Path=/");
-        assert_eq!(cookie_token(Some("x=1; skelpy=a%20b")), Some("a b".into()));
-        assert_eq!(cookie_token(Some("skelpy=%E0")), None);
+        assert_eq!(session_cookie("ab12", true), "skelpy=ab12; HttpOnly; Secure; SameSite=Lax; Path=/");
+        assert_eq!(cookie_token(Some(&format!("x=1; skelpy={token}"))), Some(token));
+        assert_eq!(cookie_token(Some(&format!("skelpy=x; skelpy={token}"))), Some(token), "the one that is a token");
+        let long = format!("{token}0");
+        for other in ["", "../../x", "%30", &token.to_uppercase(), &token[1..], &long, &token.replace('0', "g")] {
+            assert_eq!(cookie_token(Some(&format!("skelpy={other}"))), None, "{other}");
+        }
     }
 
     #[test]

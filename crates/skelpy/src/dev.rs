@@ -10,7 +10,7 @@ use skelpy_core::package::Tree;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::zones::{Zone, read_instant};
 use skelpy_runtime::disk::DiskTree;
-use skelpy_runtime::log::lock::serving;
+use skelpy_runtime::log::lock::{Lock, serving};
 use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
 use skelpy_runtime::world::{Dev, Ids, World};
@@ -48,9 +48,9 @@ pub fn run(args: &Parsed) -> End {
         };
         let open: Open = Arc::new({
             let (log, slow) = (log.clone(), args.has("--slow"));
-            move |prog| world_at(prog, &log, at, slow)
+            move |prog, _| world_at(prog, &log, at, slow)
         });
-        let world = match open(&prog) {
+        let world = match open(&prog, None) {
             Ok(world) => world,
             Err(why) => return End::Failed(why),
         };
@@ -65,7 +65,7 @@ pub fn run(args: &Parsed) -> End {
             operator_token,
             ..Options::default()
         };
-        return served(world, opts, Some(Watch { file, seen: tree.seen(), check: None, open }));
+        return served(world, opts, None, Some(Watch { file, seen: tree.seen(), check: None, open }));
     }
     let dir = folder_of(&file);
     let opts = Options {
@@ -106,15 +106,18 @@ fn world_at(prog: &Arc<Program>, log: &str, at: i64, slow: bool) -> Result<World
     Ok(world)
 }
 
-// How a program is opened on its log, again each time it changes.
-type Open = Arc<dyn Fn(&Arc<Program>) -> Result<World, String> + Send + Sync>;
+// How a program is opened on its log, again each time it changes, with the lock of the log its server holds.
+type Open = Arc<dyn Fn(&Arc<Program>, Option<Arc<Lock>>) -> Result<World, String> + Send + Sync>;
 
-// A program watched while it is served: its file, what it was read from, what a change of it is held to before the one
-// that runs lets go of the log, and how it is opened.
+// What a change of a program is held to before the one that runs closes the log.
+type Check = Box<dyn Fn(&Arc<Program>) -> Result<(), String> + Send>;
+
+// A program watched while it is served: its file, what it was read from, what a change of it is held to, and how it is
+// opened.
 struct Watch {
     file: String,
     seen: Seen,
-    check: Option<Open>,
+    check: Option<Check>,
     open: Open,
 }
 
@@ -152,7 +155,7 @@ impl Watch {
                     check(&prog)?;
                 }
                 let open = self.open.clone();
-                running.swap(move || open(&prog))?;
+                running.swap(move |lock| open(&prog, lock))?;
                 Ok(Some(()))
             });
             match done {
@@ -202,59 +205,68 @@ pub fn launch(prog: &Arc<Program>, mut opts: Options, started: Started) -> End {
         Ok(cluster) => cluster,
         Err(why) => return End::Failed(why),
     };
-    let begin = || match &cluster {
-        Some(cluster) => open_node(prog, &log, cluster),
-        None => open(prog, &log),
+    // What the server is started with is read before a server that runs is asked for the log, so a mistake of it leaves
+    // that one running.
+    let keys = match operator_keys(&started.keys) {
+        Ok(keys) => keys,
+        Err(why) => return End::Failed(why),
     };
-    let opened = if started.take_over { take_over(prog, &log, opts.port, begin) } else { begin() };
-    let world = match opened {
-        Ok(world) => world,
+    let begun = if started.take_over {
+        take_over(prog, &log, &mut opts, cluster.as_ref())
+    } else {
+        opened(prog, &log, cluster.as_ref(), Taking::Free).map(|world| (world, None))
+    };
+    let (world, old) = match begun {
+        Ok(begun) => begun,
         Err(why) => return End::Failed(why),
     };
     // A built server is embedded, and says no cause: what a patch says of who called is for the one who writes.
     let dev = Dev { causes: !opts.embedded, audits: !opts.embedded, slow: opts.slow };
     let ready = {
-        let (data, keys) = (started.data, started.keys);
-        move |mut world: World| -> Result<World, String> {
+        let data = started.data;
+        move |mut world: World, keys: Vec<OperatorKey>| -> World {
             world.dev = dev;
             world.outside.data_dir.clone_from(&data);
-            world.set_operator_keys(operator_keys(&keys)?);
+            world.set_operator_keys(keys);
             world.start_clock(wall_clock);
-            Ok(world)
+            world
         }
     };
-    let world = match ready(world) {
-        Ok(world) => world,
-        Err(why) => return End::Failed(why),
-    };
+    let world = ready(world, keys);
     if cluster.is_some() && started.watched.is_some() {
         eprintln!(
             "skelpy dev: a node of a cluster runs the program it was started with: stop it and start it to run another"
         );
     }
     let watch = started.watched.filter(|_| cluster.is_none()).map(|(file, seen)| {
-        let (looked, opened) = (log.clone(), log);
+        let (looked, keys_file) = (log.clone(), started.keys);
         Watch {
             file,
             seen,
-            // What the log holds that the program would lose is said before the one that runs lets go of the log.
-            check: Some(Arc::new(move |prog| World::reading(prog, Path::new(&looked)).map_err(|why| why.join("\n")))),
-            open: Arc::new(move |prog| ready(open(prog, &opened)?)),
+            // What the log holds that the program would lose is said before the one that runs closes the log.
+            check: Some(Box::new(move |prog| {
+                World::reading(prog, Path::new(&looked)).map(|_| ()).map_err(|why| why.join("\n"))
+            })),
+            open: Arc::new(move |prog, lock| {
+                let keys = operator_keys(&keys_file)?;
+                let taking = lock.map_or(Taking::Free, Taking::Held);
+                Ok(ready(opened(prog, &log, None, taking)?, keys))
+            }),
         }
     });
     opts.cluster = cluster;
-    served(world, opts, watch)
+    served(world, opts, old, watch)
 }
 
-// The world served, with TLS when the deployment gives a certificate, until the process ends, its program watched when
-// it is written meanwhile.
-fn served(world: World, mut opts: Options, watch: Option<Watch>) -> End {
+// The world served, with TLS when the deployment gives a certificate, until the process ends, in place of the server
+// that gave it its log, its program watched when it is written meanwhile.
+fn served(world: World, mut opts: Options, old: Option<OldServer>, watch: Option<Watch>) -> End {
     opts.tls = match TlsFiles::of_env(|name| std::env::var(name).ok()) {
         Ok(tls) => tls,
         Err(why) => return End::Failed(why),
     };
     opts.trust_proxy = std::env::var("SKELPY_TRUST_PROXY").is_ok_and(|said| said == "1");
-    let server = match serve(world, opts) {
+    let server = match serve(world, opts, old) {
         Ok(server) => server,
         Err(why) => return End::Failed(why),
     };
@@ -296,14 +308,30 @@ pub fn port_of(args: &Parsed) -> Result<u16, Usage> {
     Ok(given.parse().unwrap_or(4173))
 }
 
-fn open(prog: &Arc<Program>, log: &str) -> Result<World, String> {
-    World::open(prog, Path::new(log), Ids::Random).map_err(|why| why.join("\n"))
+// How a server has the lock of its log.
+enum Taking {
+    /// It takes it, once a command that writes to the log is done.
+    Free,
+    /// The server that held it gave it to this one.
+    Given,
+    /// It holds it, as one that swaps its program does.
+    Held(Arc<Lock>),
 }
 
-// A node of a cluster on its log, whose rows are checked against the list of nodes: a node does not move rows.
-fn open_node(prog: &Arc<Program>, log: &str, cluster: &Cluster) -> Result<World, String> {
-    let placed = Arc::new(cluster.placed(prog)?);
-    let world = World::open_node(prog, Path::new(log), Ids::Random, placed).map_err(|why| why.join("\n"))?;
+// A program opened on its log, as a node of a cluster when it is one, whose rows are checked against the list of nodes:
+// a node does not move rows.
+fn opened(prog: &Arc<Program>, log: &str, cluster: Option<&Cluster>, taking: Taking) -> Result<World, String> {
+    let made = match cluster {
+        Some(cluster) => World::on_node(prog.clone(), Ids::Random, Arc::new(cluster.placed(prog)?), None, None),
+        None => World::new(prog.clone(), Ids::Random),
+    };
+    let log = Path::new(log);
+    let world = match taking {
+        Taking::Free => made.on_log(log, OPENS),
+        Taking::Given => made.on_given(log, OPENS),
+        Taking::Held(lock) => made.on_locked(log, lock),
+    };
+    let world = world.map_err(|why| why.join("\n"))?;
     match world.misplaced() {
         Some(away) => {
             Err(format!("{away}: a node does not move rows, so give it the list of nodes the log was written with"))
@@ -315,48 +343,38 @@ fn open_node(prog: &Arc<Program>, log: &str, cluster: &Cluster) -> Result<World,
 // A new version that takes the place of the server that holds the log (docs/design/updates.md): checked against the
 // log as it is, given the log by the old one once that one has answered what it was asked, and on the same port. A
 // version that would lose something of the log stops before the old one knows of it, and one that cannot open the log
-// gives it back, so the old one goes on, as it does when this process ends before it has it. With no server holding the
-// log, it starts as any server does.
+// gives it back, so the old one goes on, as it does when this process ends before the old one is told, by `serve`, that
+// it is done. It keeps the token of the old one, so a request of this machine's operator the old one sends on to it is
+// taken. With no server holding the log, it starts as any server does.
 fn take_over(
     prog: &Arc<Program>,
     log: &str,
-    port: u16,
-    open: impl Fn() -> Result<World, String>,
-) -> Result<World, String> {
-    let Some(held) = serving(Path::new(log), OPENS) else { return open() };
-    let pid = held.pid;
-    let (Some(control), Some(token), Some(held_port)) = (held.control, held.token, held.port) else {
-        return Err(format!(
-            "{log} is held by process {pid}, which was started by a version of skelpy that does not hand its log over: stop it, and start this one"
-        ));
+    opts: &mut Options,
+    cluster: Option<&Cluster>,
+) -> Result<(World, Option<OldServer>), String> {
+    let Some(held) = serving(Path::new(log), OPENS) else {
+        return opened(prog, log, cluster, Taking::Free).map(|world| (world, None));
     };
-    if port != held_port {
-        return Err(format!("the server that holds {log} listens on port {held_port}: take over on that port"));
+    let Some(port) = held.port else {
+        return Err(format!("{log} is open in process {}; try again when it is done", held.pid));
+    };
+    if port != opts.port {
+        return Err(format!("the server that holds {log} listens on port {port}: take over on that port"));
     }
     // What the log holds that this version would lose, said before anything is asked of the old one.
     World::reading(prog, Path::new(log)).map_err(|why| why.join("\n"))?;
-    let silent = || format!("process {pid}, which holds {log}, did not answer");
-    let mut old = OldServer::reach(control, &token).ok_or_else(silent)?;
-    let mut ask = |step: &str| -> Result<(), String> {
-        match old.ask(step) {
-            None => Err(silent()),
-            Some((200..=299, _)) => Ok(()),
-            Some((_, said)) => {
-                let did = if step == "let-go" { "let go of it" } else { step };
-                Err(format!("process {pid}, which holds {log}, did not {did}: {said}"))
-            }
+    let mut old = OldServer::reach(&held, log)?;
+    old.let_go()?;
+    match opened(prog, log, cluster, Taking::Given) {
+        Ok(world) => {
+            opts.operator_token = held.token.unwrap_or_default();
+            Ok((world, Some(old)))
         }
-    };
-    ask("let-go")?;
-    let world = match open() {
-        Ok(world) => world,
         Err(why) => {
-            ask("resume")?;
-            return Err(why);
+            old.resume()?;
+            Err(why)
         }
-    };
-    ask("done")?;
-    Ok(world)
+    }
 }
 
 // The operator's keys in a file, when it is there.

@@ -214,12 +214,26 @@ impl World {
         self.prog.tenant.as_ref()
     }
 
-    /// Whether a person belongs to an organisation: a row of the members in it names them, found by the index of
-    /// `person`, so the test reads that person's memberships and not every organisation's.
+    /// Whether a person belongs to an organisation, for a call, which runs where the organisation's rows are.
     pub(crate) fn is_member(&self, org: &Value, person: &Value) -> bool {
+        self.members_at().is_some_and(|at| self.names_member(&self.st.shared[at], org, person))
+    }
+
+    /// Whether a person belongs to an organisation, for a window: on a node of a cluster, with the copy of the other
+    /// nodes, since the organisation's rows may be on any of them.
+    pub(crate) fn is_member_seen(&self, org: &Value, person: &Value) -> bool {
+        self.members_at().is_some_and(|at| self.names_member(&self.st.seen_value(at), org, person))
+    }
+
+    fn members_at(&self) -> Option<usize> {
+        self.c.shared_at.get(self.tenant()?.members_collection.as_str()).copied()
+    }
+
+    // Whether a row of the members in an organisation names a person, found by the index of `person`, so the test reads
+    // that person's memberships and not every organisation's.
+    fn names_member(&self, members: &Value, org: &Value, person: &Value) -> bool {
         let Some(tenant) = self.tenant() else { return false };
-        let Some(&at) = self.c.shared_at.get(tenant.members_collection.as_str()) else { return false };
-        let rows = self.st.shared[at].items();
+        let rows = members.items();
         rows.rows_with("person", person).into_iter().filter_map(|slot| rows.row(slot)).any(|row| {
             row.field(&tenant.field).unwrap_or(&Value::None) == org
                 && row.field("person").unwrap_or(&Value::None) == person

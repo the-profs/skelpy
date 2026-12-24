@@ -148,7 +148,7 @@ pub fn restore(log: &Path, copy: &Path) -> Result<(), String> {
     take_over(log)?;
     let own = |err: io::Error| format!("{shown}: {err}");
     disk::make_dir(log).map_err(own)?;
-    let _lock = Lock::take(log).map_err(|held| match held {
+    let _lock = Lock::take(log, std::time::Duration::ZERO).map_err(|held| match held {
         Held::By(_) => format!("{shown} is open in another process; stop it first"),
         Held::Io(err) => own(err),
     })?;

@@ -58,6 +58,12 @@ pub fn new_token() -> String {
     hex(&random::<16>())
 }
 
+/// Whether a text is a token as `new_token` makes one: anything else a cookie or a request says is none.
+#[must_use]
+pub fn is_token(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// A code of ten of the 32 letters, `ABCDE-FGHJK`: 50 bits.
 fn new_code() -> String {
     let letters: String = random::<10>().iter().map(|byte| char::from(CODE_ALPHABET[usize::from(byte & 31)])).collect();
@@ -157,17 +163,6 @@ pub(crate) struct Devices {
     pub(crate) presence_said: std::collections::HashMap<String, i64>,
 }
 
-/// What a code given at `/account` came to on the node it is on.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Taken {
-    /// The person it was made for.
-    Person(Value),
-    /// No such code, or one that ran out.
-    Unknown,
-    /// The address gave too many codes that were not there.
-    Busy,
-}
-
 /// How far ahead of this machine's clock the last event of a log may be before the server says so: a minute, more than a
 /// clock is set back by as it is kept in time.
 const CLOCK_AHEAD_MS: i64 = 60_000;
@@ -203,12 +198,13 @@ impl World {
     }
 
     /// What the server keeps beside the log taken from the world that ran the program before, in the same process: the
-    /// devices and their sockets, which stay open, and the server's log.
+    /// devices and their sockets, which stay open, the calls that wait, and the server's log.
     pub fn carry_over(&mut self, before: &mut World) {
         self.devices = std::mem::take(&mut before.devices);
         self.logs.lines = std::mem::take(&mut before.logs.lines);
         self.logs.echo = before.logs.echo;
         self.audited = std::mem::take(&mut before.audited);
+        self.carry_calls(before);
     }
 
     pub(crate) fn wall(&self) -> Option<i64> {
@@ -270,8 +266,19 @@ impl World {
     /// and on a server alone.
     #[must_use]
     pub fn account_home(&self, key: &str) -> Option<String> {
+        self.home_of(&format!("account:{key}"))
+    }
+
+    /// The node that counts the codes of `/account` an address gives, wherever it gives them and wherever they are:
+    /// none for this one, and on a server alone.
+    #[must_use]
+    pub fn address_home(&self, address: &str) -> Option<String> {
+        self.home_of(&format!("address:{address}"))
+    }
+
+    fn home_of(&self, domain: &str) -> Option<String> {
         let placed = &self.node.as_ref()?.placed;
-        let node = crate::cluster::node_of(&placed.names, &format!("account:{key}"));
+        let node = placed.node_of(domain);
         (node != placed.own).then(|| node.to_string())
     }
 
@@ -418,32 +425,42 @@ impl World {
     /// The token of a new device that is the person the code was made for, once; an address that keeps giving codes
     /// that are not there is told to wait.
     pub fn join(&mut self, code: &str, address: &str) -> Joined {
-        match self.take_code(code, address) {
-            Taken::Person(id) => Joined::Token(self.new_device(id)),
-            Taken::Unknown => Joined::Unknown,
-            Taken::Busy => Joined::Busy,
+        if !self.try_code(address) {
+            return Joined::Busy;
+        }
+        let Some(id) = self.take_code(code) else { return Joined::Unknown };
+        self.found_code(address);
+        Joined::Token(self.new_device(id))
+    }
+
+    /// A code an address gives, counted as one that is not there until it is found: false when it gave as many as it
+    /// may in a while, and is told to wait. On a node of a cluster, asked of the node that counts for the address.
+    pub fn try_code(&mut self, address: &str) -> bool {
+        let now = self.wall().unwrap_or(self.st.time);
+        let failed = self.devices.failures.entry(address.to_string()).or_insert((0, now));
+        if now - failed.1 >= JOIN_WINDOW_MS {
+            *failed = (0, now);
+        }
+        if failed.0 >= JOIN_FAILURES {
+            return false;
+        }
+        failed.0 += 1;
+        true
+    }
+
+    /// A code an address gave was there, and is not counted against it.
+    pub fn found_code(&mut self, address: &str) {
+        let Some((count, _)) = self.devices.failures.get_mut(address) else { return };
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            self.devices.failures.remove(address);
         }
     }
 
-    /// On the node a code is on: the person it was made for, once; an address that keeps giving codes that are not
-    /// there is told to wait.
-    pub fn take_code(&mut self, code: &str, address: &str) -> Taken {
+    /// On the node a code is on: the person it was made for, once; none when there is no such code.
+    pub fn take_code(&mut self, code: &str) -> Option<Value> {
         let now = self.wall().unwrap_or(self.st.time);
-        if self.devices.failures.get(address).is_some_and(|(_, since)| now - since >= JOIN_WINDOW_MS) {
-            self.devices.failures.remove(address);
-        }
-        let failed = self.devices.failures.get(address).copied();
-        if failed.is_some_and(|(count, _)| count >= JOIN_FAILURES) {
-            return Taken::Busy;
-        }
-        match self.devices.links.remove(&code_key(code)) {
-            Some((id, expires)) if expires > now => Taken::Person(id),
-            _ => {
-                let (count, since) = failed.unwrap_or((0, now));
-                self.devices.failures.insert(address.to_string(), (count + 1, since));
-                Taken::Unknown
-            }
-        }
+        self.devices.links.remove(&code_key(code)).filter(|(_, expires)| *expires > now).map(|(id, _)| id)
     }
 
     /// A new device of a person, whose account is on this node: its token.

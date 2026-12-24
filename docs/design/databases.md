@@ -13,7 +13,7 @@ The database is not the log (see [storage](storage.md)). It is another system, a
 ```sky
 secret shop = postgres(env("SHOP_DATABASE_URL"))
 secret legacy = mysql(env("LEGACY_URL"))
-secret local = sqlite("data/catalog.db")
+secret disk = sqlite("data/catalog.db")
 secret docs = mongodb(env("MONGO_URL"), "catalog")
 secret test_db = memory()
 ```

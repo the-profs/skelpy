@@ -3,10 +3,12 @@
 //! have ended and it is on disk; to take it back, when the new one could not open it; and to be done, when it could,
 //! after which this server stops listening, sends on to the new one what came meanwhile, closes the windows so they
 //! connect to it, and ends. The new version asks it all on one connection, which its end closes: when it closes before
-//! the new version is done, this server takes the log back.
+//! the new version is done, this server takes the log back. Between the two, no other process takes the log. The
+//! operator's route is answered on this port too, so a command of this machine reaches the server whichever address it
+//! listens on, and whether or not it serves TLS.
 
 use crate::connection::{HEAD_WAIT, read_within};
-use crate::page::CLUSTER_BYTES;
+use crate::page::{CLUSTER_BYTES, OPERATOR};
 use crate::routes::{Answer, Shared, text};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
@@ -15,10 +17,10 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use skelpy_runtime::log::lock::holder;
+use skelpy_runtime::log::lock::{Handing, Holder, serving};
 use std::io::{BufRead as _, Read as _, Write as _};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -30,7 +32,7 @@ const HAND_OVER: Duration = Duration::from_secs(30);
 const LET_GO: Duration = Duration::from_mins(5);
 
 /// How often a server looks whether the log is free, when it takes it back from a process that still ends.
-const LOOK: Duration = Duration::from_millis(250);
+const LOOK: Duration = Duration::from_millis(10);
 
 /// Where a server stands in handing its log over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,7 +69,7 @@ const LET_GO_ALONE: u8 = 2;
 /// The control port, on this machine only.
 pub(crate) async fn control(shared: Arc<Shared>, listener: tokio::net::TcpListener) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
+        let Ok((stream, peer)) = listener.accept().await else {
             tokio::time::sleep(LOOK).await;
             continue;
         };
@@ -75,9 +77,15 @@ pub(crate) async fn control(shared: Arc<Shared>, listener: tokio::net::TcpListen
         tokio::spawn(async move {
             let did = Arc::new(AtomicU8::new(NOTHING));
             let (asked, doing) = (shared.clone(), did.clone());
-            let service = service_fn(move |req| {
+            let service = service_fn(move |req: Request<Incoming>| {
                 let (shared, did) = (asked.clone(), doing.clone());
-                async move { Ok::<_, std::convert::Infallible>(step(&shared, &did, &req).await) }
+                async move {
+                    Ok::<_, std::convert::Infallible>(if req.uri().path() == OPERATOR {
+                        crate::routes::answer(shared, req, peer).await
+                    } else {
+                        step(&shared, &did, &req).await
+                    })
+                }
             });
             let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), service).await;
             // The one that asked for the log is gone: this server goes on when it had not said it is done. What it asked
@@ -95,35 +103,40 @@ pub(crate) async fn control(shared: Arc<Shared>, listener: tokio::net::TcpListen
     }
 }
 
-// The log taken back from a new version that ended before it said it was done, once no process holds it. A log that was
-// written meanwhile, or does not open, leaves this server with none, and it ends, to be started again on it.
-async fn take_back(shared: &Shared) {
-    let log = shared.opts.log.clone().unwrap_or_default();
-    while *shared.hand.borrow() == Hand::Handing {
-        if holder(&log).is_some() {
-            tokio::time::sleep(LOOK).await;
-            continue;
-        }
-        if let Err(why) = resume(shared).await {
-            stop(&why);
-        }
-    }
+// The log given to a new version, until that one is done or this server takes it back.
+fn given(shared: &Shared) -> MutexGuard<'_, Option<Handing>> {
+    shared.given.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// This server goes on with its log; or why it cannot.
-async fn resume(shared: &Shared) -> Result<(), String> {
-    let (log, announce) = (shared.opts.log.clone().unwrap_or_default(), shared.holder.clone());
-    match shared.handle.ask_always(move |host| host.resume(&log, &announce)).await {
-        Some(resumed) => {
-            resumed?;
-            shared.hand.send_replace(Hand::Serving);
-            Ok(())
+// The log taken back from a new version that gave it back, or ended before it said it was done, once no process holds
+// it. A log that was written meanwhile, or does not open, leaves this server with none, and it ends, to be started
+// again on it.
+async fn take_back(shared: &Arc<Shared>) {
+    loop {
+        let handing = given(shared).take();
+        // Another step takes it back already.
+        let Some(handing) = handing else { break };
+        match handing.take_back() {
+            Ok(Ok(lock)) => {
+                let resumed = shared.clone();
+                shared.handle.tell_always(move |host| match host.resume(lock) {
+                    Ok(()) => {
+                        resumed.hand.send_replace(Hand::Serving);
+                    }
+                    Err(why) => stop(&why),
+                });
+                break;
+            }
+            Ok(Err(handing)) => *given(shared) = Some(handing),
+            Err(why) => stop(&why.to_string()),
         }
-        None => Err("the server stops".into()),
+        tokio::time::sleep(LOOK).await;
     }
+    settled(&shared.hand).await;
 }
 
-fn stop(why: &str) -> ! {
+/// A server that let go of its log and cannot have it again ends.
+pub(crate) fn stop(why: &str) -> ! {
     eprintln!("the log could not be taken back, so this server stops: {why}");
     std::process::exit(1)
 }
@@ -154,10 +167,13 @@ async fn step(shared: &Arc<Shared>, did: &Arc<AtomicU8>, req: &Request<Incoming>
             let alone = header("connection").is_some_and(|word| word.eq_ignore_ascii_case("close"));
             let (went, gone) = tokio::sync::oneshot::channel();
             let (hand, did) = (shared.clone(), did.clone());
-            let let_go = Box::new(move || {
-                hand.hand.send_replace(Hand::Handing);
-                did.store(if alone { LET_GO_ALONE } else { LET_GO_OF }, Ordering::SeqCst);
-                let _ = went.send(());
+            let let_go = Box::new(move |handing: Result<Handing, String>| {
+                let let_go = handing.map(|handing| {
+                    *given(&hand) = Some(handing);
+                    hand.hand.send_replace(Hand::Handing);
+                    did.store(if alone { LET_GO_ALONE } else { LET_GO_OF }, Ordering::SeqCst);
+                });
+                let _ = went.send(let_go);
             });
             // What the log is let go of for is no more once this is dropped: with the connection, or when it is late.
             let mut asked = Asked { shared, refused: false };
@@ -170,17 +186,22 @@ async fn step(shared: &Arc<Shared>, did: &Arc<AtomicU8>, req: &Request<Incoming>
                 None => return text(StatusCode::SERVICE_UNAVAILABLE, "the server stops"),
             }
             match tokio::time::timeout(LET_GO, gone).await {
-                Ok(Ok(())) => text(StatusCode::OK, "ok"),
-                _ => text(
+                Ok(Ok(Ok(()))) => text(StatusCode::OK, "ok"),
+                Ok(Ok(Err(why))) => {
+                    skelpy_runtime::said::err(format_args!("the log could not be let go of: {why}\n"));
+                    text(StatusCode::INTERNAL_SERVER_ERROR, "its disk refused; it goes on")
+                }
+                Ok(Err(_)) => text(StatusCode::SERVICE_UNAVAILABLE, "the server stops"),
+                Err(_) => text(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "the calls that wait for other systems did not end in 5 minutes; it goes on, try again",
                 ),
             }
         }
-        "/resume" if now == Hand::Handing => match resume(shared).await {
-            Ok(()) => text(StatusCode::OK, "ok"),
-            Err(why) => stop(&why),
-        },
+        "/resume" if now == Hand::Handing => {
+            take_back(shared).await;
+            text(StatusCode::OK, "ok")
+        }
         "/done" if now == Hand::Handing => {
             // It stops listening before it answers, so the new one listens on the port once it is told.
             if let Some(stop) = shared.stop.lock().ok().and_then(|mut stop| stop.take()) {
@@ -189,6 +210,8 @@ async fn step(shared: &Arc<Shared>, did: &Arc<AtomicU8>, req: &Request<Incoming>
                 let _ = listening.await;
             }
             shared.hand.send_replace(Hand::Done);
+            // The new one holds the log, and any command may ask it from now on.
+            drop(given(shared).take());
             // Each window connects again, to the new version, and sends again what it had not been answered; and what was
             // held is let go of, each request then sent on.
             shared.handle.tell_always(super::host::Host::done);
@@ -241,18 +264,27 @@ pub(crate) async fn pass_on(shared: &Shared, req: Request<Incoming>) -> Answer {
     }
 }
 
-/// A request whose body was read, sent to the new version: its answer.
+/// A request whose body was read, sent to the new version: its answer. The operator's goes to its own port on this
+/// machine, where the token it holds, which the new version took over, is taken.
 pub(crate) async fn send_on(shared: &Shared, req: Request<Bytes>) -> Answer {
+    let operator = req.uri().path() == OPERATOR;
     let sent = async {
+        let reach = if operator {
+            let log = shared.opts.log.clone()?;
+            let held = tokio::task::spawn_blocking(move || serving(&log, HAND_OVER)).await.ok()??;
+            format!("127.0.0.1:{}", held.control?)
+        } else {
+            shared.reach.clone()
+        };
         // The new one listens a moment after this one stopped.
         let stream = loop {
-            match tokio::net::TcpStream::connect(&shared.reach).await {
+            match tokio::net::TcpStream::connect(&reach).await {
                 Ok(stream) => break stream,
                 Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
             }
         };
         // Over TLS when this server serves it: the new version serves the same certificate.
-        let mut sender = if let Some(tls) = &shared.tls {
+        let mut sender = if let Some(tls) = shared.tls.as_ref().filter(|_| !operator) {
             let name = rustls::pki_types::ServerName::try_from("localhost").ok()?;
             sending(tls.to_self.connect(name, stream).await.ok()?).await?
         } else {
@@ -282,46 +314,117 @@ pub struct OldServer {
     stream: std::io::BufReader<std::net::TcpStream>,
     control: u16,
     token: String,
+    // The server and its log, as they are said.
+    who: String,
+}
+
+// Why a server did not answer a step: it took too long, or it ended, or closed the connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unanswered {
+    Late,
+    Gone,
 }
 
 impl OldServer {
-    /// The way to the server whose control port this is: none when it does not answer.
-    #[must_use]
-    pub fn reach(control: u16, token: &str) -> Option<OldServer> {
-        let stream = std::net::TcpStream::connect(("127.0.0.1", control)).ok()?;
-        Some(OldServer { stream: std::io::BufReader::new(stream), control, token: token.to_string() })
+    /// The way to the server that holds a log, by what it says of itself.
+    ///
+    /// # Errors
+    /// One that does not say where it is asked for its log, or does not answer.
+    pub fn reach(held: &Holder, log: &str) -> Result<OldServer, String> {
+        let (Some(control), Some(token)) = (held.control, held.token.clone()) else {
+            return Err(format!(
+                "{log} is held by process {}, which does not say where to ask it for the log: stop it, and start this one",
+                held.pid
+            ));
+        };
+        let who = format!("process {}, which holds {log},", held.pid);
+        let stream = std::net::TcpStream::connect(("127.0.0.1", control))
+            .map_err(|why| format!("{who} did not answer: {why}"))?;
+        Ok(OldServer { stream: std::io::BufReader::new(stream), control, token, who })
     }
 
-    /// A step asked of it, `let-go`, `resume`, or `done`: its status and what it said, or none when it did not answer.
-    /// It lets go once the calls that wait for other systems have ended, which may take minutes.
-    pub fn ask(&mut self, step: &str) -> Option<(u16, String)> {
+    /// The log let go of, once the calls that wait for other systems have ended, which may take minutes.
+    ///
+    /// # Errors
+    /// When it did not let go of it, and goes on.
+    pub fn let_go(&mut self) -> Result<(), String> {
+        self.asked("let-go", "let go of it")
+    }
+
+    /// The log given back, which this process holds no more: the server goes on with it.
+    ///
+    /// # Errors
+    /// When it does not answer.
+    pub fn resume(&mut self) -> Result<(), String> {
+        self.asked("resume", "take it back")
+    }
+
+    /// The server told that this process has the log, and is ready to serve it: it listens no more, and ends. One that
+    /// ended by itself since it let go of the log listens no more either.
+    ///
+    /// # Errors
+    /// When it does not answer.
+    pub fn done(&mut self) -> Result<(), String> {
+        match self.ask("done") {
+            Err(Unanswered::Gone) => Ok(()),
+            answer => self.said(answer, "end"),
+        }
+    }
+
+    fn asked(&mut self, step: &str, does: &str) -> Result<(), String> {
+        let answer = self.ask(step);
+        self.said(answer, does)
+    }
+
+    fn said(&self, answer: Result<(u16, String), Unanswered>, does: &str) -> Result<(), String> {
+        match answer {
+            Ok((200..=299, _)) => Ok(()),
+            Ok((_, said)) => Err(format!("{} did not {does}: {said}", self.who)),
+            Err(Unanswered::Late) => Err(format!("{} did not answer in time", self.who)),
+            Err(Unanswered::Gone) => Err(format!("{} ended before it answered", self.who)),
+        }
+    }
+
+    // A step asked of it, `let-go`, `resume`, or `done`: its status and what it said, or why it did not answer.
+    fn ask(&mut self, step: &str) -> Result<(u16, String), Unanswered> {
         let wait = if step == "let-go" { LET_GO + HAND_OVER } else { HAND_OVER };
-        self.stream.get_ref().set_read_timeout(Some(wait)).ok()?;
+        self.exchange(step, wait).map_err(|why| match why.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Unanswered::Late,
+            _ => Unanswered::Gone,
+        })
+    }
+
+    fn exchange(&mut self, step: &str, wait: Duration) -> std::io::Result<(u16, String)> {
+        let unread = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+        self.stream.get_ref().set_read_timeout(Some(wait))?;
         let request = format!(
             "POST /{step} HTTP/1.1\r\nhost: 127.0.0.1:{}\r\nx-skelpy-operator: {}\r\ncontent-length: 0\r\n\r\n",
             self.control, self.token
         );
-        self.stream.get_mut().write_all(request.as_bytes()).ok()?;
+        self.stream.get_mut().write_all(request.as_bytes())?;
         let (mut status, mut length) = (None, 0);
         loop {
             let mut line = String::new();
-            if self.stream.read_line(&mut line).ok()? == 0 {
-                return None;
+            if self.stream.read_line(&mut line)? == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
             }
             let line = line.trim_end();
             if line.is_empty() {
                 break;
             }
             match (status, line.split_once(':')) {
-                (None, _) => status = Some(line.split(' ').nth(1)?.parse().ok()?),
+                (None, _) => {
+                    let said = line.split(' ').nth(1).and_then(|said| said.parse().ok());
+                    status = Some(said.ok_or_else(unread)?);
+                }
                 (Some(_), Some((name, value))) if name.eq_ignore_ascii_case("content-length") => {
-                    length = value.trim().parse().ok()?;
+                    length = value.trim().parse().map_err(|_| unread())?;
                 }
                 _ => {}
             }
         }
         let mut body = vec![0; length];
-        self.stream.read_exact(&mut body).ok()?;
-        Some((status?, String::from_utf8_lossy(&body).into_owned()))
+        self.stream.read_exact(&mut body)?;
+        Ok((status.ok_or_else(unread)?, String::from_utf8_lossy(&body).into_owned()))
     }
 }

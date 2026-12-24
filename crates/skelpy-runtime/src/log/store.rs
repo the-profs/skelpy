@@ -1664,7 +1664,7 @@ fn unbegun(dir: &Path) -> Result<(), Trouble> {
     for entry in entries {
         let path = entry?.path();
         let begun = match path.file_name().and_then(|name| name.to_str()) {
-            Some("lock" | "holder" | "keys" | "root.tmp") => true,
+            Some("lock" | "holder" | "handing" | "keys" | "root.tmp") => true,
             Some("checkpoints") => checkpoint_paths(&path)?.is_empty(),
             Some("segments") => segments_of(dir)?
                 .iter()

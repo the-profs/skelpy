@@ -14,7 +14,9 @@ mod routes;
 mod tls;
 
 pub use cluster::Cluster;
+use hand::OldServer;
 use skelpy_core::package::{MapTree, Tree};
+use skelpy_runtime::log::lock::Lock;
 use skelpy_runtime::world::World;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -80,17 +82,19 @@ pub struct Server {
 #[derive(Clone)]
 pub struct Running {
     handle: host::Handle,
-    holder: Arc<str>,
 }
 
 impl Running {
-    /// The program swapped for the one `open` opens the log with, the windows staying as they are.
+    /// The program swapped for the one `open` opens the log with, given its lock when the server keeps one, the windows
+    /// staying as they are.
     ///
     /// # Errors
     /// Why the log was not opened with it, and the program before goes on.
-    pub fn swap(&self, open: impl FnOnce() -> Result<World, String> + Send + 'static) -> Result<(), String> {
-        let holder = self.holder.clone();
-        self.done(move |host| host.swap(open, &holder)).unwrap_or_else(|| Err("the server stops".into()))
+    pub fn swap(
+        &self,
+        open: impl FnOnce(Option<Arc<Lock>>) -> Result<World, String> + Send + 'static,
+    ) -> Result<(), String> {
+        self.done(move |host| host.swap(open)).unwrap_or_else(|| Err("the server stops".into()))
     }
 
     /// What is wrong with the program as it is written now, said in every window until it is said to be nothing.
@@ -127,11 +131,13 @@ impl Server {
     }
 }
 
-/// A world served: its thread started, and the server listening, which says where on its first line.
+/// A world served: its thread started, and the server listening, which says where on its first line; in place of the
+/// server that gave its log to this one, `old`, when there is one, which is told so once nothing but its port is left
+/// to have.
 ///
 /// # Errors
-/// When the address cannot be listened on.
-pub fn serve(world: World, opts: Options) -> Result<Server, String> {
+/// When the address cannot be listened on, or what the server is started with does not hold.
+pub fn serve(world: World, opts: Options, old: Option<OldServer>) -> Result<Server, String> {
     let host = opts.hostname.clone();
     let bind = match host.as_deref() {
         None => "0.0.0.0".to_string(),
@@ -139,8 +145,6 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         Some("localhost") => "127.0.0.1".to_string(),
         Some(name) => name.to_string(),
     };
-    let listener = listen(&format!("{bind}:{}", opts.port), opts.port)?;
-    let port = listener.local_addr().map_err(|why| why.to_string())?.port();
     // The port on which a new version asks this server for its log, on this machine only, for a server that keeps one.
     let control = match (&opts.log, opts.at) {
         (Some(_), None) => Some(listen("127.0.0.1:0", 0)?),
@@ -160,6 +164,15 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         .thread_stack_size(skelpy_runtime::THREAD_STACK)
         .build()
         .map_err(|why| why.to_string())?;
+    let link = match opts.cluster.clone() {
+        Some(cluster) => Some(Arc::new(cluster::Link::new(cluster)?)),
+        None => None,
+    };
+    if let Some(mut old) = old {
+        old.done()?;
+    }
+    let listener = listen(&format!("{bind}:{}", opts.port), opts.port)?;
+    let port = listener.local_addr().map_err(|why| why.to_string())?.port();
     let (where_, reach) = addresses(host.as_deref(), port, if tls.is_some() { "https" } else { "http" });
     // The log's holder says where the operator's route answers on this machine, with the token it takes, and the port
     // on which this server gives the log to a new version.
@@ -178,12 +191,8 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         if opts.slow { " --slow" } else { "" },
         if opts.at.is_some() { " --at" } else { "" },
     ));
-    let link = match opts.cluster.clone() {
-        Some(cluster) => Some(Arc::new(cluster::Link::new(cluster)?)),
-        None => None,
-    };
     let opts = Arc::new(opts);
-    let handle = host::start(world, opts.clone(), runtime.handle().clone(), link.clone());
+    let handle = host::start(world, opts.clone(), holder, runtime.handle().clone(), link.clone());
     // A node hands its messages to the nodes of their effects' domains; a world shown at an instant runs nothing.
     if let Some(link) = &link
         && opts.at.is_none()
@@ -191,7 +200,7 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         let _entered = runtime.enter();
         cluster::start_sender(link.clone(), handle.clone());
     }
-    let running = Running { handle: handle.clone(), holder: holder.as_str().into() };
+    let running = Running { handle: handle.clone() };
     let shared = Arc::new(routes::Shared {
         handle,
         opts,
@@ -200,7 +209,7 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         stop: std::sync::Mutex::new(None),
         answering: AtomicUsize::new(0),
         reach,
-        holder,
+        given: std::sync::Mutex::new(None),
         cluster: link,
         tls,
     });

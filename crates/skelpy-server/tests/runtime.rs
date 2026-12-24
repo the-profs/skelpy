@@ -48,7 +48,7 @@ fn the_runtime_is_sent_compressed_as_the_browser_takes_it() {
     world.logs.echo = false;
     let options =
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() };
-    let server = serve(world, options).expect("it listens");
+    let server = serve(world, options, None).expect("it listens");
     let port = server.port;
 
     let (head, script) = get(port, "/runtime.js", "identity");

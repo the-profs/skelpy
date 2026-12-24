@@ -210,6 +210,14 @@ pub(crate) struct Answers {
     id: Option<String>,
 }
 
+// An answer of another system as it came, and not as a program read it.
+fn as_it_came(answer: &mut Result<crate::outside::Answer, String>) {
+    if let Ok(crate::outside::Answer::Read { answer: came, .. }) = answer {
+        let came = std::mem::replace(&mut **came, crate::outside::Answer::Text(String::new()));
+        *answer = Ok(came);
+    }
+}
+
 /// A call's id is a few characters a window makes up.
 const CALL_ID_MAX: usize = 64;
 
@@ -281,6 +289,86 @@ impl World {
     pub fn between_answers(&self) -> bool {
         self.suspended.values().any(|call| !call.answers.is_empty())
             || self.waiters.iter().any(|call| call.resumed.is_some())
+    }
+
+    /// The calls that wait in the world of the program before, in the same process, wait in this one, so what they
+    /// asked of another system is not asked twice: each is run again by this program from its start, with the answers
+    /// it has, as it is by the same one, and asks what it has no answer to. An answer of a system the program now says
+    /// otherwise is not one of it; a job the log or the program no longer has ends; and the jobs of `every` go on from
+    /// when they were next due. Those that wait for nothing on its way are run by `take_up`.
+    pub(crate) fn carry_calls(&mut self, before: &mut World) {
+        self.tickets = before.tickets;
+        self.outside.writing = std::mem::take(&mut before.outside.writing);
+        self.written = std::mem::take(&mut before.written);
+        self.ended = std::mem::take(&mut before.ended);
+        self.woken.append(&mut before.woken);
+        for job in &mut self.every {
+            if let Some(held) = before.every.iter().find(|held| held.key == job.key) {
+                job.at = held.at;
+            }
+        }
+        let jobs: std::collections::HashSet<String> = self.st.pending.iter().map(super::clock::job_key).collect();
+        let every: std::collections::HashSet<String> = self.every.iter().map(|job| job.key.clone()).collect();
+        let goes_on = |origin: &Origin| match origin {
+            Origin::Reply | Origin::Gate => true,
+            Origin::Job(key) => jobs.contains(key),
+            Origin::Every(key) | Origin::Daily { key, .. } => every.contains(key),
+        };
+        let (was, now) = (before.prog.clone(), self.prog.clone());
+        // Whether a system is the one the program before asked, by what an ask is known by, which begins with its name.
+        let same = |key: &str| {
+            let name = key.split('\0').next().unwrap_or("");
+            was.secret(name).is_some_and(|held| now.secret(name) == Some(held))
+        };
+        let effect = |name: String| now.renames.get(&name).cloned().unwrap_or(name);
+        // What was not sent to another system yet: a write is, and a call asks again.
+        let unsent: std::collections::HashSet<u64> = before
+            .asks
+            .iter()
+            .map(|(ticket, _)| *ticket)
+            .chain(before.after_writes.drain(..).map(|read| read.ticket))
+            .collect();
+        self.asks.extend(before.asks.drain(..).filter(|(ticket, _)| !before.suspended.contains_key(ticket)));
+        let mut waiting: Vec<(u64, Suspended)> = std::mem::take(&mut before.suspended).into_iter().collect();
+        waiting.sort_unstable_by_key(|(ticket, _)| *ticket);
+        for (ticket, mut held) in waiting {
+            if !goes_on(&held.origin) {
+                continue;
+            }
+            held.call.effect = effect(held.call.effect);
+            held.answers.retain(|key, _| same(key));
+            held.answers.values_mut().for_each(as_it_came);
+            if let Origin::Job(key) = &held.origin {
+                self.in_flight.insert(key.clone());
+            }
+            if same(&held.key) && !unsent.contains(&ticket) {
+                self.suspended.insert(ticket, held);
+                continue;
+            }
+            let Suspended { call, answers, origin, gate_key, .. } = held;
+            let resumed = Some(Box::new(Resumed { answers, origin, gate_key }));
+            self.waiters.push(Waiter { began: Began::now(self.st.time), resumed, ..call });
+        }
+        for mut call in std::mem::take(&mut before.waiters) {
+            if let Some(resumed) = &mut call.resumed {
+                if !goes_on(&resumed.origin) {
+                    continue;
+                }
+                resumed.answers.retain(|key, _| same(key));
+                resumed.answers.values_mut().for_each(as_it_came);
+                if let Origin::Job(key) = &resumed.origin {
+                    self.in_flight.insert(key.clone());
+                }
+            }
+            call.effect = effect(call.effect);
+            self.waiters.push(call);
+        }
+    }
+
+    /// The calls taken from the world before that wait for nothing on its way are run, once the windows that made them
+    /// are of this world.
+    pub fn take_up(&mut self) {
+        self.pump();
     }
 
     /// What another system answered a call that waits for it: the call is run again with every answer it has, and is

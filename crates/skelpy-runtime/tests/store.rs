@@ -607,7 +607,7 @@ fn a_copy_is_put_back_over_what_a_restore_that_stopped_left_aside() {
 #[test]
 fn one_process_holds_a_store_and_says_where_it_is() {
     let dir = scratch("lock");
-    let lock = skelpy_runtime::log::lock::Lock::take(&dir).expect("the lock");
+    let lock = skelpy_runtime::log::lock::Lock::take(&dir, std::time::Duration::ZERO).expect("the lock");
     lock.announce("{\"pid\":1,\"port\":4000}").expect("said");
     // It says the token of the operator's route: no one but the owner reads it.
     #[cfg(unix)]
@@ -616,14 +616,17 @@ fn one_process_holds_a_store_and_says_where_it_is() {
         let mode = fs::metadata(dir.join("holder")).expect("the holder").permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
-    match skelpy_runtime::log::lock::Lock::take(&dir) {
+    match skelpy_runtime::log::lock::Lock::take(&dir, std::time::Duration::ZERO) {
         Err(skelpy_runtime::log::lock::Held::By(said)) => {
             assert_eq!(said.as_deref(), Some("{\"pid\":1,\"port\":4000}"));
         }
         _ => panic!("a store has one writer"),
     }
     drop(lock);
-    assert!(skelpy_runtime::log::lock::Lock::take(&dir).is_ok(), "a lock let go of is taken");
+    assert!(
+        skelpy_runtime::log::lock::Lock::take(&dir, std::time::Duration::ZERO).is_ok(),
+        "a lock let go of is taken"
+    );
 }
 
 #[test]
@@ -641,7 +644,7 @@ fn a_look_at_who_holds_a_store_does_not_stand_in_the_way_of_one_that_takes_it() 
             });
         }
         for _ in 0..200 {
-            let taken = Lock::take(&dir);
+            let taken = Lock::take(&dir, std::time::Duration::from_secs(20));
             if taken.is_err() {
                 done.store(true, std::sync::atomic::Ordering::Relaxed);
             }
@@ -651,7 +654,7 @@ fn a_look_at_who_holds_a_store_does_not_stand_in_the_way_of_one_that_takes_it() 
     });
     // One that opens the store is waited for until it says where it answers, or lets go.
     let long = std::time::Duration::from_secs(20);
-    let lock = Lock::take(&dir).expect("the lock");
+    let lock = Lock::take(&dir, std::time::Duration::ZERO).expect("the lock");
     std::thread::scope(|scope| {
         let asked = scope.spawn(|| serving(&dir, long));
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -660,6 +663,58 @@ fn a_look_at_who_holds_a_store_does_not_stand_in_the_way_of_one_that_takes_it() 
     });
     drop(lock);
     assert_eq!(serving(&dir, long), None);
+}
+
+// Between the two owners of a store it was free, and a command that came then took it.
+#[test]
+fn a_store_given_to_a_new_version_is_taken_by_no_one_else() {
+    use skelpy_runtime::log::lock::{Held, Lock, holder, serving};
+    let (dir, now) = (scratch("given"), std::time::Duration::ZERO);
+    let lock = std::sync::Arc::new(Lock::take(&dir, now).expect("the lock"));
+    lock.announce("{\"pid\":1,\"port\":4000}").expect("said");
+    let handing = lock.hand().unwrap_or_else(|_| panic!("it is let go of"));
+    // A command finds it held by one that does not answer yet, which it waits for, and never takes it.
+    let held = holder(&dir).expect("it is held");
+    assert_eq!((held.pid, held.port), (i64::from(std::process::id()), None));
+    assert!(matches!(Lock::take(&dir, now), Err(Held::By(_))));
+    let new = Lock::given(&dir, now).expect("the new version takes it");
+    new.announce("{\"pid\":2,\"port\":4001}").expect("said");
+    let Ok(Err(handing)) = handing.take_back() else { panic!("the new version holds it") };
+    // What the new version says stays when the one before is done.
+    drop(handing);
+    assert_eq!(serving(&dir, now).and_then(|held| held.port), Some(4001));
+    drop(new);
+    assert_eq!(holder(&dir), None);
+    // One that is not taken is taken back.
+    let lock = std::sync::Arc::new(Lock::take(&dir, now).expect("the lock"));
+    let handing = lock.hand().unwrap_or_else(|_| panic!("it is let go of"));
+    let Ok(Ok(lock)) = handing.take_back() else { panic!("no one holds it") };
+    assert!(matches!(Lock::take(&dir, now), Err(Held::By(_))));
+    drop(lock);
+    assert!(Lock::take(&dir, now).is_ok());
+}
+
+// A command that writes to the log holds it a moment, and a server started then said it was open in another process.
+#[test]
+fn a_store_that_does_not_say_where_it_answers_is_waited_for() {
+    use skelpy_runtime::log::lock::{Held, Lock};
+    use std::time::{Duration, Instant};
+    let dir = scratch("waited");
+    let lock = Lock::take(&dir, Duration::ZERO).expect("the lock");
+    std::thread::scope(|scope| {
+        let waits = scope.spawn(|| Lock::take(&dir, Duration::from_secs(20)));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!waits.is_finished());
+        // A server that answers is not waited for.
+        lock.announce("{\"pid\":1,\"port\":4000}").expect("said");
+        assert!(matches!(waits.join().expect("it looked"), Err(Held::By(_))));
+        lock.announce("{\"pid\":1}").expect("said");
+        let (began, waits) = (Instant::now(), scope.spawn(|| Lock::take(&dir, Duration::from_secs(20))));
+        std::thread::sleep(Duration::from_millis(50));
+        drop(lock);
+        assert!(waits.join().expect("it looked").is_ok());
+        assert!(began.elapsed() < Duration::from_secs(10));
+    });
 }
 
 #[test]

@@ -47,7 +47,7 @@ fn a_server_serves_tls_with_the_certificate_on_disk_and_a_renewed_one_from_the_n
         tls: Some(files),
         ..Options::default()
     };
-    let server = serve(world, opts).expect("it listens");
+    let server = serve(world, opts, None).expect("it listens");
     let port = server.port;
     std::thread::spawn(move || server.wait());
     let client = authority.client();
@@ -130,6 +130,6 @@ fn a_certificate_and_its_key_are_given_together_and_of_each_other() {
         tls: Some(TlsFiles { cert: dir.join("cert.pem"), key: dir.join("key.pem") }),
         ..Options::default()
     };
-    let refused = serve(world, opts).err().expect("refused");
+    let refused = serve(world, opts, None).err().expect("refused");
     assert!(refused.contains("is not the key of the certificate"), "{refused}");
 }

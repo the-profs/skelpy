@@ -298,8 +298,9 @@ impl World {
     }
 
     /// Whether a window may be on a screen with these arguments, in an organisation: the screen's `allow`, for the
-    /// window's person, reading the rows of that organisation. A person who is not a member of it is let in only by
-    /// an `allow` that reads a relation across organisations.
+    /// window's person, reading the rows of that organisation, on a node of a cluster with the copy of the other nodes,
+    /// as the window reads them. A person who is not a member of it is let in only by an `allow` that reads a relation
+    /// across organisations.
     pub(crate) fn screen_allowed(
         &mut self,
         session: &str,
@@ -311,15 +312,18 @@ impl World {
         let Some(code) = c.screen_at.get(screen).map(|at| &c.screens[*at]) else { return Ok(false) };
         let Ok(into) = self.tenant_of(screen, tenant) else { return Ok(false) };
         let caller = self.st.sessions.get(session).map_or(Value::None, |state| state.id.clone());
-        let guest = into.as_ref().is_some_and(|org| !self.is_member(org, &caller));
+        let guest = into.as_ref().is_some_and(|org| !self.is_member_seen(org, &caller));
         let allow_expr = self.prog.screen(screen).and_then(|screen| screen.allow.as_ref());
         if guest && !skelpy_core::check::relation::reads_guests(&self.prog, allow_expr) {
             return Ok(false);
         }
         let Some(allow) = &code.allow else { return Ok(true) };
+        // What was found of the names before is found again at each change of the place.
+        let seeing = std::mem::replace(&mut self.st.seeing, true);
         let before = self.st.set_place(into.map(super::tenant::Place::Inside), guest);
         let held = self.eval(allow, args, Mode::Effect, &caller);
         self.st.set_place(before.0, before.1);
+        self.st.seeing = seeing;
         Ok(held?.is_truthy())
     }
 

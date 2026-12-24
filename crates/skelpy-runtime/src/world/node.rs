@@ -569,7 +569,7 @@ impl World {
             .names
             .iter()
             .filter(|other| **other != node.placed.own)
-            .map(|other| (other.clone(), format!("s:{:x}:{}:node:{other}", self.opened, self.st.seq + 1)))
+            .map(|other| (other.clone(), format!("s:{}:node:{other}", self.this_forget())))
             .collect();
         let hash = skelpy_core::log::event::args_hash(&args, None);
         let ops = told
@@ -654,7 +654,7 @@ impl World {
                     ("name", Value::text("forget")),
                     ("args", Value::List(vec![id.clone()].into())),
                     ("at", Value::Int(self.st.time)),
-                    ("key", Value::text(format!("f:{key}:node:{other}"))),
+                    ("key", Value::text(format!("f:{key}:{}:node:{other}", self.this_forget()))),
                     ("hash", Value::text(skelpy_core::log::event::args_hash(std::slice::from_ref(id), None))),
                     ("from", Value::text(self.origin.as_str())),
                     ("undo", Value::text("")),
@@ -917,7 +917,7 @@ impl World {
             return;
         }
         let Some(&at) = self.c.shared_at.get(tenant.collection.as_str()) else { return };
-        let seen = self.seen_value(at);
+        let seen = self.st.seen_value(at);
         let home = self.c.screens.first().map_or_else(|| Arc::from(""), |screen| screen.name.clone());
         let gone: Vec<Arc<str>> = self
             .st
@@ -940,15 +940,14 @@ impl World {
         }
     }
 
-    // A shared value as this node's windows read it, with the copy of the others.
-    fn seen_value(&mut self, at: usize) -> Value {
-        let outer = self.st.seeing;
-        self.st.seeing = true;
+    // What reads the state as this node's windows see it, with the copy of the others.
+    fn seeing<R>(&mut self, read: impl FnOnce(&mut World) -> R) -> R {
+        let outer = std::mem::replace(&mut self.st.seeing, true);
         self.st.unsee();
-        let value = self.st.read(at).clone();
+        let ran = read(self);
         self.st.seeing = outer;
         self.st.unsee();
-        value
+        ran
     }
 
     /// A test's line on a node of a cluster, which reads the state as the node's windows see it, with the copy of the
@@ -958,24 +957,12 @@ impl World {
         stmt: &super::compile::St,
         frame: &mut Vec<Value>,
     ) -> Result<(), super::Thrown> {
-        let outer = self.st.seeing;
-        self.st.seeing = true;
-        self.st.unsee();
-        let ran = self.run_stmt(stmt, frame, "test", &Value::None, super::scope::Mode::Test);
-        self.st.seeing = outer;
-        self.st.unsee();
-        ran
+        self.seeing(|world| world.run_stmt(stmt, frame, "test", &Value::None, super::scope::Mode::Test))
     }
 
     /// The first invariant that does not hold of what this node's windows see, with the copy of the other nodes.
     pub fn broken_invariant_seen(&mut self) -> Option<String> {
-        let outer = self.st.seeing;
-        self.st.seeing = true;
-        self.st.unsee();
-        let broken = self.broken_invariant();
-        self.st.seeing = outer;
-        self.st.unsee();
-        broken
+        self.seeing(World::broken_invariant)
     }
 
     /// The windows of this node that are present, as another node shows them in its `presence`: each with its person,

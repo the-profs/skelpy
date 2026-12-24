@@ -263,7 +263,7 @@ unless said otherwise.
 | `segments/<n>.idx` | Of each segment but the last: for each event it holds, in order, its `seq` and the place of its frame in the segment, two `u64`s |
 | `segments/<n>.find` | Of each segment but the last, its finder ([a finder](#a-finder)): what finds each event it holds without reading it |
 | `checkpoints/<n>.ckp` | `SKC1`, `53 4B 43 31`, then `n`, the last frame it is of, and its last event, two `u64`s, then the checkpoint, one frame summed with no salt. The last two are kept, and none is needed: a folder that is not there holds none |
-| `lock`, `holder` | The lock of its one writer, and who that is ([the lock](#the-lock)) |
+| `lock`, `holder`, `handing` | The lock of its one writer, who that is, and the lock a server holds while it gives the log to a new version ([the lock](#the-lock)) |
 | `forgets` | `SKF1`, `53 4B 46 31`, then one frame summed with no salt, whose value is a list and not a record: `{subject, seq}`, the forgets begun and not ended, each subject with the event its forget is to be, written whole as `root` is |
 | `keys` | Slots of 128 bytes. A slot that holds a key: a byte 1, the subject's bytes and zeros after them to 79 bytes, the key's 32 bytes, the `seq` of the first event it seals a value of, an `i64`, 4 bytes of zeros, and the CRC-32 of the 124 bytes before it. A slot that holds none is zeros. A key is written into a slot that holds none, or after the last, and deleted by writing its slot over with zeros, then made durable. A slot lies in one sector of the disk, so it holds a key whole or not at all; one cut short at the end holds none |
 | `restored/` | A copy put back in place of the log, whole, which a stop left there ([a copy put back](#a-copy-put-back)); not there in any other log |
@@ -506,12 +506,20 @@ before in the event of the `keep`, is written as `forgotten`.
 ## The lock
 
 A log has one writer. A store is held by the system's lock of its file `lock`, which the system lets go of when the
-process that holds it ends, however it ends; beside it, `holder`, readable by its owner only, says who holds it, in JSON: `pid`, the process that
-writes the log, and, for a server, `port` and `token`, where its operator route answers on this machine, and `control`,
-the port on which it gives the log to a new version. Another process that wants the log reads `holder` and asks that
-server; a holder without a `port` opens the log, or writes to it, and is waited for, ten seconds at most. A process that
-only looks whether the log is held takes the system's lock shared, a moment, and writes nothing. The first build kept the same JSON in `app.sky.log.lock`, made only if it was not there, readable by its owner
-only, and took over a lock whose process was gone.
+process that holds it ends, however it ends; beside it, `holder`, readable by its owner only, says who holds it, in JSON:
+`pid`, the process that writes the log, and, for a server, `port`, where it listens, `token`, which its operator's route
+takes on this machine, and `control`, the port of this machine alone on which it answers that route and gives the log to
+a new version. Another process that wants the log reads `holder` and asks that server; a holder without a `port` opens the
+log, or writes to it, and is waited for, ten seconds at most. A process that only looks whether the log is held takes the
+system's lock shared, a moment, and writes nothing.
+
+A server that gives the log to a new version holds the system's lock of the file `handing` from before it lets go of
+`lock` until the new version has it, or it has it again. Who takes `lock` while `handing` is held lets go of it at once
+and waits, but the new version, which was given it: so no other process has the log between the two. When either of them
+ends meanwhile, the system lets go of its lock, and the other goes on.
+
+The first build kept the same JSON in `app.sky.log.lock`, made only if it was not there, readable by its owner only, and
+took over a lock whose process was gone.
 
 ## The formats
 
