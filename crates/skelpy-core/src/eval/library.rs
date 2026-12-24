@@ -3,13 +3,14 @@
 
 use super::Stop;
 use super::data::{self, Ask};
+use crate::bounds::TEXT_BYTES_MOST;
 use crate::text;
 use crate::value::list::List;
 use crate::value::number::{
     BitsOp, DIGITS, Decimal, Float, FloatOp, Number, OneOp, Rounding, Whole, WholeOp, bits_of, bits_op, one_op,
     whole_op,
 };
-use crate::value::{Currency, Value};
+use crate::value::{Currency, Rec, Text, Value};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -201,6 +202,7 @@ pub(crate) fn kind(value: &Value) -> &'static str {
         Value::Tag(_) => "tag",
         Value::List(_) => "list",
         Value::Rec(_) => "rec",
+        Value::Func(_) => "function",
     }
 }
 
@@ -353,8 +355,125 @@ pub(crate) fn unknown(values: &[&Value]) -> bool {
     values.iter().any(|value| matches!(value, Value::Forgotten))
 }
 
-/// An operator of two values.
-pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
+/// So many steps taken from those left, or none left.
+#[inline]
+pub(crate) fn step(left: &mut u64, n: u64) -> Result<(), Stop> {
+    if let Some(rest) = left.checked_sub(n) {
+        *left = rest;
+        Ok(())
+    } else {
+        *left = 0;
+        Err(Stop::Spent)
+    }
+}
+
+/// How many steps so many bytes of a text, or of bytes, are.
+pub(crate) fn steps_of(bytes: usize) -> u64 {
+    bytes as u64 / 64
+}
+
+/// How many steps an operation that reads a value whole takes for what is in it, besides its own.
+pub(crate) fn whole(value: &Value) -> u64 {
+    match value {
+        Value::List(items) => items.len() as u64,
+        Value::Map(map) => map.len() as u64,
+        Value::Set(set) => set.len() as u64,
+        Value::Text(text) => steps_of(text.len()),
+        Value::Bytes(bytes) => steps_of(bytes.len()),
+        Value::Tuple(items) => items.iter().map(|item| 1 + whole(item)).sum(),
+        _ => 0,
+    }
+}
+
+/// How many steps a key looked for among so many takes: the halvings that leave one, and at each, of a tuple, of a long
+/// text, or of bytes, what it is compared with.
+pub(crate) fn sought(key: &Value, among: usize) -> u64 {
+    u64::from(usize::BITS - among.leading_zeros()) * (1 + whole(key))
+}
+
+/// How many steps two values put in order, or compared, take when they are texts or bytes: the shorter tells them apart
+/// or is read whole. What else holds others counts them as it is walked.
+pub(crate) fn compared(a: &Value, b: &Value) -> u64 {
+    match (a, b) {
+        (Value::Text(a), Value::Text(b)) => steps_of(a.len().min(b.len())),
+        (Value::Bytes(a), Value::Bytes(b)) => steps_of(a.len().min(b.len())),
+        _ => 0,
+    }
+}
+
+/// How many steps a method takes for what it reads of the value it is asked of, and for what it makes.
+pub(crate) fn walked(recv: &Value, lib: Lib, args: &[Value]) -> u64 {
+    match (recv, lib, args) {
+        (Value::List(_), ..) | (Value::Map(_) | Value::Set(_) | Value::Bytes(_), Lib::Length, _) => 0,
+        (Value::Map(map), Lib::Data(Ask::Has | Ask::With | Ask::Without), [key, ..]) => sought(key, map.len()),
+        (Value::Set(set), Lib::Data(Ask::Has | Ask::With | Ask::Without), [key, ..]) => sought(key, set.len()),
+        (Value::Text(_), Lib::StartsWith | Lib::EndsWith, [part, ..]) => compared(recv, part),
+        // A value for each byte.
+        (Value::Bytes(bytes), Lib::Data(Ask::List), _) => bytes.len() as u64,
+        (Value::Bytes(bytes), Lib::Data(Ask::Slice), [Value::Int(from), Value::Int(to)]) => {
+            steps_of(data::slice(bytes, *from, *to).len())
+        }
+        // Each digit of a number past what the digits of a `Float` tell is worked out of all of them.
+        (Value::Float(n), Lib::Fixed, _) => {
+            let digits = n.get().abs().log10();
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            if digits > 17.0 { digits as u64 } else { 0 }
+        }
+        (_, Lib::Split, [Value::Int(n), ..]) if *n <= MOST_PARTS => u64::try_from(*n).unwrap_or(0),
+        _ => whole(recv),
+    }
+}
+
+/// Whether a text, or bytes, of so many bytes may be made.
+pub(crate) fn held_bytes(bytes: usize) -> Result<(), Stop> {
+    if bytes > TEXT_BYTES_MOST { Err(Stop::said(Stop::too_long())) } else { Ok(()) }
+}
+
+/// A text and then another. One that nothing else holds grows where it is, and takes the steps of what is added alone.
+pub(crate) fn joined(text: Text, more: &str, left: &mut u64) -> Result<Value, Stop> {
+    held_bytes(text.len() + more.len())?;
+    step(left, steps_of(more.len() + if text.grows() { 0 } else { text.len() }))?;
+    let mut all = text.into_string(more.len());
+    all.push_str(more);
+    Ok(Value::text(all))
+}
+
+// What a walk of values finds, given how many it may read, at the cost of a step for each few of them.
+fn read<T>(left: &mut u64, walk: impl FnOnce(&mut usize) -> Option<T>) -> Result<T, Stop> {
+    const FEW: u64 = 8;
+    let most = usize::try_from(left.saturating_mul(FEW)).unwrap_or(usize::MAX);
+    let mut values = most;
+    let found = walk(&mut values);
+    *left = left.saturating_sub((most - values) as u64 / FEW);
+    found.ok_or(Stop::Spent)
+}
+
+/// How many levels a record nests.
+pub(crate) fn depth(row: &Rec, left: &mut u64) -> Result<usize, Stop> {
+    read(left, |values| row.depth_within(values))
+}
+
+// Whether two values are the same.
+fn same(a: &Value, b: &Value, left: &mut u64) -> Result<bool, Stop> {
+    if !matches!(
+        a,
+        Value::List(_)
+            | Value::Rec(_)
+            | Value::Tuple(_)
+            | Value::Map(_)
+            | Value::Set(_)
+            | Value::Ok(_)
+            | Value::Err(_)
+            | Value::Personal(_)
+    ) {
+        step(left, compared(a, b))?;
+        return Ok(a == b);
+    }
+    read(left, |values| a.equal(b, values))
+}
+
+/// An operator of two values, which takes the steps that what it walks of them costs from those left.
+pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value, Stop> {
     let text = op.text();
     match op {
         Bin::Eq | Bin::Ne => {
@@ -366,7 +485,7 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
             if !unknown(&[a, b]) && matches!(a, Value::Tag(_)) != matches!(b, Value::Tag(_)) {
                 return Err(Stop::said("cannot compare a tag with another type"));
             }
-            return Ok(Value::Bool((a == b) == (op == Bin::Eq)));
+            return Ok(Value::Bool(same(a, b, left)? == (op == Bin::Eq)));
         }
         Bin::And => return Ok(Value::Bool(a.is_truthy() && b.is_truthy())),
         Bin::Or => return Ok(Value::Bool(a.is_truthy() || b.is_truthy())),
@@ -375,6 +494,17 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
     if let Some(result) = numbers(op, a, b) {
         return result;
     }
+    // Of two maps or two sets the smaller is walked, and bytes and a list put after others are.
+    let walked = match (a, b) {
+        (Value::Map(_) | Value::Set(_), _) => whole(a).min(whole(b)),
+        (Value::Bytes(x), Value::Bytes(y)) => {
+            held_bytes(x.len() + y.len())?;
+            steps_of(x.len() + y.len())
+        }
+        (Value::List(_), _) => whole(b),
+        _ => 0,
+    };
+    step(left, walked)?;
     if let Some(result) = data::bin(op, a, b) {
         return result;
     }
@@ -409,7 +539,7 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
         {
             return Ok(Value::Bool(op.order(order(a, b)?).unwrap_or_default()));
         }
-        (Value::Text(x), Value::Text(y), Bin::Add) => return Ok(Value::text(format!("{x}{y}"))),
+        (Value::Text(x), Value::Text(y), Bin::Add) => return joined(x.clone(), y, left),
         (Value::List(x), Value::List(y), Bin::Add) => return Ok(Value::List(x.clone().concat(y))),
         _ => {}
     }
@@ -465,7 +595,13 @@ pub(crate) fn mean(values: &mut Vec<Value>) -> Result<Value, Stop> {
 
 /// The row of `first` or `last`: of the rows whose body holds, the one with the smallest field `by` (or the largest),
 /// the earliest of those that tie (or the latest); without `by`, the first or the last in order.
-pub(crate) fn chosen(rows: &[Value], held: &[Value], last: bool, by: Option<&str>) -> Result<Value, Stop> {
+pub(crate) fn chosen(
+    rows: &[Value],
+    held: &[Value],
+    last: bool,
+    by: Option<&str>,
+    left: &mut u64,
+) -> Result<Value, Stop> {
     let mut best: Option<(&Value, Value)> = None;
     for (row, holds) in rows.iter().zip(held) {
         if !holds.is_truthy() {
@@ -478,6 +614,7 @@ pub(crate) fn chosen(rows: &[Value], held: &[Value], last: bool, by: Option<&str
             continue;
         };
         let key = row.reveal().field(by).map_or(Value::None, |key| key.reveal().clone());
+        step(left, best.as_ref().map_or(0, |(_, best_key)| compared(&key, best_key)))?;
         let better = match &best {
             None => true,
             // A row whose field was forgotten comes after every row that has one, whichever is asked for.
@@ -504,7 +641,7 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<V
         Some(Value::Int(n)) => Some(*n),
         _ => None,
     };
-    Ok(match (recv, lib) {
+    let made = match (recv, lib) {
         (Value::Text(s), Lib::Length) => Some(Value::Int(i64::try_from(s.chars().count()).unwrap_or(i64::MAX))),
         // A text without spaces at its ends is itself, and is not copied.
         (Value::Text(s), Lib::Trim) => {
@@ -539,13 +676,18 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<V
         },
         (Value::Duration(ms), Lib::Abs) => Some(Value::Duration(checked(ms.checked_abs(), "abs")?)),
         (Value::Forgotten, _) => Some(Value::Forgotten),
-        (_, Lib::Data(what)) => return data::ask(recv, what, args),
+        (_, Lib::Data(what)) => data::ask(recv, what, args)?,
         (Value::Bytes(_) | Value::Map(_) | Value::Set(_), Lib::Length) => data::length(recv),
         _ => match number_library(recv, lib, args)? {
             None if args.iter().any(|arg| unknown(&[arg])) => Some(Value::Forgotten),
             made => made,
         },
-    })
+    };
+    // Letters of another case, and bytes written as digits, may be more bytes than what they are of.
+    if let Some(Value::Text(text)) = &made {
+        held_bytes(text.len())?;
+    }
+    Ok(made)
 }
 
 // A method of the library asked of a number.
@@ -623,14 +765,17 @@ fn number_library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<Value
     held(result, name, kind).map(Some)
 }
 
+// How many parts an amount is split into at most.
+const MOST_PARTS: i64 = 10_000;
+
 // An amount in `n` parts that sum back to it: each the amount divided toward zero, and the smallest units left given
 // one each to the first parts.
 fn split(amount: i64, currency: Currency, n: i64) -> Result<Value, Stop> {
     if n < 1 {
         return Err(Stop::said("an amount is split into one part or more"));
     }
-    if n > 10_000 {
-        return Err(Stop::said("an amount is split into at most 10000 parts"));
+    if n > MOST_PARTS {
+        return Err(Stop::said(format!("an amount is split into at most {MOST_PARTS} parts")));
     }
     let base = amount / n;
     let mut left = amount - base * n;
@@ -676,7 +821,7 @@ mod tests {
     #[test]
     fn the_least_number_divided_by_minus_one_is_outside_64_bits() {
         let least = || Value::Int(i64::MIN);
-        assert!(bin(Bin::Div, &least(), &Value::Int(-1)).is_err());
-        assert_eq!(bin(Bin::Rem, &least(), &Value::Int(-1)), Ok(Value::Int(0)));
+        assert!(bin(Bin::Div, &least(), &Value::Int(-1), &mut 0).is_err());
+        assert_eq!(bin(Bin::Rem, &least(), &Value::Int(-1), &mut 0), Ok(Value::Int(0)));
     }
 }

@@ -1,8 +1,9 @@
 //! The bounds a program writes where they apply (docs/design-limits.md, rules 8 and 18), each held at its default and
 //! at what a program says: the rows a window holds of a flow, `limit 500`; the bytes an effect's commit writes,
 //! `commits 256.kib`; how long a call waits behind another, `waits 5.s`; how long a service is waited for, `waits 1.s`
-//! after its secret; the rows a `declassify` counts, `declassify(total, 10)`; and each bound past its line, refused by
-//! the compiler with its kind `bound`.
+//! after its secret; the rows a `declassify` counts, `declassify(total, 10)`; the steps a call takes, `steps 50_000_000`,
+//! and those of what a window reads; and each bound past its line, refused by the compiler with its kind `bound`. And how
+//! large a value may be that a program works out and gives or writes.
 
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::CompileError;
@@ -92,12 +93,13 @@ const PAGE: &str = "<skelpy setup screen home>
 </template>
 ";
 
-fn rows_program() -> Arc<Program> {
-    let dir = folder("rows");
+// A program of a file and the view of its screen.
+fn with_page(name: &str, text: &str, page: &str) -> Arc<Program> {
+    let dir = folder(name);
     std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#).unwrap();
-    std::fs::write(dir.join("app.sky"), ROWS).unwrap();
-    std::fs::write(dir.join("Page.skyview"), PAGE).unwrap();
-    let source = skelpy_core::syntax::lexer::read_source(ROWS);
+    std::fs::write(dir.join("app.sky"), text).unwrap();
+    std::fs::write(dir.join("Page.skyview"), page).unwrap();
+    let source = skelpy_core::syntax::lexer::read_source(text);
     let tree = skelpy_runtime::disk::DiskTree::new(dir.clone());
     let prog = skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles");
     let _ = std::fs::remove_dir_all(&dir);
@@ -117,7 +119,7 @@ fn sent(snapshot: &Value, flow: &str) -> Vec<i64> {
 
 #[test]
 fn a_flow_with_no_limit_sends_a_hundred_rows_and_one_with_a_limit_sends_as_many_as_it_says() {
-    let prog = rows_program();
+    let prog = with_page("rows", ROWS, PAGE);
     let flow = |name: &str| prog.flows.get(name).map(|at| prog.item(*at)).expect("a flow");
     assert!(matches!(&flow("plain").kind, skelpy_core::syntax::ast::ItemKind::Flow(f) if f.rows() == 100));
     let mut world = world_of(prog.clone());
@@ -592,10 +594,14 @@ fn every_bound_past_its_line_is_said_at_its_number_with_the_edit_that_mends_it()
             })
             .collect()
     };
-    let effect = "shared count = 0\neffect add() commits 2.mib waits 11.s {\n  allow anyone\n  count <- count + 1\n}\n";
+    let effect = "shared count = 0\neffect add() commits 2.mib waits 11.s steps 200_000_000 {\n  allow anyone\n  count <- count + 1\n}\n";
     assert_eq!(
         edits(&refused(effect)),
-        vec![(2, 22, "2.mib".into(), "1.mib".into()), (2, 34, "11.s".into(), "10.s".into())]
+        vec![
+            (2, 22, "2.mib".into(), "1.mib".into()),
+            (2, 34, "11.s".into(), "10.s".into()),
+            (2, 45, "200_000_000".into(), "100_000_000".into())
+        ]
     );
     let flow = "record Item {\n  id: Id\n}\nview Card(Item) {\n  allow anyone\n  id\n}\nshared items: List[Item] = []\nexport flow all(items) as Card limit 1001\n";
     assert_eq!(edits(&refused(flow)), vec![(9, 38, "1001".into(), "1000".into())]);
@@ -608,4 +614,198 @@ fn every_bound_past_its_line_is_said_at_its_number_with_the_edit_that_mends_it()
     assert_eq!(kind_of(&err.all[1].reason), Some("bound"), "{}", err.all[1].reason);
     let mended: Vec<String> = edits(&err).into_iter().map(|(_, _, old, text)| format!("{old}->{text}")).collect();
     assert_eq!(mended, vec!["2->3", "2000000->1000000"]);
+}
+
+// A pure that takes about as many steps as it is told to.
+const WORK: &str = "shared count = 0
+pure work(n: Int) -> Int {
+  var done = 0
+  while done < n { done = done + 1 }
+  done
+}
+";
+
+#[test]
+fn a_call_takes_no_more_steps_than_its_effect_says_and_one_past_them_changes_nothing() {
+    let prog = compiled(&format!(
+        "{WORK}effect few(n: Int) steps 1_000 {{
+  allow anyone
+  count <- work(n)
+}}
+effect asked(n: Int) steps 1_000 {{
+  allow work(n) == n
+  count <- count + 1
+}}
+effect lines(n: Int) steps 1_000 {{
+  allow anyone
+  count <- work(n)
+  count <- count + work(n)
+}}
+effect calls(n: Int) steps 1_000 {{
+  allow anyone
+  few(n)
+  few(n)
+}}
+effect plain(n: Int) {{
+  allow anyone
+  count <- work(n)
+}}
+effect many(n: Int) steps 20_000_000 {{
+  allow anyone
+  count <- work(n)
+}}
+"
+    ));
+    let mut world = world_of(prog);
+    let mut call = |name: &str, n: i64| {
+        let before = (world.seq(), world.read("count").cloned());
+        let outcome = world.call(name, "anna", vec![Value::Int(n)], None);
+        if !outcome.ok() {
+            assert_eq!(outcome, Outcome::Failed("unavailable".into()), "{name}({n})");
+            assert_eq!((world.seq(), world.read("count").cloned()), before, "{name}({n}) changes nothing");
+        }
+        (outcome.ok(), last_log(&world))
+    };
+    for name in ["few", "asked", "lines", "calls"] {
+        // Each line, and each effect it calls, takes from the same steps.
+        assert!(call(name, 450).0, "{name}");
+        let (done, said) = call(name, 1_100);
+        assert!(
+            !done && said.starts_with(&format!("{name} took the 1_000 steps a call of it takes")),
+            "{name}: {said}"
+        );
+    }
+    assert!(call("few", 900).0 && !call("lines", 900).0 && !call("calls", 900).0);
+    // Ten million when it says none, and as many as it says.
+    assert!(call("plain", 9_000_000).0 && !call("plain", 11_000_000).0);
+    assert!(call("many", 11_000_000).0 && !call("many", 21_000_000).0);
+}
+
+#[test]
+fn a_test_and_the_start_of_a_shared_say_that_they_take_more_steps_than_they_may() {
+    let said = refused(&format!("{WORK}shared start = work(20_000_000)\n"));
+    assert_eq!(said.reason, "the start of start stops: it takes more than 10_000_000 steps");
+}
+
+// What a call leaves of its steps is nothing to the windows it tells: each flow has its own, which its rows share. And a
+// condition of a flow may name what it goes over.
+#[test]
+fn each_flow_a_window_reads_has_steps_of_its_own_which_its_rows_share() {
+    let prog = with_page(
+        "steps",
+        &format!(
+            "{WORK}record Item {{
+  id: Id
+  n: Int
+  tags: List[Int]
+}}
+view Card(Item) {{
+  allow anyone
+  id
+  n
+  tags
+}}
+shared items: List[Item] = []
+export flow worked(items) as Card where work(n) >= 0 sort n
+export flow again(items) as Card where work(n) >= 0 and tags.any(|tag| tag > 2) and count(tags) {{ tag in tag > 1 }} == 2 sort n
+effect add(n: Int) steps 1_000 {{
+  allow anyone
+  let id = Id.new()
+  items[id] <- Item {{ id: id, n: n + work(990) - 990, tags: [1, 2, n] }}
+}}
+"
+        ),
+        "<skelpy setup screen home>
+  import app
+</skelpy>
+
+<template>
+  <main>
+  <p s-for=\"c in app.worked key c.id\">{c.n}</p>
+  <p s-for=\"c in app.again key c.id\">{c.n}</p>
+  </main>
+</template>
+",
+    );
+    let mut world = world_of(prog);
+    world.session("anna", None);
+    for n in [1, 4_000_000, 3_000_000] {
+        let outcome = world.call("add", "anna", vec![Value::Int(n)], None);
+        assert!(outcome.ok(), "{outcome:?}: {}", last_log(&world));
+    }
+    let snapshot = world.snapshot("anna", true).expect("a snapshot");
+    assert_eq!(sent(&snapshot, "worked"), vec![1, 3_000_000, 4_000_000]);
+    assert_eq!(sent(&snapshot, "again"), vec![3_000_000, 4_000_000]);
+    assert!(world.call("add", "anna", vec![Value::Int(3_500_000)], None).ok());
+    let why = world.snapshot("anna", true).expect_err("ten million steps are not enough for the four");
+    assert_eq!(why.said(), "it takes more than 10_000_000 steps");
+}
+
+// What a program works out may hold one value many times over, and be larger than any machine: it is refused by what it
+// would take to write, and not once it is written.
+#[test]
+fn a_value_that_holds_itself_over_and_over_is_neither_written_nor_given() {
+    let prog = compiled(
+        "record Node {
+  id: Id
+  left: Option[Node]
+  right: Option[Node]
+}
+shared root: Option[Node] = none
+shared grid: List[List[Int]] = []
+pure tree(id: Id, deep: Int) -> Option[Node] {
+  var node: Option[Node] = none
+  for i in 0..deep { node = some(Node { id: id, left: node, right: node }) }
+  node
+}
+pure square(n: Int) -> List[List[Int]] {
+  let row = 0..n
+  map(row) { i in row }
+}
+effect keep_tree(deep: Int) {
+  allow anyone
+  root <- tree(Id.new(), deep)
+}
+effect give_tree(deep: Int) {
+  allow anyone
+  tree(Id.new(), deep)
+}
+effect send_tree(deep: Int) {
+  allow anyone
+  after 1.min take_tree(tree(Id.new(), deep))
+}
+effect take_tree(node: Option[Node]) {
+  allow caller == clock
+  root <- node
+}
+effect keep_square(n: Int) locks grid {
+  allow anyone
+  grid <- square(n)
+}
+effect give_square(n: Int) {
+  allow anyone
+  square(n)
+}
+",
+    );
+    let mut world = world_of(prog);
+    let began = Instant::now();
+    for (name, small, large) in [
+        ("keep_tree", 5, 60),
+        ("give_tree", 5, 60),
+        ("send_tree", 5, 60),
+        ("keep_square", 50, 90_000),
+        ("give_square", 50, 90_000),
+    ] {
+        assert!(world.call(name, "anna", vec![Value::Int(small)], None).ok(), "{name}: {}", last_log(&world));
+        let before = world.seq();
+        assert_eq!(
+            world.call(name, "anna", vec![Value::Int(large)], None),
+            Outcome::Failed("unavailable".into()),
+            "{name}"
+        );
+        assert!(last_log(&world).contains("above 16777216 bytes"), "{name}: {}", last_log(&world));
+        assert_eq!(world.seq(), before, "{name}");
+    }
+    assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
 }

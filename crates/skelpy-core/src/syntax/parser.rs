@@ -7,10 +7,10 @@ use super::ast::{
     GateCall, Item, ItemKind, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param, Part, Path,
     Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName, WidgetEvent,
 };
-use super::ast::{TUPLE, next_id};
+use super::ast::{FUNCTION, NO_NAME, TUPLE, next_id};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read_source};
 use super::show::{held_name, quoted, show_expr, show_shape, show_type};
-use crate::check::walk::{children, children_mut};
+use crate::check::walk::{children, children_mut, inner_blocks, inner_blocks_mut, stmt_exprs, stmt_exprs_mut};
 use crate::errors::{CompileError, Replace, Result, Span, foreign};
 use crate::value::Value;
 use crate::value::number::Number;
@@ -46,6 +46,13 @@ pub const MODULE_EXPORTABLE: &[&str] = &[
     "old-screen",
     "old-component",
 ];
+
+// The words that start a line of a block that gives a value, and never a value.
+const LINES: &[&str] = &["let", "var", "for", "while", "return", "break", "continue"];
+
+// The words that start a line of an effect or of a test, which a block that gives a value does not have.
+const EFFECT_LINES: &[&str] =
+    &["allow", "reject", "forget", "after", "stop", "drop", "gate", "session", "close", "tell", "expect"];
 
 /// How deep a program may nest: an expression in another, a block in another.
 const MAX_DEPTH: u32 = 200;
@@ -205,7 +212,10 @@ fn three_letters(s: &str) -> bool {
 // An expression that holds others, its level counted from theirs: past `MAX_DEPTH` it is a mistake.
 fn holding(span: Span, kind: ExprKind) -> Result<Expr> {
     let mut e = plain(span, kind);
-    e.level = 1 + children(&e).iter().map(|kid| kid.level.max(1)).max().unwrap_or(0);
+    e.level = 1 + match &e.kind {
+        ExprKind::Block(lines) => lines_level(lines),
+        _ => children(&e).iter().map(|kid| kid.level.max(1)).max().unwrap_or(0),
+    };
     if e.level > MAX_DEPTH {
         return fail_help(
             &e.span,
@@ -216,7 +226,58 @@ fn holding(span: Span, kind: ExprKind) -> Result<Expr> {
     Ok(e)
 }
 
-// The names between the parentheses of `(k, v)`, each with where it is; none in a place whose name is another's.
+// How deep lines nest: the deepest of their expressions, and of the lines inside them, one deeper.
+fn lines_level(lines: &[Stmt]) -> u32 {
+    let of = |line: &Stmt| {
+        let own = stmt_exprs(line).into_iter().map(|e| e.level.max(1));
+        own.chain(inner_blocks(line).into_iter().map(|lines| 1 + lines_level(lines))).max().unwrap_or(1)
+    };
+    lines.iter().map(of).max().unwrap_or(1)
+}
+
+// What writes a var whole where a program wrote a part of it, `prices[0] = value` or `order.total = value`.
+fn written_whole(part: &Expr) -> String {
+    match &part.kind {
+        ExprKind::Index { a, i } if matches!(a.kind, ExprKind::Name(_)) => {
+            let (of, at) = (show_expr(a), show_expr(i));
+            let map = format!("{of} = {of}.with({at}, value)");
+            // No list is read by a text.
+            if matches!(i.kind, ExprKind::Text(_) | ExprKind::Interp(_)) {
+                return map;
+            }
+            // The place of each item, by a name that neither of them has.
+            let n = if of == "n" || at.contains('n') { "place" } else { "n" };
+            format!(
+                "of a map, {map}; of a list, {of} = map(0..{of}.length()) {{ {n} in if {n} == {at} {{ value }} else {{ {of}[{n}].default(value) }} }}"
+            )
+        }
+        ExprKind::Field { a, name, .. }
+            if matches!(a.kind, ExprKind::Name(_)) && !name.starts_with(|c: char| c.is_ascii_digit()) =>
+        {
+            let of = show_expr(a);
+            format!("{of} = Order {{ id: {of}.id, {name}: value }}, with each field of its record")
+        }
+        _ => "order = Order { id: order.id, total: 3 }, or pairs = pairs.with(key, value)".to_string(),
+    }
+}
+
+// The value lines between braces give: a line that is a value is that value, and any others a block.
+fn valued(span: &Span, mut lines: Vec<Stmt>) -> Result<Expr> {
+    if is_one_value(&lines)
+        && let Some(StmtKind::Result(value)) = lines.pop().map(|line| line.kind)
+    {
+        return Ok(value);
+    }
+    holding(span.clone(), ExprKind::Block(lines))
+}
+
+// Whether lines are one, and it is a value.
+fn is_one_value(lines: &[Stmt]) -> bool {
+    matches!(lines, [Stmt { kind: StmtKind::Result(_), .. }])
+}
+
+// The names between the parentheses of `(k, v)`, each with where it is; none in a place that is given none, `_`, or whose
+// name is another's.
 type PartName = (Span, Option<String>);
 type Parts = Vec<PartName>;
 
@@ -242,6 +303,12 @@ fn unpack(e: &mut Expr, whole: &str, names: &[PartName]) -> Result<()> {
             init.iter_mut().try_for_each(|e| unpack(e, whole, names))?;
             return iter::once(body).chain(where_).try_for_each(|e| unpack(e, whole, &left));
         }
+        ExprKind::Lambda(it) => {
+            let given: Vec<&String> = it.params.iter().map(|given| &given.name).collect();
+            let left = without(names, &given);
+            return unpack(&mut it.body, whole, &left);
+        }
+        ExprKind::Block(lines) => return unpack_lines(lines, whole, names.to_vec()),
         ExprKind::Is { pattern, .. } if pattern.named().is_some_and(|name| place(name).is_some()) => {
             let name = pattern.named().expect("a name");
             return fail_help(
@@ -253,6 +320,30 @@ fn unpack(e: &mut Expr, whole: &str, names: &[PartName]) -> Result<()> {
         _ => {}
     }
     children_mut(e).into_iter().try_for_each(|kid| unpack(kid, whole, names))
+}
+
+// The same of the lines of a block: from the line that binds a name again, the name is what it is bound to there.
+fn unpack_lines(lines: &mut [Stmt], whole: &str, mut names: Parts) -> Result<()> {
+    for line in lines {
+        stmt_exprs_mut(line).into_iter().try_for_each(|e| unpack(e, whole, &names))?;
+        let mut inner = names.clone();
+        match &line.kind {
+            StmtKind::Let { name, .. } | StmtKind::Var { name, .. } => names = without(&names, &[name]),
+            StmtKind::Each { item, .. } => inner = without(&names, &[item]),
+            StmtKind::Assign { name, .. } if names.iter().any(|(_, one)| one.as_ref() == Some(name)) => {
+                return fail_help(
+                    &line.span,
+                    format!("{name} is a part of {whole} here, and only a var is changed"),
+                    format!("var other = {name}, and other = ..."),
+                );
+            }
+            _ => {}
+        }
+        for block in inner_blocks_mut(line) {
+            unpack_lines(block, whole, inner.clone())?;
+        }
+    }
+    Ok(())
 }
 
 fn without(names: &[PartName], again: &[&String]) -> Parts {
@@ -376,6 +467,63 @@ struct ReadCase<T> {
     then: T,
 }
 
+// The cases of a `match` as the program writes them, and as they were read, up to one that takes anything.
+type ReadCases<T> = (Vec<ast::Case>, Vec<ReadCase<T>>);
+
+// What a `match` matches: the value, the name it is held by, worked out once, and how its cases read it. A name is read
+// where it is.
+struct Matched {
+    of: Expr,
+    held: Option<String>,
+    at: Expr,
+}
+
+fn matched(of: Expr) -> Matched {
+    let held = (!matches!(of.kind, ExprKind::Name(_))).then(|| held_name(&show_expr(&of), 0));
+    let at = held.clone().map_or_else(|| of.clone(), |name| plain(of.span.clone(), ExprKind::Name(name)));
+    Matched { of, held, at }
+}
+
+// A `match` as a value, whose cases are the `if`s they are.
+fn match_value(span: Span, of: Matched, (cases, read): ReadCases<Vec<Stmt>>) -> Result<Expr> {
+    let mut body = plain(span.clone(), ExprKind::Unmatched);
+    for case in read.into_iter().rev() {
+        let then = valued(&case.span, case.then)?;
+        body = match case.cond {
+            None => then,
+            Some(cond) => {
+                let kind = ExprKind::If { cond: Box::new(cond), then: Box::new(then), els: Box::new(body) };
+                holding(case.span, kind)?
+            }
+        };
+    }
+    let Matched { of, held, .. } = of;
+    holding(span, ExprKind::Match(Box::new(ast::Match { of, held, cases, body })))
+}
+
+// A `match` as lines: what it matches held under a name, and its cases as the `if`s they are.
+fn match_apart(span: Span, of: Matched, (cases, read): ReadCases<Vec<Stmt>>, body: &mut Vec<Stmt>) {
+    let Matched { of, held, at } = of;
+    if let Some(name) = held {
+        body.push(stmt(span.clone(), StmtKind::Let { name, expr: of }));
+    }
+    let mut els = vec![stmt(span.clone(), StmtKind::Unmatched)];
+    for case in read.into_iter().rev() {
+        els = match case.cond {
+            None => case.then,
+            Some(cond) => vec![stmt(case.span, StmtKind::If { cond, then: case.then, els })],
+        };
+    }
+    body.push(stmt(span, StmtKind::Cases { of: at, cases }));
+    body.extend(els);
+}
+
+// An `if` as a value.
+fn if_value(span: Span, cond: Expr, then: Vec<Stmt>, els: Vec<Stmt>) -> Result<Expr> {
+    let (then, els) = (Box::new(valued(&span, then)?), Box::new(valued(&span, els)?));
+    holding(span, ExprKind::If { cond: Box::new(cond), then, els })
+}
+
 // Each name between the parentheses of `(count, name) = pair`, bound to its place of the tuple.
 fn lets(whole: &str, names: Parts) -> Vec<Stmt> {
     (names.into_iter().enumerate())
@@ -429,6 +577,7 @@ struct EffectHeader {
     domain: Option<ast::DomainLock>,
     commits: Option<ast::Bound>,
     waits: Option<ast::Bound>,
+    steps: Option<ast::Bound>,
 }
 
 /// The kind of an item, as a mistake names it.
@@ -475,7 +624,12 @@ pub fn stmt_kind(stmt: &StmtKind) -> &'static str {
         StmtKind::Let { .. } => "let",
         StmtKind::If { .. } => "if",
         StmtKind::Cases { .. } | StmtKind::Unmatched => "match",
-        StmtKind::For { .. } => "for",
+        StmtKind::For { .. } | StmtKind::Each { .. } => "for",
+        StmtKind::Var { .. } => "var",
+        StmtKind::While { .. } => "while",
+        StmtKind::Return(_) => "return",
+        StmtKind::Break => "break",
+        StmtKind::Continue => "continue",
         StmtKind::Assign { .. } => "assign",
         StmtKind::Write { .. } => "write",
         StmtKind::Call { .. } => "call",
@@ -516,7 +670,9 @@ struct Parser {
     case_value: bool,
     // Mistakes the parser reads past, as it knows what was meant: each is said with the others.
     slips: Vec<CompileError>,
-    // The numbers the `declassify`s read since the body of the effect being read began, by where each is.
+    // Whose lines are being read, those of an effect or of a test, which do what the lines of a pure do not.
+    lines_of: &'static str,
+    // The numbers the `declassify`s read since the body of the effect or the pure being read began, by where each is.
     declassify_rows: Vec<(Span, ast::Bound)>,
 }
 
@@ -530,6 +686,7 @@ impl Parser {
             no_record: false,
             case_value: false,
             slips: Vec::new(),
+            lines_of: "an effect",
             declassify_rows: Vec::new(),
         }
     }
@@ -619,7 +776,11 @@ impl Parser {
     }
 
     fn is_kw(&self, s: &str) -> bool {
-        matches!(&self.peek().kind, TokKind::Kw(k) if k == s)
+        self.kw_at(0, s)
+    }
+
+    fn kw_at(&self, n: isize, s: &str) -> bool {
+        matches!(&self.peek_at(n).kind, TokKind::Kw(k) if k == s)
     }
 
     fn is_id(&self, s: &str) -> bool {
@@ -1296,10 +1457,11 @@ impl Parser {
         self.eat_sym("->")?;
         let ret = self.ty()?;
         let purposes = if self.is_kw("for") { Some(self.purposes()?) } else { None };
-        self.eat_sym("{")?;
-        let body = self.expr()?;
-        self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Pure(ast::Pure { name, params, ret, body, purposes })))
+        let outer_rows = std::mem::take(&mut self.declassify_rows);
+        let body = self.value_block();
+        let declassify_rows = std::mem::replace(&mut self.declassify_rows, outer_rows);
+        let body = body?;
+        Ok(item(span, ItemKind::Pure(ast::Pure { name, params, ret, body, purposes, declassify_rows })))
     }
 
     fn effect(&mut self) -> Result<Item> {
@@ -1312,11 +1474,12 @@ impl Parser {
             self.eat_sym("->")?;
             ret = Some(self.ty()?);
         }
-        let EffectHeader { locks, reads, purposes, place, domain, commits, waits } = self.effect_header()?;
+        let EffectHeader { locks, reads, purposes, place, domain, commits, waits, steps } = self.effect_header()?;
         let was = self.was()?;
         let secrets = params.iter().filter(|param| param.secret).map(|param| param.name.clone()).collect();
         let outer = std::mem::replace(&mut self.secret_params, secrets);
         let outer_rows = std::mem::take(&mut self.declassify_rows);
+        self.lines_of = "an effect";
         let body = self.stmts();
         self.secret_params = outer;
         let declassify_rows = std::mem::replace(&mut self.declassify_rows, outer_rows);
@@ -1336,6 +1499,7 @@ impl Parser {
                 place,
                 commits,
                 waits,
+                steps,
                 declassify_rows,
             }),
         ))
@@ -1345,7 +1509,7 @@ impl Parser {
     fn effect_header(&mut self) -> Result<EffectHeader> {
         let mut h = EffectHeader::default();
         // What the effect holds, what it reads that may be old, what it uses a person's data for, where it runs among
-        // the organisations, and how much it commits and how long it waits, in any order.
+        // the organisations, and how much it commits, how long it waits, and how much it computes, in any order.
         while self.is_id("locks")
             || self.is_id("reads")
             || self.is_kw("for")
@@ -1353,7 +1517,16 @@ impl Parser {
             || self.is_id("across")
             || self.is_id("commits")
             || self.is_id("waits")
+            || self.is_id("steps")
         {
+            if self.is_id("steps") {
+                if h.steps.is_some() {
+                    return fail(&self.peek().span, "an effect says once how many steps a call of it takes");
+                }
+                self.i += 1;
+                h.steps = Some(self.bound(Self::eat_num)?);
+                continue;
+            }
             if self.is_id("commits") {
                 if h.commits.is_some() {
                     return fail(&self.peek().span, "an effect says once how much it commits");
@@ -1585,6 +1758,7 @@ impl Parser {
     fn test(&mut self) -> Result<Item> {
         let span = self.eat_kw("test")?;
         let name = self.eat_str()?;
+        self.lines_of = "a test";
         let body = self.stmts()?;
         Ok(item(span, ItemKind::Test(ast::Test { name, body })))
     }
@@ -2152,12 +2326,24 @@ impl Parser {
         }
         let span = self.eat_kw("let")?;
         let (whole, names) = self.item_names()?;
-        self.eat_sym("=")?;
+        self.eat_equals()?;
         let mut expr = self.expr()?;
         Parser::call_apart(&mut expr, body);
         body.push(stmt(span, StmtKind::Let { name: whole.clone(), expr }));
         body.extend(lets(&whole, names));
         Ok(())
+    }
+
+    // The `=` of a `let`, which says no kind.
+    fn eat_equals(&mut self) -> Result<Span> {
+        if self.is_sym(":") {
+            return fail_help(
+                &self.peek().span,
+                "a let says no kind: it is of the kind of its value",
+                "let total = 3; a var of a pure may say one, var total: Int = 3",
+            );
+        }
+        self.eat_sym("=")
     }
 
     // The name of an item, or the names of what a tuple holds, `(k, v)`, with where each is: the whole is then under
@@ -2172,7 +2358,7 @@ impl Parser {
             self.eat_sym(",")?;
             let at = self.peek().span.clone();
             let name = self.eat_id()?;
-            if names.iter().any(|(_, one)| *one == name) {
+            if name != NO_NAME && names.iter().any(|(_, one)| *one == name) {
                 return fail(&at, format!("{name} is named twice"));
             }
             names.push((at, name));
@@ -2182,7 +2368,189 @@ impl Parser {
             return fail_help(&span, "one name is bound without parentheses", one.clone());
         }
         let whole = format!("({})", names.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", "));
-        Ok((whole, names.into_iter().map(|(at, name)| (at, Some(name))).collect()))
+        Ok((whole, names.into_iter().map(|(at, name)| (at, Some(name).filter(|name| name != NO_NAME))).collect()))
+    }
+
+    // ---- lines that give a value ----
+
+    // The body of a pure or of a function: lines between braces, the last of which is what it gives.
+    fn value_block(&mut self) -> Result<Expr> {
+        let span = self.peek().span.clone();
+        let lines = self.lines_between(true)?;
+        valued(&span, lines)
+    }
+
+    // Lines between braces; those that give a value are one at least.
+    fn lines_between(&mut self, is_value: bool) -> Result<Vec<Stmt>> {
+        self.enter(|p| {
+            p.bracketed(|p| {
+                p.eat_sym("{")?;
+                let lines = if is_value || !p.is_sym("}") { p.lines_to_end()? } else { Vec::new() };
+                if p.is_id("where") {
+                    return fail_help(
+                        &p.peek().span,
+                        "where ends the lines of a map, and no line starts with it",
+                        "sum(rows) { r in r.total where r.paid }, or another name than where",
+                    );
+                }
+                p.eat_sym("}")?;
+                Ok(lines)
+            })
+        })
+    }
+
+    // What a block does with each, after its `in`: its lines, up to its end or its `where`.
+    fn value_to_end(&mut self) -> Result<Expr> {
+        let span = self.peek().span.clone();
+        let lines = self.lines_to_end()?;
+        valued(&span, lines)
+    }
+
+    // The lines of a block, one or more, up to its end or its `where`.
+    fn lines_to_end(&mut self) -> Result<Vec<Stmt>> {
+        let mut lines = Vec::new();
+        loop {
+            self.value_line(&mut lines)?;
+            if self.is_sym("}") || self.is_id("where") {
+                return Ok(lines);
+            }
+            // Nothing goes on from a value: what follows it on its line is a mistake of its own.
+            if self.on_line()
+                && let Some(Stmt { kind: StmtKind::Result(value), .. }) = lines.last()
+            {
+                return self.after_value(value);
+            }
+        }
+    }
+
+    // What is wrong where something follows a value that does not go on from it.
+    fn after_value<T>(&self, value: &Expr) -> Result<T> {
+        let at = &self.peek().span;
+        if self.is_sym("<-") {
+            return fail_help(
+                at,
+                "only an effect writes, and these lines give a value",
+                "an effect writes what a pure gives: orders[id].total <- total(lines)",
+            );
+        }
+        if self.is_sym("=") {
+            return fail_help(at, "a line changes a var, whole", written_whole(value));
+        }
+        fail(at, "expected }")
+    }
+
+    // A line of a block that gives a value.
+    fn value_line(&mut self, lines: &mut Vec<Stmt>) -> Result<()> {
+        let t = self.peek().clone();
+        let TokKind::Kw(word) = &t.kind else {
+            // `total = total + 1` changes a var.
+            if self.is_id_tok(0) && self.sym_at(1, "=") {
+                let name = self.eat_id()?;
+                self.eat_sym("=")?;
+                lines.push(stmt(t.span, StmtKind::Assign { name, expr: self.expr()? }));
+                return Ok(());
+            }
+            lines.push(stmt(t.span, StmtKind::Result(self.expr()?)));
+            return Ok(());
+        };
+        match word.as_str() {
+            "let" => {
+                self.eat_kw("let")?;
+                let (whole, names) = self.item_names()?;
+                self.eat_equals()?;
+                lines.push(stmt(t.span, StmtKind::Let { name: whole.clone(), expr: self.expr()? }));
+                lines.extend(lets(&whole, names));
+            }
+            "var" => {
+                self.eat_kw("var")?;
+                let name = self.eat_id()?;
+                let ty = if self.is_sym(":") {
+                    self.eat_sym(":")?;
+                    Some(self.ty()?)
+                } else {
+                    None
+                };
+                self.eat_sym("=")?;
+                lines.push(stmt(t.span, StmtKind::Var { name, ty, expr: self.expr()? }));
+            }
+            "if" => self.if_line(lines)?,
+            "match" => self.match_line(lines)?,
+            "for" => {
+                self.eat_kw("for")?;
+                let (item, names) = self.item_names()?;
+                self.eat_kw("in")?;
+                let list = self.condition()?;
+                if self.is_id("limit") {
+                    let said = "a for says how many it walks at most in an effect, and here its steps are counted";
+                    let help = format!("for {item} in {} {{ ... }}", show_expr(&list));
+                    self.slips.push(CompileError::new(self.peek().span.clone(), said).help(help));
+                    self.i += 1;
+                    self.eat_num()?;
+                }
+                let mut body = lets(&item, names);
+                body.extend(self.lines_between(false)?);
+                lines.push(stmt(t.span, StmtKind::Each { item, list, body }));
+            }
+            "while" => {
+                self.eat_kw("while")?;
+                let cond = self.condition()?;
+                lines.push(stmt(t.span, StmtKind::While { cond, body: self.lines_between(false)? }));
+            }
+            "return" => {
+                self.eat_kw("return")?;
+                if self.is_sym("}") || !self.on_line() {
+                    return fail_help(&t.span, "a return says what it gives, on its line", "return 0");
+                }
+                lines.push(stmt(t.span, StmtKind::Return(self.expr()?)));
+            }
+            "break" | "continue" => {
+                self.i += 1;
+                lines.push(stmt(t.span, if word == "break" { StmtKind::Break } else { StmtKind::Continue }));
+            }
+            _ if EFFECT_LINES.contains(&word.as_str()) => {
+                return fail_help(
+                    &t.span,
+                    format!("{word} is a line of an effect, and these lines give a value"),
+                    match word.as_str() {
+                        "reject" => {
+                            "a pure says why it has no value with a Result, err(\"sold out\"), and the effect that calls it rejects"
+                        }
+                        "allow" => "a pure gives true or false, and the effect that calls it says allow",
+                        _ => "a pure works a value out, and an effect does what follows from it",
+                    },
+                );
+            }
+            _ => lines.push(stmt(t.span, StmtKind::Result(self.expr()?))),
+        }
+        Ok(())
+    }
+
+    // An `if` on a line of its own: a value when its branches are values or an operator follows it, and it goes on as one
+    // does.
+    fn if_line(&mut self, lines: &mut Vec<Stmt>) -> Result<()> {
+        let (Stmt { span, kind }, has_else) = self.if_lines(false)?;
+        let kind = match kind {
+            StmtKind::Result(value) => StmtKind::Result(self.expr_on(value)?),
+            StmtKind::If { cond, then, els } if has_else && self.goes_on() => {
+                let value = if_value(span.clone(), cond, then, els)?;
+                StmtKind::Result(self.expr_on(value)?)
+            }
+            kind => kind,
+        };
+        lines.push(stmt(span, kind));
+        Ok(())
+    }
+
+    // A `match` on a line of its own, as an `if` is.
+    fn match_line(&mut self, lines: &mut Vec<Stmt>) -> Result<()> {
+        let (span, of, read) = self.match_lines()?;
+        if read.1.iter().all(|case| is_one_value(&case.then)) || self.goes_on() {
+            let value = match_value(span.clone(), of, read)?;
+            lines.push(stmt(span, StmtKind::Result(self.expr_on(value)?)));
+            return Ok(());
+        }
+        match_apart(span, of, read, lines);
+        Ok(())
     }
 
     fn call_ref(&mut self) -> Result<CallRef> {
@@ -2208,6 +2576,24 @@ impl Parser {
             Some("forget") => {
                 let span = self.eat_kw("forget")?;
                 return Ok(stmt(span, StmtKind::Forget(self.expr()?)));
+            }
+            // What the lines of a pure do, and those of an effect do not.
+            Some(word @ ("var" | "while" | "return" | "break" | "continue")) => {
+                let help = match word {
+                    "return" if self.lines_of == "a test" => {
+                        "a test ends at its last line, and what it holds true is an expect"
+                    }
+                    "return" => {
+                        "the last line is what an effect gives back, and reject \"why\" ends it before, and changes nothing"
+                    }
+                    "var" => {
+                        "let names a value; one that changes as it is worked out is a var of a pure, which is called here"
+                    }
+                    _ => {
+                        "for row in rows limit 20 { ... } goes over a list; a loop that works something out is of a pure, which is called here"
+                    }
+                };
+                return fail_help(&t.span, format!("{} has no {word}, and a pure does", self.lines_of), help);
             }
             Some("after") => {
                 let span = self.eat_kw("after")?;
@@ -2262,7 +2648,7 @@ impl Parser {
             Some("let") => {
                 let span = self.eat_kw("let")?;
                 let name = self.eat_id()?;
-                self.eat_sym("=")?;
+                self.eat_equals()?;
                 return Ok(stmt(span, StmtKind::Let { name, expr: self.expr()? }));
             }
             Some("if") => {
@@ -2831,6 +3217,13 @@ impl Parser {
 
     // The condition of an `if` is followed by its block, so `if state == Paid {` opens the block and is not a record.
     fn condition(&mut self) -> Result<Expr> {
+        if self.is_kw("let") {
+            return fail_help(
+                &self.peek().span,
+                "a condition names what it finds with is some",
+                "if rows[id] is some(row) { ... }",
+            );
+        }
         let was = std::mem::replace(&mut self.no_record, true);
         let out = self.expr();
         self.no_record = was;
@@ -2880,11 +3273,36 @@ impl Parser {
         let span = self.peek().span.clone();
         // `(Int, Text)`, a tuple of two kinds or more.
         if self.is_sym("(") {
-            let args = self.kinds("(", ")")?;
+            if self.sym_at(1, ")") && self.sym_at(2, "->") {
+                return Parser::given_nothing(&span);
+            }
+            let mut args = self.kinds("(", ")")?;
+            // `(Int) -> Bool`, as TypeScript writes a function: read as `pure(Int) -> Bool`, and said with its fix.
+            if self.is_sym("->") {
+                self.eat_sym("->")?;
+                args.push(self.ty()?);
+                let kind = SType { name: FUNCTION.into(), args, span: span.clone() };
+                let mut slip = CompileError::new(span.clone(), "the kind of a function starts with pure");
+                slip.help = Some(show_type(&kind));
+                slip.replace = vec![Replace::Text { span, old: "(".into(), text: "pure(".into(), short: None }];
+                self.slips.push(slip);
+                return Ok(kind);
+            }
             if let [one] = args.as_slice() {
                 return fail_help(&span, "a tuple is of two kinds or more", show_type(one));
             }
             return Ok(SType { name: TUPLE.into(), args, span });
+        }
+        // `pure(Int) -> Bool`, a function.
+        if self.is_kw("pure") {
+            self.eat_kw("pure")?;
+            if self.is_sym("(") && self.sym_at(1, ")") {
+                return Parser::given_nothing(&self.peek().span);
+            }
+            let mut args = self.kinds("(", ")")?;
+            self.eat_sym("->")?;
+            args.push(self.ty()?);
+            return Ok(SType { name: FUNCTION.into(), args, span });
         }
         let name = self.qname()?;
         // `List<Order>`, as TypeScript writes it: read as `List[Order]`, and said with its fix.
@@ -2909,6 +3327,14 @@ impl Parser {
         Ok(SType { name, args, span })
     }
 
+    fn given_nothing<T>(at: &Span) -> Result<T> {
+        fail_help(
+            at,
+            "a function is given one value or more",
+            "pure(Int) -> Int; one that is given nothing is its value",
+        )
+    }
+
     // Kinds between two brackets, one or more, with a comma between two.
     fn kinds(&mut self, open: &str, close: &str) -> Result<Vec<SType>> {
         self.eat_sym(open)?;
@@ -2923,73 +3349,77 @@ impl Parser {
 
     // ---- expressions ----
 
+    // `if a { 1 } else { 2 }`, as a value.
     fn if_expr(&mut self) -> Result<Expr> {
-        let span = self.eat_kw("if")?;
-        let cond = Box::new(self.condition()?);
-        self.eat_sym("{")?;
-        let then = Box::new(self.expr()?);
-        self.eat_sym("}")?;
-        if !self.is_kw("else") {
-            // The word another language goes on with is where the mistake is.
-            let next = self.peek();
-            let at =
-                if foreign::sign("", self.word_at(0).unwrap_or_default(), "").is_some() { &next.span } else { &span };
-            return fail(at, "if expression needs else");
-        }
-        self.eat_kw("else")?;
-        if self.is_kw("if") {
-            let els = Box::new(self.enter(Parser::if_expr)?);
-            return holding(span, ExprKind::If { cond, then, els });
-        }
-        self.eat_sym("{")?;
-        let els = Box::new(self.expr()?);
-        self.eat_sym("}")?;
-        holding(span, ExprKind::If { cond, then, els })
+        let (line, _) = self.if_lines(true)?;
+        valued(&line.span.clone(), vec![line])
     }
 
-    // `match order.state { Paid -> 1, Open | Late -> 2 }`, as an expression.
-    fn match_expr(&mut self) -> Result<Expr> {
-        let span = self.eat_kw("match")?;
-        let of = self.condition()?;
-        // A name is read where it is, and anything else worked out once and held.
-        let held = (!matches!(of.kind, ExprKind::Name(_))).then(|| held_name(&show_expr(&of), 0));
-        let at = held.clone().map_or_else(|| of.clone(), |name| plain(of.span.clone(), ExprKind::Name(name)));
-        let (cases, read) = self.cases(&at, |p| {
-            if !p.is_sym("{") {
-                return p.expr();
-            }
-            p.bracketed(|p| {
-                p.eat_sym("{")?;
-                let value = p.expr()?;
-                p.eat_sym("}")?;
-                Ok(value)
-            })
-        })?;
-        let mut body = plain(span.clone(), ExprKind::Unmatched);
-        for case in read.into_iter().rev() {
-            body = match case.cond {
-                None => case.then,
-                Some(cond) => {
-                    let kind = ExprKind::If { cond: Box::new(cond), then: Box::new(case.then), els: Box::new(body) };
-                    holding(case.span, kind)?
+    // An `if` whose branches are lines, a value when each of them is one, and whether it ends with an `else`; one that is
+    // a value where it stands always does.
+    fn if_lines(&mut self, is_value: bool) -> Result<(Stmt, bool)> {
+        let span = self.eat_kw("if")?;
+        let cond = self.condition()?;
+        let then = self.lines_between(is_value)?;
+        // The word another language goes on with is where the mistake is: on the line of the brace, or on the next, where
+        // what follows it is no value of a name.
+        let word = self.word_at(0).unwrap_or_default();
+        let other =
+            foreign::else_if(word) && !self.sym_at(1, "=") || self.on_line() && foreign::sign("", word, "").is_some();
+        if !self.is_kw("else") {
+            if is_value || other {
+                let at = &self.peek().span;
+                if foreign::else_if(word) {
+                    return fail(at, format!("expected else if, found {word}"));
                 }
-            };
+                return fail(if other { at } else { &span }, "if expression needs else");
+            }
+            return Ok((stmt(span, StmtKind::If { cond, then, els: Vec::new() }), false));
         }
-        holding(span, ExprKind::Match(Box::new(ast::Match { of, held, cases, body })))
+        self.eat_kw("else")?;
+        // `else if` is an `else` that holds one `if`.
+        let (els, has_else) = if self.is_kw("if") {
+            let (line, has_else) = self.enter(|p| p.if_lines(is_value))?;
+            (vec![line], has_else)
+        } else {
+            (self.lines_between(is_value)?, true)
+        };
+        let kind = if is_value || is_one_value(&then) && is_one_value(&els) {
+            StmtKind::Result(if_value(span.clone(), cond, then, els)?)
+        } else {
+            StmtKind::If { cond, then, els }
+        };
+        Ok((stmt(span, kind), has_else))
+    }
+
+    // `match order.state { Paid -> 1, Open | Late -> 2 }`, as a value.
+    fn match_expr(&mut self) -> Result<Expr> {
+        let (span, of, read) = self.match_lines()?;
+        match_value(span, of, read)
+    }
+
+    // A `match` whose cases are lines that may give a value: where it is, what it matches, and its cases.
+    // One that does nothing, `Late -> {}`, is of a `match` that gives none.
+    fn match_lines(&mut self) -> Result<(Span, Matched, ReadCases<Vec<Stmt>>)> {
+        let span = self.eat_kw("match")?;
+        let of = matched(self.condition()?);
+        let read = self.cases(&of.at, |p| {
+            if p.is_sym("{") {
+                return p.lines_between(false);
+            }
+            let mut one = Vec::new();
+            p.enter(|p| p.value_line(&mut one))?;
+            Ok(one)
+        })?;
+        Ok((span, of, read))
     }
 
     // A `match` of an effect or a test, whose cases are statements: what it matches held under a name, and its cases as
     // the `if`s they are.
     fn match_into(&mut self, body: &mut Vec<Stmt>) -> Result<()> {
         let span = self.eat_kw("match")?;
-        let of = self.condition()?;
-        let mut at = of.clone();
-        if !matches!(of.kind, ExprKind::Name(_)) {
-            let name = held_name(&show_expr(&of), 0);
-            at = plain(of.span.clone(), ExprKind::Name(name.clone()));
-            body.push(stmt(span.clone(), StmtKind::Let { name, expr: of }));
-        }
-        let (cases, read) = self.cases(&at, |p| {
+        let of = matched(self.condition()?);
+        let read = self.cases(&of.at, |p| {
             if p.is_sym("{") {
                 return p.stmts();
             }
@@ -2997,25 +3427,13 @@ impl Parser {
             p.enter(|p| p.stmt_into(&mut one))?;
             Ok(one)
         })?;
-        let mut els = vec![stmt(span.clone(), StmtKind::Unmatched)];
-        for case in read.into_iter().rev() {
-            els = match case.cond {
-                None => case.then,
-                Some(cond) => vec![stmt(case.span, StmtKind::If { cond, then: case.then, els })],
-            };
-        }
-        body.push(stmt(span, StmtKind::Cases { of: at, cases }));
-        body.extend(els);
+        match_apart(span, of, read, body);
         Ok(())
     }
 
     // The cases of a `match` between its braces, a comma or a line between two, of the value at `at`. Those after one
     // that takes anything are never reached, which the checker says.
-    fn cases<T>(
-        &mut self,
-        at: &Expr,
-        mut then: impl FnMut(&mut Parser) -> Result<T>,
-    ) -> Result<(Vec<ast::Case>, Vec<ReadCase<T>>)> {
+    fn cases<T>(&mut self, at: &Expr, mut then: impl FnMut(&mut Parser) -> Result<T>) -> Result<ReadCases<T>> {
         let nest = self.nest;
         let out = self.bracketed(|p| {
             let open = p.eat_sym("{")?;
@@ -3121,7 +3539,7 @@ impl Parser {
                 let of = self.shape_held()?;
                 Ok(make(if k == "ok" { S::Ok(of) } else { S::Err(of) }))
             }
-            TokKind::Id(k) if k == "_" => {
+            TokKind::Id(k) if k == "_" && !self.sym_at(1, ".") => {
                 self.i += 1;
                 Ok(make(S::Any))
             }
@@ -3220,11 +3638,39 @@ impl Parser {
     }
 
     fn expr(&mut self) -> Result<Expr> {
-        self.enter(|p| p.bin(0))
+        self.enter(|p| {
+            if p.is_sym("|") {
+                return p.lambda();
+            }
+            let first = p.unary()?;
+            p.expr_on(first)
+        })
+    }
+
+    // An expression whose first operand was read: the operators after it, and `..` between two whole numbers, which
+    // binds the least.
+    fn expr_on(&mut self, first: Expr) -> Result<Expr> {
+        let from = self.bin_on(first, 0)?;
+        if !(self.is_sym("..") && self.on_line()) {
+            return Ok(from);
+        }
+        let span = self.eat_sym("..")?;
+        if self.is_sym("=") || self.is_sym(".") {
+            return fail_help(&self.peek().span, "a range ends before its last number", "0..n + 1 holds n");
+        }
+        let to = self.bin(0)?;
+        if self.is_sym("..") {
+            return fail(&self.peek().span, "a range is between two numbers");
+        }
+        holding(span, ExprKind::Range { from: Box::new(from), to: Box::new(to) })
     }
 
     fn bin(&mut self, min: u8) -> Result<Expr> {
-        let mut left = self.unary()?;
+        let first = self.unary()?;
+        self.bin_on(first, min)
+    }
+
+    fn bin_on(&mut self, mut left: Expr, min: u8) -> Result<Expr> {
         loop {
             let op = self.peek().clone();
             if matches!(&op.kind, TokKind::Kw(k) if k == "is") && 3 >= min {
@@ -3275,18 +3721,28 @@ impl Parser {
             };
             let Some(p) = prec(&text).filter(|p| *p >= min) else { break };
             // `-3` on a line of its own reads as a value and would be taken from the line before.
-            if text == "-" && !self.on_line() {
-                let next = &self.peek_at(1).span;
-                if next.line == op.span.line && next.col == op.span.col + 1 {
-                    if self.case_value {
-                        break;
-                    }
-                    return fail_help(
-                        &op.span,
-                        "a line that starts with a minus goes on from the line before",
-                        "write a space after it to go on, `- 3`, or parentheses for a value of its own, `(-3)`",
-                    );
+            if text == "-" && self.starts_line_touching() {
+                if self.case_value {
+                    break;
                 }
+                return fail_help(
+                    &op.span,
+                    "a line that starts with a minus goes on from the line before",
+                    "write a space after it to go on, `- 3`, or parentheses for a value of its own, `(-3)`",
+                );
+            }
+            // `n--` ends its line, and is no `n - -m` of the line after.
+            if text == "-" && self.sym_at(1, "-") && self.on_line_at(1) && (self.sym_at(2, "}") || !self.on_line_at(2))
+            {
+                return fail_help(
+                    &op.span,
+                    "-- goes on with nothing on its line",
+                    "a var is written again whole, n = n - 1, and a shared value too, n <- n - 1",
+                );
+            }
+            // `|x| x + 1` on a line of its own is a function, and `| x` goes on from the line before.
+            if text == "|" && self.starts_line_touching() {
+                break;
             }
             self.i += if shifts { 2 } else { 1 };
             let right = self.bin(p + 1)?;
@@ -3354,6 +3810,49 @@ impl Parser {
         self.postfix()
     }
 
+    // `|x| x + 1`, `|a: Int, b| { ... }`, `|(id, qty)| qty > 0`: a function, whose body goes as far as an expression does.
+    fn lambda(&mut self) -> Result<Expr> {
+        let span = self.eat_sym("|")?;
+        if self.is_sym("|") {
+            return fail_help(&span, "a function is given one value or more", "|x| x + 1");
+        }
+        let (mut params, mut parts): (Vec<ast::LambdaParam>, Vec<(String, Parts)>) = (Vec::new(), Vec::new());
+        loop {
+            let at = self.peek().span.clone();
+            let (name, names) = self.item_names()?;
+            let own = names.iter().filter_map(|(_, name)| name.as_ref()).chain([&name]);
+            let given = |name: &String| {
+                params.iter().any(|one| one.name == *name)
+                    || parts.iter().any(|(_, all)| all.iter().any(|(_, one)| one.as_ref() == Some(name)))
+            };
+            if let Some(twice) = own.filter(|name| *name != NO_NAME).find(|name| given(name)) {
+                return fail(&at, format!("{twice} is named twice"));
+            }
+            let ty = if self.is_sym(":") {
+                self.eat_sym(":")?;
+                Some(self.ty()?)
+            } else {
+                None
+            };
+            params.push(ast::LambdaParam { name: name.clone(), ty, span: at });
+            parts.push((name, names));
+            if !self.is_sym(",") {
+                break;
+            }
+            self.eat_sym(",")?;
+        }
+        self.eat_sym("|")?;
+        let mut body = if self.is_sym("{") { self.value_block()? } else { self.expr()? };
+        for (whole, names) in &parts {
+            unpack(&mut body, whole, names)?;
+        }
+        holding(span, ExprKind::Lambda(Box::new(ast::Lambda { params, body })))
+    }
+
+    fn between_bars<T>(at: &Span) -> Result<T> {
+        fail_help(at, "a function is written with what it is given between bars", "|x| x + 1")
+    }
+
     // The places of a tuple the token after a dot names: `0`, or the two of `0.1`.
     fn places(&self) -> Option<Vec<String>> {
         match &self.peek().kind {
@@ -3374,6 +3873,9 @@ impl Parser {
                 let ExprKind::Name(name) = &e.kind else { return fail(&e.span, "only a name can be called") };
                 let name = name.clone();
                 let args = self.args()?;
+                if foreign::function(&name) && self.is_sym("{") && self.on_line() {
+                    return Parser::between_bars(&e.span);
+                }
                 if AGGREGATES.contains(&name.as_str()) && self.is_sym("{") {
                     e = self.collection_block(&name, args, e.span)?;
                     continue;
@@ -3449,7 +3951,11 @@ impl Parser {
             // languages, are not one, and `Int.parse(text)? eur` is an amount.
             if self.is_sym("?") && self.on_line() {
                 if self.currency_at(1).is_none() && self.starts_value(1) {
-                    return fail(&self.peek().span, "a value follows a ? on its line");
+                    let reason = "a value follows a ? on its line";
+                    if self.is_other_if() || self.sym_at(-1, "?") {
+                        return fail(&self.peek().span, reason);
+                    }
+                    return fail_help(&self.peek().span, reason, "what comes after it starts a line of its own");
                 }
                 let span = self.eat_sym("?")?;
                 e = holding(span, ExprKind::Try(Box::new(e)))?;
@@ -3565,6 +4071,14 @@ impl Parser {
             return holding(t.span, ExprKind::Record { name, fields });
         }
         match &t.kind {
+            // `lambda x: x + 1`.
+            TokKind::Id(name) if foreign::function(name) && self.is_id_tok(1) && self.on_line_at(1) => {
+                return Parser::between_bars(&t.span);
+            }
+            // `{ x in x + 1 }`, and `{ x -> x + 1 }`.
+            TokKind::Sym(s) if s == "{" && self.is_id_tok(1) && (self.kw_at(2, "in") || self.sym_at(2, "->")) => {
+                return Parser::between_bars(&t.span);
+            }
             TokKind::Id(name) => {
                 self.i += 1;
                 return Ok(plain(t.span, ExprKind::Name(name.clone())));
@@ -3614,12 +4128,11 @@ impl Parser {
                 self.eat_sym(")")?;
                 return holding(t.span, ExprKind::Tuple(items));
             }
-            // A pure, and a hole of a view, is one expression, where a line of an effect may name a value first.
-            TokKind::Kw(k) if k == "let" => {
+            TokKind::Kw(k) if LINES.contains(&k.as_str()) => {
                 return fail_help(
                     &t.span,
-                    "a let is a line of an effect or a test, and a pure or a hole of a view is one expression",
-                    "write it as one expression, as if first(rows) { r in r.id == wanted } is some(found) { found.label } else { \"\" }, or name the part with another pure",
+                    format!("{k} starts a line, and a value goes here"),
+                    "a pure, a function, a branch of an if, and a case of a match hold lines between their braces: if a { let b = 1  b + 1 } else { 2 }",
                 );
             }
             _ => {}
@@ -3654,6 +4167,28 @@ impl Parser {
             }
     }
 
+    // Whether the `?` here is of an `a ? b : c`, whose `:` comes on its line.
+    fn is_other_if(&self) -> bool {
+        let mut deep = 0;
+        for n in 1.. {
+            let TokKind::Sym(sign) = &self.peek_at(n).kind else {
+                if self.peek_at(n).kind == TokKind::Eof || !self.on_line_at(n) {
+                    return false;
+                }
+                continue;
+            };
+            match sign.as_str() {
+                _ if !self.on_line_at(n) => return false,
+                "(" | "[" | "{" => deep += 1,
+                ")" | "]" | "}" if deep == 0 => return false,
+                ")" | "]" | "}" => deep -= 1,
+                ":" if deep == 0 => return true,
+                _ => {}
+            }
+        }
+        unreachable!("the text ends")
+    }
+
     // The currency the token at `n` is after a value on its line, `eur`, and no name that starts what follows.
     fn currency_at(&self, n: isize) -> Option<&str> {
         self.word_at(n).filter(|word| {
@@ -3663,6 +4198,24 @@ impl Parser {
                 && !(self.sym_at(n + 1, "(") && self.on_line_at(n + 1))
                 && !["=", "<-"].iter().any(|s| self.sym_at(n + 1, s))
         })
+    }
+
+    // Whether an `if` or a `match` that starts a line goes on as a value does: an operator follows, on its line or at the
+    // start of the next.
+    fn goes_on(&self) -> bool {
+        match &self.peek().kind {
+            TokKind::Sym(s) if s == ".." => self.on_line(),
+            TokKind::Sym(s) if s == "|" => !self.starts_line_touching(),
+            TokKind::Sym(s) if s == "-" => !(self.case_value && self.starts_line_touching()),
+            TokKind::Sym(s) | TokKind::Kw(s) => prec(s).is_some() || s == "is" || s == "in",
+            _ => false,
+        }
+    }
+
+    // Whether what stands here starts a line and touches what follows: the `-` of `-3`, and the first `|` of `|x| x`.
+    fn starts_line_touching(&self) -> bool {
+        let (at, next) = (&self.peek().span, &self.peek_at(1).span);
+        !self.on_line() && next.line == at.line && next.col == at.col + 1
     }
 
     // Whether what was just read goes on as an expression: an operator, a field, an index, or a method follows.
@@ -3686,7 +4239,7 @@ impl Parser {
         if self.is_kw("some") {
             self.eat_kw("some")?;
             // `is some` asks whether it is there. `is some(found)` asks, and names what is in it.
-            if !self.is_sym("(") {
+            if !(self.is_sym("(") && self.on_line()) {
                 return Ok(Pattern::Some(String::new()));
             }
             self.eat_sym("(")?;
@@ -3709,7 +4262,12 @@ impl Parser {
         Ok(Pattern::Tag(self.qname()?))
     }
 
-    fn collection_block(&mut self, name: &str, mut args: Vec<Expr>, span: Span) -> Result<Expr> {
+    // The block of a `fold`, a `map`, or an aggregate, whose braces hold a record as any others do.
+    fn collection_block(&mut self, name: &str, args: Vec<Expr>, span: Span) -> Result<Expr> {
+        self.bracketed(|p| p.collection_in(name, args, span))
+    }
+
+    fn collection_in(&mut self, name: &str, mut args: Vec<Expr>, span: Span) -> Result<Expr> {
         self.eat_sym("{")?;
         if name == "fold" {
             if args.len() != 2 {
@@ -3719,7 +4277,7 @@ impl Parser {
             self.eat_sym(",")?;
             let (item, names) = self.item_names()?;
             self.eat_kw("in")?;
-            let mut body = Box::new(self.expr()?);
+            let mut body = Box::new(self.value_to_end()?);
             unpack(&mut body, &item, &without(&names, &[&acc]))?;
             self.eat_sym("}")?;
             let init = Box::new(args.pop().expect("two"));
@@ -3739,7 +4297,7 @@ impl Parser {
         }
         let (item, names) = self.item_names()?;
         self.eat_kw("in")?;
-        let mut body = Box::new(self.expr()?);
+        let mut body = Box::new(self.value_to_end()?);
         unpack(&mut body, &item, &names)?;
         // A map, a sum, a count, or a mean reads the rows its `where` keeps.
         let mut where_ = None;
@@ -3846,10 +4404,10 @@ impl Parser {
         let value = read(self)?;
         let written = self.toks[from..self.i]
             .iter()
-            .map(|tok| match &tok.kind {
-                TokKind::Num(n) => n.to_string(),
-                TokKind::Literal(n) => n.text.clone(),
-                TokKind::Id(word) | TokKind::Kw(word) | TokKind::Sym(word) => word.clone(),
+            .map(|tok| match (&tok.written, &tok.kind) {
+                (Some(written), _) => written.to_string(),
+                (None, TokKind::Num(n)) => n.to_string(),
+                (None, TokKind::Id(word) | TokKind::Kw(word) | TokKind::Sym(word)) => word.clone(),
                 _ => String::new(),
             })
             .collect();

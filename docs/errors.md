@@ -8,7 +8,7 @@ Each page shows a program with the mistake and the same program mended; both are
 
 ## unknown-name
 
-A name that the program does not declare: a value, an effect, a pure, a record, a type, a screen, a tag, a view, a flow, or an input. Most often it is a slip of the keys, and when one declared name is nearest, and no other as near, the compiler gives the edit.
+A name that the program does not declare: a value, an effect, a pure, a record, a type, a screen, a tag, a view, a flow, or an input. Most often it is a slip of the keys, and when one declared name is nearest, and no other as near, the compiler gives the edit. A word that is near a name and is no slip of it is asked, and never changed. `_` stands where a name is not wanted, `|_, count| count`, and is no name to read.
 
 ```sky wrong
 shared stock = 5
@@ -30,7 +30,7 @@ effect buy() {
 
 A name of another module is reached through it, `orders.place`, and must be exported there: see `private`.
 
-A kind has the methods of [the library](reference.md#forms) and no others, and the mistake lists them: a `Time` has no `hour()`, since an hour is of a zone, `now.in_zone("Europe/Rome").hour()`. A kind is asked only what it has, `Date.of(...)` and `Date.parse(...)`, and its name alone is not a value. The units of a length of time are `ms`, `s`, `min`, `hour`, `hours`, `day`, `days`, `year`, and `years`.
+A kind has the methods of [the library](reference.md#forms) and no others, and the mistake lists them, and says the kind that has the one asked for: a `Time` has no `hour()`, since an hour is of a zone, `now.in_zone("Europe/Rome").hour()`. A kind is asked only what it has, `Date.of(...)` and `Date.parse(...)`, and its name alone is not a value. The units of a length of time are `ms`, `s`, `min`, `hour`, `hours`, `day`, `days`, `year`, and `years`.
 
 ## no-field
 
@@ -231,6 +231,8 @@ shared prices = ["tea": 300, "cocoa": 400]
 ## kind-unknown
 
 A value whose kind nothing says. Every kind is known before the program runs: a shared value takes its kind from its start and from what its effects and tests write into it, `shared totals = []` from `totals <- [5 eur]`, and `orders = []` from `orders[id] <- Order { ... }`. A collection that nothing writes says its kind, `shared items: List[Item] = []`; a kind written in the program says what it holds, `List[Item]` and not `List`, `Map[Text, Int]` and not `Map[Text]`; and a query names the kind of its rows, `db.query[Row]("select ...")`, since what it gives is whatever the SQL selects, and its rows are checked against it. When the compiler knows the kind, `check --fix` writes it: the result of an effect or a pure as its body gives it, `List[Int]` for `List` and `Option[List[Int]]` for `Option[List]`, and the record of a query whose fields are the columns it selects.
+
+What a function is given, `|row| row.open`, has the kind the place it stands in asks for, `rows.filter(...)` or a parameter `keep: pure(Item) -> Bool`. A function a `let` names stands in no such place, and says it: `let open = |row: Item| row.open`.
 
 ```sky wrong
 record Item {
@@ -439,6 +441,8 @@ pure label(state: State) -> Text {
 
 `value?` gives what an `Option` or a `Result` holds, and ends the pure or the effect it is in with `none` or `err(why)` when it holds nothing. So what it ends gives an `Option`, or a `Result` with a mistake of the same kind. Where there is no pure and no effect to end, a screen, an `allow`, or a test, `value.default(other)` and `match` say what to do instead.
 
+In a function, `|row| row.price?`, it ends the function and not the pure around it, and the function gives the `Option` or the `Result`.
+
 In an effect it stands before the first change. What an effect changed before it ends is kept, so a `?` after a change would keep half of what the effect does; `reject` keeps nothing, and may stand anywhere.
 
 ```sky wrong
@@ -470,6 +474,83 @@ effect buy(qty: Int) -> Result[Int, Text] {
   stock <- left
   ok(left)
 }
+```
+
+## pure-lines
+
+The braces of a pure, of a function, of a branch, and of a case hold lines that work a value out: `let` names a value, `var` one that changes, `if`, `match`, `for`, and `while` hold lines of their own, `return` ends the pure with its value, and `break` and `continue` end a loop or a turn of it. The last line is the value. Lines that could not do this do not compile:
+
+- the last line gives no value, or gives one only sometimes, as an `if` without an `else` does;
+- a line that nothing reaches, after a `return` or after an `if` whose branches all leave;
+- a value on a line of its own before the last, which does nothing: nothing is changed by working a value out, and `pairs.with(key, value)` is a new map, which `pairs = pairs.with(key, value)` keeps;
+- a `let` or a `var` at the end of the lines of a loop, or of a branch that gives no value, which nothing can read: `let sum = sum + x` there makes a new `sum`, and `sum = sum + x` changes the one around it;
+- a name that is not a `var` changed, a parameter or a `let`, or a part of one: a `var` is written whole, `order = Order { id: order.id, total: 3 }`, `pairs = pairs.with(key, value)`;
+- a `var` changed inside a value, in what a `map`, a `fold`, or a function gives, or in an `if` that is a part of an expression: those give a value, and the line that takes it changes the `var`;
+- a `while` that never ends, `while true` without a `break` or a `return`;
+- a line of an effect in a pure, a write, a `reject`, an `after`, or `limit` on a `for`, whose turns are counted in a pure; and a line of a pure in an effect, `var`, `while`, `return`: an effect changes the state, and calls a pure for what it has to work out.
+
+```sky wrong
+record Line {
+  price: Int
+  count: Int
+}
+
+pure total(lines: List[Line]) -> Int {
+  let sum = 0
+  for line in lines {
+    sum = sum + line.price * line.count
+  }
+}
+```
+
+```sky
+record Line {
+  price: Int
+  count: Int
+}
+
+pure total(lines: List[Line]) -> Int {
+  var sum = 0
+  for line in lines {
+    sum = sum + line.price * line.count
+  }
+  sum
+}
+```
+
+## function-value
+
+A function, `|n| n * 2` or a pure given by its name, is called, named by a `let` or a `var`, given to a pure whose parameter is one, `keep: pure(Item) -> Bool`, or to a method that takes one, and given back by a pure. It is nowhere else: not in the state, a record, a list, a message, a view, or a text, and not compared. What is kept outlives the program that wrote it, and a function is a part of that program: the next version could not read it. What a program keeps is what the function is made from, a tag of an enum or a number, and a pure makes the function of it.
+
+A function reads what the lines around it name, and does what a pure does and no more, so it reads no secret, publishes nothing with `declassify`, and makes no `Id.new()`: the effect does it on a line before, and the function reads what it named. It is given one value or more, since one that is given nothing is a value.
+
+```sky wrong
+enum Sort {
+  Cheap
+  Dear
+}
+
+shared keep: pure(Int) -> Bool = |price: Int| price < 100
+
+pure kept(prices: List[Int]) -> List[Int] { prices.filter(keep) }
+```
+
+```sky
+enum Sort {
+  Cheap
+  Dear
+}
+
+shared kind: Sort = Cheap
+
+pure keep(sort: Sort) -> pure(Int) -> Bool {
+  match sort {
+    Cheap -> |price| price < 100
+    Dear -> |price| price >= 100
+  }
+}
+
+pure kept(prices: List[Int]) -> List[Int] { prices.filter(keep(kind)) }
 ```
 
 ## no-allow
@@ -725,6 +806,8 @@ A personal value goes only where its person is known: into a field marked `perso
 
 A condition says what it read by what it does. The caller's own value may refuse, write, and give a result; someone else's decides only what is that person's: a branch on it writes a personal field of theirs, and nothing that others see, in the effect or in one it calls. Four things are right in its place: write a personal field of the same person; decide by what is not personal; publish a total with `declassify`; or let the person call the effect, whose own value it then is. The rule is the point of the language; mend where the value goes, and never take the `personal` mark away to make the mistake go.
 
+A function reads the state when it is called. One that reads a person's value in a collection is not called once rows of it were written whole, since the row it reads may be someone else's by then: make it after the write, or work out before it what it gives, `let note = read(1)`.
+
 ```sky wrong
 record Profile {
   id: Id
@@ -926,7 +1009,9 @@ effect short(who: Id) {
 
 ## bound
 
-A bound the program writes is out of the range the language keeps. Each commit, window, and wait has a bound, and a program writes its own where it applies: how many rows a window holds of a flow, `limit 500`, from 1 to 1000; how much an effect's commit writes, `commits 256.kib`, from 1.kib to 1.mib; how long a call waits behind another, `waits 5.s`, up to 10.s; how long a model or a service is waited for, `waits 30.s` after its secret, up to 5.min and 1.min; how many rows a `declassify` counts at least, `declassify(total, 10)`, from 3 to 1000000; how long a gate keeps its keys, `keep 90.days`, from a day to a year; and how long the log keeps what holds nothing of a person's, thirty days at least. Without a number the bound is the language's: 100 rows, 64.kib, 1.s, 1.min for a model and 10.s for a service, 5 rows. A ceiling keeps the machine for every caller, and a window from holding a whole table; a floor keeps a person from being read back out of a total, or a message sent again from running twice. The mistake points at the number, every number out of its range in an item is said, and `skelpy check --fix` writes the nearest number in range in its place. `skelpy map` says the bounds each effect, flow, and secret has.
+A bound the program writes is out of the range the language keeps. Each commit, window, and wait has a bound, and a program writes its own where it applies: how many rows a window holds of a flow, `limit 500`, from 1 to 1000; how much an effect's commit writes, `commits 256.kib`, from 1.kib to 1.mib; how long a call waits behind another, `waits 5.s`, up to 10.s; how many steps the pures of a call take, `steps 50_000_000`, from 1_000 to 100_000_000; how long a model or a service is waited for, `waits 30.s` after its secret, up to 5.min and 1.min; how many rows a `declassify` counts at least, `declassify(total, 10)`, from 3 to 1000000; how long a gate keeps its keys, `keep 90.days`, from a day to a year; and how long the log keeps what holds nothing of a person's, thirty days at least. Without a number the bound is the language's: 100 rows, 64.kib, 1.s, 10_000_000 steps, 1.min for a model and 10.s for a service, 5 rows. A ceiling keeps the machine for every caller, and a window from holding a whole table, and a loop that does not end from holding every other call; a floor keeps a person from being read back out of a total, or a message sent again from running twice. The mistake points at the number, every number out of its range in an item is said, and `skelpy check --fix` writes the nearest number in range in its place. `skelpy map` says the bounds each effect, flow, and secret has.
+
+What a `shared` starts as is worked out as the program is compiled, within 10_000_000 steps, and one that takes more is said there.
 
 ```sky wrong
 record Order {
@@ -964,7 +1049,7 @@ flow all(orders) as OrderRow limit 1000
 
 ## replica-kind
 
-A value read from a replica is of the kind `Replica[T]`: a copy that may be old. It is read, shown, and written into a row like any value, and what is made from it is a copy too. It is never taken for the value it copies: no operator has the copy on one side and that value as it is now on the other, and the copy is not written back into it. An effect that takes a copy says so, `n: Replica[Int]`, since a message may bring it long after it was read; such a parameter is a copy of a value it does not name, so it is not written into, compared with, or combined with any value that has a replica. A row and a shared value hold what is written into them, so `Replica[...]` is the kind of a parameter.
+A value read from a replica is of the kind `Replica[T]`: a copy that may be old. It is read, shown, and written into a row like any value, and what is made from it is a copy too. It is never taken for the value it copies: no operator has the copy on one side and that value as it is now on the other, and the copy is not written back into it. A pure or a function that is given one of the two is held to it as well: `same(listed)`, with `pure same(n: Int) -> Bool { n == price }`, does not compile. An effect that takes a copy says so, `n: Replica[Int]`, since a message may bring it long after it was read; such a parameter is a copy of a value it does not name, so it is not written into, compared with, or combined with any value that has a replica. A row and a shared value hold what is written into them, so `Replica[...]` is the kind of a parameter.
 
 ```sky wrong
 shared price = 5
@@ -1119,7 +1204,7 @@ flow by_qty(lines) as LineRow limit 50 sort qty
 
 ## screen-total
 
-A sum, a count, or a mean of a flow on a screen is worked out on the server over every row of the flow that the window may see, and the window receives the one value. So it reads what the flow's view shows of a row, and nothing personal, and besides the row only what the window holds: its parameters, its locals, the shared values, and `caller`. A row of a `for` around it is not one of those, since the server works the total out once for the window.
+A sum, a count, or a mean of a flow on a screen is worked out on the server over every row of the flow that the window may see, and the window receives the one value. So it reads what the flow's view shows of a row, and nothing personal, neither itself nor through a pure or in a row it finds, and besides the row only what the window holds: its parameters, its locals, the shared values, and `caller`. A row of a `for` around it is not one of those, since the server works the total out once for the window.
 
 ```skyview wrong
 <!-- app.sky -->
@@ -1368,7 +1453,9 @@ export effect add(a: Int, b: Int) {
 
 ## syntax
 
-The text is not read as Skelpy at this place: the mistake says what was expected there and what was found. What other languages write differently is said by name: a kind holds what it holds in brackets, `List[Order]`, and not in `< >`, which `skelpy check --fix` mends, every one at once; a pure, and a hole of a view, is one expression, with no `let`, so a part of it is named by `if ... is some(found)` or by another pure; and `expect reject "..."` and `expect failure ...` say how the call on the line before them ended, and take no block. `a && b` is `a and b`, `!a` is `not a`, `a ? b : c` is `if a { b } else { c }`, `n += 1` is `n <- n + 1`, `return` is the last line of an effect, a comment starts with `//`, and a text is between double quotes. The kinds, the values, and the methods of other languages are said so too, `Array`, `String`, `null`, `xs.filter(...)`, and `skelpy check --fix` writes ours for a kind and a value.
+The text is not read as Skelpy at this place: the mistake says what was expected there and what was found. What other languages write differently is said by name: a kind holds what it holds in brackets, `List[Order]`, and not in `< >`, and the kind of a function starts with `pure`, `pure(Int) -> Bool`, both of which `skelpy check --fix` mends, every one at once; and `expect reject "..."` and `expect failure ...` say how the call on the line before them ended, and take no block. `a && b` is `a and b`, `!a` is `not a`, `a ? b : c` is `if a { b } else { c }`, `elif` is `else if`, `if let some(x) = a` is `if a is some(x)`, a function is `|x| x + 1`, a comment starts with `//`, and a text is between double quotes. `n += 1` and `n--` write a value again whole: `n = n + 1` of a `var`, `n <- n - 1` of a shared value. A `let` says no kind, as it is of the kind of its value; a `var` may, `var total: Int = 0`. The kinds, the values, and the methods of other languages are said so too, `Array`, `String`, `null`, `xs.len()`, and `skelpy check --fix` writes ours for a kind and a value.
+
+A line that works a value out ends where it ends: nothing stands after a value on its line, and three small letters after a number are its currency, `5 eur`, so a name goes on a line of its own.
 
 A character that changes the order a line is shown in, U+202A to U+202E and U+2066 to U+2069, is refused wherever it is: whoever reads such a program reads another one than runs.
 
@@ -1380,9 +1467,8 @@ record Order {
 
 shared orders: List<Order> = []
 
-pure doubled(n: Int) -> Int {
-  let twice = n * 2
-  twice
+pure kept(rows: List[Order], keep: (Int) -> Bool) -> Int {
+  count(rows) { order in keep(order.total) }
 }
 ```
 
@@ -1394,7 +1480,9 @@ record Order {
 
 shared orders: List[Order] = []
 
-pure doubled(n: Int) -> Int { n * 2 }
+pure kept(rows: List[Order], keep: pure(Int) -> Bool) -> Int {
+  count(rows) { order in keep(order.total) }
+}
 ```
 
 ## keyword
@@ -1813,7 +1901,7 @@ effect count_opened() locks companies {
 
 ## purpose
 
-A person's field may say what it is kept for, `personal note of owner: Text for support`, after a `purpose` that says it in a sentence, `purpose support "Answering a person's questions about their order"`. Then every effect, pure, view, and message that reads the field, writes it, or shows or sends it says `for` one of those purposes, after its parameters or its name. One that says no purpose, or another, does not compile: the field is used only for what it was given for, and the record of processing says so. A value takes its purposes along into a tuple, a map, an `Option`, and a `let`, and a model or a service asked only when a condition on the value holds is told it as well, so the call says one. Say the purpose where the use is what it is for; when it is not, the use is what to change. A purpose that no field is kept for does not compile either.
+A person's field may say what it is kept for, `personal note of owner: Text for support`, after a `purpose` that says it in a sentence, `purpose support "Answering a person's questions about their order"`. Then every effect, pure, view, and message that reads the field, writes it, or shows or sends it says `for` one of those purposes, after its parameters or its name. One that says no purpose, or another, does not compile: the field is used only for what it was given for, and the record of processing says so. A value takes its purposes along into a tuple, a map, an `Option`, and a `let`, and a model or a service that a condition on the value decides to ask is told it as well, whether the condition is around the call, also in a line of a value, or may have ended the effect before it, `allow`, `reject`, or `?`, so the call says one. Say the purpose where the use is what it is for; when it is not, the use is what to change. A purpose that no field is kept for does not compile either.
 
 ```sky wrong
 purpose support "Answering a person's questions about their order"

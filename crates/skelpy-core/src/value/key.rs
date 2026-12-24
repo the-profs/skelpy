@@ -65,7 +65,8 @@ impl Key {
 
 fn compare(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
-        (Value::Text(x), Value::Text(y)) | (Value::Tag(x), Value::Tag(y)) => text::order(x, y),
+        (Value::Text(x), Value::Text(y)) => text::order(x, y),
+        (Value::Tag(x), Value::Tag(y)) => text::order(x, y),
         (Value::Int(x), Value::Int(y))
         | (Value::Time(x), Value::Time(y))
         | (Value::Duration(x), Value::Duration(y)) => x.cmp(y),

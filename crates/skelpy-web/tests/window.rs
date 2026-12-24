@@ -508,3 +508,56 @@ fn a_window_works_out_a_match_and_a_question_mark_as_the_server_does() {
         }
     }
 }
+
+// What the condition of an `s-if` finds is read by its first branch, whatever else the screen names: a `derived` value,
+// which takes its place wherever it is read, a function that calls what it is given the same, and the row and the value
+// of a component around it.
+#[test]
+fn what_an_if_finds_is_drawn_beside_a_derived_value_and_after_a_function_of_the_same_names() {
+    let prog = written(
+        "found",
+        &[
+            (
+                "app.sky",
+                "export shared n = 1\nexport effect set(to: Int) {\n  allow anyone\n  if to < 0 { reject \"below zero\" }\n  n <- to\n}\n",
+            ),
+            (
+                "Page.skyview",
+                "<skelpy setup screen home>
+  import app { n, set }
+  import ui.Shown
+  derived twice = n * 2
+</skelpy>
+
+<template>
+  <main>
+    <b s-if=\"[n, 5].find(|x| x > 3) is some(x)\">{x} of {twice}</b>
+    <i s-else>none of {twice}</i>
+    <u s-if=\"[1, 2].any(|x| x == n) and [twice].first() is some(x)\">{x} <s s-if=\"[x].find(|x| x > 3) is some(y)\">{y + x}</s></u>
+    <em s-for=\"x in [twice, 7]\"><q s-if=\"[1].any(|y| y == n) and [x].first() is some(y)\">{y}</q></em>
+    <Shown :of=\"twice\" />
+    <button type=\"button\" s-if=\"[twice].first() is some(x)\" @click=\"set(x)\">double</button>
+  </main>
+</template>
+",
+            ),
+            (
+                "ui/Shown.skyview",
+                "<skelpy setup>\n  props(of: Int)\n  derived more = of + 1\n</skelpy>\n\n<template>\n  <p s-if=\"[1].any(|x| x > 0) and [more].first() is some(x)\">{x} after {of}</p>\n</template>\n",
+            ),
+        ],
+    );
+    let mut browser = Browser::open(prog);
+    let draws = |browser: &Browser, parts: &[&str]| {
+        let html = browser.html();
+        for part in parts {
+            assert!(html.contains(part), "{part}: {html}");
+        }
+    };
+    draws(&browser, &["<b>5 of 2</b>", "<u>2 </u>", "<em><q>2</q></em><em><q>7</q></em>", "<p>3 after 2</p>"]);
+    let button = browser.page.find("button");
+    browser.fire(button, "click");
+    draws(&browser, &["<b>5 of 4</b>", "<u>4 <s>8</s></u>", "<em></em><em></em>", "<p>5 after 4</p>"]);
+    browser.fire(button, "click");
+    draws(&browser, &["<b>4 of 8</b>", "<p>9 after 8</p>"]);
+}

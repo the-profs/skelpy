@@ -93,7 +93,7 @@ fn view_name(name: &str) -> String {
 }
 
 /// The files of the program of `entry` with its screens and components moved to views; no files when the program has
-/// no screen or component written with nodes.
+/// no screen or component written with nodes, or has a mistake of syntax, which hides them until it is mended.
 ///
 /// # Errors
 ///
@@ -103,11 +103,12 @@ fn view_name(name: &str) -> String {
 pub fn move_to_views(tree: &dyn Tree, entry: &str, name: &str) -> Result<Moved, String> {
     let Some(source) = tree.read(entry)? else { return Err(format!("{entry} is not there")) };
     let (units, _) = read_units(&source, tree, entry, false);
-    let units = units.map_err(|failure| match failure {
-        skelpy_core::package::Failure::Said(why) => why,
-        skelpy_core::package::Failure::Mistake(err) => err.to_string(),
-    })?;
     let mut moved = Moved::default();
+    let units = match units {
+        Ok(units) => units,
+        Err(skelpy_core::package::Failure::Said(why)) => return Err(why),
+        Err(skelpy_core::package::Failure::Mistake(_)) => return Ok(moved),
+    };
     let drawn_units: Vec<&Unit> =
         units.iter().filter(|unit| !unit.view && !unit.internal && unit.items.iter().any(is_drawn)).collect();
     if drawn_units.is_empty() {

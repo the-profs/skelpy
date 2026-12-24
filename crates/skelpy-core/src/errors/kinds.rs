@@ -10,7 +10,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("keyword", r"is a word of the language, and not a name|^\S+ is a kind of the language, and no ", None),
     (
         "kind-unknown",
-        r"^nothing says what \S+ holds: |^\S+ says what it holds, \S+\[\.\.\.\]$|^a query of \S+ names the kind of its rows, |^a Map says the kind of its keys and of its values$|^a Result says the kind it holds |^\S+ holds one kind, |^\S+ holds no other kind, and is written alone$",
+        r"^nothing says what \S+ holds: |^\S+ says what it holds, \S+\[\.\.\.\]$|^a query of \S+ names the kind of its rows, |^a Map says the kind of its keys and of its values$|^a Result says the kind it holds |^nothing here says the kind of \S+$|^\S+ holds one kind, |^\S+ holds no other kind, and is written alone$",
         None,
     ),
     (
@@ -43,7 +43,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "bound",
-        r"^limit -?\d+ of a flow is from 1 to |^effect \S+ commits from |^a call of effect \S+ waits from |^secret \S+ waits for its (model|service) from |^a declassify counts \d+ rows at least|^gate \S+ keeps its keys (a day at least|a year at most)|^a log keeps its events thirty days at least|^a program says once how long its log is kept|^an effect says once how (much it commits|long a call of it waits)",
+        r"^limit -?\d+ of a flow is from 1 to |^effect \S+ commits from |^a call of effect \S+ (waits|takes) from |^secret \S+ waits for its (model|service) from |^a declassify counts \d+ rows at least|^gate \S+ keeps its keys (a day at least|a year at most)|it takes more than [\d_]+ steps$|^a log keeps its events thirty days at least|^a program says once how long its log is kept|^an effect says once how (much it commits|long a call of it waits|many steps a call of it takes)",
         None,
     ),
     (
@@ -108,7 +108,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("module-state", r"only its effects write it|is written only by its own effects", None),
     (
         "personal-leak",
-        r"a personal value needs a personal field|, and written alone it would give another person what is |is written as personal data of .*, and is made from that of |is written as a person's, and |^\S+ writes \S+ as a person's, and takes it in a message|^a message runs as the clock, and |, and which row changes would tell others something of it$|^the allow of \S+ reads \S+, which reaches only |^declassify (tests|reads) | reaches only the window of .*, would tell the others something of it$|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to a window|a personal value is not written to a database|^when a message is due is kept in the log as it is, |, and what a caller sends is the caller's|which is personal| is a person's only as a (field|parameter) that names whose it is$| is personal, and (the order of the rows|which rows a window gets)",
+        r"a personal value needs a personal field|, and written alone it would give another person what is |is written as personal data of .*, and is made from that of |is written as a person's, and |^\S+ writes \S+ as a person's, and takes it in a message|^a message runs as the clock, and |, and which row changes would tell others something of it$|, and rows of it were written whole since \S+ was made$|^the allow of \S+ reads \S+, which reaches only |^declassify (tests|reads) | reaches only the window of .*, would tell the others something of it$|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to a window|a personal value is not written to a database|^when a message is due is kept in the log as it is, |, and what a caller sends is the caller's|which is personal| is a person's only as a (field|parameter) that names whose it is$| is personal, and (the order of the rows|which rows a window gets)",
         None,
     ),
     ("no-allow", r" must start with allow$| must allow$", None),
@@ -133,18 +133,22 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         r"^a (query|write) is (a literal|one statement)|^exec writes, and a select is a query|^a query reads: it is a select| is not a parameter of a statement$| cannot be a column of a row$",
         None,
     ),
-    ("arguments", r" takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$", None),
+    (
+        "arguments",
+        r" takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$",
+        Some(r"^if expression needs else$"),
+    ),
     (
         "unknown-name",
-        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named | has no method | has no methods$|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, ",
+        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named | has no method | has no methods$|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
         None,
     ),
     ("unknown-name", r"^\S+ has no \S+$", Some(r"^\S+ has no field ")),
     ("no-field", r" has no field |^\(.+\) has no \d+$|^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",
-        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|is named twice$|^\S+ is a part of \(.+\) here$",
-        Some(r"^expected a List, found "),
+        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|is named twice$|^\S+ is a part of \(.+\) here$|^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a let says no kind: |^a function is written with what it is given between bars$|^a condition names what it finds with is some$|^where ends the lines of a map, | after a value on its line is a currency, and ",
+        Some(r"^expected (a List|[A-Z].*|\(.+\)|pure\(.+), found "),
     ),
     (
         "number",
@@ -161,10 +165,20 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         r" is not a day of the calendar$| is not a time zone$| is not a time of day$| is longer than a Duration holds$",
         None,
     ),
+    (
+        "pure-lines",
+        r"^this line is never reached$|^nothing reads this (let|var), as these lines end with it$|^these lines give no value$|^a value on a line of its own does nothing here$|^a return (ends the pure|says what it gives)|^(break|continue) is of a loop, |^the last line gives the value, and |^this while never ends$| is changed inside a value, and a value changes nothing$|, and only a var is changed$|^only an effect writes, and these lines give a value$|^a line changes a var, whole$|^a for says how many it walks at most in an effect, | is a line of an effect, and these lines give a value$|^(an effect|a test) has no \S+, and a pure does$| starts a line, and a value goes here$",
+        None,
+    ),
+    (
+        "function-value",
+        r"^a function (is not a value to keep|is not kept, |reads no secret$|publishes nothing$|makes no id$|is given one value or more$)",
+        None,
+    ),
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
         "wrong-kind",
-        r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, | is one value, and is written whole$| is a set, whose values have none of their own$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^money cannot be divided$| gives no result$",
+        r", found |^\S+ starts as .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, | is one value, and is written whole$| is a set, whose values have none of their own$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^money cannot be divided$|^the branches of an if are | gives no result$",
         None,
     ),
 ];
@@ -262,6 +276,9 @@ mod tests {
             ("a tuple is of two kinds or more", "syntax"),
             ("expected a name, found 0", "syntax"),
             ("expected a List, found Set[Int]", "wrong-kind"),
+            ("expected Int, found Text", "wrong-kind"),
+            ("expected (Int, Text), found Int", "wrong-kind"),
+            ("expected (, found )", "syntax"),
             ("Set[Int] is not indexed", "wrong-kind"),
             ("(x, y) names what a tuple of 2 holds, and this is Int", "wrong-kind"),
             ("an entry of prices is one value, and is written whole", "wrong-kind"),
@@ -274,6 +291,31 @@ mod tests {
                 "wrong-kind",
             ),
             ("the choice \"Opne\" of state is not a Status", "wrong-kind"),
+            ("total starts as Int and goes on with Text", "wrong-kind"),
+            ("line is Item here, and it says Int", "wrong-kind"),
+            ("pure(Int) -> Bool is asked for here, and this function takes 2", "wrong-kind"),
+            ("n is Int, and only a function is called", "wrong-kind"),
+            ("nothing here says the kind of line", "kind-unknown"),
+            ("the start of seats stops: it takes more than 10_000_000 steps", "bound"),
+            ("the start of seats stops: a division by zero", "number"),
+            ("total is not a var, and only a var is changed", "pure-lines"),
+            ("an effect has no while, and a pure does", "pure-lines"),
+            ("a function is not kept, and is not sent", "function-value"),
+            ("a function makes no id", "function-value"),
+            ("a test has no var, and a pure does", "pure-lines"),
+            ("nothing reads this let, as these lines end with it", "pure-lines"),
+            ("place is an effect, and a value calls none", "effect-in-place"),
+            ("_ stands where a name is not wanted, and names nothing", "unknown-name"),
+            ("if expression needs else", "syntax"),
+            ("expected else if, found elif", "syntax"),
+            ("-- goes on with nothing on its line", "syntax"),
+            ("the kind of a function starts with pure", "syntax"),
+            ("a let says no kind: it is of the kind of its value", "syntax"),
+            ("a function is written with what it is given between bars", "syntax"),
+            ("a condition names what it finds with is some", "syntax"),
+            ("where ends the lines of a map, and no line starts with it", "syntax"),
+            ("cut after a value on its line is a currency, and 2 cut an amount of it", "syntax"),
+            ("a range ends before its last number", "syntax"),
         ] {
             assert_eq!(kind_of(reason), Some(kind), "{reason}");
         }

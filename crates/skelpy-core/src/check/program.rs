@@ -2,6 +2,7 @@
 //! written, with what the checks find of it.
 
 use super::types::{Ty, TyKind};
+use super::whose::Gives;
 use crate::errors::Span;
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Expr, Item, ItemKind, SType, TextTable};
@@ -190,8 +191,17 @@ pub struct Program {
     pub invariants: Vec<usize>,
     /// The pures that read what only the server holds.
     pub server_pures: HashSet<String>,
+    /// The pures, those that call one another together, each after the ones it calls (`pure::rounds`), once they are asked
+    /// for.
+    pub pure_rounds: OnceLock<Vec<Vec<String>>>,
     /// The shared names each pure reads (`pure::pure_reads`), once they are asked for.
     pub pure_reads: OnceLock<HashMap<String, BTreeSet<String>>>,
+    /// Which pures publish through each (`pure::pure_publishes`), once they are asked for.
+    pub pure_publishes: OnceLock<HashMap<String, BTreeSet<String>>>,
+    /// The personal fields each pure reads (`pure::pure_fields`), once they are asked for.
+    pub pure_fields: OnceLock<HashMap<String, BTreeSet<String>>>,
+    /// The people whose values each pure gives (`whose::Gives`), once they are asked for.
+    pub pure_people: OnceLock<HashMap<String, Gives>>,
     /// The names the log knew, each to the name of the declaration now.
     pub renames: Ordered<String>,
     /// The names the log knew that the program gave up.

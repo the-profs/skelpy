@@ -318,7 +318,7 @@ impl Writer {
 /// Under `--slow`, what changed of the windows' presence is left out of a frame larger than a band, so a slow link
 /// carries what the program changed first.
 pub(crate) fn thin(world: &World, value: &Value) -> Value {
-    if codec::size(value).is_ok_and(|size| size <= BAND_BYTES) {
+    if codec::size_within(value, BAND_BYTES).is_some() {
         return value.clone();
     }
     let Value::Rec(rec) = value else { return value.clone() };

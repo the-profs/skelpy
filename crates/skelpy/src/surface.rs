@@ -10,6 +10,7 @@ use crate::map::{
     EffectMap, Entry, ProgramMap, field_owner, kept_text, members_text, one_of, program_map, tied_readers,
 };
 use skelpy_core::check::program::Program;
+use skelpy_core::check::pure::pure_reads;
 use skelpy_core::check::relation::reads_guests;
 use skelpy_core::check::types::show_marked;
 use skelpy_core::check::walk::{each_ui, ui_actions, walk_expr, walk_ui};
@@ -351,30 +352,9 @@ fn relations_in(expr: Option<&Expr>) -> Vec<String> {
 }
 
 fn pure_text(prog: &Program, name: &str) -> String {
-    let reads = pure_reads(prog, name, &mut BTreeSet::new());
+    let reads: Vec<&str> = pure_reads(prog, name).iter().map(String::as_str).collect();
     let reading = if reads.is_empty() { String::new() } else { format!(", reading {}", reads.join(", ")) };
     format!("{name}, run in the window{reading}")
-}
-
-// The shared names a pure reads, through the pures it calls.
-fn pure_reads(prog: &Program, name: &str, seen: &mut BTreeSet<String>) -> Vec<String> {
-    let Some(pure) = prog.pure(name) else { return Vec::new() };
-    if !seen.insert(name.to_string()) {
-        return Vec::new();
-    }
-    let mut out: BTreeSet<String> = BTreeSet::new();
-    let mut called: Vec<String> = Vec::new();
-    walk_expr(&pure.body, &mut |e| match &e.kind {
-        ExprKind::Name(read) if prog.shared.contains(read) && !pure.params.iter().any(|param| param.name == *read) => {
-            out.insert(read.clone());
-        }
-        ExprKind::Call { name, .. } if prog.pures.contains(name) => called.push(name.clone()),
-        _ => {}
-    });
-    for call in called {
-        out.extend(pure_reads(prog, &call, seen));
-    }
-    out.into_iter().collect()
 }
 
 /// The surfaces of a program as `skelpy surface` and the agent's tool say them; a program with no screen says so.

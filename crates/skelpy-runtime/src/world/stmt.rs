@@ -5,12 +5,24 @@
 use super::compile::{After, Invoke, Row, Shape, Sk, St, Wait, Write};
 use super::scope::Mode;
 use super::{Outcome, Tell, Thrown, Touched, World};
+use skelpy_core::bounds::{COMMIT_BYTES_MOST, GIVEN_BYTES_MOST};
 use skelpy_core::log::event::{crossing_text, record};
 use skelpy_core::value::list::same_row;
 use skelpy_core::value::personal::{Mark, day_after, note_filed, seal_value};
 use skelpy_core::value::time::Zoned;
-use skelpy_core::value::{Personal, Rec, Value};
+use skelpy_core::value::{Personal, Rec, Value, codec};
 use std::sync::Arc;
+
+// A value a call gives back, or gives an effect, a message, or a window, when it is one any of them could read.
+fn given(value: Value) -> Result<Value, Thrown> {
+    match codec::size_within(&value, GIVEN_BYTES_MOST) {
+        Some(_) => Ok(value),
+        None => Err(Thrown::Halt {
+            failure: "unavailable".into(),
+            detail: Some(format!("a value it gives is above {GIVEN_BYTES_MOST} bytes")),
+        }),
+    }
+}
 
 impl World {
     /// The statements of a body, each after the one before. `session` is the window the call was made as, `test` for
@@ -39,7 +51,7 @@ impl World {
     ) -> Result<(), Thrown> {
         match self.run_stmts(body, frame, session, caller, Mode::Effect) {
             Err(Thrown::Gave(value)) => {
-                self.turn.result = value;
+                self.turn.result = given(value)?;
                 Ok(())
             }
             ran => ran,
@@ -112,7 +124,7 @@ impl World {
             }
             Sk::Result(value) => {
                 let value = self.eval(value, frame, mode, caller)?;
-                self.turn.result = value;
+                self.turn.result = given(value)?;
             }
             Sk::After(after) => self.after(after, frame, caller, mode)?,
             Sk::Stop { name, args } => {
@@ -248,7 +260,7 @@ impl World {
         mode: Mode,
         caller: &Value,
     ) -> Result<Vec<Value>, Thrown> {
-        exs.iter().map(|ex| self.eval(ex, frame, mode, caller)).collect()
+        exs.iter().map(|ex| self.eval(ex, frame, mode, caller).and_then(given)).collect()
     }
 
     // The first row an expectation reads a field of that is not there; a row that does not read is passed over with
@@ -337,10 +349,24 @@ impl World {
         self.st.in_domain[at] = std::cell::OnceCell::new();
     }
 
+    // Whether a write is of a whole collection, map, or set that is larger than it was by no more than a commit writes:
+    // what changed in one is what is written, and is no less than what it grew by.
+    fn grew_little(&self, write: &Write, value: &Value) -> bool {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        const MOST: usize = COMMIT_BYTES_MOST as usize;
+        matches!(write.shape, Shape::Whole)
+            && (value.is_table() || self.c.collection[write.root])
+            && codec::size(self.st.read(write.root))
+                .is_ok_and(|before| codec::size_within(value, before.saturating_add(MOST)).is_some())
+    }
+
     fn write(&mut self, write: &Write, frame: &[Value], caller: &Value, mode: Mode) -> Result<(), Thrown> {
         let value = self.eval(&write.value, frame, mode, caller)?.reveal().clone();
         let root = write.root;
         let name = self.c.shared[root].clone();
+        // Its size is asked before anything reads it whole.
+        let value = given(value.clone())
+            .or_else(|large| if self.grew_little(write, &value) { Ok(value) } else { Err(large) })?;
         match &write.shape {
             Shape::RowField { key, field } => {
                 let key = self.eval(key, frame, mode, caller)?;

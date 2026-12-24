@@ -1,0 +1,18 @@
+pure changed(n: Int) -> Int {
+  var text = "none"
+  text = n
+  n
+}
+
+pure walked(n: Int) -> Int {
+  var sum = 0
+  for item in n { sum = sum + item }
+  sum
+}
+
+pure given(n: Int) -> Text {
+  if n > 3 { return n }
+  "{n}"
+}
+
+pure between(n: Int) -> List[Int] { 0.."{n}" }

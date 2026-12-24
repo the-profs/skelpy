@@ -1,0 +1,6 @@
+shared total = 0
+
+effect add(n: Int) {
+  allow anyone
+  while total < n { total <- total + 1 }
+}

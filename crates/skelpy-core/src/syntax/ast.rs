@@ -316,6 +316,45 @@ pub enum ExprKind {
         /// The currency, in capitals.
         cur: String,
     },
+    /// Lines between braces that give a value: the body of a pure or of a function, a branch, or what a `map` does with
+    /// each. One of a single value is that value itself, so a block always holds more.
+    Block(Vec<Stmt>),
+    /// `|a, b| a + b`, a function.
+    Lambda(Box<Lambda>),
+    /// `f(a)` of a local `f` that holds a function; made by the checker of a call of its name.
+    Apply {
+        /// The function.
+        of: Box<Expr>,
+        /// What it is given.
+        args: Vec<Expr>,
+    },
+    /// `a..b`, the whole numbers from `a` to the one before `b`.
+    Range {
+        /// The first.
+        from: Box<Expr>,
+        /// The one after the last.
+        to: Box<Expr>,
+    },
+}
+
+/// A function written where it is used, `|qty: Int| qty * 2`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lambda {
+    /// What it is given, one or more.
+    pub params: Vec<LambdaParam>,
+    /// What it gives.
+    pub body: Expr,
+}
+
+/// What a function is given: its name, and its kind when the function says it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LambdaParam {
+    /// Its name.
+    pub name: String,
+    /// Its kind.
+    pub ty: Option<SType>,
+    /// Where.
+    pub span: Span,
 }
 
 /// `not`, `-`, or `~`.
@@ -492,10 +531,18 @@ impl Aggregate {
     }
 }
 
+/// What is written where a name goes and none is wanted, `|_, price| price`.
+pub const NO_NAME: &str = "_";
+
 /// The name of the kind of a tuple, which a program writes as the kinds it holds between parentheses.
 pub const TUPLE: &str = "()";
 
-/// A kind as it is written, `Option[Id]`, `Map[Text, Int]`; the name of a tuple's, `(Int, Text)`, is `TUPLE`.
+/// The name of the kind of a function, which a program writes `pure(Int) -> Bool`: it holds the kind of each value the
+/// function is given, and then the kind of what it gives.
+pub const FUNCTION: &str = "pure";
+
+/// A kind as it is written, `Option[Id]`, `Map[Text, Int]`; the name of a tuple's, `(Int, Text)`, is `TUPLE`, and of a
+/// function's, `pure(Int) -> Bool`, `FUNCTION`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SType {
     /// Its name.
@@ -619,6 +666,37 @@ pub enum StmtKind {
         /// What is done with each.
         body: Vec<Stmt>,
     },
+    /// `var name: Kind = expr`, a local that a line may change, in a block that gives a value.
+    Var {
+        /// The name.
+        name: String,
+        /// Its kind, when the line says it.
+        ty: Option<SType>,
+        /// The start value.
+        expr: Expr,
+    },
+    /// `for item in list { }`, in a block that gives a value.
+    Each {
+        /// The name of each.
+        item: String,
+        /// The list.
+        list: Expr,
+        /// What is done with each.
+        body: Vec<Stmt>,
+    },
+    /// `while cond { }`, in a block that gives a value.
+    While {
+        /// The condition.
+        cond: Expr,
+        /// What is done while it holds.
+        body: Vec<Stmt>,
+    },
+    /// `return expr`, which ends the pure or the function it is in.
+    Return(Expr),
+    /// `break`, which ends the loop it is in.
+    Break,
+    /// `continue`, which goes on to the next turn of the loop it is in.
+    Continue,
     /// `name = expr`.
     Assign {
         /// The name.
@@ -1176,6 +1254,8 @@ pub struct Pure {
     pub body: Expr,
     /// What it uses a person's data for.
     pub purposes: Option<Vec<String>>,
+    /// The rows each `declassify` of its body says it counts, as an effect's are kept.
+    pub declassify_rows: Vec<(Span, Bound)>,
 }
 
 /// `effect name(params) -> Type locks a reads b for p outside tenant was old { body }`.
@@ -1206,6 +1286,8 @@ pub struct Effect {
     pub commits: Option<Bound>,
     /// How long a call of it waits behind another, in milliseconds, when it says: `waits 5.s`.
     pub waits: Option<Bound>,
+    /// How many steps a call of it takes at most, when it says: `steps 50_000_000`.
+    pub steps: Option<Bound>,
     /// The rows each `declassify` of its body says it counts, by where the `declassify` is: `declassify(total, 10)`.
     pub declassify_rows: Vec<(Span, Bound)>,
 }
@@ -1221,6 +1303,12 @@ impl Effect {
     #[must_use]
     pub fn wait_ms(&self) -> i64 {
         self.waits.as_ref().map_or(crate::bounds::WAIT_MS, |bound| bound.value)
+    }
+
+    /// How many steps what a call of it computes takes at most.
+    #[must_use]
+    pub fn steps(&self) -> i64 {
+        self.steps.as_ref().map_or(crate::bounds::STEPS, |bound| bound.value)
     }
 
     /// Where the number a `declassify` of its body says is, by where the `declassify` is.

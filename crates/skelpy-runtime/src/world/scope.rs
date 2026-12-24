@@ -10,14 +10,14 @@ use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{Global, Hooks, Names, Site, Stop, Totalled};
 use skelpy_core::log::event::record;
 use skelpy_core::value::number::Number;
-use skelpy_core::value::{Personal, Rec, Value};
+use skelpy_core::value::{Personal, Rec, Value, codec};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::outside::Asked;
 use crate::outside::rows::{Cell, Cells, answer_value, row_value};
-use skelpy_core::bounds::QUERY_ROWS;
+use skelpy_core::bounds::{GIVEN_BYTES_MOST, QUERY_ROWS, READ_STEPS, written_count};
 use skelpy_core::syntax::ast::{SType, Source as Reached};
 use skelpy_core::syntax::show::show_type;
 use skelpy_core::value::json::{Json, json_of};
@@ -584,7 +584,11 @@ impl Hooks for Server<'_> {
             "get" => Asked::Get(text(args.first())?),
             _ => {
                 let path = text(args.first())?;
-                let body = open(args.get(1).unwrap_or(&Value::None)).map_err(Stop::said)?;
+                let body = args.get(1).unwrap_or(&Value::None);
+                if codec::size_within(body, GIVEN_BYTES_MOST).is_none() {
+                    return Err(Stop::said(format!("what {name} is posted is above {GIVEN_BYTES_MOST} bytes")));
+                }
+                let body = open(body).map_err(Stop::said)?;
                 Asked::Post(path, body)
             }
         };
@@ -744,6 +748,16 @@ impl Hooks for Server<'_> {
         Ok(value)
     }
 
+    fn steps(&self) -> u64 {
+        self.turn.steps.as_ref().map_or(READ_STEPS, |steps| steps.left)
+    }
+
+    fn spent(&mut self, taken: u64) {
+        if let Some(steps) = &mut self.turn.steps {
+            steps.left = steps.left.saturating_sub(taken);
+        }
+    }
+
     fn forgotten(&self, who: &Value) -> bool {
         super::forget::is_forgotten(self.st, who)
     }
@@ -851,12 +865,27 @@ impl World {
         (scope, server, machine)
     }
 
+    // Why an evaluation stopped: one of a call that took all the steps its effect gives it says so in the server's log.
+    fn stopped(&self, stop: Stop) -> Thrown {
+        match (&stop, &self.turn.steps) {
+            (Stop::Spent, Some(steps)) => unavailable(format!(
+                "{} took the {} steps a call of it takes at most: a loop of it does not end, or its header says more, `steps {}`",
+                steps.of,
+                written_count(steps.given.cast_signed()),
+                written_count(skelpy_core::bounds::STEPS_MOST)
+            ))
+            .into(),
+            _ => stop.into(),
+        }
+    }
+
     /// The value of an expression of the code, given the frame whose names it reads.
     pub(crate) fn eval(&mut self, ex: &Ex, frame: &[Value], mode: Mode, caller: &Value) -> Result<Value, Thrown> {
         let code = self.c.clone();
         let (scope, mut server, machine) = self.evaluation(mode, caller);
         let args = ex.args.iter().map(|slot| frame[usize::from(*slot)].clone());
-        Ok(machine.run(&code.code, ex.func, args, &mut server, &scope)?)
+        let ran = machine.run(&code.code, ex.func, args, &mut server, &scope);
+        ran.map_err(|stop| self.stopped(stop))
     }
 
     /// The value of a condition, and the values of the names it binds when it holds.
@@ -871,7 +900,8 @@ impl World {
         let code = self.c.clone();
         let (scope, mut server, machine) = self.evaluation(mode, caller);
         let args = ex.args.iter().map(|slot| frame[usize::from(*slot)].clone());
-        Ok(machine.run_bound(&code.code, ex.func, args, &mut server, &scope, binds)?)
+        let ran = machine.run_bound(&code.code, ex.func, args, &mut server, &scope, binds);
+        ran.map_err(|stop| self.stopped(stop))
     }
 
     /// The value of a function of the code given its arguments, as a step of `migrate` or a message's `allow` is.

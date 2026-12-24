@@ -53,7 +53,7 @@ The keyword at the declaration is the place. It does not change later.
 
 There is no `fn`.
 
-- `pure` computes a value. The device may run it as a preview. It does not commit. An effect, a screen or a test may call a `pure`. When an effect does, the pure reads the state the effect has written so far, and the effect has to lock whatever the pure reads, through the pures it calls in turn, as it would if it read that state itself.
+- `pure` computes a value, with loops, and with functions it is given ([below](#what-a-pure-works-out)). The device may run it as a preview. It does not commit. An effect, a screen or a test may call a `pure`. When an effect does, the pure reads the state the effect has written so far, and the effect has to lock whatever the pure reads, through the pures it calls in turn, as it would if it read that state itself.
 - `effect` is a transaction on `shared` state. It may ask a `secret` first, a database, a model, or a service: every ask comes before the first write. It ends by appending one event, or by appending nothing.
 
 `allow` is required. Without it, the program does not compile. It is the rule for who may run the effect or see the view. `allow anyone` is the open rule. A failed `allow` is `failure forbidden`. `reject "sold out"` is a refusal the effect writes itself, and a test can expect that text.
@@ -311,6 +311,85 @@ test "a table fills" {
 ```
 
 Leave out `err(Full)` and the program does not compile: `match` says the value it has no case for. Add a tag to `Reason`, and every `match` that must say something of it is a mistake until it does. A refusal the person reads is still a `reject`, which keeps nothing of what the call did; a `Result` is for the caller that goes on. [The reference](reference.md#match) has every shape a case takes.
+
+## What a pure works out
+
+An effect decides and writes; what has to be worked out, a pure works out. Its braces hold lines, and the last is the value it gives:
+
+```sky
+enum Plan { Monthly, Quarterly }
+
+record Course {
+  id: Id
+  name: Text
+  price: Money[eur]
+  start: Date
+  hours: Int
+}
+
+record Bill {
+  id: Id
+  student: Id
+  total: Money[eur]
+  due: List[Date]
+}
+
+shared courses: List[Course] = []
+shared bills: List[Bill] = []
+
+pure dates(first: Date, plan: Plan, times: Int) -> List[Date] {
+  let step = match plan {
+    Monthly -> 1
+    Quarterly -> 3
+  }
+  var all: List[Date] = []
+  for n in 0..times { all = all + [first.plus_months(step * n)] }
+  all
+}
+
+pure total(taken: List[Course], discount: pure(Course) -> Bool) -> Money[eur] {
+  var sum = 0 eur
+  for course in taken {
+    if course.hours == 0 { continue }
+    let part = if discount(course) { course.price.percent(80, "half_even") } else { course.price }
+    sum = sum + part
+  }
+  sum
+}
+
+effect open_course(name: Text, price: Money[eur], start: Date, hours: Int) {
+  allow caller == operator
+  let id = Id.new()
+  courses[id] <- Course { id: id, name: name, price: price, start: start, hours: hours }
+}
+
+effect bill(student: Id, today: Date, plan: Plan, times: Int) locks courses {
+  allow caller == operator
+  let open = courses.filter(|course| course.start > today)
+  let id = Id.new()
+  bills[id] <- Bill {
+    id: id,
+    student: student,
+    total: total(open, |course| course.hours > 40),
+    due: dates(today, plan, times)
+  }
+}
+
+test "a bill is worked out" {
+  session anna
+  open_course("Piano", 100 eur, Date.of(2026, 3, 1), 60) as operator
+  open_course("Choir", 50 eur, Date.of(2026, 3, 1), 20) as operator
+  open_course("Violin", 90 eur, Date.of(2025, 9, 1), 60) as operator
+  bill(anna, Date.of(2026, 1, 31), Monthly, 3) as operator
+  expect sum(bills, 0 eur) { b in b.total } == 130 eur
+  expect dates(Date.of(2026, 1, 31), Monthly, 3).last() is some(day) and day == Date.of(2026, 3, 31)
+  expect (1..5).filter(|n| n % 2 == 0) == [2, 4]
+}
+```
+
+A `var` changes and a `let` does not, and neither is a place in the state: `all = all + [day]` makes a list, and since nothing else holds the one before, it costs one item and not a copy. `for` goes over a list, and `0..times` is the list of the numbers from 0 up to `times`; `while left > 0 { ... }` goes on as long as its condition holds. `|course| course.hours > 40` is a function, given to `total` as its `discount`: it is asked of each course, and `total` does not know the rule. A function lives while a call runs, and is not kept in a row: what is kept is the reason, `Monthly`, and a `match` makes of it what to do.
+
+A loop that never ends does not stop the server. A call may take ten million steps, each a turn of a loop or a call of a pure, and one that takes more fails as `unavailable`, with nothing written and a line in the server's log. An effect that has more to do says so in its header, `steps 50_000_000`, up to a hundred million ([the reference](reference.md#steps)).
 
 ## Forms
 

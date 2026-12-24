@@ -1,0 +1,334 @@
+//! The mistakes of lines that give a value (docs/errors.md#pure-lines): each is said once, where it is, with what to
+//! write, and what is written so compiles. Beside each is a program near it that is no mistake.
+
+use skelpy_core::check::program::Program;
+use skelpy_core::errors::{CompileError, Replace};
+use skelpy_core::eval::code::Code;
+use skelpy_core::eval::machine::Machine;
+use skelpy_core::eval::{NoHooks, NoNames};
+use skelpy_core::package::read::resolve_program;
+use skelpy_core::package::{Failure, MapTree};
+use skelpy_core::value::Value;
+
+// The program of these files, the first of them its entry.
+fn files(texts: &[(&str, &str)]) -> Result<Program, CompileError> {
+    let manifest = ("sky.json", r#"{ "name": "s", "version": "0.1.0", "main": "s.sky" }"#);
+    let files = [manifest].iter().chain(texts).map(|(path, text)| (path.to_string(), text.to_string())).collect();
+    let tree = MapTree { files, ..MapTree::default() };
+    let (entry, text) = texts[0];
+    resolve_program(text, &tree, entry, false).0.map_err(|failure| match failure {
+        Failure::Mistake(err) => err,
+        Failure::Said(why) => panic!("{why}"),
+    })
+}
+
+// What is wrong with a program that does not compile.
+fn refused(texts: &[(&str, &str)]) -> CompileError {
+    match files(texts) {
+        Ok(_) => panic!("it compiles: {texts:?}"),
+        Err(err) => err,
+    }
+}
+
+// Each mistake of a program, `line:column: what`, and what it says to do.
+fn mistakes(text: &str) -> Vec<(String, String)> {
+    let Err(err) = files(&[("s.sky", text)]) else { return Vec::new() };
+    let all = if err.all.is_empty() { vec![err] } else { err.all };
+    all.into_iter()
+        .map(|one| (format!("{}:{}: {}", one.span.line, one.span.col, one.reason), one.help.unwrap_or_default()))
+        .collect()
+}
+
+// One mistake of a program, and nothing wrong with the one near it.
+#[track_caller]
+fn wrong_and_right(wrong: &str, says: &str, help: &str, right: &str) {
+    assert_eq!(mistakes(wrong), [(says.to_string(), help.to_string())], "{wrong}");
+    assert_eq!(mistakes(right), [], "{right}");
+}
+
+#[test]
+fn a_minus_doubled_at_the_end_of_a_line_is_no_operator_of_the_line_after() {
+    wrong_and_right(
+        "pure f(n: Int) -> Int {\n  var i = n\n  i--\n  i\n}",
+        "3:4: -- goes on with nothing on its line",
+        "a var is written again whole, n = n - 1, and a shared value too, n <- n - 1",
+        "pure f(n: Int) -> Int {\n  var i = n\n  i = i - 1\n  i - -1 -\n  1\n}",
+    );
+    assert_eq!(mistakes("pure f(n: Int) -> Int { var i = n  while i > 0 { i-- }  i }").len(), 1);
+}
+
+#[test]
+fn a_name_that_ends_lines_that_give_nothing_is_read_by_nothing() {
+    wrong_and_right(
+        "pure f(xs: List[Int]) -> Int {\n  var sum = 0\n  for x in xs {\n    let sum = sum + x\n  }\n  sum\n}",
+        "4:5: nothing reads this let, as these lines end with it",
+        "sum = sum + x changes the var of the lines around these",
+        "pure f(xs: List[Int]) -> Int {\n  var sum = 0\n  for x in xs {\n    sum = sum + x\n  }\n  sum\n}",
+    );
+    // One whose value may end the pure, or the loop, does something.
+    wrong_and_right(
+        "pure f(xs: List[Int]) -> Int {\n  for x in xs {\n    if x > 1 { var y = x }\n  }\n  2\n}",
+        "3:16: nothing reads this var, as these lines end with it",
+        "y ends with these lines: for one after them to read it, name it with var before them, and here y = x",
+        "pure f(xs: List[Int]) -> Int {\n  for x in xs {\n    let y = if x > 1 { return x } else { x }\n  }\n  2\n}",
+    );
+    let says = mistakes("pure f(xs: List[(Int, Int)]) -> Int {\n  for x in xs { let (a, b) = x }\n  2\n}");
+    let help = "take it out, or put each in a var of the lines around these: left = pair.0";
+    assert_eq!(says, [("2:17: nothing reads this let, as these lines end with it".to_string(), help.to_string())]);
+    // A block that gives a value ends with none.
+    let says = mistakes("pure f(x: (Int, Int)) -> Int {\n  let (a, b) = x\n}");
+    assert_eq!(says[0].0, "2:3: the last line gives the value, and a let gives none");
+    let says = mistakes("pure f(n: Int) -> Int {\n  let m = n\n}");
+    assert_eq!(says[0].0, "2:3: the last line gives the value, and a let gives none");
+}
+
+#[test]
+fn a_line_after_one_whose_value_never_comes_back_is_not_reached() {
+    let help = "each way through line 2 leaves these lines: take this one out, or put it before";
+    wrong_and_right(
+        "pure f(b: Bool) -> Int {\n  let x = if b { return 1 } else { return 2 }\n  3\n}",
+        "3:3: this line is never reached",
+        help,
+        "pure f(b: Bool) -> Int {\n  let x = if b { return 1 } else { 2 }\n  3\n}",
+    );
+    wrong_and_right(
+        "pure f(xs: List[Int]) -> Int {\n  for x in xs { if x > 1 { break } else { continue }\n    return x }\n  3\n}",
+        "3:5: this line is never reached",
+        help,
+        "pure f(xs: List[Int]) -> Int {\n  for x in xs { if x > 1 { break }\n    return x }\n  3\n}",
+    );
+}
+
+#[test]
+fn a_name_that_is_no_var_is_a_slip_of_the_nearest() {
+    let text = "pure f(xs: List[Int]) -> Int {\n  var total = 0\n  for x in xs { totl = total + x }\n  total\n}";
+    let err = refused(&[("s.sky", text)]);
+    assert_eq!(err.to_string(), "3:17: totl is not a var, and only a var is changed");
+    assert_eq!(err.help.as_deref(), Some("did you mean `total`?"));
+    assert!(matches!(&err.replace[..], [Replace::Text { old, text, .. }] if old == "totl" && text == "total"));
+    // One that is bound, and no `var`, is no slip.
+    let err = refused(&[("s.sky", "pure f(n: Int) -> Int {\n  var m = 0\n  n = 1\n  m\n}")]);
+    assert_eq!((err.reason.as_str(), err.replace.len()), ("n is not a var, and only a var is changed", 0));
+}
+
+#[test]
+fn a_value_that_changes_nothing_says_how_it_is_kept() {
+    let nothing = "3:3: a value on a line of its own does nothing here";
+    for (line, help) in [
+        ("m.with(\"a\", 2)", "m = m.with(\"a\", 2)"),
+        ("m.length()", "name it with let, or make it the last line, which is what these lines give"),
+    ] {
+        let text = |line: &str| {
+            format!("pure f(given: Map[Text, Int]) -> Map[Text, Int] {{\n  var m = given\n  {line}\n  m\n}}")
+        };
+        wrong_and_right(&text(line), nothing, help, &text("m = m.with(\"a\", 2)"));
+    }
+    let text = |line: &str| format!("pure f(given: List[Int]) -> List[Int] {{\n  var m = given\n  {line}\n  m\n}}");
+    wrong_and_right(&text("m.push(3)"), nothing, "m = m + [3]", &text("m = m + [3]"));
+}
+
+#[test]
+fn a_part_of_a_var_is_written_whole() {
+    let list = |line: &str| format!("pure f(xs: List[Int]) -> List[Int] {{\n  var m = xs\n  {line}\n  m\n}}");
+    let map = |line: &str| format!("pure f(xs: Map[Text, Int]) -> Map[Text, Int] {{\n  var m = xs\n  {line}\n  m\n}}");
+    // What the help says to write, `value` for what is put there, compiles for the kind it is said of.
+    let help = &mistakes(&list("m[0] = 7"))[0].1;
+    let (of_map, of_list) = help.split_once("; of a list, ").expect("the two");
+    assert_eq!(mistakes(&list(&of_list.replace("value", "7"))), [], "{of_list}");
+    assert_eq!(mistakes(&map("m[\"tea\"] = 7"))[0].1, "m = m.with(\"tea\", value)");
+    let of_map = of_map.strip_prefix("of a map, ").expect("a map").replace("0, value", "\"tea\", 7");
+    assert_eq!(mistakes(&map(&of_map)), [], "{of_map}");
+}
+
+#[test]
+fn a_name_after_a_number_on_its_line_is_said_to_be_read_as_a_currency() {
+    wrong_and_right(
+        "pure f(n: Int) -> Int { let cut = n / 2 cut * cut }",
+        "1:39: cut after a value on its line is a currency, and 2 cut an amount of it",
+        "start a line of its own with cut",
+        "pure f(n: Int) -> Int { let cut = n / 2\n  cut * cut }",
+    );
+}
+
+#[test]
+fn what_another_language_writes_in_the_lines_of_a_pure_is_said_with_what_is_written_here() {
+    let filter = |of: &str| format!("pure f(xs: List[Int]) -> List[Int] {{ xs.filter({of}) }}");
+    let between = "1:48: a function is written with what it is given between bars";
+    for other in ["fn(x) { x > 1 }", "lambda x: x > 1", "{ x in x > 1 }", "{ x -> x > 1 }"] {
+        wrong_and_right(&filter(other), between, "|x| x + 1", &filter("|x| x > 1"));
+    }
+    wrong_and_right(
+        "pure f(n: Int) -> Int {\n  let s: Int = n\n  s\n}",
+        "2:8: a let says no kind: it is of the kind of its value",
+        "let total = 3; a var of a pure may say one, var total: Int = 3",
+        "pure f(n: Int) -> Int {\n  var s: Int = n\n  s = s + 1\n  s\n}",
+    );
+    wrong_and_right(
+        "pure f(n: Int) -> Int {\n  if n > 1 { return 1 }\n  elif n > 0 { return 2 }\n  3\n}",
+        "3:3: expected else if, found elif",
+        "if a { 1 } else if b { 2 } else { 3 }",
+        "pure f(n: Int) -> Int {\n  if n > 1 { return 1 }\n  else if n > 0 { return 2 }\n  3\n}",
+    );
+    wrong_and_right(
+        "pure f(n: Option[Int]) -> Int {\n  if let some(x) = n { return x }\n  3\n}",
+        "2:6: a condition names what it finds with is some",
+        "if rows[id] is some(row) { ... }",
+        "pure f(n: Option[Int]) -> Int {\n  if n is some(x) { return x }\n  3\n}",
+    );
+    wrong_and_right(
+        "pure f(xs: List[Int]) -> Option[Bool] { xs.first()?  true }",
+        "1:51: a value follows a ? on its line",
+        "what comes after it starts a line of its own",
+        "pure f(xs: List[Int]) -> Option[Bool] { xs.first()? > 1\n}",
+    );
+    assert_eq!(
+        mistakes("pure f(b: Bool) -> Int { b ? 1 : 2 }")[0].1,
+        "one of two values is an if: if a { 1 } else { 2 }"
+    );
+}
+
+#[test]
+fn the_kind_of_a_function_starts_with_pure() {
+    let text = "pure f(xs: List[Int], g: (Int) -> Int) -> Int { sum(xs) { x in g(x) } }";
+    let err = refused(&[("s.sky", text)]);
+    assert_eq!(err.reason, "the kind of a function starts with pure");
+    assert!(matches!(&err.replace[..], [Replace::Text { old, text, .. }] if old == "(" && text == "pure("));
+    assert_eq!(mistakes(&text.replace("(Int) -> Int)", "pure(Int) -> Int)")), []);
+    // A tuple is one still.
+    assert_eq!(mistakes("pure f(g: (Int, Int)) -> Int { g.0 }"), []);
+}
+
+#[test]
+fn an_effect_and_a_test_have_no_lines_of_a_pure() {
+    let help = "let names a value; one that changes as it is worked out is a var of a pure, which is called here";
+    let right = "effect e() { allow anyone\n  let n = 1 }\ntest \"t\" { let n = 1\n  expect n == 1 }";
+    wrong_and_right(
+        "effect e() {\n  allow anyone\n  var n = 1\n}",
+        "3:3: an effect has no var, and a pure does",
+        help,
+        right,
+    );
+    wrong_and_right("test \"t\" {\n  var n = 1\n}", "2:3: a test has no var, and a pure does", help, right);
+}
+
+#[test]
+fn a_function_makes_no_id() {
+    wrong_and_right(
+        "effect e() {\n  allow anyone\n  let f = |n: Int| Id.new()\n}",
+        "3:20: a function makes no id",
+        "let id = Id.new() before it, on a line of the effect, and let it read the id",
+        "effect e() {\n  allow anyone\n  let id = Id.new()\n  let f = |n: Int| id\n}",
+    );
+}
+
+#[test]
+fn values_of_two_kinds_are_said_once_where_the_second_is() {
+    wrong_and_right(
+        "pure f(n: Int) -> Int {\n  let g = |x: Int| { if x > 1 { return true }  3 }\n  n\n}",
+        "2:48: the function returns Bool, found Int",
+        "",
+        "pure f(n: Int) -> Int {\n  let g = |x: Int| { if x > 1 { return true }  false }\n  n\n}",
+    );
+    wrong_and_right(
+        "pure f(b: Bool, n: Int, d: Decimal) -> Bool {\n  let v = if b { n } else { d }\n  v > 1\n}",
+        "2:29: the branches of an if are Int and Decimal",
+        "",
+        "pure f(b: Bool, n: Int, d: Decimal) -> Bool {\n  let v = if b { 1 } else { d }\n  v > 1\n}",
+    );
+    wrong_and_right(
+        "pure f(n: Int, d: Decimal) -> List[Int] {\n  let v = [n, d]\n  v\n}",
+        "2:15: a list holds Int, found Decimal",
+        "",
+        "pure f(n: Int, d: Decimal) -> List[Decimal] {\n  let v = [1, d]\n  v\n}",
+    );
+}
+
+#[test]
+fn a_pure_given_by_name_is_held_to_its_kind_where_it_is_given() {
+    let text = |of: &str| {
+        format!(
+            "pure large(price: {of}) -> Bool {{ price > 1 }}\npure f(xs: List[Int]) -> List[Int] {{\n  xs.filter(large)\n}}"
+        )
+    };
+    wrong_and_right(&text("Decimal"), "3:13: price is Int here, and it says Decimal", "", &text("Int"));
+}
+
+#[test]
+fn a_value_calls_no_effect() {
+    let text = |pure: &str| {
+        format!(
+            "shared n = 0\neffect place(k: Int) -> Int {{\n  allow anyone\n  n <- k\n  k\n}}\neffect e() {{\n  allow anyone\n  {pure}\n}}"
+        )
+    };
+    let says = "9:30: place is an effect, and a value calls none";
+    let help = "let x = place(...), in the effect, on a line before the value";
+    let right = text("let x = place(1)\n  let f = |k: Int| { let y = x  y + k }");
+    wrong_and_right(&text("let f = |k: Int| { let y = place(k)  y }"), says, help, &right);
+    let pure =
+        "effect place(k: Int) -> Int {\n  allow anyone\n  k\n}\npure f(k: Int) -> Int {\n  let y = place(k)\n  y\n}";
+    assert_eq!(mistakes(pure), [("6:11: place is an effect, and a value calls none".to_string(), help.to_string())]);
+}
+
+#[test]
+fn a_method_of_another_kind_is_said_to_be_of_it_and_is_never_changed_for_one_near_it() {
+    let text = |line: &str| format!("pure f(day: Date) -> Date {{ {line} }}");
+    let err = refused(&[("s.sky", &text("day.plus_days(1)"))]);
+    let help = err.help.expect("a help");
+    assert!(help.starts_with("a Date moves by a number of days, day + 1; plus_days is a method of Zoned; "), "{help}");
+    assert!(err.replace.is_empty());
+    let err = refused(&[("s.sky", &text("day.plus_yaers(1)"))]);
+    assert!(matches!(&err.replace[..], [Replace::Text { text, .. }] if text == "plus_years"));
+    assert_eq!(mistakes(&text("day + 1")), []);
+}
+
+#[test]
+fn a_name_that_is_not_wanted_is_not_read() {
+    let sum = |body: &str| format!("pure f(xs: List[(Int, Int)]) -> Int {{ sum(xs) {{ (_, n) in {body} }} }}");
+    let help = "give what is read a name: |row| row.open";
+    wrong_and_right(&sum("_"), "1:59: _ stands where a name is not wanted, and names nothing", help, &sum("n"));
+}
+
+// A name of a module is one thing and a name of the entry another, though they are spelled alike: what a module's pure
+// is given is no pure of the entry.
+#[test]
+fn a_pure_of_the_entry_is_no_local_of_a_module() {
+    let lib = "export pure keep(xs: List[Int], even: pure(Int) -> Bool) -> List[Int] { xs.filter(even) }
+export pure ap(size: pure(Int) -> Int) -> Int { size(3) }
+pure less(f: pure(Int, Int) -> Bool) -> Bool { f(1, 2) }
+export pure below() -> Bool { less(|a, b| a < b) }";
+    let entry = "import lib { ap, below, keep }
+pure even(n: Int) -> Bool { n % 2 == 0 }
+pure size(n: Int) -> Int { n * 100 }
+pure a(n: Text) -> Text { n }
+pure p(xs: List[Int]) -> (List[Int], List[Int], Int, Int, Bool) {
+  (keep(xs, |n| n > 1), keep(xs, even), ap(|n| n + 1), ap(size), below())
+}";
+    let prog = files(&[("s.sky", entry), ("lib.sky", lib)]).unwrap_or_else(|why| panic!("{why}"));
+    let code = Code::new(&prog);
+    let xs = Value::List([1, 2, 3].map(Value::Int).into_iter().collect());
+    let gave = Machine::new().run(&code, code.pure("p").expect("a pure"), [xs], &mut NoHooks, &NoNames);
+    assert_eq!(gave.expect("a value").show(), "([2, 3], [2], 4, 300, true)");
+}
+
+#[test]
+fn a_derived_value_of_a_view_that_is_a_function_is_called_as_a_local_is() {
+    let entry = "export pure hold(k: pure(Int) -> Bool) -> Bool { k(3) }";
+    let view = |line: &str| {
+        format!(
+            "<skelpy setup screen home>
+  import s {{ hold }}
+  import Tag
+  own least = 2
+  derived over = |x: Int| x > least
+  derived both = hold(over) and over(4)
+</skelpy>
+<template><main><p s-if=\"{line}\">{{both}}</p><ul><li s-for=\"n in [1, 2]\">{{over(n)}}</li></ul><Tag :n=\"3\" /></main></template>"
+        )
+    };
+    let tag = "<skelpy setup>\n  props(n: Int)\n  derived more = |x: Int| x + n\n</skelpy>\n<template><b>{more(1)}</b></template>";
+    if let Err(why) = files(&[("s.sky", entry), ("Home.skyview", &view("over(4)")), ("Tag.skyview", tag)]) {
+        panic!("{why} {:?}", why.all);
+    }
+    let err = refused(&[("s.sky", entry), ("Home.skyview", &view("ovr(4)")), ("Tag.skyview", tag)]);
+    assert_eq!(err.reason, "unknown pure ovr");
+}

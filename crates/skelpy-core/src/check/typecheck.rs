@@ -11,33 +11,38 @@
 
 use super::control::control_kind;
 use super::expr::{is_database, second_statement};
-use super::library::{Method, Takes, asked, gives, is_asked, library};
+use super::library::{Method, Takes, asked, gives, is_asked, kinds_with, library};
 use super::personal::{personal_access, personal_of};
 use super::program::{Program, WindowName};
-use super::pure::pure_reads;
+use super::pure::{comes_back, pure_reads, rounds};
 use super::replica::replica_record;
+use super::through::{leaving, picks};
 use super::types::{
-    ANY_SOURCE, KINDS, Marks, Ty, TyKind, Whose, each, fits, is_kind, join, mixed_source, show, show_marked, unpersonal,
+    ANY_SOURCE, KINDS, Marks, Ty, TyKind, Whose, each, fits, is_kind, join, mixed_source, show, show_marked,
+    unnumbered, unpersonal,
 };
 use super::value_kind::type_of;
 use super::walk::{
-    any_stmt, children, each_stmt, each_ui, inner_blocks, inner_uis_mut, walk_expr, walk_stmts, walk_ui,
+    any_stmt, children, each_stmt, each_ui, inner_blocks, inner_uis_mut, values_of, walk_expr, walk_stmts, walk_ui,
 };
 use crate::bounds::FOR_ITEMS_MOST;
 use crate::errors::suggest::{did_you_mean, slip, slip_in_file};
 use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    self, Action, Aggregate, El, Expr, ExprKind, Form, ItemKind, ModelKind, Param, Part, Path, Pattern, SType, Source,
-    Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
+    self, Action, Aggregate, El, Expr, ExprKind, FUNCTION, Form, ItemKind, ModelKind, Param, Part, Path, Pattern,
+    SType, Source, Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
 };
 use crate::syntax::show::{is_held, show_expr, show_type, show_written};
 use crate::value::Value;
 use crate::value::number::{DIGITS, NUMBERS, Number, ROUNDINGS, Width, an};
 use crate::value::time::{Date, UNITS};
 use crate::zones::Zone;
+use lines::{Gives, Lines, Wanted};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+
+mod lines;
 
 fn number(kind: Number) -> Ty {
     Ty::of(TyKind::Number(kind))
@@ -133,6 +138,10 @@ fn is_literal(e: &Expr) -> bool {
         }
         ExprKind::Some(value) | ExprKind::Ok(value) | ExprKind::Err(value) => is_literal(value),
         ExprKind::Match(one) => is_literal(&one.body),
+        ExprKind::Block(lines) => {
+            let values = values_of(lines);
+            !values.is_empty() && values.into_iter().all(is_literal)
+        }
         ExprKind::List(items) => items.iter().all(is_literal),
         ExprKind::Tuple(items) => items.iter().any(is_literal),
         ExprKind::Entries(entries) => {
@@ -278,7 +287,8 @@ fn widest(kinds: &[Ty]) -> Option<Ty> {
             | (TyKind::Tuple(_), TyKind::Tuple(_))
             | (TyKind::Map(..), TyKind::Map(..))
             | (TyKind::Result(..), TyKind::Result(..))
-            | (TyKind::Set(_), TyKind::Set(_)) => each(a, b, wide),
+            | (TyKind::Set(_), TyKind::Set(_))
+            | (TyKind::Func(..), TyKind::Func(..)) => each(a, b, wide),
             _ => join(a, b),
         }
     }
@@ -301,19 +311,33 @@ fn shared_marks(prog: &Program) -> HashMap<String, Marks> {
 
 // The names a body may read, each with its kind. Its own names, in the order they were given, come first; below them
 // are the names the server gives, then the shared state, then, in a test, the names of the effects. Those below are
-// the checker's, made once and read where they are: a body is never given a copy of the whole state.
-#[derive(Clone, Default)]
-struct Scope {
+// the checker's, made once and read where they are: a body is never given a copy of the whole state, and a block inside
+// it has its own names over those of the block around it, which it reads where they are too.
+#[derive(Default)]
+struct Scope<'up> {
+    around: Option<&'up Scope<'up>>,
     own: Ordered<Ty>,
     globals: Option<Rc<Ordered<Ty>>>,
     shared: Option<Rc<Ordered<Ty>>>,
     effects: Option<Rc<Ordered<Ty>>>,
 }
 
-impl Scope {
+impl Scope<'_> {
+    // The names of a block inside this one.
+    fn inner(&self) -> Scope<'_> {
+        let Scope { globals, shared, effects, .. } = self;
+        let (globals, shared, effects) = (globals.clone(), shared.clone(), effects.clone());
+        Scope { around: Some(self), own: Ordered::default(), globals, shared, effects }
+    }
+
+    // This one and each around it, from the innermost.
+    fn blocks(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |scope| scope.around)
+    }
+
     fn get(&self, name: &str) -> Option<&Ty> {
-        self.own
-            .get(name)
+        self.blocks()
+            .find_map(|scope| scope.own.get(name))
             .or_else(|| self.globals.as_ref().and_then(|globals| globals.get(name)))
             .or_else(|| self.shared.as_ref().and_then(|shared| shared.get(name)))
             .or_else(|| self.effects.as_ref().and_then(|effects| effects.get(name)))
@@ -329,7 +353,7 @@ impl Scope {
 
     // Whether a name is the shared state itself, and not a local or a name the server gives of the same spelling.
     fn is_shared(&self, name: &str) -> bool {
-        !self.own.contains(name)
+        !self.blocks().any(|scope| scope.own.contains(name))
             && !self.globals.as_ref().is_some_and(|globals| globals.contains(name))
             && self.shared.as_ref().is_some_and(|shared| shared.contains(name))
     }
@@ -337,8 +361,11 @@ impl Scope {
     // Every name, each once: the shared state first, then the names the server gives, a body's own, and the effects.
     fn keys(&self) -> Vec<&str> {
         let mut seen: HashSet<&str> = HashSet::new();
-        let layers = [self.shared.as_deref(), self.globals.as_deref(), Some(&self.own), self.effects.as_deref()];
-        layers.into_iter().flatten().flat_map(Ordered::keys).filter(|name| seen.insert(name)).collect()
+        let mut own: Vec<&Ordered<Ty>> = self.blocks().map(|scope| &scope.own).collect();
+        own.reverse();
+        let below = [self.shared.as_deref(), self.globals.as_deref()].into_iter().flatten();
+        let layers = below.chain(own).chain(self.effects.as_deref());
+        layers.flat_map(Ordered::keys).filter(|name| seen.insert(name)).collect()
     }
 }
 
@@ -438,8 +465,11 @@ struct Checker<'a> {
     given_actions: HashSet<String>,
     // What an effect gives to a window name with `=`, checked when every screen has said what it keeps.
     assigns: Vec<(String, Ty, &'a Expr, String)>,
-    // The pures being typed, so that one that calls itself, which does not compile, does not type itself again.
-    typing: HashSet<String>,
+    // What the body of each pure is made from. Those that call one another are typed together, each with what is known
+    // of the others so far, until nothing more is.
+    made_from: HashMap<String, Marks>,
+    // The place among `rounds` of each pure.
+    round_of: HashMap<&'a str, usize>,
     // What each step of a migration made, by its place among the items.
     shapes: HashMap<usize, Option<Ordered<Ty>>>,
     types: HashMap<u32, Ty>,
@@ -456,12 +486,17 @@ struct Checker<'a> {
     written: HashSet<String>,
     // Whether this reads the program only to learn kinds, and says nothing.
     quiet: bool,
-    // What the pure or the effect being read gives, by its name, which `?` ends early, and none of the kind when
-    // it says none; none where there is nothing to end.
-    gives: Option<(String, Option<Ty>)>,
+    // What the pure, the function, or the effect being read gives, which `?` and `return` end early; none where there is
+    // nothing to end.
+    gives: Option<Gives<'a>>,
+    // The lines being read, and what is known of what they hold.
+    lines: Lines,
+    // The kind each function written in the program is asked to be, by its expression, where its place says it.
+    asked: HashMap<u32, Ty>,
     // The `if`s a `match` is written as, whose branches are its cases.
     case_ifs: HashSet<u32>,
-    // Whether the body of a fold is read only for the kind it goes on with, which says nothing: it is read again.
+    // Whether what is read is read only for what it is made of, the body of a fold or the lines of a block, which says
+    // nothing: it is read again.
     probing: bool,
 }
 
@@ -498,7 +533,10 @@ impl<'a> Checker<'a> {
             owns: Ordered::default(),
             given_actions: HashSet::new(),
             assigns: Vec::new(),
-            typing: HashSet::new(),
+            made_from: HashMap::new(),
+            round_of: (rounds(prog).iter().enumerate())
+                .flat_map(|(at, round)| round.iter().map(move |name| (name.as_str(), at)))
+                .collect(),
             shapes: HashMap::new(),
             types: HashMap::new(),
             windows: Ordered::default(),
@@ -509,6 +547,8 @@ impl<'a> Checker<'a> {
             written: HashSet::new(),
             quiet: false,
             gives: None,
+            lines: Lines::default(),
+            asked: HashMap::new(),
             case_ifs: HashSet::new(),
             probing: false,
         }
@@ -535,8 +575,7 @@ impl<'a> Checker<'a> {
             self.flow(prog.flow(name).expect("a flow"));
         }
         for name in prog.pures.keys() {
-            self.at = format!("pure {name}");
-            self.pure(prog.pure(name).expect("a pure"));
+            self.pure_marks(name);
         }
         for name in prog.effects.keys() {
             self.at = format!("effect {name}");
@@ -840,7 +879,7 @@ impl<'a> Checker<'a> {
         }
         // How many kinds it holds: two for a map, one for the other kinds that hold something, and none for the rest.
         let takes = match ty.name.as_str() {
-            TUPLE => ty.args.len(),
+            TUPLE | FUNCTION => ty.args.len(),
             "Map" | "Result" => 2,
             "Money" | "List" | "Option" | "Personal" | "Replica" | "Set" => 1,
             _ => 0,
@@ -871,6 +910,16 @@ impl<'a> Checker<'a> {
             "Zoned" => return Ty::of(TyKind::Zoned),
             "Bytes" => return Ty::of(TyKind::Bytes),
             TUPLE => return Ty::of(TyKind::Tuple(ty.args.iter().map(|arg| self.declared(arg)).collect())),
+            FUNCTION => {
+                if !self.silent() && self.bare.insert(place(&ty.span)) {
+                    self.err(
+                        &ty.span,
+                        "a function is not kept, and is not sent",
+                        Some("a pure takes one and gives one: pure twice(f: pure(Int) -> Int, n: Int) -> Int { f(f(n)) }".into()),
+                    );
+                }
+                return Ty::any();
+            }
             "Set" => {
                 let of = arg(self);
                 self.key_kind(&of, &ty.span);
@@ -934,6 +983,14 @@ impl<'a> Checker<'a> {
             prog.records.keys().chain(prog.enums.keys()).chain(prog.messages.keys()).chain(KINDS).chain(NUMBERS);
         self.err_name(&ty.span, format!("unknown type {}", ty.name), &ty.name, names);
         Ty::any()
+    }
+
+    // The kind of what a pure or a function is given or gives, or of what a `var` holds: a function's too.
+    fn taken(&mut self, ty: &SType) -> Ty {
+        let Some((gives, takes)) = ty.args.split_last().filter(|_| ty.name == FUNCTION) else {
+            return self.declared(ty);
+        };
+        Ty::func(takes.iter().map(|arg| self.taken(arg)).collect(), self.taken(gives))
     }
 
     // A key of a map, and what a set holds, is a value equal or not to another whole.
@@ -1180,12 +1237,12 @@ impl<'a> Checker<'a> {
     }
 
     // The shared state, which every body may read.
-    fn state(&self) -> Scope {
+    fn state(&self) -> Scope<'static> {
         Scope { shared: Some(Rc::clone(&self.shared)), ..Scope::default() }
     }
 
     // What every body of a call may read: the shared state, and the names the server gives.
-    fn globals(&self) -> Scope {
+    fn globals(&self) -> Scope<'static> {
         Scope { globals: Some(Rc::clone(&self.globals)), ..self.state() }
     }
 
@@ -1211,7 +1268,7 @@ impl<'a> Checker<'a> {
     }
 
     // A row's own fields, which a view's or a message's `allow` names.
-    fn row_scope(&mut self, record: &str) -> Scope {
+    fn row_scope(&mut self, record: &str) -> Scope<'static> {
         let mut scope = self.globals();
         if let Some(record) = self.prog.record(record) {
             for field in &record.fields {
@@ -1228,18 +1285,22 @@ impl<'a> Checker<'a> {
         if field.personal.is_some() { t.personal(Whose::Other) } else { t }
     }
 
-    fn param_scope(&mut self, params: &[Param], scope: &Scope) -> Scope {
-        let mut next = scope.clone();
+    fn param_scope(&mut self, params: &[Param], scope: Scope<'static>) -> Scope<'static> {
+        self.params_in(params, scope, false)
+    }
+
+    // The same of a pure's, which may be functions.
+    fn params_in(&mut self, params: &[Param], mut scope: Scope<'static>, functions: bool) -> Scope<'static> {
         for param in params {
-            let t = self.declared(&param.ty);
+            let t = if functions { self.taken(&param.ty) } else { self.declared(&param.ty) };
             // `personal x of caller` is the caller's own, and of any other parameter someone else's.
             let t = match &param.personal {
                 Some(of) => t.personal(if of == "caller" { Whose::Own } else { Whose::Other }),
                 None => t,
             };
-            next.set(param.name.clone(), t);
+            scope.set(param.name.clone(), t);
         }
-        next
+        scope
     }
 }
 
@@ -1442,8 +1503,7 @@ impl<'a> Checker<'a> {
         let prog = self.prog;
         let Some(where_) = &flow.where_ else { return };
         let record = prog.view(&flow.view).and_then(|view| prog.record(&view.of));
-        let globals = self.globals();
-        let mut scope = self.param_scope(&flow.params, &globals);
+        let mut scope = self.param_scope(&flow.params, self.globals());
         if let Some(record) = record {
             // A row's own fields are what the condition names. The caller and the parameters stay what they are.
             for field in &record.fields {
@@ -1457,43 +1517,62 @@ impl<'a> Checker<'a> {
     }
 
     fn pure(&mut self, pure: &'a ast::Pure) {
-        if self.types.contains_key(&pure.body.id) {
-            return;
-        }
-        self.typing.insert(pure.name.clone());
         // A pure reads its arguments and the shared state, wherever it is called: what a call or a window has besides,
         // the caller, the clock, a secret, is given to it as an argument.
-        let state = self.state();
-        let mut scope = self.param_scope(&pure.params, &state);
-        let want = self.declared(&pure.ret);
-        let outer = self.gives.replace((pure.name.clone(), Some(want.clone())));
+        let mut scope = self.params_in(&pure.params, self.state(), true);
+        let want = self.taken(&pure.ret);
+        self.gives = Some(Gives { name: pure.name.clone(), kind: Wanted::Said(want.clone()), effect: false });
+        self.ask(&pure.body, &want);
         let got = self.expr(&pure.body, &mut scope);
-        self.gives = outer;
-        self.typing.remove(&pure.name);
-        let got = self.settle(&pure.body, got, &want);
+        self.gives = None;
+        let got = self.given(&pure.name, &pure.body, got, &want);
         self.bare_result(&pure.ret, Some(&got));
-        if !fits(&got, &want) {
-            self.err(
-                &pure.body.span,
-                format!("{} returns {}, found {}", pure.name, show(&want), show(&got)),
-                turned(&got, &want),
-            );
-        }
     }
 
-    // What a pure's body is made from, the pure typed first when it has not been.
+    // What a pure's body is made from, the pure typed first when it has not been, with those it calls back.
     fn pure_marks(&mut self, name: &str) -> Marks {
-        let pure = self.prog.pure(name).expect("a pure");
-        if !self.types.contains_key(&pure.body.id) && !self.typing.contains(name) {
-            // It is read as itself, and not as a part of the body that calls it: once, with what it says kept.
-            let at = std::mem::replace(&mut self.at, format!("pure {name}"));
-            let asserting = std::mem::replace(&mut self.asserting, false);
-            let probing = std::mem::replace(&mut self.probing, false);
-            let unsaid = self.unsaid.take();
-            self.pure(pure);
-            (self.at, self.asserting, self.probing, self.unsaid) = (at, asserting, probing, unsaid);
+        if let Some(known) = self.made_from.get(name) {
+            return known.clone();
         }
-        self.types.get(&pure.body.id).map(|t| t.marks.clone()).unwrap_or_default()
+        let prog = self.prog;
+        let round = &rounds(prog)[self.round_of[name]];
+        // Each is read as itself, and not as a part of the body that calls it: once, with what it says kept.
+        let at = std::mem::take(&mut self.at);
+        let asserting = std::mem::replace(&mut self.asserting, false);
+        let probing = std::mem::replace(&mut self.probing, true);
+        let unsaid = self.unsaid.take();
+        let gives = self.gives.take();
+        let lines = std::mem::take(&mut self.lines);
+        let let_call = self.let_call.take();
+        let mut more = comes_back(prog, round);
+        if more {
+            self.made_from.extend(round.iter().map(|one| (one.clone(), Marks::default())));
+        }
+        while more {
+            more = false;
+            for one in round {
+                more |= self.pure_body(one);
+            }
+        }
+        self.probing = false;
+        for one in round {
+            self.pure_body(one);
+        }
+        (self.at, self.asserting, self.probing, self.unsaid) = (at, asserting, probing, unsaid);
+        (self.gives, self.lines, self.let_call) = (gives, lines, let_call);
+        self.made_from[name].clone()
+    }
+
+    // Reads a pure. Whether its body is made from more than was known.
+    fn pure_body(&mut self, name: &str) -> bool {
+        let pure = self.prog.pure(name).expect("a pure");
+        self.at = format!("pure {name}");
+        self.pure(pure);
+        let mut from = Marks::default();
+        for part in std::iter::once(&pure.body).chain(leaving(&pure.body)) {
+            from.add(&self.came(part));
+        }
+        self.made_from.insert(name.to_string(), from.clone()).as_ref() != Some(&from)
     }
 
     // An effect's body, and the first result it gives, which is what it gives when it says no kind.
@@ -1509,13 +1588,13 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        let globals = self.globals();
-        let mut scope = self.param_scope(&effect.params, &globals);
+        let mut scope = self.param_scope(&effect.params, self.globals());
         // `now` is the time of the event the effect makes, so a replay reads the same one.
         scope.set("now", time());
         let mut ctx = Ctx { effect: Some(effect), result: None };
         let want = effect.ret.as_ref().map(|ret| self.declared(ret));
-        self.gives = Some((effect.name.clone(), want.clone()));
+        let kind = want.clone().map_or(Wanted::Nothing, Wanted::Said);
+        self.gives = Some(Gives { name: effect.name.clone(), kind, effect: true });
         self.stmts(&effect.body, &mut scope, &mut ctx);
         self.gives = None;
         if let Some(ret) = &effect.ret {
@@ -1547,7 +1626,7 @@ impl<'a> Checker<'a> {
         if places.is_empty() || self.silent() || !self.bare.insert(place(&ret.span)) {
             return;
         }
-        let whole = filled(ret, got);
+        let whole = filled(ret, got).map(|ret| show_type(&ret));
         for (written, known) in places {
             let message = format!("{0} says what it holds, {0}[...]", written.name);
             match known {
@@ -1611,7 +1690,7 @@ impl<'a> Checker<'a> {
 
     // What a step reads: what the step before it made, or, for the first, what it says it reads. A first step that says
     // nothing has each name it reads gathered, and said at its end.
-    fn step_scope(&mut self, index: usize, item: &ast::Migrate) -> Scope {
+    fn step_scope(&mut self, index: usize, item: &ast::Migrate) -> Scope<'static> {
         let mut scope = Scope::default();
         let span = self.prog.span(index).clone();
         let before = self.step_before(item);
@@ -1679,7 +1758,7 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        self.param_scope(reads, &scope)
+        self.param_scope(reads, scope)
     }
 
     // The names a first step read without saying them, said at the step.
@@ -1847,9 +1926,11 @@ impl<'a> Checker<'a> {
                 }
             }
             StmtKind::Let { name, expr } => {
-                // `let x = effect(...)` is a call of an effect on a line of its own, which gives its result.
+                // `let x = effect(...)` is a call of an effect on a line of its own, which gives its result; the lines of a
+                // value call none.
                 if let ExprKind::Call { name: called, .. } = &expr.kind
                     && prog.effects.contains(called)
+                    && !self.in_a_value()
                 {
                     self.let_call = Some(expr.id);
                 }
@@ -1912,10 +1993,10 @@ impl<'a> Checker<'a> {
             }
             StmtKind::If { cond, then, els } => {
                 self.condition(cond, scope);
-                let mut inner = scope.clone();
+                let mut inner = scope.inner();
                 self.bind_pattern(cond, &mut inner);
                 self.stmts(then, &mut inner, ctx);
-                self.stmts(els, &mut scope.clone(), ctx);
+                self.stmts(els, &mut scope.inner(), ctx);
             }
             StmtKind::For { item, list, limit, body } => {
                 let t = self.expr(list, scope);
@@ -1930,7 +2011,7 @@ impl<'a> Checker<'a> {
                         Some(format!("for {item} in {} limit {clamped} {{ ... }}", show_expr(list))),
                     );
                 }
-                let mut inner = scope.clone();
+                let mut inner = scope.inner();
                 let each = match &t.kind {
                     TyKind::List(of) => of.with_marks([&t.marks]),
                     _ => Ty::any(),
@@ -1952,7 +2033,7 @@ impl<'a> Checker<'a> {
                 }
             }
             StmtKind::At { body, .. } | StmtKind::QueueFull { body, .. } | StmtKind::GateCall { body, .. } => {
-                self.stmts(body, &mut scope.clone(), ctx);
+                self.stmts(body, &mut scope.inner(), ctx);
             }
             StmtKind::Result(expr) => {
                 let mut got = self.expr(expr, scope);
@@ -2005,6 +2086,12 @@ impl<'a> Checker<'a> {
                 }
             }
             StmtKind::Unmatched | StmtKind::Close(_) | StmtKind::ExpectFailure(_) | StmtKind::ExpectReject(_) => {}
+            StmtKind::Var { .. }
+            | StmtKind::Each { .. }
+            | StmtKind::While { .. }
+            | StmtKind::Return(_)
+            | StmtKind::Break
+            | StmtKind::Continue => unreachable!("a line of a block that gives a value"),
         }
     }
 
@@ -2308,6 +2395,7 @@ impl<'a> Checker<'a> {
         let params: Vec<&Param> = all.iter().filter(|param| !param.secret).collect();
         if args.len() != params.len() {
             for arg in args {
+                self.ask(arg, &Ty::any());
                 self.expr(arg, scope);
             }
             let word = if params.len() == 1 { "argument" } else { "arguments" };
@@ -2316,8 +2404,9 @@ impl<'a> Checker<'a> {
         }
         let effect = self.prog.effects.contains(name);
         for (param, arg) in params.into_iter().zip(args) {
+            let want = if effect { self.declared(&param.ty) } else { self.taken(&param.ty) };
+            self.ask(arg, &want);
             let got = self.expr(arg, scope);
-            let want = self.declared(&param.ty);
             let got = self.settle(arg, got, &want);
             if !fits(&got, &want) {
                 self.err(
@@ -2403,11 +2492,14 @@ impl<'a> Checker<'a> {
         let prog = self.prog;
         self.found.lifted.remove(&e.id);
         let t = self.kind_of(e, scope);
-        // A value made from others came from what they came from, and a pure's from what it reads too.
-        let mut from: Vec<Marks> = children(e)
-            .iter()
-            .map(|child| self.types.get(&child.id).map(|t| t.marks.clone()).unwrap_or_default())
-            .collect();
+        // A value made from others came from what they came from, and a pure's from what it reads too; that of lines from
+        // what they give, and a function's from all it may give.
+        let parts = match &e.kind {
+            ExprKind::Block(lines) => picks(lines),
+            ExprKind::Lambda(it) => std::iter::once(&it.body).chain(leaving(&it.body)).collect(),
+            _ => children(e),
+        };
+        let mut from: Vec<Marks> = parts.into_iter().map(|part| self.came(part)).collect();
         // What a record holds in a person's field is theirs there, and the record itself is no one's: it is read, shown,
         // and forgotten by its fields.
         if let ExprKind::Record { name, fields } = &e.kind {
@@ -2455,6 +2547,11 @@ impl<'a> Checker<'a> {
                     if matches!(t.kind, TyKind::Rec(_)) { "show one of its fields" } else { "show one of its values" };
                 self.err(&e.span, format!("a text shows a value, and this is {}", show(&t)), Some(help.into()));
             }
+            TyKind::Func(..) => self.err(
+                &e.span,
+                format!("a text shows a value, and this is {}", show(&t)),
+                Some("call it, and show what it gives".into()),
+            ),
             TyKind::Secret => self.err(&e.span, "a secret is never shown", None),
             _ => {}
         }
@@ -2464,6 +2561,7 @@ impl<'a> Checker<'a> {
     fn kind_of(&mut self, e: &'a Expr, scope: &mut Scope) -> Ty {
         let prog = self.prog;
         match &e.kind {
+            ExprKind::Int(_) | ExprKind::Literal(_) if self.numbers_are_open() => Ty::any(),
             ExprKind::Int(_) => {
                 self.found.number.remove(&e.id);
                 int()
@@ -2508,7 +2606,7 @@ impl<'a> Checker<'a> {
             ExprKind::Unmatched => Ty::any(),
             ExprKind::Match(one) => {
                 let t = self.expr(&one.of, scope);
-                let mut inner = scope.clone();
+                let mut inner = scope.inner();
                 let known = self.cases(&t, &one.cases, &e.span);
                 let held = match (&one.held, &one.of.kind) {
                     (Some(held), _) => Some(held),
@@ -2677,10 +2775,12 @@ impl<'a> Checker<'a> {
             ExprKind::Is { a, pattern } => self.is_test(e, a, pattern, scope),
             ExprKind::If { cond, then, els } => {
                 self.condition(cond, scope);
-                let mut inner = scope.clone();
+                let mut inner = scope.inner();
                 self.bind_pattern(cond, &mut inner);
+                self.under(cond);
                 let a = self.expr(then, &mut inner);
                 let b = self.expr(els, scope);
+                self.past();
                 let (a, b) = self.settle_both((then, &a), (els, &b));
                 join(&a, &b).unwrap_or_else(|| {
                     let what = if self.case_ifs.contains(&e.id) { "cases of a match" } else { "branches of an if" };
@@ -2692,26 +2792,34 @@ impl<'a> Checker<'a> {
                 let t = self.expr(list, scope);
                 let mut start = self.expr(init, scope);
                 let each = self.item_of(&t, &list.span);
-                let mut inner = scope.clone();
+                let mut inner = scope.inner();
                 inner.set(item.clone(), each);
-                // A number written as the start is of the kind the body goes on with, which is read once for it alone.
-                if is_literal(init) {
-                    inner.set(acc.clone(), Ty::any());
+                self.ask(body, &start);
+                // In lines read until nothing more is known of what they hold, what a fold carries is one of those.
+                if self.lines.are_settled() {
+                    start = self.starts(acc, init, start, None);
+                } else {
+                    // A number written as the start is of the kind the body goes on with, and what is carried came from
+                    // what the body is made from too: it is read once for these alone.
+                    let written = is_literal(init);
+                    inner.set(acc.clone(), if written { unnumbered(&start) } else { start.clone() });
                     let probing = std::mem::replace(&mut self.probing, true);
                     let goes = self.expr(body, &mut inner);
                     self.probing = probing;
+                    if written && !is_literal(body) {
+                        start = self.settle(init, start, &goes);
+                    }
+                    start = start.with_marks([&goes.marks]);
                     // Read for a fold around this one, which only asks what it goes on with, so folds in folds are read
                     // as often as they are deep and not twice for each.
                     if probing {
                         return refine(&goes, &start).unwrap_or(start);
                     }
-                    if !is_literal(body) {
-                        start = self.settle(init, start, &goes);
-                    }
                 }
                 inner.set(acc.clone(), start.clone());
                 let got = self.expr(body, &mut inner);
                 let got = self.settle(body, got, &start);
+                self.put(acc, &got);
                 if !fits(&got, &start) && !fits(&start, &got) {
                     self.err(
                         &body.span,
@@ -2729,6 +2837,14 @@ impl<'a> Checker<'a> {
             ExprKind::Call { name, args, in_, .. } => self.call(e, name, args, in_.as_deref(), scope),
             ExprKind::Preview { name, args } => self.pure_call(name, args, scope, &e.span),
             ExprKind::Method { .. } => self.method(e, scope),
+            ExprKind::Block(lines) => self.block(lines, scope),
+            ExprKind::Lambda(it) => self.function(e, it, scope),
+            ExprKind::Apply { of, args } => self.apply(e, of, args, scope),
+            ExprKind::Range { from, to } => {
+                self.need(from, scope, &int());
+                self.need(to, scope, &int());
+                Ty::list(int())
+            }
         }
     }
 
@@ -2760,7 +2876,12 @@ impl<'a> Checker<'a> {
     // The one kind of values side by side, of a list, or of the keys or the values of a map: the numbers written among
     // them are of the kind of the first that is not one written.
     fn of_one(&mut self, items: &[&'a Expr], what: &str, scope: &mut Scope) -> Ty {
-        let given: Vec<Ty> = items.iter().map(|x| self.expr(x, scope)).collect();
+        let given = items.iter().map(|x| self.expr(x, scope)).collect();
+        self.united(items, given, what)
+    }
+
+    // The same of values that have been read.
+    fn united(&mut self, items: &[&'a Expr], given: Vec<Ty>, what: &str) -> Ty {
         // What those not written share, and then what takes those written with it.
         let known = items.iter().zip(&given).filter(|(x, _)| !is_literal(x));
         let known = known.fold(Ty::any(), |all, (_, t)| join(&all, t).unwrap_or(all));
@@ -2770,17 +2891,23 @@ impl<'a> Checker<'a> {
             Some(given.iter().fold(known, |all, t| join(&all, t).unwrap_or(all)))
         };
         let mut of = Ty::any();
+        let mut wrong = false;
         for (x, t) in items.iter().zip(given) {
             let t = match &kind {
                 Some(kind) => self.settle(x, t, kind),
                 None => t,
             };
-            match join(&of, &t) {
-                Some(joined) => of = joined,
-                None => self.err(&x.span, format!("{what} {}, found {}", show(&of), show(&t)), None),
+            if let Some(joined) = join(&of, &t) {
+                of = joined;
+                continue;
             }
+            let (at, t) = self.wrong_end(x, &t, |t| join(&of, t).is_some());
+            let message = format!("{what} {}, found {}", show(&of), show(t));
+            self.err(&at.span, message, None);
+            wrong = true;
         }
-        of
+        // Of more than one kind, which was said, they are of any for what reads them, which is no second mistake.
+        if wrong { Ty::any() } else { of }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2797,7 +2924,7 @@ impl<'a> Checker<'a> {
         scope: &mut Scope,
     ) -> Ty {
         let t = self.expr(list, scope);
-        let mut inner = scope.clone();
+        let mut inner = scope.inner();
         let each = self.item_of(&t, &list.span);
         inner.set(item, each);
         let got = self.expr(body, &mut inner);
@@ -3095,10 +3222,16 @@ impl<'a> Checker<'a> {
     fn binop(&mut self, e: &'a Expr, op: &str, left: &'a Expr, right: &'a Expr, scope: &mut Scope) -> Ty {
         let prog = self.prog;
         let a = self.expr(left, scope);
-        let b = if op == "and" {
-            let mut inner = scope.clone();
-            self.bind_pattern(left, &mut inner);
-            self.expr(right, &mut inner)
+        let b = if op == "and" || op == "or" {
+            // The right side is worked out by what the left one says.
+            let mut inner = scope.inner();
+            if op == "and" {
+                self.bind_pattern(left, &mut inner);
+            }
+            self.under(left);
+            let b = self.expr(right, &mut inner);
+            self.past();
+            b
         } else {
             self.expr(right, scope)
         };
@@ -3181,6 +3314,10 @@ impl<'a> Checker<'a> {
             }
             return match &known.kind {
                 TyKind::Number(_) if (op == "<<" || op == ">>") && a.is_any() => Ty::any(),
+                // A number written beside what a fold carries, whose kind is not known yet, is of it.
+                TyKind::Number(_) if self.asks_what_goes_on() && is_literal(if a.is_any() { right } else { left }) => {
+                    Ty::any()
+                }
                 TyKind::Number(_) | TyKind::Text | TyKind::Money(_) => known.clone(),
                 _ => Ty::any(),
             };
@@ -3369,6 +3506,7 @@ impl<'a> Checker<'a> {
                 | ExprKind::Entries(_)
                 | ExprKind::If { .. }
                 | ExprKind::Match(_)
+                | ExprKind::Block(_)
         );
         if !holds && !is_literal(e) {
             return got;
@@ -3389,6 +3527,16 @@ impl<'a> Checker<'a> {
             (ExprKind::Match(one), _) => {
                 let of = self.types.get(&one.body.id).cloned().unwrap_or_else(Ty::any);
                 self.settle(&one.body, of, want).kind
+            }
+            (ExprKind::Block(lines), _) => {
+                let mut all = Ty::any();
+                for value in values_of(lines) {
+                    let kind = self.types.get(&value.id).cloned().unwrap_or_else(Ty::any);
+                    let kind = self.settle(value, kind, want);
+                    let Some(joined) = join(&all, &kind) else { return got };
+                    all = joined;
+                }
+                all.kind
             }
             (ExprKind::List(items), TyKind::List(of)) => {
                 let mut all = Ty::any();
@@ -3627,7 +3775,7 @@ impl<'a> Checker<'a> {
     fn ended(&mut self, e: &Expr, value: &Expr, of: &Ty) -> Ty {
         let shown = show_expr(value);
         let held = of.holds().first().map_or_else(Ty::any, |held| (*held).clone());
-        let Some((name, gives)) = self.gives.clone() else {
+        let Some(Gives { name, kind, .. }) = &mut self.gives else {
             self.err(
                 &e.span,
                 "? ends the pure or the effect it is in, and there is none here to end",
@@ -3635,9 +3783,27 @@ impl<'a> Checker<'a> {
             );
             return held;
         };
-        let said =
-            gives.as_ref().map_or_else(|| format!("{name} says no result"), |t| format!("{name} gives {}", show(t)));
-        let gives = gives.map(|gives| gives.kind);
+        let name = name.clone();
+        let (said, gives) = match kind {
+            Wanted::Said(t) => (format!("{name} gives {}", show(t)), Some(t.kind.clone())),
+            Wanted::Nothing => (format!("{name} says no result"), None),
+            // What nothing says the kind of gives what each `?` in it does.
+            Wanted::Open { tried, .. } => {
+                let one = match &of.kind {
+                    TyKind::Opt(_) => Ty::opt(Ty::any()),
+                    TyKind::Result(_, err) => Ty::result(Ty::any(), (**err).clone()),
+                    _ => Ty::any(),
+                };
+                let said = format!("another ? ends it with {}", show(tried));
+                (
+                    said,
+                    join(tried, &one).map_or(Some(tried.kind.clone()), |both| {
+                        *tried = both;
+                        Some(tried.kind.clone())
+                    }),
+                )
+            }
+        };
         match &of.kind {
             TyKind::Any => {}
             TyKind::Opt(_) if matches!(gives, Some(TyKind::Any | TyKind::Opt(_))) => {}
@@ -3790,10 +3956,15 @@ impl<'a> Checker<'a> {
         if let Some(effect) = prog.effect(name) {
             // An effect runs as a line, which commits or not; inside an expression it would run in the middle of one.
             if self.let_call != Some(e.id) {
+                let (reason, help) = if self.in_a_value() {
+                    ("a value calls none", "in the effect, on a line before the value")
+                } else {
+                    ("it is called on a line of its own", "and use x")
+                };
                 self.err(
                     &e.span,
-                    format!("{name} is an effect, and it is called on a line of its own"),
-                    Some(format!("let x = {name}(...), and use x")),
+                    format!("{name} is an effect, and {reason}"),
+                    Some(format!("let x = {name}(...), {help}")),
                 );
             }
             self.call_args(name, &effect.params, args, scope, &e.span);
@@ -3806,6 +3977,7 @@ impl<'a> Checker<'a> {
         let prog = self.prog;
         let Some(pure) = prog.pure(name) else {
             for arg in args {
+                self.ask(arg, &Ty::any());
                 self.expr(arg, scope);
             }
             if let Some(help) = foreign::method(name) {
@@ -3816,7 +3988,7 @@ impl<'a> Checker<'a> {
             return Ty::any();
         };
         self.call_args(name, &pure.params, args, scope, span);
-        self.declared(&pure.ret)
+        self.taken(&pure.ret)
     }
 }
 
@@ -4189,8 +4361,17 @@ impl<'a> Checker<'a> {
             self.expr(sql, scope);
             self.sql_params(params, scope);
         }
-        let mut given: Vec<Ty> =
-            if query { Vec::new() } else { args.iter().map(|arg| self.expr(arg, scope)).collect() };
+        let methods = if t.is_any() { None } else { library(&t.kind) };
+        let method = methods.and_then(|all| all.iter().find(|(one, _, _)| one == name));
+        let mut given: Vec<Ty> = Vec::new();
+        for (at, arg) in args.iter().enumerate().filter(|_| !query) {
+            let takes = method.and_then(|(_, takes, _)| takes.get(at)?.kind(&t));
+            self.ask(arg, &takes.unwrap_or_else(Ty::any));
+            // What an Option or a Result has instead is worked out when it holds nothing.
+            self.under(recv);
+            given.push(self.expr(arg, scope));
+            self.past();
+        }
         let outside = if secret {
             recv_name.and_then(|n| prog.secret(n)).filter(|one| matches!(one.source, Source::Model | Source::Http))
         } else {
@@ -4256,8 +4437,7 @@ impl<'a> Checker<'a> {
         {
             return self.instead(e, name, &t, args, &given);
         }
-        let methods = if t.is_any() { None } else { library(&t.kind) };
-        if let Some(method) = methods.and_then(|all| all.iter().find(|(one, _, _)| one == name)) {
+        if let Some(method) = method {
             self.asked_with(e, Some(recv), &t, method, args, &mut given);
             // A value put in a map or a set that says nothing yet says what it holds.
             if name == "with" && holds_any(&t) {
@@ -4276,8 +4456,10 @@ impl<'a> Checker<'a> {
         }
         let names: Vec<&str> = methods.map(|all| all.iter().map(|(one, _, _)| *one).collect()).unwrap_or_default();
         let shown = show(&t);
-        // A slip of the keys in a method has the edit; otherwise the help lists the methods of the kind.
-        let near = if names.is_empty() {
+        // What another kind has is no slip of the keys, and one of those has the edit; otherwise the help lists the methods
+        // of the kind.
+        let others = kinds_with(name);
+        let near = if names.is_empty() || !others.is_empty() {
             crate::errors::suggest::Slip::default()
         } else {
             slip(&e.span, name, names.iter().copied())
@@ -4287,7 +4469,10 @@ impl<'a> Checker<'a> {
         if names.is_empty() {
             self.err(&e.span, format!("{shown} has no methods"), ours.map(str::to_string));
         } else if near.replace.is_empty() {
-            let has = format!("the methods of {shown} are {}", names.join(", "));
+            let mut has = format!("the methods of {shown} are {}", names.join(", "));
+            if !others.is_empty() {
+                has = format!("{name} is a method of {}; {has}", others.join(", "));
+            }
             let help = ours.map_or_else(|| has.clone(), |ours| format!("{ours}; {has}"));
             self.err(&e.span, format!("{shown} has no method {name}"), Some(help));
         } else {
@@ -4303,8 +4488,7 @@ impl<'a> Checker<'a> {
         let prog = self.prog;
         self.screen_name.clone_from(&screen.name);
         self.address(screen);
-        let globals = self.globals();
-        let mut scope = self.param_scope(&screen.params, &globals);
+        let mut scope = self.param_scope(&screen.params, self.globals());
         self.flows_in(&mut scope);
         for local in screen.locals.iter().chain(&screen.presence) {
             self.stmt(local, &mut scope, &mut Ctx::none());
@@ -4390,8 +4574,7 @@ impl<'a> Checker<'a> {
             let (actions, props): (Vec<Param>, Vec<Param>) =
                 component.params.iter().cloned().partition(|param| param.ty.name == "Action");
             self.given_actions = actions.into_iter().map(|param| param.name).collect();
-            let globals = self.globals();
-            let mut scope = self.param_scope(&props, &globals);
+            let mut scope = self.param_scope(&props, self.globals());
             self.flows_in(&mut scope);
             scope.set("presence", Ty::any());
             self.owns = Ordered::default();
@@ -4450,7 +4633,7 @@ impl<'a> Checker<'a> {
                 UiKind::If { cond, then, els } => {
                     self.condition(cond, scope);
                     // `if rows[id] is some(row)` names the row for what the branch shows, as it does in an effect.
-                    let mut inner = scope.clone();
+                    let mut inner = scope.inner();
                     self.bind_pattern(cond, &mut inner);
                     self.ui(then, &mut inner);
                     self.ui(els, scope);
@@ -4475,7 +4658,7 @@ impl<'a> Checker<'a> {
                             item = of.with_marks([&listed.marks]);
                         }
                     }
-                    let mut inner = scope.clone();
+                    let mut inner = scope.inner();
                     inner.set(head.item.clone(), item);
                     if let Some(key) = &head.key {
                         self.expr(key, &mut inner);
@@ -4499,7 +4682,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                     // Its own values are its own: what is inside it reads them, and its actions set them.
-                    let mut inner = scope.clone();
+                    let mut inner = scope.inner();
                     let outer = self.owns.clone();
                     for (name, expr) in owns {
                         let t = self.expr(expr, &mut inner);
@@ -4525,7 +4708,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                     for on in &widget.on {
-                        let mut inner = scope.clone();
+                        let mut inner = scope.inner();
                         for param in &on.params {
                             if Number::of(&param.ty.name).is_none()
                                 && !["Text", "Bool", "Id", "Time", "Duration", "Date", "Bytes"]
@@ -4875,7 +5058,8 @@ fn refine(a: &Ty, b: &Ty) -> Option<Ty> {
         (TyKind::Tuple(_), TyKind::Tuple(_))
         | (TyKind::Map(..), TyKind::Map(..))
         | (TyKind::Result(..), TyKind::Result(..))
-        | (TyKind::Set(_), TyKind::Set(_)) => each(a, b, refine),
+        | (TyKind::Set(_), TyKind::Set(_))
+        | (TyKind::Func(..), TyKind::Func(..)) => each(a, b, refine),
         _ => join(a, b),
     }
 }
@@ -4896,6 +5080,7 @@ fn same_holder(written: &SType, got: &Ty) -> bool {
             | ("Result", TyKind::Result(..))
             | ("Set", TyKind::Set(_))
             | (TUPLE, TyKind::Tuple(_))
+            | (FUNCTION, TyKind::Func(..))
     )
 }
 
@@ -4927,15 +5112,11 @@ fn bare_places<'t>(written: &'t SType, got: Option<&Ty>, out: &mut Vec<(&'t STyp
 }
 
 // A written kind with each place that says nothing written as the body gives it, when the body says each.
-fn filled(written: &SType, got: Option<&Ty>) -> Option<String> {
+fn filled(written: &SType, got: Option<&Ty>) -> Option<SType> {
     if is_bare(written) {
-        return told(written, got).map(show);
+        return told(written, got).map(|kind| SType { name: show(kind), ..written.clone() });
     }
-    if written.args.is_empty() {
-        return Some(show_type(written));
-    }
-    let args: Option<Vec<String>> =
+    let args: Option<Vec<SType>> =
         written.args.iter().enumerate().map(|(at, arg)| filled(arg, inside(written, got, at))).collect();
-    let args = args?.join(", ");
-    Some(if written.name == TUPLE { format!("({args})") } else { format!("{}[{args}]", written.name) })
+    Some(SType { args: args?, ..written.clone() })
 }

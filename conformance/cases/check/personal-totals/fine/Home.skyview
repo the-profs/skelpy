@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  import app { rows, doubled }
+</skelpy>
+
+<template>
+  <main>
+    <p>{sum(rows) { r in doubled(r.days) where doubled(r.days) > 3 }}</p>
+  </main>
+</template>

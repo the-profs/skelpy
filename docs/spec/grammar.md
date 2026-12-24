@@ -8,8 +8,8 @@ Lark, whose start symbols are `module`, `view`, and `icon`. `cargo run -p skelpy
 they are not what this file makes: they read each one back and find in it, rule by rule, what this file makes. CI has
 Lark, and llama.cpp's own reader of GBNF, `test-gbnf-validator`, built from a release named in the workflow, read the
 files of the programs of the conformance suite with the published grammars, from the smallest, each with the GBNF of
-its kind, and take what this grammar takes; the check fails when Lark has not read them all in five minutes, where it
-takes about one, or llama.cpp in ten. In Lark, a rule of
+its kind, and take what this grammar takes; the check fails when Lark has not read them all in five minutes, or
+llama.cpp in ten, where each takes about half of that. In Lark, a rule of
 characters that names no rule of the language is a terminal: one pattern of Python, made from the rule's automaton,
 that takes what the rule takes and the longest it can, which the space the grammar puts around it makes the one meant. And as
 Lark writes out every way through a rule, each choice and each part that may be left out in a row of a rule is a rule
@@ -79,7 +79,7 @@ keyword := "shared" | "local" | "presence" | "secret" | "pure" | "effect" | "vie
   | "close" | "as" | "not" | "and" | "or" | "true" | "false" | "allow" | "anyone" | "reject" | "record" | "let"
   | "drop" | "export" | "use" | "component" | "forgotten" | "failure" | "enum" | "migrate" | "personal" | "none"
   | "some" | "is" | "after" | "stop" | "every" | "gate" | "forget" | "declassify" | "replica" | "go" | "back"
-  | "pending" | "match"
+  | "pending" | "match" | "var" | "while" | "break" | "continue" | "return"
 qname = name ("." name)*
 capital_name := [A-Z] [A-Za-z0-9_]*
 record_name = (name ".")* capital_name
@@ -106,7 +106,7 @@ follow a value in a form.
 
 ```ebnf
 three_letters := [a-z] [a-z] [a-z]
-currency := three_letters - ("was" | "key" | "for" | "not" | "and" | "let" | "use")
+currency := three_letters - ("was" | "key" | "for" | "not" | "and" | "let" | "use" | "var")
 ```
 
 A text is between double quotes, and a backslash writes `\n`, `\t`, `\\`, `\"`, `\{`, and `\}`. A text that is a value
@@ -178,14 +178,14 @@ log_keep = "log" ~ "keep" duration
 What runs:
 
 ```ebnf
-pure = "pure" name parameters "->" type purposes? "{" value "}"
+pure = "pure" name parameters "->" type purposes? block(text)
 effect = "effect" name parameters ("->" type)? effect_clause* was? statements
 effect_clause = "locks" qname ("[" name "]")? | "reads" qname ("[" value "]")? | purposes | "outside" "tenant" | "across" "tenants"
-  | "commits" size | "waits" duration
+  | "commits" size | "waits" duration | "steps" int
 every = "every" duration ("at" time_of_day ("in" plain)?)? "{" qname arguments(text)? "}"
 time_of_day := "\"" ([01] [0-9] | "2" [0-3]) ":" [0-5] [0-9] "\""
 test = "test" plain statements
-type = qname ("[" type ("," type)* "]")? | "(" type ("," type)+ ")"
+type = qname ("[" type ("," type)* "]")? | "(" type ("," type)+ ")" | "pure" "(" type ("," type)* ")" "->" type
 parameters = "(" (parameter ("," parameter)*)? ")"
 parameter = (name | "personal" name "of" name) ":" ("secret" | type)
 ```
@@ -216,7 +216,7 @@ cannot be read as going on from it.
 
 ```ebnf
 statements = "{" (statement (/ statement | ~ statement_on_line)*)? "}"
-statement = keyword_statement | for_statement | named_statement(statement_name, line_start)
+statement = keyword_statement | for_statement | named_statement(statement_name, line_start(text))
 statement_on_line = keyword_statement | named_statement(name_on_line, NOTHING)
 keyword_statement = "allow" value
   | "reject" text
@@ -237,11 +237,12 @@ keyword_statement = "allow" value
   | "expect" ("failure" qname | "reject" plain | value)
 item_name = name | "(" name ("," name)+ ")"
 for_statement = "for" item_name "in" condition "limit" int statements
-named_statement(n, s) = path(n) "<-" value | n "=" value | leading(text, record(text), bare_aggregate(text), n, s)
-  | acting(n)
+named_statement(n, s) = path(n) "<-" value | n "=" value
+  | starting(text, record(text), bare_aggregate(text), n, s) | acting(n)
 acting(n) = n ("." name)* ~ arguments(text) "as" name ("in" postfix(text, record(text), bare_aggregate(text)))?
 after = "after" (duration | "(" value ")") qname arguments(text) ("in" postfix(text, record(text), bare_aggregate(text)))?
-  ("key" leading(text, record(text), bare_aggregate(text), statement_name, text))? ("then" qname arguments(text))?
+  ("key" starting(text, record(text), bare_aggregate(text), statement_name, text))?
+  ("then" qname arguments(text))?
   ("else" qname arguments(text))?
 if_statement = "if" condition statements ("else" (if_statement | statements))?
 match_statement = "match" condition cases(text, statement_name, statement_case)
@@ -253,74 +254,101 @@ path_step = "." name | ~ "[" value "]"
 ```
 
 A line that is a value, the result of an effect or a call on a line of its own, does not start with `-` or `if`, which
-would be read as going on from the line before (a `-` that touches what
-follows it is a mistake there, `spaced_minus`), nor with a word that starts a line of its own: `at`,
-`queue`, `database`, `locks`, and the `key` and `then` of an `after`. `leading` is such a value; it is also what
-follows `key` and `when`, so that `key (...)` is not read as a call. What a call is given, and the `[` of what is read
-by a key, start on the line of what they follow, so a `(` or a `[` that starts a line, `line_start`, starts a value of
-its own: a tuple, a list, or a map. One after another on its line does not start with
-a text, which `tell` would take, nor with a `(` or a `[`, nor with three small letters, which would be a currency, nor with `by`, nor is it a
-`for`. A call made as someone, `place(x) as anna in acme`, is the whole of its line, or of a `let`.
+would be read as going on from the line before (a `-` that touches what follows it is a mistake there, `spaced_minus`),
+nor with a word that starts a line of its own: `at`, `queue`, `database`, `locks`, and the `key` and `then` of an
+`after`. `starting` is such a value, and `leading` its first operand; it is also what follows `key` and `when`, so that
+`key (...)` is not read as a call. What a call is given, and the `[` of what is read by a key, start on the line of what
+they follow, so a `(` or a `[` that starts a line, `line_start`, starts a value of its own: a tuple, a list, or a map.
+One after another on its line does not start with a text, which `tell` would take, nor with a `(` or a `[`, nor with
+three small letters, which would be a currency, nor with `by`, nor is it a `for`. A call made as someone,
+`place(x) as anna in acme`, is the whole of its line, or of a `let`.
 
 ```ebnf
-line_start = text | bracketed(text)
+line_start(t) = t | bracketed(t)
 statement_name := name - ("at" | "queue" | "database" | "locks" | "key" | "then")
 name_on_line := statement_name - (three_letters | "by")
-leading(t, r, a, n, s) = leading_and(t, r, a, n, s) ("or" and(t, r, a))*
-leading_and(t, r, a, n, s) = leading_compare(t, r, a, n, s) ("and" compare(t, r, a))*
-leading_compare(t, r, a, n, s) = leading_bits(t, r, a, n, s) compare_tail(t, r, a)*
-leading_bits(t, r, a, n, s) = leading_xor(t, r, a, n, s) ("|" bits_xor(t, r, a))*
-leading_xor(t, r, a, n, s) = leading_both(t, r, a, n, s) ("^" bits_and(t, r, a))*
-leading_both(t, r, a, n, s) = leading_shift(t, r, a, n, s) ("&" shift(t, r, a))*
-leading_shift(t, r, a, n, s) = leading_sum(t, r, a, n, s) (("<<" | ">>") sum(t, r, a))*
-leading_sum(t, r, a, n, s) = leading_product(t, r, a, n, s) ("+" product(t, r, a) | ~ "-" product(t, r, a)
-  | / spaced_minus product(t, r, a))*
-leading_product(t, r, a, n, s) = leading_unary(t, r, a, n, s) (("*" | "/" | "%") unary(t, r, a))*
-leading_unary(t, r, a, n, s) = "not" unary(t, r, a) | "~" unary(t, r, a) | prefixed(t, r, a) | number(t, r, a)
+starting(t, r, a, n, s) = range(t, r, a, leading(t, r, a, n, s))
+leading(t, r, a, n, s) = "not" unary(t, r, a) | "~" unary(t, r, a) | prefixed(t, r, a) | number(t, r, a)
   | leading_atom(t, r, a, n, s) step(t, r, a)*
-leading_atom(t, r, a, n, s) = s | literal(t, r, a) | r | n | "history" | "presence" | call(t, r, a) | a
-  | aggregate(t, r, a)
+leading_atom(t, r, a, n, s) = s | literal(t, r, a) | r | n | "history" | "presence" | call(t) | a | aggregate(t)
+```
+
+## Lines that give a value
+
+The braces of a pure hold lines, and so do those of a function, of a branch of an `if`, of a case, and of what a `map`
+or a `fold` does with each. A line stands on a line of its own, or after another on its line when it cannot be read as
+going on from it, `on_line`; nothing stands after a value on its line. A line starts neither with a `-` nor with a `|`
+that a space follows, which go on from the line before, nor with `where`, which ends the lines of a `map`; the first of
+a block may, `first_line`. An `if` that starts a line needs no `else`. One that has it goes on as any value does, and so
+does a `match`: what goes on is the whole of it, though `else_line` writes the rest after its last block.
+
+```ebnf
+block(t) = "{" lines(t) "}"
+maybe_block(t) = "{" lines(t)? "}"
+lines(t) = first_line(t, on_line(t)) (/ next_line(t))*
+first_line(t, m) = function(t, record(t), bare_aggregate(t))
+  | range(t, record(t), bare_aggregate(t), operand(t, record(t), bare_aggregate(t)))
+  | line(t, name, for_line(t), m)
+next_line(t) = (bar_name | "|(" name ("," name)+ ")") after_given(t, record(t), bare_aggregate(t))
+  | starting(t, record(t), bare_aggregate(t), line_name, line_start(t))
+  | line(t, line_name, for_line(t), on_line(t))
+on_line(t) = starting(t, record(t), bare_aggregate(t), line_name_on_line, NOTHING)
+  | line(t, line_name_on_line, NOTHING, on_line(t))
+line(t, n, f, m) = range(t, record(t), bare_aggregate(t), match_expression(t)) | if_line(t, m)
+  | (n "=" full(t) | "let" item_name "=" full(t) | "var" name (":" type)? "=" full(t) | "return" ~ full(t)
+  | "while" expr(t, NOTHING, NOTHING) maybe_block(t) | "break" | "continue" | f) (~ m)?
+for_line(t) = "for" item_name "in" expr(t, NOTHING, NOTHING) maybe_block(t)
+if_line(t, m) = "if" expr(t, NOTHING, NOTHING) maybe_block(t) ("else" else_line(t, m) | ~ m)?
+else_line(t, m) = range(t, record(t), bare_aggregate(t), maybe_block(t)) | if_line(t, m)
+line_name := name - "where"
+line_name_on_line := line_name - (three_letters | "by")
+bar_name := "|" name
 ```
 
 ## Expressions
 
 An expression is written with what makes its texts, `t`; with `r`, a record, or `NOTHING` where a brace that follows
 opens a block, as in the condition of an `if`; and with `a`, a call of `sum` and its kin without its block, or
-`NOTHING` there too. In brackets and in the arguments of a call, a record is a record again.
+`NOTHING` there too. In brackets and in the arguments of a call, a record is a record again. Its operators are written
+with its first operand, `u`, which is `unary`, or less where a line starts with it. A function goes as far as an
+expression does, so it is a whole expression, and an operand only in parentheses.
 
 ```ebnf
 value = full(text)
 condition = expr(text, NOTHING, NOTHING)
 full(t) = expr(t, record(t), bare_aggregate(t))
-expr(t, r, a) = or(t, r, a)
-or(t, r, a) = and(t, r, a) ("or" and(t, r, a))*
-and(t, r, a) = compare(t, r, a) ("and" compare(t, r, a))*
-compare(t, r, a) = bits_or(t, r, a) compare_tail(t, r, a)*
-compare_tail(t, r, a) = ("==" | "!=" | "<=" | ">=" | "<" | ">") bits_or(t, r, a)
+expr(t, r, a) = function(t, r, a) | range(t, r, a, unary(t, r, a))
+range(t, r, a, u) = or(t, r, a, u) (~ ".." or(t, r, a, unary(t, r, a)))?
+or(t, r, a, u) = and(t, r, a, u) ("or" and(t, r, a, unary(t, r, a)))*
+and(t, r, a, u) = compare(t, r, a, u) ("and" compare(t, r, a, unary(t, r, a)))*
+compare(t, r, a, u) = bits_or(t, r, a, u) (("==" | "!=" | "<=" | ">=" | "<" | ">") bits_or(t, r, a, unary(t, r, a))
   | "is" pattern
-  | "in" member(t, r, a) ("as" (name | "(" name ("," name)* ")"))?
-bits_or(t, r, a) = bits_xor(t, r, a) ("|" bits_xor(t, r, a))*
-bits_xor(t, r, a) = bits_and(t, r, a) ("^" bits_and(t, r, a))*
-bits_and(t, r, a) = shift(t, r, a) ("&" shift(t, r, a))*
-shift(t, r, a) = sum(t, r, a) (("<<" | ">>") sum(t, r, a))*
-sum(t, r, a) = product(t, r, a) ("+" product(t, r, a) | ~ "-" product(t, r, a)
-  | / spaced_minus product(t, r, a))*
+  | "in" member(t, r, a) ("as" (name | "(" name ("," name)* ")"))?)*
+bits_or(t, r, a, u) = bits_xor(t, r, a, u) (~ "|" bits_xor(t, r, a, unary(t, r, a))
+  | / spaced_bar bits_xor(t, r, a, unary(t, r, a)))*
+bits_xor(t, r, a, u) = bits_and(t, r, a, u) ("^" bits_and(t, r, a, unary(t, r, a)))*
+bits_and(t, r, a, u) = shift(t, r, a, u) ("&" shift(t, r, a, unary(t, r, a)))*
+shift(t, r, a, u) = sum(t, r, a, u) (("<<" | ">>") sum(t, r, a, unary(t, r, a)))*
+sum(t, r, a, u) = product(t, r, a, u) ("+" product(t, r, a, unary(t, r, a)) | ~ "-" product(t, r, a, unary(t, r, a))
+  | / spaced_minus product(t, r, a, unary(t, r, a)))*
+product(t, r, a, u) = u (("*" | "/" | "%") unary(t, r, a))*
+spaced_bar := "|" [ \t\r\n]
 spaced_minus := "-" [ \t\r\n]
-product(t, r, a) = unary(t, r, a) (("*" | "/" | "%") unary(t, r, a))*
-unary(t, r, a) = "not" unary(t, r, a) | "-" unary(t, r, a) | "~" unary(t, r, a) | prefixed(t, r, a)
-  | if_expression(t, r, a) | match_expression(t) | postfix(t, r, a)
+unary(t, r, a) = operand(t, r, a) | if_expression(t) | match_expression(t)
+operand(t, r, a) = "not" unary(t, r, a) | "-" unary(t, r, a) | "~" unary(t, r, a) | prefixed(t, r, a) | postfix(t, r, a)
 prefixed(t, r, a) = "forgotten" unary(t, r, a)
   | "preview" qname arguments(t)?
   | "refusal" ~ qname
   | "pending" qname
   | "declassify" "(" expr(t, r, a) ("," int)? ")"
-pattern = "none" | "some" ("(" name ")")? | ("ok" | "err") ~ "(" name ")" | qname
+pattern = "none" | "some" (~ "(" name ")")? | ("ok" | "err") ~ "(" name ")" | qname
 member(t, r, a) = (name | "history" | "presence") ("." name | ~ "[" expr(t, r, a) "]")* "." name
   | "(" member(t, record(t), bare_aggregate(t)) ")"
-if_expression(t, r, a) = "if" expr(t, NOTHING, NOTHING) "{" expr(t, r, a) "}" "else"
-  (if_expression(t, r, a) | "{" expr(t, r, a) "}")
+function(t, r, a) = "|" item_name after_given(t, r, a)
+after_given(t, r, a) = (":" type)? ("," item_name (":" type)?)* "|" (block(t) | expr(t, r, a))
+if_expression(t) = "if" expr(t, NOTHING, NOTHING) block(t) "else" (if_expression(t) | block(t))
 match_expression(t) = "match" expr(t, NOTHING, NOTHING) cases(t, name, value_case)
-value_case(t) = "{" full(t) "}" | full(t)
+value_case(t) = maybe_block(t) | first_line(t, NOTHING)
 postfix(t, r, a) = number(t, r, a) | atom(t, r, a) step(t, r, a)*
 step(t, r, a) = "." name
   | "." place
@@ -330,8 +358,8 @@ step(t, r, a) = "." name
   | ~ "[" expr(t, r, a) "]"
   | ~ currency
   | ~ "?"
-atom(t, r, a) = t | literal(t, r, a) | r | name | "history" | "presence" | call(t, r, a) | a
-  | aggregate(t, r, a) | bracketed(t)
+atom(t, r, a) = t | literal(t, r, a) | r | name | "history" | "presence" | call(t) | a
+  | aggregate(t) | bracketed(t)
 bracketed(t) = "[" (full(t) ("," full(t))* | entry(t) ("," entry(t))* | ":")? "]" | "(" full(t) ("," full(t))* ")"
 entry(t) = full(t) ":" full(t)
 place := digits ("." digits)?
@@ -342,13 +370,13 @@ literal(t, r, a) = "true" | "false" | "anyone" | "none" | "some" "(" expr(t, r, 
 record(t) = record_name "{" (record_field(t) (/ record_field(t) | "," record_field(t))* ","?)? "}"
 record_field(t) = name ":" full(t)
 arguments(t) = "(" (full(t) ("," full(t))*)? ")"
-call(t, r, a) = (name - aggregate_name) ~ arguments(t)
+call(t) = (name - aggregate_name) ~ arguments(t)
 aggregate_name := "fold" | "map" | "sum" | "count" | "mean" | "first" | "last"
 bare_aggregate(t) = aggregate_name ~ arguments(t)
-aggregate(t, r, a) = "fold" ~ "(" full(t) "," full(t) ")" "{" name "," item_name "in" expr(t, r, a) "}"
-  | "sum" ~ "(" full(t) ("," full(t))? ")" "{" item_name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
-  | ("map" | "count" | "mean") ~ "(" full(t) ")" "{" item_name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
-  | ("first" | "last") ~ "(" full(t) ")" "{" item_name "in" expr(t, r, a) "}" (~ "by" name)?
+aggregate(t) = "fold" ~ "(" full(t) "," full(t) ")" "{" name "," item_name "in" lines(t) "}"
+  | "sum" ~ "(" full(t) ("," full(t))? ")" "{" item_name "in" lines(t) ("where" full(t))? "}"
+  | ("map" | "count" | "mean") ~ "(" full(t) ")" "{" item_name "in" lines(t) ("where" full(t))? "}"
+  | ("first" | "last") ~ "(" full(t) ")" "{" item_name "in" lines(t) "}" (~ "by" name)?
 ```
 
 A `match`, an expression or a statement, holds its cases between its braces, a line or a comma between two. A case is a
@@ -362,11 +390,15 @@ shape(t, n) = one_shape(t, n) ("|" one_shape(t, name))*
 one_shape(t, n) = "none" | "some" "(" shape(t, name) ")" | ("ok" | "err") "(" shape(t, name) ")"
   | n | (name ".")* capital_name | record_name "{" (shape_field(t) ("," shape_field(t))* ","?)? "}"
   | "(" shape(t, name) ("," shape(t, name))* ")"
-  | "true" | "false" | t | "-"? (int (~ currency)? | duration | fraction)
+  | "true" | "false" | t | signed_int (~ currency)? | signed_duration | signed_fraction
+signed_int := "-"? int
+signed_duration := "-"? duration
+signed_fraction := "-"? fraction
 shape_field(t) = name (":" shape(t, name))?
 ```
 
-How tightly each operator binds, from the loosest; the operators of a line are read from the left.
+How tightly each operator binds, from the loosest; the operators of a line are read from the left. The `..` of a range
+binds less than all of them.
 
 | Operators | Binds |
 | --- | --- |
@@ -494,8 +526,8 @@ event_name := "click" | "submit" | "input" | "change" | "enter" | "cancel"
 model_name := [ \t\r\n]* [a-z_] [A-Za-z0-9_]* [ \t\r\n]*
 live := [ \t\r\n]* [0-9]+ "." ("ms" | "s") [ \t\r\n]*
 for_head(t) = name "in" postfix(t, NOTHING, NOTHING)
-  ("key" leading(t, record(t), bare_aggregate(t), statement_name, t))?
-event(t) = action(t) ("when" leading(t, NOTHING, NOTHING, statement_name, t))?
+  ("key" starting(t, record(t), bare_aggregate(t), statement_name, t))?
+event(t) = action(t) ("when" starting(t, NOTHING, NOTHING, statement_name, t))?
 action(t) = "back" ("(" ")")?
   | "go" qname arguments(t)? ("in" postfix(t, record(t), bare_aggregate(t)))?
   | name "=" full(t)
@@ -521,12 +553,13 @@ refused, with the mistake that says which.
 | Rule | Says |
 | --- | --- |
 | `end-tag` | An end tag names the element it closes: `<div>` ... `</div>` |
-| `once` | A part said once of what holds it is said once: an attribute of an element, a slot given to a component, and `allow`, `was`, `params`, `props`, `outside tenant`, and `texts` of a view, `where` and `sort` of a flow, `keep` and `for` of a field, `for` and where an effect runs among the organisations |
+| `once` | A part said once of what holds it is said once: an attribute of an element, a slot given to a component, and `allow`, `was`, `params`, `props`, `outside tenant`, and `texts` of a view, `where` and `sort` of a flow, `keep` and `for` of a field, `for`, `steps`, and where an effect runs among the organisations |
 | `int` | A whole number is at most 340282366920938463463374607431768211455, the largest a `u128` holds, and where the form of the language asks for one at most 9223372036854775807, the largest an `Int` holds |
 | `order` | No character changes the order a line is shown in, U+202A to U+202E and U+2066 to U+2069 |
-| `tuple-name` | A name between the parentheses of what a tuple holds is said once there, and no `is some(name)` inside names another so |
+| `tuple-name` | A name between the parentheses of what a tuple holds is said once there, and so is one between the bars of a function, but for `_`, which names nothing; no `is some(name)` inside names another as a part of the tuple is named, and no line there changes the part |
 | `case` | A name is said once in the shape of a case, and not in one of the shapes that `\|` parts; so is a field of a record in it, and a text there has no hole |
 | `after-question` | What follows a `?` on its line is not the start of a value, `a ? b`: a statement after it starts a line of its own |
+| `two-minuses` | A line does not end with `--`: what the second turns the sign of is on its line |
 | `depth` | An expression, or a block, is nested at most 200 deep |
 | `address` | The address of a model or a service is one of HTTPS, or of HTTP on this machine, with no password, no `?`, and no `#`, and a model is named; or it is `memory://` and the secret's name, and a model is not named |
 | `character` | A character HTML writes by its number, `&#...;`, is a character |

@@ -1,35 +1,88 @@
-//! A local declared again, as in Rust: `let total = total + line.price` makes a new `total`, from its line to the end of
-//! its block, and the one before it is read in its own value. Every name a declaration binds is one local of its own: a
-//! `let`, a row of a `for`, a name a test `is some(x)` holds, and a variable of a block such as `sum` or `fold`. The
-//! first of a spelling in a declaration keeps it; each later one, whether the one before can be seen from it or ended
-//! with its block, takes a name of its own, `total` and the marker and a number, which no program can write. So every
-//! rule read from names, a key made with `Id.new()`, a person's value, the rows an effect writes, reads the one each line
-//! means, also a rule that reads the locals of a whole effect by name. A mistake says the name as the program wrote it
-//! (`show::as_written`). A declaration of the program, a parameter, a session, and `caller`, `operator`, and `clock` keep
-//! their names; only a `let` may take the place of a local that can be seen (`names.rs`).
+//! A local declared again, as in Rust: `let total = total + line.price` makes a new `total`, from its line to the end
+//! of its block, and the one before it is read in its own value. Every name a declaration binds is one local of its
+//! own: a `let`, a `var`, a row of a `for`, a name a test `is some(x)` holds, a variable of a block such as `sum` or
+//! `fold`, and what a function is given. The first of a spelling in a declaration keeps it; each later one, whether
+//! the one before can be seen from it or ended with its block, takes a name of its own, `total` and the marker and a
+//! number, which no program can write. So every rule read from names, a key made with `Id.new()`, a person's value,
+//! the rows an effect writes, reads the one each line means, also a rule that reads the locals of a whole effect by
+//! name. A mistake says the name as the program wrote it (`show::as_written`). A declaration of the program, a
+//! parameter, a session, and `caller`, `operator`, and `clock` keep their names; only a `let` may take the place of a
+//! local that can be seen (`names.rs`). An expression outside an effect and a test is read by its names alone unless
+//! it holds lines or a function, and is left as it is written.
+//!
+//! A call of a local, `keep(item)`, is told here from one of a declaration, whose name no local takes: it is what the
+//! function the local holds gives.
 
-use super::walk::{children_mut, inner_blocks_mut, stmt_exprs_mut};
-use crate::syntax::ast::{Expr, ExprKind, Item, ItemKind, Param, Stmt, StmtKind};
+use super::expand::Made;
+use super::walk::{
+    children_mut, holds_lines, inner_blocks_mut, inner_uis_mut, item_exprs_mut, names_of, renew, stmt_exprs_mut,
+    ui_exprs_mut,
+};
+use crate::syntax::ast::{Component, Expr, ExprKind, Item, ItemKind, Param, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::show::AGAIN;
 use std::collections::HashMap;
 
 // The locals that can be seen, innermost last, each by the name the program wrote and the one it reads as now; and how
 // many times each spelling was bound in the declaration so far.
-struct Locals {
+struct Locals<'g> {
     scopes: Vec<HashMap<String, String>>,
+    naming: Naming<'g>,
+}
+
+// How what binds a name names it.
+enum Naming<'g> {
+    // As the program does, and one bound again apart from the ones before it, each spelling with how many times it was
+    // bound; or always as the program does.
+    Again { bound: HashMap<String, usize>, apart: bool },
+    // Each by a name made for the copy of a component or of a derived value, whose own names are read as what is given
+    // for them, so none of what is given reads a name of the copy.
+    Copy { given: &'g HashMap<String, Expr>, made: &'g Made },
+}
+
+// The names that can be seen from a place outside a body, each with the one it reads as, and how many times each
+// spelling was bound around it.
+#[derive(Clone)]
+struct Around {
+    names: HashMap<String, String>,
     bound: HashMap<String, usize>,
 }
 
-impl Locals {
+impl Around {
+    // Names that keep theirs, as those a declaration is given do.
+    fn new<'n>(given: impl IntoIterator<Item = &'n String>) -> Around {
+        let names: HashMap<String, String> = given.into_iter().map(|name| (name.clone(), name.clone())).collect();
+        let bound = names.keys().map(|name| (name.clone(), 1)).collect();
+        Around { names, bound }
+    }
+
+    fn with(&self, name: &str) -> Around {
+        let mut inside = self.clone();
+        inside.names.insert(name.to_string(), name.to_string());
+        inside.bound.insert(name.to_string(), 1);
+        inside
+    }
+}
+
+impl<'g> Locals<'g> {
+    // The locals of a declaration, which start as the names that can be seen from it.
+    fn new(around: Around, apart: bool) -> Locals<'g> {
+        Locals { scopes: vec![around.names], naming: Naming::Again { bound: around.bound, apart } }
+    }
+
     fn seen(&self, name: &str) -> Option<&String> {
         self.scopes.iter().rev().find_map(|scope| scope.get(name))
     }
 
     // A name bound in the scope on top: the first of its spelling keeps it, a later one takes a name of its own.
     fn bind(&mut self, name: &mut String) {
-        let times = self.bound.entry(name.clone()).or_insert(0);
-        let made = if *times == 0 { name.clone() } else { format!("{name}{AGAIN}{times}") };
-        *times += 1;
+        let made = match &mut self.naming {
+            Naming::Again { bound, apart } => {
+                let times = bound.entry(name.clone()).or_insert(0);
+                *times += 1;
+                if *times == 1 || !*apart { name.clone() } else { format!("{name}{AGAIN}{}", *times - 1) }
+            }
+            Naming::Copy { made, .. } => made.fresh(name),
+        };
         let written = std::mem::replace(name, made.clone());
         self.scopes.last_mut().expect("a scope").insert(written, made);
     }
@@ -60,13 +113,27 @@ impl Locals {
                 return;
             }
             // The row of a `for` is seen by its body.
-            StmtKind::For { item, list, body, .. } => {
+            StmtKind::For { item, list, body, .. } | StmtKind::Each { item, list, body } => {
                 self.expr(list);
                 self.inner(|locals| {
                     locals.bind(item);
                     locals.block(body);
                 });
                 return;
+            }
+            // What the condition of a `while` holds is seen by its body.
+            StmtKind::While { cond, body } => {
+                self.inner(|locals| {
+                    locals.cond(cond);
+                    locals.block(body);
+                });
+                return;
+            }
+            // `keep(item)` of a local on a line of its own is a value, and no call of an effect.
+            StmtKind::Call { name, args, as_: None, in_: None } if self.seen(name).is_some() => {
+                let of = Box::new(Expr::new(stmt.span.clone(), ExprKind::Name(std::mem::take(name))));
+                let kind = ExprKind::Apply { of, args: std::mem::take(args) };
+                stmt.kind = StmtKind::Result(Expr::new(stmt.span.clone(), kind));
             }
             // `x = ...` sets the local that can be seen.
             StmtKind::Assign { name, .. } => {
@@ -80,7 +147,7 @@ impl Locals {
             self.expr(e);
         }
         // A `let` is bound after its value is read: `let total = total + 1` reads the one before.
-        if let StmtKind::Let { name, .. } = &mut stmt.kind {
+        if let StmtKind::Let { name, .. } | StmtKind::Var { name, .. } = &mut stmt.kind {
             self.bind(name);
         }
         for block in inner_blocks_mut(stmt) {
@@ -89,6 +156,12 @@ impl Locals {
     }
 
     fn expr(&mut self, e: &mut Expr) {
+        if let ExprKind::Call { name, args, as_: None, in_: None } = &mut e.kind
+            && self.seen(name).is_some()
+        {
+            let of = Box::new(Expr::new(e.span.clone(), ExprKind::Name(std::mem::take(name))));
+            e.kind = ExprKind::Apply { of, args: std::mem::take(args) };
+        }
         if matches!(&e.kind, ExprKind::Binop { op, .. } if op == "and") {
             self.inner(|locals| locals.cond(e));
             return;
@@ -97,6 +170,11 @@ impl Locals {
             ExprKind::Name(name) => {
                 if let Some(now) = self.seen(name) {
                     name.clone_from(now);
+                } else if let Naming::Copy { given, .. } = &self.naming
+                    && let Some(value) = given.get(name)
+                {
+                    *e = value.clone();
+                    renew(e);
                 }
             }
             ExprKind::If { cond, then, els } => {
@@ -121,6 +199,14 @@ impl Locals {
                         locals.bind(held);
                     }
                     locals.expr(&mut one.body);
+                });
+            }
+            ExprKind::Block(lines) => self.block(lines),
+            ExprKind::Lambda(it) => {
+                let it = &mut **it;
+                self.inner(|locals| {
+                    it.params.iter_mut().for_each(|param| locals.bind(&mut param.name));
+                    locals.expr(&mut it.body);
                 });
             }
             ExprKind::Fold { list, init, acc, item, body } => {
@@ -170,24 +256,81 @@ impl Locals {
     }
 }
 
-// The body of a declaration, with the names it is given, which keep theirs.
-fn body(params: &[Param], body: &mut [Stmt]) {
-    let mut locals = Locals { scopes: vec![HashMap::new()], bound: HashMap::new() };
-    for param in params {
-        locals.bound.insert(param.name.clone(), 1);
-        locals.scopes[0].insert(param.name.clone(), param.name.clone());
-    }
-    locals.block(body);
+/// An expression of a component's copy or of a derived value's, with what is given in place of the names it is given for.
+pub(super) fn copy(e: &mut Expr, given: &HashMap<String, Expr>, made: &Made) {
+    Locals { scopes: vec![HashMap::new()], naming: Naming::Copy { given, made } }.expr(e);
 }
 
-/// Each local the program's effects and tests bind given a name of its own, where its spelling was bound before in
-/// the same declaration.
+/// The same of a condition: what each of the names it binds is in the copy, which what it guards reads.
+pub(super) fn copy_condition(e: &mut Expr, given: &HashMap<String, Expr>, made: &Made) -> HashMap<String, String> {
+    let mut locals = Locals { scopes: vec![HashMap::new()], naming: Naming::Copy { given, made } };
+    locals.cond(e);
+    locals.scopes.swap_remove(0)
+}
+
+// The body of an effect or a test, with the names it is given, which keep theirs.
+fn body(params: &[Param], body: &mut [Stmt]) {
+    Locals::new(Around::new(params.iter().map(|param| &param.name)), true).block(body);
+}
+
+// An expression of any other declaration, with the names that can be seen from it.
+fn alone(around: &Around, e: &mut Expr) {
+    Locals::new(around.clone(), holds_lines(e)).expr(e);
+}
+
+// The nodes of a template: what each reads, with the names that can be seen from it, those the nodes around it bind
+// among them.
+fn nodes(ui: &mut [Ui], around: &Around) {
+    for node in ui {
+        // What the condition of an `s-if` names is read by its first branch, as the condition names it.
+        if let UiKind::If { cond, then, els } = &mut node.kind {
+            let mut locals = Locals::new(around.clone(), holds_lines(cond));
+            locals.cond(cond);
+            let Locals { mut scopes, naming: Naming::Again { bound, .. } } = locals else { unreachable!() };
+            nodes(then, &Around { names: scopes.swap_remove(0), bound });
+            nodes(els, around);
+            continue;
+        }
+        for e in ui_exprs_mut(node) {
+            alone(around, e);
+        }
+        let mut inside = None;
+        if let UiKind::For { head, .. } = &mut node.kind {
+            let row = around.with(&head.item);
+            head.key.iter_mut().for_each(|key| alone(&row, key));
+            inside = Some(row);
+        }
+        for inner in inner_uis_mut(node) {
+            nodes(inner, inside.as_ref().unwrap_or(around));
+        }
+    }
+}
+
+/// Each local the program binds given a name of its own, where its spelling was bound before in the same declaration,
+/// and each call of a local read as one of the function it holds.
 pub fn declare_again(items: &mut [Item]) {
     for item in items {
         match &mut item.kind {
             ItemKind::Effect(effect) => body(&effect.params, &mut effect.body),
             ItemKind::Test(test) => body(&[], &mut test.body),
-            _ => {}
+            ItemKind::Pure(pure) => {
+                alone(&Around::new(pure.params.iter().map(|param| &param.name)), &mut pure.body);
+            }
+            ItemKind::Component(Component { params, own, ui, .. }) => {
+                let given = Around::new(&names_of(params, own.iter()));
+                own.iter_mut().flat_map(stmt_exprs_mut).for_each(|e| alone(&given, e));
+                nodes(ui, &given);
+            }
+            ItemKind::Screen(screen) => {
+                let kept = || screen.locals.iter().chain(&screen.presence).chain(&screen.own);
+                let given = Around::new(&names_of(&screen.params, kept()));
+                screen.allow.iter_mut().for_each(|e| alone(&given, e));
+                for kept in [&mut screen.locals, &mut screen.presence, &mut screen.own] {
+                    kept.iter_mut().flat_map(stmt_exprs_mut).for_each(|e| alone(&given, e));
+                }
+                nodes(&mut screen.ui, &given);
+            }
+            _ => item_exprs_mut(item, &mut |e| alone(&Around::new([]), e)),
         }
     }
 }
@@ -239,6 +382,52 @@ mod tests {
                 format!("for i{a}1"),
                 format!("k{a}1 = i{a}1"),
             ]
+        );
+    }
+
+    // The body of the pure a program declares, with each name the checker made told by its number, `x#1`.
+    fn pure(source: &str) -> String {
+        let mut items = parse(source, None).expect("it parses");
+        declare_again(&mut items);
+        let ItemKind::Pure(pure) = &items[0].kind else { panic!("a pure") };
+        show_expr(&pure.body).replace(AGAIN, "#")
+    }
+
+    #[test]
+    fn each_local_of_the_lines_of_a_pure_is_one_of_its_own_and_a_call_of_one_is_what_its_function_gives() {
+        let body = pure(
+            "pure f(n: Int, keep: pure(Int) -> Bool) -> Int {
+  var n = n
+  let add = |n| n + 1
+  for x in 0..n {
+    let n = add(x)
+    if keep(n) { return other(n) }
+  }
+  while add(n) < 10 { n = n + 1 }
+  sum([1]) { x in x }
+}",
+        );
+        assert_eq!(
+            body,
+            "{
+  var n#1 = n
+  let add = |n#2| n#2 + 1
+  for x in 0..n#1 {
+    let n#3 = add(x)
+    if keep(n#3) {
+      return other(n#3)
+    }
+  }
+  while add(n#1) < 10 {
+    n#1 = n#1 + 1
+  }
+  sum([1]) { x#1 in x#1 }
+}"
+        );
+        // One with no lines is read as it is written.
+        assert_eq!(
+            pure("pure f(a: List[Int]) -> Int { sum(a) { x in x } + sum(a) { x in x } }"),
+            "sum(a) { x in x } + sum(a) { x in x }"
         );
     }
 

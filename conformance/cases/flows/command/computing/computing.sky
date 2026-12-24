@@ -1,0 +1,173 @@
+enum Way { Up, Down }
+
+record Reading {
+  id: Id
+  sensor: Text
+  heat: Int
+}
+
+record Person {
+  id: Id
+  personal age of id: Int
+}
+
+shared readings: List[Reading] = []
+shared people: List[Person] = []
+shared hottest = 0
+
+pure gcd(a: Int, b: Int) -> Int { if b == 0 { a } else { gcd(b, a % b) } }
+
+pure even(n: Int) -> Bool { if n == 0 { true } else { odd(n - 1) } }
+pure odd(n: Int) -> Bool { if n == 0 { false } else { even(n - 1) } }
+
+pure turns(start: Int) -> Int {
+  var n = start
+  var count = 0
+  while n != 1 {
+    n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 }
+    count = count + 1
+  }
+  count
+}
+
+pure primes(most: Int) -> List[Int] {
+  var found: List[Int] = []
+  for n in 2..most + 1 {
+    if found.any(|prime| n % prime == 0) { continue }
+    found = found + [n]
+  }
+  found
+}
+
+pure by(way: Way) -> pure(Int, Int) -> Bool {
+  match way {
+    Up -> |a, b| a < b
+    Down -> |a, b| a > b
+  }
+}
+
+// The first, and what goes before and after it, sorted the same way.
+pure sorted(items: List[Int], before: pure(Int, Int) -> Bool) -> List[Int] {
+  let first = match items.first() {
+    some(first) -> first
+    none -> return []
+  }
+  var left: List[Int] = []
+  var right: List[Int] = []
+  var rest = false
+  for item in items {
+    if not rest {
+      rest = true
+      continue
+    }
+    if before(item, first) { left = left + [item] } else { right = right + [item] }
+  }
+  sorted(left, before) + [first] + sorted(right, before)
+}
+
+pure pairs(sum: Int) -> List[(Int, Int)] {
+  var out: List[(Int, Int)] = []
+  for a in 1..sum {
+    for b in a..sum {
+      if a + b > sum { break }
+      if a + b == sum { out = out + [(a, b)] }
+    }
+  }
+  out
+}
+
+pure counted(given: List[Reading]) -> Map[Text, Int] {
+  var counts: Map[Text, Int] = [:]
+  for reading in given {
+    counts = counts.with(reading.sensor, counts[reading.sensor].default(0) + 1)
+  }
+  counts
+}
+
+pure busiest(given: List[Reading]) -> Option[Text] {
+  var most = 0
+  var name: Option[Text] = none
+  for (sensor, count) in counted(given).entries() {
+    if count > most {
+      most = count
+      name = some(sensor)
+    }
+  }
+  name
+}
+
+pure fee(heat: Int) -> Int {
+  if heat > 90 { 30 } else if heat > 70 {
+    let over = heat - 70
+    over
+  } else { 0 }
+    + 5
+}
+
+pure adults(least: Int) -> Int { count(people.filter(|person| person.age >= least)) { p in true } }
+
+// What a function gives of each of the three.
+pure scaled(factor: Int) -> Int {
+  let times = |n: Int| {
+    if n == 2 { return 100 }
+    n * factor
+  }
+  times(1) + times(2) + times(3)
+}
+
+effect read(sensor: Text, heat: Int) locks readings {
+  allow anyone
+  let id = Id.new()
+  readings[id] <- Reading { id: id, sensor: sensor, heat: heat }
+  hottest <- sorted(map(readings) { r in r.heat } + [heat], by(Down)).first().default(heat)
+}
+
+effect join(age: Int) {
+  allow anyone
+  people[caller] <- Person { id: caller, age: age }
+}
+
+effect walk(n: Int) -> Int steps 100_000 {
+  allow anyone
+  turns(n)
+}
+
+effect spin(n: Int) -> Int steps 1_000 {
+  allow anyone
+  turns(n)
+}
+
+test "a pure works out what a loop, a call of itself, and a function give" {
+  expect gcd(1071, 462) == 21 and even(1000) and odd(77)
+  expect turns(27) == 111
+  expect primes(30) == [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+  expect sorted([3, 1, 2, 3, 9], by(Up)) == [1, 2, 3, 3, 9]
+  expect sorted([3, 1, 2, 3, 9], by(Down)) == [9, 3, 3, 2, 1]
+  expect pairs(7) == [(1, 6), (2, 5), (3, 4)]
+  expect fee(95) == 35 and fee(75) == 10 and fee(3) == 5
+  expect scaled(3) == 112
+  expect (0..5).filter(even) == [0, 2, 4] and (5..0) == []
+}
+
+test "a pure reads the state, and an effect writes what it gives" {
+  read("roof", 20)
+  read("cellar", 9)
+  read("roof", 31)
+  expect hottest == 31 and counted(readings)["roof"].default(0) == 2
+  expect busiest(readings) is some(name) and name == "roof"
+}
+
+test "a function that reads a person's value reads it of whom it may" {
+  session anna
+  session marco
+  join(30) as anna
+  join(12) as marco
+  expect adults(18) == 1
+}
+
+test "a call takes its steps, and no more" {
+  let taken = walk(9780657630)
+  expect taken == 1132
+  spin(9780657630)
+  expect failure unavailable
+}

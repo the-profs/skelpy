@@ -41,8 +41,16 @@ pub fn fix_program(path: &str) -> Result<(Vec<Made>, bool, Vec<String>), String>
     // The screens of nodes are moved first, since a program that has them does not compile, then the sure edits: an
     // import only the screens used, and the program's own mistakes.
     let mut made = Vec::new();
-    let notes = move_screens(dir, &entry, &mut made)?;
-    let ok = rounds(path, dir, &entry, &mut made)?;
+    let mut notes = move_screens(dir, &entry, &mut made)?;
+    let mut ok = rounds(path, dir, &entry, &mut made)?;
+    // A mistake of syntax hid the screens until it was mended.
+    if !ok && !made.is_empty() {
+        let before = made.len();
+        notes.extend(move_screens(dir, &entry, &mut made)?);
+        if made.len() > before {
+            ok = rounds(path, dir, &entry, &mut made)?;
+        }
+    }
     Ok((made, ok, notes))
 }
 

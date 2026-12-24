@@ -1,4 +1,4 @@
-about = "check says a slip in text and as JSON with its edit, --fix makes the edit it is sure of, and the program then compiles"
+about = "check says a slip in text and as JSON with its edit, --fix makes the edit it is sure of, and the program then compiles; and it mends the syntax of a program before it moves its screens to views"
 
 [[step]]
 run = ["check","app.sky"]
@@ -18,3 +18,11 @@ files = { "app.sky" = "shared stock = 5\n\neffect buy() {\n  allow anyone\n  if 
 [[step]]
 run = ["check","app.sky"]
 stdout = "app.sky: ok (0 screens, 1 effect)\n"
+
+[[step]]
+run = ["check","old/app.sky","--fix"]
+stdout = "app.sky:1:23: `<` to `[`, `>` to `]`\napp.sky:1:28: `<` to `[`, `>` to `]`\napp.sky:1:35: `(` to `pure(`\nHome.skyview:1:1: a screen or a component written as a view\napp.sky:1:1: its screens and components moved to views\nsky.json:1:1: written for the views\nskelpy.css:1:1: written for the views\nold/app.sky: ok (1 screen, 0 effects)\n"
+
+[[step]]
+run = ["check","old/app.sky"]
+stdout = "old/app.sky: ok (1 screen, 0 effects)\n"

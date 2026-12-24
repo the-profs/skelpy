@@ -1,0 +1,3 @@
+effect add(n: Int) steps 200 {
+  allow anyone
+}

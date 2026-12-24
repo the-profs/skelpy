@@ -1,0 +1,6 @@
+shared total = 0
+
+pure add(n: Int) -> Int {
+  total <- total + n
+  total
+}

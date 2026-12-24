@@ -85,7 +85,7 @@ pub fn decided(prog: &Program) -> String {
                     owned.iter().map(|one| (&*one.name, &*one.to, one.relation.as_deref())).collect();
                 format!("view {name}({of}) {fields:?} {read:?} {theirs:?} {}", maybe(allow.as_ref()))
             }
-            ItemKind::Pure(Pure { name, params: takes, ret, body, purposes: _ }) => {
+            ItemKind::Pure(Pure { name, params: takes, ret, body, purposes: _, declassify_rows: _ }) => {
                 format!("pure {name}({}) -> {} {}", params(takes), show_type(ret), show_expr(body))
             }
             ItemKind::Flow(flow) => {

@@ -7,7 +7,7 @@
 //! a program that keeps organisations apart, an organisation is one domain with every row of it. This says where each
 //! name is, and how the domain of a call follows from its arguments; the cluster hashes a domain to a node.
 
-use super::effects::analyze_effect;
+use super::effects;
 use super::program::Program;
 use crate::ordered::Ordered;
 use crate::syntax::ast::{ExprKind, Place};
@@ -102,9 +102,10 @@ pub fn plan(prog: &Program) -> Plan {
     let mut problems = Vec::new();
     let mut whole: BTreeSet<String> = BTreeSet::new();
     let mut touched: HashMap<String, Touched> = HashMap::new();
+    let mut effects = effects::Touched::new(prog);
     for name in prog.effects.keys() {
         let effect = prog.effect(name).expect("an effect");
-        let found = analyze_effect(prog, effect);
+        let found = effects.of(effect);
         let mut rows: Vec<String> = Vec::new();
         for key in &found.identities {
             let collection = key.split('\0').next().unwrap_or(key).to_string();

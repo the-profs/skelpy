@@ -4,11 +4,10 @@
 use super::event::record;
 use crate::map::Map;
 use crate::text;
-use crate::value::Value;
 use crate::value::list::{List, Slot};
+use crate::value::{Text, Value};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 /// Whether a write is of rows.
 #[must_use]
@@ -229,7 +228,7 @@ pub struct RowFold {
 enum RowId {
     Id([u8; 16]),
     Int(i64),
-    Text(Arc<str>),
+    Text(Text),
 }
 
 // The identity a value is; none of anything else, which no row is known by.

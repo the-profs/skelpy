@@ -28,6 +28,30 @@
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":3,"seed":1,"broken":null,"steps":102,"trace":"d4a5202f0ca6a1f09149eeb1"}
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":3,"seed":2,"broken":null,"steps":93,"trace":"329c765196e7e7fcbe5306a3"}
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":3,"seed":3,"broken":null,"steps":83,"trace":"5312d2d2dc69df49c3fa42d9"}
+{"file":"flows/command/computing/computing.sky","test":"a pure works out what a loop, a call of itself, and a function give","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"b47c70dfe086d16155420c69"}
+{"file":"flows/command/computing/computing.sky","test":"a pure works out what a loop, a call of itself, and a function give","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"ebe459830b09f4e8edefdb71"}
+{"file":"flows/command/computing/computing.sky","test":"a pure works out what a loop, a call of itself, and a function give","nodes":2,"seed":3,"broken":null,"steps":11,"trace":"ebe459830b09f4e8edefdb71"}
+{"file":"flows/command/computing/computing.sky","test":"a pure works out what a loop, a call of itself, and a function give","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"70468becab3833d281b5b409"}
+{"file":"flows/command/computing/computing.sky","test":"a pure works out what a loop, a call of itself, and a function give","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"eb97cb15f638a2ab93a8dd69"}
+{"file":"flows/command/computing/computing.sky","test":"a pure works out what a loop, a call of itself, and a function give","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"925fb575bbbba28b11164aa1"}
+{"file":"flows/command/computing/computing.sky","test":"a pure reads the state, and an effect writes what it gives","nodes":2,"seed":1,"broken":null,"steps":19,"trace":"d9d7e574f40d5f64baa429da"}
+{"file":"flows/command/computing/computing.sky","test":"a pure reads the state, and an effect writes what it gives","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"673d25894320ab084650a45a"}
+{"file":"flows/command/computing/computing.sky","test":"a pure reads the state, and an effect writes what it gives","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"3f00a00eb0e44bb9ddd76c43"}
+{"file":"flows/command/computing/computing.sky","test":"a pure reads the state, and an effect writes what it gives","nodes":3,"seed":1,"broken":null,"steps":23,"trace":"4bdb9d13959c593aed474395"}
+{"file":"flows/command/computing/computing.sky","test":"a pure reads the state, and an effect writes what it gives","nodes":3,"seed":2,"broken":null,"steps":22,"trace":"275e8849c3bc7c66c05a8466"}
+{"file":"flows/command/computing/computing.sky","test":"a pure reads the state, and an effect writes what it gives","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"a999fa7020f846150676b209"}
+{"file":"flows/command/computing/computing.sky","test":"a function that reads a person's value reads it of whom it may","nodes":2,"seed":1,"broken":null,"steps":20,"trace":"786eccf87188d2d022820599"}
+{"file":"flows/command/computing/computing.sky","test":"a function that reads a person's value reads it of whom it may","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"d0f07b9b70069997843c91b7"}
+{"file":"flows/command/computing/computing.sky","test":"a function that reads a person's value reads it of whom it may","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"1717b8cb2c73df0a20469a46"}
+{"file":"flows/command/computing/computing.sky","test":"a function that reads a person's value reads it of whom it may","nodes":3,"seed":1,"broken":null,"steps":25,"trace":"fa7ea9e1f4fdcb1462cfc920"}
+{"file":"flows/command/computing/computing.sky","test":"a function that reads a person's value reads it of whom it may","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"269d44d86313c2dc0cf07b13"}
+{"file":"flows/command/computing/computing.sky","test":"a function that reads a person's value reads it of whom it may","nodes":3,"seed":3,"broken":null,"steps":21,"trace":"5551a431372f4cbbd7e844f0"}
+{"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":2,"seed":1,"broken":null,"steps":12,"trace":"17b356f2feeb088bf98d15f5"}
+{"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"da0c40633ded390935c4e083"}
+{"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"24bdb57aaba3e54b4031ba80"}
+{"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"a4459574c3e4594fff8fe901"}
+{"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"e18f6c911f1e13eabdd49b5a"}
+{"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"f24553c13a1ccbbd07d4f294"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"9dd8bc28c1c173bdab9e4e0e"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"d5cb4f7f9cba7bd361885ef8"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"0c80176a3785c747c4b53bf2"}

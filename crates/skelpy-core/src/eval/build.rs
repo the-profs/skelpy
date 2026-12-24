@@ -6,14 +6,16 @@ use super::code::{
 };
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
-use super::uses::{Last, read_in_place};
-use super::{Read, Site, TEXT_MAX, Totalled};
-use crate::check::walk::children;
-use crate::syntax::ast::{Aggregate, Expr, ExprKind, Part, Pattern, SType, Unop};
+use super::live;
+use super::{Read, Site, Stop, Totalled};
+use crate::bounds::TEXT_BYTES_MOST;
+use crate::check::walk::{children, free_names, inner_blocks, stmt_exprs, walk_own};
+use crate::syntax::ast::{Aggregate, Expr, ExprKind, Lambda, Part, Pattern, SType, Stmt, StmtKind, Unop};
 use crate::syntax::show::show_expr;
+use crate::value::func;
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 /// The most parts the body of a pure has to be written where it is called, and how many pures deep, and how long a
@@ -35,22 +37,25 @@ pub(super) struct Builder<'c> {
     scope: Vec<(String, Held)>,
     // Where the names of the pure whose body is being written begin among them: it reads no others.
     own: usize,
-    // How many pures are being written inside one another.
+    // How many pures are being written inside one another, those around the function too: a pure that calls itself in a
+    // function it makes would be written in it without end.
     inside: usize,
     // The first place of the frame that holds nothing now, and how many places the frame has.
     next: u16,
     slots: u16,
-    // How many loops are around what is compiled.
+    // How many walks are around what is compiled.
     loops: u16,
-    last: Last,
+    // The loops of lines around what is compiled, the innermost last.
+    turns: Vec<Turn>,
     // The expressions a `declassify` releases, whose aggregates keep the rows they read.
     released: HashSet<u32>,
     // How many maps are being gathered around what is compiled.
     gathers: u16,
     // Where a `?` of what is compiled goes when it finds nothing.
     exit: Exit,
-    // The ends of the pures written here, each once it is known.
+    // The ends of the pures written here, each once it is known, and the operations that go on there, each with its end.
     ends: Vec<u32>,
+    outs: Vec<(usize, usize)>,
     // What each `?` does when it finds nothing, written after the rest, so the way most often gone is a straight one.
     leaves: Vec<Leave>,
 }
@@ -76,8 +81,31 @@ enum Held {
     Parts { first: u16, n: u16 },
 }
 
-// What a `?` ends: a pure written here, whose value goes to `dst` and whose code goes on at its end, or the function;
-// and how many loops and maps are around that.
+// A loop of lines: how many walks and maps are around its body, and around itself, and the operations of a `break` and of
+// a `continue`, which go on where they end once it is known.
+struct Turn {
+    inside: (u16, u16),
+    outside: (u16, u16),
+    breaks: Vec<usize>,
+    nexts: Vec<usize>,
+}
+
+// What a loop goes over: the list whose walk was begun, or the numbers from the one in a place to the one before another,
+// which make no list.
+#[derive(Clone, Copy)]
+enum Over {
+    Walk,
+    Numbers { at: u16, to: Src },
+}
+
+// What is asked of each row of a list: a function written there, which is a part of the loop, or one in a place.
+enum Test<'e> {
+    Here(&'e Lambda),
+    Held(u16),
+}
+
+// What a `?` or a `return` ends: a pure written here, whose value goes to `dst` and whose code goes on at its end, or
+// the function; and how many loops and maps are around that.
 #[derive(Clone, Copy)]
 struct Exit {
     inside: Option<(u16, usize)>,
@@ -107,9 +135,63 @@ pub(super) fn small(body: &Expr) -> bool {
     within(body, &mut SMALL.clone())
 }
 
+/// How many places of its frame an expression takes at one time, at most: those of what is written where it is called
+/// aside, which are few.
+pub(crate) fn places(e: &Expr) -> usize {
+    let inner = || children(e).into_iter().map(places).max().unwrap_or(0);
+    match &e.kind {
+        // What a condition names is there for what it guards.
+        ExprKind::If { cond, then, els } => (places(cond) + places(then)).max(places(els)),
+        ExprKind::Binop { op, a, b } if op == "and" => places(a) + places(b),
+        ExprKind::Match(one) => 2 + places(&one.of) + places(&one.body),
+        ExprKind::Block(lines) => places_of(lines),
+        ExprKind::Lambda(it) => it.params.len() + places(&it.body),
+        ExprKind::List(items) => 2 + items.len().min(PART) + inner(),
+        ExprKind::Entries(entries) => 2 + 2 * entries.len().min(PART) + inner(),
+        _ => 4 + children(e).len() + inner(),
+    }
+}
+
+/// How many places lines take at one time, at most, with the names they make.
+pub(crate) fn places_of(lines: &[Stmt]) -> usize {
+    let (mut named, mut most) = (0, 2);
+    for line in lines {
+        named += match &line.kind {
+            // What may be missing is named with whether it is there.
+            StmtKind::Let { expr, .. } => 1 + usize::from(missing(expr)),
+            StmtKind::Var { .. } => 1,
+            _ => 0,
+        };
+        let exprs: usize = stmt_exprs(line).into_iter().map(places).sum();
+        let blocks = inner_blocks(line).into_iter().map(|lines| places_of(lines)).max().unwrap_or(0);
+        most = most.max(named + 2 + exprs + blocks);
+    }
+    most
+}
+
 // The place of a tuple a field names, `1` of `pair.1`; none for the field of a record, whose name starts with no digit.
 fn tuple_place(name: &str) -> Option<u32> {
     name.parse().ok()
+}
+
+// The name an operation reads this operand of where it is kept, as it runs, and not from a place of its own: a name, or a
+// field of one.
+fn read_in_place(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Name(name) => Some(name),
+        ExprKind::Field { a, name, blank: None, maybe: false, .. } if tuple_place(name).is_none() => match &a.kind {
+            ExprKind::Name(held) => Some(held),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+// Whether something in the body of a function ends it before its end, or has lines that may.
+fn ends_early(body: &Expr) -> bool {
+    let mut found = false;
+    walk_own(body, &mut |e| found |= matches!(e.kind, ExprKind::Block(_) | ExprKind::Try(_)));
+    found
 }
 
 // The field a body reads of the row it is given and nothing else, `l.price` of `l`: one that is no person's, whose
@@ -146,22 +228,31 @@ fn compares(op: Bin) -> bool {
 }
 
 impl Builder<'_> {
-    /// The function of an expression, given the names of its parameters.
-    pub(super) fn compile(code: &mut Code, params: &[&str], expr: &Expr, whole: Whole) -> Func {
+    /// The function of an expression, given the names of its parameters, and those that are constants of the code; one
+    /// written inside pures that are themselves written where they are called is `inside` as many.
+    pub(super) fn compile(
+        code: &mut Code,
+        params: &[&str],
+        known: Vec<(String, Src)>,
+        expr: &Expr,
+        whole: Whole,
+        inside: usize,
+    ) -> Func {
         let mut builder = Builder {
             code,
             ops: Vec::new(),
-            scope: Vec::new(),
+            scope: known.into_iter().map(|(name, src)| (name, Held::At(src))).collect(),
             own: 0,
-            inside: 0,
+            inside,
             next: 0,
             slots: 0,
             loops: 0,
-            last: Last::default(),
+            turns: Vec::new(),
             released: HashSet::new(),
             gathers: 0,
             exit: Exit { inside: None, pure: whole == Whole::Pure, loops: 0, gathers: 0 },
             ends: Vec::new(),
+            outs: Vec::new(),
             leaves: Vec::new(),
         };
         for param in params {
@@ -179,14 +270,15 @@ impl Builder<'_> {
                 }
             }
         } else {
-            for param in params {
-                builder.last.find(expr, param, false);
-            }
             let value = builder.src(expr);
             builder.op(Op::Return(value));
         }
         builder.leave_all();
-        Func { ops: builder.ops, params: params.len(), slots: usize::from(builder.slots), binds }
+        let Builder { mut ops, slots, .. } = builder;
+        let read: Vec<u16> = binds.iter().map(|(_, slot)| *slot).collect();
+        live::settle(code, &mut ops, slots, &read);
+        let slots = usize::from(slots);
+        Func { ops, params: params.len(), slots, enters: 1 + slots.saturating_sub(1) as u64 / 16, binds }
     }
 
     fn op(&mut self, op: Op) -> usize {
@@ -225,7 +317,7 @@ impl Builder<'_> {
     // A place of the frame, until what it is made for ends and `next` is put back.
     fn slot(&mut self) -> u16 {
         let slot = self.next;
-        self.next = slot.checked_add(1).expect("a function has fewer places than a frame counts");
+        self.next = slot.checked_add(1).expect("the checker held it to fewer (`bounds::HELD_AT_ONCE`)");
         self.slots = self.slots.max(self.next);
         slot
     }
@@ -281,7 +373,7 @@ impl Builder<'_> {
         let value = match &e.kind {
             ExprKind::Int(n) => Value::Int(i64::try_from(*n).ok()?),
             ExprKind::Number(value) => value.clone(),
-            ExprKind::Text(text) if text.len() <= TEXT_MAX => Value::text(text.as_str()),
+            ExprKind::Text(text) if text.len() <= TEXT_BYTES_MOST => Value::text(text.as_str()),
             ExprKind::Bool(b) => Value::Bool(*b),
             ExprKind::Money { cents, cur } => Value::Money { amount: *cents, currency: Currency::of(cur)? },
             ExprKind::None => Value::None,
@@ -300,10 +392,9 @@ impl Builder<'_> {
             return src;
         }
         if let Some(held) = read_in_place(e).and_then(|name| self.local(name)) {
-            return match (&e.kind, held) {
-                (ExprKind::Field { name, .. }, held) => Src::Field(self.field(held, name)),
-                (_, Src::Slot(slot)) if self.last.has(e) => Src::Take(slot),
-                (_, held) => held,
+            return match &e.kind {
+                ExprKind::Field { name, .. } => Src::Field(self.field(held, name)),
+                _ => held,
             };
         }
         // A part of a tuple that is in a place of its own.
@@ -352,6 +443,7 @@ impl Builder<'_> {
     // in the scope, and their places are held, until the caller takes both back.
     fn when(&mut self, e: &Expr, unless: &mut Vec<usize>) {
         match &e.kind {
+            ExprKind::Bool(true) => {}
             // Whether what a `match` reads is there was found when it was worked out.
             ExprKind::Is { a, pattern: pattern @ (Pattern::None | Pattern::Some(_)) }
                 if let Some((there, value)) = self.maybe(a) =>
@@ -379,7 +471,8 @@ impl Builder<'_> {
                 unless.push(self.op(Op::BindErr { dst, src, to: 0 }));
                 self.scope.push((name.clone(), Held::At(Src::Slot(dst))));
             }
-            // Every value is of the shape of a name, which names it: where it is, when nothing reads it there after.
+            // Every value is of the shape of a name, which names it: where it was worked out to, or a copy of what a name
+            // holds, which a line may change after.
             ExprKind::Is { a, pattern: Pattern::Held(name) } => {
                 let held = match self.src(a) {
                     Src::Take(slot) => Src::Slot(slot),
@@ -509,7 +602,7 @@ impl Builder<'_> {
 
     // What a `match` reads, worked out once under its name: what may be missing, and a tuple the program writes there,
     // as their parts, which most cases read and nothing else.
-    fn matched(&mut self, of: &Expr, name: &str, body: &Expr) {
+    fn matched(&mut self, of: &Expr, name: &str) {
         let held = match &of.kind {
             ExprKind::Tuple(items) => {
                 let (first, n) = self.all(items);
@@ -525,11 +618,186 @@ impl Builder<'_> {
             _ => {
                 let slot = self.slot();
                 self.into(of, slot);
-                self.last.find(body, name, false);
                 Held::At(Src::Slot(slot))
             }
         };
         self.scope.push((name.to_string(), held));
+    }
+
+    // The lines of a block, whose last gives a value to a place, when they give one.
+    fn lines(&mut self, lines: &[Stmt], gives: Option<u16>) {
+        let (before, names) = (self.next, self.scope.len());
+        for (n, line) in lines.iter().enumerate() {
+            self.line(line, gives.filter(|_| n + 1 == lines.len()));
+        }
+        self.next = before;
+        self.scope.truncate(names);
+    }
+
+    fn line(&mut self, line: &Stmt, gives: Option<u16>) {
+        match &line.kind {
+            // A tuple named by a line is most often read whole, and what may be missing is most often asked for.
+            StmtKind::Let { name, expr } => match self.fixed(expr) {
+                Some(known) => self.scope.push((name.clone(), Held::At(known))),
+                None if missing(expr) => self.matched(expr, name),
+                None => self.named_place(name, expr),
+            },
+            StmtKind::Var { name, expr, .. } => self.named_place(name, expr),
+            StmtKind::Assign { name, expr } => {
+                let Some(Src::Slot(slot)) = self.local(name) else { unreachable!("a var is in a place") };
+                self.into(expr, slot);
+            }
+            StmtKind::Result(expr) => {
+                let dst = gives.expect("lines that give a value end with it");
+                self.into(expr, dst);
+            }
+            StmtKind::Return(expr) => self.gives(expr),
+            StmtKind::Break | StmtKind::Continue => {
+                let ends = matches!(line.kind, StmtKind::Break);
+                let turn = self.turns.last().expect("a loop of these lines");
+                let (walks, gathers) = if ends { turn.outside } else { turn.inside };
+                self.leave(self.loops - walks, self.gathers - gathers);
+                let to = self.op(Op::Jump(0));
+                let turn = self.turns.last_mut().expect("a loop of these lines");
+                if ends { turn.breaks.push(to) } else { turn.nexts.push(to) }
+            }
+            StmtKind::If { cond, then, els } => {
+                let (before, names) = (self.next, self.scope.len());
+                let mut unless = Vec::new();
+                self.when(cond, &mut unless);
+                self.lines(then, gives);
+                self.scope.truncate(names);
+                self.next = before;
+                if els.is_empty() {
+                    self.patch_all(unless);
+                    return;
+                }
+                let leaves = matches!(
+                    then.last().map(|line| &line.kind),
+                    Some(StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue)
+                );
+                let to_end = (!leaves).then(|| self.op(Op::Jump(0)));
+                self.patch_all(unless);
+                self.lines(els, gives);
+                if let Some(at) = to_end {
+                    self.patch(at);
+                }
+            }
+            StmtKind::Each { item, list, body } => {
+                let before = self.next;
+                let outside = (self.loops, self.gathers);
+                let over = self.over(list, "for");
+                let breaks = self.each(item, over, None, |builder| {
+                    let inside = (builder.loops, builder.gathers);
+                    builder.turns.push(Turn { inside, outside, breaks: Vec::new(), nexts: Vec::new() });
+                    builder.lines(body, None);
+                    let turn = builder.turns.pop().expect("the loop begun");
+                    builder.patch_all(turn.nexts);
+                    turn.breaks
+                });
+                self.patch_all(breaks);
+                self.next = before;
+            }
+            StmtKind::While { cond, body } => {
+                let (before, names) = (self.next, self.scope.len());
+                let around = (self.loops, self.gathers);
+                let top = self.here();
+                let mut unless = Vec::new();
+                self.when(cond, &mut unless);
+                self.turns.push(Turn { inside: around, outside: around, breaks: Vec::new(), nexts: Vec::new() });
+                self.lines(body, None);
+                let turn = self.turns.pop().expect("the loop begun");
+                self.patch_all(turn.nexts);
+                self.op(Op::Loop(top));
+                self.patch_all(unless);
+                self.patch_all(turn.breaks);
+                self.scope.truncate(names);
+                self.next = before;
+            }
+            // Only what a `forget` cleared is of none of the shapes of its kind.
+            StmtKind::Unmatched => {
+                if let Some(dst) = gives {
+                    let src = self.constant(Value::Forgotten);
+                    self.op(Op::Move { dst, src });
+                }
+            }
+            StmtKind::Cases { .. } => {}
+            other => unreachable!("{other:?} is no line of a value"),
+        }
+    }
+
+    // A value in a place of its own, by a name, until the lines it is one of end.
+    fn named_place(&mut self, name: &str, value: &Expr) {
+        let slot = self.slot();
+        self.into(value, slot);
+        self.scope.push((name.to_string(), Held::At(Src::Slot(slot))));
+    }
+
+    // So many walks and maps left before their end.
+    fn leave(&mut self, walks: u16, gathers: u16) {
+        if walks > 0 || gathers > 0 {
+            self.op(Op::Leave { walks, gathers });
+        }
+    }
+
+    // The value a `return` ends a pure or a function with.
+    fn gives(&mut self, e: &Expr) {
+        let before = self.next;
+        let Exit { inside, loops, gathers, .. } = self.exit;
+        let (walks, gathers) = (self.loops - loops, self.gathers - gathers);
+        let mut src = match inside {
+            Some((dst, _)) if walks == 0 && gathers == 0 => {
+                self.into(e, dst);
+                Src::Slot(dst)
+            }
+            _ => self.src(e),
+        };
+        // What is read of a row is read before its loop is left.
+        if (walks > 0 || gathers > 0) && matches!(src, Src::Row(_) | Src::Field(_)) {
+            let held = self.slot();
+            self.op(Op::Move { dst: held, src });
+            src = Src::Take(held);
+        }
+        self.leave(walks, gathers);
+        if let Some((dst, end)) = inside {
+            if src != Src::Slot(dst) {
+                self.op(Op::Move { dst, src });
+            }
+            let to = self.op(Op::Jump(0));
+            self.outs.push((to, end));
+        } else {
+            self.op(Op::Return(src));
+        }
+        self.next = before;
+    }
+
+    // A function: its code apart, with what it holds of the names here, each a value it is given after its arguments; a
+    // constant is one there too. One that holds nothing is made once.
+    fn function(&mut self, it: &Lambda, dst: u16) {
+        let mut names: Vec<&str> = it.params.iter().map(|param| param.name.as_str()).collect();
+        let mut known: Vec<(String, Src)> = Vec::new();
+        let mut held: Vec<Expr> = Vec::new();
+        let own: BTreeSet<String> = names.iter().map(|name| (*name).to_string()).collect();
+        let free: BTreeSet<String> = free_names(&it.body, &own).into_iter().collect();
+        for name in &free {
+            match self.named(name) {
+                Some(Held::At(at @ Src::Const(_))) => known.push((name.clone(), at)),
+                Some(_) => {
+                    names.push(name);
+                    held.push(Expr::new(it.body.span.clone(), ExprKind::Name(name.clone())));
+                }
+                None => {}
+            }
+        }
+        let func = Builder::compile(self.code, &names, known, &it.body, Whole::Pure, self.inside);
+        let func = place(self.code.func(func));
+        if held.is_empty() {
+            let src = self.constant(Value::Func(Arc::new(func::Func::new(func, Vec::new()))));
+            self.op(Op::Move { dst, src });
+        } else {
+            let (first, n) = self.all(&held);
+            self.op(Op::Closure { dst, func, first, n });
+        }
     }
 
     // What is found of a value to a place, and, when there is nothing, the end of what the `?` is in.
@@ -554,8 +822,11 @@ impl Builder<'_> {
         });
     }
 
-    // The ways out of each `?`, at the end of the function.
+    // The ways out of each `?`, at the end of the function, and of each `return` of a pure written here.
     fn leave_all(&mut self) {
+        for (at, end) in std::mem::take(&mut self.outs) {
+            self.ops[at] = Op::Jump(self.ends[end]);
+        }
         for leave in std::mem::take(&mut self.leaves) {
             let Leave { from, mut gives, spare, walks, gathers, exit } = leave;
             self.patch_all(from);
@@ -565,7 +836,7 @@ impl Builder<'_> {
                     self.op(Op::Move { dst: spare, src: gives });
                     gives = Src::Take(spare);
                 }
-                self.op(Op::Leave { walks, gathers });
+                self.leave(walks, gathers);
             }
             match exit.inside {
                 Some((dst, end)) => {
@@ -611,10 +882,15 @@ impl Builder<'_> {
             ExprKind::Int(n) => self.fail(format!("{n} gives a number outside 64 bits")),
             // A number the checker did not read is one of a program it refused.
             ExprKind::Literal(literal) => self.fail(format!("{} is of no kind", literal.text)),
-            ExprKind::Text(_) => self.fail("text is over the byte ceiling"),
+            ExprKind::Text(_) => self.fail(Stop::too_long()),
             ExprKind::Money { cur, .. } => self.fail(format!("{cur} is not a currency")),
             ExprKind::Number(_) | ExprKind::Bool(_) | ExprKind::None => unreachable!("a constant"),
             ExprKind::Interp(parts) => {
+                // What it begins with is an operand, which one that nothing reads after grows from.
+                let (onto, parts) = match parts.split_first() {
+                    Some((Part::Expr(hole), rest)) => (self.src(hole), rest),
+                    _ => (self.constant(Value::text("")), &parts[..]),
+                };
                 let mut pieces = Vec::new();
                 for part in parts {
                     pieces.push(match part {
@@ -623,7 +899,7 @@ impl Builder<'_> {
                     });
                 }
                 self.code.interps.push(pieces);
-                self.op(Op::Interp { dst, at: place(self.code.interps.len() - 1) });
+                self.op(Op::Interp { dst, onto, at: place(self.code.interps.len() - 1) });
             }
             ExprKind::Name(name) => {
                 match self.named(name) {
@@ -701,7 +977,7 @@ impl Builder<'_> {
             ExprKind::Try(inner) => self.tried(inner, dst),
             ExprKind::Match(it) => {
                 if let Some(held) = &it.held {
-                    self.matched(&it.of, held, &it.body);
+                    self.matched(&it.of, held);
                 }
                 self.into(&it.body, dst);
             }
@@ -724,12 +1000,6 @@ impl Builder<'_> {
                 let (before, names) = (self.next, self.scope.len());
                 let mut unless = Vec::new();
                 self.when(cond, &mut unless);
-                // What the condition found is there for this side alone, which may take it.
-                for at in names..self.scope.len() {
-                    if let Held::At(Src::Slot(_)) = self.scope[at].1 {
-                        self.last.find(then, &self.scope[at].0, false);
-                    }
-                }
                 self.into(then, dst);
                 self.scope.truncate(names);
                 self.next = before;
@@ -848,7 +1118,8 @@ impl Builder<'_> {
                 }
                 order.sort_by(|a, b| crate::text::order(&a.0, &b.0));
                 let name = self.code.shared(name.clone());
-                self.code.records.push(RecordCode { name, fields: order, given });
+                let nests = self.code.nests(&name);
+                self.code.records.push(RecordCode { name, fields: order, given, nests });
                 self.op(Op::Record { dst, at: place(self.code.records.len() - 1), first });
             }
             ExprKind::Call { name, args, .. } => self.call(name, args, dst),
@@ -859,6 +1130,17 @@ impl Builder<'_> {
             }
             ExprKind::Method { recv, name, args, kind, purpose, .. } => {
                 self.method(recv, name, args, kind.as_deref(), purpose.is_some(), dst);
+            }
+            ExprKind::Block(lines) => self.lines(lines, Some(dst)),
+            ExprKind::Lambda(it) => self.function(it, dst),
+            ExprKind::Apply { of, args } => {
+                let func = self.src(of);
+                let (first, n) = self.all(args);
+                self.op(Op::Apply { dst, func, first, n });
+            }
+            ExprKind::Range { from, to } => {
+                let (from, to) = (self.src(from), self.src(to));
+                self.op(Op::Range { dst, from, to });
             }
         }
     }
@@ -910,41 +1192,166 @@ impl Builder<'_> {
         phrase.after = after;
     }
 
-    // A loop over the list whose walk was begun: `each` for each row, `where_` holds of, with the row named.
-    fn each(&mut self, item: &str, where_: Option<&Expr>, body: impl FnOnce(&mut Self)) {
-        let (before, names) = (self.next, self.scope.len());
-        self.scope.push((item.to_string(), Held::At(Src::Row(self.loops))));
-        self.loops += 1;
-        // The walk goes on to its next row at the end of the loop, so a row costs no step of the machine to go back.
-        let first = self.op(Op::Jump(0));
-        let top = self.here();
-        let mut unless = Vec::new();
-        if let Some(where_) = where_ {
-            self.when(where_, &mut unless);
-            // A name a `where` finds is the `where`'s own.
-            self.scope.truncate(names + 1);
+    // What a loop goes over, worked out once: the numbers of a range written there, or a list, whose walk is begun.
+    fn over(&mut self, list: &Expr, word: &str) -> Over {
+        let ExprKind::Range { from, to } = &list.kind else {
+            self.walk(list, word);
+            return Over::Walk;
+        };
+        let at = self.slot();
+        self.into(from, at);
+        let to = match self.src(to) {
+            Src::Take(slot) => Src::Slot(slot),
+            known @ Src::Const(_) => known,
+            // A line of the loop may change what a name holds.
+            src => {
+                let dst = self.slot();
+                self.op(Op::Move { dst, src });
+                Src::Slot(dst)
+            }
+        };
+        Over::Numbers { at, to }
+    }
+
+    // The row a loop over this is at.
+    fn row(&self, over: Over) -> Src {
+        match over {
+            Over::Walk => Src::Row(self.loops),
+            Over::Numbers { at, .. } => Src::Slot(at),
         }
-        body(self);
-        self.patch_all(unless);
-        self.patch(first);
-        self.op(Op::Next(top));
-        self.loops -= 1;
+    }
+
+    // What is worked out between the start of a loop and its first row, which the walk begun is around.
+    fn before_rows<T>(&mut self, over: Over, work_out: impl FnOnce(&mut Self) -> T) -> T {
+        let walks = u16::from(matches!(over, Over::Walk));
+        self.loops += walks;
+        let made = work_out(self);
+        self.loops -= walks;
+        made
+    }
+
+    // A loop: `body` for each row `where_` holds of, with the row named.
+    fn each<T>(&mut self, item: &str, over: Over, where_: Option<&Expr>, body: impl FnOnce(&mut Self) -> T) -> T {
+        let (before, names) = (self.next, self.scope.len());
+        self.scope.push((item.to_string(), Held::At(self.row(over))));
+        // The loop goes on to its next row at its end, so a row costs no step of the machine to go back.
+        let first = match over {
+            Over::Walk => self.op(Op::Jump(0)),
+            Over::Numbers { at, to } => self.op(Op::UnlessBin { op: Bin::Lt, a: Src::Slot(at), b: to, to: 0 }),
+        };
+        let top = self.here();
+        let made = self.before_rows(over, |builder| {
+            let mut unless = Vec::new();
+            if let Some(where_) = where_ {
+                builder.when(where_, &mut unless);
+                // A name a `where` finds is the `where`'s own.
+                builder.scope.truncate(names + 1);
+            }
+            let made = body(builder);
+            builder.patch_all(unless);
+            made
+        });
+        match over {
+            Over::Walk => {
+                self.patch(first);
+                self.op(Op::Next(top));
+            }
+            Over::Numbers { at, to } => {
+                self.op(Op::UpTo { item: at, to, top });
+                self.patch(first);
+            }
+        }
+        self.scope.truncate(names);
+        self.next = before;
+        made
+    }
+
+    fn fold(&mut self, list: &Expr, init: &Expr, acc: &str, item: &str, body: &Expr, dst: u16) {
+        let over = self.over(list, "fold");
+        let carried = self.slot();
+        self.before_rows(over, |builder| builder.into(init, carried));
+        self.scope.push((acc.to_string(), Held::At(Src::Slot(carried))));
+        self.each(item, over, None, |builder| builder.into(body, carried));
+        self.scope.pop();
+        self.op(Op::Move { dst, src: Src::Take(carried) });
+    }
+
+    // Whether what is asked of each row holds of one: the code goes on when it does, and elsewhere when it does not.
+    fn holds(&mut self, test: &Test, row: Src, unless: &mut Vec<usize>) {
+        let (before, names) = (self.next, self.scope.len());
+        match test {
+            Test::Here(it) => {
+                let param = it.params.first().map_or("", |param| &param.name);
+                self.scope.push((param.to_string(), Held::At(row)));
+                if ends_early(&it.body) {
+                    let held = self.slot();
+                    self.written(&it.body, held);
+                    unless.push(self.op(Op::Unless { src: Src::Take(held), to: 0 }));
+                } else {
+                    self.when(&it.body, unless);
+                }
+            }
+            Test::Held(func) => {
+                let given = self.slot();
+                self.op(Op::Move { dst: given, src: row });
+                self.op(Op::Apply { dst: given, func: Src::Slot(*func), first: given, n: 1 });
+                unless.push(self.op(Op::Unless { src: Src::Take(given), to: 0 }));
+            }
+        }
         self.scope.truncate(names);
         self.next = before;
     }
 
-    fn fold(&mut self, list: &Expr, init: &Expr, acc: &str, item: &str, body: &Expr, dst: u16) {
-        self.walk(list, "fold");
-        // The walk begun is of a loop its start is not in, though it is around it.
-        self.loops += 1;
-        let carried = self.slot();
-        self.into(init, carried);
-        self.loops -= 1;
-        self.last.find(body, acc, false);
-        self.scope.push((acc.to_string(), Held::At(Src::Slot(carried))));
-        self.each(item, None, |builder| builder.into(body, carried));
-        self.scope.pop();
-        self.op(Op::Move { dst, src: Src::Take(carried) });
+    // `filter`, `find`, `any`, and `all` of a list, each a loop over it, which ends as soon as what it gives is known.
+    fn asked_of_each(&mut self, name: &str, list: &Expr, test: &Expr, dst: u16) {
+        let over = self.over(list, name);
+        let test = if let ExprKind::Lambda(it) = &test.kind {
+            Test::Here(it)
+        } else {
+            let func = self.slot();
+            self.before_rows(over, |builder| builder.into(test, func));
+            Test::Held(func)
+        };
+        let row = self.row(over);
+        if name == "filter" {
+            self.op(Op::Gather);
+            self.gathers += 1;
+            self.each("", over, None, |builder| {
+                let mut unless = Vec::new();
+                builder.holds(&test, row, &mut unless);
+                builder.op(Op::KeepValue(row));
+                builder.patch_all(unless);
+            });
+            self.op(Op::Gathered { dst });
+            self.gathers -= 1;
+            return;
+        }
+        let (yes, no) = (self.constant(Value::Bool(true)), self.constant(Value::Bool(false)));
+        let found = self.each("", over, None, |builder| {
+            let mut unless = Vec::new();
+            builder.holds(&test, row, &mut unless);
+            // The first that does not hold ends an `all`, and the first that does the others.
+            let on = (name == "all").then(|| builder.op(Op::Jump(0)));
+            if name == "all" {
+                builder.patch_all(std::mem::take(&mut unless));
+            }
+            builder.op(match name {
+                "find" => Op::Some { dst, src: row },
+                "any" => Op::Move { dst, src: yes },
+                _ => Op::Move { dst, src: no },
+            });
+            builder.leave(u16::from(matches!(over, Over::Walk)), 0);
+            let found = builder.op(Op::Jump(0));
+            on.into_iter().chain(unless).for_each(|at| builder.patch(at));
+            found
+        });
+        let src = match name {
+            "find" => self.constant(Value::None),
+            "any" => no,
+            _ => yes,
+        };
+        self.op(Op::Move { dst, src });
+        self.patch(found);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -987,10 +1394,16 @@ impl Builder<'_> {
             self.op(Op::FieldsOf { dst, list, field });
             return;
         }
-        self.walk(list, "map");
+        // Of an aggregate the rows are kept, which those of a walk are.
+        let over = if agg.is_none() {
+            self.over(list, "map")
+        } else {
+            self.walk(list, "map");
+            Over::Walk
+        };
         self.op(Op::Gather);
         self.gathers += 1;
-        self.each(item, where_, |builder| {
+        self.each(item, over, where_, |builder| {
             let value = builder.src(body);
             // A map of values keeps no rows: only `first` and `last`, and an aggregate a `declassify` reads, need them.
             builder.op(if agg.is_none() { Op::KeepValue(value) } else { Op::Keep(value) });
@@ -1052,10 +1465,10 @@ impl Builder<'_> {
             self.op(Op::FieldTotal { dst, list, start, field, sum });
             return;
         }
-        self.walk(list, "map");
+        let over = self.over(list, "map");
         let total = self.slot();
         self.op(Op::Move { dst: total, src: start });
-        self.each(item, where_, |builder| {
+        self.each(item, over, where_, |builder| {
             let src = builder.src(body);
             builder.op(if sum { Op::AddTo { total, src } } else { Op::Tally { total, src } });
         });
@@ -1113,12 +1526,12 @@ impl Builder<'_> {
             self.op(Op::Call { dst, func: place(func), first, n });
             return true;
         };
-        // Each parameter names what it is given, worked out once: a constant and a row where they are kept, and anything
-        // else in a place of its own, which the last read of it may take.
+        // Each parameter names what it is given, worked out once: a constant, a row, and what a name holds where they are
+        // kept, which a pure does not change, and anything else in a place of its own.
         let mut given = Vec::with_capacity(args.len());
         for (param, arg) in small.params.iter().zip(args) {
-            let held = self.fixed(arg).or_else(|| match (&arg.kind, read_in_place(arg)) {
-                (ExprKind::Name(name), Some(_)) => self.local(name).filter(|src| matches!(src, Src::Row(_))),
+            let held = self.fixed(arg).or_else(|| match &arg.kind {
+                ExprKind::Name(name) => self.local(name),
                 _ => None,
             });
             let src = held.unwrap_or_else(|| {
@@ -1128,24 +1541,27 @@ impl Builder<'_> {
             });
             given.push((param.clone(), Held::At(src)));
         }
-        for param in &small.params {
-            self.last.find(&small.body, param, false);
-        }
         let (own, names) = (self.own, self.scope.len());
         self.scope.extend(given);
         self.own = names;
         self.inside += 1;
-        let end = self.ends.len();
-        self.ends.push(0);
-        let exit = Exit { inside: Some((dst, end)), pure: true, loops: self.loops, gathers: self.gathers };
-        let around = std::mem::replace(&mut self.exit, exit);
-        self.into(&small.body, dst);
-        self.exit = around;
-        self.ends[end] = self.here();
+        self.written(&small.body, dst);
         self.inside -= 1;
         self.own = own;
         self.scope.truncate(names);
         true
+    }
+
+    // The value of the body of a pure or of a function written here, to a place: a `?` and a `return` of it end it, and go
+    // on after it.
+    fn written(&mut self, body: &Expr, dst: u16) {
+        let end = self.ends.len();
+        self.ends.push(0);
+        let exit = Exit { inside: Some((dst, end)), pure: true, loops: self.loops, gathers: self.gathers };
+        let around = std::mem::replace(&mut self.exit, exit);
+        self.into(body, dst);
+        self.exit = around;
+        self.ends[end] = self.here();
     }
 
     fn few(n: u16) -> u8 {
@@ -1205,6 +1621,7 @@ impl Builder<'_> {
             return;
         }
         match (name, args, recv_name) {
+            ("filter" | "find" | "any" | "all", [test], _) => self.asked_of_each(name, recv, test, dst),
             ("default", [or], _) => self.otherwise(recv, or, dst),
             ("or_err", [mistake], _) => {
                 let held = self.slot();

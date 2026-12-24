@@ -3,17 +3,19 @@
 //! Each instance's own values are renamed for it, and kept on it. And a screen's or a component's derived values,
 //! worked out again where each is read, and the names a component reads, which it is given or the program declares.
 
+use super::fresh::{copy, copy_condition};
 use super::program::Program;
-use super::walk::{children, children_mut, each_ui, inner_uis, inner_uis_mut, renew, renew_ui, ui_exprs, ui_exprs_mut};
+use super::walk::{bound_by, each_ui, free_places, inner_uis, inner_uis_mut, renew, renew_ui, ui_exprs, ui_exprs_mut};
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
     self, Action, Arg, Attr, Expr, ExprKind, Given, Part, Stmt, StmtKind, Ui, UiKind, WidgetOn, WidgetUse,
 };
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// The names a program's components and setups make for what they copy, numbered in the order the program is read,
-/// so a program gives the same names each time it is compiled, whatever else was compiled before.
+/// The names a program's components and setups make for what they copy, and its functions for what they are given,
+/// numbered in the order the program is read, so a program gives the same names each time it is compiled, whatever
+/// else was compiled before.
 #[derive(Debug, Default)]
 pub struct Made(Cell<u32>);
 
@@ -26,7 +28,7 @@ impl Made {
 
     // A name made for a copy, with the mark of a name the compiler makes, which a program cannot write and which every
     // mistake and report takes away (`show::as_written`).
-    fn fresh(&self, name: &str) -> String {
+    pub(super) fn fresh(&self, name: &str) -> String {
         self.0.set(self.0.get() + 1);
         format!("{name}{}{}", crate::syntax::show::AGAIN, self.0.get())
     }
@@ -39,6 +41,24 @@ struct Subst {
     exprs: HashMap<String, Expr>,
     actions: HashMap<String, Action>,
     owns: HashMap<String, String>,
+}
+
+impl Subst {
+    // What a node inside reads, with the names bound around it, each by the name it has in the copy.
+    fn with(&self, names: impl IntoIterator<Item = (String, String)>, span: &Span) -> Subst {
+        let exprs = with_names(&self.exprs, names, span);
+        Subst { exprs, actions: self.actions.clone(), owns: self.owns.clone() }
+    }
+}
+
+// What is given for the names of a copy, and what each name bound around a node is in it.
+fn with_names(
+    exprs: &HashMap<String, Expr>,
+    names: impl IntoIterator<Item = (String, String)>,
+    span: &Span,
+) -> HashMap<String, Expr> {
+    let bound = names.into_iter().map(|(old, new)| (old, Expr::new(span.clone(), ExprKind::Name(new))));
+    exprs.clone().into_iter().chain(bound).collect()
 }
 
 /// The attributes that fall through to a component's root when it does not take them as props.
@@ -105,7 +125,7 @@ fn component_node(node: Ui, prog: &Program, made: &Made, depth: usize, chain: &[
         if let StmtKind::Own { name, expr } = &own.kind {
             let mut expr = expr.clone();
             renew(&mut expr);
-            subst_expr(&mut expr, &subst.exprs, made);
+            copy(&mut expr, &subst.exprs, made);
             owns.push((subst.owns[name].clone(), expr));
         }
     }
@@ -366,15 +386,25 @@ fn subst_ui(node: &mut Ui, subst: &Subst, made: &Made) {
         row = Some((std::mem::replace(&mut head.item, new.clone()), new));
         key = head.key.take();
     }
+    // What the condition of an `s-if` names is the component's own too, and its first branch reads it.
+    if let UiKind::If { cond, then, els } = &mut node.kind {
+        let named = copy_condition(cond, &subst.exprs, made);
+        let inside = subst.with(named, &node.span);
+        for child in then {
+            subst_ui(child, &inside, made);
+        }
+        for child in els {
+            subst_ui(child, subst, made);
+        }
+        return;
+    }
     for e in ui_exprs_mut(node) {
-        subst_expr(e, &subst.exprs, made);
+        copy(e, &subst.exprs, made);
     }
     let inner_subst;
     let inner = match row {
         Some((old, new)) => {
-            let mut exprs = subst.exprs.clone();
-            exprs.insert(old, Expr::new(node.span.clone(), ExprKind::Name(new)));
-            inner_subst = Subst { exprs, actions: subst.actions.clone(), owns: subst.owns.clone() };
+            inner_subst = subst.with([(old, new)], &node.span);
             &inner_subst
         }
         None => subst,
@@ -382,7 +412,7 @@ fn subst_ui(node: &mut Ui, subst: &Subst, made: &Made) {
     if let UiKind::For { head, .. } = &mut node.kind
         && let Some(mut key) = key
     {
-        subst_expr(&mut key, &inner.exprs, made);
+        copy(&mut key, &inner.exprs, made);
         head.key = Some(key);
     }
     match &mut node.kind {
@@ -412,55 +442,6 @@ fn subst_ui(node: &mut Ui, subst: &Subst, made: &Made) {
     }
 }
 
-// An expression with the values a component or a setup gives in place of the names they are given for. A fold or a
-// map names its own row and sum, renamed in the same way.
-fn subst_expr(e: &mut Expr, exprs: &HashMap<String, Expr>, made: &Made) {
-    let span = e.span.clone();
-    let rename = |exprs: &HashMap<String, Expr>, names: &[(&str, &str)]| {
-        let mut inner = exprs.clone();
-        for (old, new) in names {
-            inner.insert((*old).to_string(), Expr::new(span.clone(), ExprKind::Name((*new).to_string())));
-        }
-        inner
-    };
-    match &mut e.kind {
-        ExprKind::Name(n) => {
-            if let Some(given) = exprs.get(n.as_str()) {
-                let mut given = given.clone();
-                renew(&mut given);
-                *e = given;
-            }
-        }
-        ExprKind::Fold { list, init, acc, item, body } => {
-            let (new_acc, new_item) = (made.fresh(acc), made.fresh(item));
-            let inner = rename(exprs, &[(acc, &new_acc), (item, &new_item)]);
-            *acc = new_acc;
-            *item = new_item;
-            subst_expr(list, exprs, made);
-            subst_expr(init, exprs, made);
-            subst_expr(body, &inner, made);
-        }
-        ExprKind::Map { list, item, body, init, where_, .. } => {
-            let new_item = made.fresh(item);
-            let inner = rename(exprs, &[(item, &new_item)]);
-            *item = new_item;
-            subst_expr(list, exprs, made);
-            if let Some(init) = init {
-                subst_expr(init, exprs, made);
-            }
-            subst_expr(body, &inner, made);
-            if let Some(where_) = where_ {
-                subst_expr(where_, &inner, made);
-            }
-        }
-        _ => {
-            for child in children_mut(e) {
-                subst_expr(child, exprs, made);
-            }
-        }
-    }
-}
-
 /// A derived value of a screen or a component (docs/design/views.md): each read of its name in the template is its
 /// expression, so it is worked out again where it is read, and keeps the marks of what it reads. It is read only: an
 /// action that sets it or an input bound to it does not compile.
@@ -473,7 +454,7 @@ pub fn derive(own: &[Stmt], ui: &mut [Ui], made: &Made) -> Result<()> {
     for stmt in own {
         if let StmtKind::Derived { name, expr } = &stmt.kind {
             let mut expr = expr.clone();
-            subst_expr(&mut expr, &exprs, made);
+            copy(&mut expr, &exprs, made);
             exprs.insert(name.clone(), expr);
         }
     }
@@ -522,8 +503,14 @@ pub fn derive(own: &[Stmt], ui: &mut [Ui], made: &Made) -> Result<()> {
 // Each expression of nodes, with the values given in place of their names.
 fn subst_ui_exprs(ui: &mut [Ui], exprs: &HashMap<String, Expr>, made: &Made) {
     for node in ui {
+        if let UiKind::If { cond, then, els } = &mut node.kind {
+            let named = copy_condition(cond, exprs, made);
+            subst_ui_exprs(then, &with_names(exprs, named, &node.span), made);
+            subst_ui_exprs(els, exprs, made);
+            continue;
+        }
         for e in ui_exprs_mut(node) {
-            subst_expr(e, exprs, made);
+            copy(e, exprs, made);
         }
         for inner in inner_uis_mut(node) {
             subst_ui_exprs(inner, exprs, made);
@@ -561,7 +548,7 @@ pub fn check_components(prog: &Program) -> Result<()> {
             }
         }
         let check_one = Checker { component: &component.name, given: &given, declared: &declared };
-        check_one.visit(&component.ui, &HashSet::new())?;
+        check_one.visit(&component.ui, &BTreeSet::new())?;
     }
     Ok(())
 }
@@ -573,87 +560,43 @@ struct Checker<'a> {
 }
 
 impl Checker<'_> {
-    fn check(&self, e: &Expr, inner: &mut HashSet<String>) -> Result<()> {
-        if let ExprKind::Name(n) = &e.kind
-            && !inner.contains(n)
-            && !self.given.contains(n)
-            && !self.declared.contains(n.as_str())
-        {
-            let mut all = self.given.to_vec();
-            all.push(n.clone());
-            return fail_help(
-                &e.span,
-                format!("component {} reads {n}, which it is not given", self.component),
-                format!("give it: component {}({}: ...)", self.component, all.join(", ")),
-            );
-        }
-        match &e.kind {
-            ExprKind::Fold { list, init, acc, item, body } => {
-                self.check(list, inner)?;
-                self.check(init, inner)?;
-                let mut bound = inner.clone();
-                bound.extend([acc.clone(), item.clone()]);
-                return self.check(body, &mut bound);
-            }
-            ExprKind::Map { list, item, body, init, where_, .. } => {
-                self.check(list, inner)?;
-                if let Some(init) = init {
-                    self.check(init, inner)?;
-                }
-                let mut bound = inner.clone();
-                bound.insert(item.clone());
-                self.check(body, &mut bound.clone())?;
-                if let Some(where_) = where_ {
-                    self.check(where_, &mut bound)?;
-                }
-                return Ok(());
-            }
-            ExprKind::Match(one) => {
-                self.check(&one.of, inner)?;
-                let mut bound = inner.clone();
-                bound.extend(one.held.clone());
-                return self.check(&one.body, &mut bound);
-            }
-            ExprKind::Is { pattern, .. } => inner.extend(pattern.named().cloned()),
-            _ => {}
-        }
-        for child in children(e) {
-            self.check(child, inner)?;
-        }
-        Ok(())
+    fn check(&self, e: &Expr, bound: &BTreeSet<String>) -> Result<()> {
+        let reads = free_places(e, bound);
+        let known = |n: &str| self.given.iter().any(|one| one == n) || self.declared.contains(n);
+        let Some((n, at)) = reads.into_iter().find(|(n, _)| !known(n)) else { return Ok(()) };
+        let mut all = self.given.to_vec();
+        all.push(n.to_string());
+        fail_help(
+            at,
+            format!("component {} reads {n}, which it is not given", self.component),
+            format!("give it: component {}({}: ...)", self.component, all.join(", ")),
+        )
     }
 
     // What a node binds: `is some(x)` in an if's condition binds `x` in its first branch, and a `for` its row in its key
     // and its children.
-    fn visit(&self, ui: &[Ui], bound: &HashSet<String>) -> Result<()> {
+    fn visit(&self, ui: &[Ui], bound: &BTreeSet<String>) -> Result<()> {
         for node in ui {
-            let mut own = bound.clone();
-            let mut row = bound.clone();
-            if let UiKind::For { head, .. } = &node.kind {
-                row.insert(head.item.clone());
-            }
-            let key = match &node.kind {
-                UiKind::For { head, .. } => head.key.as_ref().map(|key| key.id),
-                _ => None,
-            };
-            for e in ui_exprs(node) {
-                if Some(e.id) == key {
-                    self.check(e, &mut row)?;
-                } else if matches!(node.kind, UiKind::If { .. }) {
-                    self.check(e, &mut own)?;
-                } else {
-                    // What an expression of another node binds, `is some(x)`, it binds inside itself alone.
-                    let mut shared = bound.clone();
-                    self.check(e, &mut shared)?;
+            let mut inside = bound.clone();
+            match &node.kind {
+                UiKind::If { cond, then, els } => {
+                    self.check(cond, bound)?;
+                    bound_by(cond, &mut inside);
+                    self.visit(then, &inside)?;
+                    self.visit(els, bound)?;
+                    continue;
                 }
-            }
-            if let UiKind::If { then, els, .. } = &node.kind {
-                self.visit(then, &own)?;
-                self.visit(els, bound)?;
-            } else {
-                for inner in inner_uis(node) {
-                    self.visit(inner, &row)?;
+                UiKind::For { head, .. } => {
+                    inside.insert(head.item.clone());
+                    head.key.iter().try_for_each(|key| self.check(key, &inside))?;
+                    let key = head.key.as_ref().map(|key| key.id);
+                    let others = ui_exprs(node).into_iter().filter(|e| Some(e.id) != key);
+                    others.into_iter().try_for_each(|e| self.check(e, bound))?;
                 }
+                _ => ui_exprs(node).into_iter().try_for_each(|e| self.check(e, bound))?,
+            }
+            for inner in inner_uis(node) {
+                self.visit(inner, &inside)?;
             }
         }
         Ok(())

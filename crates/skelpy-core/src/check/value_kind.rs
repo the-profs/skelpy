@@ -140,7 +140,7 @@ pub fn argument_error(prog: &Program, effect: &str, all: &[Param], args: &[Value
         if outside && arg.made_by_server() {
             return Some(format!("{} of {effect} holds a value that only the server makes", param.name));
         }
-        if arg.deeper_than(crate::value::codec::VALUE_DEPTH) {
+        if arg.depth() > crate::value::codec::VALUE_DEPTH {
             return Some(format!(
                 "{} of {effect} nests deeper than {}, which no value does",
                 param.name,
@@ -155,12 +155,12 @@ pub fn argument_error(prog: &Program, effect: &str, all: &[Param], args: &[Value
 }
 
 /// The kind the checker found for a name, said the way a program says a type, so one check serves both; none for a
-/// value of any kind, and for a secret, which no window or log holds.
+/// value of any kind, and for a secret and a function, which no window or log holds.
 #[must_use]
 pub fn type_of(ty: &Ty, span: &crate::errors::Span) -> Option<SType> {
     let plain = |name: &str| Some(SType { name: name.into(), args: Vec::new(), span: span.clone() });
     match &ty.kind {
-        TyKind::Any | TyKind::Secret => None,
+        TyKind::Any | TyKind::Secret | TyKind::Func(..) => None,
         TyKind::Number(number) => plain(number.name()),
         TyKind::Text => plain("Text"),
         TyKind::Bool => plain("Bool"),

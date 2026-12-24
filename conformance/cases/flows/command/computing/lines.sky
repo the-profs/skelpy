@@ -1,0 +1,50 @@
+shared orders: List[Order] = []
+
+record Order {
+  id: Id
+  total: Int
+}
+
+pure nothing(n: Int) -> Int {
+  let twice = n * 2
+}
+
+pure unread(n: Int) -> Int {
+  n + 1
+  n + 2
+}
+
+pure late(n: Int) -> Int {
+  return n
+  n + 1
+}
+
+pure forever(n: Int) -> Int {
+  var turns = n
+  while true { turns = turns + 1 }
+  turns
+}
+
+pure still(n: Int) -> Int {
+  let least = 0
+  for item in 0..n { least = item }
+  least
+}
+
+pure hidden(items: List[Int]) -> Int {
+  var sum = 0
+  let all = map(items) { item in
+    sum = sum + item
+    item
+  }
+  sum
+}
+
+pure early(n: Int) -> Int {
+  if n > 3 { break }
+  n
+}
+
+pure half(n: Int) -> Int {
+  if n > 3 { n / 2 }
+}

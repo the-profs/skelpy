@@ -1,6 +1,7 @@
 //! The one place that knows where an expression holds others, where a statement and a node of a screen hold
 //! expressions, and which hold blocks or nodes of their own: each walk of the checker reads the program through these.
 
+use crate::errors::Span;
 use crate::syntax::ast;
 use crate::syntax::ast::{Action, Expr, ExprKind, Item, ItemKind, Part, Step, Stmt, StmtKind, Ui, UiKind, Wait};
 use std::collections::BTreeSet;
@@ -49,6 +50,13 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
             out.extend(rows.as_deref());
         }
         ExprKind::Record { fields, .. } => out.extend(fields.iter().map(|field| &field.value)),
+        ExprKind::Block(lines) => each_stmt(lines, &mut |line| out.extend(stmt_exprs(line))),
+        ExprKind::Lambda(it) => out.push(&it.body),
+        ExprKind::Apply { of, args } => {
+            out.push(of);
+            out.extend(args);
+        }
+        ExprKind::Range { from, to } => out.extend([&**from, &**to]),
         ExprKind::Interp(parts) => {
             out.extend(parts.iter().filter_map(|part| if let Part::Expr(e) = part { Some(e) } else { None }));
         }
@@ -103,12 +111,37 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
             out.extend(rows.as_deref_mut());
         }
         ExprKind::Record { fields, .. } => out.extend(fields.iter_mut().map(|field| &mut field.value)),
+        ExprKind::Block(lines) => lines_exprs_mut(lines, &mut out),
+        ExprKind::Lambda(it) => out.push(&mut it.body),
+        ExprKind::Apply { of, args } => {
+            out.push(of);
+            out.extend(args.iter_mut());
+        }
+        ExprKind::Range { from, to } => out.extend([&mut **from, &mut **to]),
         ExprKind::Interp(parts) => {
             out.extend(parts.iter_mut().filter_map(|part| if let Part::Expr(e) = part { Some(e) } else { None }));
         }
         _ => {}
     }
     out
+}
+
+// The expressions of the lines of a block that gives a value, and of the lines inside them, in the order they are written.
+fn lines_exprs_mut<'a>(lines: &'a mut [Stmt], out: &mut Vec<&'a mut Expr>) {
+    for line in lines {
+        match line {
+            Stmt { kind: StmtKind::If { cond, then, els }, .. } => {
+                out.push(cond);
+                lines_exprs_mut(then, out);
+                lines_exprs_mut(els, out);
+            }
+            Stmt { kind: StmtKind::Each { list: head, body, .. } | StmtKind::While { cond: head, body }, .. } => {
+                out.push(head);
+                lines_exprs_mut(body, out);
+            }
+            line => out.extend(stmt_exprs_mut(line)),
+        }
+    }
 }
 
 /// Each expression, and everything inside it, each before what it holds.
@@ -125,6 +158,23 @@ pub fn walk_expr_mut(e: &mut Expr, visit: &mut impl FnMut(&mut Expr)) {
     for child in children_mut(e) {
         walk_expr_mut(child, visit);
     }
+}
+
+/// Each expression of the pure, the function, or the line an expression is in: itself and everything inside it but what a
+/// function it writes does, each before what it holds.
+pub fn walk_own<'a>(e: &'a Expr, visit: &mut impl FnMut(&'a Expr)) {
+    visit(e);
+    if !matches!(e.kind, ExprKind::Lambda(_)) {
+        for child in children(e) {
+            walk_own(child, visit);
+        }
+    }
+}
+
+/// Whether an expression holds lines or a function, whose locals are each of its own name (`fresh.rs`).
+#[must_use]
+pub fn holds_lines(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Block(_) | ExprKind::Lambda(_)) || children(e).into_iter().any(holds_lines)
 }
 
 /// The parts of a condition joined by `and`, each on its own: `a and b and c` is `a`, `b`, and `c`.
@@ -155,65 +205,101 @@ pub fn idents(e: &Expr) -> BTreeSet<String> {
 /// The names an expression reads that it does not bind itself, as a fold or a map binds its items, in order.
 #[must_use]
 pub fn free_names(expr: &Expr, bound: &BTreeSet<String>) -> Vec<String> {
+    free_places(expr, bound).into_iter().map(|(name, _)| name.to_string()).collect()
+}
+
+/// The names an expression reads that it does not bind itself, each with where it reads it, in order.
+#[must_use]
+pub fn free_places<'a>(expr: &'a Expr, bound: &BTreeSet<String>) -> Vec<(&'a str, &'a Span)> {
+    let with = |names: &[&String]| {
+        let mut inner = bound.clone();
+        inner.extend(names.iter().copied().cloned());
+        inner
+    };
     match &expr.kind {
         ExprKind::Name(n) => {
             if bound.contains(n) {
                 Vec::new()
             } else {
-                vec![n.clone()]
+                vec![(n, &expr.span)]
             }
         }
         ExprKind::Fold { list, init, acc, item, body } => {
-            let mut inner = bound.clone();
-            inner.insert(acc.clone());
-            inner.insert(item.clone());
-            let mut out = free_names(list, bound);
-            out.extend(free_names(init, bound));
-            out.extend(free_names(body, &inner));
+            let mut out = free_places(list, bound);
+            out.extend(free_places(init, bound));
+            out.extend(free_places(body, &with(&[acc, item])));
             out
         }
         ExprKind::Map { list, init, body, where_, item, .. } => {
-            let mut inner = bound.clone();
-            inner.insert(item.clone());
-            let mut out = free_names(list, bound);
-            if let Some(init) = init {
-                out.extend(free_names(init, bound));
-            }
-            out.extend(free_names(body, &inner));
-            if let Some(where_) = where_ {
-                out.extend(free_names(where_, &inner));
-            }
+            let inner = with(&[item]);
+            let mut out = free_places(list, bound);
+            out.extend(init.iter().flat_map(|init| free_places(init, bound)));
+            out.extend(free_places(body, &inner));
+            out.extend(where_.iter().flat_map(|where_| free_places(where_, &inner)));
             out
         }
         ExprKind::Match(one) => {
-            let mut inner = bound.clone();
-            inner.extend(one.held.clone());
-            let mut out = free_names(&one.of, bound);
-            out.extend(free_names(&one.body, &inner));
+            let mut out = free_places(&one.of, bound);
+            out.extend(free_places(&one.body, &with(&one.held.iter().collect::<Vec<_>>())));
             out
         }
         // `x is some(found)` names what x holds for the branch it guards, and for the rest of an `and`.
         ExprKind::If { cond, then, els } => {
             let mut inner = bound.clone();
             bound_by(cond, &mut inner);
-            let mut out = free_names(cond, bound);
-            out.extend(free_names(then, &inner));
-            out.extend(free_names(els, bound));
+            let mut out = free_places(cond, bound);
+            out.extend(free_places(then, &inner));
+            out.extend(free_places(els, bound));
             out
         }
         ExprKind::Binop { op, a, b } if op == "and" => {
             let mut inner = bound.clone();
             bound_by(a, &mut inner);
-            let mut out = free_names(a, bound);
-            out.extend(free_names(b, &inner));
+            let mut out = free_places(a, bound);
+            out.extend(free_places(b, &inner));
             out
         }
-        _ => children(expr).into_iter().flat_map(|child| free_names(child, bound)).collect(),
+        ExprKind::Lambda(it) => {
+            let names: Vec<&String> = it.params.iter().map(|param| &param.name).collect();
+            free_places(&it.body, &with(&names))
+        }
+        ExprKind::Block(lines) => free_in_lines(lines, bound.clone()),
+        _ => children(expr).into_iter().flat_map(|child| free_places(child, bound)).collect(),
     }
 }
 
-// The names a condition binds: `found` of `x is some(found)`, and of each side of an `and`.
-fn bound_by(cond: &Expr, bound: &mut BTreeSet<String>) {
+// The names the lines of a block read that they do not bind themselves: a line reads what the ones before it bind.
+fn free_in_lines(lines: &[Stmt], mut bound: BTreeSet<String>) -> Vec<(&str, &Span)> {
+    let mut out = Vec::new();
+    for line in lines {
+        out.extend(stmt_exprs(line).into_iter().flat_map(|e| free_places(e, &bound)));
+        let mut inner = bound.clone();
+        match &line.kind {
+            StmtKind::Let { name, .. } | StmtKind::Var { name, .. } => {
+                bound.insert(name.clone());
+            }
+            StmtKind::Assign { name, .. } if !bound.contains(name) => out.push((name, &line.span)),
+            StmtKind::Each { item, .. } => {
+                inner.insert(item.clone());
+            }
+            StmtKind::While { cond, .. } => bound_by(cond, &mut inner),
+            StmtKind::If { cond, then, els } => {
+                bound_by(cond, &mut inner);
+                out.extend(free_in_lines(then, inner));
+                out.extend(free_in_lines(els, bound.clone()));
+                continue;
+            }
+            _ => {}
+        }
+        for block in inner_blocks(line) {
+            out.extend(free_in_lines(block, inner.clone()));
+        }
+    }
+    out
+}
+
+/// The names a condition binds for what it guards: `found` of `x is some(found)`, and of each side of an `and`.
+pub fn bound_by(cond: &Expr, bound: &mut BTreeSet<String>) {
     match &cond.kind {
         ExprKind::Is { pattern, .. } => bound.extend(pattern.named().cloned()),
         ExprKind::Binop { op, a, b } if op == "and" => {
@@ -224,10 +310,33 @@ fn bound_by(cond: &Expr, bound: &mut BTreeSet<String>) {
     }
 }
 
+/// The names a screen or a component gives its template: what it takes, and what it keeps.
+pub fn names_of<'a>(params: &[ast::Param], kept: impl Iterator<Item = &'a Stmt>) -> BTreeSet<String> {
+    let kept = kept.filter_map(|stmt| match &stmt.kind {
+        StmtKind::Local { name, .. }
+        | StmtKind::Presence { name, .. }
+        | StmtKind::Own { name, .. }
+        | StmtKind::Derived { name, .. } => Some(name.clone()),
+        _ => None,
+    });
+    params.iter().map(|param| param.name.clone()).chain(kept).collect()
+}
+
 /// Whether an expression reads a field of which `pred` holds.
 pub fn mentions_field(expr: &Expr, pred: &impl Fn(&Expr) -> bool) -> bool {
     (matches!(expr.kind, ExprKind::Field { .. }) && pred(expr))
         || children(expr).into_iter().any(|child| mentions_field(child, pred))
+}
+
+/// What the lines of a block that gives a value give at their end, one expression for each way through them; none for a
+/// way that leaves them.
+#[must_use]
+pub fn values_of(lines: &[Stmt]) -> Vec<&Expr> {
+    match lines.last().map(|line| &line.kind) {
+        Some(StmtKind::Result(value)) => vec![value],
+        Some(StmtKind::If { then, els, .. }) => [values_of(then), values_of(els)].concat(),
+        _ => Vec::new(),
+    }
 }
 
 /// The expressions a statement holds; an `if`'s condition is one, and its branches are blocks (`inner_blocks`).
@@ -237,6 +346,8 @@ pub fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
     match &stmt.kind {
         StmtKind::Allow(expr)
         | StmtKind::Let { expr, .. }
+        | StmtKind::Var { expr, .. }
+        | StmtKind::Return(expr)
         | StmtKind::Expect(expr)
         | StmtKind::Assign { expr, .. }
         | StmtKind::Local { expr, .. }
@@ -247,8 +358,8 @@ pub fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
         | StmtKind::Forget(expr)
         | StmtKind::Reject(expr)
         | StmtKind::Cases { of: expr, .. } => out.push(expr),
-        StmtKind::If { cond, .. } => out.push(cond),
-        StmtKind::For { list, .. } => out.push(list),
+        StmtKind::If { cond, .. } | StmtKind::While { cond, .. } => out.push(cond),
+        StmtKind::For { list, .. } | StmtKind::Each { list, .. } => out.push(list),
         StmtKind::Write { path, expr, .. } => {
             out.extend(path.steps.iter().filter_map(|step| if let Step::Index(i) = step { Some(i) } else { None }));
             out.push(expr);
@@ -286,6 +397,8 @@ pub fn stmt_exprs_mut(stmt: &mut Stmt) -> Vec<&mut Expr> {
     match &mut stmt.kind {
         StmtKind::Allow(expr)
         | StmtKind::Let { expr, .. }
+        | StmtKind::Var { expr, .. }
+        | StmtKind::Return(expr)
         | StmtKind::Expect(expr)
         | StmtKind::Assign { expr, .. }
         | StmtKind::Local { expr, .. }
@@ -296,8 +409,8 @@ pub fn stmt_exprs_mut(stmt: &mut Stmt) -> Vec<&mut Expr> {
         | StmtKind::Forget(expr)
         | StmtKind::Reject(expr)
         | StmtKind::Cases { of: expr, .. } => out.push(expr),
-        StmtKind::If { cond, .. } => out.push(cond),
-        StmtKind::For { list, .. } => out.push(list),
+        StmtKind::If { cond, .. } | StmtKind::While { cond, .. } => out.push(cond),
+        StmtKind::For { list, .. } | StmtKind::Each { list, .. } => out.push(list),
         StmtKind::Write { path, expr, .. } => {
             out.extend(path.steps.iter_mut().filter_map(|step| if let Step::Index(i) = step { Some(i) } else { None }));
             out.push(expr);
@@ -511,13 +624,15 @@ pub fn each_ui_mut(ui: &mut [Ui], visit: &mut impl FnMut(&mut Ui)) {
     }
 }
 
-/// The blocks a statement holds: the two branches of an `if`, and the body of a `for`, of `at`, of a gate's call, and
-/// of `queue ... full`.
+/// The blocks a statement holds: the two branches of an `if`, and the body of a `for`, of a `while`, of `at`, of a
+/// gate's call, and of `queue ... full`.
 #[must_use]
 pub fn inner_blocks(stmt: &Stmt) -> Vec<&Vec<Stmt>> {
     match &stmt.kind {
         StmtKind::If { then, els, .. } => vec![then, els],
         StmtKind::For { body, .. }
+        | StmtKind::Each { body, .. }
+        | StmtKind::While { body, .. }
         | StmtKind::At { body, .. }
         | StmtKind::GateCall { body, .. }
         | StmtKind::QueueFull { body, .. } => {
@@ -532,11 +647,37 @@ pub fn inner_blocks_mut(stmt: &mut Stmt) -> Vec<&mut Vec<Stmt>> {
     match &mut stmt.kind {
         StmtKind::If { then, els, .. } => vec![then, els],
         StmtKind::For { body, .. }
+        | StmtKind::Each { body, .. }
+        | StmtKind::While { body, .. }
         | StmtKind::At { body, .. }
         | StmtKind::GateCall { body, .. }
         | StmtKind::QueueFull { body, .. } => {
             vec![body]
         }
+        _ => Vec::new(),
+    }
+}
+
+/// Each name a line gives something, a value or each item of a list, with what gives it.
+#[must_use]
+pub fn line_names(line: &Stmt) -> Vec<(&str, &Expr)> {
+    match &line.kind {
+        StmtKind::Let { name, expr } | StmtKind::Var { name, expr, .. } | StmtKind::Assign { name, expr } => {
+            vec![(name, expr)]
+        }
+        StmtKind::For { item, list, .. } | StmtKind::Each { item, list, .. } => vec![(item, list)],
+        _ => Vec::new(),
+    }
+}
+
+/// Each name an expression itself binds, for what is inside it or the branch it guards, with what gives it.
+#[must_use]
+pub fn expr_names(e: &Expr) -> Vec<(&str, &Expr)> {
+    match &e.kind {
+        ExprKind::Is { a, pattern } => pattern.named().map(|found| (found.as_str(), &**a)).into_iter().collect(),
+        ExprKind::Match(one) => one.held.iter().map(|held| (held.as_str(), &one.of)).collect(),
+        ExprKind::Map { list, item, .. } => vec![(item, list)],
+        ExprKind::Fold { list, init, acc, item, body } => vec![(item, list), (acc, list), (acc, init), (acc, body)],
         _ => Vec::new(),
     }
 }
@@ -584,38 +725,36 @@ pub fn walk_ui<'a>(ui: &'a [Ui], visit: &mut impl FnMut(&'a Expr)) {
     });
 }
 
-/// Each expression of an item, and everything inside each.
-pub fn walk_item<'a>(item: &'a Item, visit: &mut impl FnMut(&'a Expr)) {
+/// Each expression of an item, without what each holds.
+pub fn item_exprs<'a>(item: &'a Item, visit: &mut impl FnMut(&'a Expr)) {
     match &item.kind {
-        ItemKind::Shared(ast::Shared { init, .. }) => walk_expr(init, visit),
-        ItemKind::Pure(ast::Pure { body, .. }) | ItemKind::Migrate(ast::Migrate { body, .. }) => walk_expr(body, visit),
+        ItemKind::Shared(ast::Shared { init, .. }) => visit(init),
+        ItemKind::Pure(ast::Pure { body, .. }) | ItemKind::Migrate(ast::Migrate { body, .. }) => visit(body),
         ItemKind::View(ast::View { allow: Some(allow), .. })
-        | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => {
-            walk_expr(allow, visit);
-        }
-        ItemKind::Flow(ast::Flow { where_: Some(where_), .. }) => walk_expr(where_, visit),
-        ItemKind::Invariant(ast::Invariant { expr, .. }) => walk_expr(expr, visit),
+        | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => visit(allow),
+        ItemKind::Flow(ast::Flow { where_: Some(where_), .. }) => visit(where_),
+        ItemKind::Invariant(ast::Invariant { expr, .. }) => visit(expr),
         ItemKind::Effect(ast::Effect { reads, body, .. }) => {
-            for read in reads {
-                if let Some(key) = &read.key {
-                    walk_expr(key, visit);
-                }
-            }
-            walk_stmts(body, visit);
+            reads.iter().filter_map(|read| read.key.as_ref()).for_each(&mut *visit);
+            each_stmt(body, &mut |stmt| stmt_exprs(stmt).into_iter().for_each(&mut *visit));
         }
-        ItemKind::Test(ast::Test { body, .. }) => walk_stmts(body, visit),
+        ItemKind::Test(ast::Test { body, .. }) | ItemKind::Component(ast::Component { own: body, .. }) => {
+            each_stmt(body, &mut |stmt| stmt_exprs(stmt).into_iter().for_each(&mut *visit));
+        }
         ItemKind::Screen(screen) => {
-            if let Some(allow) = &screen.allow {
-                walk_expr(allow, visit);
+            screen.allow.iter().for_each(&mut *visit);
+            for body in [&screen.locals, &screen.presence, &screen.own] {
+                each_stmt(body, &mut |stmt| stmt_exprs(stmt).into_iter().for_each(&mut *visit));
             }
-            walk_stmts(&screen.locals, visit);
-            walk_stmts(&screen.presence, visit);
-            walk_stmts(&screen.own, visit);
-            walk_ui(&screen.ui, visit);
+            each_ui(&screen.ui, &mut |node| ui_exprs(node).into_iter().for_each(&mut *visit));
         }
-        ItemKind::Component(ast::Component { own, .. }) => walk_stmts(own, visit),
         _ => {}
     }
+}
+
+/// Each expression of an item, and everything inside each.
+pub fn walk_item<'a>(item: &'a Item, visit: &mut impl FnMut(&'a Expr)) {
+    item_exprs(item, &mut |e| walk_expr(e, visit));
 }
 
 /// Each expression of a block of statements, and everything inside each, to change.
@@ -636,38 +775,36 @@ pub fn walk_ui_mut(ui: &mut [Ui], visit: &mut impl FnMut(&mut Expr)) {
     });
 }
 
-/// Each expression of an item, and everything inside each, to change: what `walk_item` reaches.
-pub fn walk_item_mut(item: &mut Item, visit: &mut impl FnMut(&mut Expr)) {
+/// Each expression of an item, without what each holds, to change: what `item_exprs` reaches.
+pub fn item_exprs_mut(item: &mut Item, visit: &mut impl FnMut(&mut Expr)) {
     match &mut item.kind {
-        ItemKind::Shared(ast::Shared { init, .. }) => walk_expr_mut(init, visit),
-        ItemKind::Pure(ast::Pure { body, .. }) | ItemKind::Migrate(ast::Migrate { body, .. }) => {
-            walk_expr_mut(body, visit);
-        }
+        ItemKind::Shared(ast::Shared { init, .. }) => visit(init),
+        ItemKind::Pure(ast::Pure { body, .. }) | ItemKind::Migrate(ast::Migrate { body, .. }) => visit(body),
         ItemKind::View(ast::View { allow: Some(allow), .. })
-        | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => walk_expr_mut(allow, visit),
-        ItemKind::Flow(ast::Flow { where_: Some(where_), .. }) => walk_expr_mut(where_, visit),
-        ItemKind::Invariant(ast::Invariant { expr, .. }) => walk_expr_mut(expr, visit),
+        | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => visit(allow),
+        ItemKind::Flow(ast::Flow { where_: Some(where_), .. }) => visit(where_),
+        ItemKind::Invariant(ast::Invariant { expr, .. }) => visit(expr),
         ItemKind::Effect(ast::Effect { reads, body, .. }) => {
-            for read in reads {
-                if let Some(key) = &mut read.key {
-                    walk_expr_mut(key, visit);
-                }
-            }
-            walk_stmts_mut(body, visit);
+            reads.iter_mut().filter_map(|read| read.key.as_mut()).for_each(&mut *visit);
+            each_stmt_mut(body, &mut |stmt| stmt_exprs_mut(stmt).into_iter().for_each(&mut *visit));
         }
-        ItemKind::Test(ast::Test { body, .. }) => walk_stmts_mut(body, visit),
+        ItemKind::Test(ast::Test { body, .. }) | ItemKind::Component(ast::Component { own: body, .. }) => {
+            each_stmt_mut(body, &mut |stmt| stmt_exprs_mut(stmt).into_iter().for_each(&mut *visit));
+        }
         ItemKind::Screen(screen) => {
-            if let Some(allow) = &mut screen.allow {
-                walk_expr_mut(allow, visit);
+            screen.allow.iter_mut().for_each(&mut *visit);
+            for body in [&mut screen.locals, &mut screen.presence, &mut screen.own] {
+                each_stmt_mut(body, &mut |stmt| stmt_exprs_mut(stmt).into_iter().for_each(&mut *visit));
             }
-            walk_stmts_mut(&mut screen.locals, visit);
-            walk_stmts_mut(&mut screen.presence, visit);
-            walk_stmts_mut(&mut screen.own, visit);
-            walk_ui_mut(&mut screen.ui, visit);
+            each_ui_mut(&mut screen.ui, &mut |node| ui_exprs_mut(node).into_iter().for_each(&mut *visit));
         }
-        ItemKind::Component(ast::Component { own, .. }) => walk_stmts_mut(own, visit),
         _ => {}
     }
+}
+
+/// Each expression of an item, and everything inside each, to change: what `walk_item` reaches.
+pub fn walk_item_mut(item: &mut Item, visit: &mut impl FnMut(&mut Expr)) {
+    item_exprs_mut(item, &mut |e| walk_expr_mut(e, visit));
 }
 
 /// An expression made anew, as a copy put in another place is: it and everything inside it take new names, so what the

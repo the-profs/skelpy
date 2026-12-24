@@ -3,9 +3,11 @@
 //! together; a phase runs only on what the phases before it accepted, so a later pass never reads a program that an
 //! earlier one refused.
 
-use super::effects::{analyze_effect, show_identity};
+use super::effects::{Touched, show_identity};
 use super::expand::{Made, check_components, derive, expand_ui};
 use super::expr::{check_value_expr, is_database, waits_on};
+use super::functions::{check_functions, settle_functions};
+use super::lines::check_lines;
 use super::markup::check_markup;
 use super::modules::{Unit, link_modules};
 use super::payload::{check_crossings, check_payload};
@@ -14,18 +16,18 @@ use super::program::{Program, Texts};
 use super::pure::check_pures;
 use super::purpose::check_purposes;
 use super::relation::{makes_with_ties, settle_relations};
-use super::replica::{check_lookups, check_reads};
+use super::replica::{check_lookups, check_mixed, check_reads};
 use super::schema::check_migrates;
 use super::screen::{check_flow, check_screen};
 use super::shapes::{check_shapes, table_of};
 use super::tenant::{check_tenant_screens, settle_tenant};
 use super::typecheck::check_types;
-use super::walk::{each_stmt, inner_blocks, stmt_exprs, walk_expr, walk_item, walk_stmts};
+use super::walk::{each_stmt, inner_blocks, item_exprs, stmt_exprs, walk_expr, walk_item, walk_stmts};
 use crate::bounds;
 use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
 use crate::eval::code::Code;
 use crate::eval::machine::Machine;
-use crate::eval::{NoHooks, NoNames, Stop};
+use crate::eval::{NoHooks, NoNames, Stop, places, places_of};
 use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SType, SheetRole, Stmt, StmtKind, TUPLE, Ui, UiKind};
 use crate::syntax::parser::parse;
 use crate::syntax::show::{held_name, show_expr};
@@ -72,7 +74,12 @@ fn check_starts(prog: &Program) -> Result<()> {
     for name in prog.shared.keys() {
         let shared = prog.shared_of(name).expect("a shared");
         let start = code.add(&shared.init, &[]);
-        if let Err(Stop::Said(why)) = Machine::new().run(&code, start, Vec::new(), &mut NoHooks, &NoNames) {
+        let why = match Machine::new().run(&code, start, Vec::new(), &mut NoHooks, &NoNames) {
+            Err(Stop::Said(why)) => Some(why),
+            Err(Stop::Spent) => Some(Stop::spent()),
+            _ => None,
+        };
+        if let Some(why) = why {
             let reason = format!("the start of {name} stops: {why}");
             found.push(CompileError::new(shared.init.span.clone(), reason));
         }
@@ -80,8 +87,8 @@ fn check_starts(prog: &Program) -> Result<()> {
     found.settle()
 }
 
-// A pure, `min`, or `max` called on the last line of an effect is the effect's result, as any other expression there is: a line that
-// reads as a call is one of an effect, and only the program says which of the two the name is.
+// A pure, `min`, or `max` called on the last line of an effect is the effect's result, as any other expression there
+// is: a line that reads as a call is one of an effect, and only the program says which of the two the name is.
 fn settle_results(prog: &mut Program) {
     fn last(body: &mut [ast::Stmt], pures: &HashSet<String>) {
         let Some(stmt) = body.last_mut() else { return };
@@ -241,12 +248,14 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     settle_results(&mut prog);
     settle_entries(&mut prog);
     settle_walks(&mut prog);
+    // The names the program's components, setups, and functions make, numbered from the first for each program.
+    let made = Made::new();
+    settle_functions(&mut prog, &made);
+    found.attempt(check_lines(&prog));
     found.attempt(settle_tenant(&mut prog));
     found.attempt(settle_relations(&mut prog));
     found.attempt(super::domain::settle_domains(&mut prog));
     found.settle()?;
-    // The names the program's components and setups make, numbered from the first for each program.
-    let made = Made::new();
     let shown: Vec<usize> = prog.screens.values().chain(prog.components.values()).copied().collect();
     for at in shown {
         let result = match &mut prog.items[at].kind {
@@ -337,11 +346,15 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     }
     found.settle()?;
     check_types(&mut prog)?;
+    check_functions(&prog)?;
     check_starts(&prog)?;
     // What an effect says it reads of a copy is checked once a copy mixed with what it copies has been refused.
     for name in prog.effects.keys() {
-        found.attempt(check_reads(&prog, prog.effect(name).expect("an effect")));
+        let effect = prog.effect(name).expect("an effect");
+        found.attempt(check_reads(&prog, effect));
+        found.attempt(check_payload(&prog, effect));
     }
+    found.attempt(check_mixed(&prog));
     found.settle()?;
     // What is personal is known by the kinds, so it is checked once the kinds are known.
     check_personal(&mut prog)?;
@@ -426,9 +439,30 @@ fn check_was(prog: &mut Program) -> Result<()> {
     Ok(())
 }
 
-// The bounds an effect or a secret says, each within the line no program crosses: `commits 256.kib`, `waits 5.s`.
+// How many values an item holds at one time as it is written.
+fn held_at_once(item: &Item) -> usize {
+    match &item.kind {
+        ItemKind::Effect(effect) => effect.params.len() + places_of(&effect.body),
+        ItemKind::Test(test) => places_of(&test.body),
+        _ => {
+            let mut most = 0;
+            item_exprs(item, &mut |e| most = most.max(places(e)));
+            most
+        }
+    }
+}
+
+// What an item holds, and the bounds an effect or a secret says, each within the line no program crosses: `commits
+// 256.kib`, `waits 5.s`, `steps 50_000_000`.
 fn check_bounds(item: &Item) -> Result<()> {
     let mut wrong = Vec::new();
+    if held_at_once(item) > bounds::HELD_AT_ONCE {
+        let most = bounds::written_count(i64::try_from(bounds::HELD_AT_ONCE).unwrap_or(i64::MAX));
+        wrong.push(
+            CompileError::new(item.span.clone(), format!("this holds more than {most} values at one time"))
+                .help("make it of parts, each a pure of its own; the items of a list count for nothing"),
+        );
+    }
     match &item.kind {
         ItemKind::Effect(effect) => {
             if let Some(bytes) = &effect.commits
@@ -463,6 +497,22 @@ fn check_bounds(item: &Item) -> Result<()> {
                         write_duration(ms.value.clamp(1, bounds::WAIT_MS_MOST))
                     ),
                     &write_duration(ms.value.clamp(1, bounds::WAIT_MS_MOST)),
+                ));
+            }
+            if let Some(steps) = &effect.steps
+                && !(bounds::STEPS_LEAST..=bounds::STEPS_MOST).contains(&steps.value)
+            {
+                let nearest = bounds::written_count(steps.value.clamp(bounds::STEPS_LEAST, bounds::STEPS_MOST));
+                wrong.push(bound_error(
+                    steps,
+                    format!(
+                        "a call of effect {} takes from {} to {} steps, as no other call runs while it computes",
+                        effect.name,
+                        bounds::written_count(bounds::STEPS_LEAST),
+                        bounds::written_count(bounds::STEPS_MOST)
+                    ),
+                    format!("effect {}(...) steps {nearest}", effect.name),
+                    &nearest,
                 ));
             }
         }
@@ -856,13 +906,14 @@ fn makes_domain(prog: &Program, identities: &BTreeSet<String>) -> bool {
 }
 
 fn check_effects(prog: &Program) -> Result<()> {
+    let mut touched = Touched::new(prog);
     for (name, at) in prog.effects.iter() {
         let effect = prog.effect(name).expect("an effect");
         let span = prog.span(*at);
         if !matches!(effect.body.first().map(|stmt| &stmt.kind), Some(StmtKind::Allow(_))) {
             return fail(span, format!("effect {name} must start with allow"));
         }
-        let found = analyze_effect(prog, effect);
+        let found = touched.of(effect);
         if found.identities.len() > 1
             && !makes_organisation(prog, effect, &found.identities)
             && !makes_with_ties(prog, effect, &found.identities)
@@ -883,7 +934,6 @@ fn check_effects(prog: &Program) -> Result<()> {
             });
         }
         check_crossings(effect, prog)?;
-        check_payload(effect, prog)?;
     }
     Ok(())
 }

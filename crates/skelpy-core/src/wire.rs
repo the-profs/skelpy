@@ -4,7 +4,11 @@
 //! values when it has some, which the window keeps for it.
 
 use crate::check::draws::{Draw, Draws};
-use crate::syntax::ast::{Action, Attr, El, Expr, ExprKind, Match, ModelKind, Part, Pattern, Ui, UiKind, Unop};
+use crate::errors::Span;
+use crate::syntax::ast::{
+    Action, Attr, El, Expr, ExprKind, Lambda, LambdaParam, Match, ModelKind, Part, Pattern, Stmt, StmtKind, Ui, UiKind,
+    Unop,
+};
 use crate::value::{Rec, Value, codec, hex};
 use std::sync::Arc;
 
@@ -323,9 +327,46 @@ pub fn expr_value(e: &Expr) -> Value {
             node("if", vec![("cond", expr_value(cond)), ("then", expr_value(then)), ("else", expr_value(els))])
         }
         ExprKind::Currency { a, cur } => node("currency", vec![("a", expr_value(a)), ("cur", text(cur))]),
+        ExprKind::Block(lines) => node("block", vec![("lines", lines_value(lines))]),
+        ExprKind::Lambda(it) => {
+            let params = list(it.params.iter().map(|param| text(&param.name)));
+            node("function", vec![("params", params), ("body", expr_value(&it.body))])
+        }
+        ExprKind::Apply { of, args } => node("apply", vec![("of", expr_value(of)), ("args", exprs(args))]),
+        ExprKind::Range { from, to } => node("range", vec![("from", expr_value(from)), ("to", expr_value(to))]),
         // What a window never evaluates is sent as what it is.
         ExprKind::Declassify { .. } => node("declassify", Vec::new()),
         ExprKind::Record { .. } => node("record", Vec::new()),
+    }
+}
+
+// The lines of a block that gives a value, as the window reads them. The cases of a `match` are for the checker alone.
+fn lines_value(lines: &[Stmt]) -> Value {
+    list(lines.iter().filter_map(line_value))
+}
+
+fn line_value(line: &Stmt) -> Option<Value> {
+    let node = |k: &str, mut fields: Vec<(&str, Value)>| {
+        fields.push(("k", text(k)));
+        Some(rec(fields))
+    };
+    match &line.kind {
+        StmtKind::Let { name, expr } => node("let", vec![("name", text(name)), ("value", expr_value(expr))]),
+        StmtKind::Var { name, expr, .. } => node("var", vec![("name", text(name)), ("value", expr_value(expr))]),
+        StmtKind::Assign { name, expr } => node("set", vec![("name", text(name)), ("value", expr_value(expr))]),
+        StmtKind::If { cond, then, els } => {
+            node("if", vec![("cond", expr_value(cond)), ("then", lines_value(then)), ("else", lines_value(els))])
+        }
+        StmtKind::Each { item, list, body } => {
+            node("for", vec![("item", text(item)), ("list", expr_value(list)), ("lines", lines_value(body))])
+        }
+        StmtKind::While { cond, body } => node("while", vec![("cond", expr_value(cond)), ("lines", lines_value(body))]),
+        StmtKind::Result(value) => node("value", vec![("value", expr_value(value))]),
+        StmtKind::Return(value) => node("return", vec![("value", expr_value(value))]),
+        StmtKind::Break => node("break", Vec::new()),
+        StmtKind::Continue => node("continue", Vec::new()),
+        StmtKind::Unmatched => node("unmatched", Vec::new()),
+        _ => None,
     }
 }
 
@@ -334,7 +375,6 @@ pub fn expr_value(e: &Expr) -> Value {
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn expr_of(v: &Value) -> Expr {
-    use crate::errors::Span;
     let make = |kind: ExprKind| Expr { span: Span::at(1, 1, None), kind, level: 0, id: 0 };
     let boxed = |name: &str| Box::new(v.field(name).map_or_else(|| expr_of(&Value::None), expr_of));
     let text_at = |name: &str, or: &str| match v.field(name) {
@@ -448,6 +488,16 @@ pub fn expr_of(v: &Value) -> Expr {
             purpose: None,
         },
         "if" => ExprKind::If { cond: boxed("cond"), then: boxed("then"), els: boxed("else") },
+        "block" => ExprKind::Block(lines_of(v.field("lines"))),
+        "function" => {
+            let params = match v.field("params") {
+                Some(Value::List(names)) => names.iter().map(param_of).collect(),
+                _ => Vec::new(),
+            };
+            ExprKind::Lambda(Box::new(Lambda { params, body: *boxed("body") }))
+        }
+        "apply" => ExprKind::Apply { of: boxed("of"), args: args("args") },
+        "range" => ExprKind::Range { from: boxed("from"), to: boxed("to") },
         "list" => ExprKind::List(args("xs")),
         "tuple" => ExprKind::Tuple(args("xs")),
         "entries" => {
@@ -457,6 +507,40 @@ pub fn expr_of(v: &Value) -> Expr {
         _ => ExprKind::Name(String::new()),
     };
     make(kind)
+}
+
+fn param_of(name: &Value) -> LambdaParam {
+    let name = if let Value::Text(name) = name { name.to_string() } else { String::new() };
+    LambdaParam { name, ty: None, span: Span::at(1, 1, None) }
+}
+
+// The lines of a block: one it does not know does nothing.
+fn lines_of(lines: Option<&Value>) -> Vec<Stmt> {
+    let Some(Value::List(lines)) = lines else { return Vec::new() };
+    lines.iter().filter_map(|line| Some(Stmt { span: Span::at(1, 1, None), kind: line_of(line)? })).collect()
+}
+
+fn line_of(v: &Value) -> Option<StmtKind> {
+    let text_at = |name: &str| match v.field(name) {
+        Some(Value::Text(s)) => s.to_string(),
+        _ => String::new(),
+    };
+    let at = |name: &str| v.field(name).map_or_else(|| expr_of(&Value::None), expr_of);
+    let lines = |name: &str| lines_of(v.field(name));
+    Some(match text_at("k").as_str() {
+        "let" => StmtKind::Let { name: text_at("name"), expr: at("value") },
+        "var" => StmtKind::Var { name: text_at("name"), ty: None, expr: at("value") },
+        "set" => StmtKind::Assign { name: text_at("name"), expr: at("value") },
+        "if" => StmtKind::If { cond: at("cond"), then: lines("then"), els: lines("else") },
+        "for" => StmtKind::Each { item: text_at("item"), list: at("list"), body: lines("lines") },
+        "while" => StmtKind::While { cond: at("cond"), body: lines("lines") },
+        "value" => StmtKind::Result(at("value")),
+        "return" => StmtKind::Return(at("value")),
+        "break" => StmtKind::Break,
+        "continue" => StmtKind::Continue,
+        "unmatched" => StmtKind::Unmatched,
+        _ => return None,
+    })
 }
 
 // The parts of an interpolation, each a literal or an expression.

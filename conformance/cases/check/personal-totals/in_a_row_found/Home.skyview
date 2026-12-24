@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  import app { rows, tickets }
+</skelpy>
+
+<template>
+  <main>
+    <p>{count(rows) { r in tickets.any(|t| t.id == r.id and t.note == 'ill') }}</p>
+  </main>
+</template>

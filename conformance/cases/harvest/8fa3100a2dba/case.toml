@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":19,\"reason\":\"two is an effect, and it is called on a line of its own\",\"help\":\"let x = two(...), and use x\",\"kind\":\"effect-in-place\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":19,\"reason\":\"two is an effect, and a value calls none\",\"help\":\"let x = two(...), in the effect, on a line before the value\",\"kind\":\"effect-in-place\"}]}\n"

@@ -2,11 +2,12 @@
 //! that it does, and a line outside it used to be skipped without a word: a write to a field of a shared record, a
 //! `drop` of something that is not a row, a `local` inside an effect. This is that list.
 
-use super::expr::reject_id_new;
+use super::expr::reject_of_an_effect;
+use super::lines::foreign_word;
 use super::program::Program;
-use super::walk::{each_stmt, each_ui, free_names, inner_blocks, stmt_exprs, walk_expr, walk_item};
+use super::walk::{each_stmt, each_ui, free_names, inner_blocks, stmt_exprs, walk_expr, walk_item, walk_own};
 use crate::errors::suggest::did_you_mean;
-use crate::errors::{CompileError, Result, Span, fail, fail_help, foreign};
+use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{Expr, ExprKind, FieldValue, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
 use crate::syntax::parser::stmt_kind;
 use crate::syntax::show::show_expr;
@@ -174,7 +175,8 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
             }
             _ => {}
         }
-        // A new identity is made by an effect, which the log keeps; what is read again at each start cannot make one.
+        // A new identity is made, and a total published, by an effect, which the log keeps; what is read again at each
+        // start does neither.
         if matches!(
             item.kind,
             ItemKind::Shared(_)
@@ -184,14 +186,13 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
                 | ItemKind::Migrate(_)
                 | ItemKind::Invariant(_)
         ) {
-            walk_item(item, &mut |e| first(&mut found, || reject_id_new(e)));
+            walk_item(item, &mut |e| first(&mut found, || reject_of_an_effect(prog, e)));
             std::mem::replace(&mut found, Ok(()))?;
         }
         // Why a call was refused is the window's: a screen reads it, as it reads what is pending.
         refusals(item)?;
     }
-    effect_cycles(prog)?;
-    pure_cycles(prog)
+    effect_cycles(prog)
 }
 
 fn refusals(item: &Item) -> Result<()> {
@@ -213,27 +214,25 @@ fn refusals(item: &Item) -> Result<()> {
     found
 }
 
-// A loop of calls, by the calls each declaration makes: the first that calls back.
-fn cycles(calls: &[(String, Vec<(String, Span)>)], kind: &str, help: &str) -> Result<()> {
+// A loop of calls, by the calls each effect makes: the first that calls back.
+fn cycles(calls: &[(String, Vec<(String, Span)>)]) -> Result<()> {
     let by_name: HashMap<&str, &Vec<(String, Span)>> = calls.iter().map(|(name, made)| (name.as_str(), made)).collect();
     let mut state: HashMap<String, bool> = HashMap::new();
     let mut path: Vec<String> = Vec::new();
     for (name, _) in calls {
         if !state.contains_key(name) {
-            visit(name, &by_name, &mut state, &mut path, kind, help)?;
+            visit(name, &by_name, &mut state, &mut path)?;
         }
     }
     Ok(())
 }
 
-// One declaration of a loop of calls, walked from: the first call back to one on the path.
+// One effect of a loop of calls, walked from: the first call back to one on the path.
 fn visit(
     name: &str,
     by_name: &HashMap<&str, &Vec<(String, Span)>>,
     state: &mut HashMap<String, bool>,
     path: &mut Vec<String>,
-    kind: &str,
-    help: &str,
 ) -> Result<()> {
     state.insert(name.to_string(), true);
     path.push(name.to_string());
@@ -245,36 +244,17 @@ fn visit(
                 chain.push(callee);
                 return fail_help(
                     span,
-                    format!("{kind} {name} calls {callee}, which calls back: {}", chain.join(" -> ")),
-                    help,
+                    format!("effect {name} calls {callee}, which calls back: {}", chain.join(" -> ")),
+                    "an effect that calls itself never finishes; run the later one with `after`",
                 );
             }
             Some(false) => {}
-            None => visit(callee, by_name, state, path, kind, help)?,
+            None => visit(callee, by_name, state, path)?,
         }
     }
     path.pop();
     state.insert(name.to_string(), false);
     Ok(())
-}
-
-// A pure that calls itself, through others or not, may never end, and a window could ask for one that takes hours.
-// `fold`, `map`, `sum`, and `count` are the loops, and they end with the list they walk.
-fn pure_cycles(prog: &Program) -> Result<()> {
-    let mut calls = Vec::new();
-    for name in prog.pures.keys() {
-        let pure = prog.pure(name).expect("a pure");
-        let mut made = Vec::new();
-        walk_expr(&pure.body, &mut |e| {
-            if let ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } = &e.kind
-                && prog.pures.contains(name)
-            {
-                made.push((name.clone(), e.span.clone()));
-            }
-        });
-        calls.push((name.to_string(), made));
-    }
-    cycles(&calls, "pure", "a pure does not call itself; walk a list with fold, map, sum, or count")
 }
 
 // An effect that calls an effect runs it in the same commit. A loop of such calls has no end, so it is refused. Running
@@ -310,7 +290,7 @@ fn effect_cycles(prog: &Program) -> Result<()> {
         });
         calls.push((name.to_string(), made));
     }
-    cycles(&calls, "effect", "an effect that calls itself never finishes; run the later one with `after`")
+    cycles(&calls)
 }
 
 // What a `for` in an effect may do with each item: send a message, refuse, make a name, ask, and write the row the
@@ -415,11 +395,8 @@ fn assignment(prog: &Program, name: &str, span: &Span, window_names: &[String], 
 // own, and what follows it as another line.
 fn foreign_words(body: &[Stmt]) -> Result<()> {
     for (at, stmt) in body.iter().enumerate() {
-        if let StmtKind::Result(Expr { kind: ExprKind::Name(word), span, .. }) = &stmt.kind
-            && let Some(help) = foreign::sign("", word, "")
-            && at + 1 < body.len()
-        {
-            return fail_help(span, format!("{word} is no word of the language"), help);
+        if at + 1 < body.len() {
+            foreign_word(stmt)?;
         }
         inner_blocks(stmt).into_iter().try_for_each(|block| foreign_words(block))?;
     }
@@ -488,7 +465,7 @@ fn early_ends<'a>(prog: &Program, body: &'a [Stmt], changed: &mut Changed<'a>) -
     for stmt in body {
         for e in stmt_exprs(stmt) {
             let mut found = Ok(());
-            walk_expr(e, &mut |e| {
+            walk_own(e, &mut |e| {
                 let ExprKind::Try(of) = &e.kind else { return };
                 let before = match (&of.kind, changed.call) {
                     (ExprKind::Name(name), Some((held, before))) if name == held => before,

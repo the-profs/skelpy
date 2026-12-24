@@ -8,6 +8,7 @@ use crate::args::Parsed;
 use crate::check::{compiled, entry_of};
 use skelpy_core::check::personal::show_owned;
 use skelpy_core::check::program::Program;
+use skelpy_core::check::pure::pure_publishes;
 use skelpy_core::check::relation::{allow_of, reads_guests};
 use skelpy_core::check::replica::replica_record;
 use skelpy_core::check::walk::{each_ui, inner_blocks, ui_actions, walk_expr, walk_stmts};
@@ -592,23 +593,28 @@ fn statements(stmts: &[Stmt], each: &str, done: &mut Statements) {
     }
 }
 
-// Each `declassify` of an effect's body, in the order it is written, named by what it is written to, `the declassify
-// written to total`, or by its place among them when it is written to nothing the effect names, and when two are
-// written to one name; with the rows it counts at least.
-fn declassify_names(body: &[Stmt]) -> Vec<(String, i64)> {
+// Each `declassify` of an effect, in the order it is written, named by what it is written to, `the declassify written to
+// total`, or by the pure it is in, `the declassify in payroll`, or by its place among them when it is written to nothing
+// the effect names, and when two have one name; with the rows it counts at least.
+fn declassify_names(prog: &Program, body: &[Stmt]) -> Vec<(String, i64)> {
+    fn of(expr: &Expr, target: Option<&String>, out: &mut Vec<(Option<String>, i64)>) {
+        walk_expr(expr, &mut |e| {
+            if let ExprKind::Declassify { rows, .. } = &e.kind {
+                out.push((target.cloned(), rows.unwrap_or(skelpy_core::bounds::DECLASSIFY_ROWS)));
+            }
+        });
+    }
     fn walk(stmts: &[Stmt], out: &mut Vec<(Option<String>, i64)>) {
         for stmt in stmts {
             let target = match &stmt.kind {
-                StmtKind::Write { path, .. } => Some(skelpy_core::syntax::show::show_path(path)),
-                StmtKind::Let { name, .. } | StmtKind::Assign { name, .. } => Some(name.clone()),
+                StmtKind::Write { path, .. } => {
+                    Some(format!("written to {}", skelpy_core::syntax::show::show_path(path)))
+                }
+                StmtKind::Let { name, .. } | StmtKind::Assign { name, .. } => Some(format!("written to {name}")),
                 _ => None,
             };
             for expr in skelpy_core::check::walk::stmt_exprs(stmt) {
-                walk_expr(expr, &mut |e| {
-                    if let ExprKind::Declassify { rows, .. } = &e.kind {
-                        out.push((target.clone(), rows.unwrap_or(skelpy_core::bounds::DECLASSIFY_ROWS)));
-                    }
-                });
+                of(expr, target.as_ref(), out);
             }
             for block in inner_blocks(stmt) {
                 walk(block, out);
@@ -617,16 +623,27 @@ fn declassify_names(body: &[Stmt]) -> Vec<(String, i64)> {
     }
     let mut found = Vec::new();
     walk(body, &mut found);
+    let mut called: BTreeSet<&str> = BTreeSet::new();
+    walk_stmts(body, &mut |e| {
+        if let ExprKind::Call { name, .. } = &e.kind
+            && prog.pures.contains(name)
+        {
+            called.extend(pure_publishes(prog, name).iter().map(String::as_str));
+        }
+    });
+    for name in called {
+        of(&prog.pure(name).expect("a pure").body, Some(&format!("in {name}")), &mut found);
+    }
     let named = |at: usize| found[at].0.as_ref();
     (0..found.len())
         .map(|at| {
             let name = match named(at) {
                 Some(target) if (0..found.len()).filter(|other| named(*other) == Some(target)).count() == 1 => {
-                    format!("the declassify written to {target}")
+                    format!("the declassify {target}")
                 }
                 Some(target) => {
                     let nth = (0..at).filter(|other| named(*other) == Some(target)).count() + 1;
-                    format!("declassify {nth} of those written to {target}")
+                    format!("declassify {nth} of those {target}")
                 }
                 None => format!("declassify {} of the effect", at + 1),
             };
@@ -651,7 +668,10 @@ fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
     if effect.wait_ms() != skelpy_core::bounds::WAIT_MS {
         bounds.push(format!("waits {}", skelpy_core::value::time::write_duration(effect.wait_ms())));
     }
-    let released = declassify_names(&effect.body);
+    if effect.steps() != skelpy_core::bounds::STEPS {
+        bounds.push(format!("steps {}", skelpy_core::bounds::written_count(effect.steps())));
+    }
+    let released = declassify_names(prog, &effect.body);
     let declassifies = !released.is_empty();
     for (name, rows) in released {
         bounds.push(format!("{name} counts {rows} rows at least"));

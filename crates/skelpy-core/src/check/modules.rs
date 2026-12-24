@@ -4,12 +4,15 @@
 //! name alone for the program's entry file. The passes after this one see only those names (docs/design/modules.md).
 
 use super::names::{check_names, declared_name};
-use super::walk::{children_mut, inner_blocks_mut, inner_uis_mut, stmt_exprs_mut, ui_exprs_mut};
+use super::walk::{
+    children_mut, each_stmt_mut, inner_blocks_mut, inner_uis_mut, names_of, stmt_exprs_mut, ui_exprs_mut,
+};
 use crate::errors::suggest::slip;
 use crate::errors::{CompileError, Replace, Result, Span};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    self, Action, Alias, Expr, ExprKind, Item, ItemKind, Param, Pattern, SType, Stmt, StmtKind, TextsRead, Ui, UiKind,
+    self, Action, Alias, Expr, ExprKind, FUNCTION, Item, ItemKind, Lambda, Param, Pattern, SType, Stmt, StmtKind,
+    TUPLE, TextsRead, Ui, UiKind,
 };
 use crate::syntax::parser::item_kind;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -738,7 +741,10 @@ impl Resolver<'_> {
     }
 
     fn ty(&mut self, t: &mut SType) {
-        t.name = self.reference(&t.name.clone(), &t.span.clone());
+        // The kinds of a tuple and of a function are named by no word of a file.
+        if t.name != TUPLE && t.name != FUNCTION {
+            t.name = self.reference(&t.name.clone(), &t.span.clone());
+        }
         for arg in &mut t.args {
             self.ty(arg);
         }
@@ -1104,24 +1110,39 @@ impl Resolver<'_> {
         }
     }
 
+    // What a name alone reads.
+    fn named(&mut self, name: &str, span: &Span) -> ExprKind {
+        // `offline` in a view is the state of its window, which no name of the view hides.
+        if name == "offline" && self.view && !self.names.has("offline") {
+            return ExprKind::Offline;
+        }
+        let kind = self.names.get(name).map(|decl| decl.kind.clone()).unwrap_or_default();
+        // The name of a file a view imports is its address.
+        if kind == "asset"
+            && let Some(decl) = self.names.get(name).cloned()
+        {
+            self.note(name);
+            return ExprKind::Text(self.addresses.get(&full(&decl)).cloned().unwrap_or_default());
+        }
+        let found = self.plain(name);
+        if kind == "pure" { named_pure(found, span) } else { ExprKind::Name(found) }
+    }
+
+    // What a name of a module this file imports reads, `orders.total`.
+    fn member(&mut self, module: &str, name: &str, span: &Span) -> ExprKind {
+        let target = self.alias(module).and_then(|target| self.exports.get(target));
+        let pure = target.and_then(|own| get(own, name)).is_some_and(|decl| decl.kind == "pure");
+        let found = self.through(module, name, span).unwrap_or_else(|| name.to_string());
+        if pure { named_pure(found, span) } else { ExprKind::Name(found) }
+    }
+
     // An expression, with each name resolved: the names it holds here, and then its children.
     fn expr(&mut self, e: &mut Expr) {
         let span = e.span.clone();
         match &mut e.kind {
-            ExprKind::Name(n) => {
-                // `offline` in a view is the state of its window, which no name of the view hides.
-                if n == "offline" && self.view && !self.names.has("offline") {
-                    e.kind = ExprKind::Offline;
-                    return;
-                }
-                // The name of a file a view imports is its address.
-                if let Some(decl) = self.names.get(n).filter(|decl| decl.kind == "asset").cloned() {
-                    let local = n.clone();
-                    self.note(&local);
-                    e.kind = ExprKind::Text(self.addresses.get(&full(&decl)).cloned().unwrap_or_default());
-                    return;
-                }
-                *n = self.plain(&n.clone());
+            ExprKind::Name(name) => {
+                let name = std::mem::take(name);
+                e.kind = self.named(&name, &span);
                 return;
             }
             // `ok(id)` and `err(why)` make a Result, in a file that has nothing of its own of that name.
@@ -1154,9 +1175,7 @@ impl Resolver<'_> {
                     }
                     // `orders.total` is the exported `total` of the module `orders`.
                     if self.is_module(root) {
-                        let (root, member) = (root.clone(), name.clone());
-                        let found = self.through(&root, &member, &span).unwrap_or(member);
-                        e.kind = ExprKind::Name(found);
+                        e.kind = self.member(&root.clone(), &name.clone(), &span);
                         return;
                     }
                 }
@@ -1196,6 +1215,16 @@ impl Resolver<'_> {
             }
             ExprKind::Is { pattern: Pattern::Tag(name), .. } => *name = self.reference(&name.clone(), &span),
             ExprKind::Match(one) => self.cases(&mut one.cases),
+            ExprKind::Lambda(it) => {
+                for ty in it.params.iter_mut().filter_map(|param| param.ty.as_mut()) {
+                    self.ty(ty);
+                }
+            }
+            ExprKind::Block(lines) => each_stmt_mut(lines, &mut |line| match &mut line.kind {
+                StmtKind::Var { ty: Some(ty), .. } => self.ty(ty),
+                StmtKind::Cases { cases, .. } => self.cases(cases),
+                _ => {}
+            }),
             // `p.members` names a relation of this file, or of a module it imports by its last part; a role is a tag.
             ExprKind::Related { relation, roles, .. } => {
                 *relation = self.plain(&relation.clone());
@@ -1271,14 +1300,10 @@ impl Resolver<'_> {
     }
 }
 
-// The names a view gives its template: what it takes, and what it keeps.
-fn names_of<'a>(params: &[Param], kept: impl Iterator<Item = &'a Stmt>) -> BTreeSet<String> {
-    let kept = kept.filter_map(|stmt| match &stmt.kind {
-        StmtKind::Local { name, .. }
-        | StmtKind::Presence { name, .. }
-        | StmtKind::Own { name, .. }
-        | StmtKind::Derived { name, .. } => Some(name.clone()),
-        _ => None,
-    });
-    params.iter().map(|param| param.name.clone()).chain(kept).collect()
+// A pure read as a value, `rows.filter(is_open)`: the function that calls it. No local hides the name of a pure of its
+// own file, and one of another file may have the name of a pure of the entry, so which of the two a name is, is told here
+// alone. What the function is given is written once every pure is known (`functions.rs`).
+fn named_pure(name: String, span: &Span) -> ExprKind {
+    let call = ExprKind::Call { name, args: Vec::new(), as_: None, in_: None };
+    ExprKind::Lambda(Box::new(Lambda { params: Vec::new(), body: Expr::new(span.clone(), call) }))
 }

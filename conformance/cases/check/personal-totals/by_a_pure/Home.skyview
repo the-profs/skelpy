@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  import app { rows, length_of }
+</skelpy>
+
+<template>
+  <main>
+    <p>{sum(rows) { r in length_of(r.id) }}</p>
+  </main>
+</template>

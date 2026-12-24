@@ -40,6 +40,17 @@ pub struct Marks {
     pub personal: Option<Whose>,
 }
 
+impl Marks {
+    /// What another value came from added to what this one did: it is someone else's when one of the two is.
+    pub fn add(&mut self, other: &Marks) {
+        self.copies.extend(other.copies.iter().cloned());
+        self.sources.extend(other.sources.iter().cloned());
+        if other.personal.is_some() && self.personal != Some(Whose::Other) {
+            self.personal = other.personal;
+        }
+    }
+}
+
 /// A kind, with its marks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ty {
@@ -90,6 +101,8 @@ pub enum TyKind {
     Map(Box<Ty>, Box<Ty>),
     /// `Set[T]`.
     Set(Box<Ty>),
+    /// `pure(A, B) -> C`, a function: what it is given, and what it gives.
+    Func(Vec<Ty>, Box<Ty>),
     /// A secret: queried, or a text verified against it, and nothing else.
     Secret,
 }
@@ -107,11 +120,7 @@ impl Ty {
     pub fn with_marks<'a>(&self, from: impl IntoIterator<Item = &'a Marks>) -> Ty {
         let mut out = self.clone();
         for marks in from {
-            out.marks.copies.extend(marks.copies.iter().cloned());
-            out.marks.sources.extend(marks.sources.iter().cloned());
-            if marks.personal.is_some() && out.marks.personal != Some(Whose::Other) {
-                out.marks.personal = marks.personal;
-            }
+            out.marks.add(marks);
         }
         out
     }
@@ -154,13 +163,20 @@ impl Ty {
         Ty::of(TyKind::Set(Box::new(of)))
     }
 
-    /// The kinds it holds, in the order a program writes them.
+    /// A function given values of these kinds, which gives one of another.
+    #[must_use]
+    pub fn func(takes: Vec<Ty>, gives: Ty) -> Ty {
+        Ty::of(TyKind::Func(takes, Box::new(gives)))
+    }
+
+    /// The kinds it holds, or a function is given and gives, in the order a program writes them.
     #[must_use]
     pub fn holds(&self) -> Vec<&Ty> {
         match &self.kind {
             TyKind::List(of) | TyKind::Opt(of) | TyKind::Set(of) => vec![of],
             TyKind::Map(a, b) | TyKind::Result(a, b) => vec![a, b],
             TyKind::Tuple(all) => all.iter().collect(),
+            TyKind::Func(takes, gives) => takes.iter().chain([&**gives]).collect(),
             _ => Vec::new(),
         }
     }
@@ -177,6 +193,10 @@ impl Ty {
             TyKind::Tuple(all) => {
                 let len = all.len();
                 TyKind::Tuple(with.take(len).collect())
+            }
+            TyKind::Func(takes, _) => {
+                let takes: Vec<Ty> = with.by_ref().take(takes.len()).collect();
+                TyKind::Func(takes, Box::new(with.next()?))
             }
             other => other.clone(),
         };
@@ -265,6 +285,9 @@ pub fn show(t: &Ty) -> String {
                 format!("Option[{}]", show(of))
             }
         }
+        TyKind::Func(takes, gives) => {
+            format!("pure({}) -> {}", takes.iter().map(show).collect::<Vec<_>>().join(", "), show(gives))
+        }
         TyKind::Secret => "a secret".into(),
     }
 }
@@ -286,6 +309,15 @@ pub fn unpersonal(t: &Ty) -> Ty {
     out
 }
 
+/// `t` with each number it holds left open, as a number written is of the kind its place says.
+#[must_use]
+pub fn unnumbered(t: &Ty) -> Ty {
+    if matches!(t.kind, TyKind::Number(_)) {
+        return Ty { kind: TyKind::Any, marks: t.marks.clone() };
+    }
+    t.holding(t.holds().into_iter().map(unnumbered)).expect("as many kinds as it holds")
+}
+
 /// Whether a value of kind `got` is one of kind `want`, as far as either is known. A value is not an `Option` of it: a
 /// place that asks for an `Option` takes one, and the checker writes `some(value)` there.
 #[must_use]
@@ -305,6 +337,8 @@ pub fn fits(got: &Ty, want: &Ty) -> bool {
         (K::List(a), K::List(b)) | (K::Set(a), K::Set(b)) | (K::Opt(a), K::Opt(b)) => fits(a, b),
         (K::Map(a, x), K::Map(b, y)) | (K::Result(a, x), K::Result(b, y)) => fits(a, b) && fits(x, y),
         (K::Tuple(a), K::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b)),
+        // A function is given what the place it is in gives it, and gives what the place takes.
+        (K::Func(a, x), K::Func(b, y)) => a.len() == b.len() && b.iter().zip(a).all(|(b, a)| fits(b, a)) && fits(x, y),
         (
             K::Number(_)
             | K::Money(_)
@@ -315,7 +349,8 @@ pub fn fits(got: &Ty, want: &Ty) -> bool {
             | K::Map(..)
             | K::Tuple(_)
             | K::Result(..)
-            | K::Opt(_),
+            | K::Opt(_)
+            | K::Func(..),
             _,
         ) => false,
         (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
@@ -336,12 +371,14 @@ pub fn join(a: &Ty, b: &Ty) -> Option<Ty> {
         (TyKind::Opt(x), TyKind::Opt(y)) => return join(x, y).map(Ty::opt),
         (TyKind::Opt(x), _) => return join(x, b).map(Ty::opt),
         (_, TyKind::Opt(y)) => return join(a, y).map(Ty::opt),
-        // Two lists, two tuples, two maps, two sets, and two results share the kinds each place of them shares.
+        // Two lists, two tuples, two maps, two sets, two results, and two functions share the kinds each place of them
+        // shares.
         (TyKind::List(_), TyKind::List(_))
         | (TyKind::Tuple(_), TyKind::Tuple(_))
         | (TyKind::Map(..), TyKind::Map(..))
         | (TyKind::Result(..), TyKind::Result(..))
-        | (TyKind::Set(_), TyKind::Set(_)) => return each(a, b, join),
+        | (TyKind::Set(_), TyKind::Set(_))
+        | (TyKind::Func(..), TyKind::Func(..)) => return each(a, b, join),
         _ => {}
     }
     if fits(a, b) {

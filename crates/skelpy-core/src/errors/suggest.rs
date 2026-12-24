@@ -65,8 +65,17 @@ pub struct Slip {
     pub replace: Vec<Replace>,
 }
 
-/// A slip of the keys the compiler is sure of: one name nearest, and no other as near. The help says it, and the edit
-/// makes it, the word for the name at the place of the mistake.
+// Whether a word is a name with one slip, or with two in one place of it. Letters that differ here and there are another
+// word: `plus_days` is not `plus_years`, though it is near enough to ask.
+fn is_a_slip(word: &str, name: &str, apart: usize) -> bool {
+    let (word, name): (Vec<char>, Vec<char>) = (word.chars().collect(), name.chars().collect());
+    let start = word.iter().zip(&name).take_while(|(a, b)| a == b).count();
+    let end = word[start..].iter().rev().zip(name[start..].iter().rev()).take_while(|(a, b)| a == b).count();
+    apart < 2 || apart == 2 && word.len().max(name.len()) - start - end < 4
+}
+
+/// A slip of the keys the compiler is sure of: one name nearest, no other as near, and no other word. The help says it,
+/// and the edit makes it, the word for the name at the place of the mistake.
 pub fn slip<'a>(span: &Span, word: &str, names: impl IntoIterator<Item = &'a str>) -> Slip {
     let all: Vec<&str> = names.into_iter().map(written_name).collect();
     let Some(found) = nearest(word, all.iter().copied()) else { return Slip::default() };
@@ -75,7 +84,7 @@ pub fn slip<'a>(span: &Span, word: &str, names: impl IntoIterator<Item = &'a str
     let apart = distance(&lower, &found.to_lowercase());
     let tied =
         all.iter().any(|name| *name != found && *name != word && distance(&lower, &name.to_lowercase()) == apart);
-    if tied {
+    if tied || !is_a_slip(&lower, &found.to_lowercase(), apart) {
         return Slip { help, replace: Vec::new() };
     }
     // A name of a module is written in its file by its last part: `place` for `orders.place`.
@@ -122,6 +131,18 @@ mod tests {
         let span = Span::default();
         assert_eq!(slip(&span, "lable", ["label"]).replace.len(), 1);
         assert!(slip(&span, "cat", ["bat", "rat"]).replace.is_empty());
+        assert_eq!(slip(&span, "quantitiy", ["quantity"]).replace.len(), 1);
+        assert_eq!(slip(&span, "recepits", ["receipts"]).replace.len(), 1, "two slips in one place");
+    }
+
+    #[test]
+    fn a_word_near_a_name_that_is_no_slip_of_it_is_asked_and_not_changed() {
+        let span = Span::default();
+        for (word, name) in [("plus_days", "plus_years"), ("open_orders", "own_order")] {
+            let found = slip(&span, word, [name]);
+            assert_eq!(found.help, Some(format!("did you mean `{name}`?")));
+            assert_eq!(found.replace, Vec::new(), "{word}");
+        }
     }
 
     #[test]

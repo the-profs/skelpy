@@ -1,0 +1,62 @@
+about = "pures that compute: a loop, a var, a range, a pure that calls itself, a function given, named, and given back, the steps a call of an effect takes, and what the compiler says of each mistake"
+
+[[step]]
+run = ["test", "computing.sky"]
+stdout = "computing.sky: ok\n4 tests in 1 program\n"
+stderr = "spin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\n"
+
+[[step]]
+run = ["test", "computing.sky", "--simulate", "--runs", "20"]
+stdout = "computing.sky: \"a pure works out what a loop, a call of itself, and a function give\" holds in 20 runs\ncomputing.sky: \"a pure reads the state, and an effect writes what it gives\" holds in 20 runs\ncomputing.sky: \"a function that reads a person's value reads it of whom it may\" holds in 20 runs\ncomputing.sky: \"a call takes its steps, and no more\" holds in 20 runs\n4 tests in 1 program\n"
+stderr = "spin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nspin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\n"
+
+[[step]]
+run = ["call", "walk", "computing.sky", "9780657630"]
+stdout = "ok\n1132\n"
+
+[[step]]
+run = ["call", "spin", "computing.sky", "9780657630"]
+exit = 1
+stderr = "spin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000`\nunavailable\n"
+
+[[step]]
+run = ["map", "computing.sky"]
+stdout = "Effects\n- read(sensor: Text, heat: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: hottest; readings (a row)\n- join(age: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: people (a row)\n- walk(n: Int) -> Int\n  allowed when: anyone\n  run by: a window or skelpy call\n  bounds: steps 100_000\n  changes nothing\n- spin(n: Int) -> Int\n  allowed when: anyone\n  run by: a window or skelpy call\n  bounds: steps 1_000\n  changes nothing\n\nState\n- readings: List[Reading]\n  changed by: read\n  shown on: no screen\n- people: List[Person]\n  changed by: join\n  shown on: no screen\n- hottest: Int\n  changed by: read\n  shown on: no screen\n\nPersonal data\n- Person: age of id\n\nWho sees each field\n- Reading.id: no window sees it\n- Reading.sensor: no window sees it\n- Reading.heat: no window sees it\n- Person.id: no window sees it\n- Person.age: personal data of id; no window sees it\n\nScreens\n\nGuarantees\n- Reading.id reaches no window and no other effect\n- Reading.sensor reaches no window and no other effect\n- Reading.heat reaches no window and no other effect\n- Person.id reaches no window and no other effect\n- Person.age is personal data of id, which forget clears; it reaches no window and no other effect\n- hottest reaches no window\n"
+
+[[step]]
+run = ["check", "lines.sky"]
+exit = 1
+stderr = "error: the last line gives the value, and a let gives none\n --> lines.sky:9:3\n  |\n9 |   let twice = n * 2\n  |   ^^^\n  = help: add a line with the value after it\n  = see: skelpy explain pure-lines\n\nerror: a value on a line of its own does nothing here\n  --> lines.sky:13:3\n   |\n13 |   n + 1\n   |   ^\n   = help: name it with let, or make it the last line, which is what these lines give\n   = see: skelpy explain pure-lines\n\nerror: this line is never reached\n  --> lines.sky:19:3\n   |\n19 |   n + 1\n   |   ^\n   = help: each way through line 18 leaves these lines: take this one out, or put it before\n   = see: skelpy explain pure-lines\n\nerror: this while never ends\n  --> lines.sky:24:3\n   |\n24 |   while true { turns = turns + 1 }\n   |   ^^^^^\n   = help: say when it does: while left > 0 { ... }, or a break or a return in it\n   = see: skelpy explain pure-lines\n\nerror: least is not a var, and only a var is changed\n  --> lines.sky:30:22\n   |\n30 |   for item in 0..n { least = item }\n   |                      ^^^^^\n   = help: var least = ... on a line before it\n   = see: skelpy explain pure-lines\n\nerror: sum is changed inside a value, and a value changes nothing\n  --> lines.sky:37:5\n   |\n37 |     sum = sum + item\n   |     ^^^\n   = help: let these lines give the value, and change it after them: sum = ...\n   = see: skelpy explain pure-lines\n\nerror: break is of a loop, and there is none here\n  --> lines.sky:44:14\n   |\n44 |   if n > 3 { break }\n   |              ^^^^^\n   = help: a for or a while of the same lines is one; a map, a fold, or a function is not\n   = see: skelpy explain pure-lines\n\nerror: the last line gives the value, and a way through this one gives none\n  --> lines.sky:49:3\n   |\n49 |   if n > 3 { n / 2 }\n   |   ^^\n   = help: if a { 1 } else { 2 }, or a line after it\n   = see: skelpy explain pure-lines\n\n8 errors\n"
+
+[[step]]
+run = ["check", "functions.sky"]
+exit = 1
+stderr = "error: a function is not kept, and is not sent\n --> functions.sky:3:10\n  |\n3 |   holds: pure(Int) -> Bool\n  |          ^^^^\n  = help: a pure takes one and gives one: pure twice(f: pure(Int) -> Int, n: Int) -> Int { f(f(n)) }\n  = see: skelpy explain function-value\n\nerror: a text shows a value, and this is pure(Int) -> Bool\n --> functions.sky:8:5\n  |\n8 |   \"{one}\"\n  |     ^^^\n  = help: call it, and show what it gives\n  = see: skelpy explain wrong-kind\n\nerror: nothing here says the kind of a\n  --> functions.sky:12:14\n   |\n12 |   let one = |a| a + n\n   |              ^\n   = help: say it: |a: Int| ...\n   = see: skelpy explain kind-unknown\n\nerror: pure(Int) -> Bool is asked for here, and this function takes 2\n  --> functions.sky:16:59\n   |\n16 | pure many(prices: List[Int]) -> List[Int] { prices.filter(|a, b| a > b) }\n   |                                                           ^\n   = see: skelpy explain wrong-kind\n\nerror: the function returns Bool, found Int\n  --> functions.sky:18:74\n   |\n18 | pure other(prices: List[Int]) -> List[Int] { prices.filter(|price| price + 1) }\n   |                                                                          ^\n   = see: skelpy explain wrong-kind\n\nerror: a function is not kept, and is not sent\n  --> functions.sky:20:19\n   |\n20 | effect keep(rule: pure(Int) -> Bool) {\n   |                   ^^^^\n   = help: a pure takes one and gives one: pure twice(f: pure(Int) -> Int, n: Int) -> Int { f(f(n)) }\n   = see: skelpy explain function-value\n\n6 errors\n"
+
+[[step]]
+run = ["check", "values.sky"]
+exit = 1
+stderr = "error: a function is not a value to keep, to show, or to compare\n --> values.sky:5:3\n  |\n5 |   one == dear\n  |   ^^^\n  = help: call it, name it with let, or give it to a pure or to a method that takes one, rows.filter(|row| row.open)\n  = see: skelpy explain function-value\n"
+
+[[step]]
+run = ["check", "kinds.sky"]
+exit = 1
+stderr = "error: text is Text, found Int\n --> kinds.sky:3:10\n  |\n3 |   text = n\n  |          ^\n  = see: skelpy explain wrong-kind\n\nerror: expected a List, found Int\n --> kinds.sky:9:15\n  |\n9 |   for item in n { sum = sum + item }\n  |               ^\n  = see: skelpy explain wrong-kind\n\nerror: given returns Text, found Int\n  --> kinds.sky:14:21\n   |\n14 |   if n > 3 { return n }\n   |                     ^\n   = see: skelpy explain wrong-kind\n\nerror: expected Int, found Text\n  --> kinds.sky:18:40\n   |\n18 | pure between(n: Int) -> List[Int] { 0..\"{n}\" }\n   |                                        ^\n   = see: skelpy explain wrong-kind\n\n4 errors\n"
+
+[[step]]
+run = ["check", "writes.sky"]
+exit = 1
+stderr = "error: only an effect writes, and these lines give a value\n --> writes.sky:4:9\n  |\n4 |   total <- total + n\n  |         ^\n  = help: an effect writes what a pure gives: orders[id].total <- total(lines)\n  = see: skelpy explain pure-lines\n"
+
+[[step]]
+run = ["check", "loops.sky"]
+exit = 1
+stderr = "error: an effect has no while, and a pure does\n --> loops.sky:5:3\n  |\n5 |   while total < n { total <- total + 1 }\n  |   ^^^^^\n  = help: for row in rows limit 20 { ... } goes over a list; a loop that works something out is of a pure, which is called here\n  = see: skelpy explain pure-lines\n"
+
+[[step]]
+run = ["check", "steps.sky", "--fix"]
+stdout = "steps.sky:1:26: `200` to `1_000`\nsteps.sky: ok (0 screens, 1 effect)\n"
+
+[[step]]
+run = ["check", "steps.sky"]
+stdout = "steps.sky: ok (0 screens, 1 effect)\n"

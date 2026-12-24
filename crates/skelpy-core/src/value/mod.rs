@@ -4,6 +4,7 @@
 
 pub mod codec;
 pub mod delta;
+pub mod func;
 pub mod json;
 pub mod key;
 pub mod list;
@@ -11,17 +12,21 @@ pub mod number;
 pub mod order;
 pub mod personal;
 pub mod rec;
+pub mod text;
 pub mod time;
 pub mod tree;
 
+use func::Func;
 use key::{Key, map_of, set_of};
 use list::List;
 use number::{Decimal, Fixed, Float, Number};
 pub use rec::{Rec, Shape};
+pub use text::Text;
 use time::{Date, Zoned};
 use tree::Tree;
 
 use crate::zones::{iso_instant, read_time};
+use std::fmt::Write;
 use std::sync::Arc;
 
 /// A value. Its kinds are those of the specification; `Int` and `Money` of a program are `Int` and `Money` here.
@@ -45,7 +50,7 @@ pub enum Value {
     /// A `Float`.
     Float(Float),
     /// A text.
-    Text(Arc<str>),
+    Text(Text),
     /// An `Id`: 16 bytes.
     Id([u8; 16]),
     /// An amount in the smallest unit of its currency, and the currency.
@@ -92,6 +97,9 @@ pub enum Value {
     Sealed,
     /// A person's value as the log keeps it on disk: sealed with its subject's key.
     Locked(Arc<Locked>),
+    /// A function a pure is given or gives, or a line names: the checker keeps it out of all that is stored, sent, or
+    /// shown, so it is a value only while a program computes (`func`).
+    Func(Arc<Func>),
 }
 
 /// A currency: three capital letters, `EUR`, as ISO 4217 writes one and as a program names it, `Money[eur]`.
@@ -185,7 +193,57 @@ pub struct Personal {
 
 impl PartialEq for Value {
     fn eq(&self, other: &Value) -> bool {
-        match (self, other) {
+        let mut left = usize::MAX;
+        self.equal(other, &mut left).unwrap_or(false)
+    }
+}
+
+/// How deep the deepest of these nests, and 0 of none, as `Value::depth_within` finds it.
+pub(crate) fn deepest<'v>(values: impl IntoIterator<Item = &'v Value>, left: &mut usize) -> Option<usize> {
+    let mut most = 0;
+    for value in values {
+        most = most.max(value.depth_within(left)?);
+    }
+    Some(most)
+}
+
+// Whether values are the same as others, one by one, as `Value::equal` compares two.
+fn all_same<'v>(
+    a: impl ExactSizeIterator<Item = &'v Value>,
+    b: impl ExactSizeIterator<Item = &'v Value>,
+    left: &mut usize,
+) -> Option<bool> {
+    if a.len() != b.len() {
+        return Some(false);
+    }
+    for (a, b) in a.zip(b) {
+        if !a.equal(b, left)? {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+// Whether two texts, or two runs of bytes, are the same, as `Value::equal` compares two values.
+fn same_bytes(a: &[u8], b: &[u8], left: &mut usize) -> Option<bool> {
+    if a.len() != b.len() {
+        return Some(false);
+    }
+    *left = left.checked_sub(a.len() / 8)?;
+    Some(a == b)
+}
+
+/// The letters a short `Id` is written in: Crockford's base 32, without I, L, O, and U.
+const SHORT: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+impl Value {
+    /// Whether two values are the same, each value of a list, a record, or another that holds some compared once and
+    /// taken from `left`, and with it one for each 8 bytes of a text, or of bytes, that is read to tell; none when there
+    /// are more of them than that. A value a program works out may hold the same one many times over, so it is compared
+    /// of what it may cost.
+    pub fn equal(&self, other: &Value, left: &mut usize) -> Option<bool> {
+        *left = left.checked_sub(1)?;
+        Some(match (self, other) {
             (Value::None, Value::None) | (Value::Forgotten, Value::Forgotten) | (Value::Sealed, Value::Sealed) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Int(a), Value::Int(b))
@@ -193,35 +251,42 @@ impl PartialEq for Value {
             | (Value::Duration(a), Value::Duration(b)) => a == b,
             (Value::Date(a), Value::Date(b)) => a == b,
             (Value::Zoned(a), Value::Zoned(b)) => a == b,
-            (Value::Bytes(a), Value::Bytes(b)) => a == b,
-            (Value::Tuple(a), Value::Tuple(b)) => a == b,
-            (Value::Map(a), Value::Map(b)) => a.same(b) || (a.len() == b.len() && a.iter().eq(b.iter())),
-            (Value::Set(a), Value::Set(b)) => a.same(b) || (a.len() == b.len() && a.iter().eq(b.iter())),
+            (Value::Bytes(a), Value::Bytes(b)) => same_bytes(a, b, left)?,
             (Value::Fixed(a), Value::Fixed(b)) => a == b,
             (Value::Decimal(a), Value::Decimal(b)) => a == b,
             (Value::Float(a), Value::Float(b)) => a == b,
-            (Value::Text(a), Value::Text(b)) | (Value::Tag(a), Value::Tag(b)) => a == b,
+            (Value::Text(a), Value::Text(b)) => same_bytes(a.as_bytes(), b.as_bytes(), left)?,
+            (Value::Tag(a), Value::Tag(b)) => a == b,
             (Value::Id(a), Value::Id(b)) => a == b,
             (Value::Money { amount: a, currency: x }, Value::Money { amount: b, currency: y }) => a == b && x == y,
-            (Value::List(a), Value::List(b)) => a == b,
-            (Value::Rec(a), Value::Rec(b)) => a == b,
-            (Value::Some(a), Value::Some(b)) | (Value::Ok(a), Value::Ok(b)) | (Value::Err(a), Value::Err(b)) => a == b,
+            (Value::Tuple(a), Value::Tuple(b)) => Arc::ptr_eq(a, b) || all_same(a.iter(), b.iter(), left)?,
+            (Value::List(a), Value::List(b)) => a.same(b) || all_same(a.iter(), b.iter(), left)?,
+            (Value::Rec(a), Value::Rec(b)) => {
+                Rec::ptr_eq(a, b) || (*a.shape() == *b.shape() && all_same(a.values().iter(), b.values().iter(), left)?)
+            }
+            (Value::Map(a), Value::Map(b)) if a.same(b) => true,
+            (Value::Map(a), Value::Map(b)) => {
+                all_same(a.iter().map(|(key, _)| key.value()), b.iter().map(|(key, _)| key.value()), left)?
+                    && all_same(a.iter().map(|(_, item)| item), b.iter().map(|(_, item)| item), left)?
+            }
+            (Value::Set(a), Value::Set(b)) if a.same(b) => true,
+            (Value::Set(a), Value::Set(b)) => {
+                all_same(a.iter().map(|(key, ())| key.value()), b.iter().map(|(key, ())| key.value()), left)?
+            }
+            (Value::Some(a), Value::Some(b)) | (Value::Ok(a), Value::Ok(b)) | (Value::Err(a), Value::Err(b)) => {
+                Arc::ptr_eq(a, b) || a.equal(b, left)?
+            }
             (Value::Personal(a), Value::Personal(b)) => {
-                a.subject == b.subject && a.value == b.value && a.until == b.until
+                a.subject == b.subject && a.until == b.until && a.value.equal(&b.value, left)?
             }
             (Value::Locked(a), Value::Locked(b)) => a == b,
             _ => false,
-        }
+        })
     }
-}
 
-/// The letters a short `Id` is written in: Crockford's base 32, without I, L, O, and U.
-const SHORT: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-impl Value {
     /// A text.
     #[must_use]
-    pub fn text(text: impl Into<Arc<str>>) -> Value {
+    pub fn text(text: impl Into<Text>) -> Value {
         Value::Text(text.into())
     }
 
@@ -258,22 +323,32 @@ impl Value {
         !matches!(self, Value::Bool(false) | Value::None | Value::Forgotten)
     }
 
-    /// Whether the value nests deeper than `limit` levels, each list, record, `some`, `ok`, `err`, and person's value one, found
-    /// without walking deeper than the limit.
+    /// How many levels the value nests: each list, record, tuple, map, set, `some`, `ok`, `err`, function, and person's
+    /// value is one, and so is what holds nothing.
     #[must_use]
-    pub fn deeper_than(&self, limit: usize) -> bool {
-        let Some(below) = limit.checked_sub(1) else { return true };
-        match self {
-            Value::List(items) => items.iter().any(|item| item.deeper_than(below)),
-            Value::Rec(rec) => rec.values().iter().any(|item| item.deeper_than(below)),
-            Value::Tuple(items) => items.iter().any(|item| item.deeper_than(below)),
-            Value::Map(map) => map.iter().any(|(key, item)| key.value().deeper_than(below) || item.deeper_than(below)),
-            Value::Set(set) => set.iter().any(|(key, ())| key.value().deeper_than(below)),
-            Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => inner.deeper_than(below),
-            Value::Personal(personal) => personal.subject.deeper_than(below) || personal.value.deeper_than(below),
-            Value::Locked(locked) => locked.subject.deeper_than(below),
-            _ => false,
-        }
+    pub fn depth(&self) -> usize {
+        self.depth_within(&mut { usize::MAX }).unwrap_or(usize::MAX)
+    }
+
+    /// How many levels the value nests, each value it reads to find it taken from `left`; none when there are more of
+    /// them than that. A record keeps its own, so this reads no further than the first records it meets that were asked
+    /// before.
+    pub fn depth_within(&self, left: &mut usize) -> Option<usize> {
+        *left = left.checked_sub(1)?;
+        Some(
+            1 + match self {
+                Value::Rec(rec) => return rec.depth_within(left),
+                Value::List(items) => deepest(items.iter(), left)?,
+                Value::Tuple(items) => deepest(items.iter(), left)?,
+                Value::Map(map) => deepest(map.iter().flat_map(|(key, item)| [key.value(), item]), left)?,
+                Value::Set(set) => deepest(set.iter().map(|(key, ())| key.value()), left)?,
+                Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => inner.depth_within(left)?,
+                Value::Personal(personal) => deepest([&personal.subject, &personal.value], left)?,
+                Value::Locked(locked) => locked.subject.depth_within(left)?,
+                Value::Func(func) => return Some(func.depth()),
+                _ => 0,
+            },
+        )
     }
 
     /// Whether it is a map or a set. One of the state holds no row, so nothing of a person's, and what the world does with
@@ -475,6 +550,7 @@ impl Value {
             Value::Forgotten => "forgotten".to_string(),
             Value::Sealed => "sealed".to_string(),
             Value::Locked(_) => "locked".to_string(),
+            Value::Func(_) => "a function".to_string(),
         }
     }
 
@@ -499,53 +575,94 @@ impl Value {
     /// The value as a program shows it in a text.
     #[must_use]
     pub fn show(&self) -> String {
-        match self {
-            Value::Int(n) => n.to_string(),
-            Value::Fixed(n) => n.show(),
-            Value::Decimal(n) => n.show(),
-            Value::Float(n) => n.show(),
-            Value::Text(text) => text.to_string(),
-            Value::Bool(b) => b.to_string(),
-            Value::Money { amount, currency } => {
-                let shown = currency.write(*amount);
-                match shown.strip_prefix('-') {
-                    Some(size) => format!("-{currency} {size}"),
-                    None => format!("{currency} {shown}"),
+        let mut out = String::new();
+        self.show_to(&mut out, usize::MAX);
+        out
+    }
+
+    /// The value as a program shows it, put after a text that is to hold no more bytes than `most`: whether it does. What
+    /// would go past it is not worked out, so a value that holds one many times over costs what is shown.
+    pub fn show_to(&self, out: &mut String, most: usize) -> bool {
+        // The values of a list, or of what else holds some, between its signs.
+        fn within<'v>(
+            (open, close): (&str, &str),
+            items: impl Iterator<Item = (Option<&'v str>, &'v Value)>,
+            out: &mut String,
+            most: usize,
+        ) -> bool {
+            out.push_str(open);
+            for (n, (name, item)) in items.enumerate() {
+                if n > 0 {
+                    out.push_str(", ");
+                }
+                if let Some(name) = name {
+                    out.push_str(name);
+                    out.push_str(": ");
+                }
+                if !item.show_to(out, most) {
+                    return false;
                 }
             }
-            Value::Id(bytes) => hex(bytes),
-            Value::Time(at) => iso_instant(*at),
-            Value::Duration(ms) => time::show_duration(*ms),
-            Value::Date(day) => day.show(),
-            Value::Zoned(at) => at.show(),
-            Value::Bytes(bytes) => hex(bytes),
-            Value::Tuple(items) => format!("({})", items.iter().map(Value::show).collect::<Vec<_>>().join(", ")),
-            Value::Map(map) if map.is_empty() => "[:]".to_string(),
-            Value::Map(map) => format!(
-                "[{}]",
-                map.iter()
-                    .map(|(key, item)| format!("{}: {}", key.value().show(), item.show()))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            Value::Set(set) => {
-                format!("{{{}}}", set.iter().map(|(key, ())| key.value().show()).collect::<Vec<_>>().join(", "))
-            }
-            Value::None => "none".to_string(),
-            Value::Some(inner) => format!("some({})", inner.show()),
-            Value::Ok(inner) => format!("ok({})", inner.show()),
-            Value::Err(inner) => format!("err({})", inner.show()),
-            Value::Personal(personal) => personal.value.show(),
-            Value::Forgotten => "forgotten".to_string(),
-            Value::Sealed | Value::Locked(_) => String::new(),
-            // A tag of a module, `orders.Paid`, is shown as its own name.
-            Value::Tag(name) => name.rsplit('.').next().unwrap_or(name).to_string(),
-            Value::List(items) => format!("[{}]", items.iter().map(Value::show).collect::<Vec<_>>().join(", ")),
-            Value::Rec(rec) => format!(
-                "{{ {} }}",
-                rec.iter().map(|(key, value)| format!("{key}: {}", value.show())).collect::<Vec<_>>().join(", ")
-            ),
+            out.push_str(close);
+            out.len() <= most
         }
+        match self {
+            Value::Int(n) => {
+                let _ = write!(out, "{n}");
+            }
+            Value::Fixed(n) => out.push_str(&n.show()),
+            Value::Decimal(n) => out.push_str(&n.show()),
+            Value::Float(n) => out.push_str(&n.show()),
+            Value::Text(text) => out.push_str(text),
+            Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Value::Money { amount, currency } => {
+                let shown = currency.write(*amount);
+                let (sign, size) = shown.strip_prefix('-').map_or(("", &*shown), |size| ("-", size));
+                let _ = write!(out, "{sign}{currency} {size}");
+            }
+            Value::Id(bytes) => out.push_str(&hex(bytes)),
+            Value::Time(at) => out.push_str(&iso_instant(*at)),
+            Value::Duration(ms) => out.push_str(&time::show_duration(*ms)),
+            Value::Date(day) => out.push_str(&day.show()),
+            Value::Zoned(at) => out.push_str(&at.show()),
+            Value::Bytes(bytes) => out.push_str(&hex(bytes)),
+            Value::None => out.push_str("none"),
+            Value::Forgotten => out.push_str("forgotten"),
+            Value::Sealed | Value::Locked(_) => {}
+            // A tag of a module, `orders.Paid`, is shown as its own name.
+            Value::Tag(name) => out.push_str(name.rsplit('.').next().unwrap_or(name)),
+            Value::Personal(personal) => return personal.value.show_to(out, most),
+            Value::Some(inner) => return within(("some(", ")"), std::iter::once((None, &**inner)), out, most),
+            Value::Ok(inner) => return within(("ok(", ")"), std::iter::once((None, &**inner)), out, most),
+            Value::Err(inner) => return within(("err(", ")"), std::iter::once((None, &**inner)), out, most),
+            Value::Tuple(items) => return within(("(", ")"), items.iter().map(|item| (None, item)), out, most),
+            Value::List(items) => return within(("[", "]"), items.iter().map(|item| (None, item)), out, most),
+            Value::Set(set) => {
+                return within(("{", "}"), set.iter().map(|(key, ())| (None, key.value())), out, most);
+            }
+            Value::Rec(rec) => {
+                return within(("{ ", " }"), rec.iter().map(|(name, item)| (Some(&**name), item)), out, most);
+            }
+            Value::Map(map) if map.is_empty() => out.push_str("[:]"),
+            Value::Map(map) => {
+                out.push('[');
+                for (n, (key, item)) in map.iter().enumerate() {
+                    if n > 0 {
+                        out.push_str(", ");
+                    }
+                    if !key.value().show_to(out, most) {
+                        return false;
+                    }
+                    out.push_str(": ");
+                    if !item.show_to(out, most) {
+                        return false;
+                    }
+                }
+                out.push(']');
+            }
+            Value::Func(_) => out.push_str("a function"),
+        }
+        out.len() <= most
     }
 
     /// The value a person types for a kind besides `Text`, in an input of a page or as a word of a command: a number as a

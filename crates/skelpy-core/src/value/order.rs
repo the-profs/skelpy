@@ -4,9 +4,9 @@
 //! them, without regard to case or accents, `apple`, `Banana`, `cherry`, `Éclair`, and then, between two texts that
 //! read the same, by their characters. What is none of these is put after them by its text.
 
-use super::Value;
 use super::number::{Decimal, Fixed, Float};
 use super::time::{Date, Zoned};
+use super::{Text, Value};
 use std::cmp::Ordering;
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
@@ -120,7 +120,7 @@ pub enum SortKey {
     /// An amount: its currency, then its value.
     Money([u8; 3], i64),
     /// A text: its letters, then its characters.
-    Text(String, Arc<str>),
+    Text(String, Text),
     /// A tag: whether its kind declares it, where, and its name.
     Tag(bool, usize, Arc<str>),
     /// An identity, by its bytes.

@@ -96,6 +96,23 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
         }
     }
 
+    // The first entry whose key is not before the key.
+    fn from<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
+    where
+        K: Borrow<Q>,
+    {
+        match self {
+            Node::Leaf { keys, values } => {
+                let at = keys.partition_point(|k| k.borrow() < key);
+                keys.get(at).zip(values.get(at))
+            }
+            Node::Branch { children, mins, .. } => {
+                let at = Self::child_of(mins, key);
+                children[at].from(key).or_else(|| children.get(at + 1)?.from(key))
+            }
+        }
+    }
+
     // The place among all entries of the first whose key is not before the key.
     fn rank<Q: Ord + ?Sized>(&self, key: &Q) -> usize
     where
@@ -368,6 +385,15 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
         K: Borrow<Q>,
     {
         self.root.as_ref()?.get(key)
+    }
+
+    /// The first entry whose key is not before the key.
+    #[must_use]
+    pub fn from<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
+    where
+        K: Borrow<Q>,
+    {
+        self.root.as_ref()?.from(key)
     }
 
     /// The entry at a place, counting from the least key.
@@ -753,6 +779,8 @@ mod tests {
                 assert_eq!(tree.get(key), Some(value));
                 assert_eq!(tree.nth(at), Some((key, value)));
                 assert_eq!(tree.rank(key), at);
+                assert_eq!(tree.from(key), Some((key, value)));
+                assert_eq!(tree.from(&(key + 1)), model.range(key + 1..).next());
             }
             assert_eq!(tree.get(&5_000), None);
         }

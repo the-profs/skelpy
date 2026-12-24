@@ -52,11 +52,14 @@ pub fn method(name: &str) -> Option<&'static str> {
     Some(match name {
         "len" | "size" | "count" => "xs.length() says how many there are, and count(xs) { x in x > 1 } how many hold",
         "map" => "map(xs) { x in x + 1 }",
-        "filter" => "map(xs) { x in x where x > 1 }",
-        "find" => "first(xs) { x in x > 1 } is an Option of the one it finds",
+        "filter" => "xs.filter(|x| x > 1)",
+        "find" => "xs.find(|x| x > 1) is an Option of the first it finds",
         "reduce" | "fold" => "fold(xs, 0) { total, x in total + x }",
         "sum" => "sum(xs) { x in x }",
-        "any" | "some" | "every" | "all" => "count(xs) { x in x > 1 } > 0",
+        "any" | "some" | "exists" | "every" | "all" => {
+            "xs.any(|x| x > 1) says whether one does, and xs.all(|x| x > 1) whether each does"
+        }
+        "forEach" | "for_each" | "each" => "for x in xs { ... } is a line of a pure, and of an effect with a limit",
         "push" | "append" | "add" | "concat" => "xs + [x], or rows <- append(rows, row)",
         "get" => "xs[at] is an Option of what is there",
         "unwrap" | "unwrap_or" | "or" | "expect" => "x.default(0) is what it holds, or 0 when it holds nothing",
@@ -67,6 +70,7 @@ pub fn method(name: &str) -> Option<&'static str> {
         "startsWith" => "text.starts_with(\"a\")",
         "endsWith" => "text.ends_with(\"a\")",
         "includes" => "text.contains(\"a\")",
+        "plus_days" | "add_days" | "addDays" => "a Date moves by a number of days, day + 1",
         _ => return None,
     })
 }
@@ -80,11 +84,13 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
         ("|", "|", _) => "either is written `or`: a or b",
         (_, "!", _) => "the opposite is written `not`: not a",
         ("+" | "-" | "*" | "/" | "%", "=", _) | ("+", "+", _) => {
-            "a shared value is written again whole, n <- n + 1, and a value of the screen, n = n + 1"
+            "a shared value is written again whole, n <- n + 1, and a var, as a value of the screen, n = n + 1"
         }
         ("?", "?", _) => "what may be missing has a value to take its place: a.default(0)",
         (_, "?", _) => "one of two values is an if: if a { 1 } else { 2 }",
-        (_, "=", ">") | (_, "->", _) => "a block names each value before `in`: map(xs) { x in x + 1 }",
+        (_, "=", ">") | (_, "->", _) => {
+            "a block names each value before `in`, map(xs) { x in x + 1 }, and a function between bars, |x| x + 1"
+        }
         (_, "#", _) => "a comment starts with //",
         (_, ";", _) => "a line ends where it ends, with nothing to close it",
         (_, "'" | "`", _) => "a text is between double quotes, \"tea\"",
@@ -92,11 +98,14 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
             "pure f(a: Int) -> Int { a + 1 } gives a value, and effect f(a: Int) { ... } changes the state"
         }
         (_, "struct" | "class" | "interface" | "type" | "trait", _) => "record Order { id: Id, total: Int }",
-        (_, "while" | "loop", _) => "a loop ends with the list it walks: for row in rows limit 20 { ... }",
-        (_, "elif" | "elsif" | "elseif", _) => "if a { 1 } else if b { 2 } else { 3 }",
+        ("loop", _, _) | (_, "loop", _) => {
+            "while left > 0 { ... } goes on as long as it holds, and for row in rows { ... } over a list"
+        }
+        (_, word, _) if else_if(word) => "if a { 1 } else if b { 2 } else { 3 }",
         ("switch", _, _) | (_, "switch" | "case", _) => "match state { Open -> 1, Closed -> 2 }",
-        (_, "var" | "const" | "mut", _) => "let total = 1 names a value, and shared total = 1 one of the state",
-        (_, "return", _) => "the last line of an effect is what it gives, and a pure is one expression",
+        ("const" | "mut", _, _) | (_, "const" | "mut", _) => {
+            "let total = 1 names a value, var total = 1 one that the lines of a pure change, and shared total = 1 one of the state"
+        }
         (_, "throw" | "raise" | "try" | "catch", _) => {
             "reject \"why\" ends an effect, and changes nothing, and a pure gives a Result, ok(value) or err(why)"
         }
@@ -106,6 +115,18 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
         }
         _ => return None,
     })
+}
+
+/// Whether another language goes on from an `if` with this word, where ours is `else if`.
+#[must_use]
+pub fn else_if(word: &str) -> bool {
+    matches!(word, "elif" | "elsif" | "elseif")
+}
+
+/// Whether another language starts a function where it is used with this word, `fn(x) { x + 1 }`.
+#[must_use]
+pub fn function(word: &str) -> bool {
+    matches!(word, "fn" | "func" | "function" | "def" | "fun" | "lambda")
 }
 
 #[cfg(test)]
@@ -138,6 +159,11 @@ mod tests {
             ("shared a = 'tea'", "double quotes"),
             ("fn f(a: Int) -> Int { a }", "pure f"),
             ("effect f() -> Int {\n  allow anyone\n  return 1\n}", "the last line"),
+            ("effect f() {\n  allow anyone\n  while true { }\n}", "limit 20"),
+            ("effect f() {\n  allow anyone\n  var n = 1\n}", "let names a value"),
+            ("pure f() -> Int { mut n = 1 n }", "var total = 1"),
+            ("pure f(xs: List[Int]) -> List[Int] { filter(xs, |x: Int| x > 1) }", "xs.filter(|x| x > 1)"),
+            ("pure f(xs: List[Int]) -> List[Int] { xs.filter(x => x > 1) }", "|x| x + 1"),
             ("pure f(a: Int) -> Int { if a > 1 { 1 } elif a > 2 { 2 } else { 3 } }", "else if"),
             ("pure f() -> Int { 1_ }", "1_000"),
             ("shared a: Array[Int] = []", "List"),

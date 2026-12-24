@@ -6,12 +6,16 @@
 use super::personal::{carries, personal_of, whose};
 use super::program::Program;
 use super::schema::steps_of;
+use super::through::leaving;
 use super::types::Whose;
-use super::walk::{conjuncts, stmt_exprs, walk_expr};
-use super::whose::{Known, People, ends, shown};
+use super::walk::{conjuncts, each_stmt, stmt_exprs, walk_own};
+use super::whose::{Asked, Facts, Known, People, called, ends, rewrites, shown};
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, Path, Step, Stmt, StmtKind};
 use crate::syntax::show::{show_expr, show_path};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 const NEEDS_FIELD: &str = "a personal value needs a personal field";
 
@@ -27,6 +31,50 @@ struct Walk<'a> {
     effect: &'a ast::Effect,
     // The effects a condition reached this one through, so one that calls itself is read once.
     through: Vec<&'a str>,
+    read: &'a Read<'a>,
+}
+
+// The effects that conditions were found to reach, each with what was known where it began: two branches that call one
+// effect, and it another, read each once for what is known there, and not twice for each.
+#[derive(Default)]
+struct Read<'a> {
+    found: RefCell<HashSet<Reached<'a>>>,
+    // Those each calls or sends a message to, itself or through others.
+    after: RefCell<HashMap<&'a str, Rc<BTreeSet<&'a str>>>>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct Reached<'a> {
+    name: &'a str,
+    known: Facts,
+    under: People,
+    // Of those it was reached through, the ones it comes back to, which are not read again in it.
+    through: BTreeSet<&'a str>,
+}
+
+impl<'a> Read<'a> {
+    fn after(&self, prog: &'a Program, name: &'a str) -> Rc<BTreeSet<&'a str>> {
+        if let Some(known) = self.after.borrow().get(name) {
+            return known.clone();
+        }
+        let mut all = BTreeSet::new();
+        let mut left = vec![name];
+        while let Some(effect) = left.pop().and_then(|name| prog.effect(name)) {
+            each_stmt(&effect.body, &mut |stmt| {
+                let sent = match &stmt.kind {
+                    StmtKind::After(after) => {
+                        let then = after.then.iter().chain(&after.compensate).map(|call| call.name.as_str());
+                        std::iter::once(after.name.as_str()).chain(then).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                left.extend(called(prog, stmt).into_iter().chain(sent).filter(|name| all.insert(*name)));
+            });
+        }
+        let all = Rc::new(all);
+        self.after.borrow_mut().insert(name, all.clone());
+        all
+    }
 }
 
 /// Checks what an effect does with a person's value.
@@ -53,7 +101,7 @@ pub(super) fn check_effect(prog: &Program, effect: &ast::Effect) -> Result<()> {
     }
     let mut known = Known::new(prog);
     params_of(&effect.params, &mut known);
-    Walk { prog, effect, through: Vec::new() }.block(&effect.body, &mut known, None)
+    Walk { prog, effect, through: Vec::new(), read: &Read::default() }.block(&effect.body, &mut known, None)
 }
 
 /// Checks the records a pure makes: a person's field of each holds what is that person's.
@@ -129,10 +177,23 @@ pub(super) fn check_steps(prog: &Program, record: &str) -> Result<()> {
     Ok(())
 }
 
-// Each record an expression makes, whose personal fields are each given what is of the person the record names.
+// Each record an expression makes, whose personal fields are each given what is of the person the record names; and each
+// function it calls, which reads what it read where it was made.
 fn made_of_one(prog: &Program, known: &Known, e: &Expr) -> Result<()> {
     let mut found = Ok(());
     known.each(e, &mut |e, known| {
+        if let ExprKind::Name(name) = &e.kind
+            && let Some(rows) = known.outdated(name)
+            && found.is_ok()
+        {
+            found = fail_help(
+                &e.span,
+                format!(
+                    "{name} reads {rows} when it is called, and rows of it were written whole since {name} was made"
+                ),
+                format!("make {name} after the write, or work out before it what {name} gives"),
+            );
+        }
         let ExprKind::Record { name, fields } = &e.kind else { return };
         let Some(record) = prog.record(name).filter(|_| found.is_ok()) else { return };
         for field in fields {
@@ -186,12 +247,24 @@ impl<'a> Walk<'a> {
     }
 
     // Whether a condition reads what is personal of someone who is not known to be the caller, and whose it is then.
-    fn decides(&self, known: &Known, cond: &Expr) -> Option<Under> {
+    fn decides(&self, cond: &Expr, asked: &Asked) -> Option<Under> {
         whose(self.prog, cond).filter(|whose| *whose == Whose::Other)?;
-        let mut held = known.clone();
-        held.assume(cond);
-        let people = held.people(cond);
-        (!held.all_callers(&people)).then(|| Under { shown: show_expr(cond), people })
+        let people = &asked.people;
+        (!asked.yes.all_callers(people)).then(|| Under { shown: show_expr(cond), people: people.clone() })
+    }
+
+    // The conditions inside a value that decide whether a `?` of it ends the effect.
+    fn ends_under(&self, known: &Known<'a>, e: &'a Expr) -> Option<Under> {
+        let ends: HashSet<u32> = leaving(e).into_iter().map(|e| e.id).collect();
+        let mut under = None;
+        if !ends.is_empty() {
+            known.each(e, &mut |e, known| {
+                if ends.contains(&e.id) {
+                    under = joined(under.as_ref(), self.decides(e, &known.asked(e)));
+                }
+            });
+        }
+        under
     }
 
     #[allow(clippy::too_many_lines)]
@@ -199,12 +272,13 @@ impl<'a> Walk<'a> {
         for e in stmt_exprs(stmt) {
             made_of_one(self.prog, known, e)?;
             // What `?` ends the effect with is its result.
+            let within = joined(under, self.ends_under(known, e));
             let mut found = Ok(());
-            walk_expr(e, &mut |e| {
+            walk_own(e, &mut |e| {
                 if let ExprKind::Try(of) = &e.kind
                     && found.is_ok()
                 {
-                    found = self.gives(of, &e.span, under);
+                    found = self.gives(of, &e.span, within.as_ref());
                 }
             });
             found?;
@@ -212,18 +286,22 @@ impl<'a> Walk<'a> {
         match &stmt.kind {
             StmtKind::Allow(expr) => {
                 // An `allow` answers the caller with `ok` or `forbidden`, so it cannot depend on another person's value.
-                if self.decides(known, expr).is_some() {
+                let asked = known.asked(expr);
+                if self.decides(expr, &asked).is_some() {
                     return fail_help(
                         &stmt.span,
                         "an allow cannot read a personal value",
                         "an allow answers the caller; read the row's owner, such as held.id == caller, and not what is personal",
                     );
                 }
-                holds(known, |known| known.assume(expr));
+                known.learn(asked.yes);
             }
-            StmtKind::Let { name, expr } => known.given(name, expr),
+            StmtKind::Let { name, expr } => known.named(name, expr),
             StmtKind::Result(expr) => self.gives(expr, &stmt.span, under)?,
-            StmtKind::Write { path, expr, .. } => self.write(stmt, path, expr, known, under)?,
+            StmtKind::Write { path, expr, .. } => {
+                self.write(stmt, path, expr, known, under)?;
+                known.wrote(path, expr);
+            }
             StmtKind::Drop(path) => {
                 self.which(path)?;
                 refused(under, &stmt.span, &format!("drop {}, which others see gone", show_path(path)))?;
@@ -270,28 +348,35 @@ impl<'a> Walk<'a> {
                 if self.personal(cond) && (super::walk::any_stmt(then, &tells) || super::walk::any_stmt(els, &tells)) {
                     return fail(&stmt.span, "a personal condition cannot tell");
                 }
-                let decided = self.decides(known, cond);
-                let within = joined(under, decided);
-                let mut inner = known.clone();
-                inner.assume(cond);
-                self.block(then, &mut inner, within.as_ref())?;
-                let mut inner = known.clone();
-                inner.assume_not(cond);
-                self.block(els, &mut inner, within.as_ref())?;
-                // Past a branch that refuses, what kept the call out of it holds.
-                if ends(then) {
-                    holds(known, |known| known.assume_not(cond));
-                }
-                if ends(els) {
-                    holds(known, |known| known.assume(cond));
+                let mut asked = known.asked(cond);
+                let within = joined(under, self.decides(cond, &asked));
+                self.block(then, &mut asked.yes, within.as_ref())?;
+                self.block(els, &mut asked.no, within.as_ref())?;
+                // Past a branch that refuses, what kept the call out of it holds, and what it wrote is not there.
+                match (ends(then), ends(els)) {
+                    (true, _) => known.learn(asked.no),
+                    (_, true) => known.learn(asked.yes),
+                    _ => {
+                        known.wrote_in(&asked.yes);
+                        known.wrote_in(&asked.no);
+                    }
                 }
             }
             StmtKind::For { item, list, body, .. } => {
                 // How often the body runs is how many items the list holds, which a person's value may have chosen.
-                let within = joined(under, self.decides(known, list));
-                let mut inner = known.clone();
-                inner.bind(item, list);
-                self.block(body, &mut inner, within.as_ref())?;
+                let within = joined(under, self.decides(list, &known.asked(list)));
+                let mut written = BTreeSet::new();
+                loop {
+                    let mut inner = known.clone();
+                    inner.bind(item, list);
+                    self.block(body, &mut inner, within.as_ref())?;
+                    // What a turn writes is there at the next one.
+                    let wrote = known.wrote_in(&inner);
+                    if wrote.is_subset(&written) {
+                        break;
+                    }
+                    written.extend(wrote);
+                }
             }
             _ => {}
         }
@@ -301,6 +386,11 @@ impl<'a> Walk<'a> {
         {
             self.sent(stmt, name, args, known, false)?;
             self.runs(&stmt.span, name, args, known, under, false)?;
+        }
+        if let Some(name) = called(self.prog, stmt) {
+            for collection in rewrites(self.prog, name, &mut BTreeSet::new()) {
+                known.rewritten(&collection);
+            }
         }
         Ok(())
     }
@@ -500,21 +590,26 @@ impl<'a> Walk<'a> {
         }
         let mut inner = known.within(message);
         for (param, arg) in callee.params.iter().filter(|param| !param.secret).zip(args) {
-            inner.param(&param.name);
-            if let (Some(place), Some(given)) =
-                (inner.who(&Expr::new(param.span.clone(), ExprKind::Name(param.name.clone()))), known.who(arg))
-            {
-                inner.equal(place, given);
-            }
+            inner.param_given(&param.name, known, arg);
         }
         for param in &callee.params {
             if let Some(of) = &param.personal {
                 inner.personal_param(&param.name, of);
             }
         }
+        let after = self.read.after(self.prog, &callee.name);
+        let reached = Reached {
+            name: &callee.name,
+            known: inner.facts(),
+            under: under.people.clone(),
+            through: self.through.iter().copied().filter(|one| after.contains(one)).collect(),
+        };
+        if !self.read.found.borrow_mut().insert(reached) {
+            return Ok(());
+        }
         let mut through = self.through.clone();
         through.push(&callee.name);
-        let walk = Walk { prog: self.prog, effect: callee, through };
+        let walk = Walk { prog: self.prog, effect: callee, through, read: self.read };
         walk.block(&callee.body, &mut inner, Some(under))
             .or_else(|err| refused(err.reason.strip_prefix("a personal condition cannot ").unwrap_or(&err.reason)))
     }
@@ -540,13 +635,6 @@ fn joined(under: Option<&Under>, decided: Option<Under>) -> Option<Under> {
         (Some(one), None) => Some(one.clone()),
         (None, decided) => decided,
     }
-}
-
-// What is found to hold is kept for the statements that follow, and the names it binds are not.
-fn holds<'a>(known: &mut Known<'a>, learn: impl FnOnce(&mut Known<'a>)) {
-    let mut inner = known.clone();
-    learn(&mut inner);
-    known.learn(inner);
 }
 
 // Whether a call of the second effect is let in wherever the first was.

@@ -780,6 +780,59 @@ fn a_window_is_sent_the_totals_its_screen_reads_and_each_again_when_it_changes()
     assert_eq!((changed.field("all#Page.1"), changed.field("mine#Page.2")), (None, Some(&Value::Int(5))));
 }
 
+// A condition, an argument, and a total read the state through a pure as much as by its name.
+#[test]
+fn a_window_is_sent_again_what_a_pure_reads_the_state_for() {
+    let more = "export shared weekday: Text = \"mon\"
+shared heading: Text = \"a\"
+pure picked(text: Text) -> Bool { text == heading }
+export pure today() -> Text { weekday }
+export pure is_long(id: Id) -> Bool { slots[id] is some(slot) and slot.title.length() > 1 }
+export flow chosen(slots) as Row limit 5 where picked(title)
+export effect choose(text: Text, on: Text) {
+  allow anyone
+  heading <- text
+  weekday <- on
+}
+export effect call_it(id: Id, text: Text) {
+  allow anyone
+  slots[id].title <- text
+}
+";
+    let app = format!("{SLOTS}{more}");
+    let body = "    <p s-for=\"r in app.chosen key r.id\">{r.title}</p>\n    <p s-for=\"r in app.by_day(app.today()) key r.id\">{r.title}</p>\n    <p>{count(app.all) { r in app.is_long(r.id) }}</p>\n";
+    let mut world = World::new(compiled("by_pures", &app, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    puts(&mut world, &[("a", "mon"), ("b", "tue")]);
+    world.session("w", None);
+    let whole = world.snapshot("w", true).unwrap();
+    let env = whole.field("env").unwrap();
+    assert_eq!((titles(env, "chosen"), titles(env, "by_day")), (Some(vec!["a".into()]), Some(vec!["a".into()])));
+    assert_eq!(env.field("all#Page.1"), Some(&Value::Int(0)));
+    let id = world.read("slots").unwrap().items().iter().next().unwrap().field("id").unwrap().clone();
+    for (effect, args) in
+        [("choose", vec![Value::text("b"), Value::text("tue")]), ("call_it", vec![id, Value::text("aa")])]
+    {
+        assert!(world.call(effect, "w", args, None).ok(), "{effect}");
+        let patch = world.snapshot("w", false).unwrap();
+        world.session("now", None);
+        let whole = world.snapshot("now", true).unwrap();
+        let (changed, env) = (patch.field("changed").unwrap(), whole.field("env").unwrap());
+        for name in ["chosen", "by_day", "all#Page.1"] {
+            let was = if effect == "choose" { name != "all#Page.1" } else { name == "all#Page.1" };
+            assert_eq!(changed.field(name).is_some(), was, "{name} after {effect}: {changed:?}");
+        }
+        if effect == "choose" {
+            assert_eq!(
+                (titles(env, "chosen"), titles(env, "by_day")),
+                (Some(vec!["b".into()]), Some(vec!["b".into()]))
+            );
+        } else {
+            assert_eq!(changed.field("all#Page.1"), Some(&Value::Int(1)));
+        }
+    }
+}
+
 #[test]
 fn a_window_that_moves_rows_its_screen_does_not_draw_is_told_of_no_effect() {
     let body = "    <p s-for=\"r in app.all key r.id\">{r.title}</p>\n";

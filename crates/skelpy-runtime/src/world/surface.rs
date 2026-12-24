@@ -275,6 +275,12 @@ fn draw_changed(c: &Compiled, draw: &flow::DrawCode, names: &[Arc<str>]) -> bool
     flow::flow_changed(flow, names) || reads(&flow.names, names) || reads(&draw.reads, names)
 }
 
+// Whether a change of these names reaches a total: the rows of its flow, or what it reads besides.
+fn total_changed(c: &Compiled, total: &flow::TotalCode, names: &[Arc<str>]) -> bool {
+    let flow = &c.window.flows[total.flow];
+    flow::flow_changed(flow, names) || reads(&flow.names, names) || reads(&total.reads, names)
+}
+
 // The same value, or the same rows or entries, known without reading them.
 fn same_value(held: &Value, other: &Value) -> bool {
     match (held, other) {
@@ -1045,19 +1051,12 @@ impl World {
             .filter(|(name, _)| still(name))
             .collect();
         let mut totals = Vec::new();
-        for (at, _) in &screen.totals {
-            let Some(total) = self.prog.totals.values().nth(*at) else { continue };
-            if self.total_changed(total, names) || again.iter().any(|one| *one.name == *total.name) {
-                totals.push(total.name.as_str().into());
+        for total in &screen.totals {
+            if total_changed(&self.c, total, names) || again.iter().any(|one| one.name == total.name) {
+                totals.push(total.name.clone());
             }
         }
         Wanted { draws: Some(draws), totals: Some(totals), worked }
-    }
-
-    // Whether a change of these names reaches a total: the rows of its flow, or what it reads besides.
-    fn total_changed(&self, total: &skelpy_core::check::program::Total, names: &[Arc<str>]) -> bool {
-        let rows = |flow: &flow::FlowCode| flow::flow_changed(flow, names) || reads(&flow.names, names);
-        self.c.window.flow(&total.flow).is_some_and(rows) || reads(&free_names(&total.expr, &BTreeSet::new()), names)
     }
 
     /// What a window changed of its own, values it keeps: its next patch says them, with the flows whose arguments or
@@ -1074,7 +1073,6 @@ impl World {
             self.tell_own(session, &name, value);
         }
         let c = self.c.clone();
-        let prog = self.prog.clone();
         let mut reached: Vec<Again> = Vec::new();
         if let Some(screen) = c.window.screens.get(&on.name) {
             for (at, draw) in screen.draws.iter().enumerate() {
@@ -1082,10 +1080,9 @@ impl World {
                     reached.push(Again { name: draw.name.clone(), worked: None });
                 }
             }
-            for (at, _) in &screen.totals {
-                let Some(total) = prog.totals.values().nth(*at) else { continue };
-                if self.total_changed(total, &names) {
-                    reached.push(Again { name: total.name.as_str().into(), worked: None });
+            for total in &screen.totals {
+                if total_changed(&c, total, &names) {
+                    reached.push(Again { name: total.name.clone(), worked: None });
                 }
             }
         }
@@ -1105,7 +1102,7 @@ impl World {
     // and the flows whose rows it reached.
     fn note_changed(&mut self, effect: &str, names: &[Arc<str>]) {
         let c = self.c.clone();
-        let is_flow = |name: &str| c.window.flow_at.contains_key(flow_of(name));
+        let is_flow = |name: &str| self.prog.flows.contains(flow_of(name));
         let collection = |name: &str| c.shared_at.get(name).is_some_and(|at| c.collection[*at]);
         let (mut fields, mut flows): (Vec<Arc<str>>, Vec<Arc<str>>) = (Vec::new(), Vec::new());
         for name in names {
@@ -1194,11 +1191,6 @@ impl World {
     fn scroll_key(&self, session: &str) -> String {
         let at = self.st.sessions.get(session).map(|state| state.scroll.clone()).unwrap_or_default();
         at.iter().map(|(name, at)| format!("{name}={at}")).collect::<Vec<_>>().join(",")
-    }
-
-    // The totals a screen shows, by their place among the program's, each with its code.
-    fn screen_totals(&self, on: &On) -> Vec<(usize, usize)> {
-        self.c.window.screens.get(&on.name).map(|screen| screen.totals.clone()).unwrap_or_default()
     }
 
     fn shell(&mut self) -> Shell {
@@ -1333,10 +1325,9 @@ impl World {
         let presence = |name: &str| name == "presence" || screen.presence.iter().any(|(held, _, _)| **held == *name);
         names.iter().any(|name| presence(name))
             || screen.draws.iter().enumerate().any(|(at, draw)| wanted.draw(at) && self.reads_presence(on, draw))
-            || screen.totals.iter().any(|(at, _)| {
-                let Some(total) = self.prog.totals.values().nth(*at) else { return false };
-                wanted.total(&total.name)
-                    && self.c.window.flow(&total.flow).is_some_and(|flow| flow.names.iter().any(|name| presence(name)))
+            || screen.totals.iter().any(|total| {
+                let read = &self.c.window.flows[total.flow].names;
+                wanted.total(&total.name) && read.iter().chain(&total.reads).any(|name| presence(name))
             })
     }
 
@@ -1349,17 +1340,10 @@ impl World {
             return false;
         }
         // A total is the same for every window when its rows are, and it reads nothing of the window.
-        for (at, _) in &screen.totals {
-            let Some(total) = self.prog.totals.values().nth(*at) else { continue };
-            let Some(flow) = self.c.window.flow(&total.flow) else { continue };
-            if self.total_changed(total, names)
-                && (!flow::same_for_all(flow)
-                    || free_names(&total.expr, &BTreeSet::new()).iter().any(|name| **name != *flow.name))
-            {
-                return false;
-            }
-        }
-        true
+        !screen.totals.iter().any(|total| {
+            let same = flow::same_for_all(&self.c.window.flows[total.flow]) && total.reads.is_empty();
+            !same && total_changed(&self.c, total, names)
+        })
     }
 
     // What a patch says to a window: what it set of its own; of the names that changed, the program's state it reads and
@@ -1388,9 +1372,8 @@ impl World {
         for (draw, rows) in drawn_rows(&c, on, env, drawn) {
             self.hold(session, &draw.name, &rows, !draw.by.is_empty(), &mut said);
         }
-        for (at, _) in self.screen_totals(on) {
-            let Some(total) = self.prog.totals.values().nth(at) else { continue };
-            if self.total_changed(total, names) || again.iter().any(|one| *one.name == *total.name) {
+        for total in c.window.screens.get(&on.name).into_iter().flat_map(|screen| &screen.totals) {
+            if total_changed(&c, total, names) || again.iter().any(|one| one.name == total.name) {
                 put(&mut said.changed, &total.name, env.get(&c, &total.name).cloned().unwrap_or(Value::None));
             }
         }
@@ -1461,7 +1444,7 @@ impl World {
     // person's window, and anyone else's receives it sealed.
     fn shown_value(&self, on: &On, name: &str, value: &Value, viewer: Option<&Value>) -> Option<Value> {
         let name = flow_of(name);
-        let is_flow = self.c.window.flow_at.contains_key(name);
+        let is_flow = self.prog.flows.contains(name);
         let shared = self.c.shared_at.get(name).copied();
         if shared.is_none() && !is_flow {
             return Some(for_viewer(value.clone(), viewer));
@@ -1575,11 +1558,7 @@ impl World {
         let c = self.c.clone();
         let prog = self.prog.clone();
         let mut machine = std::mem::take(&mut self.surf.machine);
-        let value = flow::Reader { machine: &mut machine, prog: &prog, c: &c }.run(
-            func,
-            Vec::new(),
-            &Scope { c: &c, env, over: &[] },
-        );
+        let value = flow::Reader::new(&mut machine, &prog, &c).run(func, Vec::new(), &Scope { c: &c, env, over: &[] });
         self.surf.machine = machine;
         value.map_err(Thrown::from)
     }
@@ -1600,11 +1579,12 @@ impl World {
         let state = self.st.sessions.get(session).cloned();
         let viewer = state.as_ref().map(|state| state.id.clone());
         let mut machine = std::mem::take(&mut self.surf.machine);
-        let mut r = flow::Reader { machine: &mut machine, prog: &prog, c: &c };
+        let mut r = flow::Reader::new(&mut machine, &prog, &c);
         let result = (|| -> Result<(), Thrown> {
             for (at, draw) in screen.draws.iter().enumerate().filter(|(at, _)| wanted.draw(*at)) {
                 let flow = &c.window.flows[draw.flow];
                 let mut rows: Vec<Drawn> = Vec::new();
+                r.next();
                 for (name, args) in flow::given(&mut r, &screen.draws, at, env).map_err(Thrown::from)? {
                     let asked = state.as_ref().and_then(|state| state.scroll.get(&name).copied());
                     if let Some((_, worked)) = wanted.worked.iter().find(|(held, _)| *held == name) {
@@ -1627,13 +1607,13 @@ impl World {
                 }
                 out.push((at, rows));
             }
-            for (at, func) in &screen.totals {
-                let Some(total) = prog.totals.values().nth(*at) else { continue };
+            for total in &screen.totals {
                 if !wanted.total(&total.name) {
                     continue;
                 }
-                let none = c.window.flow(&total.flow).is_some_and(&shut);
-                let value = flow::total(&mut r, total, *func, env, &identities, none).map_err(Thrown::from)?;
+                let none = shut(&c.window.flows[total.flow]);
+                r.next();
+                let value = flow::total(&mut r, total, env, &identities, none).map_err(Thrown::from)?;
                 env.set(&total.name, value);
             }
             Ok(())

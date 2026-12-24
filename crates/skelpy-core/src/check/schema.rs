@@ -4,12 +4,13 @@ use super::program::Program;
 use super::types::{Ty, TyKind, fits, is_kind, show};
 use super::walk::free_names;
 use crate::errors::{Result, Span, fail};
-use crate::syntax::ast::{ExprKind, ItemKind, Migrate, Param, SType, TUPLE};
+use crate::syntax::ast::{ExprKind, ItemKind, Migrate, Param, SType, Stmt, StmtKind, TUPLE};
 use crate::syntax::parser::parse_kind;
-use crate::syntax::show::show_type;
+use crate::syntax::show::{before_again, show_type};
 use crate::value::json::Json;
 use crate::value::number::Number;
 use std::collections::BTreeSet;
+use std::iter;
 
 /// Checks the migrations of each record, and keeps the version each record is at.
 ///
@@ -203,7 +204,7 @@ pub fn expr_json<S: std::hash::BuildHasher>(
         ExprKind::Money { cents, cur } => {
             node("money", vec![("cents", Json::Text(cents.to_string())), ("cur", text(cur))])
         }
-        ExprKind::Name(n) => node("name", vec![("n", text(n))]),
+        ExprKind::Name(n) => node("name", vec![("n", text(before_again(n)))]),
         ExprKind::Unop { op, a } => {
             let op = match op {
                 Unop::Not => "not",
@@ -256,7 +257,7 @@ pub fn expr_json<S: std::hash::BuildHasher>(
         // As the conditions it is run as, which say its cases and hold them in their order.
         ExprKind::Match(it) => {
             let mut fields = vec![("of", sub(&it.of))];
-            maybe(&mut fields, "held", it.held.as_deref().map(text));
+            maybe(&mut fields, "held", it.held.as_deref().map(|held| text(before_again(held))));
             fields.push(("body", sub(&it.body)));
             node("match", fields)
         }
@@ -271,7 +272,7 @@ pub fn expr_json<S: std::hash::BuildHasher>(
                 Pattern::Held(name) => ("held", Some(name)),
             };
             let mut said = vec![("k".to_string(), text(kind))];
-            said.extend(name.map(|name| ("name".to_string(), text(name))));
+            said.extend(name.map(|name| ("name".to_string(), text(before_again(name)))));
             node("is", vec![("a", sub(a)), ("pattern", Json::Object(said))])
         }
         ExprKind::Fold { list, init, acc, item, body } => node(
@@ -279,8 +280,8 @@ pub fn expr_json<S: std::hash::BuildHasher>(
             vec![
                 ("list", sub(list)),
                 ("init", sub(init)),
-                ("acc", text(acc)),
-                ("item", text(item)),
+                ("acc", text(before_again(acc))),
+                ("item", text(before_again(item))),
                 ("body", sub(body)),
             ],
         ),
@@ -310,7 +311,7 @@ pub fn expr_json<S: std::hash::BuildHasher>(
             node("related", fields)
         }
         ExprKind::Map { list, item, body, agg, init, by, where_ } => {
-            let mut fields = vec![("list", sub(list)), ("item", text(item)), ("body", sub(body))];
+            let mut fields = vec![("list", sub(list)), ("item", text(before_again(item))), ("body", sub(body))];
             maybe(&mut fields, "agg", agg.map(|agg| text(agg.name())));
             maybe(&mut fields, "init", init.as_deref().map(sub));
             maybe(&mut fields, "by", by.as_deref().map(text));
@@ -332,7 +333,56 @@ pub fn expr_json<S: std::hash::BuildHasher>(
             node("record", vec![("name", text(name)), ("fields", Json::List(fields))])
         }
         ExprKind::Currency { a, cur } => node("currency", vec![("a", sub(a)), ("cur", text(cur))]),
+        ExprKind::Block(lines) => node("block", vec![("lines", lines_json(lines, at, before))]),
+        ExprKind::Lambda(it) => {
+            let params = it.params.iter().map(|param| {
+                let mut said = vec![("name".to_string(), text(before_again(&param.name)))];
+                said.extend(param.ty.as_ref().map(|ty| ("type".to_string(), type_json(ty))));
+                Json::Object(said)
+            });
+            node("function", vec![("params", Json::List(params.collect())), ("body", sub(&it.body))])
+        }
+        ExprKind::Apply { of, args } => node("apply", vec![("of", sub(of)), ("args", all(args))]),
+        ExprKind::Range { from, to } => node("range", vec![("from", sub(from)), ("to", sub(to))]),
     }
+}
+
+// The lines of a block that gives a value, as `expr_json` writes an expression: a `match` as the conditions it is.
+fn lines_json<S: std::hash::BuildHasher>(
+    lines: &[Stmt],
+    at: bool,
+    before: Option<&std::collections::HashMap<String, String, S>>,
+) -> Json {
+    let sub = |e: &crate::syntax::ast::Expr| expr_json(e, at, before);
+    let inner = |lines: &[Stmt]| lines_json(lines, at, before);
+    let node = |k: &str, rest: Vec<(&str, Json)>| {
+        let fields = iter::once(("k", Json::Text(k.to_string()))).chain(rest);
+        Some(Json::Object(fields.map(|(key, value)| (key.to_string(), value)).collect()))
+    };
+    let named = |name: &str| ("name", Json::Text(before_again(name).to_string()));
+    let line = |line: &Stmt| match &line.kind {
+        StmtKind::Let { name, expr } => node("let", vec![named(name), ("value", sub(expr))]),
+        StmtKind::Var { name, ty, expr } => {
+            let mut fields = vec![named(name), ("value", sub(expr))];
+            fields.extend(ty.as_ref().map(|ty| ("type", type_json(ty))));
+            node("var", fields)
+        }
+        StmtKind::Assign { name, expr } => node("set", vec![named(name), ("value", sub(expr))]),
+        StmtKind::If { cond, then, els } => {
+            node("if", vec![("cond", sub(cond)), ("then", inner(then)), ("else", inner(els))])
+        }
+        StmtKind::Each { item, list, body } => {
+            node("for", vec![("item", named(item).1), ("list", sub(list)), ("lines", inner(body))])
+        }
+        StmtKind::While { cond, body } => node("while", vec![("cond", sub(cond)), ("lines", inner(body))]),
+        StmtKind::Result(value) => node("value", vec![("value", sub(value))]),
+        StmtKind::Return(value) => node("return", vec![("value", sub(value))]),
+        StmtKind::Break => node("break", Vec::new()),
+        StmtKind::Continue => node("continue", Vec::new()),
+        StmtKind::Unmatched => node("unmatched", Vec::new()),
+        _ => None,
+    };
+    Json::List(lines.iter().filter_map(line).collect())
 }
 
 // A type as the first build wrote it as JSON, without where it is.

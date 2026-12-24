@@ -4,6 +4,7 @@
 //! makes is filled with the order. An effect that makes an order writes its first lines with it, each saying
 //! `order: o`. Rows of a domain are reached through it, and nothing reads a domain's collections whole but a replica.
 
+use super::expr::makes_id;
 use super::program::{Domains, Mode, Program, QueueNeed};
 use super::pure::pure_reads;
 use super::walk::{each_stmt, each_stmt_mut, stmt_exprs, stmt_exprs_mut, walk_expr, walk_expr_mut};
@@ -130,13 +131,12 @@ pub fn settle_domains(prog: &mut Program) -> Result<()> {
     Ok(())
 }
 
-// The names a body makes with `Id.new()`.
-fn fresh_names(body: &[ast::Stmt]) -> HashSet<String> {
+/// The names a body makes with `Id.new()`.
+pub(super) fn fresh_names(body: &[ast::Stmt]) -> HashSet<String> {
     let mut out = HashSet::new();
     each_stmt(body, &mut |stmt| {
         if let StmtKind::Let { name, expr } = &stmt.kind
-            && matches!(&expr.kind, ExprKind::Method { recv, name: method, .. }
-                if method == "new" && matches!(&recv.kind, ExprKind::Name(n) if n == "Id"))
+            && makes_id(expr)
         {
             out.insert(name.clone());
         }

@@ -11,6 +11,8 @@ pub struct Tok {
     pub span: Span,
     /// What it is.
     pub kind: TokKind,
+    /// How a number is written, when it is not by its digits alone, `5_000` or `0xff`: what an edit of it looks for.
+    pub written: Option<Box<str>>,
 }
 
 /// The kinds of a token.
@@ -112,6 +114,11 @@ pub const KEYWORDS: &[&str] = &[
     "go",
     "back",
     "pending",
+    "var",
+    "while",
+    "break",
+    "continue",
+    "return",
 ];
 
 /// The words of a screen of nodes, which are names everywhere else.
@@ -255,16 +262,18 @@ pub fn lex(source: &str, file: Option<&Arc<str>>, at: Option<&Span>) -> Result<V
             if !lit.is_empty() {
                 parts.push(StrPart::Lit(lit));
             }
-            out.push(Tok { span: start, kind: TokKind::Str { s, parts, end: line } });
+            out.push(tok(start, TokKind::Str { s, parts, end: line }));
             continue;
         }
         if ch.is_ascii_digit() {
             let (kind, end) = number(&chars, i).map_err(|message| CompileError::new(start.clone(), message))?;
+            let digits = chars[i..end].iter().all(char::is_ascii_digit);
+            let written = (!digits).then(|| chars[i..end].iter().collect::<String>().into());
             for c in &chars[i..end] {
                 bump(*c, &mut line, &mut col);
             }
             i = end;
-            out.push(Tok { span: start, kind });
+            out.push(Tok { span: start, kind, written });
             continue;
         }
         if ch.is_ascii_alphabetic() || ch == '_' {
@@ -275,23 +284,28 @@ pub fn lex(source: &str, file: Option<&Arc<str>>, at: Option<&Span>) -> Result<V
             }
             let word: String = chars[from..i].iter().collect();
             let kind = if KEYWORDS.contains(&word.as_str()) { TokKind::Kw(word) } else { TokKind::Id(word) };
-            out.push(Tok { span: start, kind });
+            out.push(tok(start, kind));
             continue;
         }
         let two: String = chars[i..(i + 2).min(chars.len())].iter().collect();
-        if matches!(two.as_str(), "<-" | "->" | "==" | "!=" | "<=" | ">=" | "<<") {
+        if matches!(two.as_str(), "<-" | "->" | "==" | "!=" | "<=" | ">=" | "<<" | "..") {
             bump(chars[i], &mut line, &mut col);
             bump(chars[i + 1], &mut line, &mut col);
             i += 2;
-            out.push(Tok { span: start, kind: TokKind::Sym(two) });
+            out.push(tok(start, TokKind::Sym(two)));
             continue;
         }
-        out.push(Tok { span: start, kind: TokKind::Sym(ch.to_string()) });
+        out.push(tok(start, TokKind::Sym(ch.to_string())));
         bump(ch, &mut line, &mut col);
         i += 1;
     }
-    out.push(Tok { span: span(line, col), kind: TokKind::Eof });
+    out.push(tok(span(line, col), TokKind::Eof));
     Ok(out)
+}
+
+// A token that is no number.
+fn tok(span: Span, kind: TokKind) -> Tok {
+    Tok { span, kind, written: None }
 }
 
 // The number at a place, and where it ends: digits, `0x` and hex digits, or `0b` and bits, with a `_` between two of

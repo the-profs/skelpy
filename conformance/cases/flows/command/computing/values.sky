@@ -1,0 +1,6 @@
+pure dear(price: Int) -> Bool { price > 3 }
+
+pure same(n: Int) -> Bool {
+  let one = |a: Int| a > n
+  one == dear
+}

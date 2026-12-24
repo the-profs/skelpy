@@ -343,6 +343,7 @@ fn kind_word(kind: &TyKind) -> &'static str {
         TyKind::Rec(_) => "rec",
         TyKind::List(_) => "list",
         TyKind::Opt(_) => "opt",
+        TyKind::Func(..) => "a function",
         TyKind::Result(..) => "result",
         TyKind::Secret => "secret",
     }

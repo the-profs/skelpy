@@ -1,13 +1,13 @@
 //! What is personal is a field of a record, and a value of a record that holds one carries it. The type checker writes
 //! on each field it reads the record it is read from, so the passes here that read it run after it and ask the record.
 
-use super::declassify::check_declassify;
+use super::declassify::{check_declassify, check_declassify_in};
 use super::personal_effect::{check_effect, check_pure, check_steps};
-use super::program::{Mode, Program, QueueNeed};
+use super::program::{Mode, Program, QueueNeed, Total};
 use super::sent::Sent;
 use super::typecheck::carries_personal;
 use super::types::Whose;
-use super::walk::{inner_blocks, walk_expr};
+use super::walk::{children, inner_blocks, walk_expr, walk_expr_mut, walk_stmts_mut};
 use super::whose::Known;
 use crate::errors::{Result, Span, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, ItemKind, Owned, Step, Stmt, StmtKind};
@@ -266,11 +266,16 @@ pub fn check_personal(prog: &mut Program) -> Result<()> {
         for (name, at) in prog.flows.iter() {
             check_flow(prog, prog.flow(name).expect("a flow"), prog.span(*at))?;
         }
+        for total in prog.totals.values() {
+            check_total(prog, total)?;
+        }
         for name in prog.records.keys() {
             check_steps(prog, name)?;
         }
         for name in prog.pures.keys() {
-            check_pure(prog, prog.pure(name).expect("a pure"))?;
+            let pure = prog.pure(name).expect("a pure");
+            check_pure(prog, pure)?;
+            check_declassify_in(prog, pure, &mut published)?;
         }
         let mut sent = Sent::new(prog);
         for name in prog.effects.keys() {
@@ -281,14 +286,18 @@ pub fn check_personal(prog: &mut Program) -> Result<()> {
         }
     }
     for item in &mut prog.items {
-        let ItemKind::Effect(effect) = &mut item.kind else { continue };
-        super::walk::walk_stmts_mut(&mut effect.body, &mut |e| {
+        let mut publish = |e: &mut Expr| {
             if let Some(total) = published.get(&e.id)
                 && let ExprKind::Declassify { expr: inner, .. } = &mut e.kind
             {
                 **inner = total.clone();
             }
-        });
+        };
+        match &mut item.kind {
+            ItemKind::Effect(effect) => walk_stmts_mut(&mut effect.body, &mut publish),
+            ItemKind::Pure(pure) => walk_expr_mut(&mut pure.body, &mut publish),
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -346,7 +355,7 @@ fn check_flow(prog: &Program, flow: &ast::Flow, span: &Span) -> Result<()> {
         known.param(&param.name);
     }
     if let Some(where_) = &flow.where_ {
-        known.assume(where_);
+        known = known.asked(where_).yes;
     }
     let own = "or, for the rows of the window's own person, filter by them first: where owner == caller and ...";
     if let Some(sort) = &flow.sort
@@ -397,6 +406,58 @@ fn check_flow(prog: &Program, flow: &ast::Flow, span: &Span) -> Result<()> {
     Ok(())
 }
 
+// A total of a flow counts rows that are not all the window's own, and what it reads of its row was held to what the view
+// shows them all (`screen::check_total`). What it reads elsewhere, through a pure or in a row it finds, is held to the same:
+// nothing that is a person's but the caller's own, nor what the view shows only to some.
+fn check_total(prog: &Program, total: &Total) -> Result<()> {
+    let ExprKind::Map { agg: Some(agg), item, body, where_, .. } = &total.expr.kind else { return Ok(()) };
+    let Some(view) = prog.flow(&total.flow).and_then(|flow| prog.view(&flow.view)) else { return Ok(()) };
+    let what = format!("{} of {}", agg.name(), total.flow);
+    let mut known = Known::new(prog);
+    known.param(item);
+    let owned = |name: &str| view.owned.iter().any(|one| one.name == name);
+    for part in where_.as_deref().into_iter().chain([&**body]) {
+        let asked = known.asked(part);
+        if !known.all_callers(&asked.people)
+            && let Some((e, read)) = personal_part(prog, part)
+        {
+            return fail_help(
+                &e.span,
+                format!(
+                    "{read} is personal, and a {what} would tell the window something of rows that are not its own"
+                ),
+                "count a field that is not personal, or publish it with declassify in an effect",
+            );
+        }
+        known = asked.yes;
+        if let Some(name) = reads_field(prog, part, &view.of, &owned, &mut BTreeSet::new()) {
+            let whom = show_owned(view.owned.iter().find(|one| one.name == name).expect("an owned field"));
+            return fail_help(
+                &part.span,
+                format!(
+                    "{name} reaches only the window of {whom}, and a {what} would tell the window something of rows that are not its own"
+                ),
+                "count a field every window sees",
+            );
+        }
+    }
+    Ok(())
+}
+
+// The part of an expression that reads what is personal, and not each expression around it; and how a mistake names it.
+fn personal_part<'a>(prog: &Program, e: &'a Expr) -> Option<(&'a Expr, String)> {
+    whose(prog, e)?;
+    if let Some(part) = children(e).into_iter().find_map(|child| personal_part(prog, child)) {
+        return Some(part);
+    }
+    let read = match &e.kind {
+        ExprKind::Name(shown) | ExprKind::Field { name: shown, .. } => shown.clone(),
+        ExprKind::Call { name, .. } => format!("what {name} reads"),
+        _ => "a value that holds something personal".into(),
+    };
+    Some((e, read))
+}
+
 // Who may see a row is not decided by what is personal in it, since the answer is seen by whoever asks, nor by what a
 // view shows only to some. In the allow of a view or a message the row's fields are names, and a field read from a
 // value, in the allow or in a pure it calls, is read by its record.
@@ -408,23 +469,9 @@ fn check_view_allows(prog: &Program) -> Result<()> {
     for (name, of, allow, owned) in views.chain(messages) {
         let (Some(record), Some(allow)) = (prog.record(of), allow) else { continue };
         let help = "decide who may see a row by its owner, such as owner == caller";
-        let mut found = Ok(());
-        walk_expr(allow, &mut |e| {
-            // The part that reads it is said, and not each expression around it.
-            if found.is_err()
-                || whose(prog, e).is_none()
-                || super::walk::children(e).iter().any(|e| whose(prog, e).is_some())
-            {
-                return;
-            }
-            let what = match &e.kind {
-                ExprKind::Name(shown) | ExprKind::Field { name: shown, .. } => shown.clone(),
-                ExprKind::Call { name, .. } => format!("what {name} reads"),
-                _ => "a value that holds something personal".into(),
-            };
-            found = fail_help(&e.span, format!("the allow of {name} reads {what}, which is personal"), help);
-        });
-        found?;
+        if let Some((e, read)) = personal_part(prog, allow) {
+            return fail_help(&e.span, format!("the allow of {name} reads {read}, which is personal"), help);
+        }
         let hidden = |name: &str| owned.iter().any(|one| one.name == name);
         let mut read = reads_field(prog, allow, &record.name, &hidden, &mut BTreeSet::new());
         walk_expr(allow, &mut |e| {

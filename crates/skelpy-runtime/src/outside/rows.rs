@@ -110,6 +110,7 @@ pub(crate) fn value_kind(value: &Value) -> &'static str {
         Value::Forgotten => "forgotten",
         Value::Sealed => "sealed",
         Value::Locked(_) => "locked",
+        Value::Func(_) => "a function",
     }
 }
 

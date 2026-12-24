@@ -2,10 +2,11 @@
 //! reads too, and whether it reads what only the server holds.
 
 use super::expr::reject_id_new;
+use super::personal::personal_of;
 use super::program::Program;
 use super::walk::{idents, walk_expr};
 use crate::errors::{CompileError, Found, Result};
-use crate::syntax::ast::{ExprKind, ItemKind, Pure, StmtKind};
+use crate::syntax::ast::{Expr, ExprKind, ItemKind, Pure, StmtKind};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Checks each pure, and says which read what only the server holds: a field of a record that a view of it does not
@@ -29,24 +30,27 @@ pub fn check_pures(prog: &mut Program) -> Result<()> {
     }
     let mut found = Found::default();
     let mut server: HashSet<String> = HashSet::new();
-    for name in called_first(prog) {
-        let pure = prog.pure(name).expect("a pure");
-        let mut whole = Ok(());
-        let mut reads = calls(prog, pure).any(|called| server.contains(called));
-        walk_expr(&pure.body, &mut |e| {
-            if whole.is_ok() {
-                whole = reject_id_new(e);
+    for round in rounds(prog) {
+        let mut reads = false;
+        for name in round {
+            let pure = prog.pure(name).expect("a pure");
+            let mut whole = Ok(());
+            reads |= calls(prog, pure).any(|called| server.contains(called));
+            walk_expr(&pure.body, &mut |e| {
+                if whole.is_ok() {
+                    whole = reject_id_new(e);
+                }
+                reads |= matches!(&e.kind, ExprKind::Field { name, .. } if hidden.contains(name.as_str()));
+            });
+            if whole.is_ok() && idents(&pure.body).iter().any(|ident| presences.contains(ident.as_str())) {
+                let at = &prog.items[*prog.pures.get(name).expect("a pure")].span;
+                whole = Err(CompileError::new(at.clone(), "a pure cannot read presence"));
             }
-            reads |= matches!(&e.kind, ExprKind::Field { name, .. } if hidden.contains(name.as_str()));
-        });
+            found.attempt(whole);
+        }
         if reads {
-            server.insert(name.to_string());
+            server.extend(round.iter().cloned());
         }
-        if whole.is_ok() && idents(&pure.body).iter().any(|ident| presences.contains(ident.as_str())) {
-            let at = &prog.items[*prog.pures.get(name).expect("a pure")].span;
-            whole = Err(CompileError::new(at.clone(), "a pure cannot read presence"));
-        }
-        found.attempt(whole);
     }
     prog.server_pures = server;
     found.settle()
@@ -60,20 +64,77 @@ pub fn check_pures(prog: &mut Program) -> Result<()> {
 /// When the program has no pure of this name.
 #[must_use]
 pub fn pure_reads<'p>(prog: &'p Program, name: &str) -> &'p BTreeSet<String> {
-    let all = prog.pure_reads.get_or_init(|| {
-        let mut all: HashMap<String, BTreeSet<String>> = HashMap::with_capacity(prog.pures.len());
-        for name in called_first(prog) {
-            let pure = prog.pure(name).expect("a pure");
-            let mut reads = idents(&pure.body);
-            reads.retain(|ident| prog.shared.contains(ident));
-            for called in calls(prog, pure) {
-                reads.extend(all.get(called).into_iter().flatten().cloned());
-            }
-            all.insert(name.to_string(), reads);
+    let own = |pure: &Pure| idents(&pure.body).into_iter().filter(|ident| prog.shared.contains(ident)).collect();
+    prog.pure_reads.get_or_init(|| with_called(prog, own)).get(name).expect("a pure")
+}
+
+/// The shared names that the pures an expression calls read: what it is worked out from besides what it says itself.
+#[must_use]
+pub fn read_by_pures<'p>(prog: &'p Program, e: &Expr) -> BTreeSet<&'p str> {
+    let mut out = BTreeSet::new();
+    walk_expr(e, &mut |e| {
+        if let ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } = &e.kind
+            && prog.pures.contains(name)
+        {
+            out.extend(pure_reads(prog, name).iter().map(String::as_str));
         }
-        all
     });
-    all.get(name).expect("a pure")
+    out
+}
+
+/// The personal fields a pure reads of the records it is given or reads, each as `Record.field`, itself or through the
+/// pures it calls. What each reads is worked out once, for all of them, when the kinds are known.
+///
+/// # Panics
+///
+/// When the program has no pure of this name.
+#[must_use]
+pub fn pure_fields<'p>(prog: &'p Program, name: &str) -> &'p BTreeSet<String> {
+    let own = |pure: &Pure| {
+        let mut out = BTreeSet::new();
+        walk_expr(&pure.body, &mut |e| out.extend(read_of_a_person(prog, e)));
+        out
+    };
+    prog.pure_fields.get_or_init(|| with_called(prog, own)).get(name).expect("a pure")
+}
+
+/// The pures that publish a total with `declassify` when a pure is called: itself, or those it calls.
+///
+/// # Panics
+///
+/// When the program has no pure of this name.
+#[must_use]
+pub fn pure_publishes<'p>(prog: &'p Program, name: &str) -> &'p BTreeSet<String> {
+    let own = |pure: &Pure| {
+        let mut publishes = false;
+        walk_expr(&pure.body, &mut |e| publishes |= matches!(e.kind, ExprKind::Declassify { .. }));
+        publishes.then(|| pure.name.clone()).into_iter().collect()
+    };
+    prog.pure_publishes.get_or_init(|| with_called(prog, own)).get(name).expect("a pure")
+}
+
+/// The personal field an expression reads, as `Record.field`; none when it reads no such field.
+#[must_use]
+pub fn read_of_a_person(prog: &Program, e: &Expr) -> Option<String> {
+    let ExprKind::Field { name, rec: Some(rec), .. } = &e.kind else { return None };
+    (personal_of(prog, Some(rec), name) == Some(true)).then(|| format!("{rec}.{name}"))
+}
+
+// What is so of each pure, itself or through those it calls: `own` says what is of a pure itself.
+fn with_called(prog: &Program, own: impl Fn(&Pure) -> BTreeSet<String>) -> HashMap<String, BTreeSet<String>> {
+    let mut all: HashMap<String, BTreeSet<String>> = HashMap::with_capacity(prog.pures.len());
+    for round in rounds(prog) {
+        let mut found = BTreeSet::new();
+        for name in round {
+            let pure = prog.pure(name).expect("a pure");
+            found.extend(own(pure));
+            for called in calls(prog, pure) {
+                found.extend(all.get(called).into_iter().flatten().cloned());
+            }
+        }
+        all.extend(round.iter().map(|name| (name.clone(), found.clone())));
+    }
+    all
 }
 
 // The pures a pure calls, each once.
@@ -89,24 +150,67 @@ fn calls<'p>(prog: &'p Program, pure: &'p Pure) -> impl Iterator<Item = &'p str>
     made.into_iter()
 }
 
-// The pures of the program, each after the ones it calls. One that calls itself is refused elsewhere, and is where it is
-// first met here.
-fn called_first(prog: &Program) -> Vec<&str> {
-    let mut order = Vec::with_capacity(prog.pures.len());
-    let mut met: HashSet<&str> = HashSet::with_capacity(prog.pures.len());
-    for name in prog.pures.keys() {
-        if !met.insert(name) {
-            continue;
-        }
-        // The pures being walked, each with what is left of its calls: a chain of them is as long as a program makes it.
-        let walk = |name| (name, calls(prog, prog.pure(name).expect("a pure")));
-        let mut path = vec![walk(name)];
-        while let Some((name, left)) = path.last_mut() {
-            if let Some(called) = left.find(|called| met.insert(called)) {
-                path.push(walk(called));
-            } else {
-                order.push(*name);
-                path.pop();
+/// The pures of the program, each after the ones it calls. Those that call one another, however far round, are together:
+/// what is so of one of them is so of each.
+#[must_use]
+pub fn rounds(prog: &Program) -> &[Vec<String>] {
+    prog.pure_rounds.get_or_init(|| called_first(prog))
+}
+
+/// Whether a pure calls itself, or one that comes back to it; `round` is the one of `rounds` it is of.
+#[must_use]
+pub fn comes_back(prog: &Program, round: &[String]) -> bool {
+    match round {
+        [one] => calls(prog, prog.pure(one).expect("a pure")).any(|called| called == one),
+        _ => true,
+    }
+}
+
+// The pures that call one another together, each round after the ones it calls: as Tarjan finds them, with the walk kept
+// apart from the stack, as a chain of pures is as long as a program makes it.
+fn called_first(prog: &Program) -> Vec<Vec<String>> {
+    struct Walk<'p> {
+        name: &'p str,
+        left: Vec<&'p str>,
+        // The first met of the pures that this one comes back to.
+        back: usize,
+    }
+    let mut order = Vec::new();
+    // When each was met, and none once its round is known.
+    let mut met: HashMap<&str, Option<usize>> = HashMap::with_capacity(prog.pures.len());
+    let mut open: Vec<&str> = Vec::new();
+    let mut path: Vec<Walk<'_>> = Vec::new();
+    for start in prog.pures.keys() {
+        let mut next = (!met.contains_key(start)).then_some(start);
+        loop {
+            if let Some(name) = next.take() {
+                let at = met.len();
+                met.insert(name, Some(at));
+                open.push(name);
+                let mut left: Vec<&str> = calls(prog, prog.pure(name).expect("a pure")).collect();
+                left.reverse();
+                path.push(Walk { name, left, back: at });
+            }
+            let Some(walk) = path.last_mut() else { break };
+            if let Some(called) = walk.left.pop() {
+                match met.get(called) {
+                    None => next = Some(called),
+                    Some(Some(at)) => walk.back = walk.back.min(*at),
+                    Some(None) => {}
+                }
+                continue;
+            }
+            let Walk { name, back, .. } = path.pop().expect("the one walked");
+            if let Some(caller) = path.last_mut() {
+                caller.back = caller.back.min(back);
+            }
+            if met[name] == Some(back) {
+                let from = open.iter().rposition(|one| *one == name).expect("met and open");
+                let round = open.split_off(from);
+                for one in &round {
+                    met.insert(one, None);
+                }
+                order.push(round.into_iter().map(str::to_string).collect());
             }
         }
     }

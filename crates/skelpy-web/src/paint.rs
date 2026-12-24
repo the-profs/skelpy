@@ -12,6 +12,7 @@ use crate::ops;
 use crate::page::Kind;
 use crate::window::Window;
 use skelpy_client::holes::Binding;
+use skelpy_core::bounds::READ_STEPS;
 use skelpy_core::map::{Map, Set};
 use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, json_of};
@@ -35,7 +36,7 @@ fn text_of<'v>(value: &'v Value, name: &str) -> &'v str {
 
 fn arc_of(value: &Value, name: &str) -> Arc<str> {
     match value.field(name) {
-        Some(Value::Text(text)) => text.clone(),
+        Some(Value::Text(text)) => text.into(),
         _ => Arc::from(""),
     }
 }
@@ -125,6 +126,7 @@ impl Window {
     /// The screen drawn now: the view whole, sending the page only what differs.
     pub fn paint(&mut self) {
         self.page.paint += 1;
+        self.left = READ_STEPS;
         let mut drawn = Set::default();
         let ui = self.session.ui.clone();
         if let Value::List(nodes) = &ui {
@@ -552,7 +554,7 @@ impl Window {
             }
             let Some(held) = self.page.nodes.get_mut(&id) else { break };
             // Those the page holds before this one in the template and not set now are taken away.
-            if let Some(found) = held.attrs[at..].iter().position(|(one, _)| one == name) {
+            if let Some(found) = held.attrs[at..].iter().position(|(one, _)| **one == **name) {
                 for (gone, _) in held.attrs.drain(at..at + found) {
                     self.ops.node(ops::REMOVE_ATTR, id, &[&gone]);
                 }
@@ -562,7 +564,7 @@ impl Window {
                 }
             } else {
                 self.ops.node(ops::SET_ATTR, id, &[name, &text]);
-                held.attrs.insert(at, (name.clone(), text.clone()));
+                held.attrs.insert(at, (name.into(), text.clone()));
             }
             at += 1;
         }

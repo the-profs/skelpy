@@ -58,6 +58,7 @@ fn text(value: &Value) -> String {
             let day = personal.until.map(|day| format!(", until {day}")).unwrap_or_default();
             format!("personal({}, {}{day})", text(&personal.subject), text(&personal.value))
         }
+        Value::Func(_) => unreachable!("no bytes are a function"),
         Value::Forgotten => "forgotten".into(),
         Value::Sealed => "sealed".into(),
         Value::Locked(locked) => {
@@ -177,7 +178,7 @@ fn bytes_nested_deeper_than_a_reader_walks_are_not_a_value_and_run_no_reader_out
             let value = decode(&bytes).expect("as deep as a value may be");
             assert_eq!(encode(&value).expect("its bytes"), bytes);
             assert_eq!(size(&value), Ok(bytes.len()));
-            assert!(!value.deeper_than(MAX_DEPTH) && value.deeper_than(MAX_DEPTH - 1));
+            assert_eq!(value.depth(), MAX_DEPTH);
             assert_eq!(int_field(&bytes, "seq"), Ok(None));
             // One deeper is refused, read or written, and so are the bytes a window could send to crash a reader.
             assert!(decode(&nested(MAX_DEPTH + 1)).is_err());

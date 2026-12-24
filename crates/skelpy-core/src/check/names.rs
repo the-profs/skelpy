@@ -4,9 +4,9 @@
 //! and `n <- n + 1` is always the shared `n`.
 
 use super::types::is_kind;
-use super::walk::{children, inner_blocks, inner_uis, stmt_exprs, ui_exprs};
+use super::walk::{children, holds_lines, inner_blocks, inner_uis, stmt_exprs, ui_exprs};
 use crate::errors::{CompileError, Result, Span};
-use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, Param, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, NO_NAME, Param, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::item_kind;
 use crate::syntax::show::{is_held, written_name};
 use std::collections::{HashMap, HashSet};
@@ -132,6 +132,13 @@ pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -
             }
             ItemKind::Test(test) => scope.stmts(&test.body)?,
             ItemKind::Invariant(invariant) => scope.expr(&invariant.expr)?,
+            // Without lines, what a start or a migration names inside it is read as it always was: a log knows a
+            // migration by what it says, and a name declared after it is no reason to change it.
+            ItemKind::Shared(ast::Shared { init: e, .. }) | ItemKind::Migrate(ast::Migrate { body: e, .. })
+                if holds_lines(e) =>
+            {
+                scope.expr(e)?;
+            }
             ItemKind::View(ast::View { allow: Some(allow), .. })
             | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => {
                 scope.expr(allow)?;
@@ -337,6 +344,10 @@ impl Scoped<'_, '_> {
             return Ok(());
         }
         let name = written_name(held);
+        // `_` is written where a name goes and none is wanted, as many times as that is.
+        if name == NO_NAME {
+            return Ok(());
+        }
         let hides = if what == "variable" {
             self.has(held) || self.has_written(name, true)
         } else {
@@ -367,7 +378,10 @@ impl Scoped<'_, '_> {
         if remember {
             let scope = self.scopes.last_mut().expect("a scope");
             scope.names.insert(held.to_string());
-            let again = matches!(what, "parameter" | "variable" | "loop variable" | "fold variable" | "map variable");
+            let again = matches!(
+                what,
+                "parameter" | "variable" | "loop variable" | "fold variable" | "map variable" | "function's variable"
+            );
             scope.written.insert(name.to_string(), again);
         }
         Ok(())
@@ -405,7 +419,7 @@ impl Scoped<'_, '_> {
             self.expr(e)?;
         }
         let made = match &stmt.kind {
-            StmtKind::Let { name, .. } => Some((name, "variable")),
+            StmtKind::Let { name, .. } | StmtKind::Var { name, .. } => Some((name, "variable")),
             StmtKind::Local { name, .. } => Some((name, "local")),
             StmtKind::Presence { name, .. } => Some((name, "presence")),
             StmtKind::Session(name) => Some((name, "session")),
@@ -419,7 +433,7 @@ impl Scoped<'_, '_> {
         for block in inner_blocks(stmt) {
             self.inner(|inner| {
                 // A `for` makes its row for its body.
-                if let StmtKind::For { item, .. } = &stmt.kind {
+                if let StmtKind::For { item, .. } | StmtKind::Each { item, .. } = &stmt.kind {
                     inner.make(item, &stmt.span, "loop variable", true, false)?;
                 }
                 inner.stmts(block)
@@ -449,6 +463,13 @@ impl Scoped<'_, '_> {
                     inner.expr(body)
                 })
             }
+            ExprKind::Block(lines) => self.inner(|inner| inner.stmts(lines)),
+            ExprKind::Lambda(it) => self.inner(|inner| {
+                for param in &it.params {
+                    inner.make(&param.name, &param.span, "function's variable", true, false)?;
+                }
+                inner.expr(&it.body)
+            }),
             ExprKind::Is { a, pattern } => {
                 self.expr(a)?;
                 // What a pattern names lasts for the rest of the `and` or the block it guards, so it is checked
@@ -458,6 +479,11 @@ impl Scoped<'_, '_> {
                 }
                 Ok(())
             }
+            ExprKind::Name(name) if written_name(name) == NO_NAME => fail_help(
+                &e.span,
+                "_ stands where a name is not wanted, and names nothing",
+                "give what is read a name: |row| row.open",
+            ),
             _ => {
                 for child in children(e) {
                     self.expr(child)?;

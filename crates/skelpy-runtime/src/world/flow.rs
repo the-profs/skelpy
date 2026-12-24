@@ -5,8 +5,10 @@
 
 use super::compile::Compiled;
 use super::tenant::kept;
+use skelpy_core::bounds::READ_STEPS;
 use skelpy_core::check::draws::{Around, Draw, Draws};
-use skelpy_core::check::program::{Program, Total};
+use skelpy_core::check::program::Program;
+use skelpy_core::check::pure::read_by_pures;
 use skelpy_core::check::walk::{free_names, walk_ui};
 use skelpy_core::eval::code::Code;
 use skelpy_core::eval::machine::Machine;
@@ -15,7 +17,7 @@ use skelpy_core::map::{Map, Set};
 use skelpy_core::syntax::ast::{self, Expr, ExprKind};
 use skelpy_core::value::order::{SortKey, sort_key};
 use skelpy_core::value::personal::holds_personal;
-use skelpy_core::value::{Personal, Rec, Value};
+use skelpy_core::value::{Personal, Rec, Text, Value};
 use skelpy_core::wire::rows_name;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -72,11 +74,22 @@ impl Names for Scope<'_> {
 }
 
 /// What a window's evaluation is given besides names: the versions of the records.
-pub(crate) struct WindowHooks<'p>(pub(crate) &'p Program);
+struct WindowHooks<'r> {
+    prog: &'r Program,
+    left: &'r mut u64,
+}
 
 impl Hooks for WindowHooks<'_> {
+    fn steps(&self) -> u64 {
+        *self.left
+    }
+
+    fn spent(&mut self, taken: u64) {
+        *self.left = self.left.saturating_sub(taken);
+    }
+
     fn version(&self, record: &str) -> Option<i64> {
-        self.0.version.get(record).copied()
+        self.prog.version.get(record).copied()
     }
 }
 
@@ -127,6 +140,8 @@ pub(crate) struct FlowCode {
     pub(crate) conditions: [Option<Condition>; 2],
     /// The names its conditions read.
     pub(crate) names: Vec<String>,
+    /// The shared names they read through a pure, whatever a field of the row is called.
+    pub(crate) by_pures: Vec<String>,
     /// What its rows are made from.
     pub(crate) sources: Vec<Arc<str>>,
     /// The fields of its record, when its view is of one.
@@ -170,6 +185,18 @@ pub(crate) fn reaches(draws: &[DrawCode], at: usize, holds: &dyn Fn(&DrawCode) -
     holds(&draws[at]) || draws[at].needs.iter().any(|one| reaches(draws, *one, holds))
 }
 
+/// A total of a flow that a screen shows.
+#[derive(Clone, Debug)]
+pub(crate) struct TotalCode {
+    /// The name the screen reads it by.
+    pub(crate) name: Arc<str>,
+    pub(crate) flow: usize,
+    /// Its expression, over the rows of the flow.
+    pub(crate) func: usize,
+    /// The names it reads besides the rows, itself and by the pures it calls.
+    pub(crate) reads: Vec<String>,
+}
+
 /// A screen, as windows read it: each name it keeps and its start, over the window's names, the rows it draws,
 /// and its totals.
 #[derive(Debug, Default)]
@@ -180,7 +207,7 @@ pub(crate) struct ScreenWindow {
     pub(crate) presence_read: Option<BTreeSet<String>>,
     /// Each draw after those whose rows its arguments read.
     pub(crate) draws: Vec<DrawCode>,
-    pub(crate) totals: Vec<(usize, usize)>,
+    pub(crate) totals: Vec<TotalCode>,
     /// The shared names its conditions read, which a window in an organisation reads of its organisation alone.
     pub(crate) condition_reads: Vec<String>,
 }
@@ -189,7 +216,6 @@ pub(crate) struct ScreenWindow {
 pub(crate) struct WindowCode {
     pub(crate) code: Code,
     pub(crate) flows: Vec<FlowCode>,
-    pub(crate) flow_at: HashMap<Arc<str>, usize>,
     pub(crate) screens: HashMap<Arc<str>, ScreenWindow>,
 }
 
@@ -197,10 +223,8 @@ impl WindowCode {
     pub(crate) fn new(prog: &Program) -> WindowCode {
         let mut code = Code::new(prog);
         let mut flows = Vec::new();
-        let mut flow_at = HashMap::new();
         for name in prog.flows.keys() {
             let Some(decl) = prog.flow(name) else { continue };
-            flow_at.insert(Arc::from(name), flows.len());
             flows.push(flow_code(prog, &mut code, decl));
         }
         let mut screens = HashMap::new();
@@ -208,11 +232,7 @@ impl WindowCode {
             let Some(screen) = prog.screen(name) else { continue };
             screens.insert(Arc::from(name), screen_window(prog, &mut code, screen, &flows));
         }
-        WindowCode { code, flows, flow_at, screens }
-    }
-
-    pub(crate) fn flow(&self, name: &str) -> Option<&FlowCode> {
-        self.flow_at.get(name).map(|at| &self.flows[*at])
+        WindowCode { code, flows, screens }
     }
 }
 
@@ -283,8 +303,10 @@ fn flow_code(prog: &Program, code: &mut Code, decl: &ast::Flow) -> FlowCode {
     };
     let conditions = [compile(code, false), compile(code, true)];
     let mut names: Vec<String> = Vec::new();
+    let mut by_pures: BTreeSet<&str> = BTreeSet::new();
     for outside in [false, true] {
         if let Some(condition) = row_condition(prog, decl, outside) {
+            by_pures.extend(read_by_pures(prog, &condition));
             for name in free_names(&condition, &BTreeSet::new()) {
                 if !names.contains(&name) {
                     names.push(name);
@@ -308,6 +330,7 @@ fn flow_code(prog: &Program, code: &mut Code, decl: &ast::Flow) -> FlowCode {
             add(name);
         }
     }
+    by_pures.iter().copied().for_each(&mut add);
     for owned in view.map(|view| view.owned.as_slice()).unwrap_or_default() {
         if let Some(relation) = owned.relation.as_ref() {
             add(prog.relations.get(relation).map_or("", |relation| relation.collection.as_str()));
@@ -333,6 +356,7 @@ fn flow_code(prog: &Program, code: &mut Code, decl: &ast::Flow) -> FlowCode {
         decl: decl.clone(),
         conditions,
         names,
+        by_pures: by_pures.into_iter().map(str::to_string).collect(),
         sources,
         fields: field_set,
         tags,
@@ -341,6 +365,7 @@ fn flow_code(prog: &Program, code: &mut Code, decl: &ast::Flow) -> FlowCode {
 
 // A draw of a flow that takes arguments, among all the screen's and after `made`, those its arguments may read rows of.
 fn draw_code(
+    prog: &Program,
     code: &mut Code,
     drawn: &[Draw],
     draw: &Draw,
@@ -350,6 +375,7 @@ fn draw_code(
 ) -> DrawCode {
     let none = BTreeSet::new();
     let mut names: Vec<String> = draw.args.iter().flat_map(|arg| free_names(arg, &none)).collect();
+    let mut by_pures: BTreeSet<&str> = draw.args.iter().flat_map(|arg| read_by_pures(prog, arg)).collect();
     let around: Vec<AroundCode> = draw
         .around
         .iter()
@@ -361,10 +387,12 @@ fn draw_code(
             }
             Around::Items { item, source } => {
                 names.extend(free_names(source, &none));
+                by_pures.extend(read_by_pures(prog, source));
                 AroundCode::Items { item: (*item).into(), list: code.add(source, &[]) }
             }
             Around::Found { name, cond } => {
                 names.extend(free_names(cond, &none));
+                by_pures.extend(read_by_pures(prog, cond));
                 AroundCode::Found { name: (*name).into(), cond: code.add_bound(cond, &[]) }
             }
         })
@@ -383,6 +411,7 @@ fn draw_code(
         needs.extend(of);
         of.is_none()
     });
+    names.extend(by_pures.into_iter().map(str::to_string));
     let same = names.is_empty() && needs.iter().all(|at| made[*at].same) && same_for_all(&flows[flow]);
     DrawCode {
         name: draw.name.as_str().into(),
@@ -430,23 +459,29 @@ fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &
     for draw in &drawn {
         let given = |at: &usize| !flows[*at].decl.params.is_empty();
         if let Some(flow) = flows.iter().position(|flow| *flow.name == *draw.flow).filter(given) {
-            out.draws.push(draw_code(code, &drawn, draw, flow, flows, &out.draws));
+            out.draws.push(draw_code(prog, code, &drawn, draw, flow, flows, &out.draws));
         }
     }
     if out.draws.iter().any(|draw| flows[draw.flow].names.iter().any(|name| name == "presence")) {
         out.presence_read = None;
     }
-    for (at, total) in prog.totals.values().enumerate() {
-        if total.screen == screen.name {
-            out.totals.push((at, code.add(&total.expr, &[])));
-        }
+    for total in prog.totals.values().filter(|total| total.screen == screen.name) {
+        let Some(flow) = flows.iter().position(|flow| *flow.name == *total.flow) else { continue };
+        let own = free_names(&total.expr, &BTreeSet::new()).into_iter().filter(|name| *name != total.flow);
+        let by_pures = read_by_pures(prog, &total.expr).into_iter().map(str::to_string);
+        out.totals.push(TotalCode {
+            name: total.name.as_str().into(),
+            flow,
+            func: code.add(&total.expr, &[]),
+            reads: own.chain(by_pures).collect(),
+        });
     }
     // The shared names the conditions of a screen's flows read, and the rows of a relation its views show a field to.
     for flow in flows {
         if !reads.is_some_and(|reads| reads.contains(&flow.name)) {
             continue;
         }
-        for name in &flow.names {
+        for name in flow.names.iter().chain(&flow.by_pures) {
             if prog.shared.contains(name) && !out.condition_reads.contains(name) {
                 out.condition_reads.push(name.clone());
             }
@@ -514,7 +549,8 @@ pub(crate) fn given(r: &mut Reader, draws: &[DrawCode], at: usize, env: &Env) ->
                 AroundCode::Found { name, cond } => {
                     let mut binds = Vec::new();
                     let names = Scope { c, env, over: &place };
-                    r.machine.run_bound(&c.window.code, *cond, [], &mut WindowHooks(r.prog), &names, &mut binds)?;
+                    let mut hooks = WindowHooks { prog: r.prog, left: &mut r.left };
+                    r.machine.run_bound(&c.window.code, *cond, [], &mut hooks, &names, &mut binds)?;
                     (name, binds.into_iter().take(1).collect())
                 }
             };
@@ -539,17 +575,29 @@ pub(crate) fn given(r: &mut Reader, draws: &[DrawCode], at: usize, env: &Env) ->
     Ok(out)
 }
 
-/// What works out what a window reads: a machine, and the program with its code.
+/// What works out what a window reads: a machine, the program with its code, and the steps left of those that one thing
+/// it reads takes, every row of a flow or a total together.
 pub(crate) struct Reader<'r> {
-    pub(crate) machine: &'r mut Machine,
+    machine: &'r mut Machine,
     pub(crate) prog: &'r Program,
     pub(crate) c: &'r Compiled,
+    left: u64,
 }
 
-impl Reader<'_> {
+impl<'r> Reader<'r> {
+    pub(crate) fn new(machine: &'r mut Machine, prog: &'r Program, c: &'r Compiled) -> Reader<'r> {
+        Reader { machine, prog, c, left: READ_STEPS }
+    }
+
+    /// Goes on to another thing the window reads, which has steps of its own.
+    pub(crate) fn next(&mut self) {
+        self.left = READ_STEPS;
+    }
+
     /// Runs a function of the window's code.
     pub(crate) fn run(&mut self, func: usize, args: Vec<Value>, names: &dyn Names) -> Result<Value, Stop> {
-        self.machine.run(&self.c.window.code, func, args, &mut WindowHooks(self.prog), names)
+        let mut hooks = WindowHooks { prog: self.prog, left: &mut self.left };
+        self.machine.run(&self.c.window.code, func, args, &mut hooks, names)
     }
 }
 
@@ -678,7 +726,7 @@ pub(crate) enum Print {
     None,
     Bool(bool),
     Int(i64),
-    Text(Arc<str>),
+    Text(Text),
     Tag(Arc<str>),
     Money(i64, Arc<str>),
     Id([u8; 16]),
@@ -736,6 +784,9 @@ pub(crate) fn window_key(
             return None;
         }
         inputs.push(print(names.value(Global { at: 0, name }))?);
+    }
+    for name in &flow.by_pures {
+        inputs.push(print(env.get(c, name))?);
     }
     Some(WindowKey { flow: at, offset, outside: outside(prog, c, env), inputs })
 }
@@ -890,14 +941,13 @@ fn sorted_upto(rows: &[Value], sort: &str, tags: &[String], desc: bool, upto: us
 /// it; over none for a guest's of a flow it is sent none of.
 pub(crate) fn total(
     r: &mut Reader,
-    total: &Total,
-    func: usize,
+    total: &TotalCode,
     env: &Env,
     over: &[(Arc<str>, Value)],
     none: bool,
 ) -> Result<Value, Stop> {
     let (prog, c) = (r.prog, r.c);
-    let Some(flow) = c.window.flow(&total.flow) else { return Ok(Value::None) };
+    let flow = &c.window.flows[total.flow];
     let view = prog.view(&flow.decl.view);
     let found = if none { Vec::new() } else { rows_of(r, flow, env, over)? };
     // The checker held the total to fields the view shows, so a row is read as it is, unless the view reads a field
@@ -907,21 +957,8 @@ pub(crate) fn total(
     } else {
         found
     };
-    let mut scope: Vec<(Arc<str>, Value)> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    for name in free_names(&total.expr, &BTreeSet::new()) {
-        if seen.contains(&name) {
-            continue;
-        }
-        if let Some(value) = env.get(c, &name) {
-            scope.push((name.as_str().into(), value.clone()));
-        }
-        seen.push(name);
-    }
-    scope.push((flow.name.clone(), Value::List(rows.into())));
-    let empty = Env::default();
-    let names = Scope { c, env: &empty, over: &scope };
-    r.run(func, Vec::new(), &names)
+    let names = Scope { c, env, over: &[(flow.name.clone(), Value::List(rows.into()))] };
+    r.run(total.func, Vec::new(), &names)
 }
 
 fn option_of(value: &Value) -> Value {
@@ -1026,5 +1063,5 @@ pub(crate) fn same_for_all(flow: &FlowCode) -> bool {
         flow.fields.as_ref().is_some_and(|fields| fields.contains(name))
             || flow.decl.params.iter().any(|param| param.name == name)
     };
-    flow.names.iter().all(|name| name != "caller" && of_flow(name))
+    flow.by_pures.is_empty() && flow.names.iter().all(|name| name != "caller" && of_flow(name))
 }

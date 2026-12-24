@@ -1,0 +1,50 @@
+# Pures that compute
+
+Status: built, on main and not released yet, step D4 of the [foundation roadmap](../foundation-roadmap.md). The [reference](../reference.md#pures-that-compute) says how each form is written, and [the frames of a window](../spec/protocols.md) how a pure is sent.
+
+A pure was one expression, and its loops were `map`, `fold`, and `sum`, each over a list it was given. A loop that ends when it finds something, one whose next turn follows from the last, a pure defined by itself, and a rule given to another pure could not be written, so a program that had to work something out sent it to another system. A pure now holds lines, loops, calls itself, and takes and gives functions, and what held of a pure still does: it changes nothing, it gives the same for the same values, and it ends.
+
+## Lines
+
+- **The last line is the value,** in each pair of braces that gives one: a pure, a function, a branch, a case, the block of a `map` or a `fold`. So a pure of one expression is a pure of one line, and nothing written before is written otherwise.
+- **A `var` is a name for a value, and not a place.** Two names never hold one thing that changes: `var b = a` and then `b = b + [1]` leaves `a` as it was. There are no references, so nothing that a pure is given changes under whoever gave it.
+- **It costs what a place would.** The machine knows of each name where it is read last, and moves the value out of it there; a list, a map, or a text that nothing else holds is then changed where it is. A list built an item at a time, or a text a piece at a time, costs what is added, and not the square of it.
+- **A `var` is changed by lines, and not inside a value.** `f(if a { n = 1  2 } else { 3 })` would hide a change in an argument, where its order would have to be known to read it. A block that gives a value may have a `var` of its own.
+- **What does nothing does not compile:** a value on a line before the last, a line after a `return`, a `while true` that nothing ends. Each is where the reader and the program disagree.
+- **An effect has none of these lines.** It changes the state under locks known before it runs, and its `for` says how many rows it writes. What it has to work out is a pure's, which it calls. So what an effect locks, writes, and tells is still read from its lines.
+
+## Functions
+
+`|item| item.price > 5` is a function, of the kind `pure(Item) -> Bool`.
+
+- **It holds values, not names.** What the lines around it named is copied into it as it is made, a count and not a copy of what a list holds. A `var` changed later is not changed in it.
+- **It is a value for a while.** It is named, called, given, and given back, and is in no state, no record, no message, and no comparison. A log is read by the versions of the program that come after, and code a log held would be the code of a version that is gone. The compiler refuses it by its kind, wherever a kind says what is kept.
+- **The kind of what it is given comes from its place,** and is written where there is none. Nothing is guessed from how the function uses it, so a mistake in it is said in it.
+
+## Steps
+
+A server runs one call at a time, so a loop that does not end would hold every other call, and one over what a caller sent would let a caller decide for how long.
+
+- **The runtime counts steps, not time.** A slow machine stops a call where a fast one does, and a busy one where an idle one does, while a limit in seconds would refuse on one what the other wrote.
+- **A step is a turn of a loop, a call, or something an operation reads or makes:** an item of a list, a tuple, a record, a map, or a set, or 64 bytes of a text or of bytes. A key looked for in a map, a set, or a list counts the halvings of how many there are, ten among a thousand, each as long as the key when it is a long text. A call counts one more for each 16 places its frame has after the first 16, a place for each name and each value on the way.
+- **An operation pays for all it reads,** so neither `==` of two long lists nor `min` of two long texts is a step that takes a second. Arithmetic and the fields of a record are not counted: between two steps there are only as many as the program has written.
+- **What is shared may cost less.** Two names of one list are equal without a look inside it, a list or a text nothing else holds grows where it is, and a list asked twice for a row by its key has an index from then on. So the same call may take fewer steps when what it reads was made together than when a server has read it back from its log. A change is in the log as what it wrote, and is not worked out again, so no replay depends on it.
+- **An effect says its own bound,** `steps 50_000_000`, as it says what it commits and how long it waits. A call has 10,000,000: a tenth of a second when they are turns that add two numbers, and up to two seconds when each makes a text or reads a clock in a zone. What a window reads has as many for each of its flows, whichever call it follows, and what a window draws for each time it does.
+- **One that takes more is stopped, and nothing it did is kept.** The caller is answered `unavailable`, and the server's log says which effect it was and how many steps it had. It is not a mistake a program can catch, since a program that went on would go on past its bound.
+- **Room is bounded too.** Calls are at most 100,000 inside one another, on a stack of the machine's own and not the thread's; a value written, given back, or sent is at most 16 MiB, measured before it is written, since a value that holds one list many times is small to make and large to write; and a text, or a value of `Bytes`, is at most that on the way too, since one put after itself thirty times would be of 16 GiB.
+
+## A person's data
+
+What a pure gives was already followed to the person whose value it is made from, and a condition on a person's value to what it decides. A loop, a `var`, and a function carry both ([design](personal.md)):
+
+- **A `var` is as personal as everything put in it,** on any way through the lines, also in a later turn of the loop than the one that reads it.
+- **A condition tells what is changed under it.** `if note.length() > 5 { n = 1 }` makes `n` say something of the note, and so do how many turns a loop does, and whether a `return`, a `break`, or a `?` left before a line.
+- **A function carries what it holds and what chose it.** What it gives is made from both.
+
+What a pure gives is read once, however many call it, and one that calls itself until nothing more is learned of it. One that goes from a row to the next, `node.left`, reads the values of people it does not know, which are written as no one's.
+
+## How it is made
+
+- **One form, read by all.** The lines are a form of an expression, `Block`, and each check that reads an expression reads them: what an effect touches, what a screen is sent, the purpose a field is kept for. A small pure, of at most 48 parts, is written where it is called, loops and all, up to four inside one another, so naming a part of a rule costs nothing; a larger one is compiled once and called. The checks that write a pure out in its place do so for one without a loop, a function, or a call of itself, and ask of any other what it reads.
+- **A window runs what the server does.** The pures a screen reads are sent to it as they were checked, and run by the same machine, counted the same.
+- **It is held to a reading of its own.** Programs drawn at random, of lines, loops, functions, and pures that call each other, are run by the machine and by an interpreter in the tests that copies every value, and must give the same ([`drawn.rs`](../../crates/skelpy-core/tests/drawn.rs)).

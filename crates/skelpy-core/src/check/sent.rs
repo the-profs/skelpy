@@ -2,17 +2,20 @@
 //! sealed with the keys of the people whose values it wrote, and a message as it is until it runs, with its key: so a
 //! value that is written as a person's is a person's in each message that carries it too, which the effect the message
 //! goes to says, `personal name of who`, and is never the key of one. What a value is made from is followed through
-//! each `let`, field, pure, and effect a call runs, and not by its name.
+//! each `let`, `var`, field, pure, function, and effect a call runs, and not by its name.
 
 use super::expr::waits_on;
 use super::personal::personal_of;
 use super::program::Program;
+use super::pure::{comes_back, rounds};
+use super::through::{Adds, Reads, Through, leaving, picks, read};
 use super::walk::children;
 use super::whose::shown;
 use crate::errors::{Result, Span, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, Path, Step, Stmt, StmtKind};
 use crate::syntax::show::{show_expr, show_type};
-use std::collections::{BTreeSet, HashMap};
+use crate::value::tree::Tree;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 // What a value came from outside the program, and which part of it: a parameter, `lines`, and the path into it, or the
 // answer of another system, by the place that asked.
@@ -31,7 +34,10 @@ impl Origin {
 
     fn part(&self, step: &str) -> Origin {
         let mut path = self.path.clone();
-        path.push(step.to_string());
+        // A path as long as this is of a value that a loop or a pure goes down into: it holds the parts further in.
+        if path.len() < PATH_LONG {
+            path.push(step.to_string());
+        }
         Origin { root: self.root.clone(), path }
     }
 
@@ -53,37 +59,96 @@ impl Origin {
 // The step from a list, a map, or an `Option` of several to one of what it holds.
 const ITEM: &str = "[]";
 
+// How far into a value a part of it is told from the others.
+const PATH_LONG: usize = 8;
+
+// How many parts of what they are given a pure and an effect are known by: more of them are known by the larger parts that
+// hold them, as a pure that calls itself for each branch of a tree would read twice as many at each step down.
+const PARTS_MANY: usize = 1024;
+
 type Origins = BTreeSet<Origin>;
 
-// A value: what it came from; which of that sits in a person's field of a record it holds; and whether it is that
-// origin itself, whose fields are then parts of it.
-#[derive(Clone, Debug, Default)]
+// A value: what it came from, but for what sits in a person's field of a record it holds, which is apart; whether it is
+// what it came from itself, whose fields are then parts of it; and whether it is a function that files what it is given,
+// in such a field of a record it makes.
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Made {
-    from: Origins,
+    plain: Origins,
     filed: Origins,
     itself: bool,
+    files: bool,
+}
+
+impl Adds for Made {
+    fn nothing() -> Made {
+        Made::default()
+    }
+
+    // It came from all that both did, and is one of them.
+    fn add(&mut self, other: &Made) -> bool {
+        let before = self.clone();
+        let first = self.plain.is_empty() && self.filed.is_empty();
+        self.itself = other.itself && (first || self.itself);
+        self.plain.extend(other.plain.iter().cloned());
+        self.filed.extend(other.filed.iter().cloned());
+        self.files |= other.files;
+        *self != before
+    }
 }
 
 impl Made {
     fn origin(origin: Origin) -> Made {
-        Made { from: BTreeSet::from([origin]), filed: Origins::new(), itself: true }
+        Made { plain: BTreeSet::from([origin]), itself: true, ..Made::default() }
     }
 
     // A value made from others: it came from all they came from.
     fn of(all: impl IntoIterator<Item = Made>) -> Made {
         let mut out = Made::default();
         for one in all {
-            out.from.extend(one.from);
+            out.plain.extend(one.plain);
             out.filed.extend(one.filed);
+            out.files |= one.files;
         }
         out
     }
 
+    // All it came from, wherever it holds it.
+    fn from(&self) -> Origins {
+        self.plain.union(&self.filed).cloned().collect()
+    }
+
+    // What it came from, held as no person's.
+    fn bare(&self) -> Made {
+        Made { plain: self.from(), filed: Origins::new(), ..self.clone() }
+    }
+
+    // The same, given to a function that files what it is given.
+    fn given_to_files(self) -> Made {
+        Made { filed: self.from(), itself: false, ..self }
+    }
+
     fn part(&self, step: &str) -> Made {
         if self.itself {
-            return Made { from: self.from.iter().map(|one| one.part(step)).collect(), ..self.clone() };
+            return Made { plain: self.plain.iter().map(|one| one.part(step)).collect(), ..self.clone() };
         }
         self.clone()
+    }
+
+    // The same, from parts no further in than `long`, which is made less until they are few.
+    fn of_few(self, long: &mut usize) -> Made {
+        let mut out = self.of_parts(*long);
+        while out.plain.len() + out.filed.len() > PARTS_MANY && *long > 0 {
+            *long -= 1;
+            out = self.of_parts(*long);
+        }
+        out
+    }
+
+    // What was made from a part was made from the larger one that holds it, and is not that one itself.
+    fn of_parts(&self, long: usize) -> Made {
+        let (plain, filed) = (parts(&self.plain, long), parts(&self.filed, long));
+        let itself = self.itself && plain == self.plain && filed == self.filed;
+        Made { plain, filed, itself, files: self.files }
     }
 
     // What an origin of a body is where the body was given this value.
@@ -93,7 +158,7 @@ impl Made {
 }
 
 // Where a value goes from an effect that the log keeps as it is.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Kept {
     // A parameter of an effect a message goes to: the effect and the parameter.
     Message(String, String),
@@ -110,22 +175,74 @@ struct Does {
     gives: Made,
 }
 
-type Names = HashMap<String, Made>;
+impl Does {
+    // What goes where the log keeps it, said once for each place it goes to: two calls of one effect send the same.
+    fn keep(&mut self, from: &Origins, kept: Kept, at: Option<Span>) {
+        let from = of_few(from);
+        if !self.keeps.iter().any(|(one, to, _)| *to == kept && from.is_subset(one)) {
+            self.keeps.push((from, kept, at));
+        }
+    }
+}
+
+// What each name is made from: a copy is made at each branch, and shares what neither changes.
+type Names = Tree<String, Made>;
+
+// What each parameter is given, where a pure or an effect is called.
+type Given = HashMap<String, Made>;
 
 /// What each effect of a program sends, read once for every call of it.
 pub(super) struct Sent<'a> {
     prog: &'a Program,
     effects: HashMap<String, Does>,
     pures: HashMap<String, Made>,
-    // The effects and the pures now read, so one that calls itself takes what it is given to reach everywhere.
+    // The effects now read, so one that calls itself takes what it is given to reach everywhere.
     reading: Vec<String>,
-    // What each `?` of the body being read ends it with.
-    ends: Vec<Made>,
+    // The expressions of the body being read that say what it gives when a `return` or a `?` ends it, and what those read so
+    // far were made from.
+    leaving: HashSet<u32>,
+    ends: Made,
+    // The `var`s of the lines being read, when lines are.
+    through: Option<Through<Made>>,
+    // What each fold of the body being read was found to carry, by where it names it: one inside another is read again
+    // from what is known of it, and so as often as they are deep.
+    carried: HashMap<usize, Made>,
 }
 
 impl<'a> Sent<'a> {
     pub(super) fn new(prog: &'a Program) -> Sent<'a> {
-        Sent { prog, effects: HashMap::new(), pures: HashMap::new(), reading: Vec::new(), ends: Vec::new() }
+        let mut sent = Sent {
+            prog,
+            effects: HashMap::new(),
+            pures: HashMap::new(),
+            reading: Vec::new(),
+            leaving: HashSet::new(),
+            ends: Made::default(),
+            through: None,
+            carried: HashMap::new(),
+        };
+        // Each pure after the ones it calls, and those that call one another until what each gives is known.
+        for round in rounds(prog) {
+            let mut long = PATH_LONG;
+            loop {
+                let mut more = false;
+                for name in round {
+                    let pure = prog.pure(name).expect("a pure");
+                    let names = params_of(&pure.params);
+                    sent.carried.clear();
+                    let mut made = sent.gives(&pure.body, &names);
+                    if let Some(before) = sent.pures.get(name) {
+                        made.add(before);
+                    }
+                    let made = made.of_few(&mut long);
+                    more |= sent.pures.insert(name.clone(), made.clone()) != Some(made);
+                }
+                if !more || !comes_back(prog, round) {
+                    break;
+                }
+            }
+        }
+        sent
     }
 
     /// Checks that no value an effect writes as a person's goes in a message as anything else, is the key of one, or
@@ -217,18 +334,16 @@ impl<'a> Sent<'a> {
         let Some(effect) = self.prog.effect(name) else { return does };
         if self.reading.iter().any(|one| one == name) {
             // What one that calls itself gives is made from what it was given.
-            does.gives = Made::of(effect.params.iter().map(param_of));
-            does.gives.filed.clone_from(&does.gives.from);
+            does.gives = Made::of(effect.params.iter().map(param_of)).given_to_files();
             return does;
         }
         self.reading.push(name.to_string());
-        let mut names: Names = effect
-            .params
-            .iter()
-            .filter(|param| !param.secret)
-            .map(|param| (param.name.clone(), param_of(param)))
-            .collect();
+        let mut names = params_of(effect.params.iter().filter(|param| !param.secret));
+        let around = std::mem::take(&mut self.carried);
         self.block(&effect.body, &mut names, &mut does);
+        does.gives = does.gives.of_few(&mut { PATH_LONG });
+        does.files = of_few(&does.files);
+        self.carried = around;
         self.reading.pop();
         self.effects.insert(name.to_string(), does.clone());
         does
@@ -240,24 +355,29 @@ impl<'a> Sent<'a> {
         }
     }
 
-    // What a value gives beside itself: what each `?` in it ends the pure or the effect with.
-    fn ended(&mut self, e: &Expr, names: &Names) -> Vec<Made> {
-        let mut asks = false;
-        super::walk::walk_expr(e, &mut |e| asks |= matches!(e.kind, ExprKind::Try(_)));
-        if !asks {
-            return Vec::new();
+    // What a body gives at its end, and what it ends with before, none when it never does.
+    fn body(&mut self, body: &Expr, names: &Names) -> (Made, Option<Made>) {
+        let ends: HashSet<u32> = leaving(body).into_iter().map(|e| e.id).collect();
+        let never = ends.is_empty();
+        let around = (std::mem::replace(&mut self.leaving, ends), std::mem::take(&mut self.ends));
+        let made = self.made(body, names);
+        self.leaving = around.0;
+        let ended = std::mem::replace(&mut self.ends, around.1);
+        (made, (!never).then_some(ended))
+    }
+
+    // All that a body gives, at its end or before.
+    fn gives(&mut self, body: &Expr, names: &Names) -> Made {
+        match self.body(body, names) {
+            (made, Some(ended)) => Made::of([made, ended]),
+            (made, None) => made,
         }
-        let before = std::mem::take(&mut self.ends);
-        self.made(e, names);
-        std::mem::replace(&mut self.ends, before)
     }
 
     fn stmt(&mut self, stmt: &Stmt, names: &mut Names, does: &mut Does) {
         for e in super::walk::stmt_exprs(stmt) {
-            let ends = self.ended(e, names);
-            if !ends.is_empty() {
-                let before = std::mem::take(&mut does.gives);
-                does.gives = Made::of(std::iter::once(before).chain(ends));
+            if let (_, Some(ended)) = self.body(e, names) {
+                does.gives = Made::of([std::mem::take(&mut does.gives), ended]);
             }
         }
         match &stmt.kind {
@@ -268,7 +388,7 @@ impl<'a> Sent<'a> {
                     }
                     _ => self.made(expr, names),
                 };
-                names.insert(name.clone(), made);
+                names.put(name.clone(), made);
             }
             StmtKind::Call { name, args, .. } => {
                 self.call(name, args, &stmt.span, names, does);
@@ -279,11 +399,11 @@ impl<'a> Sent<'a> {
                     // The Id a row is found by, or that says whose it is, names the person, and the log keeps it.
                     for step in &path.steps {
                         if let Step::Index(i) = step {
-                            let who = self.made(i, names).from;
-                            made.from.retain(|one| !who.contains(one));
+                            let who = self.made(i, names).from();
+                            made.plain.retain(|one| !who.contains(one));
                         }
                     }
-                    does.files.extend(made.from);
+                    does.files.extend(made.from());
                 } else {
                     does.files.extend(made.filed);
                 }
@@ -291,13 +411,12 @@ impl<'a> Sent<'a> {
             StmtKind::Result(expr) => {
                 let made = self.made(expr, names);
                 let before = std::mem::take(&mut does.gives);
-                does.gives =
-                    if before.from.is_empty() && before.filed.is_empty() { made } else { Made::of([before, made]) };
+                does.gives = if before == Made::default() { made } else { Made::of([before, made]) };
             }
             StmtKind::After(after) => {
                 if after.exec.is_some() {
                     let made = Made::of(after.args.iter().map(|arg| self.made(arg, names)).collect::<Vec<_>>());
-                    does.keeps.push((made.from, Kept::Database(after.name.clone()), Some(stmt.span.clone())));
+                    does.keep(&made.from(), Kept::Database(after.name.clone()), Some(stmt.span.clone()));
                 } else {
                     self.message(&after.name, &after.args, names, does);
                 }
@@ -305,19 +424,18 @@ impl<'a> Sent<'a> {
                     self.message(&call.name, &call.args, names, does);
                 }
                 if let Some(key) = &after.key {
-                    does.keeps.push((self.made(key, names).from, Kept::Key, Some(key.span.clone())));
+                    does.keep(&self.made(key, names).from(), Kept::Key, Some(key.span.clone()));
                 }
             }
             StmtKind::Stop { name, args } => self.message(name, args, names, does),
             StmtKind::If { cond, then, els } => {
-                let mut inner = names.clone();
-                self.found_by(cond, &mut inner);
+                let (_, mut inner) = self.asked(cond, names);
                 self.block(then, &mut inner, does);
                 self.block(els, &mut names.clone(), does);
             }
             StmtKind::For { item, list, body, .. } => {
                 let mut inner = names.clone();
-                inner.insert(item.clone(), self.made(list, names).part(ITEM));
+                inner.put(item.clone(), self.made(list, names).part(ITEM));
                 self.block(body, &mut inner, does);
             }
             _ => {}
@@ -329,13 +447,13 @@ impl<'a> Sent<'a> {
         let Some(callee) = self.prog.effect(name) else { return };
         for (param, arg) in callee.params.iter().filter(|param| !param.secret).zip(args) {
             let made = self.made(arg, names);
-            does.files.extend(made.filed.iter().cloned());
+            does.files.extend(made.filed);
             if param.personal.is_some() {
-                does.files.extend(made.from);
+                does.files.extend(made.plain);
             } else {
                 // What is in a person's field of a record a message carries is sealed there.
-                let plain = made.from.difference(&made.filed).cloned().collect();
-                does.keeps.push((plain, Kept::Message(name.to_string(), param.name.clone()), Some(arg.span.clone())));
+                let at = Some(arg.span.clone());
+                does.keep(&made.plain, Kept::Message(name.to_string(), param.name.clone()), at);
             }
         }
     }
@@ -343,7 +461,7 @@ impl<'a> Sent<'a> {
     // An effect called inside this one: what it does with its parameters it does with what they were given.
     fn call(&mut self, name: &str, args: &[Expr], span: &Span, names: &Names, does: &mut Does) -> Made {
         let Some(callee) = self.prog.effect(name) else { return Made::default() };
-        let given: Names = callee
+        let given: Given = callee
             .params
             .iter()
             .filter(|param| !param.secret)
@@ -352,11 +470,11 @@ impl<'a> Sent<'a> {
             .collect();
         let inner = self.effect(name);
         for param in callee.params.iter().filter(|param| param.personal.is_some()) {
-            does.files.extend(given.get(&param.name).into_iter().flat_map(|made| made.from.iter().cloned()));
+            does.files.extend(given.get(&param.name).into_iter().flat_map(Made::from));
         }
         does.files.extend(here(&inner.files, &given));
         for (from, kept, _) in &inner.keeps {
-            does.keeps.push((here(from, &given), kept.clone(), Some(span.clone())));
+            does.keep(&here(from, &given), kept.clone(), Some(span.clone()));
         }
         given_to(&inner.gives, &given)
     }
@@ -367,80 +485,102 @@ impl<'a> Sent<'a> {
             if personal_of(self.prog, rec.as_deref(), name) == Some(true))
     }
 
-    // The names a condition finds, `name is some(n)`, for what it guards.
-    fn found_by(&mut self, cond: &Expr, names: &mut Names) {
-        match &cond.kind {
+    // What a condition is made from, and the names of what it guards, with those it finds, `name is some(n)`.
+    fn asked(&mut self, cond: &Expr, names: &Names) -> (Made, Names) {
+        let (made, inner) = match &cond.kind {
             ExprKind::Is { a, pattern } => {
+                let made = self.made(a, names);
+                let mut inner = names.clone();
                 if let Some(name) = pattern.named() {
-                    let made = self.made(a, names);
-                    names.insert(name.clone(), made);
+                    inner.put(name.clone(), made.clone());
                 }
+                (Made::of([made]), inner)
             }
             ExprKind::Binop { op, a, b } if op == "and" => {
-                self.found_by(a, names);
-                self.found_by(b, names);
+                let (one, inner) = self.asked(a, names);
+                let (other, inner) = self.asked(b, &inner);
+                (Made::of([one, other]), inner)
             }
-            _ => {}
+            _ => return (self.made(cond, names), names.clone()),
+        };
+        self.ended_by(cond, &made);
+        (made, inner)
+    }
+
+    // What an expression was made from is in what the body gives, when it says something of where that ends, and in what a
+    // loop around it changes, when it says how many turns are done whole.
+    fn ended_by(&mut self, e: &Expr, made: &Made) {
+        if self.leaving.contains(&e.id) {
+            self.ends.add(made);
+        }
+        if let Some(through) = &mut self.through {
+            through.part(e, made);
         }
     }
 
     // What a value is made from. A value of the state is the program's, and came from no one here.
     fn made(&mut self, e: &Expr, names: &Names) -> Made {
+        let made = self.of(e, names);
+        self.ended_by(e, &made);
+        made
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn of(&mut self, e: &Expr, names: &Names) -> Made {
         if waits_on(self.prog, e).is_some() {
             let root = show_expr(e).split('(').next().unwrap_or_default().to_string();
             return Made::origin(Origin { root: format!("the answer of {root}#{}", e.id), path: Vec::new() });
         }
         match &e.kind {
             ExprKind::Name(n) => names.get(n).cloned().unwrap_or_default(),
-            ExprKind::Some(a) | ExprKind::Ok(a) | ExprKind::Err(a) => self.made(a, names),
-            ExprKind::Try(a) => {
-                let made = self.made(a, names);
-                self.ends.push(made.clone());
-                made
-            }
+            ExprKind::Some(a) | ExprKind::Ok(a) | ExprKind::Err(a) | ExprKind::Try(a) => self.made(a, names),
             ExprKind::Match(one) => {
                 let of = self.made(&one.of, names);
                 let mut inner = names.clone();
-                inner.extend(one.held.clone().map(|held| (held, of)));
+                if let Some(held) = &one.held {
+                    inner.put(held.clone(), of);
+                }
                 self.made(&one.body, &inner)
             }
-            ExprKind::Field { a, name, .. } => self.made(a, names).part(name),
+            ExprKind::Field { a, name, rec, .. } => {
+                let made = self.made(a, names).part(name);
+                // What is read of a person's field is out of it.
+                if personal_of(self.prog, rec.as_deref(), name) == Some(true) { made.bare() } else { made }
+            }
             ExprKind::Index { a, i } => {
                 let (of, at) = (self.made(a, names).part(ITEM), self.made(i, names));
-                if at.from.is_empty() { of } else { Made::of([of, at]) }
+                if at == Made::default() { of } else { Made::of([of, at]) }
             }
             ExprKind::Record { name, fields } => {
+                let values: Vec<Made> = fields.iter().map(|field| self.made(&field.value, names)).collect();
                 let mut all = Vec::new();
-                for field in fields {
-                    let mut made = self.made(&field.value, names);
+                for (field, made) in fields.iter().zip(&values) {
+                    let mut made = made.clone();
                     let record = self
                         .prog
                         .record(name)
                         .and_then(|record| record.fields.iter().find(|one| one.name == field.name));
                     if let Some(subject) = record.and_then(|field| field.personal.as_ref()) {
                         // The Id that says whose the field is names the person, and the log keeps it.
-                        let who = fields.iter().find(|one| one.name == *subject);
-                        let who = who.map(|one| self.made(&one.value, names).from).unwrap_or_default();
-                        made.filed = made.from.difference(&who).cloned().collect();
+                        let who = fields.iter().position(|one| one.name == *subject);
+                        let who = who.map(|at| values[at].from()).unwrap_or_default();
+                        let (kept, filed) = made.from().into_iter().partition(|one| who.contains(one));
+                        (made.plain, made.filed) = (kept, filed);
                     }
                     all.push(made);
                 }
                 Made::of(all)
             }
             ExprKind::If { cond, then, els } => {
-                let mut inner = names.clone();
-                self.found_by(cond, &mut inner);
-                Made::of([self.made(cond, names), self.made(then, &inner), self.made(els, names)])
+                let (cond, inner) = self.asked(cond, names);
+                Made::of([cond, self.made(then, &inner), self.made(els, names)])
             }
-            ExprKind::Binop { op, a, b } if op == "and" => {
-                let mut inner = names.clone();
-                self.found_by(a, &mut inner);
-                Made::of([self.made(a, names), self.made(b, &inner)])
-            }
+            ExprKind::Is { .. } => self.asked(e, names).0,
+            ExprKind::Binop { op, .. } if op == "and" => self.asked(e, names).0,
             ExprKind::Map { list, item, init, body, where_, .. } => {
                 let of = self.made(list, names);
                 let mut inner = names.clone();
-                inner.insert(item.clone(), of.part(ITEM));
+                inner.put(item.clone(), of.part(ITEM));
                 let mut all = vec![self.made(body, &inner)];
                 // A map holds what its body makes of each item, and an aggregate what its rows were.
                 all.extend(where_.as_deref().map(|where_| self.made(where_, &inner)));
@@ -448,76 +588,176 @@ impl<'a> Sent<'a> {
                 Made::of(all)
             }
             ExprKind::Fold { list, init, acc, item, body } => {
-                let start = self.made(init, names);
+                let (of, mut carried) = (self.made(list, names), self.made(init, names));
                 let mut inner = names.clone();
-                inner.insert(item.clone(), self.made(list, names).part(ITEM));
-                inner.insert(acc.clone(), start.clone());
-                let once = self.made(body, &inner);
-                inner.insert(acc.clone(), Made::of([start.clone(), once]));
-                Made::of([start, self.made(body, &inner)])
+                inner.put(item.clone(), of.part(ITEM));
+                if let Some(known) = self.carried.get(&acc.as_ptr().addr()) {
+                    carried.add(known);
+                }
+                inner.put(acc.clone(), carried.clone());
+                while carried.add(&self.made(body, &inner)) {
+                    inner.put(acc.clone(), carried.clone());
+                }
+                self.carried.insert(acc.as_ptr().addr(), carried.clone());
+                // How many items there are is in what it carries.
+                Made::of([of, carried])
             }
             ExprKind::Call { name, args, .. } | ExprKind::Preview { name, args } if self.prog.pures.contains(name) => {
                 let Some(pure) = self.prog.pure(name) else { return Made::default() };
-                let args: Names = pure
-                    .params
-                    .iter()
-                    .zip(args)
-                    .map(|(param, arg)| (param.name.clone(), self.made(arg, names)))
-                    .collect();
-                let gives = self.pure(name);
-                given_to(&gives, &args)
+                let given: Vec<Made> = args.iter().map(|arg| self.made(arg, names)).collect();
+                let files = given.iter().any(|one| one.files);
+                let params = pure.params.iter().map(|param| param.name.clone());
+                let made = given_to(&self.pures.get(name).cloned().unwrap_or_default(), &params.zip(given).collect());
+                // What a function files is what the pure gives it, which is of what the pure was given.
+                if files { made.given_to_files() } else { made }
+            }
+            ExprKind::Apply { of, args } => {
+                let of = self.made(of, names);
+                let given = Made::of(args.iter().map(|arg| self.made(arg, names)).collect::<Vec<_>>());
+                let given = if of.files { given.given_to_files() } else { given };
+                Made::of([of, given])
+            }
+            ExprKind::Lambda(it) => {
+                let mut inner = names.clone();
+                let given = |at: usize| Origin { root: format!("{GIVEN}{}#{at}", e.id), path: Vec::new() };
+                for (at, param) in it.params.iter().enumerate() {
+                    inner.put(param.name.clone(), Made::origin(given(at)));
+                }
+                let mut made = self.gives(&it.body, &inner);
+                let is_given = |one: &Origin| (0..it.params.len()).any(|at| one.root == given(at).root);
+                made.files |= made.filed.iter().any(is_given);
+                made.plain.retain(|one| !is_given(one));
+                made.filed.retain(|one| !is_given(one));
+                Made { itself: false, ..made }
+            }
+            ExprKind::Block(lines) => {
+                let picked: HashSet<u32> = picks(lines).into_iter().map(|e| e.id).collect();
+                let outermost = self.through.is_none();
+                if outermost {
+                    self.through = Some(Through::default());
+                    loop {
+                        read(&mut Lines { sent: self, picked: &picked, made: Vec::new() }, lines, &mut names.clone());
+                        if !self.through.as_mut().is_some_and(Through::grew) {
+                            break;
+                        }
+                    }
+                }
+                let mut by = Lines { sent: self, picked: &picked, made: Vec::new() };
+                read(&mut by, lines, &mut names.clone());
+                let mut made = std::mem::take(&mut by.made);
+                if outermost {
+                    self.through = None;
+                }
+                if made.len() == 1 { made.remove(0) } else { Made::of(made) }
             }
             _ => Made::of(children(e).into_iter().map(|child| self.made(child, names)).collect::<Vec<_>>()),
         }
     }
+}
 
-    fn pure(&mut self, name: &str) -> Made {
-        if let Some(known) = self.pures.get(name) {
-            return known.clone();
+// The root of what a function is given, which no program can write.
+const GIVEN: &str = "|given|";
+
+// Lines read for what each of their values is made from, and the lines themselves from those `picked`.
+struct Lines<'l, 's, 'p> {
+    sent: &'s mut Sent<'p>,
+    picked: &'l HashSet<u32>,
+    made: Vec<Made>,
+}
+
+impl Lines<'_, '_, '_> {
+    fn picked_out(&mut self, e: &Expr, made: &Made) {
+        if self.picked.contains(&e.id) {
+            self.made.push(made.clone());
         }
-        let Some(pure) = self.prog.pure(name) else { return Made::default() };
-        if self.reading.iter().any(|one| one == name) {
-            let mut all = Made::of(pure.params.iter().map(param_of));
-            all.filed.clone_from(&all.from);
-            return all;
-        }
-        self.reading.push(name.to_string());
-        let names: Names = pure.params.iter().map(|param| (param.name.clone(), param_of(param))).collect();
-        let ends = std::mem::take(&mut self.ends);
-        let mut made = self.made(&pure.body, &names);
-        let ends = std::mem::replace(&mut self.ends, ends);
-        if !ends.is_empty() {
-            made = Made::of(std::iter::once(made).chain(ends));
-        }
-        self.reading.pop();
-        self.pures.insert(name.to_string(), made.clone());
+    }
+}
+
+impl<'e> Reads<'e> for Lines<'_, '_, '_> {
+    type From = Made;
+    type Known = Names;
+
+    fn through<R>(&mut self, ask: impl FnOnce(&mut Through<Made>) -> R) -> R {
+        ask(self.sent.through.as_mut().expect("lines are read"))
+    }
+
+    fn value(&mut self, e: &'e Expr, names: &Names) -> Made {
+        let made = self.sent.made(e, names);
+        self.picked_out(e, &made);
         made
     }
+
+    fn cond(&mut self, cond: &'e Expr, names: &Names) -> (Made, Names, Names) {
+        let (made, inner) = self.sent.asked(cond, names);
+        self.picked_out(cond, &made);
+        (made, inner, names.clone())
+    }
+
+    fn learn(&mut self, _: &mut Names, _: Names) {}
+
+    fn named(&mut self, name: &'e str, _: &'e Expr, made: Made, names: &mut Names) {
+        names.put(name.to_string(), made);
+    }
+
+    fn var(&mut self, name: &'e str, made: Made, names: &mut Names) {
+        names.put(name.to_string(), made);
+    }
+
+    fn seen(&self, _: &str, made: Made, _: &Names) -> Made {
+        made
+    }
+
+    fn item(&mut self, name: &'e str, _: &'e Expr, made: Made, names: &mut Names) {
+        names.put(name.to_string(), made.part(ITEM));
+    }
+}
+
+fn parts(from: &Origins, long: usize) -> Origins {
+    let part = |one: &Origin| Origin { root: one.root.clone(), path: one.path[..one.path.len().min(long)].to_vec() };
+    from.iter().map(part).collect()
+}
+
+fn of_few(from: &Origins) -> Origins {
+    Made { plain: from.clone(), ..Made::default() }.of_few(&mut { PATH_LONG }).plain
 }
 
 fn param_of(param: &ast::Param) -> Made {
     Made::origin(Origin { root: param.name.clone(), path: Vec::new() })
 }
 
+fn params_of<'p>(params: impl IntoIterator<Item = &'p ast::Param>) -> Names {
+    let mut names = Names::new();
+    params.into_iter().for_each(|param| names.put(param.name.clone(), param_of(param)));
+    names
+}
+
 // What origins of a body are where it was called with these values; one that is no parameter, as an answer the body
 // asked for, stays as it is.
-fn here(from: &Origins, given: &Names) -> Origins {
+fn here(from: &Origins, given: &Given) -> Origins {
     from.iter()
         .flat_map(|one| match given.get(&one.root) {
-            Some(made) => made.at(&one.path).from,
+            Some(made) => made.at(&one.path).from(),
             None => BTreeSet::from([one.clone()]),
         })
         .collect()
 }
 
-fn given_to(made: &Made, given: &Names) -> Made {
-    let mut out = Made { from: here(&made.from, given), filed: here(&made.filed, given), itself: false };
-    // What a value it was given already held in a person's field it holds still.
-    for one in &made.from {
-        if let Some(value) = given.get(&one.root) {
-            out.filed.extend(value.at(&one.path).filed);
+fn given_to(made: &Made, given: &Given) -> Made {
+    let mut out = Made { filed: here(&made.filed, given), files: made.files, ..Made::default() };
+    for one in &made.plain {
+        match given.get(&one.root) {
+            // What a value it was given already held in a person's field it holds there still.
+            Some(value) => {
+                let value = value.at(&one.path);
+                out.plain.extend(value.plain);
+                out.filed.extend(value.filed);
+                out.files |= value.files;
+            }
+            None => {
+                out.plain.insert(one.clone());
+            }
         }
     }
-    out.itself = made.itself && made.from.iter().all(|one| given.get(&one.root).is_none_or(|value| value.itself));
+    out.itself = made.itself && made.plain.iter().all(|one| given.get(&one.root).is_none_or(|value| value.itself));
     out
 }

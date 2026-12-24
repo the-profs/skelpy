@@ -270,7 +270,7 @@ impl Session {
     /// Whether a value is one a window may keep, by its size: the server closes a window that sets a larger one.
     #[must_use]
     pub fn keepable(value: &Value) -> bool {
-        codec::size(value).is_ok_and(|size| size <= WINDOW_VALUE_MOST)
+        codec::size_within(value, WINDOW_VALUE_MOST).is_some()
     }
 
     /// Whether any call is on its way.
@@ -295,7 +295,7 @@ impl Session {
         let mut size = 0;
         let held = self.changed.iter().filter_map(|name| Some((name.as_str(), self.held(name)?)));
         let kept = self.before.iter().map(|(name, value)| (name.as_str(), value)).chain(held).filter(|(_, value)| {
-            size += codec::size(value).unwrap_or(KEPT_MOST);
+            size += codec::size_within(value, KEPT_MOST).unwrap_or(KEPT_MOST);
             size <= KEPT_MOST
         });
         Value::Rec(Rec::sorted(kept.map(|(name, value)| (Arc::from(name), value.clone())).collect()))

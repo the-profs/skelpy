@@ -56,16 +56,51 @@ fn a_declassify_that_counts_another_number_is_said_by_the_diff() {
     assert!(said.contains("20 rows"), "{said}");
 }
 
+// What a pure publishes is said of the effect that calls it, however far down: it is the effect that lets it out.
+#[test]
+fn a_declassify_of_a_pure_is_said_of_the_effect_that_calls_it() {
+    let total = "declassify(sum(customers, 0) { c in c.spent }, 10)";
+    let pures = format!("pure all_spent() -> Int {{ {total} }}\npure twice() -> Int {{ all_spent() * 2 }}\n");
+    let by_a_pure = folder("pure", &(pures.clone() + &TOTALS.replace(total, "twice()")));
+    let (ok, said) = skelpy(&by_a_pure, &["map", "app.sky"]);
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("  bounds: the declassify in all_spent counts 10 rows at least\n  declassifies a value\n"),
+        "{said}"
+    );
+    let fewer = folder("pure-fewer", &(pures.replace("}, 10)", "}, 5)") + &TOTALS.replace(total, "twice()")));
+    let (ok, said) = skelpy(&fewer, &["map", "app.sky", "--diff", by_a_pure.join("app.sky").to_str().unwrap()]);
+    assert!(ok, "{said}");
+    assert!(said.contains("the declassify in all_spent counts 5 rows at least"), "{said}");
+}
+
 // A flow that says no limit, and the same that says `limit 100`, hold the same rows: no change. And one whose effect
 // says `commits 64.kib`, what it commits when it says nothing, commits the same.
 #[test]
 fn a_bound_said_as_its_default_is_no_change() {
     let app = "shared note = \"\"\neffect seed(text: Text) {\n  allow anyone\n  note <- text\n}\n";
     let before = folder("default", app);
-    let after = folder("said", &app.replace("seed(text: Text)", "seed(text: Text) commits 64.kib waits 1.s"));
+    let after =
+        folder("said", &app.replace("seed(text: Text)", "seed(text: Text) commits 64.kib waits 1.s steps 10_000_000"));
     let (ok, said) = skelpy(&after, &["map", "app.sky", "--diff", before.join("app.sky").to_str().unwrap()]);
     assert!(ok, "{said}");
     assert_eq!(said.trim(), "no change to the rules", "the effect says its defaults, which are what it had:\n{said}");
+}
+
+// The steps a call takes are a bound of its effect: a program that lets a call compute for longer changed its rules, and
+// its security report says for how long.
+#[test]
+fn the_steps_an_effect_says_are_in_its_map_and_in_the_security_report() {
+    let app = "shared note = \"\"\neffect seed(text: Text) {\n  allow anyone\n  note <- text\n}\n";
+    let before = folder("steps-default", app);
+    let after = folder("steps-said", &app.replace("seed(text: Text)", "seed(text: Text) steps 50_000_000"));
+    let (_, said) = skelpy(&after, &["map", "app.sky", "--diff", before.join("app.sky").to_str().unwrap()]);
+    assert!(said.contains("steps 50_000_000"), "{said}");
+    let (ok, said) = skelpy(&after, &["security", "app.sky"]);
+    assert!(ok, "{said}");
+    let report = std::fs::read_to_string(after.join("security/security.md")).expect("the report");
+    assert!(report.contains("computes for 50_000_000 steps at most"), "{report}");
+    assert!(report.contains("what a window reads is computed within 10_000_000 steps"), "{report}");
 }
 
 // Each rule a program makes flexible is said by the security report too: how long a gate keeps the keys it took, that

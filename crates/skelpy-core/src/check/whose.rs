@@ -2,19 +2,38 @@
 //! the person `held.owner` names, and what is made from the values of one person is that person's. Two ways to say one
 //! person are the same when the program makes them so: `people[who] is some(p)` finds the row whose `id` is `who`, and
 //! past `allow t.owner == caller` the owner is the caller.
+//!
+//! A row is known by the place it is in, and a place holds one row only as long as nothing changes what is there: the
+//! item of a loop is another row at each turn, a `var` holds what was last put in it, and a row that is written whole may
+//! be given to someone else. So what comes out of a turn is of no one a place names, unless the program says who it is,
+//! `if t.owner == who { notes = notes + [t.note] }`; what is read of a `var` that holds rows is of no one known; and a
+//! collection whose rows are written whole is from there on another place. A function reads the state when it is called,
+//! and not where it is made: one that reads a person's values of a collection written whole since is not called.
+//!
+//! What a pure gives is read once, for all its calls: of whom each value it reads is, it says by the places of what it is
+//! given, `t.owner`, and each call says where those are.
 
+use super::domain::fresh_names;
+use super::expr::makes_id;
 use super::personal::personal_of;
 use super::program::Program;
-use super::walk::children;
-use crate::syntax::ast::{Expr, ExprKind, Path, Step, Stmt, StmtKind};
+use super::pure::{comes_back, pure_fields, pure_reads, rounds};
+use super::through::{Adds, Reads, Through, leaving, picks, read};
+use super::types::{Ty, TyKind};
+use super::walk::{children, each_stmt, walk_expr};
+use crate::syntax::ast::{Expr, ExprKind, Path, Step, Stmt, StmtKind, Unop};
 use crate::syntax::show::show_expr;
-use std::collections::{BTreeSet, HashMap};
+use crate::value::tree::Tree;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::marker::PhantomData;
+use std::rc::Rc;
 
 /// The people whose values a value was made from, each by the place that names them; none when they are not known.
 pub(super) type People = Option<BTreeSet<String>>;
 
-// Where a value is, as a text one place is always written as: `tickets[id].owner`. A name an effect binds is followed by
-// `#` and the number of its binding, so two of one name are two.
+// Where a value is, as a text one place is always written as: `tickets[id].owner`. A name the program binds is followed
+// by `#` and the number of its binding, so two of one name are two.
 #[derive(Clone, Debug)]
 struct Place {
     text: String,
@@ -35,33 +54,162 @@ impl Place {
     }
 }
 
-// What a name is bound to: where it is, and whose values it was made from.
+// What a name is bound to: where it is, whose values it was made from, and the number of its binding. A `var` is in no
+// place, as it is not one value. And of a function, the collections it reads a person's values of when it is called, each
+// with the last time its rows were written whole before it was made.
 #[derive(Clone, Debug)]
 struct Held {
-    place: Place,
+    place: Option<Place>,
     people: People,
+    number: usize,
+    reads: Vec<(String, Option<usize>)>,
 }
 
-/// What is known at a place of an effect: what its names are, and which places are one person.
+// What the reading of a program goes on with, wherever it is in it: the number of each name bound, one after the other as
+// the program is read, by where the program writes the name, and by which reading of its body binds it. A line read again
+// binds the same names, and an effect called again others.
+#[derive(Debug, Default)]
+struct Reading {
+    last: usize,
+    of: HashMap<(usize, usize), usize>,
+    // What each fold was found to carry, by the number of what carries it and the last write before it: a fold inside
+    // another is read again from what is known of it, and so as often as they are deep, and not twice for each.
+    carried: HashMap<(usize, usize), People>,
+    // Of each body being read, the innermost last, the expressions that say what it gives by ending before its last line,
+    // and whose values those read so far were made from.
+    ends: Vec<(HashSet<u32>, People)>,
+}
+
+impl Reading {
+    fn next(&mut self) -> usize {
+        self.last += 1;
+        self.last
+    }
+}
+
+/// Whose values a pure gives, beside those of what it is given: each person by every place that names them, of the pure's
+/// parameters, `t#2.owner`, numbered in their order from the one after the state's, and of the state,
+/// `tickets#1[id#2].owner`.
+pub type Gives = People;
+
+/// What is known at a place of an effect: what its names are, and which places are one person. A copy of it is made at each
+/// branch, so what it holds is shared by the copies until one changes it.
 #[derive(Clone)]
 pub(super) struct Known<'a> {
     prog: &'a Program,
-    names: HashMap<String, Held>,
-    same: Vec<(String, String)>,
-    // How many names were bound, which numbers each, and which reaches into every block as it is.
-    bound: usize,
-    // How many pures the one read is inside of.
-    depth: usize,
+    names: Tree<String, Held>,
+    same: Rc<Vec<(String, String)>>,
+    // The collections whose rows were written whole, each with the number of the last time; and the places of the `Id`s
+    // made here, no row of which is there yet.
+    written: Rc<HashMap<String, usize>>,
+    unused: Rc<BTreeSet<String>>,
+    reading: Rc<RefCell<Reading>>,
+    // Which reading of a body this is, a number of its own.
+    body: usize,
+    // The `var`s of the lines being read, when lines are.
+    through: Option<Rc<RefCell<Through<People>>>>,
+    // What the pures read before this one give, when what is read is what a pure gives, whoever calls it.
+    pures: Option<Rc<RefCell<HashMap<String, Gives>>>>,
 }
 
-// How deep the pures a pure calls are read for whose values they give.
-const PURES_DEEP: usize = 4;
+/// What is known where an effect that is called begins: where each of its names is, and what `Known` says of places.
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct Facts {
+    names: BTreeMap<String, String>,
+    same: BTreeSet<(String, String)>,
+    written: BTreeMap<String, usize>,
+    unused: BTreeSet<String>,
+}
+
+/// What a condition says: whose values it was worked out from, and what is known where it holds and where it does not.
+pub(super) struct Asked<'a> {
+    pub(super) people: People,
+    pub(super) yes: Known<'a>,
+    pub(super) no: Known<'a>,
+}
+
+// Between the places that name one person, in what a pure gives; no place has one.
+const OR: char = '\u{1f}';
+
+// The number of what is no name of a body, the state, in what a pure gives: no name is bound with it.
+const STATE: usize = 1;
+
+// How many people what a pure gives is known to be of. One that goes down into what it is given, `node.next.next`, reads
+// the values of someone further at each call, and of no one known; as one that calls another twice, and it another, does.
+const PEOPLE_MANY: usize = 64;
+
+// How long a place is: one written with another twice, `rows[at][at]`, is twice as long as it.
+const PLACE_LONG: usize = 4096;
+
+impl Adds for People {
+    fn nothing() -> People {
+        Some(BTreeSet::new())
+    }
+
+    fn add(&mut self, other: &People) -> bool {
+        match (&mut *self, other) {
+            (None, _) => false,
+            (Some(_), None) => {
+                *self = None;
+                true
+            }
+            (Some(all), Some(more)) => {
+                let before = all.len();
+                all.extend(more.iter().cloned());
+                all.len() > before
+            }
+        }
+    }
+}
 
 // The people of two values together.
 fn both(a: People, b: People) -> People {
     let mut out = a?;
     out.extend(b?);
     Some(out)
+}
+
+// A place, or a person, where the names bound after a number are out of sight: someone who has no place there. No name is
+// bound with the number 0, so no place is the same.
+fn out_of(place: &str, last: usize) -> String {
+    let mut out = String::with_capacity(place.len());
+    let mut rest = place;
+    while let Some(at) = rest.find('#') {
+        let (before, after) = rest.split_at(at + 1);
+        let digits = after.find(|c: char| !c.is_ascii_digit()).unwrap_or(after.len());
+        out.push_str(before);
+        out.push_str(if number_of(&after[..digits]) > last { "0" } else { &after[..digits] });
+        rest = &after[digits..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn number_of(digits: &str) -> usize {
+    digits.parse().unwrap_or(usize::MAX)
+}
+
+// The number of the last bound of the names a place is written with.
+fn newest(place: &str) -> usize {
+    let digits = |after: &str| after.find(|c: char| !c.is_ascii_digit()).unwrap_or(after.len());
+    place.split('#').skip(1).map(|after| number_of(&after[..digits(after)])).max().unwrap_or(0)
+}
+
+// Whether a value of a kind may be a person's `Id`, or hold one.
+fn may_say_who(ty: &Ty) -> bool {
+    match &ty.kind {
+        TyKind::Id | TyKind::Rec(_) | TyKind::Any => true,
+        _ => ty.holds().into_iter().any(may_say_who),
+    }
+}
+
+// The number of a place that is a name and no more.
+fn number_of_name(place: &str) -> Option<usize> {
+    place.split_once('#').and_then(|(_, digits)| digits.parse().ok())
+}
+
+fn left_of(people: People, last: usize) -> People {
+    people.map(|people| people.iter().map(|one| out_of(one, last)).collect())
 }
 
 /// A place as a mistake names it: without the number of each binding.
@@ -81,63 +229,138 @@ pub(super) fn shown(place: &str) -> String {
 
 impl<'a> Known<'a> {
     pub(super) fn new(prog: &'a Program) -> Known<'a> {
-        Known { prog, names: HashMap::new(), same: Vec::new(), bound: 0, depth: 0 }
+        let reading = Reading { last: STATE, ..Reading::default() };
+        Known {
+            prog,
+            names: Tree::new(),
+            same: Rc::default(),
+            written: Rc::default(),
+            unused: Rc::default(),
+            reading: Rc::new(RefCell::new(reading)),
+            body: 1,
+            through: None,
+            pures: None,
+        }
     }
 
-    fn called_by(&mut self, who: &str) {
-        self.names.insert("caller".into(), Held { place: Place::of(who), people: Some(BTreeSet::new()) });
+    // What is known where another body begins, whose names are its own.
+    fn another(&self) -> Known<'a> {
+        let body = self.reading.borrow_mut().next();
+        Known { names: Tree::new(), through: None, body, ..self.clone() }
+    }
+
+    fn hold(&mut self, name: &str, place: Option<Place>, people: People, number: usize) {
+        self.names.put(name.to_string(), Held { place, people, number, reads: Vec::new() });
     }
 
     /// What is known inside an effect that this one calls, whose names are its own; a message runs as the clock.
     pub(super) fn within(&self, message: bool) -> Known<'a> {
-        let mut inner = Known { names: HashMap::new(), ..self.clone() };
+        let mut inner = self.another();
         if message {
-            inner.called_by("clock");
+            inner.hold("caller", Some(Place::of("clock")), People::nothing(), 0);
         } else if let Some(caller) = self.names.get("caller") {
-            inner.names.insert("caller".into(), caller.clone());
+            inner.names.put("caller".into(), caller.clone());
         }
         inner
     }
 
-    /// The people another place found to be one are one here too.
+    /// What another place found to hold holds here too, and the names it bound are not here.
     pub(super) fn learn(&mut self, other: Known<'a>) {
         self.same = other.same;
-        self.bound = other.bound;
+        self.written = other.written;
+        self.unused = other.unused;
     }
 
-    fn give(&mut self, name: &str, place: Option<Place>, people: People) {
-        self.bound += 1;
-        let place = place.unwrap_or_else(|| Place::of(format!("{name}#{}", self.bound)));
-        self.names.insert(name.to_string(), Held { place, people });
+    /// What a branch or a turn wrote may be written after it: no one knows whose the rows of a collection it wrote whole
+    /// are now. The collections, and the `Id`s it made a row of.
+    pub(super) fn wrote_in(&mut self, inner: &Known<'a>) -> BTreeSet<String> {
+        let mut out: BTreeSet<String> = self.unused.difference(&inner.unused).cloned().collect();
+        if !out.is_empty() {
+            Rc::make_mut(&mut self.unused).retain(|one| inner.unused.contains(one));
+        }
+        let written = inner.written.iter().filter(|(name, last)| self.written.get(*name) != Some(*last));
+        let written: Vec<String> = written.map(|(name, _)| name.clone()).collect();
+        for name in &written {
+            self.rewritten(name);
+        }
+        out.extend(written);
+        out
+    }
+
+    // The number of the binding of a name, by where the program writes it.
+    fn number(&self, name: &str) -> usize {
+        let mut reading = self.reading.borrow_mut();
+        let place = (self.body, name.as_ptr().addr());
+        if let Some(known) = reading.of.get(&place) {
+            return *known;
+        }
+        let number = reading.next();
+        reading.of.insert(place, number);
+        number
+    }
+
+    fn give(&mut self, name: &str, place: Option<Place>, people: People) -> usize {
+        let number = self.number(name);
+        let place = place.unwrap_or_else(|| Place::of(format!("{name}#{number}")));
+        self.hold(name, Some(place), people, number);
+        number
     }
 
     /// A parameter, and whose it is.
     pub(super) fn param(&mut self, name: &str) {
-        self.give(name, None, Some(BTreeSet::new()));
+        self.give(name, None, People::nothing());
+    }
+
+    /// A parameter of an effect that is called, which is where what it is given is; one that names no one and holds no
+    /// row that does, a text or a number, is a value like any other.
+    pub(super) fn param_given(&mut self, name: &str, from: &Known<'a>, given: &Expr) {
+        let place = from.place(given).filter(|_| self.names_people(given));
+        self.give(name, place, People::nothing());
+    }
+
+    // Whether a value is a person, or holds a row that may say one.
+    fn names_people(&self, e: &Expr) -> bool {
+        self.prog.types.get(&e.id).is_none_or(may_say_who)
+    }
+
+    /// What is known here, as far as it tells one reading of the effect that begins here from another.
+    pub(super) fn facts(&self) -> Facts {
+        // A name with a place of its own is the same in each reading, whatever its number is.
+        let place = |held: &Held| held.place.clone().filter(|place| number_of_name(&place.text) != Some(held.number));
+        let names = self.names.iter().filter_map(|(name, held)| Some((name.clone(), place(held)?.text)));
+        Facts {
+            names: names.collect(),
+            same: self
+                .same
+                .iter()
+                .map(|(a, b)| if a < b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) })
+                .collect(),
+            written: self.written.iter().map(|(name, last)| (name.clone(), *last)).collect(),
+            unused: BTreeSet::clone(&self.unused),
+        }
     }
 
     /// The parameters of a declaration said to be a person's, once every parameter is known.
     pub(super) fn personal_param(&mut self, name: &str, of: &str) {
-        let whose = self.names.get(of).map_or_else(|| of.to_string(), |held| held.place.text.clone());
-        if let Some(held) = self.names.get_mut(name) {
-            held.people = Some(BTreeSet::from([whose]));
+        let whose = self.names.get(of).and_then(|held| held.place.as_ref());
+        let whose = whose.map_or_else(|| of.to_string(), |place| place.text.clone());
+        if let Some(held) = self.names.get(name) {
+            let held = Held { people: Some(BTreeSet::from([whose])), ..held.clone() };
+            self.names.put(name.to_string(), held);
         }
     }
 
     /// Two places are one person from here on.
     pub(super) fn equal(&mut self, a: String, b: String) {
-        self.same.push((a, b));
+        Rc::make_mut(&mut self.same).push((a, b));
     }
 
-    /// Whether two places are one person, as far as is known here.
-    pub(super) fn one_person(&self, a: &str, b: &str) -> bool {
-        let mut reached = vec![a];
+    // Every place known to be the person one names, itself first.
+    fn all_of<'s>(&'s self, one: &'s str) -> Vec<&'s str> {
+        let mut reached = vec![one];
         let mut at = 0;
         while at < reached.len() {
-            if reached[at] == b {
-                return true;
-            }
-            for (x, y) in &self.same {
+            for (x, y) in self.same.iter() {
                 for (from, to) in [(x, y), (y, x)] {
                     if from == reached[at] && !reached.contains(&to.as_str()) {
                         reached.push(to);
@@ -146,7 +369,12 @@ impl<'a> Known<'a> {
             }
             at += 1;
         }
-        false
+        reached
+    }
+
+    /// Whether two places are one person, as far as is known here.
+    pub(super) fn one_person(&self, a: &str, b: &str) -> bool {
+        a == b || self.all_of(a).contains(&b)
     }
 
     /// Whether every one of some people is the one a place names.
@@ -160,27 +388,61 @@ impl<'a> Known<'a> {
     }
 
     fn caller(&self) -> String {
-        self.names.get("caller").map_or_else(|| "caller".to_string(), |held| held.place.text.clone())
+        let place = self.names.get("caller").and_then(|held| held.place.as_ref());
+        place.map_or_else(|| "caller".to_string(), |place| place.text.clone())
     }
 
-    // Where an expression is, none when it is no place: a value worked out.
+    // The person that places name, all of one: by the first bound of them, the last to go out of sight. In what a pure
+    // gives, by each of them: which is in sight is for its call to say.
+    fn person(&self, places: impl IntoIterator<Item = String>) -> String {
+        let mut all = BTreeSet::new();
+        for place in places {
+            all.extend(self.all_of(&place).into_iter().map(str::to_string));
+        }
+        if self.pures.is_some() {
+            return all.into_iter().collect::<Vec<_>>().join(&OR.to_string());
+        }
+        let last = |place: &String| (place.contains("#0"), newest(place));
+        all.into_iter().min_by_key(last).unwrap_or_default()
+    }
+
+    // Where a name is: one that the program binds, or one of the state, whose rows may have been written since.
+    fn root(&self, name: &str) -> Option<Place> {
+        if let Some(held) = self.names.get(name) {
+            return held.place.clone();
+        }
+        Some(self.state(name))
+    }
+
+    fn state(&self, name: &str) -> Place {
+        if self.pures.is_some() {
+            return Place::of(format!("{name}#{STATE}"));
+        }
+        Place::of(self.written.get(name).map_or_else(|| name.to_string(), |last| format!("{name}#{last}")))
+    }
+
+    // Where an expression is, none when it is no place: a value worked out, or one that changes.
     fn place(&self, e: &Expr) -> Option<Place> {
         match &e.kind {
-            ExprKind::Name(n) => {
-                Some(self.names.get(n).map_or_else(|| Place::of(n.clone()), |held| held.place.clone()))
-            }
+            ExprKind::Name(n) => self.root(n),
             ExprKind::Field { a, name, .. } => Some(self.place(a)?.field(name)),
             ExprKind::Index { a, i } => Some(self.indexed(&self.place(a)?, i)?),
             ExprKind::Some(a) | ExprKind::Ok(a) | ExprKind::Err(a) | ExprKind::Try(a) => self.place(a),
-            ExprKind::Int(_) | ExprKind::Text(_) | ExprKind::Bool(_) => Some(Place::of(show_expr(e))),
+            // A `#` is of a name, and not of a text.
+            ExprKind::Int(_) | ExprKind::Text(_) | ExprKind::Bool(_) => {
+                Some(show_expr(e)).filter(|text| !text.contains(['#', OR])).map(Place::of)
+            }
             _ => None,
         }
     }
 
     fn indexed(&self, of: &Place, i: &Expr) -> Option<Place> {
         let key = self.place(i)?.text;
+        if of.text.len() + key.len() > PLACE_LONG {
+            return None;
+        }
         // Only a list of rows is read by an Id, and the row it gives has that id.
-        let row = self.prog.types.get(&i.id).is_none_or(|t| t.kind == super::types::TyKind::Id);
+        let row = self.prog.types.get(&i.id).is_none_or(|t| t.kind == TyKind::Id);
         Some(Place { text: format!("{}[{key}]", of.text), id: row.then_some(key) })
     }
 
@@ -189,24 +451,47 @@ impl<'a> Known<'a> {
         self.place(e).map(|place| place.text)
     }
 
-    /// The person whose field a write puts a value in, from the row its path reaches and the field that names them.
-    pub(super) fn whose_field(&self, path: &Path, subject: &str) -> Option<String> {
-        let mut place = self.names.get(&path.root).map_or_else(|| Place::of(path.root.clone()), |h| h.place.clone());
+    // Where a write puts a value, without its last step.
+    fn holder(&self, path: &Path) -> Option<Place> {
+        let mut place = self.root(&path.root)?;
         for step in &path.steps[..path.steps.len().saturating_sub(1)] {
             place = match step {
                 Step::Field { name, .. } => place.field(name),
                 Step::Index(i) => self.indexed(&place, i)?,
             };
         }
-        Some(place.field(subject).text)
+        Some(place)
+    }
+
+    /// The person whose field a write puts a value in, from the row its path reaches and the field that names them.
+    pub(super) fn whose_field(&self, path: &Path, subject: &str) -> Option<String> {
+        Some(self.holder(path)?.field(subject).text)
     }
 
     /// The people whose values an expression was made from, whatever its kind says: a value that holds rows holds what
     /// their fields say, and reading one of the fields is what makes a value of theirs.
     pub(super) fn people(&self, e: &Expr) -> People {
-        let none = || Some(BTreeSet::new());
+        let people = self.made_from(e);
+        self.part(e, &people);
+        people
+    }
+
+    // A part of a value whose people were found: they are in what the body gives when it says something of where that
+    // ends, and in what a loop around it changes when it says how many turns are done whole.
+    fn part(&self, e: &Expr, people: &People) {
+        if let Some((ends, ended)) = self.reading.borrow_mut().ends.last_mut()
+            && ends.contains(&e.id)
+        {
+            ended.add(people);
+        }
+        if let Some(through) = &self.through {
+            through.borrow_mut().part(e, people);
+        }
+    }
+
+    fn made_from(&self, e: &Expr) -> People {
         match &e.kind {
-            ExprKind::Name(n) => self.names.get(n).map_or_else(none, |held| held.people.clone()),
+            ExprKind::Name(n) => self.names.get(n).map_or_else(People::nothing, |held| held.people.clone()),
             ExprKind::Field { a, name, rec, .. } => {
                 let of = self.people(a);
                 match personal_of(self.prog, rec.as_deref(), name) {
@@ -216,87 +501,185 @@ impl<'a> Known<'a> {
                     Some(true) => {
                         let record = self.prog.record(rec.as_deref()?)?;
                         let subject = record.fields.iter().find(|field| field.name == *name)?.personal.as_ref()?;
-                        both(of, Some(BTreeSet::from([self.place(a)?.field(subject).text])))
+                        let whose = self.place(a)?.field(subject).text;
+                        both(of, Some(BTreeSet::from([self.person([whose])])))
                     }
                 }
             }
             // What is published of many is no one's.
-            ExprKind::Declassify { .. } => none(),
+            ExprKind::Declassify { expr, .. } => {
+                self.people(expr);
+                People::nothing()
+            }
             ExprKind::Record { name, fields } => {
-                let mut out = none();
+                let mut out = People::nothing();
                 for field in fields {
+                    let people = self.people(&field.value);
                     // What is in a person's field of a record is what the record says it is.
                     if personal_of(self.prog, Some(name), &field.name) != Some(true) {
-                        out = both(out, self.people(&field.value));
+                        out = both(out, people);
                     }
                 }
                 out
             }
             ExprKind::If { cond, then, els } => {
-                let mut inner = self.clone();
-                inner.assume(cond);
-                both(self.people(cond), both(inner.people(then), self.people(els)))
+                let asked = self.asked(cond);
+                both(asked.people, both(asked.yes.people(then), asked.no.people(els)))
             }
             ExprKind::Match(one) => {
-                let mut inner = self.clone();
-                if let Some(held) = &one.held {
-                    inner.given(held, &one.of);
-                }
-                both(self.people(&one.of), inner.people(&one.body))
+                let (of, inner) = self.matched(one);
+                both(of, inner.people(&one.body))
             }
-            ExprKind::Binop { op, a, b } if op == "and" => {
-                let mut inner = self.clone();
-                inner.assume(a);
-                both(self.people(a), inner.people(b))
+            ExprKind::Binop { op, a, b } if op == "and" || op == "or" => {
+                let asked = self.asked(a);
+                both(asked.people, if op == "and" { asked.yes } else { asked.no }.people(b))
             }
             // Two rows compared whole are compared in what each holds of its person.
             ExprKind::Binop { op, a, b }
                 if (op == "==" || op == "!=") && self.marked(e) && !self.marked(a) && !self.marked(b) =>
             {
+                self.people(a);
+                self.people(b);
                 None
             }
             ExprKind::Map { list, item, init, body, where_, .. } => {
+                let of = self.people(list);
                 let mut inner = self.clone();
-                inner.bind(item, list);
-                let mut out = both(self.people(list), inner.people(body));
-                if let Some(init) = init {
-                    out = both(out, self.people(init));
-                }
+                let number = inner.give(item, None, of.clone());
+                let mut out = both(of, init.as_deref().map_or_else(People::nothing, |init| self.people(init)));
                 if let Some(where_) = where_ {
-                    out = both(out, inner.people(where_));
+                    let asked = inner.asked(where_);
+                    (out, inner) = (both(out, asked.people), asked.yes);
                 }
+                left_of(both(out, inner.people(body)), number - 1)
+            }
+            ExprKind::Fold { list, init, acc, item, body } => self.folding(list, init, acc, item, body).0,
+            ExprKind::Call { name, args, .. } | ExprKind::Preview { name, args } if self.prog.pures.contains(name) => {
+                let out = args.iter().map(|arg| self.people(arg)).fold(People::nothing(), both);
+                // What a pure gives that is no person's by its kind was read of no one inside it.
+                if !self.marked(e) {
+                    return out;
+                }
+                let gives = self.gives_of(name)?;
+                let places: Vec<Option<Place>> = args.iter().map(|arg| self.place(arg)).collect();
+                let person = |one: &String| self.person(one.split(OR).map(|place| self.given_at(place, &places)));
+                both(out, Some(gives.iter().map(person).collect()))
+            }
+            // What a function gives beside what it is made from when it is called: what it reads itself.
+            ExprKind::Lambda(it) => {
+                let inner = self.function(it);
+                let first = it.params.first().map_or(usize::MAX, |param| inner.number(&param.name));
+                left_of(inner.gives(&it.body), first - 1)
+            }
+            ExprKind::Block(lines) => {
+                let picked: HashSet<u32> = picks(lines).into_iter().map(|e| e.id).collect();
+                let mut out = People::nothing();
+                self.lines(lines, &mut |e, _, people| {
+                    if picked.contains(&e.id) {
+                        out.add(people);
+                    }
+                });
                 out
             }
-            ExprKind::Fold { list, init, acc, item, body } => {
-                let inner = self.folding(list, init, acc, item, body);
-                both(both(self.people(list), self.people(init)), inner.people(body))
-            }
-            ExprKind::Call { name, args, .. } | ExprKind::Preview { name, args } if self.prog.pures.contains(name) => {
-                let mut out = none();
-                for arg in args {
-                    out = both(out, self.people(arg));
-                }
-                if self.depth >= PURES_DEEP {
-                    return if self.marked(e) { None } else { out };
-                }
-                let pure = self.prog.pure(name)?;
-                let mut inner = Known { depth: self.depth + 1, names: HashMap::new(), ..self.clone() };
-                for (param, arg) in pure.params.iter().zip(args) {
-                    inner.give(&param.name, self.place(arg), self.people(arg));
-                }
-                both(out, inner.people(&pure.body))
-            }
-            _ => children(e).into_iter().fold(none(), |out, child| both(out, self.people(child))),
+            _ => children(e).into_iter().fold(People::nothing(), |out, child| both(out, self.people(child))),
         }
     }
 
-    // Inside the step of a fold: what it carries was made from the start, and from what a step makes of an item.
-    fn folding(&self, list: &Expr, init: &Expr, acc: &str, item: &str, body: &Expr) -> Known<'a> {
+    // The people of all that a body gives: its value, and what each `return` and `?` ends it with. It is read once for
+    // both, as a function inside a function would be read twice as often as the one around it.
+    fn gives(&self, body: &Expr) -> People {
+        let ends: HashSet<u32> = leaving(body).into_iter().map(|e| e.id).collect();
+        if ends.is_empty() {
+            return self.people(body);
+        }
+        self.reading.borrow_mut().ends.push((ends, People::nothing()));
+        let mut out = self.people(body);
+        let (_, ended) = self.reading.borrow_mut().ends.pop().expect("the body read");
+        out.add(&ended);
+        out
+    }
+
+    // Whose values a pure gives, beside those of what it is given.
+    fn gives_of(&self, name: &str) -> Gives {
+        if let Some(read) = &self.pures {
+            return read.borrow().get(name).cloned().flatten();
+        }
+        self.prog.pure_people.get_or_init(|| people_of_pures(self.prog)).get(name).cloned().flatten()
+    }
+
+    // A place of what a pure gives, where the pure is called: a parameter is where what it is given is, and what is in no
+    // place, and what the pure itself bound, is out of sight.
+    fn given_at(&self, place: &str, given: &[Option<Place>]) -> String {
+        let mut out = String::with_capacity(place.len());
+        let mut rest = place;
+        while let Some(at) = rest.find('#') {
+            let start = rest[..at].rfind('[').map_or(0, |open| open + 1);
+            let digits = rest[at + 1..].find(|c: char| !c.is_ascii_digit()).map_or(rest.len(), |n| at + 1 + n);
+            let (name, number) = (&rest[start..at], number_of(&rest[at + 1..digits]));
+            out.push_str(&rest[..start]);
+            rest = &rest[digits..];
+            let held = match number {
+                STATE => Some(self.state(name)),
+                _ => number.checked_sub(STATE + 1).and_then(|at| given.get(at).cloned().flatten()),
+            };
+            match held {
+                // The `id` of a row found by its key.
+                Some(Place { id: Some(id), .. })
+                    if rest.strip_prefix(".id").is_some_and(|after| !after.starts_with(in_a_name)) =>
+                {
+                    out.push_str(&id);
+                    rest = &rest[".id".len()..];
+                }
+                Some(held) if out.len() + held.text.len() <= PLACE_LONG => out.push_str(&held.text),
+                _ => {
+                    out.push_str(name);
+                    out.push_str("#0");
+                }
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    // Whose what a fold gives is, and what is known inside its step: what it carries was made from the start, and from what
+    // the steps before made of the items they read, which are not the one this step reads.
+    fn folding(&self, list: &Expr, init: &Expr, acc: &str, item: &str, body: &Expr) -> (People, Known<'a>) {
+        let (of, mut carried) = (self.people(list), self.people(init));
         let mut inner = self.clone();
-        inner.bind(item, list);
-        inner.give(acc, None, self.people(init));
-        let carried = both(self.people(init), inner.people(body));
-        inner.give(acc, None, carried);
+        let place = (self.number(acc), self.written.values().copied().max().unwrap_or(0));
+        carried.add(self.reading.borrow().carried.get(&place).unwrap_or(&People::nothing()));
+        let number = inner.carries(acc, carried.clone());
+        inner.give(item, None, of.clone());
+        while carried.add(&left_of(inner.people(body), number)) {
+            inner.carries(acc, carried.clone());
+        }
+        self.reading.borrow_mut().carried.insert(place, carried.clone());
+        (both(of, carried), inner)
+    }
+
+    // A name that holds one value after another, and so is in no place.
+    fn carries(&mut self, name: &str, people: People) -> usize {
+        let number = self.number(name);
+        self.hold(name, None, people, number);
+        number
+    }
+
+    // Inside a `match`: whose what it matches is, and what is known where its cases are.
+    fn matched(&self, one: &crate::syntax::ast::Match) -> (People, Known<'a>) {
+        let of = self.people(&one.of);
+        let mut inner = self.clone();
+        if let Some(held) = &one.held {
+            inner.given(held, &one.of, of.clone());
+        }
+        (of, inner)
+    }
+
+    // Inside a function, whose parameters are what a call gives it.
+    fn function(&self, it: &crate::syntax::ast::Lambda) -> Known<'a> {
+        let mut inner = self.clone();
+        for param in &it.params {
+            inner.param(&param.name);
+        }
         inner
     }
 
@@ -306,18 +689,111 @@ impl<'a> Known<'a> {
     }
 
     /// A name bound to a value, by a `let`.
-    pub(super) fn given(&mut self, name: &str, value: &Expr) {
-        let (place, people) = (self.place(value), self.people(value));
-        self.give(name, place, people);
-        // A record made here names its person by the value given to the field that says it.
+    pub(super) fn named(&mut self, name: &str, value: &Expr) {
+        let people = self.people(value);
+        self.given(name, value, people);
+    }
+
+    // A name bound to a value whose people are known.
+    fn given(&mut self, name: &str, value: &Expr, people: People) {
+        self.give(name, self.place(value), people);
+        if makes_id(value) {
+            let who = self.who(&Expr::new(value.span.clone(), ExprKind::Name(name.to_string())));
+            Rc::make_mut(&mut self.unused).extend(who);
+        }
+        let Some(held) = self.names.get(name).cloned() else { return };
+        if let Some(place) = &held.place {
+            self.made(place, value);
+        }
+        if self.prog.types.get(&value.id).is_some_and(|t| matches!(t.kind, TyKind::Func(..))) {
+            let reads = self.reads_when_called(value);
+            self.names.put(name.to_string(), Held { reads, ..held });
+        }
+    }
+
+    // The collections a function reads a person's values of when it is called, itself, through a pure, or through another
+    // function, each with the last time its rows were written whole.
+    fn reads_when_called(&self, function: &Expr) -> Vec<(String, Option<usize>)> {
+        let of_a_person = |name: &str| pure_fields(self.prog, name).iter().next().is_some();
+        let (mut names, mut personal, mut out) = (BTreeSet::new(), false, Vec::new());
+        walk_expr(function, &mut |e| {
+            personal |= self.marked(e);
+            match &e.kind {
+                ExprKind::Name(n) => match self.names.get(n) {
+                    Some(held) => out.extend(held.reads.iter().cloned()),
+                    None if self.prog.shared.contains(n) => {
+                        names.insert(n.clone());
+                    }
+                    None => {}
+                },
+                ExprKind::Call { name, .. } if self.prog.pures.contains(name) => {
+                    personal |= of_a_person(name);
+                    names.extend(pure_reads(self.prog, name).iter().cloned());
+                }
+                _ => {}
+            }
+        });
+        if personal {
+            out.extend(names.into_iter().map(|name| {
+                let last = self.written.get(&name).copied();
+                (name, last)
+            }));
+        }
+        out
+    }
+
+    /// The collection a function that a name holds reads a person's values of, when its rows were written whole since the
+    /// function was made: they may be of someone else now, and the function was read for whose they were.
+    pub(super) fn outdated(&self, name: &str) -> Option<&str> {
+        let held = self.names.get(name)?;
+        let since = |(name, last): &&(String, Option<usize>)| self.written.get(name).copied() != *last;
+        held.reads.iter().find(since).map(|(name, _)| name.as_str())
+    }
+
+    // A record made here names its person by the value given to the field that says it.
+    fn made(&mut self, place: &Place, value: &Expr) {
         if let ExprKind::Record { fields, .. } = &value.kind {
-            let made = self.names[name].place.clone();
             for field in fields {
                 if let Some(who) = self.who(&field.value) {
-                    self.equal(made.field(&field.name).text, who);
+                    self.equal(place.field(&field.name).text, who);
                 }
             }
         }
+    }
+
+    /// The rows of a collection may be of other people from here on.
+    pub(super) fn rewritten(&mut self, collection: &str) {
+        let number = self.reading.borrow_mut().next();
+        Rc::make_mut(&mut self.written).insert(collection.to_string(), number);
+    }
+
+    /// A value written in the state: a row written whole is of the person the value says, whoever's was there.
+    pub(super) fn wrote(&mut self, path: &Path, value: &Expr) {
+        let row = match path.steps.last() {
+            None => None,
+            Some(Step::Index(i)) => Some(i),
+            Some(Step::Field { .. }) => return,
+        };
+        let new = row.and_then(|i| self.who(i)).filter(|i| self.unused.contains(i));
+        let new = new.is_some_and(|i| Rc::make_mut(&mut self.unused).remove(&i));
+        if !new && !row.is_some_and(|i| self.keeps(path, i, value)) {
+            self.rewritten(&path.root);
+        }
+        if let Some(row) = row.and_then(|i| self.indexed(&self.holder(path)?, i)) {
+            self.made(&row, value);
+        }
+    }
+
+    // Whether a row written whole names the person that the row there does.
+    fn keeps(&self, path: &Path, i: &Expr, value: &Expr) -> bool {
+        let ExprKind::Record { name, fields } = &value.kind else { return false };
+        let Some(record) = self.prog.record(name) else { return false };
+        let Some(row) = self.holder(path).and_then(|of| self.indexed(&of, i)) else { return false };
+        let mut subjects = record.fields.iter().filter_map(|field| field.personal.as_ref());
+        subjects.all(|subject| {
+            let who = fields.iter().find(|field| field.name == *subject).and_then(|field| self.who(&field.value));
+            who.is_some_and(|who| self.one_person(&who, &row.field(subject).text))
+        })
     }
 
     /// A name bound to each item of a list, one after the other.
@@ -326,43 +802,46 @@ impl<'a> Known<'a> {
         self.give(item, None, people);
     }
 
-    /// What holds where a condition does: the names it finds, and the people it says are one.
-    pub(super) fn assume(&mut self, cond: &Expr) {
-        match &cond.kind {
+    /// What a condition says where it holds, and where it does not: the names it finds, and the people it says are one.
+    pub(super) fn asked(&self, cond: &Expr) -> Asked<'a> {
+        let (mut yes, mut no) = (self.clone(), self.clone());
+        let people = match &cond.kind {
             ExprKind::Is { a, pattern } => {
+                let people = self.people(a);
                 if let Some(name) = pattern.named() {
-                    self.given(name, a);
+                    yes.given(name, a, people.clone());
                 }
+                people
             }
             ExprKind::Binop { op, a, b } if op == "and" => {
-                self.assume(a);
-                self.assume(b);
+                let one = self.asked(a);
+                let other = one.yes.asked(b);
+                yes = other.yes;
+                both(one.people, other.people)
             }
-            ExprKind::Binop { op, a, b } if op == "==" => {
-                if let (Some(a), Some(b)) = (self.who(a), self.who(b)) {
-                    self.equal(a, b);
-                }
-            }
-            ExprKind::Unop { op: crate::syntax::ast::Unop::Not, a } => self.assume_not(a),
-            _ => {}
-        }
-    }
-
-    /// What holds where a condition does not.
-    pub(super) fn assume_not(&mut self, cond: &Expr) {
-        match &cond.kind {
             ExprKind::Binop { op, a, b } if op == "or" => {
-                self.assume_not(a);
-                self.assume_not(b);
+                let one = self.asked(a);
+                let other = one.no.asked(b);
+                no = other.no;
+                both(one.people, other.people)
             }
-            ExprKind::Binop { op, a, b } if op == "!=" => {
-                if let (Some(a), Some(b)) = (self.who(a), self.who(b)) {
-                    self.equal(a, b);
+            ExprKind::Unop { op: Unop::Not, a } => {
+                let other = self.asked(a);
+                (yes, no) = (other.no, other.yes);
+                other.people
+            }
+            ExprKind::Binop { op, a, b } if op == "==" || op == "!=" => {
+                if self.names_people(a)
+                    && let (Some(a), Some(b)) = (self.who(a), self.who(b))
+                {
+                    if op == "==" { &mut yes } else { &mut no }.equal(a, b);
                 }
+                self.people(cond)
             }
-            ExprKind::Unop { op: crate::syntax::ast::Unop::Not, a } => self.assume(a),
-            _ => {}
-        }
+            _ => self.people(cond),
+        };
+        self.part(cond, &people);
+        Asked { people, yes, no }
     }
 
     /// Each expression of one, and everything inside it, with what is known where it stands.
@@ -371,26 +850,18 @@ impl<'a> Known<'a> {
         match &e.kind {
             ExprKind::If { cond, then, els } => {
                 self.each(cond, visit);
-                let mut inner = self.clone();
-                inner.assume(cond);
-                inner.each(then, visit);
-                let mut inner = self.clone();
-                inner.assume_not(cond);
-                inner.each(els, visit);
+                let asked = self.asked(cond);
+                asked.yes.each(then, visit);
+                asked.no.each(els, visit);
             }
             ExprKind::Match(one) => {
                 self.each(&one.of, visit);
-                let mut inner = self.clone();
-                if let Some(held) = &one.held {
-                    inner.given(held, &one.of);
-                }
-                inner.each(&one.body, visit);
+                self.matched(one).1.each(&one.body, visit);
             }
-            ExprKind::Binop { op, a, b } if op == "and" => {
+            ExprKind::Binop { op, a, b } if op == "and" || op == "or" => {
                 self.each(a, visit);
-                let mut inner = self.clone();
-                inner.assume(a);
-                inner.each(b, visit);
+                let asked = self.asked(a);
+                if op == "and" { asked.yes } else { asked.no }.each(b, visit);
             }
             ExprKind::Map { list, item, init, body, where_, .. } => {
                 self.each(list, visit);
@@ -401,15 +872,17 @@ impl<'a> Known<'a> {
                 inner.bind(item, list);
                 if let Some(where_) = where_ {
                     inner.each(where_, visit);
-                    inner.assume(where_);
+                    inner = inner.asked(where_).yes;
                 }
                 inner.each(body, visit);
             }
             ExprKind::Fold { list, init, acc, item, body } => {
                 self.each(list, visit);
                 self.each(init, visit);
-                self.folding(list, init, acc, item, body).each(body, visit);
+                self.folding(list, init, acc, item, body).1.each(body, visit);
             }
+            ExprKind::Lambda(it) => self.function(it).each(&it.body, visit),
+            ExprKind::Block(lines) => self.lines(lines, &mut |e, known, _| known.each(e, visit)),
             _ => {
                 for child in children(e) {
                     self.each(child, visit);
@@ -417,6 +890,144 @@ impl<'a> Known<'a> {
             }
         }
     }
+
+    // Each value of the lines of a block, with what is known where it stands, and whose it is. The outermost lines are
+    // read until nothing more is known of what a `var` of theirs holds, and then once more to be seen.
+    fn lines<'e>(&self, lines: &'e [Stmt], seen: &mut impl FnMut(&'e Expr, &Known<'a>, &People)) {
+        let mut known = self.clone();
+        let through = if let Some(through) = &self.through {
+            Rc::clone(through)
+        } else {
+            let through = Rc::new(RefCell::new(Through::default()));
+            known.through = Some(Rc::clone(&through));
+            loop {
+                read(
+                    &mut Lines {
+                        through: &through,
+                        seen: &mut |_: &Expr, _: &Known<'a>, _: &People| {},
+                        of: PhantomData,
+                    },
+                    lines,
+                    &mut known.clone(),
+                );
+                if !through.borrow_mut().grew() {
+                    break;
+                }
+            }
+            through
+        };
+        read(&mut Lines { through: &through, seen, of: PhantomData }, lines, &mut known);
+    }
+}
+
+// Lines read for whose each of their values is.
+struct Lines<'l, 'a, S> {
+    through: &'l RefCell<Through<People>>,
+    seen: &'l mut S,
+    of: PhantomData<&'a Program>,
+}
+
+impl<'a, 'e, S: FnMut(&'e Expr, &Known<'a>, &People)> Reads<'e> for Lines<'_, 'a, S> {
+    type From = People;
+    type Known = Known<'a>;
+
+    fn through<R>(&mut self, ask: impl FnOnce(&mut Through<People>) -> R) -> R {
+        ask(&mut self.through.borrow_mut())
+    }
+
+    fn value(&mut self, e: &'e Expr, known: &Known<'a>) -> People {
+        let people = known.people(e);
+        (self.seen)(e, known, &people);
+        people
+    }
+
+    fn cond(&mut self, cond: &'e Expr, known: &Known<'a>) -> (People, Known<'a>, Known<'a>) {
+        let asked = known.asked(cond);
+        (self.seen)(cond, known, &asked.people);
+        (asked.people, asked.yes, asked.no)
+    }
+
+    fn learn(&mut self, known: &mut Known<'a>, from: Known<'a>) {
+        known.learn(from);
+    }
+
+    fn named(&mut self, name: &'e str, value: &'e Expr, people: People, known: &mut Known<'a>) {
+        known.given(name, value, people);
+    }
+
+    fn var(&mut self, name: &'e str, people: People, known: &mut Known<'a>) {
+        known.carries(name, people);
+    }
+
+    fn seen(&self, name: &str, people: People, known: &Known<'a>) -> People {
+        let number = known.names.get(name).map_or(0, |held| held.number);
+        left_of(people, number)
+    }
+
+    fn item(&mut self, name: &'e str, _: &'e Expr, people: People, known: &mut Known<'a>) {
+        known.give(name, None, people);
+    }
+}
+
+// Whether a character goes on with a name.
+fn in_a_name(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+// Whose values each pure gives, each read after those it calls, and those that call one another until nothing more is
+// known of what one of them gives.
+fn people_of_pures(prog: &Program) -> HashMap<String, Gives> {
+    let read: Rc<RefCell<HashMap<String, Gives>>> = Rc::default();
+    for round in rounds(prog) {
+        read.borrow_mut().extend(round.iter().map(|name| (name.clone(), People::nothing())));
+        loop {
+            let mut more = false;
+            for name in round {
+                let pure = prog.pure(name).expect("a pure");
+                let mut known = Known { pures: Some(Rc::clone(&read)), ..Known::new(prog) };
+                pure.params.iter().for_each(|param| known.param(&param.name));
+                // The parameters are the first names bound, in their order.
+                let gives = left_of(known.gives(&pure.body), STATE + pure.params.len());
+                let gives = gives.filter(|people| people.len() <= PEOPLE_MANY);
+                more |= read.borrow_mut().get_mut(name).expect("its round").add(&gives);
+            }
+            if !more || !comes_back(prog, round) {
+                break;
+            }
+        }
+    }
+    read.take()
+}
+
+/// The effect a statement calls, itself or for the value of a `let`.
+pub(super) fn called<'e>(prog: &Program, stmt: &'e Stmt) -> Option<&'e str> {
+    let (StmtKind::Call { name, .. } | StmtKind::Let { expr: Expr { kind: ExprKind::Call { name, .. }, .. }, .. }) =
+        &stmt.kind
+    else {
+        return None;
+    };
+    prog.effects.contains(name).then_some(name)
+}
+
+/// The collections whose rows an effect writes whole, itself or through one it calls, and so may give to someone else.
+pub(super) fn rewrites(prog: &Program, effect: &str, read: &mut BTreeSet<String>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let Some(effect) = prog.effect(effect).filter(|effect| read.insert(effect.name.clone())) else { return out };
+    let fresh = fresh_names(&effect.body);
+    each_stmt(&effect.body, &mut |stmt| {
+        if let Some(name) = called(prog, stmt) {
+            out.extend(rewrites(prog, name, read));
+        }
+        let StmtKind::Write { path, .. } = &stmt.kind else { return };
+        match path.steps.last() {
+            Some(Step::Field { .. }) => {}
+            Some(Step::Index(Expr { kind: ExprKind::Name(row), .. })) if fresh.contains(row) => {}
+            _ => {
+                out.insert(path.root.clone());
+            }
+        }
+    });
+    out
 }
 
 /// Whether statements never go past their end: the last refuses, on each way through it.

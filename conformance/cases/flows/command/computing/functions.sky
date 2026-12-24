@@ -1,0 +1,22 @@
+record Rule {
+  id: Id
+  holds: pure(Int) -> Bool
+}
+
+pure shown(n: Int) -> Text {
+  let one = |a: Int| a > n
+  "{one}"
+}
+
+pure unsaid(n: Int) -> Int {
+  let one = |a| a + n
+  one(3)
+}
+
+pure many(prices: List[Int]) -> List[Int] { prices.filter(|a, b| a > b) }
+
+pure other(prices: List[Int]) -> List[Int] { prices.filter(|price| price + 1) }
+
+effect keep(rule: pure(Int) -> Bool) {
+  allow anyone
+}

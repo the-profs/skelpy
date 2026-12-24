@@ -21,6 +21,37 @@ pub const COMMIT_BYTES: i64 = 64 << 10;
 pub const COMMIT_BYTES_LEAST: i64 = 1 << 10;
 /// The most an effect may say: one commit is one event, sent to every window it reaches.
 pub const COMMIT_BYTES_MOST: i64 = 1 << 20;
+/// The most bytes of one value a call works out and gives back, sends in a message, gives another effect or another
+/// system, or tells a window: sixteen of the largest commit, as much as a caller sends in an hour. A list doubled in a
+/// loop is soon more than any of them could read.
+pub const GIVEN_BYTES_MOST: usize = 16 << 20;
+/// The most bytes of one text, or of one value of `Bytes`, that a program works out, on the way too: as many as it may
+/// give, as a longer one could go nowhere.
+pub const TEXT_BYTES_MOST: usize = GIVEN_BYTES_MOST;
+
+/// The steps the pures and the expressions of one call of an effect take, when it says no `steps`: a turn of a loop, a
+/// call of a pure or of a function, or an item or 64 bytes that an operation reads or makes is one. A server runs one
+/// call at a time, so a loop that does not end, or one over what a caller sent, would hold every other. They take from a
+/// tenth of a second to two.
+pub const STEPS: i64 = 10_000_000;
+/// The fewest an effect may say.
+pub const STEPS_LEAST: i64 = 1_000;
+/// The most an effect may say: from one second to some twenty, in which no other call runs.
+pub const STEPS_MOST: i64 = 100_000_000;
+/// The steps of an evaluation that no effect makes, and so no header bounds: a flow, a view, an invariant, a shared's
+/// start, and what a window draws at one time.
+#[allow(clippy::cast_sign_loss)]
+pub const READ_STEPS: u64 = STEPS as u64;
+/// How many calls of pures and functions may be inside one another.
+pub const CALLS_DEEP: usize = 100_000;
+/// How many values the pures and functions being run may hold in all, their arguments, their names, and what they work
+/// out on the way: about 24 MiB.
+pub const VALUES_HELD: usize = 1 << 20;
+
+/// How many values a pure, or a line of an effect, may hold at one time as it is written: its names, and the items of a
+/// tuple, of a call, or of a text it is working out. A frame counts its places in 16 bits, and what a function holds of
+/// the names around it is there twice.
+pub const HELD_AT_ONCE: usize = 30_000;
 
 /// How long a call waits behind another for what its effect holds, in milliseconds, when the effect says no `waits`.
 pub const WAIT_MS: i64 = 1000;
@@ -163,6 +194,19 @@ pub fn written_size(bytes: i64) -> String {
     } else {
         format!("{bytes} bytes")
     }
+}
+
+/// A count as a program writes it, its digits in threes: `50_000_000`.
+#[must_use]
+pub fn written_count(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let first = (digits.len() - 1) % 3 + 1;
+    let threes = digits.as_bytes()[first..].chunks(3).map(|three| String::from_utf8_lossy(three));
+    let sign = if n < 0 { "-" } else { "" };
+    std::iter::once(std::borrow::Cow::Owned(format!("{sign}{}", &digits[..first])))
+        .chain(threes)
+        .collect::<Vec<_>>()
+        .join("_")
 }
 
 // The bounds no program sets are in step with those it sets, held when the core compiles: a call that writes all its

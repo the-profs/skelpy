@@ -32,6 +32,8 @@ pub(super) enum Takes {
     Item,
     /// A list of what a kind made of one holds.
     Items,
+    /// A function that says yes or no of each value the list holds.
+    Test,
 }
 
 /// What a method gives, of the kind it is asked of.
@@ -78,6 +80,7 @@ impl Takes {
             Takes::Key => "a key",
             Takes::Item => "a value",
             Takes::Items => "a List",
+            Takes::Test => "a function that gives a Bool",
         }
     }
 
@@ -96,6 +99,7 @@ impl Takes {
                 TyKind::Map(key, value) => Ty::of(TyKind::Tuple(vec![(**key).clone(), (**value).clone()])),
                 _ => place(0),
             }),
+            Takes::Test => Ty::func(vec![place(0).with_marks([&recv.marks])], Ty::of(TyKind::Bool)),
             Takes::Rounding | Takes::Share => return None,
         })
     }
@@ -160,8 +164,15 @@ pub(super) fn library(kind: &TyKind) -> Option<&'static [Method]> {
         ("ends_with", &[T::Text], Gives::Bool),
         ("bytes", &[], Gives::Bytes),
     ];
-    const LIST: &[Method] =
-        &[("length", &[], Gives::Int), ("first", &[], Gives::OptOfItem), ("last", &[], Gives::OptOfItem)];
+    const LIST: &[Method] = &[
+        ("length", &[], Gives::Int),
+        ("first", &[], Gives::OptOfItem),
+        ("last", &[], Gives::OptOfItem),
+        ("filter", &[T::Test], Gives::Same),
+        ("find", &[T::Test], Gives::OptOfItem),
+        ("any", &[T::Test], Gives::Bool),
+        ("all", &[T::Test], Gives::Bool),
+    ];
     const MONEY: &[Method] = &[
         ("percent", &[T::Share, T::Rounding], Gives::Same),
         ("times", &[T::Decimal, T::Rounding], Gives::Same),
@@ -278,6 +289,31 @@ pub(super) fn library(kind: &TyKind) -> Option<&'static [Method]> {
         TyKind::Set(_) => SET,
         _ => return None,
     })
+}
+
+/// The kinds whose values have a method, by their names, for one asked of a value of another kind.
+pub(super) fn kinds_with(method: &str) -> Vec<&'static str> {
+    let any = Ty::any;
+    [
+        ("Text", TyKind::Text),
+        ("List", TyKind::List(Box::new(any()))),
+        ("Money", TyKind::Money(None)),
+        ("Id", TyKind::Id),
+        ("Int", TyKind::Number(Number::Int)),
+        ("Decimal", TyKind::Number(Number::Decimal)),
+        ("Float", TyKind::Number(Number::Float)),
+        ("Time", TyKind::Time),
+        ("Duration", TyKind::Duration),
+        ("Date", TyKind::Date),
+        ("Zoned", TyKind::Zoned),
+        ("Bytes", TyKind::Bytes),
+        ("Map", TyKind::Map(Box::new(any()), Box::new(any()))),
+        ("Set", TyKind::Set(Box::new(any()))),
+    ]
+    .into_iter()
+    .filter(|(_, kind)| library(kind).is_some_and(|all| all.iter().any(|(name, _, _)| *name == method)))
+    .map(|(name, _)| name)
+    .collect()
 }
 
 /// Whether a name is a kind that is asked something itself, `Id.new()`, `u8.of(x)`, `Date.parse(text)`.

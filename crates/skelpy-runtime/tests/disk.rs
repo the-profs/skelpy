@@ -441,7 +441,7 @@ effect keep(node: Option[Node]) {
     }
     let limit = skelpy_core::value::codec::VALUE_DEPTH;
     let head = world.read("head").cloned().expect("the list");
-    assert!(!head.deeper_than(limit) && head.deeper_than(limit - 4), "{pushed} pushes");
+    assert!(head.depth() <= limit && head.depth() > limit - 4, "{pushed} pushes");
     // A call whose argument is deeper than a value may be is refused before it runs.
     let mut deep = head.clone();
     for _ in 0..4 {

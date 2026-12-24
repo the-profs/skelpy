@@ -2,7 +2,7 @@
 //! `every`, a screen's start values, and a message's `allow` to a function of the evaluator's code, and each statement
 //! to a step whose names are places in a frame, so a call reads its names without looking them up.
 
-use skelpy_core::check::effects::analyze_effect;
+use skelpy_core::check::effects::Touched;
 use skelpy_core::check::personal::{personal_locks, shortest_keep};
 use skelpy_core::check::program::{Program, QueueNeed};
 use skelpy_core::check::walk::{walk_expr, walk_item};
@@ -208,6 +208,8 @@ pub(crate) struct EffectCode {
     pub(crate) domain: Option<(usize, usize)>,
     // How many bytes its commit writes at most, and how long a call of it waits behind another.
     pub(crate) commit_bytes: usize,
+    /// How many steps a call of it takes at most.
+    pub(crate) steps: u64,
     pub(crate) wait_ms: i64,
     // The shortest time a person's field it writes, or an effect it runs writes, is kept, when one is kept for a time.
     pub(crate) keep: Option<i64>,
@@ -325,10 +327,11 @@ impl Compiled {
             sources: Vec::new(),
             window: super::flow::WindowCode::new(prog),
         };
+        let mut touched = Touched::new(prog);
         for name in prog.effects.keys() {
             let Some(effect) = prog.effect(name) else { continue };
             let at = compiled.effects.len();
-            let made = compiled.effect(prog, effect);
+            let made = compiled.effect(prog, effect, &mut touched);
             compiled.effect_at.insert(made.name.clone(), at);
             compiled.effects.push(made);
         }
@@ -390,7 +393,7 @@ impl Compiled {
         compiled
     }
 
-    fn effect(&mut self, prog: &Program, effect: &ast::Effect) -> EffectCode {
+    fn effect<'p>(&mut self, prog: &'p Program, effect: &'p ast::Effect, touched: &mut Touched<'p>) -> EffectCode {
         let mut scope = Scope::default();
         for param in &effect.params {
             scope.bind(&param.name);
@@ -401,7 +404,7 @@ impl Compiled {
         });
         let allow = allow.map(|expr| self.ex(expr, &scope));
         let body = self.block(prog, &effect.body, &mut scope, false);
-        let mut needs = analyze_effect(prog, effect).needs;
+        let mut needs = touched.of(effect).needs.clone();
         needs.extend(personal_locks(prog, effect));
         needs.extend(skelpy_core::check::domain::nested_domain_needs(prog, effect));
         // Each key once, the first of it kept, as a call takes them.
@@ -421,6 +424,7 @@ impl Compiled {
             slots: scope.max,
             needs,
             commit_bytes: usize::try_from(effect.commit_bytes()).unwrap_or(usize::MAX),
+            steps: effect.steps().unsigned_abs(),
             wait_ms: effect.wait_ms(),
             keep: shortest_keep(prog, &effect.name),
             domain: effect.domain.as_ref().and_then(|domain| {
@@ -498,6 +502,12 @@ impl Compiled {
                 | StmtKind::Derived { .. }
                 // The `if`s after it are what is run of a `match`.
                 | StmtKind::Cases { .. } => continue,
+                StmtKind::Var { .. }
+                | StmtKind::Each { .. }
+                | StmtKind::While { .. }
+                | StmtKind::Return(_)
+                | StmtKind::Break
+                | StmtKind::Continue => unreachable!("a line of a pure, which the checker keeps out of an effect"),
                 StmtKind::Let { name, expr } => match &expr.kind {
                     ExprKind::Call { name: called, args, as_, in_ } if prog.effects.contains(called) => {
                         let call = self.invoke(called, args, as_.as_ref(), in_.as_deref(), scope);

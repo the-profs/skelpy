@@ -1,11 +1,19 @@
 //! The virtual machine: it runs a function of the code on a frame of values, each name of the function and each value
-//! it works out a place in the frame, and asks the hooks and the names for what the code does not hold.
+//! it works out a place in the frame, and asks the hooks and the names for what the code does not hold. It counts what
+//! it does in steps, a turn of a loop, a call, or an item an operation walks, and stops when it has taken all it had, so
+//! no program, and nothing a program is sent, holds a server for good.
 
 use super::code::{Code, FieldCode, Func, NO_FIELD, Op, Piece, Shape as Asked, Src};
 use super::data::{self, Ask};
-use super::library::{Bin, Lib, bin, checked, chosen, library, mean, of_kind, one, order, unknown};
-use super::{Global, Hooks, Names, Stop, TEXT_MAX};
+use super::library::{
+    Bin, Lib, bin, checked, chosen, compared, depth, held_bytes, joined, library, mean, of_kind, one, order, sought,
+    step, steps_of, unknown, walked, whole,
+};
+use super::{Global, Hooks, Names, Stop};
+use crate::bounds::{CALLS_DEEP, TEXT_BYTES_MOST, VALUES_HELD};
 use crate::text;
+use crate::value::codec::VALUE_DEPTH;
+use crate::value::func::Func as Function;
 use crate::value::key::map_of;
 use crate::value::list::List;
 use crate::value::number::{Fixed, Float};
@@ -29,7 +37,13 @@ pub struct Machine {
     places: Vec<Option<(Arc<Shape>, usize)>>,
     shapes: Vec<Option<(i64, Arc<Shape>)>>,
     serial: u64,
+    // The steps the hooks gave last, and those left of them.
+    given: u64,
+    left: u64,
 }
+
+/// The most places of frames, and of calls, a machine keeps between runs: a run that went deeper gives them back.
+const KEPT: usize = 1 << 14;
 
 // What a pure goes back to when it ends: the function that called it, where that one is in its operations and in the
 // frames, and the place its value goes to.
@@ -55,13 +69,6 @@ struct At {
     func: usize,
     base: usize,
     walk: usize,
-}
-
-fn held_text(text: &str) -> Result<(), Stop> {
-    if text.len() > TEXT_MAX {
-        return Err(Stop::said("text is over the byte ceiling"));
-    }
-    Ok(())
 }
 
 impl Machine {
@@ -90,6 +97,8 @@ impl Machine {
         self.gathered.clear();
         self.walks.clear();
         self.calls.clear();
+        self.frames.shrink_to(KEPT);
+        self.calls.shrink_to(KEPT);
         if self.serial != code.serial {
             self.places.clear();
             self.shapes.clear();
@@ -102,8 +111,12 @@ impl Machine {
         // A parameter not given is none.
         self.frames.extend(args.into_iter().take(f.params));
         self.frames.resize(f.slots, Value::None);
+        self.given = hooks.steps();
+        self.left = self.given;
         let mut run = Run { code, hooks, names };
-        self.exec(&mut run, At { func, base: 0, walk: 0 }, 0)
+        let ran = self.exec(&mut run, At { func, base: 0, walk: 0 }, 0);
+        run.hooks.spent(self.given - self.left);
+        ran
     }
 
     /// The value of a condition of the code given its arguments, and, when it holds, the values of the names it binds,
@@ -176,6 +189,39 @@ impl Machine {
                 self.frames[at.base + usize::from($dst)] = value;
             }};
         }
+        // So many steps, of those left.
+        macro_rules! step {
+            ($n:expr) => {{
+                let n = $n;
+                step(&mut self.left, n)?;
+            }};
+        }
+        // Into a pure or a function, whose arguments, `n` of them, are the first places of its frame, where they were
+        // worked out; `held` puts there what it holds besides.
+        macro_rules! enter {
+            ($dst:expr, $func:expr, $first:expr, $n:expr, $held:expr) => {{
+                let callee = &code.funcs[$func];
+                step!(callee.enters);
+                if self.calls.len() >= CALLS_DEEP {
+                    return Err(Stop::said(format!("calls went deeper than {CALLS_DEEP}, one inside another")));
+                }
+                self.calls.push(Back { func: at.func, pc, base: at.base, walk: at.walk, dst: $dst });
+                let base = at.base + usize::from($first);
+                let whole = base + callee.slots;
+                if self.frames.len() < whole {
+                    if whole > VALUES_HELD {
+                        return Err(Stop::said(format!(
+                            "calls went so deep that the pures being run hold more than {VALUES_HELD} values"
+                        )));
+                    }
+                    self.frames.resize(whole, Value::None);
+                }
+                $held(self, base + usize::from($n));
+                at = At { func: $func, base, walk: self.walks.len() };
+                f = callee;
+                pc = 0;
+            }};
+        }
         // A whole number to a place, which most often holds one: it is written over, and nothing is dropped.
         macro_rules! put_int {
             ($dst:expr, $n:expr) => {{
@@ -205,16 +251,26 @@ impl Machine {
                         (Value::Int(x), Value::Int(y)) => int_bin(op, *x, *y),
                         (Value::Float(x), Value::Float(y)) => float_bin(op, *x, *y),
                         (Value::Fixed(x), Value::Fixed(y)) if x.width() == y.width() => fixed_bin(op, *x, *y),
-                        // A list put after another, which is changed where it is when nothing else holds it.
+                        // A list or a text put after another, which is changed where it is when nothing else holds it:
+                        // the other is of another place, as only the last read of one takes it.
                         (Value::List(_), Value::List(y)) if op == Bin::Add => {
-                            let y = y.clone();
+                            step!(y.len() as u64);
                             let Value::List(x) = self.own(code, at, a)? else { unreachable!("a list") };
-                            put!(dst, Value::List(x.concat(&y)));
+                            put!(dst, Value::List(x.concat(get!(b).items())));
+                            continue;
+                        }
+                        (Value::Text(_), Value::Text(_)) if op == Bin::Add => {
+                            let Value::Text(x) = self.own(code, at, a)? else { unreachable!("a text") };
+                            let Value::Text(y) = get!(b) else { unreachable!("a text") };
+                            put!(dst, joined(x, y, &mut self.left)?);
                             continue;
                         }
                         _ => None,
                     };
-                    put!(dst, if let Some(value) = value { value? } else { bin(op, get!(a), get!(b))? });
+                    put!(
+                        dst,
+                        if let Some(value) = value { value? } else { bin(op, get!(a), get!(b), &mut self.left)? }
+                    );
                 }
                 Op::UnlessBin { op, a, b, to } => {
                     let (x, y) = (get!(a), get!(b));
@@ -224,7 +280,7 @@ impl Machine {
                         (Value::Tag(x), Value::Tag(y)) if matches!(op, Bin::Eq | Bin::Ne) => {
                             (x == y) == (op == Bin::Eq)
                         }
-                        _ => bin(op, x, y)?.is_truthy(),
+                        _ => bin(op, x, y, &mut self.left)?.is_truthy(),
                     };
                     if !held {
                         pc = to as usize;
@@ -245,7 +301,7 @@ impl Machine {
                         // A forgotten value adds nothing.
                         (_, Value::Forgotten) => continue,
                         (Value::Int(x), Value::Int(y)) => checked(x.checked_add(*y), "+").map(Value::Int)?,
-                        (held, value) => bin(Bin::Add, held, value)?,
+                        (held, value) => bin(Bin::Add, held, value, &mut self.left)?,
                     };
                     self.frames[total] = sum;
                 }
@@ -258,10 +314,35 @@ impl Machine {
                 }
                 Op::Next(top) => {
                     if self.walks.last_mut().expect("a walk").advance(ask_for) {
+                        step!(1);
                         pc = top as usize;
                     } else {
                         self.walks.pop();
                     }
+                }
+                Op::UpTo { item, to, top } => {
+                    let Value::Int(to) = *get!(to) else { unreachable!("a loop over whole numbers") };
+                    if let Value::Int(n) = &mut self.frames[at.base + usize::from(item)] {
+                        // One less than another whole number at most, so the one after it is one too.
+                        *n += 1;
+                        if *n < to {
+                            step!(1);
+                            pc = top as usize;
+                        }
+                    }
+                }
+                Op::Loop(top) => {
+                    step!(1);
+                    pc = top as usize;
+                }
+                Op::Range { dst, from, to } => {
+                    let numbers = match (get!(from), get!(to)) {
+                        (Value::Int(from), Value::Int(to)) => *from..*to,
+                        (from, to) if unknown(&[from, to]) => 0..0,
+                        _ => return Err(Stop::said("a range is between whole numbers")),
+                    };
+                    step!(if numbers.is_empty() { 0 } else { numbers.end.abs_diff(numbers.start) });
+                    put!(dst, Value::List(numbers.map(Value::Int).collect()));
                 }
                 Op::Jump(to) => pc = to as usize,
                 Op::Unless { src, to } => {
@@ -302,9 +383,9 @@ impl Machine {
                 Op::BindAt { dst, held, key, to } => {
                     let (held, key) = (get!(held), get!(key));
                     let found = match held {
-                        Value::List(rows) => row_at(rows, key).cloned(),
-                        _ => match data::at(held.reveal(), key.reveal()).transpose()? {
-                            Some(Value::Some(inner)) => Some(Arc::unwrap_or_clone(inner)),
+                        Value::List(rows) => row_at(rows, key, &mut self.left)?.cloned(),
+                        _ => match at_key(held, key, &mut self.left)? {
+                            Value::Some(inner) => Some(Arc::unwrap_or_clone(inner)),
                             _ => None,
                         },
                     };
@@ -315,14 +396,12 @@ impl Machine {
                 }
                 Op::Index { dst, held, key } => {
                     let (held, key) = (get!(held), get!(key));
-                    put!(
-                        dst,
-                        match held {
-                            Value::List(rows) =>
-                                row_at(rows, key).map_or(Value::None, |row| Value::Some(Arc::new(row.clone()))),
-                            _ => data::at(held.reveal(), key.reveal()).unwrap_or(Ok(Value::None))?,
-                        }
-                    );
+                    let found = match held {
+                        Value::List(rows) => row_at(rows, key, &mut self.left)?
+                            .map_or(Value::None, |row| Value::Some(Arc::new(row.clone()))),
+                        _ => at_key(held, key, &mut self.left)?,
+                    };
+                    put!(dst, found);
                 }
                 Op::FieldOf { dst, src, field } => {
                     let held = read(&self.frames, &self.walks, &mut self.places, code, at, src)?;
@@ -338,21 +417,37 @@ impl Machine {
                     }
                 }
                 Op::Call { dst, func, first, n } => {
-                    let callee = &code.funcs[func as usize];
-                    self.calls.push(Back { func: at.func, pc, base: at.base, walk: at.walk, dst });
-                    // The arguments are the first places of the callee's frame, where they were worked out.
-                    let base = at.base + usize::from(first);
-                    let given = base + usize::from(n).min(callee.params);
-                    let whole = base + callee.slots;
-                    if self.frames.len() < whole {
-                        self.frames.resize(whole, Value::None);
+                    // A parameter not given is none.
+                    enter!(dst, func as usize, first, n, |machine: &mut Machine, given: usize| {
+                        let params = at.base + usize::from(first) + code.funcs[func as usize].params;
+                        (given..params).for_each(|missing| machine.frames[missing] = Value::None);
+                    });
+                }
+                Op::Apply { dst, func, first, n } => {
+                    let Value::Func(function) = get!(func) else {
+                        return Err(Stop::said("what is called is no function"));
+                    };
+                    let (called, held) = (function.at as usize, function.held.len());
+                    let from = at;
+                    enter!(dst, called, first, n, |machine: &mut Machine, given: usize| {
+                        // Each read again where the function is, which costs less than to hold it here.
+                        for n in 0..held {
+                            let value = match func {
+                                Src::Slot(slot) | Src::Take(slot) => &machine.frames[from.base + usize::from(slot)],
+                                Src::Const(at) => &code.consts[at as usize],
+                                other => unreachable!("a function is in a place, and not in {other:?}"),
+                            };
+                            let Value::Func(function) = value else { unreachable!("a function") };
+                            machine.frames[given + n] = function.held[n].clone();
+                        }
+                    });
+                }
+                Op::Closure { dst, func, first, n } => {
+                    let function = Function::new(func, self.take_all(at, first, n));
+                    if function.depth() > VALUE_DEPTH {
+                        return Err(Stop::said(format!("functions hold one another deeper than {VALUE_DEPTH}")));
                     }
-                    for missing in &mut self.frames[given..base + callee.params] {
-                        *missing = Value::None;
-                    }
-                    at = At { func: func as usize, base, walk: self.walks.len() };
-                    f = callee;
-                    pc = 0;
+                    put!(dst, Value::Func(Arc::new(function)));
                 }
                 Op::Return(src) => {
                     let value = self.own(code, at, src)?;
@@ -360,10 +455,14 @@ impl Machine {
                         return Ok(value);
                     }
                     let back = self.calls.pop().expect("a pure that called this one");
+                    // What it was given is held here no more, so what its caller goes on changing is its own.
+                    self.frames[at.base..at.base + f.params].fill(Value::None);
                     at = At { func: back.func, base: back.base, walk: back.walk };
                     f = &code.funcs[at.func];
                     pc = back.pc;
-                    self.frames.truncate(at.base + f.slots);
+                    // The frame of this one began inside its caller's, whose places past there held nothing, and what this
+                    // one called may have cut them off.
+                    self.frames.resize(at.base + f.slots, Value::None);
                     put!(back.dst, value);
                 }
                 Op::Gave(src) => return Err(Stop::Gave(self.own(code, at, src)?)),
@@ -380,6 +479,7 @@ impl Machine {
                     if let Lib::Data(what @ (Ask::With | Ask::Without)) = lib {
                         let recv = self.own(code, at, recv)?;
                         let recv = if let Value::Personal(_) = recv { recv.reveal().clone() } else { recv };
+                        step!(walked(&recv, lib, self.revealed(at, first, n)));
                         match data::changed(recv, what, self.revealed(at, first, n))? {
                             Some(value) => put!(dst, value),
                             None => return Err(Stop::said(&*code.strs[name as usize])),
@@ -387,22 +487,26 @@ impl Machine {
                         continue;
                     }
                     self.revealed(at, first, n);
-                    let recv = read(&self.frames, &self.walks, &mut self.places, code, at, recv)?;
+                    let recv = read(&self.frames, &self.walks, &mut self.places, code, at, recv)?.reveal();
                     let first = at.base + usize::from(first);
-                    let Some(value) = library(recv.reveal(), lib, &self.frames[first..first + usize::from(n)])? else {
+                    let args = &self.frames[first..first + usize::from(n)];
+                    step!(walked(recv, lib, args));
+                    let Some(value) = library(recv, lib, args)? else {
                         return Err(Stop::said(&*code.strs[name as usize]));
                     };
                     put!(dst, value);
                 }
                 Op::Append { dst, list, item } => {
+                    step!(1);
                     let item = self.own(code, at, item)?;
                     match self.own(code, at, list)? {
                         Value::List(items) => put!(dst, Value::List(items.pushed(item))),
-                        other => put!(dst, bin(Bin::Add, &other, &Value::List(vec![item].into()))?),
+                        other => put!(dst, bin(Bin::Add, &other, &Value::List(vec![item].into()), &mut self.left)?),
                     }
                 }
                 Op::Record { dst, at: record, first } => {
                     let made = &code.records[record as usize];
+                    step!(u64::from(made.given));
                     let version = run.hooks.version(&made.name).unwrap_or(1);
                     let shape = match &self.shapes[record as usize] {
                         Some((of, shape)) if *of == version => shape.clone(),
@@ -417,11 +521,24 @@ impl Machine {
                     let first = at.base + usize::from(first);
                     let given = &mut self.frames[first..first + usize::from(made.given)];
                     let values = made.fields.iter().map(|(_, at)| std::mem::take(&mut given[*at]));
-                    put!(dst, Value::Rec(Rec::of(shape, values)));
+                    let row = Rec::of(shape, values);
+                    // Of a kind that holds its own, how deep it nests is found from what it holds, each of which says
+                    // its own depth.
+                    if made.nests && depth(&row, &mut self.left)? > VALUE_DEPTH {
+                        return Err(Stop::said(format!("{} nests deeper than {VALUE_DEPTH}", made.name)));
+                    }
+                    put!(dst, Value::Rec(row));
                 }
-                Op::List { dst, first, n } => put!(dst, Value::List(self.take_all(at, first, n).into())),
-                Op::Tuple { dst, first, n } => put!(dst, Value::Tuple(self.take_all(at, first, n).into())),
+                Op::List { dst, first, n } => {
+                    step!(u64::from(n));
+                    put!(dst, Value::List(self.take_all(at, first, n).into()));
+                }
+                Op::Tuple { dst, first, n } => {
+                    step!(u64::from(n));
+                    put!(dst, Value::Tuple(self.take_all(at, first, n).into()));
+                }
                 Op::Entries { dst, first, n } => {
+                    step!(u64::from(n));
                     let mut all = self.take_all(at, first, n).into_iter();
                     let mut entries = Vec::with_capacity(usize::from(n / 2));
                     while let (Some(at), Some(value)) = (all.next(), all.next()) {
@@ -432,22 +549,26 @@ impl Machine {
                     }
                     put!(dst, Value::Map(map_of(entries)));
                 }
-                Op::Interp { dst, at: text } => {
-                    let mut out = String::new();
+                Op::Interp { dst, onto, at: text } => {
+                    // A text it begins with that nothing reads after it grows where it is.
+                    let mut held = 0;
+                    let mut out = if matches!((onto, get!(onto)), (Src::Take(_), Value::Text(_))) {
+                        let Value::Text(text) = self.own(code, at, onto)? else { unreachable!("a text") };
+                        held = if text.grows() { text.len() } else { 0 };
+                        text.into_string(0)
+                    } else {
+                        let mut out = String::new();
+                        show_after(&mut out, get!(onto))?;
+                        out
+                    };
                     for piece in &code.interps[text as usize] {
                         match piece {
                             Piece::Lit(lit) => out.push_str(&code.strs[*lit as usize]),
-                            Piece::Hole(src) => match get!(*src) {
-                                Value::Text(text) => out.push_str(text),
-                                Value::Int(n) => {
-                                    let _ = write!(out, "{n}");
-                                }
-                                Value::Forgotten => {}
-                                other => out.push_str(&other.show()),
-                            },
+                            Piece::Hole(src) => show_after(&mut out, get!(*src))?,
                         }
                     }
-                    held_text(&out)?;
+                    held_bytes(out.len())?;
+                    step!(steps_of(out.len() - held));
                     put!(dst, Value::text(out));
                 }
                 Op::Name { dst, global, tag } => {
@@ -485,7 +606,8 @@ impl Machine {
                             let mut form = "other";
                             if let (Some(start), Some(Value::Text(language))) = (by, counted.get("language")) {
                                 self.exec(run, at, *start)?;
-                                let shown = self.frames[at.base + usize::from(phrase.arg)].show();
+                                let mut shown = String::new();
+                                show_after(&mut shown, &self.frames[at.base + usize::from(phrase.arg)])?;
                                 form = crate::plural::form(language, &shown);
                             }
                             counted.get("forms").and_then(|forms| forms.field(form).or(forms.field("other"))).cloned()
@@ -499,7 +621,7 @@ impl Machine {
                                 Value::Int(n) => {
                                     if let Some(start) = usize::try_from(*n).ok().and_then(|n| phrase.args.get(n)) {
                                         self.exec(run, at, *start)?;
-                                        out.push_str(&self.frames[at.base + usize::from(phrase.arg)].show());
+                                        show_after(&mut out, &self.frames[at.base + usize::from(phrase.arg)])?;
                                     }
                                 }
                                 Value::Text(text) => out.push_str(text),
@@ -507,6 +629,7 @@ impl Machine {
                             }
                         }
                     }
+                    step!(steps_of(out.len()));
                     put!(dst, Value::text(out));
                     pc = phrase.after as usize;
                 }
@@ -517,6 +640,7 @@ impl Machine {
                 Op::Related { dst, at: relation, first } => {
                     let first = at.base + usize::from(first);
                     let [rows, who, row] = &self.frames[first..first + 3] else { unreachable!("three places") };
+                    step!(whole(rows));
                     put!(dst, Value::Bool(related(&code.relations[relation as usize], rows, who, row)));
                 }
                 Op::Some { dst, src } => put!(dst, Value::Some(Arc::new(self.own(code, at, src)?))),
@@ -547,10 +671,17 @@ impl Machine {
                 }
                 Op::Message { dst, name, first, n } => {
                     let args = self.take_all(at, first, n);
-                    put!(dst, run.hooks.message(&code.strs[name as usize], args, run.names)?);
+                    // Its `allow` is run by another machine, of the same steps.
+                    run.hooks.spent(self.given - self.left);
+                    self.given = self.left;
+                    let made = run.hooks.message(&code.strs[name as usize], args, run.names)?;
+                    self.left = self.left.min(run.hooks.steps());
+                    self.given = self.left;
+                    put!(dst, made);
                 }
                 Op::Least { dst, a, b, min } => {
                     let (a, b) = (get!(a).reveal(), get!(b).reveal());
+                    step!(compared(a, b));
                     // Of a forgotten value and another, the other.
                     let first = match (a, b) {
                         (Value::Forgotten, _) => false,
@@ -586,10 +717,12 @@ impl Machine {
                 Op::Verify { dst, secret, text } => {
                     let (secret, text) = (get!(secret), get!(text));
                     let Value::Text(text) = text else { return Err(Stop::said("verify takes a Text")) };
+                    step!(steps_of(text.len()));
                     put!(dst, Value::Bool(run.hooks.verify(secret, text)?));
                 }
                 Op::IdNew { dst } => put!(dst, run.hooks.id_new()?),
                 Op::IdParse { dst, src } => {
+                    step!(whole(get!(src).reveal()));
                     let id = match get!(src).reveal() {
                         Value::Text(given) => Value::id_of_hex(&text::trim(given).to_lowercase()),
                         Value::Forgotten => None,
@@ -597,8 +730,12 @@ impl Machine {
                     };
                     put!(dst, id.map_or(Value::None, |id| Value::Some(Arc::new(id))));
                 }
-                Op::OfKind { dst, kind, asks, src } => put!(dst, of_kind(kind, asks, get!(src).reveal())?),
+                Op::OfKind { dst, kind, asks, src } => {
+                    step!(whole(get!(src).reveal()));
+                    put!(dst, of_kind(kind, asks, get!(src).reveal())?);
+                }
                 Op::Make { dst, make, first, n, name } => {
+                    step!(self.revealed(at, first, n).iter().map(whole).sum::<u64>());
                     let Some(value) = data::make(make, self.revealed(at, first, n))? else {
                         return Err(Stop::said(&*code.strs[name as usize]));
                     };
@@ -622,8 +759,9 @@ impl Machine {
                     };
                     put!(dst, short);
                 }
-                Op::Contains { dst, whole, part } => {
-                    let held = match (get!(whole), get!(part)) {
+                Op::Contains { dst, whole: text, part } => {
+                    step!(whole(get!(text)) + whole(get!(part)));
+                    let held = match (get!(text), get!(part)) {
                         (Value::Text(whole), Value::Text(part)) => whole.contains(&**part),
                         (whole, part) if unknown(&[whole, part]) => false,
                         _ => return Err(Stop::said("contains expects text")),
@@ -636,6 +774,7 @@ impl Machine {
                     let Some(Value::List(names)) = recv.field("names") else {
                         return Err(Stop::said("of is not a value expression"));
                     };
+                    step!(names.len() as u64);
                     let times =
                         names.iter().filter(|item| matches!(item, Value::Text(text) if **text == *want)).count();
                     put!(dst, Value::Int(i64::try_from(times).unwrap_or(i64::MAX)));
@@ -659,7 +798,7 @@ impl Machine {
                 Op::Choose { dst, last, by } => {
                     let (rows, held) = self.gathered.pop().expect("a map gathers");
                     let by = (by != NO_FIELD).then(|| &*code.strs[by as usize]);
-                    put!(dst, chosen(&rows, &held, last, by)?);
+                    put!(dst, chosen(&rows, &held, last, by, &mut self.left)?);
                 }
                 Op::Totalled(total) => {
                     let (rows, each) = self.gathered.last().expect("a map gathers");
@@ -678,19 +817,22 @@ impl Machine {
                     let mut total = self.own(code, at, start)?;
                     let (_, each) = self.gathered.pop().expect("a map gathers");
                     for value in each.iter().filter(|value| !unknown(&[value])) {
-                        total = bin(Bin::Add, &total, value)?;
+                        total = bin(Bin::Add, &total, value, &mut self.left)?;
                     }
                     put!(dst, total);
                 }
                 Op::FieldTotal { dst, list, start, field, sum } => {
                     let list = read(&self.frames, &self.walks, &mut self.places, code, at, list)?;
                     let Value::List(rows) = list else { unreachable!("a list totalled") };
-                    let total = field_total(&mut self.places, code, rows, &code.consts[start as usize], field, sum)?;
+                    step!(rows.len() as u64);
+                    let start = &code.consts[start as usize];
+                    let total = field_total(&mut self.places, code, rows, start, field, sum, &mut self.left)?;
                     put!(dst, total);
                 }
                 Op::FieldsOf { dst, list, field } => {
                     let list = read(&self.frames, &self.walks, &mut self.places, code, at, list)?;
                     let Value::List(rows) = list else { unreachable!("a list mapped") };
+                    step!(rows.len() as u64);
                     let mut fields = Fields::new(code, field);
                     let mut each = Vec::with_capacity(rows.len());
                     for row in rows.runs().flatten() {
@@ -759,11 +901,37 @@ fn is(code: &Code, value: &Value, shape: Asked) -> bool {
 }
 
 // The row of a list at a place, or the one that answers to a key.
-fn row_at<'v>(rows: &'v List, key: &Value) -> Option<&'v Value> {
-    match key {
-        Value::Int(n) => usize::try_from(*n).ok().and_then(|at| rows.get(at)),
-        _ => rows.find(key).and_then(|slot| rows.row(slot)),
+fn row_at<'v>(rows: &'v List, key: &Value, left: &mut u64) -> Result<Option<&'v Value>, Stop> {
+    if let Value::Int(n) = key {
+        return Ok(usize::try_from(*n).ok().and_then(|at| rows.get(at)));
     }
+    let (slot, read) = rows.look_for(key);
+    step(left, sought(key, rows.len()) + read as u64)?;
+    Ok(slot.and_then(|slot| rows.row(slot)))
+}
+
+// What a map has at a key, or bytes at a place, as an `Option`.
+fn at_key(held: &Value, key: &Value, left: &mut u64) -> Result<Value, Stop> {
+    let (held, key) = (held.reveal(), key.reveal());
+    if let Value::Map(map) = held {
+        step(left, sought(key, map.len()))?;
+    }
+    data::at(held, key).unwrap_or(Ok(Value::None))
+}
+
+// A value shown after the text a hole of one is in, as far as a text may go: what was forgotten shows nothing.
+fn show_after(out: &mut String, value: &Value) -> Result<(), Stop> {
+    match value {
+        Value::Text(text) => out.push_str(text),
+        Value::Int(n) => {
+            let _ = write!(out, "{n}");
+        }
+        Value::Forgotten => {}
+        other => {
+            other.show_to(out, TEXT_BYTES_MOST);
+        }
+    }
+    held_bytes(out.len())
 }
 
 // A count of the rows whose field holds, or the sum of their field from a start.
@@ -774,6 +942,7 @@ fn field_total(
     start: &Value,
     field: u32,
     sum: bool,
+    left: &mut u64,
 ) -> Result<Value, Stop> {
     let mut fields = Fields::new(code, field);
     let mut total = start.clone();
@@ -800,7 +969,7 @@ fn field_total(
             *x = n;
             continue;
         }
-        total = bin(Bin::Add, &total, held)?;
+        total = bin(Bin::Add, &total, held, left)?;
     }
     Ok(total)
 }
@@ -995,6 +1164,7 @@ fn related(relation: &super::code::RelationCode, rows: &Value, who: &Value, give
 
 #[cfg(test)]
 mod tests {
+    use crate::bounds::TEXT_BYTES_MOST;
     use crate::check::compile::compile;
     use crate::errors::Span;
     use crate::eval::code::Code;
@@ -1179,8 +1349,12 @@ pure all(xs: List[Int]) -> Text {{
         let ItemKind::Pure(pure) = &items[0].kind else { panic!("a pure") };
         let mut code = nothing();
         let func = code.add(&pure.body, &["t"]);
-        let ran = Machine::new().run(&code, func, vec![Value::text("a".repeat(2049))], &mut NoHooks, &NoNames);
-        assert_eq!(ran, Err(Stop::said("text is over the byte ceiling")));
+        let long = |bytes: usize| {
+            let given = vec![Value::text("a".repeat(bytes))];
+            Machine::new().run(&code, func, given, &mut NoHooks, &NoNames).map(|text| text.show().len())
+        };
+        assert_eq!(long(TEXT_BYTES_MOST / 2), Ok(TEXT_BYTES_MOST));
+        assert_eq!(long(TEXT_BYTES_MOST / 2 + 1), Err(Stop::said("a Text or a Bytes is at most 16.mib")));
     }
 
     // What a body gives of each row, run in one step when it reads a field of the row and nothing else, and step by

@@ -7,6 +7,7 @@ use crate::page::Page;
 use crate::paint::Spare;
 use skelpy_client::holes::{Binding, Holes, Known, Scope};
 use skelpy_client::session::{Happened, Session};
+use skelpy_core::bounds::READ_STEPS;
 use skelpy_core::map::Map;
 use skelpy_core::value::Value;
 use std::rc::Rc;
@@ -26,6 +27,8 @@ pub struct Window {
     pub(crate) shared: Option<Rc<[Binding]>>,
     pub(crate) ops: Ops,
     pub(crate) said: Vec<String>,
+    /// The steps left to the paint, or to the gesture, whose expressions are being evaluated.
+    pub(crate) left: u64,
     /// Where a text is written before it is compared with what the page holds.
     pub(crate) scratch: String,
     pub(crate) spare: Spare,
@@ -46,6 +49,7 @@ impl Window {
             shared: None,
             ops: Ops::default(),
             said: Vec::new(),
+            left: READ_STEPS,
             scratch: String::new(),
             spare: Spare::default(),
         }
@@ -163,6 +167,7 @@ impl Window {
             caller_forgotten: session.told.forgotten,
             caller: session.env.get("caller"),
             offline: session.offline,
+            left: &mut self.left,
         };
         let scope = Scope { env: &session.env, bound: &self.bound, owns: &self.owns };
         self.holes.value(expr, &scope, &mut known, &mut self.said)
@@ -177,6 +182,7 @@ impl Window {
             caller_forgotten: session.told.forgotten,
             caller: session.env.get("caller"),
             offline: session.offline,
+            left: &mut self.left,
         };
         let scope = Scope { env: &session.env, bound: &self.bound, owns: &self.owns };
         self.holes.bound(expr, &scope, &mut known, &mut self.said)
@@ -187,6 +193,7 @@ impl Window {
         let Some(expr) = expr else { return Value::text("") };
         let outer = std::mem::replace(&mut self.bound, captured.to_vec());
         let shared = self.shared.take();
+        self.left = READ_STEPS;
         let value = self.value(expr);
         self.bound = outer;
         self.shared = shared;

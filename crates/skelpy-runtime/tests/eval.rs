@@ -28,11 +28,15 @@ impl Hooks for Server<'_> {
 // What a run gives, as the record writes it.
 fn written(result: Result<Value, Stop>) -> String {
     match result {
-        Ok(value) => format!("value {}", hex(&codec::encode(&value).expect("a value that is written"))),
+        // A function, which a pure may give, is the one value here with no bytes.
+        Ok(value) => {
+            codec::encode(&value).map_or("error a function".to_string(), |bytes| format!("value {}", hex(&bytes)))
+        }
         Err(Stop::Said(text)) => format!("error {text}"),
         Err(Stop::Halt { failure, .. }) => format!("error {failure}"),
         Err(Stop::Wait) => "error waiting".to_string(),
         Err(Stop::Gave(value)) => format!("gave {}", value.show()),
+        Err(Stop::Spent) => format!("error {}", Stop::spent()),
     }
 }
 

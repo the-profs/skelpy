@@ -1,8 +1,9 @@
 //! What a window costs, with 10 and with 100 rows of a flow on its screen, the most a flow sends: its screen first
 //! drawn from a snapshot, a patch that changes one row drawn, and a key typed in an input whose value a condition of
-//! each row reads. Each is the median of many, the window's work alone, as the page is asked to change; `cargo bench -p
-//! skelpy-web --bench window` prints each, and fails when 100 rows cost more than their bound times 10, which is how a
-//! cost that grows where it should not shows up.
+//! each row reads. Each is the median of many, the window's work alone, as the page is asked to change, and the least of
+//! a few rounds in which the two sizes take turns, so a machine that slows down for a while does not tell as a cost.
+//! `cargo bench -p skelpy-web --bench window` prints each, and fails when 100 rows cost more than their bound times 10,
+//! which is how a cost that grows where it should not shows up.
 
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::world::{Ids, World};
@@ -97,11 +98,24 @@ fn find(ops: &[u8], tag: &str) -> u32 {
         .unwrap_or_else(|| panic!("a <{tag}>"))
 }
 
+#[derive(Clone, Copy)]
 struct Costs {
     first: Duration,
     patch: Duration,
     typed: Duration,
 }
+
+impl Costs {
+    fn least(self, other: Costs) -> Costs {
+        Costs {
+            first: self.first.min(other.first),
+            patch: self.patch.min(other.patch),
+            typed: self.typed.min(other.typed),
+        }
+    }
+}
+
+const ROUNDS: usize = 5;
 
 fn measure(rows: i64, samples: usize) -> Costs {
     let mut world = world(rows);
@@ -149,8 +163,11 @@ fn measure(rows: i64, samples: usize) -> Costs {
 
 fn main() {
     let samples = std::env::var("SKELPY_BENCH_SAMPLE").ok().and_then(|n| n.parse().ok()).unwrap_or(200);
-    let small = measure(10, samples);
-    let large = measure(100, samples);
+    let round = || (measure(10, samples), measure(100, samples));
+    let (small, large) = (1..ROUNDS).fold(round(), |(small, large), _| {
+        let (few, many) = round();
+        (small.least(few), large.least(many))
+    });
     let mut failed = false;
     for (name, small, large) in [
         ("first drawn", small.first, large.first),

@@ -8,17 +8,16 @@ mod build;
 pub mod code;
 mod data;
 mod library;
+mod live;
 pub mod machine;
-mod uses;
+
+pub(crate) use build::{places, places_of};
 
 use crate::errors::Span;
 use crate::syntax::ast::SType;
 use crate::value::Value;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
-
-/// The most bytes a text may have.
-const TEXT_MAX: usize = 4096;
 
 /// Why an evaluation stopped.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +37,8 @@ pub enum Stop {
     /// A `?` of an expression of an effect found nothing to go on with, and the effect ends with what it gives back:
     /// `none`, or `err` of a mistake. One of a pure ends the pure, and stops nothing.
     Gave(Value),
+    /// It took all the steps it had (`Hooks::steps`).
+    Spent,
 }
 
 // What reads a value gives a mistake by its address, so what it gives when there is none, as most do, is small.
@@ -48,6 +49,20 @@ impl From<Box<Stop>> for Stop {
 }
 
 impl Stop {
+    /// What is said of a reading that took every step it may (`bounds::READ_STEPS`).
+    #[must_use]
+    pub fn spent() -> String {
+        format!("it takes more than {} steps", crate::bounds::written_count(crate::bounds::STEPS))
+    }
+
+    /// What is said of a text, or of bytes, too long to be made (`bounds::TEXT_BYTES_MOST`).
+    #[must_use]
+    pub fn too_long() -> String {
+        #[allow(clippy::cast_possible_wrap)]
+        let most = crate::bounds::written_size(crate::bounds::TEXT_BYTES_MOST as i64);
+        format!("a Text or a Bytes is at most {most}")
+    }
+
     /// A mistake, said.
     #[must_use]
     pub fn said(text: impl Into<String>) -> Stop {
@@ -124,6 +139,15 @@ impl Names for NoNames {
 /// What the one who runs an expression gives it besides names: a server, what an effect may do, and a window, what
 /// only it knows. Each has what an evaluation that has none of it gets.
 pub trait Hooks {
+    /// How many steps an evaluation may take now: a turn of a loop, a call of a pure or of a function, or an item of what an
+    /// operation walks is one. What an effect does in one call takes them from the same ones, which `spent` tells of.
+    fn steps(&self) -> u64 {
+        crate::bounds::READ_STEPS
+    }
+
+    /// How many steps were taken since `steps` was last asked.
+    fn spent(&mut self, _steps: u64) {}
+
     /// Whether this runs on the server, in an effect: whether it may declassify, make an identity, and reach a
     /// database, a model, a service, and a secret.
     fn server(&self) -> bool {

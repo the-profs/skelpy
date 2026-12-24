@@ -1,137 +1,52 @@
 //! What a message carries to another effect, and the crossings: a message taken once by its key, with what runs if
 //! the other side refuses it.
 
+use super::expr::makes_id;
 use super::program::Program;
-use super::walk::{any_stmt, children, conjuncts, inner_blocks, stmt_exprs};
+use super::types::{Ty, TyKind};
+use super::walk::{any_stmt, children, each_stmt, inner_blocks, values_of};
 use crate::errors::{Result, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, Stmt, StmtKind};
-use crate::syntax::show::is_held;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-#[derive(Clone, Copy)]
-enum Carried {
-    Row,
-    Record,
-    // A row a condition found, `rows[id] is some(row)`: whole it needs a message, and a field of it is a value.
-    Found,
-}
-
-fn is_collection(prog: &Program, name: &str) -> bool {
-    prog.shared_of(name).is_some_and(|shared| matches!(shared.init.kind, ExprKind::List(_)))
-}
-
-/// A message sent with a key carries no row and no record, which a message of the program says what of it leaves.
+/// A message sent with a key carries no row and no record, however the value it is given was made: a message of the
+/// program says what of one leaves. Checked once the kinds are known.
 ///
 /// # Errors
 ///
 /// The first argument of such a message that carries one.
-pub fn check_payload(effect: &ast::Effect, prog: &Program) -> Result<()> {
-    fn walk(stmts: &[Stmt], bound: &mut HashMap<String, Carried>, prog: &Program) -> Result<()> {
-        for stmt in stmts {
-            if let StmtKind::Let { name, expr } = &stmt.kind
-                && let Some(kind) = payload_kind(expr, prog, bound)
-                // What a `match` reads is a row only when it is one whole.
-                && (!is_held(name) || whole_row(expr, prog, bound))
-            {
-                bound.insert(name.clone(), kind);
-            }
-            if let StmtKind::After(after) = &stmt.kind
-                && after.key.is_some()
-            {
-                let then = after.then.iter().chain(&after.compensate).flat_map(|call| &call.args);
-                for arg in after.args.iter().chain(then) {
-                    reject_payload(arg, bound, prog)?;
-                }
-            }
-            // Each branch of an `if` binds its own names; the other blocks bind the body's.
-            let branches = matches!(stmt.kind, StmtKind::If { .. });
-            for block in inner_blocks(stmt) {
-                if branches {
-                    let mut bound = bound.clone();
-                    for part in stmt_exprs(stmt).into_iter().flat_map(conjuncts) {
-                        if let ExprKind::Is { a, pattern } = &part.kind
-                            && let Some(name) = pattern.named()
-                            && whole_row(a, prog, &bound)
-                        {
-                            bound.insert(name.clone(), Carried::Found);
-                        }
-                    }
-                    walk(block, &mut bound, prog)?;
-                } else {
-                    walk(block, bound, prog)?;
-                }
-            }
+pub fn check_payload(prog: &Program, effect: &ast::Effect) -> Result<()> {
+    let mut found = Ok(());
+    each_stmt(&effect.body, &mut |stmt| {
+        let StmtKind::After(after) = &stmt.kind else { return };
+        if after.key.is_none() || found.is_err() {
+            return;
         }
-        Ok(())
-    }
-    walk(&effect.body, &mut HashMap::new(), prog)
+        let then = after.then.iter().chain(&after.compensate).flat_map(|call| &call.args);
+        found = after.args.iter().chain(then).try_for_each(|arg| carries_none(prog, arg));
+    });
+    found
 }
 
-// Whether an expression is a row of a collection that may be missing, and not a part of one: `rows[id]`, or what a
-// `match` reads of it.
-fn whole_row(expr: &Expr, prog: &Program, bound: &HashMap<String, Carried>) -> bool {
-    match &expr.kind {
-        ExprKind::Index { a, .. } => matches!(&a.kind, ExprKind::Name(n) if is_collection(prog, n)),
-        ExprKind::Name(n) => is_held(n) && bound.contains_key(n),
-        _ => false,
+// What an expression gives holds no record; what is said is the part of it that does.
+fn carries_none(prog: &Program, e: &Expr) -> Result<()> {
+    fn holds(prog: &Program, ty: &Ty) -> bool {
+        matches!(&ty.kind, TyKind::Rec(name) if prog.records.contains(name))
+            || ty.holds().into_iter().any(|of| holds(prog, of))
     }
-}
-
-fn payload_kind(expr: &Expr, prog: &Program, bound: &HashMap<String, Carried>) -> Option<Carried> {
-    match &expr.kind {
-        ExprKind::Record { .. } => Some(Carried::Record),
-        ExprKind::Field { a, .. } if carries_row(a, prog, bound) => Some(Carried::Row),
-        ExprKind::Index { a, .. } if matches!(&a.kind, ExprKind::Name(n) if is_collection(prog, n)) => {
-            Some(Carried::Row)
-        }
-        ExprKind::Name(n) => bound.get(n).copied(),
-        _ => None,
+    if !prog.types.get(&e.id).is_some_and(|ty| holds(prog, ty)) {
+        return Ok(());
     }
-}
-
-fn carries_row(expr: &Expr, prog: &Program, bound: &HashMap<String, Carried>) -> bool {
-    match &expr.kind {
-        ExprKind::Call { name, .. } if prog.messages.contains(name) => false,
-        ExprKind::Index { a, .. } if matches!(&a.kind, ExprKind::Name(n) if is_collection(prog, n)) => true,
-        ExprKind::Field { a, .. } if matches!(&a.kind, ExprKind::Name(n) if matches!(bound.get(n), Some(Carried::Found))) => {
-            false
-        }
-        ExprKind::Field { a, .. } => carries_row(a, prog, bound),
-        ExprKind::Name(n) => bound.contains_key(n),
-        _ => false,
-    }
-}
-
-fn reject_payload(expr: &Expr, bound: &HashMap<String, Carried>, prog: &Program) -> Result<()> {
-    if let ExprKind::Call { name, .. } = &expr.kind {
-        if prog.messages.contains(name) {
-            return Ok(());
-        }
-        if prog.views.contains(name) {
-            return fail(&expr.span, format!("{name} is a view, not a message"));
-        }
-    }
-    if matches!(expr.kind, ExprKind::Record { .. }) {
-        return fail(&expr.span, "a record needs a message");
-    }
-    if carries_row(expr, prog, bound) {
-        return fail(&expr.span, "a row needs a message");
-    }
-    // What holds others is refused for what it holds, and so is what a method puts in one, `rows.with(id, row)`.
-    match &expr.kind {
-        ExprKind::List(_) | ExprKind::Tuple(_) | ExprKind::Entries(_) => {
-            for item in children(expr) {
-                reject_payload(item, bound, prog)?;
-            }
-        }
-        ExprKind::Method { args, .. } => {
-            for arg in args {
-                reject_payload(arg, bound, prog)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
+    let parts: Vec<&Expr> = match &e.kind {
+        ExprKind::Record { .. } => return fail(&e.span, "a record needs a message"),
+        ExprKind::Block(lines) => values_of(lines),
+        ExprKind::If { then, els, .. } => vec![then, els],
+        ExprKind::Match(one) => vec![&one.body],
+        ExprKind::List(_) | ExprKind::Tuple(_) | ExprKind::Entries(_) | ExprKind::Some(_) => children(e),
+        _ => Vec::new(),
+    };
+    parts.into_iter().try_for_each(|part| carries_none(prog, part))?;
+    fail(&e.span, "a row needs a message")
 }
 
 /// A message taken once names a key, and one that may be refused names what runs then; a key names one intention.
@@ -231,10 +146,7 @@ pub fn check_crossings(effect: &ast::Effect, prog: &Program) -> Result<()> {
 // delivery that is repeated carries the same key.
 fn fresh_id(stmts: &[Stmt], name: &str) -> bool {
     any_stmt(stmts, &|stmt| match &stmt.kind {
-        StmtKind::Let { name: bound, expr } => {
-            bound == name
-                && matches!(&expr.kind, ExprKind::Method { recv, name, args, .. } if name == "new" && args.is_empty() && matches!(&recv.kind, ExprKind::Name(n) if n == "Id"))
-        }
+        StmtKind::Let { name: bound, expr } => bound == name && makes_id(expr),
         _ => false,
     })
 }

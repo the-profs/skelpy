@@ -1,0 +1,30 @@
+record Ticket {
+  id: Id
+  owner: Id
+  teacher: Id
+  personal note of owner: Text
+  mark: Int
+  days: Int
+}
+
+export shared tickets: List[Ticket] = []
+
+view Row(Ticket) {
+  allow anyone
+  id
+  owner
+  teacher
+  days
+  note
+  mark to teacher
+}
+
+export flow rows(tickets) as Row
+
+export pure doubled(days: Int) -> Int { days * 2 }
+
+effect add(personal note of caller: Text, teacher: Id) {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, teacher: teacher, note: note, mark: 3, days: 0 }
+}

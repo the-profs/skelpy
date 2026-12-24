@@ -107,11 +107,11 @@ impl Thrown {
         Thrown::Halt { failure: failure.to_string(), detail: None }
     }
 
-    /// What it says.
+    /// What it says, to who runs the program: of a failure, why.
     #[must_use]
     pub fn said(&self) -> &str {
         match self {
-            Thrown::Halt { failure, .. } => failure,
+            Thrown::Halt { failure, detail } => detail.as_ref().unwrap_or(failure),
             Thrown::Reject(text) | Thrown::Error(text) => text,
             Thrown::Wait => "waiting",
             Thrown::Gave(_) => "ended by a ?",
@@ -126,13 +126,14 @@ impl From<Stop> for Thrown {
             Stop::Halt { failure, detail } => Thrown::Halt { failure, detail },
             Stop::Wait => Thrown::Wait,
             Stop::Gave(value) => Thrown::Gave(value),
+            Stop::Spent => Thrown::Error(Stop::spent()),
         }
     }
 }
 
 /// What a call keeps while it runs, put aside for a call it makes and put back after: the shared names it read, what
 /// it sends, what `declassify` let out, the people it forgets, the people whose values it writes, sends, or gives back,
-/// what it gives back, and the key of the gate it came through.
+/// what it gives back, the key of the gate it came through, and the steps it has left.
 #[derive(Default)]
 pub(crate) struct Turn {
     reads_on: bool,
@@ -147,6 +148,22 @@ pub(crate) struct Turn {
     gate_key: String,
     forced_gate_key: String,
     forced_then: Option<Value>,
+    // While its effect computes. What is read outside a call, and to tell the windows of one, has steps of its own.
+    steps: Option<Steps>,
+}
+
+/// The steps of a call, which its `allow`, its lines, and the effects it calls take from (`bounds::STEPS`).
+struct Steps {
+    // The effect called, and how many it says a call of it takes.
+    of: Arc<str>,
+    given: u64,
+    left: u64,
+}
+
+impl Steps {
+    fn new(code: &compile::EffectCode) -> Steps {
+        Steps { of: code.name.clone(), given: code.steps, left: code.steps }
+    }
 }
 
 /// A thing a window is told when the call that tells it commits.

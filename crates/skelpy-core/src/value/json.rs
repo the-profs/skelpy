@@ -74,7 +74,7 @@ pub fn json_of(value: &Value, personal: &mut impl FnMut(&Value) -> Json) -> Json
         Value::Rec(rec) => {
             Json::Object(rec.iter().map(|(key, item)| (key.to_string(), json_of(item, personal))).collect())
         }
-        Value::None => Json::Null,
+        Value::None | Value::Func(_) => Json::Null,
         Value::Some(inner) => json_of(inner, personal),
         // Which of the two it is said by the name, as the program writes it: `{"ok":3}`, `{"err":"SoldOut"}`.
         Value::Ok(inner) => Json::Object(vec![("ok".to_string(), json_of(inner, personal))]),

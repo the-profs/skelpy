@@ -15,9 +15,8 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
 const SMALL: usize = 32;
 
 /// What a row answers to, as the index keeps it: a hash of an `Id`, a number, a time, a text, an amount, a truth, or a tag,
-/// each of a kind of its own, so the text `"7"` and the number 7 are two keys. Two keys may share a hash: what the index
-/// finds is read back and compared with the key, and a list whose index cannot tell two rows apart is read row by row,
-/// so a hash only says where to look.
+/// each of a kind of its own, so the text `"7"` and the number 7 are two keys. Two keys may share a hash, so a hash only
+/// says where to look: each row the index has under it is read back and compared with the key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RowKey(u64);
 
@@ -85,12 +84,8 @@ pub fn same_row(row: &Value, key: &Value) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Slot(u64);
 
-// Each key's row, the first of the key; `twins` when two rows answer to one key, and a row is then found row by row.
-#[derive(Clone, Debug)]
-struct Index {
-    keys: Tree<RowKey, u64>,
-    twins: bool,
-}
+// Every row by its key and its number, so the rows of one key are one after another in their order.
+type Index = Tree<(RowKey, u64), ()>;
 
 // The rows by what a field of theirs holds, each key's rows by their number: a row whose field is not one key, or that
 // has no such field, is under none, and is one a reader tests itself.
@@ -540,27 +535,40 @@ impl List {
             return None;
         }
         Some(self.0.index.get_or_init(|| {
-            let mut twins = false;
-            let mut keys: Vec<(RowKey, u64)> = Vec::new();
-            for (number, row) in &self.0.rows {
-                if let Some(key) = RowKey::of_row(row) {
-                    keys.push((key, *number));
+            let keyed = |(number, row): (&u64, &Value)| Some((RowKey::of_row(row)?, *number));
+            let mut keys: Vec<(RowKey, u64)> = self.0.rows.iter().filter_map(keyed).collect();
+            keys.sort_unstable();
+            Tree::from_sorted(keys.into_iter().map(|key| (key, ())))
+        }))
+    }
+
+    // The rows an index has under a key that answer to it, in their order.
+    fn under<'a>(&'a self, index: &'a Index, wanted: RowKey, key: &'a Value) -> impl Iterator<Item = Slot> + 'a {
+        let mut from = 0;
+        std::iter::from_fn(move || {
+            loop {
+                let ((held, number), ()) = index.from(&(wanted, from))?;
+                if *held != wanted {
+                    return None;
+                }
+                from = number + 1;
+                if self.0.rows.get(number).is_some_and(|row| same_row(row, key)) {
+                    return Some(Slot(*number));
                 }
             }
-            // The first row of each key, by its number: a sort that keeps the order of rows of one key.
-            keys.sort_by_key(|entry| entry.0);
-            keys.dedup_by(|later, first| {
-                let same = later.0 == first.0;
-                twins |= same;
-                same
-            });
-            Index { keys: Tree::from_sorted(keys), twins }
-        }))
+        })
     }
 
     /// The first row that answers to a key.
     #[must_use]
     pub fn find(&self, key: &Value) -> Option<Slot> {
+        self.find_by(key, false).0
+    }
+
+    /// The first row that answers to a key, and how many rows were read to find it: those before it of a list with no
+    /// index yet, every one when the index is made, and none when it says where the row is.
+    #[must_use]
+    pub fn look_for(&self, key: &Value) -> (Option<Slot>, usize) {
         self.find_by(key, false)
     }
 
@@ -568,33 +576,27 @@ impl List {
     /// is written is indexed at once, and every list written after it is too.
     #[must_use]
     pub fn find_to_write(&self, key: &Value) -> Option<Slot> {
-        self.find_by(key, true)
+        self.find_by(key, true).0
     }
 
-    fn find_by(&self, key: &Value, write: bool) -> Option<Slot> {
-        let scan = || self.0.rows.iter().find(|(_, row)| same_row(row, key)).map(|(number, _)| Slot(*number));
-        let Some(wanted) = RowKey::of(key) else { return scan() };
-        match self.index(write) {
-            Some(index) if !index.twins => {
-                let number = *index.keys.get(&wanted)?;
-                // The index only says where to look; what is there is read back and compared with the key.
-                match self.0.rows.get(&number) {
-                    Some(row) if same_row(row, key) => Some(Slot(number)),
-                    _ => scan(),
-                }
-            }
-            _ => scan(),
+    fn find_by(&self, key: &Value, write: bool) -> (Option<Slot>, usize) {
+        let made = self.0.index.get().is_some();
+        if let Some(wanted) = RowKey::of(key)
+            && let Some(index) = self.index(write)
+        {
+            return (self.under(index, wanted, key).next(), if made { 0 } else { self.len() });
         }
+        let at = self.0.rows.iter().position(|(_, row)| same_row(row, key));
+        (at.and_then(|at| self.slot_at(at)), at.map_or(self.len(), |at| at + 1))
     }
 
-    /// Every row that answers to a key, in their order: through the index when no two rows share a key there.
+    /// Every row that answers to a key, in their order.
     #[must_use]
     pub fn find_all(&self, key: &Value) -> Vec<Slot> {
-        if RowKey::of(key).is_some()
+        if let Some(wanted) = RowKey::of(key)
             && let Some(index) = self.index(true)
-            && !index.twins
         {
-            return self.find(key).into_iter().collect();
+            return self.under(index, wanted, key).collect();
         }
         self.0.rows.iter().filter(|(_, row)| same_row(row, key)).map(|(number, _)| Slot(*number)).collect()
     }
@@ -625,26 +627,8 @@ impl List {
         if gone.is_some() && gone == came {
             return Some(index.clone());
         }
-        let mut keys = index.keys.clone();
-        let mut twins = index.twins;
-        if let Some(key) = gone
-            && keys.get(&key) == Some(&number)
-        {
-            keys = keys.remove(&key);
-        }
-        if let Some(key) = came {
-            match keys.get(&key) {
-                Some(held) if *held < number => twins = true,
-                Some(held) if *held == number => {}
-                // A row put in before the first of its key takes its place in the index, which then has twins.
-                Some(_) => {
-                    twins = true;
-                    keys = keys.insert(key, number);
-                }
-                None => keys = keys.insert(key, number),
-            }
-        }
-        Some(Index { keys, twins })
+        let left = gone.map_or_else(|| index.clone(), |key| index.remove(&(key, number)));
+        Some(came.map_or_else(|| left.clone(), |key| left.insert((key, number), ())))
     }
 
     /// The list with a value after its last.
@@ -654,15 +638,20 @@ impl List {
         self.with_row(number, None, Some(value))
     }
 
-    /// This list with a value after its last, as `push` makes one: one nothing else holds, and that no index was made
-    /// of, is changed where it is, so a list built one value after another copies nothing.
+    /// This list with a value after its last, as `push` makes one: one nothing else holds, and that no index of a field
+    /// or of an order was made of, is changed where it is with its index, so a list built one value after another copies
+    /// nothing.
     #[must_use]
     pub fn pushed(mut self, value: Value) -> List {
-        let plain = Arc::get_mut(&mut self.0).filter(|inner| {
-            inner.index.get().is_none() && inner.fields.get().is_none() && inner.orders.get().is_none()
-        });
+        let plain =
+            Arc::get_mut(&mut self.0).filter(|inner| inner.fields.get().is_none() && inner.orders.get().is_none());
         let Some(inner) = plain else { return self.push(value) };
         let number = inner.rows.last().map_or(0, |(number, _)| number + 1);
+        if let Some(index) = inner.index.get_mut()
+            && let Some(key) = RowKey::of_row(&value)
+        {
+            index.put((key, number), ());
+        }
         inner.rows.put(number, value);
         self
     }
@@ -700,8 +689,9 @@ impl List {
         if self.is_empty() {
             return other.clone();
         }
-        // A list with an index carries it through each value put, which costs more than a copy of many rows.
-        let indexed = self.0.index.get().is_some() || self.0.fields.get().is_some() || self.0.orders.get().is_some();
+        // A list with an index of a field or of an order makes it again for each value put, which costs more than a copy
+        // of many rows.
+        let indexed = self.0.fields.get().is_some() || self.0.orders.get().is_some();
         if other.len() > self.len() / if indexed { 64 } else { 4 } {
             return self.iter().chain(other.iter()).cloned().collect();
         }
@@ -883,7 +873,12 @@ mod tests {
             let found = list.find(&key);
             let place = model.iter().position(|row| same_row(row, &key));
             assert_eq!(found.map(|slot| list.place(slot)), place, "step {step}");
-            match (draw(4), found) {
+            // Those of one key are found together, and none of the others is read once there is an index.
+            let all: Vec<usize> = list.find_all(&key).into_iter().map(|slot| list.place(slot)).collect();
+            let scan = model.iter().enumerate().filter(|(_, row)| same_row(row, &key)).map(|(at, _)| at);
+            assert!(all.iter().copied().eq(scan), "step {step}");
+            assert_eq!(list.look_for(&key), (found, 0), "step {step}");
+            match (draw(6), found) {
                 (0, Some(slot)) => {
                     list = list.remove(slot);
                     model.remove(place.expect("a place"));
@@ -896,8 +891,14 @@ mod tests {
                 }
                 (2, _) => {
                     let new = row(i64::try_from(draw(300)).expect("a number"), 1);
-                    list = list.push(new.clone());
+                    list = if step % 2 == 0 { list.push(new.clone()) } else { list.pushed(new.clone()) };
                     model.push(new);
+                }
+                (3, _) => {
+                    let more: Vec<Value> =
+                        (0..3).map(|n| row(i64::try_from(draw(300)).expect("a number"), n)).collect();
+                    list = list.concat(&more.clone().into());
+                    model.extend(more);
                 }
                 _ => {}
             }

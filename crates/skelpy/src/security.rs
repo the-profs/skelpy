@@ -11,7 +11,7 @@ use crate::check::{compiled, entry_of};
 use crate::map::{program_map, system_text, tenant_guarantees};
 use crate::processing::processing_of;
 use crate::surface::{surface_text, surfaces_of};
-use skelpy_core::bounds::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, MESSAGE_BYTES};
+use skelpy_core::bounds::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, MESSAGE_BYTES, STEPS, written_count};
 use skelpy_core::check::place::{place_text, plan};
 use skelpy_core::check::program::Program;
 use skelpy_core::package::manifest::{Lock, check_lock, check_manifest};
@@ -307,10 +307,12 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
             who: &["Skelpy", "the operator"],
             how: vec![
                 format!(
-                    "A caller is held to {CALL_QUOTA} calls and {} of arguments an hour, and {AFTER_QUOTA} jobs waiting; every route reads at most what it takes before it knows who sent it; a call that waits for the queue waits {} at most, and a commit writes at most {}, as the program's effects say.",
+                    "A caller is held to {CALL_QUOTA} calls and {} of arguments an hour, and {AFTER_QUOTA} jobs waiting; every route reads at most what it takes before it knows who sent it; a call that waits for the queue waits {} at most, computes for {} steps at most, and writes at most {}, as the program's effects say; what a window reads is computed within {} steps.",
                     bytes(usize::try_from(BYTE_QUOTA).unwrap_or(usize::MAX)),
                     seconds(longest(prog.effects().map(ast::Effect::wait_ms), skelpy_core::bounds::WAIT_MS)),
-                    bytes(usize::try_from(longest(prog.effects().map(ast::Effect::commit_bytes), skelpy_core::bounds::COMMIT_BYTES)).unwrap_or(usize::MAX))
+                    written_count(longest(prog.effects().map(ast::Effect::steps), STEPS)),
+                    bytes(usize::try_from(longest(prog.effects().map(ast::Effect::commit_bytes), skelpy_core::bounds::COMMIT_BYTES)).unwrap_or(usize::MAX)),
+                    written_count(STEPS)
                 ),
                 "A server that stops opens its log again where it was, and a commit answered was on the disk. Many machines in front of it, and a node that stands in for a dead one, are the operator's.".into(),
             ],

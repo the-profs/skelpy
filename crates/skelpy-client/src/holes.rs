@@ -34,9 +34,19 @@ pub struct Known<'w> {
     pub caller: Option<&'w Value>,
     /// Whether the window lost the server.
     pub offline: bool,
+    /// The steps left of those a paint takes at most (`bounds::READ_STEPS`), so none holds the page for long.
+    pub left: &'w mut u64,
 }
 
 impl Hooks for Known<'_> {
+    fn steps(&self) -> u64 {
+        *self.left
+    }
+
+    fn spent(&mut self, taken: u64) {
+        *self.left = self.left.saturating_sub(taken);
+    }
+
     fn pending(&self, name: &str) -> bool {
         (self.pending)(name)
     }
@@ -181,5 +191,6 @@ fn stopped(stop: &Stop) -> String {
         Stop::Halt { failure, .. } => failure.clone(),
         Stop::Wait => "an expression of a screen waits for another system, which only the server reaches".into(),
         Stop::Gave(_) => "an expression of a screen has nothing a ? ends".into(),
+        Stop::Spent => Stop::spent(),
     }
 }

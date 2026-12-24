@@ -12,3 +12,10 @@ files = ["app.sky"]
 
 [[step]]
 run = ["check", "app.sky"]
+
+[[step]]
+run = ["check", "old/app.sky", "--fix"]
+files = ["old/app.sky"]
+
+[[step]]
+run = ["check", "old/app.sky"]

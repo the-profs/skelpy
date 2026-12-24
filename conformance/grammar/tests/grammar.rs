@@ -28,15 +28,16 @@ static RECOGNIZER: LazyLock<Recognizer> = LazyLock::new(|| Recognizer::new(&CORE
 static RULES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
     [
         ("end-tag", r"^</\S+> closes <\S+>$"),
-        ("once", r" says (.+ )?once\b|^\S+ is already set$| is written twice in <| is given twice$"),
+        ("once", r" says (.+ )?once\b|^\S+ is already set$| is written twice (in|on) <| is given twice$"),
         ("int", r" is larger than (an Int|an amount|any whole number) holds, "),
         ("order", r"^U\+[0-9A-F]+ here changes the order "),
-        ("tuple-name", r"^\S+ is named twice$|^\S+ is a part of \(.+\) here$"),
+        ("tuple-name", r"^\S+ is named twice$|^\S+ is a part of \(.+\) here(, and only a var is changed)?$"),
         (
             "case",
             r"^\S+ is (named|written) twice in a case$|^\S+ is named in a part of a case |^a case takes a text as it is, and this one has a hole$",
         ),
         ("after-question", r"^a value follows a \? on its line$"),
+        ("two-minuses", r"^-- goes on with nothing on its line$"),
         ("depth", r" is nested deeper than \d+ levels$"),
         (
             "address",

@@ -295,14 +295,15 @@ fn of_zoned(at: Zoned, what: Ask, args: &[Value]) -> Result<Option<Value>, Stop>
     }))
 }
 
+/// The bytes from a place to the one before another: what is outside them is not there.
+pub(crate) fn slice(bytes: &[u8], from: i64, to: i64) -> &[u8] {
+    let place = |n: i64| usize::try_from(n.max(0)).unwrap_or(usize::MAX).min(bytes.len());
+    bytes.get(place(from)..place(to)).unwrap_or_default()
+}
+
 fn of_bytes(bytes: &Arc<[u8]>, what: Ask, args: &[Value]) -> Option<Value> {
     Some(match (what, args) {
-        // What is outside the bytes is not there.
-        (Ask::Slice, [Value::Int(from), Value::Int(to)]) => {
-            let place = |n: i64| usize::try_from(n.max(0)).unwrap_or(usize::MAX).min(bytes.len());
-            let (from, to) = (place(*from), place(*to));
-            Value::Bytes(if from < to { bytes[from..to].into() } else { Arc::from([]) })
-        }
+        (Ask::Slice, [Value::Int(from), Value::Int(to)]) => Value::Bytes(slice(bytes, *from, *to).into()),
         (Ask::List, []) => Value::List(bytes.iter().map(|n| byte(*n)).collect()),
         (Ask::Hex, []) => Value::text(hex(bytes)),
         (Ask::Base64, []) => Value::text(base64(bytes)),
@@ -377,18 +378,19 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Option<Result<Value, Stop>> 
         (Bin::Add, V::Bytes(x), V::Bytes(y)) => Some(Ok(V::Bytes([&**x, &**y].concat().into()))),
         // The smaller is put in the larger, whose nodes it shares.
         (Bin::Add, V::Map(x), V::Map(y)) => {
-            let both = if y.len() > x.len() {
-                x.iter()
-                    .filter(|(key, _)| y.get(*key).is_none())
-                    .fold(y.clone(), |all, (key, value)| all.insert(key.clone(), value.clone()))
-            } else {
-                y.iter().fold(x.clone(), |all, (key, value)| all.insert(key.clone(), value.clone()))
-            };
+            let (mut both, small) = if y.len() > x.len() { (y.clone(), x) } else { (x.clone(), y) };
+            for (key, value) in small {
+                // Of a key both have, the value of the second.
+                if y.len() <= x.len() || y.get(key).is_none() {
+                    both.put(key.clone(), value.clone());
+                }
+            }
             Some(Ok(V::Map(both)))
         }
         (Bin::BitOr, V::Set(x), V::Set(y)) => {
-            let (large, small) = if x.len() >= y.len() { (x, y) } else { (y, x) };
-            Some(Ok(V::Set(small.iter().fold(large.clone(), |all, (item, ())| all.insert(item.clone(), ())))))
+            let (mut both, small) = if x.len() >= y.len() { (x.clone(), y) } else { (y.clone(), x) };
+            small.iter().for_each(|(item, ())| both.put(item.clone(), ()));
+            Some(Ok(V::Set(both)))
         }
         (Bin::BitAnd, V::Set(x), V::Set(y)) => {
             let (large, small) = if x.len() >= y.len() { (x, y) } else { (y, x) };

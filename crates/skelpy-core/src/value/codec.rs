@@ -82,7 +82,7 @@ pub fn int_field(bytes: &[u8], name: &str) -> Result<Option<i64>, NotAValue> {
     Ok(found)
 }
 
-/// Why a value has no bytes: a length that a `u32` does not hold, or a nesting deeper than `MAX_DEPTH`.
+/// Why a value has no bytes: a length that a `u32` does not hold, a nesting deeper than `MAX_DEPTH`, or a function.
 #[derive(Debug, PartialEq, Eq)]
 pub struct TooLong;
 
@@ -121,15 +121,25 @@ pub fn encode_list(items: &[Value]) -> Result<Vec<u8>, TooLong> {
     Ok(out)
 }
 
-/// How many bytes a value has, counted without making them, as a cap on what a commit writes reads it.
+/// How many bytes a value has, counted without making them.
 ///
 /// # Errors
 ///
 /// As `encode`.
 pub fn size(value: &Value) -> Result<usize, TooLong> {
-    let mut count = Count(0);
+    let mut count = Count { bytes: 0, most: usize::MAX };
     write(value, &mut count)?;
-    Ok(count.0)
+    Ok(count.bytes)
+}
+
+/// How many bytes a value has, when they are no more than `most`: none when they are more, or when it has none. It counts
+/// no further than that, so a value that a program worked out to hold one many times over, each time a list or a record
+/// doubled, costs what it may take and not what it would.
+#[must_use]
+pub fn size_within(value: &Value, most: usize) -> Option<usize> {
+    let mut count = Count { bytes: 0, most };
+    write(value, &mut count).ok()?;
+    Some(count.bytes).filter(|bytes| *bytes <= most)
 }
 
 /// The one value the bytes hold.
@@ -167,6 +177,11 @@ pub fn decode_all(bytes: &[u8]) -> (Vec<Value>, usize) {
 trait Sink {
     fn put(&mut self, bytes: &[u8]);
     fn byte(&mut self, byte: u8);
+
+    /// Whether it takes no more, and what is left of the value is not written.
+    fn full(&self) -> bool {
+        false
+    }
 }
 
 impl Sink for Vec<u8> {
@@ -179,16 +194,23 @@ impl Sink for Vec<u8> {
     }
 }
 
-/// A count of the bytes a value has, which keeps none of them.
-struct Count(usize);
+/// A count of the bytes a value has, which keeps none of them, up to the first past the most it counts.
+struct Count {
+    bytes: usize,
+    most: usize,
+}
 
 impl Sink for Count {
     fn put(&mut self, bytes: &[u8]) {
-        self.0 += bytes.len();
+        self.bytes += bytes.len();
     }
 
     fn byte(&mut self, _byte: u8) {
-        self.0 += 1;
+        self.bytes += 1;
+    }
+
+    fn full(&self) -> bool {
+        self.bytes > self.most
     }
 }
 
@@ -210,7 +232,7 @@ fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
 // One arm for each kind, in the order of its byte.
 #[allow(clippy::too_many_lines)]
 fn written(value: &Value, out: &mut impl Sink, depth: usize) -> Result<(), TooLong> {
-    if depth >= MAX_DEPTH {
+    if depth >= MAX_DEPTH || out.full() {
         return Err(TooLong);
     }
     match value {
@@ -337,6 +359,7 @@ fn written(value: &Value, out: &mut impl Sink, depth: usize) -> Result<(), TooLo
             written(&personal.subject, out, depth + 1)?;
             written(&personal.value, out, depth + 1)?;
         }
+        Value::Func(_) => return Err(TooLong),
         Value::Forgotten => out.byte(FORGOTTEN),
         Value::Sealed => out.byte(SEALED),
         Value::Locked(locked) => {

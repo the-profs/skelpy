@@ -10,11 +10,13 @@
 use super::expr::{is_database, waits_on};
 use super::personal::whose;
 use super::program::{Program, Send};
+use super::pure::{pure_fields, read_of_a_person};
+use super::through::{cutting, guards};
 use super::typecheck::carries_personal;
 use super::types::{Ty, TyKind};
-use super::walk::{children, each_stmt, inner_blocks, stmt_exprs, walk_expr, walk_stmts};
+use super::walk::{children, each_stmt, expr_names, inner_blocks, line_names, stmt_exprs, walk_expr, walk_stmts};
 use crate::errors::{Found, Result, Span};
-use crate::syntax::ast::{self, Expr, ExprKind, SType, Source, Step, StmtKind};
+use crate::syntax::ast::{self, Expr, ExprKind, SType, Source, Step, Stmt, StmtKind};
 use crate::syntax::show::{show_expr, show_type};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -229,9 +231,10 @@ fn check_sends(
     used: &mut HashSet<String>,
     sends: &mut Vec<Send>,
 ) {
-    let mut fields = MadeFrom::new(prog, effect);
+    let fields = MadeFrom::new(prog, effect);
     let sender = User::Effect(effect);
-    each_asked(prog, &effect.body, &mut Vec::new(), &mut |e, conds| {
+    each_asked(prog, &effect.body, &mut |part, conds| {
+        let Part::Value(e) = part else { return };
         let ExprKind::Method { recv, name, args, purpose, .. } = &e.kind else { return };
         let call = format!("{}.{name}(...)", if let ExprKind::Name(n) = &recv.kind { n.as_str() } else { "..." });
         let Some(secret) = waits_on(prog, e) else {
@@ -288,7 +291,7 @@ fn check_sends(
                 &e.span,
                 if decided {
                     format!(
-                        "{call} is sent only when {} holds, which tells {} a person's data, and says no purpose",
+                        "whether {call} is sent depends on {}, which tells {} a person's data, and says no purpose",
                         conds.iter().map(|cond| show_expr(cond)).collect::<Vec<_>>().join(" and "),
                         secret.name
                     )
@@ -372,131 +375,172 @@ fn check_sends(
     });
 }
 
-// Each expression of an effect, with the conditions on a person's value that decide whether it is worked out: of each
-// `if` around it and each `for` over a list one chose.
-fn each_asked<'a>(
-    prog: &Program,
-    stmts: &'a [ast::Stmt],
-    conds: &mut Vec<&'a Expr>,
-    visit: &mut impl FnMut(&'a Expr, &[&'a Expr]),
-) {
-    fn within<'a>(
-        prog: &Program,
-        e: &'a Expr,
-        conds: &mut Vec<&'a Expr>,
-        visit: &mut impl FnMut(&'a Expr, &[&'a Expr]),
-    ) {
-        visit(e, conds);
-        let guard = match &e.kind {
-            ExprKind::If { cond, .. } => Some(&**cond),
-            ExprKind::Binop { op, a, .. } if op == "and" || op == "or" => Some(&**a),
-            _ => None,
-        };
-        for child in children(e) {
-            let guarded = guard.filter(|guard| !std::ptr::eq(*guard, child) && whose(prog, guard).is_some());
-            conds.extend(guarded);
-            within(prog, child, conds, visit);
-            conds.truncate(conds.len() - usize::from(guarded.is_some()));
+// What an effect does, as its sends are read: a statement of it or a line of a value, or an expression.
+enum Part<'a> {
+    Line(&'a Stmt),
+    Value(&'a Expr),
+}
+
+// Each statement and expression of an effect, and those of the lines of its values, with the conditions on a person's value
+// that decide whether it is reached: of each `if`, `match`, and list around it; of each loop, what says how many turns it
+// does and what cuts one short; and what decided, before it, whether the effect ended there, by an `allow`, a `reject`, or
+// a `?` under a condition.
+struct Asks<'a, 'v, V> {
+    prog: &'a Program,
+    conds: Vec<&'a Expr>,
+    // How many of the first of them hold to the end.
+    kept: usize,
+    // Whether the lines are read only for what ends the effect in them, as those of a loop are before its first turn.
+    ahead: bool,
+    visit: &'v mut V,
+}
+
+fn each_asked<'a>(prog: &'a Program, stmts: &'a [Stmt], visit: &mut impl FnMut(Part<'a>, &[&'a Expr])) {
+    Asks { prog, conds: Vec::new(), kept: 0, ahead: false, visit }.lines(stmts);
+}
+
+impl<'a, V: FnMut(Part<'a>, &[&'a Expr])> Asks<'a, '_, V> {
+    // What is read next is under those of some conditions that are a person's.
+    fn under(&mut self, conds: impl IntoIterator<Item = &'a Expr>, read: impl FnOnce(&mut Self)) {
+        let around = self.conds.len();
+        conds.into_iter().for_each(|cond| self.add(cond));
+        read(self);
+        self.conds.truncate(around.max(self.kept));
+    }
+
+    fn add(&mut self, cond: &'a Expr) {
+        if whose(self.prog, cond).is_some() && !self.conds.iter().any(|one| std::ptr::eq(*one, cond)) {
+            self.conds.push(cond);
         }
     }
-    for stmt in stmts {
-        for e in stmt_exprs(stmt) {
-            within(prog, e, conds, visit);
+
+    // The effect may end here: what decided that it is reached, and that it does not, decides all that comes after.
+    fn may_end(&mut self) {
+        self.kept = self.conds.len();
+    }
+
+    fn see(&mut self, part: Part<'a>) {
+        if !self.ahead {
+            (self.visit)(part, &self.conds);
         }
-        let guard = match &stmt.kind {
-            StmtKind::If { cond, .. } => Some(cond),
-            StmtKind::For { list, .. } => Some(list),
-            _ => None,
+    }
+
+    fn lines(&mut self, lines: &'a [Stmt]) {
+        for line in lines {
+            self.see(Part::Line(line));
+            // The condition of a `while` is worked out again after each turn, and the list of a `for` once.
+            let (again, conds) = match &line.kind {
+                StmtKind::If { cond, .. } => (false, vec![cond]),
+                StmtKind::For { list, .. } => (false, vec![list]),
+                StmtKind::Each { list, body, .. } => (false, std::iter::once(list).chain(cutting(body)).collect()),
+                StmtKind::While { cond, body } => (true, std::iter::once(cond).chain(cutting(body)).collect()),
+                _ => (false, Vec::new()),
+            };
+            if !self.ahead && matches!(line.kind, StmtKind::For { .. } | StmtKind::Each { .. } | StmtKind::While { .. })
+            {
+                // What ends the effect in one turn decides the lines before it in the next.
+                self.ahead = true;
+                self.lines(std::slice::from_ref(line));
+                self.ahead = false;
+            }
+            let values = |asks: &mut Self| stmt_exprs(line).into_iter().for_each(|e| asks.value(e));
+            if !again {
+                values(self);
+            }
+            self.under(conds, |asks| {
+                if again {
+                    values(asks);
+                }
+                for block in inner_blocks(line) {
+                    asks.lines(block);
+                }
+            });
+            match &line.kind {
+                StmtKind::Allow(cond) => {
+                    self.add(cond);
+                    self.may_end();
+                }
+                StmtKind::Reject(_) | StmtKind::Return(_) => self.may_end(),
+                _ => {}
+            }
         }
-        .filter(|guard| whose(prog, guard).is_some());
-        conds.extend(guard);
-        for block in inner_blocks(stmt) {
-            each_asked(prog, block, conds, visit);
+    }
+
+    fn value(&mut self, e: &'a Expr) {
+        self.see(Part::Value(e));
+        match &e.kind {
+            ExprKind::Block(lines) => return self.lines(lines),
+            // What ends a function is not the effect.
+            ExprKind::Lambda(_) => {
+                let (around, kept) = (self.conds.len(), self.kept);
+                for child in children(e) {
+                    self.value(child);
+                }
+                self.conds.truncate(around);
+                self.kept = kept;
+                return;
+            }
+            _ => {}
         }
-        conds.truncate(conds.len() - usize::from(guard.is_some()));
+        let guards = guards(e);
+        for child in children(e) {
+            let others = guards.iter().copied().filter(|guard| !std::ptr::eq(*guard, child));
+            self.under(others, |asks| asks.value(child));
+        }
+        // What a `?` asks is no person's (`personal_effect.rs`): only what decides whether it is asked is told.
+        if matches!(e.kind, ExprKind::Try(_)) {
+            self.may_end();
+        }
     }
 }
 
-// The personal fields of records a value of an effect is made from, as `Record.field`: those it reads, those the lets,
-// the items of loops, and the names a condition finds were made from, and those the pures it calls read, through the pures they call. A
-// name the effect does not make, a parameter, is made from no field.
+// The personal fields of records a value of an effect is made from, as `Record.field`: those it reads, those the names it
+// reads were made from, of lets, of the items of loops, and what a condition finds, and those the pures it calls read,
+// through the pures they call. What a `var` is given was made from what decided it too. A name the effect does not make, a
+// parameter, is made from no field.
 struct MadeFrom<'a> {
     prog: &'a Program,
     made: HashMap<String, Vec<&'a Expr>>,
-    pures: HashMap<String, BTreeSet<String>>,
 }
 
 impl<'a> MadeFrom<'a> {
     fn new(prog: &'a Program, effect: &'a ast::Effect) -> MadeFrom<'a> {
         let mut made: HashMap<String, Vec<&Expr>> = HashMap::new();
-        each_stmt(&effect.body, &mut |stmt| match &stmt.kind {
-            StmtKind::Let { name, expr } => made.entry(name.clone()).or_default().push(expr),
-            StmtKind::For { item, list, .. } => made.entry(item.clone()).or_default().push(list),
-            _ => {}
-        });
-        // `name is some(found)`, in a condition or inside an expression.
-        walk_stmts(&effect.body, &mut |e| {
-            let (found, of) = match &e.kind {
-                ExprKind::Is { a, pattern } => (pattern.named(), &**a),
-                ExprKind::Match(one) => (one.held.as_ref(), &one.of),
-                _ => return,
+        each_asked(prog, &effect.body, &mut |part, conds| {
+            let names = match part {
+                Part::Line(line) => line_names(line),
+                Part::Value(e) => expr_names(e),
             };
-            if let Some(found) = found {
-                made.entry(found.clone()).or_default().push(of);
+            for (name, of) in names {
+                made.entry(name.to_string()).or_default().push(of);
+            }
+            if let Part::Line(Stmt { kind: StmtKind::Assign { name, .. }, .. }) = part {
+                made.entry(name.clone()).or_default().extend(conds);
             }
         });
-        MadeFrom { prog, made, pures: HashMap::new() }
+        MadeFrom { prog, made }
     }
 
-    fn of_expr(&mut self, e: &Expr) -> BTreeSet<String> {
-        let made = std::mem::take(&mut self.made);
-        let out = self.of(e, &mut HashSet::new(), &made);
-        self.made = made;
+    fn of_expr(&self, e: &Expr) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        self.add(e, &mut HashSet::new(), &mut out);
         out
     }
 
-    // The names a pure's body uses are its own, so it is read without the effect's.
-    fn of(&mut self, e: &Expr, seen: &mut HashSet<String>, lets: &HashMap<String, Vec<&'a Expr>>) -> BTreeSet<String> {
-        let prog = self.prog;
-        let mut out = BTreeSet::new();
+    fn add(&self, e: &Expr, seen: &mut HashSet<String>, out: &mut BTreeSet<String>) {
         let mut names = Vec::new();
-        let mut called = Vec::new();
         walk_expr(e, &mut |part| match &part.kind {
-            ExprKind::Field { name, rec: Some(rec), .. } => {
-                if prog.record(rec).is_some_and(|record| {
-                    record.fields.iter().any(|item| item.name == *name && item.personal.is_some())
-                }) {
-                    out.insert(format!("{rec}.{name}"));
-                }
+            ExprKind::Name(n) if self.made.contains_key(n) => names.push(n.clone()),
+            ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } if self.prog.pures.contains(name) => {
+                out.extend(pure_fields(self.prog, name).iter().cloned());
             }
-            ExprKind::Name(n) if lets.contains_key(n) => names.push(n.clone()),
-            ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } if prog.pures.contains(name) => {
-                called.push(name.clone());
-            }
-            _ => {}
+            _ => out.extend(read_of_a_person(self.prog, part)),
         });
         for n in names {
             if seen.insert(n.clone()) {
-                for expr in &lets[&n] {
-                    out.extend(self.of(expr, seen, lets));
-                }
+                self.made[&n].iter().for_each(|expr| self.add(expr, seen, out));
             }
         }
-        for name in called {
-            out.extend(self.pure(&name));
-        }
-        out
-    }
-
-    fn pure(&mut self, name: &str) -> BTreeSet<String> {
-        if let Some(known) = self.pures.get(name) {
-            return known.clone();
-        }
-        self.pures.insert(name.to_string(), BTreeSet::new());
-        let body = &self.prog.pure(name).expect("a pure").body;
-        let out = self.of(body, &mut HashSet::new(), &HashMap::new());
-        self.pures.insert(name.to_string(), out.clone());
-        out
     }
 }
 

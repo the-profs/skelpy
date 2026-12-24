@@ -218,6 +218,21 @@ a record whose `k` is its kind, as the parser reads it:
 | `match` | `of`, what is matched; `held`, the name it has in `body`, or none when it is a name itself; `body`, its cases, each an `if` in the `else` of the one before |
 | `unmatched` | The end of the `body` of a `match`: what a forgotten value no case takes gives, forgotten |
 | `currency` | `a`, `cur` |
+| `range` | `from`, `to` |
+| `block` | `lines`: the lines between the braces of a pure, a function, or a branch, the last of which gives the value |
+| `function` | `params`, the name of each value it is given; `body` |
+| `apply` | `of`, `args`: a call of a function that a name holds |
+
+A line of a `block` is a record too:
+
+| `k` | Fields |
+| --- | --- |
+| `let`, `var`, `set` | `name`, `value`: a name, a name that lines change, and a change of one |
+| `if` | `cond`, `then`, `else`: the lines of each |
+| `for` | `item`, `list`, `lines` |
+| `while` | `cond`, `lines` |
+| `value`, `return` | `value` |
+| `break`, `continue`, `unmatched` | |
 
 ## The person of a device
 

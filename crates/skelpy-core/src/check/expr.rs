@@ -3,9 +3,12 @@
 
 use super::library::is_asked;
 use super::program::Program;
+use super::pure::pure_publishes;
 use super::walk::children;
+use crate::bounds::TEXT_BYTES_MOST;
 use crate::errors::suggest::slip_in_file;
 use crate::errors::{CompileError, Replace, Result, Span, foreign};
+use crate::eval::Stop;
 use crate::syntax::ast::{Expr, ExprKind, Pattern, Secret, Source};
 use crate::syntax::show::is_held;
 
@@ -83,7 +86,7 @@ fn starts_upper(s: &str) -> bool {
 pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
     let fail = |reason: String| Err(CompileError::new(e.span.clone(), reason));
     match &e.kind {
-        ExprKind::Text(s) if s.len() > 4096 => return fail("text is over the byte ceiling".into()),
+        ExprKind::Text(s) if s.len() > TEXT_BYTES_MOST => return fail(Stop::too_long()),
         ExprKind::Binop { op, a, b } if (op == "==" || op == "!=") && (is_option_expr(a) || is_option_expr(b)) => {
             return fail("== is not defined on Option".into());
         }
@@ -156,19 +159,46 @@ pub fn reads(sql: &str) -> bool {
     })
 }
 
+/// Whether an expression is `Id.new()`, an `Id` nothing had before.
+#[must_use]
+pub fn makes_id(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Method { recv, name, .. }
+        if name == "new" && matches!(&recv.kind, ExprKind::Name(n) if n == "Id"))
+}
+
 /// `Id.new` is only available inside an effect.
 ///
 /// # Errors
 ///
 /// When the expression is one.
 pub fn reject_id_new(e: &Expr) -> Result<()> {
-    if let ExprKind::Method { recv, name, .. } = &e.kind
-        && name == "new"
-        && matches!(&recv.kind, ExprKind::Name(n) if n == "Id")
-    {
+    if makes_id(e) {
         return Err(CompileError::new(e.span.clone(), "Id.new is only available inside an effect"));
     }
     Ok(())
+}
+
+/// What only an effect does, wherever a value is worked out that no effect makes: a new `Id`, and what `declassify`
+/// publishes, itself or in a pure, which is written down with the rows it counted.
+///
+/// # Errors
+///
+/// When the expression is one.
+pub fn reject_of_an_effect(prog: &Program, e: &Expr) -> Result<()> {
+    reject_id_new(e)?;
+    match &e.kind {
+        ExprKind::Declassify { .. } => {
+            Err(CompileError::new(e.span.clone(), "declassify is only available inside an effect"))
+        }
+        ExprKind::Call { name, .. } if prog.pures.contains(name) && !pure_publishes(prog, name).is_empty() => {
+            Err(CompileError::new(
+                e.span.clone(),
+                format!("{name} publishes a total with declassify, which is only available inside an effect"),
+            )
+            .help("let an effect write the total in the state, and read it there"))
+        }
+        _ => Ok(()),
+    }
 }
 
 // A query that does not name the kind of its rows, which are checked against it. The record whose fields are the columns

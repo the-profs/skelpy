@@ -4,12 +4,12 @@
 
 use super::draws::check_draws;
 use super::effects::reachable_pures;
-use super::expr::reject_id_new;
+use super::expr::reject_of_an_effect;
 use super::library::is_asked;
 use super::personal::show_owned;
 use super::program::{Program, Total};
 use super::pure::pure_reads;
-use super::walk::{children_mut, each_ui, free_names, inner_uis_mut, ui_exprs_mut, walk_expr, walk_ui};
+use super::walk::{children_mut, each_ui, free_names, free_places, inner_uis_mut, ui_exprs_mut, walk_expr, walk_ui};
 use crate::bounds::FLOW_ROWS_MOST;
 use crate::errors::{Result, fail, fail_help};
 use crate::ordered::Ordered;
@@ -74,11 +74,11 @@ pub fn check_screen(prog: &mut Program, at: usize) -> Result<()> {
     for stmt in screen.locals.iter().chain(&screen.presence).chain(&screen.own) {
         if let StmtKind::Local { expr, .. } | StmtKind::Presence { expr, .. } | StmtKind::Own { expr, .. } = &stmt.kind
         {
-            walk_expr(expr, &mut |e| first_of(&mut found, || reject_id_new(e)));
+            walk_expr(expr, &mut |e| first_of(&mut found, || reject_of_an_effect(prog, e)));
         }
     }
     if let Some(allow) = &screen.allow {
-        walk_expr(allow, &mut |e| first_of(&mut found, || reject_id_new(e)));
+        walk_expr(allow, &mut |e| first_of(&mut found, || reject_of_an_effect(prog, e)));
     }
     found?;
     check_fors(&screen.ui, prog)?;
@@ -110,7 +110,7 @@ pub fn check_screen(prog: &mut Program, at: usize) -> Result<()> {
 }
 
 fn read_in_screen(prog: &Program, e: &Expr, own: &HashSet<String>, hidden: &HashSet<String>) -> Result<()> {
-    reject_id_new(e)?;
+    reject_of_an_effect(prog, e)?;
     let shown = match &e.kind {
         ExprKind::Field { name, .. } => Some(name),
         ExprKind::Name(n) if !own.contains(n) => Some(n),
@@ -293,13 +293,13 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
             }
         }
     });
+    if let Some((n, at)) = free_places(where_, &BTreeSet::new()).into_iter().find(|(n, _)| !known(n)) {
+        return fail(at, format!("{n} is not in scope for this flow"));
+    }
     let mut found = Ok(());
     walk_expr(where_, &mut |e| {
         let ExprKind::Name(n) = &e.kind else { return };
         first_of(&mut found, || {
-            if !known(n) {
-                return fail(&e.span, format!("{n} is not in scope for this flow"));
-            }
             if fields.contains(n.as_str()) && !shown.contains(n.as_str()) && !own.contains(&e.id) && !param(n) {
                 return fail_help(
                     &e.span,

@@ -2,5 +2,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 
 [[step]]
 run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":35,\"reason\":\"pure forever calls forever, which calls back: forever -> forever\",\"help\":\"a pure does not call itself; walk a list with fold, map, sum, or count\"}]}\n"
+stdout = "{\"ok\":true,\"errors\":[]}\n"

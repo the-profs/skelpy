@@ -5,7 +5,8 @@
 use super::queue::{self, Began, Need, Taken};
 use super::scope::Mode;
 use super::surface::{Changes, merged, put};
-use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, Tell, Thrown, Touched, Turn, World};
+use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, Steps, Tell, Thrown, Touched, Turn, World};
+use skelpy_core::bounds::GIVEN_BYTES_MOST;
 use skelpy_core::check::value_kind::argument_error;
 use skelpy_core::log::earlier::other_forms;
 use skelpy_core::log::entries::entry_patch;
@@ -943,10 +944,16 @@ impl World {
 
     fn allowed(&mut self, at: usize, frame: &[Value], caller: &Value) -> Result<bool, Thrown> {
         let c = self.c.clone();
-        match &c.effects[at].allow {
-            Some(allow) => Ok(self.eval(allow, frame, Mode::Effect, caller)?.is_truthy()),
-            None => Ok(false),
+        let code = &c.effects[at];
+        let Some(allow) = &code.allow else { return Ok(false) };
+        // Asked before the call begins, as whether it may wait for what it holds is, it has the steps the call will have.
+        let begun = self.turn.steps.is_some();
+        self.turn.steps.get_or_insert_with(|| Steps::new(code));
+        let held = self.eval(allow, frame, Mode::Effect, caller);
+        if !begun {
+            self.turn.steps = None;
         }
+        Ok(held?.is_truthy())
     }
 
     fn run_body(
@@ -994,7 +1001,7 @@ impl World {
         let needs = queue::resolve_needs(&code.needs, &params, args, caller);
         let sent: Vec<Value> =
             args.iter().zip(&code.params).filter(|(_, param)| !param.secret).map(|(arg, _)| arg.clone()).collect();
-        let arg_bytes = codec::size(&Value::List(sent.into())).unwrap_or(usize::MAX);
+        let arg_bytes = codec::size_within(&Value::List(sent.into()), GIVEN_BYTES_MOST).unwrap_or(usize::MAX);
         self.depth += 1;
         let taken = if self.forced(&code.needs) {
             Taken::Busy
@@ -1049,7 +1056,7 @@ impl World {
         if !self.again && !self.charge(caller, arg_bytes) {
             return Ok(Outcome::Failed("quota".into()));
         }
-        let (saved, gate_key, then) = self.push_turn();
+        let (saved, gate_key, then) = self.push_turn(at);
         let outcome = self.turn_body(at, as_, &mut frame, args, caller, ids_from, gate_key, then);
         self.turn = saved;
         outcome
@@ -1057,11 +1064,12 @@ impl World {
 
     // What a call keeps of its own, begun, and what the call around it kept, given back to be put back after: with the
     // key of the gate it came through, or of the message it takes, and the `then` that message sends.
-    fn push_turn(&mut self) -> (Turn, String, Option<Value>) {
+    fn push_turn(&mut self, at: usize) -> (Turn, String, Option<Value>) {
         let saved = std::mem::take(&mut self.turn);
         let gate_key = if saved.gate_key.is_empty() { saved.forced_gate_key.clone() } else { saved.gate_key.clone() };
         let then = saved.forced_then.clone();
         self.turn.reads_on = true;
+        self.turn.steps = Some(Steps::new(&self.c.effects[at]));
         (saved, gate_key, then)
     }
 
@@ -1104,6 +1112,8 @@ impl World {
             Err(Thrown::Wait) => return Ok(Outcome::Waiting),
             Err(Thrown::Gave(_)) => unreachable!("`run_effect` ends an effect with what a `?` gives"),
         }
+        // The windows its commit is told to are worked out with steps of their own.
+        self.turn.steps = None;
         let result = self.sealed_result();
         let written = self.writes.clone().unwrap_or_default();
         let sent = std::mem::take(&mut self.turn.schedule);
@@ -1294,7 +1304,7 @@ impl World {
         // A value of the state is no deeper than a log, a window, and a checkpoint read, with what carries it: a value
         // written whole, or each row or entry a patch writes, three deeper than the patch, under its rows and its change.
         // Only what the commit writes is walked.
-        let too_deep = written.iter().zip(deep).any(|((_, value), deep)| value.deeper_than(deep));
+        let too_deep = written.iter().zip(deep).any(|((_, value), deep)| value.depth() > deep);
         let written = Value::Rec(Rec::sorted(written));
         if too_deep {
             self.tells.truncate(tells_before);
@@ -1303,12 +1313,14 @@ impl World {
         }
         // The cap is on what one commit writes: the changed rows of a collection, not the collection, as its effect says.
         let most = code.commit_bytes;
-        let bytes = codec::size(&written).unwrap_or(usize::MAX);
-        if bytes > most {
+        let Some(bytes) = codec::size_within(&written, most) else {
             self.tells.truncate(tells_before);
-            self.server_log(format!("patch is {bytes} bytes, above {most}, as {} commits", code.name));
+            self.server_log(match codec::size_within(&written, GIVEN_BYTES_MOST) {
+                Some(bytes) => format!("patch is {bytes} bytes, above {most}, as {} commits", code.name),
+                None => format!("patch is above {GIVEN_BYTES_MOST} bytes, and {} commits {most}", code.name),
+            });
             return Outcome::Failed("unavailable".into());
-        }
+        };
         // What came back from the systems the call asked is kept in its event, which is bounded as what it writes is; and
         // it may be what the call wrote as a person's, so it is kept as theirs then.
         let mut answers = std::mem::take(&mut self.turn.answers);
@@ -1669,7 +1681,7 @@ impl World {
         let needs = queue::resolve_needs(&code.needs, &params, args, &caller);
         let sent: Vec<Value> =
             args.iter().zip(&code.params).filter(|(_, param)| !param.secret).map(|(arg, _)| arg.clone()).collect();
-        let arg_bytes = codec::size(&Value::List(sent.into())).unwrap_or(usize::MAX);
+        let arg_bytes = codec::size_within(&Value::List(sent.into()), GIVEN_BYTES_MOST).unwrap_or(usize::MAX);
         self.depth += 1;
         let saved_result = std::mem::take(&mut self.turn.result);
         let taken = if self.forced(&code.needs) {

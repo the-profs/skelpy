@@ -1,0 +1,25 @@
+about = "a total of a flow on a screen counts rows that are not all the window's own: it reads nothing personal of them, nor what a view shows only to some, through a pure or in a row it finds"
+
+[[step]]
+run = ["check", "by_a_pure/app.sky"]
+exit = 1
+stderr = "error: what length_of reads is personal, and a sum of rows would tell the window something of rows that are not its own\n --> by_a_pure/Home.skyview:7:26\n  |\n7 |     <p>{sum(rows) { r in length_of(r.id) }}</p>\n  |                          ^^^^^^^^^\n  = help: count a field that is not personal, or publish it with declassify in an effect\n  = see: skelpy explain screen-total\n"
+
+[[step]]
+run = ["check", "in_its_where/app.sky"]
+exit = 1
+stderr = "error: what length_of reads is personal, and a count of rows would tell the window something of rows that are not its own\n --> in_its_where/Home.skyview:7:39\n  |\n7 |     <p>{count(rows) { r in true where length_of(r.id) > 3 }}</p>\n  |                                       ^^^^^^^^^\n  = help: count a field that is not personal, or publish it with declassify in an effect\n  = see: skelpy explain screen-total\n"
+
+[[step]]
+run = ["check", "in_a_row_found/app.sky"]
+exit = 1
+stderr = "error: note is personal, and a count of rows would tell the window something of rows that are not its own\n --> in_a_row_found/Home.skyview:7:61\n  |\n7 |     <p>{count(rows) { r in tickets.any(|t| t.id == r.id and t.note == 'ill') }}</p>\n  |                                                             ^\n  = help: count a field that is not personal, or publish it with declassify in an effect\n  = see: skelpy explain screen-total\n"
+
+[[step]]
+run = ["check", "to_a_teacher/app.sky"]
+exit = 1
+stderr = "error: mark reaches only the window of teacher, and a sum of rows would tell the window something of rows that are not its own\n --> to_a_teacher/Home.skyview:7:26\n  |\n7 |     <p>{sum(rows) { r in mark_of(r.id) }}</p>\n  |                          ^^^^^^^\n  = help: count a field every window sees\n  = see: skelpy explain owned-field\n"
+
+[[step]]
+run = ["check", "fine/app.sky"]
+stdout = "fine/app.sky: ok (1 screen, 1 effect)\n"

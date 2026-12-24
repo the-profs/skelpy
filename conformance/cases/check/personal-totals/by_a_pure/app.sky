@@ -1,0 +1,35 @@
+record Ticket {
+  id: Id
+  owner: Id
+  teacher: Id
+  personal note of owner: Text
+  mark: Int
+  days: Int
+}
+
+export shared tickets: List[Ticket] = []
+
+view Row(Ticket) {
+  allow anyone
+  id
+  owner
+  teacher
+  days
+  note
+  mark to teacher
+}
+
+export flow rows(tickets) as Row
+
+export pure length_of(id: Id) -> Int { if tickets[id] is some(t) { t.note.length() } else { 0 } }
+export pure mark_of(id: Id) -> Int { if tickets[id] is some(t) { t.mark } else { 0 } }
+export pure own_length(who: Id) -> Int {
+  sum(tickets) { t in t.note.length() where t.owner == who }
+}
+export pure days_of(id: Id) -> Int { if tickets[id] is some(t) { t.days } else { 0 } }
+
+effect add(personal note of caller: Text, teacher: Id) {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, teacher: teacher, note: note, mark: 3, days: 0 }
+}

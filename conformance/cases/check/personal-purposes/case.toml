@@ -18,7 +18,7 @@ stderr = "error: crm.post(...) sends Person.note, which is kept for support, for
 [[step]]
 run = ["check", "decided.sky"]
 exit = 1
-stderr = "error: crm.post(...) is sent only when people[who] is some(p) and p.note == \"ill\" holds, which tells crm a person's data, and says no purpose\n  --> decided.sky:12:59\n   |\n12 |   if people[who] is some(p) and p.note == \"ill\" { let r = crm.post(\"/x\", \"yes\") }\n   |                                                           ^^^\n   = help: crm.post(...) for support, if that is what it is for\n   = see: skelpy explain purpose\n"
+stderr = "error: whether crm.post(...) is sent depends on people[who] is some(p) and p.note == \"ill\", which tells crm a person's data, and says no purpose\n  --> decided.sky:12:59\n   |\n12 |   if people[who] is some(p) and p.note == \"ill\" { let r = crm.post(\"/x\", \"yes\") }\n   |                                                           ^^^\n   = help: crm.post(...) for support, if that is what it is for\n   = see: skelpy explain purpose\n"
 
 [[step]]
 run = ["check", "decided_for.sky"]

@@ -20,7 +20,7 @@ use std::sync::Arc;
 pub(crate) enum Src {
     /// A place of the frame.
     Slot(u16),
-    /// A place of the frame no operation reads after this one, whose value is the operation's to take.
+    /// A place of the frame no operation reads after this one (`live`), whose value is the operation's to take.
     Take(u16),
     /// A constant.
     Const(u32),
@@ -52,7 +52,7 @@ pub(crate) enum Op {
     /// A value, to a place.
     Move { dst: u16, src: Src },
     /// A text with holes.
-    Interp { dst: u16, at: u32 },
+    Interp { dst: u16, onto: Src, at: u32 },
     /// A name the code does not make, by its place among the code's names; `tag` when it may be a tag, `Paid` or
     /// `orders.Paid`.
     Name { dst: u16, global: u32, tag: bool },
@@ -127,6 +127,10 @@ pub(crate) enum Op {
     Append { dst: u16, list: Src, item: Src },
     /// A pure, of the values in places one after another, which are the first of its own frame.
     Call { dst: u16, func: u32, first: u16, n: u16 },
+    /// A function: one of the code, with the values in places one after another, which it holds.
+    Closure { dst: u16, func: u32, first: u16, n: u16 },
+    /// What a function gives of the values in places one after another, as `Call`; those it holds go after them.
+    Apply { dst: u16, func: Src, first: u16, n: u16 },
     /// The end of a part of a function that is run by itself, an argument of a text.
     End,
     /// The value a function gives, and its end.
@@ -173,6 +177,13 @@ pub(crate) enum Op {
     Walk { src: Src, text: u32 },
     /// On to the next row of the innermost walk, and on at the place, or, when there is none, the walk ended.
     Next(u32),
+    /// The next number of a loop over numbers, to the place of the one it is at, and on at `top`, or, when it is `to`, the
+    /// loop ended.
+    UpTo { item: u16, to: Src, top: u32 },
+    /// Back to the start of a loop that a condition ends.
+    Loop(u32),
+    /// The whole numbers from one to the one before another, as a list.
+    Range { dst: u16, from: Src, to: Src },
     /// The rows and values of a map begin.
     Gather,
     /// The row the innermost walk is at and a value are kept.
@@ -219,6 +230,9 @@ pub(crate) struct Func {
     pub(crate) ops: Vec<Op>,
     pub(crate) params: usize,
     pub(crate) slots: usize,
+    /// How many steps a call of it takes, for its frame: one, and one more for each 16 places after the first 16, so
+    /// one of many names that ends at its first line is not free.
+    pub(crate) enters: u64,
     /// The names a condition binds, for what it guards.
     pub(crate) binds: Vec<(String, u16)>,
 }
@@ -245,11 +259,14 @@ pub(crate) struct RelationCode {
 }
 
 /// A record a program makes, `Order { qty: 1 }`: its name, and its fields in the order a record keeps them, each by
-/// the place among the values given of the value it was given last, so a record is made without sorting its fields.
+/// the place among the values given of the value it was given last, so a record is made without sorting its fields; and
+/// whether one of its kind may hold another of it, however far in, as a tree does, so that how deep it nests is the
+/// program's to say as it runs.
 pub(crate) struct RecordCode {
     pub(crate) name: Arc<str>,
     pub(crate) fields: Vec<(Arc<str>, usize)>,
     pub(crate) given: u16,
+    pub(crate) nests: bool,
 }
 
 /// A query: its SQL, and what its rows are read as.
@@ -290,6 +307,8 @@ pub struct Code {
     pub(super) messages: HashSet<String>,
     // The tags of the program, which are read as the constants they are; none when they are not known.
     pub(super) tags: HashSet<String>,
+    // The kinds of record whose rows may hold others of their kind; none when they are not known, and any may.
+    nests: Option<HashSet<String>>,
     pub(crate) fields: Vec<FieldCode>,
     pub(crate) interps: Vec<Vec<Piece>>,
     pub(crate) phrases: Vec<PhraseCode>,
@@ -317,6 +336,7 @@ impl Code {
                 .map(|pure| (pure.name.as_str(), pure.params.iter().map(|p| p.name.as_str()).collect(), &pure.body)),
             prog.messages.keys().map(str::to_string).collect(),
             prog.tags.keys().map(str::to_string).collect(),
+            Some(prog.records.keys().filter(|name| holds_its_kind(prog, name)).map(str::to_string).collect()),
         )
     }
 
@@ -327,13 +347,14 @@ impl Code {
         pures: impl IntoIterator<Item = (&'p str, Vec<&'p str>, &'p Expr)>,
         messages: HashSet<String>,
     ) -> Code {
-        Code::made(pures, messages, HashSet::new())
+        Code::made(pures, messages, HashSet::new(), None)
     }
 
     fn made<'p>(
         pures: impl IntoIterator<Item = (&'p str, Vec<&'p str>, &'p Expr)>,
         messages: HashSet<String>,
         tags: HashSet<String>,
+        nests: Option<HashSet<String>>,
     ) -> Code {
         let mut code = Code {
             serial: SERIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -348,6 +369,7 @@ impl Code {
             global_at: HashMap::new(),
             messages,
             tags,
+            nests,
             fields: Vec::new(),
             interps: Vec::new(),
             phrases: Vec::new(),
@@ -358,18 +380,18 @@ impl Code {
             queries: Vec::new(),
             outside: Vec::new(),
         };
-        // Each pure has its place before any is compiled, so a pure calls one declared after it.
+        // Each pure has its place before any is compiled, so a pure calls itself, and one declared after it.
         let pures: Vec<(&str, Vec<&str>, &Expr)> = pures.into_iter().collect();
         for (at, (name, params, body)) in pures.iter().enumerate() {
             code.pures.insert((*name).to_string(), at);
-            code.funcs.push(Func { ops: Vec::new(), params: 0, slots: 0, binds: Vec::new() });
+            code.funcs.push(Func { ops: Vec::new(), params: 0, slots: 0, enters: 0, binds: Vec::new() });
             if small(body) {
                 let params = params.iter().map(|param| (*param).to_string()).collect();
                 code.small.insert(at, Arc::new(Small { params, body: (*body).clone() }));
             }
         }
         for (at, (_, params, body)) in pures.iter().enumerate() {
-            code.funcs[at] = Builder::compile(&mut code, params, body, Whole::Pure);
+            code.funcs[at] = Builder::compile(&mut code, params, Vec::new(), body, Whole::Pure, 0);
         }
         code
     }
@@ -400,17 +422,26 @@ impl Code {
 
     /// An expression as a function of the names given, in their order: its value.
     pub fn add(&mut self, expr: &Expr, params: &[&str]) -> usize {
-        let func = Builder::compile(self, params, expr, Whole::Value);
-        self.funcs.push(func);
-        self.funcs.len() - 1
+        let func = Builder::compile(self, params, Vec::new(), expr, Whole::Value, 0);
+        self.func(func)
     }
 
     /// A condition as a function of the names given: its value, and the names it binds when it holds, `rows[id] is
     /// some(row) and row.n > 3` binds `row`, for the block it guards.
     pub fn add_bound(&mut self, expr: &Expr, params: &[&str]) -> usize {
-        let func = Builder::compile(self, params, expr, Whole::Bound);
+        let func = Builder::compile(self, params, Vec::new(), expr, Whole::Bound, 0);
+        self.func(func)
+    }
+
+    // A function put among those of the code: its place.
+    pub(super) fn func(&mut self, func: Func) -> usize {
         self.funcs.push(func);
         self.funcs.len() - 1
+    }
+
+    // Whether a record of a kind may hold another of it.
+    pub(super) fn nests(&self, record: &str) -> bool {
+        self.nests.as_ref().is_none_or(|kinds| kinds.contains(record))
     }
 
     pub(super) fn str(&mut self, text: impl Into<String>) -> u32 {
@@ -459,6 +490,25 @@ impl Code {
         }
         at
     }
+}
+
+// Whether a record of a kind may hold another of it, in a field, or in what a field holds, however far in.
+fn holds_its_kind(prog: &Program, name: &str) -> bool {
+    fn kinds<'p>(ty: &'p SType, out: &mut Vec<&'p str>) {
+        out.push(&ty.name);
+        ty.args.iter().for_each(|ty| kinds(ty, out));
+    }
+    let mut left = vec![name];
+    let mut met = HashSet::new();
+    while let Some(kind) = left.pop() {
+        let mut held = Vec::new();
+        prog.record(kind).into_iter().flat_map(|record| &record.fields).for_each(|field| kinds(&field.ty, &mut held));
+        if held.contains(&name) {
+            return true;
+        }
+        left.extend(held.into_iter().filter(|kind| met.insert(*kind)));
+    }
+    false
 }
 
 /// A place in a table, which a program never makes too many of to count in 32 bits.

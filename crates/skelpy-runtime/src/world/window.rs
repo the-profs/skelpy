@@ -196,9 +196,9 @@ impl World {
         if let Some(wrong) = window_value_error(&self.prog, value, &kept.ty) {
             return Some(format!("{name} is {wrong}"));
         }
-        let size = codec::size(value).unwrap_or(usize::MAX);
-        (size > WINDOW_VALUE_MOST)
-            .then(|| format!("{name} is {size} bytes, and a window keeps at most {WINDOW_VALUE_MOST}"))
+        codec::size_within(value, WINDOW_VALUE_MOST)
+            .is_none()
+            .then(|| format!("{name} is above {WINDOW_VALUE_MOST} bytes, the most a window keeps"))
     }
 
     /// What a window found on its page, under `skelpy dev`: each line once, and nothing the page showed.

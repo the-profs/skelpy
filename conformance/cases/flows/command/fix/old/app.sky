@@ -1,0 +1,11 @@
+pure total(names: List<Text>, of: (Text) -> Int) -> Int {
+  sum(names) { name in of(name) }
+}
+
+pure letters() -> Int { total(["ada", "bo"], |name| name.length()) }
+
+screen home() {
+  column {
+    text "{letters()} letters"
+  }
+}
