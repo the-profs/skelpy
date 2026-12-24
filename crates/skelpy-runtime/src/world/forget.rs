@@ -46,6 +46,12 @@ impl World {
         self.c.personal
     }
 
+    // What tells a forget from every other of the same person, in the keys of the messages it sends: a person who came
+    // back since the last, and is forgotten again, is to be deleted again wherever something of them was sent.
+    pub(crate) fn this_forget(&self) -> String {
+        format!("{:x}:{}", self.opened, self.st.seq + 1)
+    }
+
     // The messages a forget sends: to each other log that took a message with the person in it, and to each service
     // the program sends a person's data to and that deletes a person on request.
     pub(crate) fn forget_ops(&mut self, id: &Value) -> Vec<Value> {
@@ -84,7 +90,7 @@ impl World {
                 ("at", Value::Int(self.st.time)),
                 ("db", Value::text(name.as_str())),
                 ("sql", path),
-                ("key", Value::text(format!("{name}{ERASE}|{key}"))),
+                ("key", Value::text(format!("{name}{ERASE}|{key}:{}", self.this_forget()))),
                 ("hash", Value::text(hash)),
                 ("from", Value::text(self.origin.as_str())),
                 ("undo", Value::text("")),

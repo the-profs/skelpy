@@ -415,6 +415,43 @@ fn a_device_signed_out_is_signed_out_on_a_node_that_was_down_though_the_other_st
     assert_eq!(devices(at_a, &mine), 1);
 }
 
+// The message that asks a service to delete a person was known by the person alone, so one who came back and was
+// forgotten again was deleted here and not there.
+#[test]
+fn a_person_forgotten_again_is_deleted_again_where_their_data_was_sent() {
+    let (at, asked) = service(Duration::ZERO);
+    let shop = Program::new(&format!(
+        "secret crm = http(\"http://127.0.0.1:{at}\", env(\"CRM_KEY\")) forget \"/people/{{id}}\"
+purpose support \"Answering a person\"
+
+record Person {{
+  id: Id
+  personal name of id: Text for support
+}}
+
+shared people: List[Person] = []
+
+effect enter(crm: secret, personal name of caller: Text) for support {{
+  allow anyone
+  let said = crm.post(\"/people\", name) for support
+  people[caller] <- Person {{ id: caller, name: name }}
+}}
+"
+    ));
+    let [port] = free_ports();
+    let _server = shop.serve(port, &[("CRM_KEY", "k")]);
+    for round in 1..=2 {
+        shop.call("enter", &["Anna"]);
+        let (ok, said) = shop.run(&["forget", "01000000000000000000000000000000", "app.sky"]);
+        assert!(ok, "{said}");
+        let until = Instant::now() + Duration::from_secs(20);
+        while asked.load(Ordering::SeqCst) < 2 * round {
+            assert!(Instant::now() < until, "forget {round} asks the service");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
 // The other nodes held a copy of more commits than the log had once it was put back, and took none until it had made
 // as many again: they went on with rows that were no more, and then with both.
 #[test]

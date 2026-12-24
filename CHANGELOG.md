@@ -185,6 +185,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A device signed out while a node was down stayed the person's there when the node that was asked stopped too; and a `forget` waited for a node that was down before it was sent to the others.
 - On a cluster, the rows a `shared` collection starts with were read once for each node.
 - A command waits for a log that a server opens or takes back, ten seconds at most ([the lock](docs/spec/log.md#the-lock)), where it said to try again; and one that looks who holds a log no longer stands in the way of a server that starts at that moment.
+- On a cluster, a window entered an organisation, or a screen whose `allow` reads a relation, only at the node that holds those rows, and `presence` counted no one there; a call inside an organisation that touches none of its rows was refused at every other node ([many nodes](docs/reference.md#many-nodes)).
+- A person who came back after a `forget` and was forgotten again was not deleted again at the services their data was sent to, nor on the other nodes of a cluster.
 
 ## [0.6.0] - 2026-12-17
 

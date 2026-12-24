@@ -234,9 +234,10 @@ pub fn plan(prog: &Program) -> Plan {
             routes.insert(name, Route::Group(group.clone()));
             continue;
         }
-        // Outside the organisations, or across them, a call runs on the node of the organisation an argument names, or
-        // where it is called when it makes the organisation it touches.
-        if effect.place.is_none() && held.iter().any(|one| by_org(one)) {
+        // Inside an organisation, a call runs on its node, one that touches none of its rows too, since the members,
+        // who may call it, are there. Outside the organisations, or across them, it runs on the node of the
+        // organisation an argument names, or where it is called when it makes the organisation it touches.
+        if effect.place.is_none() && tenant.is_some() {
             routes.insert(name, Route::Org);
             continue;
         }

@@ -849,7 +849,7 @@ impl World {
     // Whether a window is a guest's: in an organisation its person is not a member of.
     fn is_guest(&self, session: &str) -> bool {
         let Some(state) = self.st.sessions.get(session) else { return false };
-        self.prog.tenant.is_some() && state.tenant.as_ref().is_some_and(|org| !self.is_member(org, &state.id))
+        self.prog.tenant.is_some() && state.tenant.as_ref().is_some_and(|org| !self.is_member_seen(org, &state.id))
     }
 
     fn caller_forgotten(&self, session: &str) -> bool {
@@ -1532,9 +1532,8 @@ impl World {
     // may, but in a program with a tenant, where it is a screen of an organisation, only in one it is a member of.
     fn allowed_on(&mut self, session: &str, on: &On, state: &super::session::Session) -> Result<bool, Thrown> {
         if on.screen().is_none() {
-            return Ok(
-                self.prog.tenant.is_none() || state.tenant.as_ref().is_some_and(|org| self.is_member(org, &state.id))
-            );
+            return Ok(self.prog.tenant.is_none()
+                || state.tenant.as_ref().is_some_and(|org| self.is_member_seen(org, &state.id)));
         }
         self.screen_allowed(session, &on.name, &state.args, state.tenant.clone())
     }
