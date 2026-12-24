@@ -153,6 +153,14 @@ impl Window {
     /// A window opened, as a new person's or as the person of a token, its screen sent. `reads` is as much as the
     /// system keeps for it unread, when it is said.
     pub async fn open(port: u16, token: Option<&str>, reads: Option<u32>) -> Window {
+        let mut window = Window::connect(port, token, reads).await;
+        window.send(hello()).await;
+        window.next().await.expect("its screen");
+        window
+    }
+
+    /// The socket of a window opened, which has not said where it is.
+    pub async fn connect(port: u16, token: Option<&str>, reads: Option<u32>) -> Window {
         let mut request = format!("ws://127.0.0.1:{port}/live").into_client_request().expect("a request");
         let headers = request.headers_mut();
         headers.insert("origin", format!("http://127.0.0.1:{port}").parse().expect("an origin"));
@@ -167,10 +175,7 @@ impl Window {
         let (ws, answer) = tokio_tungstenite::client_async(request, stream).await.expect("the socket opens");
         let given = answer.headers().get("set-cookie").and_then(|cookie| cookie.to_str().ok()).and_then(token_of);
         let token = given.or_else(|| token.map(str::to_string)).expect("a token");
-        let mut window = Window { ws, token, calls: 0 };
-        window.send(hello()).await;
-        window.next().await.expect("its screen");
-        window
+        Window { ws, token, calls: 0 }
     }
 
     /// A frame sent.

@@ -298,58 +298,64 @@ pub fn entry_delta(before: &Value, after: &Value) -> Option<Value> {
 }
 
 // A map or a set after a delta of it, changed in its place when nothing else holds it.
-fn apply_entry_delta(mut held: Value, delta: &Value) -> Value {
+fn apply_entry_delta(mut held: Value, delta: &Value) -> Option<Value> {
     let list = |name: &str| delta.field(name).map(Value::items).into_iter().flat_map(List::iter);
-    for key in list("drop").cloned().filter_map(super::key::Key::of) {
+    for key in list("drop") {
+        let key = super::key::Key::of(key.clone())?;
         match &mut held {
-            Value::Map(map) => *map = map.remove(&key),
-            Value::Set(set) => *set = set.remove(&key),
-            _ => {}
+            Value::Map(map) if map.get(&key).is_some() => *map = map.remove(&key),
+            Value::Set(set) if set.get(&key).is_some() => *set = set.remove(&key),
+            _ => return None,
         }
     }
     for entry in list("upsert") {
         match (&mut held, entry) {
             (Value::Map(map), Value::Tuple(entry)) => {
-                if let [key, value] = &entry[..]
-                    && let Some(key) = super::key::Key::of(key.clone())
-                {
-                    map.put(key, value.clone());
-                }
+                let [key, value] = &entry[..] else { return None };
+                map.put(super::key::Key::of(key.clone())?, value.clone());
             }
             (Value::Set(set), key) => {
-                if let Some(key) = super::key::Key::of(key.clone()) {
-                    set.put(key, ());
-                }
+                set.put(super::key::Key::of(key.clone())?, ());
             }
-            _ => {}
+            _ => return None,
         }
     }
-    held
+    Some(held)
 }
 
 /// The rows a window holds after a delta: each row's key read once, and each row of the delta found by it; or the map or
-/// the set it holds after one of those.
+/// the set it holds after one of those. None when the delta is not of what is held, as it drops or places what is not
+/// there: whoever holds it asks for it whole.
 #[must_use]
-pub fn apply_delta(current: Option<&Value>, delta: &Value) -> Value {
-    if let Some(held @ (Value::Map(_) | Value::Set(_))) = current {
-        return apply_entry_delta(held.clone(), delta);
-    }
-    let held = current.map_or(List::empty(), Value::items);
+pub fn apply_delta(current: &Value, delta: &Value) -> Option<Value> {
+    let held = match current {
+        Value::Map(_) | Value::Set(_) => return apply_entry_delta(current.clone(), delta),
+        Value::List(held) => held,
+        _ => return None,
+    };
     let empty = List::empty();
     let list = |name: &str| delta.field(name).map_or(empty, Value::items);
     let (upsert, drop, order, place) = (list("upsert"), list("drop"), delta.field("order"), delta.field("place"));
     if upsert.is_empty() && drop.is_empty() && order.is_none() && place.is_none() {
-        return current.cloned().unwrap_or_else(|| Value::List(List::new()));
+        return Some(current.clone());
     }
-    let dropped: HashedSet<Key> = drop.iter().map(Key).collect();
+    // Each key dropped, and whether a row answered to it.
+    let mut dropped: Hashed<Key, bool> = drop.iter().map(|key| (Key(key), false)).collect();
     let mut keys: Vec<Key> = Vec::with_capacity(held.len() + upsert.len());
     let mut rows: Vec<Value> = Vec::with_capacity(held.len() + upsert.len());
     for row in held {
         let key = Key::of(row);
-        if dropped.is_empty() || !dropped.contains(&key) {
+        if !dropped.is_empty()
+            && let Some(found) = dropped.get_mut(&key)
+        {
+            *found = true;
+        } else {
             keys.push(key);
             rows.push(row.clone());
         }
+    }
+    if dropped.values().any(|found| !found) {
+        return None;
     }
     // Each key's first row.
     let mut index: Hashed<Key, usize> = hashed(rows.len() + upsert.len());
@@ -368,18 +374,21 @@ pub fn apply_delta(current: Option<&Value>, delta: &Value) -> Value {
     }
     if let Some(order) = order {
         let rank: Hashed<Key, usize> = order.items().iter().enumerate().map(|(at, key)| (Key(key), at)).collect();
+        if rank.keys().any(|key| !index.contains_key(key)) {
+            return None;
+        }
         // A row the order does not name goes last, and rows keep their order among themselves.
         let mut ranked: Vec<(usize, usize)> =
             keys.iter().enumerate().map(|(at, key)| (rank.get(key).copied().unwrap_or(usize::MAX), at)).collect();
         ranked.sort_unstable();
-        return Value::List(ranked.into_iter().map(|(_, at)| rows[at].clone()).collect());
+        return Some(Value::List(ranked.into_iter().map(|(_, at)| rows[at].clone()).collect()));
     }
     if let Some(place) = place {
         let mut slots: Vec<Option<Value>> = vec![None; rows.len()];
         let mut placed = vec![false; rows.len()];
         for (key, at) in place.items().iter().zip(list("at").iter()) {
-            let (Some(row), Value::Int(at)) = (index.get(&Key(key)).copied(), at) else { continue };
-            let Some(slot) = usize::try_from(*at).ok().and_then(|at| slots.get_mut(at)) else { continue };
+            let (Some(row), Value::Int(at)) = (index.get(&Key(key)).copied(), at) else { return None };
+            let slot = usize::try_from(*at).ok().and_then(|at| slots.get_mut(at))?;
             if slot.is_none() && !placed[row] {
                 *slot = Some(rows[row].clone());
                 placed[row] = true;
@@ -387,9 +396,9 @@ pub fn apply_delta(current: Option<&Value>, delta: &Value) -> Value {
         }
         // The other rows fill the places left, in the order they have: as many as the places left.
         let mut others = rows.into_iter().zip(placed).filter(|(_, placed)| !placed).map(|(row, _)| row);
-        return Value::List(slots.into_iter().filter_map(|slot| slot.or_else(|| others.next())).collect());
+        return Some(Value::List(slots.into_iter().filter_map(|slot| slot.or_else(|| others.next())).collect()));
     }
-    Value::List(rows.into())
+    Some(Value::List(rows.into()))
 }
 
 #[cfg(test)]
@@ -409,7 +418,7 @@ mod tests {
         assert_eq!(delta.field("drop").unwrap().items(), &[Value::Int(2)]);
         assert_eq!(delta.field("upsert").unwrap().items(), &[row(3, 4), row(5, 5)]);
         assert_eq!(delta.field("order"), None);
-        assert_eq!(apply_delta(Some(&before), &delta), after);
+        assert_eq!(apply_delta(&before, &delta).unwrap(), after);
     }
 
     #[test]
@@ -418,7 +427,7 @@ mod tests {
         let after = Value::List(vec![row(3, 3), row(2, 2), row(1, 1)].into());
         let delta = row_delta(Some(&before), &after);
         assert_eq!(delta.field("order").unwrap().items(), &[Value::Int(3), Value::Int(2), Value::Int(1)]);
-        assert_eq!(apply_delta(Some(&before), &delta), after);
-        assert_eq!(apply_delta(None, &row_delta(None, &after)), after);
+        assert_eq!(apply_delta(&before, &delta).unwrap(), after);
+        assert_eq!(apply_delta(&Value::List(List::new()), &row_delta(None, &after)).unwrap(), after);
     }
 }

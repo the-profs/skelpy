@@ -10,9 +10,11 @@ use skelpy_core::syntax::ast::{ExprKind, Ui, UiKind};
 use skelpy_core::value::Value;
 use std::sync::Arc;
 
-/// Whether a window is there, behind, hidden, or brought up to date after it was behind or hidden.
+/// Whether a window is bound to a device and has not arrived, or is there, behind, hidden, or brought up to date after
+/// it was behind or hidden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Presence {
+    Bound,
     Connected,
     Late,
     Suspended,
@@ -23,7 +25,7 @@ impl Presence {
     /// As a window is told it.
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Presence::Connected => "connected",
+            Presence::Bound | Presence::Connected => "connected",
             Presence::Late => "late",
             Presence::Suspended => "suspended",
             Presence::CaughtUp => "caught_up",
@@ -171,9 +173,9 @@ impl World {
             if let Some(id) = id {
                 session.id = id;
             }
-            let suspended = session.mode == Presence::Suspended;
+            let away = matches!(session.mode, Presence::Suspended | Presence::Bound);
             let id = session.id.clone();
-            if window && !suspended {
+            if window && !away {
                 self.st.present.insert(name.into());
             }
             return id;
@@ -244,16 +246,8 @@ impl World {
     pub fn set_local(&mut self, session: &str, name: &str, value: Value) -> Result<(), Thrown> {
         let is_presence = self.keep_local(session, name, value.clone());
         let Some(is_presence) = is_presence else { return Ok(()) };
-        // What a commit changed and the windows have not been sent yet stays, so a window that sets a value between a
-        // commit and its patches loses none of them.
-        if is_presence {
-            super::surface::put(&mut self.surf.last_changed, name, value.clone());
-            super::surface::put(
-                &mut self.surf.last_changed,
-                "presence",
-                skelpy_core::log::event::record(vec![("count", Value::Int(0))]),
-            );
-            self.told_presence(session);
+        if is_presence && let Some(screen) = self.st.sessions.get(session).map(|state| state.screen.clone()) {
+            self.told_presence(&screen, &[name.into(), "presence".into()]);
         }
         self.publish_session(session, vec![(name.into(), value)]);
         Ok(())

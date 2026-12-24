@@ -32,6 +32,7 @@ fn kind_regex(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "any" => r"(?s:.*?)",
         "id" => r"[0-9a-f]{32}",
+        "hash" => r"[0-9a-f]{16}",
         "int" => r"-?[0-9]+",
         "time" => r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z",
         "short" => r"[0-9A-Z]{4}-[0-9A-Z]{4}",

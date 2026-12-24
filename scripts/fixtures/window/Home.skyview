@@ -11,6 +11,7 @@
     <h1>Rows</h1>
     <button type="button" id="fill" @click="fill()">Fill</button>
     <p id="pressed">{pressed}</p>
+    <p id="here">{presence.count} here</p>
     <label>Say <input id="q" s-model="q" @enter="say(q)" /></label>
     <button type="button" id="clear" @click="clear()">Clear</button>
     <label>Big <textarea id="big" s-model="big"></textarea></label>

@@ -10,7 +10,7 @@ use crate::page::{self, Sheet, digest};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
-use skelpy_core::value::{Value, base64, codec};
+use skelpy_core::value::{Value, codec};
 use skelpy_runtime::log::lock::{Handing, Lock};
 use skelpy_runtime::outside::Ask;
 use skelpy_runtime::world::operator::Stamp;
@@ -94,8 +94,9 @@ impl Handle {
 }
 
 /// A window's socket, as the world's thread holds it: where its frames go, the device and address it came from, and
-/// whether the program was swapped under it, and it has not said since where it is: what it sent before is of the
-/// program before, and it sends again what was not answered.
+/// whether it said `hello` to the program that runs. Until it does, on a new socket or after the program was swapped
+/// under it, it is sent nothing of its screen, and what it sends is not read: it is of the program before, and the
+/// window sends again what was not answered.
 struct Window {
     line: Line,
     token: String,
@@ -104,7 +105,7 @@ struct Window {
     /// and the frames it sent, run once it does.
     missed: bool,
     waiting: VecDeque<Received>,
-    behind: bool,
+    greeted: bool,
 }
 
 /// The world, with the windows of the server and what it works out once for each version of the program.
@@ -120,9 +121,8 @@ pub(crate) struct Host {
     windows: Map<Arc<str>, Window>,
     order: Vec<Arc<str>>,
     opened: u64,
-    /// The version of the page and of the program's screens a window was drawn with, for the program they were
-    /// worked out for.
-    versions: Option<(Arc<Program>, String, String)>,
+    /// The hash of what the program decides of what a window holds, for the program it was worked out for.
+    decided: Option<(Arc<Program>, String)>,
     /// The calls of the operator and of the gates that wait, behind another call or off the world for another system,
     /// each answered when it ends, by the number it was given here, which is of this process alone; and the last given.
     waits: Map<u64, Answered>,
@@ -213,7 +213,7 @@ pub(crate) fn start(
         windows: Map::default(),
         order: Vec::new(),
         opened: 0,
-        versions: None,
+        decided: None,
         waits: Map::default(),
         asked: 0,
         leaving: None,
@@ -320,14 +320,14 @@ impl Host {
         // A turn's commits as one patch, before what each window is told of its own calls.
         if let Some(from) = self.turn_from.take()
             && self.world.seq() != from
-            && self.world.changed_since(from)
         {
-            self.broadcast(false, None);
+            self.world.changed_since(from);
+            self.broadcast(None);
         }
-        // The presences the windows set, in one patch for each screen.
+        // Who is on each screen and what they set there, in one patch for each window that was not told by then.
         for screen in self.world.take_presences() {
-            self.world.presence_moved(std::slice::from_ref(&screen));
-            self.broadcast(false, Some(&screen));
+            self.world.presence_told(&screen);
+            self.broadcast(Some(&screen));
         }
         for (to, out) in self.out.drain(..).chain(self.after.drain(..)) {
             to.send(out);
@@ -370,7 +370,7 @@ impl Host {
     /// as one patch at the end of the turn for a server that says none.
     pub(crate) fn committed(&mut self) {
         if !self.merging {
-            self.broadcast(false, None);
+            self.broadcast(None);
         }
         // On a node of a cluster, what the commit sends the others goes at once.
         if let Some(link) = &self.cluster {
@@ -450,34 +450,32 @@ impl Host {
         page::page_html(self.world.program(), &self.sheets())
     }
 
-    // The version of the page a window loaded, its runtime and its look, with the stylesheets served at an address that
-    // does not change with them, and of the program's screens as it draws them.
-    fn versions(&mut self) -> (String, String) {
-        let prog = self.world.shared_program().clone();
+    // The version of the page a window loaded: its runtime and its look, with the stylesheets served at an address that
+    // does not change with them.
+    fn page_version(&self) -> String {
         let styles: Vec<String> = self.sheets().into_iter().map(|sheet| sheet.text).collect();
-        let page = digest(&format!(
+        digest(&format!(
             "{}\0{}\0{}\0{}",
             skelpy_core::VERSION,
             if self.opts.embedded { std::str::from_utf8(page::RUNTIME_JS.plain).unwrap_or("") } else { "" },
             self.page_html(),
             styles.join("\0")
-        ));
-        if let Some((held, held_page, drawn)) = &self.versions
-            && Arc::ptr_eq(held, &prog)
-            && *held_page == page
-        {
-            return (page, drawn.clone());
-        }
-        let prog_ref = self.world.program();
-        let mut names: Vec<&str> = prog_ref.screens.keys().collect();
-        names.sort_unstable();
-        let screens: Vec<String> = names
-            .iter()
-            .map(|name| base64(&codec::encode(&self.world.screen_payload(name)).unwrap_or_default()))
-            .collect();
-        let drawn = digest(&screens.join("\0"));
-        self.versions = Some((prog, page.clone(), drawn.clone()));
-        (page, drawn)
+        ))
+    }
+
+    // What a window's screen and its values were worked out by: what the program decides of them, the log its commits
+    // are numbered in, and its person. What a window holds is good only for a server that says the same.
+    fn drawn_by(&mut self, name: &str) -> String {
+        let prog = self.world.shared_program();
+        let decided = match &self.decided {
+            Some((held, decided)) if Arc::ptr_eq(held, prog) => decided.clone(),
+            _ => {
+                let decided = digest(&skelpy_core::check::decided::decided(prog));
+                self.decided = Some((prog.clone(), decided.clone()));
+                decided
+            }
+        };
+        digest(&format!("{decided}\0{}\0{}", self.world.log_name(), self.world.session(name, None).key()))
     }
 
     /// A window opened on a socket of a device: its name, bound to the device's person.
@@ -486,7 +484,7 @@ impl Host {
         let name: Arc<str> = format!("window-{}", self.opened).into();
         self.world.bind(&name, &token);
         self.world.seen(&token);
-        let window = Window { line, token, address, missed: false, waiting: VecDeque::new(), behind: false };
+        let window = Window { line, token, address, missed: false, waiting: VecDeque::new(), greeted: false };
         self.windows.insert(name.clone(), window);
         self.order.push(name.clone());
         name
@@ -498,12 +496,11 @@ impl Host {
         self.order.retain(|held| &**held != name);
         self.live.retain(|(held, _), _| &**held != name);
         self.forwarding.remove(name);
-        let screen: Arc<str> = self.world.screen_name(name).into();
+        let screen: Option<Arc<str>> = self.world.is_awake(name).then(|| self.world.screen_name(name).into());
         self.world.close(name);
         self.world.leave(&window.address, &window.token);
-        if self.world.shows_presence(&screen) {
-            self.world.presence_moved(std::slice::from_ref(&screen));
-            self.broadcast(false, Some(&screen));
+        if let Some(screen) = screen {
+            self.world.presence_moved(&[screen]);
         }
     }
 
@@ -528,12 +525,12 @@ impl Host {
             return;
         }
         if let Some(window) = self.windows.get_mut(name)
-            && window.behind
+            && !window.greeted
         {
             if text(&msg, "k") != "hello" {
                 return;
             }
-            window.behind = false;
+            window.greeted = true;
         }
         self.room = Some(received.taken);
         if let Err(thrown) = self.frame(name, &msg) {
@@ -549,6 +546,7 @@ impl Host {
         if window.line.full() {
             return;
         }
+        // One that is hidden, or has not said where it is, is sent what it missed when it wakes or does.
         if std::mem::take(&mut window.missed) && self.world.is_awake(name) {
             match self.world.snapshot(name, true) {
                 Ok(snapshot) => self.send(name, &snapshot),
@@ -567,17 +565,13 @@ impl Host {
     fn frame(&mut self, name: &Arc<str>, msg: &Value) -> Result<(), Thrown> {
         match text(msg, "k") {
             "hello" => self.hello(name, msg)?,
-            "suspend" => {
-                self.world.suspend(name);
-                let screen = self.world.screen_name(name);
-                self.broadcast(false, Some(&screen));
-            }
+            "suspend" => self.world.suspend(name),
             "resume" => {
+                // A window that wakes is there again for the others on its screen.
+                self.world.presence_moved(&[self.world.screen_name(name).into()]);
                 if let Some(resumed) = self.world.resume(name)? {
                     self.send(name, &resumed);
                 }
-                // A window that wakes is there again for the others on its screen.
-                self.arrived(name);
             }
             "go" => {
                 let (from, place) = (self.world.screen_name(name), self.world.place_of(name));
@@ -585,8 +579,12 @@ impl Host {
                 // window's person belongs to it.
                 let into = msg.field("in").filter(|into| matches!(into, Value::Id(_))).cloned();
                 let moved = self.world.go(name, text(msg, "name"), list(msg, "args"), true, into)?;
-                let snapshot = self.world.snapshot(name, moved)?;
-                self.send(name, &if moved { navigated(snapshot, "push") } else { snapshot });
+                let sent = if moved {
+                    navigated(self.world.snapshot(name, true)?, "push")
+                } else {
+                    self.world.own_patch(name)?
+                };
+                self.send(name, &sent);
                 self.moved_from(name, &from, &place);
             }
             "visit" => {
@@ -617,7 +615,7 @@ impl Host {
                     return Ok(());
                 }
                 self.world.set_scroll(name, text(msg, "flow"), int(msg, "offset"))?;
-                let mut patch = self.world.snapshot(name, false)?;
+                let mut patch = self.world.own_patch(name)?;
                 // The window knows its move by the turn it said, as it may have moved again since.
                 if let Some(turn @ Value::Int(_)) = msg.field("turn") {
                     patch = with(patch, "turn", turn.clone());
@@ -651,10 +649,11 @@ impl Host {
                     self.note_live(name, field, typed);
                 }
                 self.world.set_local(name, field, value)?;
+                self.world.taken(name, int(msg, "turn"));
                 // A presence goes to every window on the screen at the end of the turn, to this one with them.
                 if !self.world.has_presence(name, field) {
-                    let snapshot = self.world.snapshot(name, false)?;
-                    self.send(name, &snapshot);
+                    let patch = self.world.own_patch(name)?;
+                    self.send(name, &patch);
                 }
             }
             _ => {}
@@ -670,9 +669,10 @@ impl Host {
 
     // A window says it is here: a page of another version is loaded again, keeping what it had set for the new one
     // (docs/design/updates.md); else it opens where its address says, if it may, with what it had set there, and is
-    // sent its screen whole, or what changed since it last drew it when that was this version of the program.
+    // sent its screen whole, or what changed since the commit it was last sent when what it holds is of this program,
+    // this log, and this person. One whose tab is hidden is not there for the others.
     fn hello(&mut self, name: &Arc<str>, msg: &Value) -> Result<(), Thrown> {
-        let (page, drawn) = self.versions();
+        let page = self.page_version();
         let said = text(msg, "page");
         if !said.is_empty() && said != page {
             self.send(name, &record(vec![("k", Value::text("reload"))]));
@@ -680,7 +680,9 @@ impl Host {
         }
         let cursor = int(msg, "seq");
         let base = flag(msg, "base");
-        self.world.arrive(name, cursor);
+        let drawn = self.drawn_by(name);
+        let from: Option<Arc<str>> = self.world.is_awake(name).then(|| self.world.screen_name(name).into());
+        self.world.arrive(name, cursor, flag(msg, "hidden"));
         if let Some(Value::List(languages)) = msg.field("languages") {
             let languages: Vec<String> = languages
                 .iter()
@@ -713,9 +715,11 @@ impl Host {
                 .collect();
             self.world.scrolled_to(name, &places);
         }
-        let said_drawn = text(msg, "drawn");
-        let same = said_drawn.is_empty() || said_drawn == drawn;
-        let first = if base && cursor > 0 && opened && same {
+        // The others on its screen see it come, and those on one it was on before, go.
+        let here: Arc<str> = self.world.screen_name(name).into();
+        self.world
+            .presence_moved(&from.into_iter().filter(|from| *from != here).chain([here.clone()]).collect::<Vec<_>>());
+        let first = if base && opened && text(msg, "drawn") == drawn {
             self.world.reconnect(name, cursor)?
         } else {
             let snapshot = navigated(self.world.snapshot(name, true)?, "replace");
@@ -727,7 +731,6 @@ impl Host {
         }
         self.world.mark_caught_up(name);
         self.flush_tells();
-        self.arrived(name);
         Ok(())
     }
 
@@ -864,7 +867,7 @@ impl Host {
             self.moved_from(name, screen, place);
         } else if self.world.has_own(name) && !(self.merging && self.turn_from != Some(self.world.seq())) {
             // What the call set of the window alone, when no commit of the turn is still to tell it.
-            let patch = self.world.snapshot(name, false)?;
+            let patch = self.world.own_patch(name)?;
             self.send(name, &patch);
         }
         let failure = match outcome {
@@ -1028,16 +1031,6 @@ impl Host {
         }
     }
 
-    // A window arrived: the others on its screen see it in their `presence`.
-    fn arrived(&mut self, name: &str) {
-        let screen: Arc<str> = self.world.screen_name(name).into();
-        if !self.world.shows_presence(&screen) {
-            return;
-        }
-        self.world.presence_moved(std::slice::from_ref(&screen));
-        self.broadcast(false, Some(&screen));
-    }
-
     // A window went from one place to another: the windows it left and the ones it joined see it go and come.
     fn moved_from(&mut self, name: &str, from: &str, place: &str) {
         if self.world.place_of(name) == place {
@@ -1048,24 +1041,20 @@ impl Host {
         if to != from {
             told.push(to.into());
         }
-        told.retain(|screen| self.world.shows_presence(screen));
-        if told.is_empty() {
-            return;
-        }
         self.world.presence_moved(&told);
-        for screen in &told {
-            self.broadcast(false, Some(screen));
-        }
     }
 
-    /// What changed, sent to each window that is awake, or only to those on a screen.
-    pub(crate) fn broadcast(&mut self, full: bool, only: Option<&str>) {
+    /// What changed, sent to each window that is awake and was not told of it yet, or only to those on a screen.
+    pub(crate) fn broadcast(&mut self, only: Option<&str>) {
         let Host { world, windows, order, opts, out, made, .. } = self;
         let slow = opts.slow;
         let mut too_large = Vec::new();
         world.fanout(|world| {
             for name in order.iter() {
-                if !world.is_awake(name) || only.is_some_and(|screen| world.screen_name(name) != screen) {
+                if !world.is_awake(name)
+                    || only.is_some_and(|screen| !world.is_on(name, screen))
+                    || !world.has_untold(name)
+                {
                     continue;
                 }
                 let Some(window) = windows.get_mut(name) else { continue };
@@ -1074,8 +1063,8 @@ impl Host {
                     window.missed = true;
                     continue;
                 }
-                match world.snapshot(name, full) {
-                    Ok(snapshot) => match framed(world, &snapshot, slow) {
+                match world.snapshot(name, false) {
+                    Ok(sent) => match framed(world, &sent, slow) {
                         Some(bytes) => {
                             window.line.count(bytes.len());
                             *made += bytes.len();
@@ -1174,7 +1163,8 @@ impl Host {
         }
         for name in self.order.clone() {
             if let Some(window) = self.windows.get_mut(&name) {
-                window.behind = true;
+                window.greeted = false;
+                window.missed = false;
                 let token = window.token.clone();
                 self.world.bind(&name, &token);
             }

@@ -3,7 +3,8 @@
 // the window alone is shown; a link to a part of the page asks nothing of the server, and back goes past it; a window
 // that lost the server comes back as it was, where it was, and goes where the person asked meanwhile; an input tells
 // what it does not hold, and the Enter that ends the composing of a word sends nothing; a flow drawn with other
-// arguments has other rows; and a row that moves is the only one put in the page again.
+// arguments has other rows; a row that moves is the only one put in the page again; and a tab hidden while its
+// connection was closed is not there for the others.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import type { Page, WebSocketRoute } from "playwright";
 import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
@@ -139,6 +140,29 @@ try {
   await page.locator("#each > li > button").first().click();
   await until(async () => (await items("#each > li > button")) === "2,3,4,5,6");
   report.check("a row that goes keeps the others, and what their widgets hold", (await page.evaluate(() => (window as { moved?: number }).moved)) === 1 && (await widget(0).textContent()) === "1" && (await widget(3).textContent()) === "1");
+
+  // Another tab, hidden while its connection was closed: the browser tells its page so, and the page the server later.
+  const beside = await watched();
+  await beside.goto(dev.url);
+  const here = (want: string, ms?: number) => until(async () => (await beside.locator("#here").textContent()) === want, ms);
+  await beside.locator("#here").waitFor();
+  const tab = await watched();
+  await tab.addInitScript(() => Object.defineProperty(document, "hidden", { get: () => (window as { away?: boolean }).away === true }));
+  await tab.goto(dev.url);
+  const looked = (away: boolean) => tab.evaluate((is) => {
+    (window as { away?: boolean }).away = is;
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, away);
+  const both = await here("2 here");
+  down = true;
+  await socket!.close();
+  await tab.locator("#offline").waitFor();
+  await looked(true);
+  down = false;
+  await until(async () => (await tab.locator("#offline").count()) === 0, 8000);
+  report.check("a tab hidden while its connection was closed is not there for the others", both && (await here("1 here")) && !(await here("2 here", 500)));
+  await looked(false);
+  report.check("and is again once it is looked at", await here("2 here"));
 
   report.check("the console stays clean", problems.length === 0);
   if (problems.length) console.log(problems.join("\n"));

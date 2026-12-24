@@ -475,7 +475,7 @@ impl World {
         };
         self.surf.cause_caller = None;
         self.surf.cause_before = Vec::new();
-        self.note_session(name, None);
+        self.note_session(name);
     }
 }
 

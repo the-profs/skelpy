@@ -9,7 +9,7 @@ use super::Value;
 use super::order::{SortKey, sort_key};
 use super::tree::{Cursor, Tree};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
 
 /// Below this many rows a list is read row by row rather than through an index, which costs more to make.
 const SMALL: usize = 32;
@@ -180,6 +180,18 @@ pub struct Stamp {
     keyed: u64,
     loose: u64,
 }
+
+/// Which list a list is, without holding its rows: equal for the same list, unchanged, and for no other.
+#[derive(Clone, Debug)]
+pub struct Mark(Weak<Inner>);
+
+impl PartialEq for Mark {
+    fn eq(&self, other: &Mark) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl Eq for Mark {}
 
 #[derive(Debug)]
 struct Inner {
@@ -504,6 +516,12 @@ impl List {
     #[must_use]
     pub fn to_vec(&self) -> Vec<Value> {
         self.iter().cloned().collect()
+    }
+
+    /// Which list this is, which no list made after it is taken for, though this one be gone.
+    #[must_use]
+    pub fn mark(&self) -> Mark {
+        Mark(Arc::downgrade(&self.0))
     }
 
     /// Whether two lists are the same rows, which makes them equal without reading them.

@@ -86,7 +86,7 @@ A request may say the `window` whose person sends it, with their cookie; an answ
 device that joins a person, gives it to them.
 
 A text may hold placeholders where a value differs from run to run: `{{id}}`, `{{int}}`, `{{time}}`, `{{short}}`,
-`{{port}}`, `{{commit}}` for the commit a command was built at, or `source`, `{{token}}` for a token a server makes, `{{code}}` for a code that links a device or the operator, `{{text}}` for the rest of a line, `{{any}}` for anything across lines, and `{{dir}}` for the folder the
+`{{port}}`, `{{commit}}` for the commit a command was built at, or `source`, `{{hash}}` for the hash a server gives a page or a program, `{{token}}` for a token a server makes, `{{code}}` for a code that links a device or the operator, `{{text}}` for the rest of a line, `{{any}}` for anything across lines, and `{{dir}}` for the folder the
 case runs in. A placeholder may be named, `{{id:order}}`, and each place that names it then holds the same value. In
 JSON, a text holds them, a named one the same value in every text that names it, the folder is `{{dir}}` in a text
 however JSON escapes it, and objects are compared whatever the order of their keys. Lines end in `\n` on every
