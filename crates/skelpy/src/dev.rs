@@ -309,7 +309,7 @@ pub fn port_of(args: &Parsed) -> Result<u16, Usage> {
 }
 
 // How a server has the lock of its log.
-enum Taking {
+pub(crate) enum Taking {
     /// It takes it, once a command that writes to the log is done.
     Free,
     /// The server that held it gave it to this one.
@@ -318,9 +318,14 @@ enum Taking {
     Held(Arc<Lock>),
 }
 
-// A program opened on its log, as a node of a cluster when it is one, whose rows are checked against the list of nodes:
-// a node does not move rows.
-fn opened(prog: &Arc<Program>, log: &str, cluster: Option<&Cluster>, taking: Taking) -> Result<World, String> {
+/// A program opened on its log, as a node of a cluster when it is one, whose rows are checked against the list of nodes:
+/// a node does not move rows.
+pub(crate) fn opened(
+    prog: &Arc<Program>,
+    log: &str,
+    cluster: Option<&Cluster>,
+    taking: Taking,
+) -> Result<World, String> {
     let made = match cluster {
         Some(cluster) => World::on_node(prog.clone(), Ids::Random, Arc::new(cluster.placed(prog)?), None, None),
         None => World::new(prog.clone(), Ids::Random),

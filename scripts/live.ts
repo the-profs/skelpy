@@ -74,7 +74,9 @@ try {
   edit("i18n/pl.json", "{count} stoliki", "{count} stoliki!");
   report.check("a text that changes is said as it is now", await shows("#tables", "23 stoliki!"));
   writeFileSync(join(dev.dir, "app.css"), "h1 { color: rgb(1, 2, 3); }\n");
-  report.check("a stylesheet that comes is loaded, and what was typed stays", (await until(async () => (await page.locator("h1").evaluate((el) => getComputedStyle(el).color)) === "rgb(1, 2, 3)")) && (await page.getByLabel("Note").inputValue()) === "half a thought" && !(await marked()));
+  // The page loads again meanwhile, and what is asked of the one that goes has no answer.
+  const colour = () => page.locator("h1").evaluate((el) => getComputedStyle(el).color).catch(() => "");
+  report.check("a stylesheet that comes is loaded, and what was typed stays", (await until(async () => (await colour()) === "rgb(1, 2, 3)")) && (await page.getByLabel("Note").inputValue()) === "half a thought" && !(await marked()));
   report.check("the console stays clean", problems.length === 0);
   if (problems.length) console.log(problems.join("\n"));
   await browser.close();

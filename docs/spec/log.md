@@ -86,6 +86,7 @@ today's.
 | `forgotten` | The people forgotten, each as the 32 small hex digits of their `Id` |
 | `keys` | In a log of format 3, the people's keys by the hex of their `Id`; in no other |
 | `snapshot` | In a log of 0.1, `none`. One that holds a value is a log compacted, which no command made, and is not read |
+| `node` | The node of a cluster whose log it is, by its name, or `none`. A process that is no node of the cluster does not write to it |
 | `archive` | `none`, or, in a store with an archive, `{records, link}`: how many records its chain held, and the link of the last, as 64 small hex digits, when the root was last written ([the archive](#the-archive)). A root of a format before 6 without an archive does not have it |
 
 The root is written again when what it says changes: by a `forget`, when segments are archived, when a server has a job of `every` for

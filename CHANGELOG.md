@@ -212,6 +212,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - On a cluster, an address could give ten wrong codes of `/account` for each pair of nodes; it gives ten in all.
 - On a cluster, a node that was down heard of a sign-out or a forget up to ten seconds after it was back; it does as soon as it is. `skelpy forget` says which node has not forgotten the person yet, where it said `forgotten`.
 - A person who came back after a `forget` and was forgotten again was not deleted again at the services their data was sent to, nor on the other nodes of a cluster.
+- A command on the log of a node whose server is stopped wrote to that log alone, so a person it forgot was kept by the other nodes. It runs as the node, with `SKELPY_NODES`, `SKELPY_NODE`, and `SKELPY_CLUSTER_KEY`, and is refused without them.
 - A cookie that is not 32 small hex digits, `skelpy=../../x`, was taken as a device, and became a person.
 
 ## [0.6.0] - 2026-12-17

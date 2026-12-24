@@ -26,7 +26,13 @@ impl Program {
 
     // What a command says of it, and whether it did it.
     fn run(&self, args: &[&str]) -> (bool, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_skelpy")).args(args).current_dir(&self.0).output().expect("it runs");
+        self.run_as(args, &[])
+    }
+
+    // The same, as one node of a cluster runs it.
+    fn run_as(&self, args: &[&str], env: &[(&str, &str)]) -> (bool, String) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_skelpy"));
+        let out = command.args(args).envs(env.iter().copied()).current_dir(&self.0).output().expect("it runs");
         (
             out.status.success(),
             format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
@@ -552,6 +558,45 @@ effect enter(personal name of caller: Text) {
     let until = Instant::now() + Duration::from_secs(20);
     while forget().1 != "forgotten\n" {
         assert!(Instant::now() < until, "b forgets once it is back");
+    }
+}
+
+// A command on the log of a node whose server is stopped wrote to that log alone, so a person forgotten there was kept by
+// the other nodes.
+#[test]
+fn a_command_on_the_log_of_a_stopped_node_is_the_nodes() {
+    let source = "record Person {
+  id: Id
+  personal name of id: Text
+}
+
+shared people: List[Person] = []
+
+effect enter(personal name of caller: Text) {
+  allow anyone
+  people[caller] <- Person { id: caller, name: name }
+}
+";
+    let (a, b) = (Program::new(source), Program::new(source));
+    let [at_a, at_b] = free_ports();
+    let nodes = format!("a=http://127.0.0.1:{at_a},b=http://127.0.0.1:{at_b}");
+    let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
+    let first_a = a.serve(at_a, &env("a"));
+    let _b = b.serve(at_b, &env("b"));
+    a.call("enter", &["Anna"]);
+    drop(first_a);
+    let operator = "01000000000000000000000000000000";
+    let forget = ["forget", operator, "app.sky"];
+    let (ok, said) = a.run(&forget);
+    assert!(!ok && said.contains("app.sky.log is the log of a, a node of a cluster: give SKELPY_NODES"), "{said}");
+    let (ok, said) = a.run_as(&forget, &env("a"));
+    assert!(ok && said.contains("node b has not yet said it deleted the person"), "{said}");
+    // The server says it to the other node once it runs.
+    let _a = a.serve(at_a, &env("a"));
+    let until = Instant::now() + Duration::from_secs(20);
+    while !a.run(&["person", operator, "app.sky"]).1.contains("\"forgotten\": true") {
+        assert!(Instant::now() < until, "b is told: {}", a.run(&["person", operator, "app.sky"]).1);
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

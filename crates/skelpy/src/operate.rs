@@ -5,6 +5,7 @@
 use crate::End;
 use crate::args::{Parsed, Usage};
 use crate::check::{compiled, entry_of};
+use crate::dev::{Taking, opened};
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::log::event::record;
@@ -16,7 +17,8 @@ use skelpy_runtime::outside::http::post;
 use skelpy_runtime::outside::words::words_args;
 use skelpy_runtime::world::operator::operator_text;
 use skelpy_runtime::world::serve::wall_clock;
-use skelpy_runtime::world::{Ids, Outcome, World};
+use skelpy_runtime::world::{Outcome, World};
+use skelpy_server::Cluster;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -264,7 +266,9 @@ fn reached(prog: &Arc<Program>, log: &str, asked: &Value) -> Result<Reached, End
         if let Some(answer) = ask_local(log, asked).map_err(End::Failed)? {
             return Ok(Reached::Server(answer));
         }
-        match World::new(prog.clone(), Ids::Random).on_log(path, OPENS) {
+        // The log of a node is written as its server writes it: what it says to the others waits until that server runs.
+        let cluster = Cluster::of_env(|name| std::env::var(name).ok()).map_err(End::Failed)?;
+        match opened(prog, log, cluster.as_ref(), Taking::Free) {
             Ok(mut world) => {
                 if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
                     world.outside.data_dir = dir.to_path_buf();
@@ -272,7 +276,7 @@ fn reached(prog: &Arc<Program>, log: &str, asked: &Value) -> Result<Reached, End
                 return Ok(Reached::Log(Box::new(world)));
             }
             Err(_) if holder(path).is_some() && Instant::now() < until => {}
-            Err(why) => return Err(End::Failed(why.join("\n"))),
+            Err(why) => return Err(End::Failed(why)),
         }
     }
 }
@@ -469,7 +473,11 @@ pub fn forget(args: &Parsed) -> End {
     world.start_clock(wall_clock);
     // A service that deletes a person is asked as the forget commits; a person is forgotten once each has said it did.
     match world.operator_call("forget", vec![id.clone()], None, None, None) {
-        Outcome::Done(_) => said(true, None, None, &forgotten_text(&world.erasing(&id))),
+        Outcome::Done(_) => {
+            let mut waiting = world.erasing(&id);
+            waiting.extend(world.forgetting(&id).into_iter().map(|node| format!("node {node}")));
+            said(true, None, None, &forgotten_text(&waiting))
+        }
         Outcome::Failed(why) | Outcome::Rejected(why) => said(false, Some(&why), None, ""),
         Outcome::Waiting => said(false, Some("busy"), None, ""),
     }

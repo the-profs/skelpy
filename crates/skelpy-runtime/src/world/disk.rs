@@ -207,6 +207,15 @@ impl World {
             world.server_log(format!("log: trimmed {} bytes, lost {}", cut.bytes, lost_events(cut.frames)));
         }
         readable(prog, &opened.root)?;
+        // What a node writes is for the others too: a process that does not know them would leave them without it.
+        let of_node = text_of(&opened.root, "node").to_string();
+        if !of_node.is_empty() && world.node.is_none() {
+            return Err(vec![format!(
+                "{} is the log of {of_node}, a node of a cluster: give SKELPY_NODES, SKELPY_NODE, and SKELPY_CLUSTER_KEY as its server has them",
+                path.display()
+            )]);
+        }
+        let node_new = world.node.as_ref().is_some_and(|node| node.placed.own != of_node);
         let mut keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
         // The keys a stop left of a forget the log holds go before anything is opened with them.
         let recovered =
@@ -285,7 +294,7 @@ impl World {
         disk.last_checkpoint = spacing;
         // A root of another program than this one, of the records it has now or of their fields, is written again before
         // the first event of this program is, and not before: one that only opens the log changes nothing of it.
-        disk.read_root(&opened.root, gates_new || people_in_root);
+        disk.read_root(&opened.root, gates_new || people_in_root || node_new);
         world.disk = Some(disk);
         // The checkpoint may hold where people's values are in events archived after it was written.
         world.drop_archived_marks();
@@ -329,6 +338,7 @@ impl World {
                 )),
             ),
             ("forgotten", Value::List(forgotten.into_iter().map(|key| Value::text(key.as_str())).collect())),
+            ("node", self.node.as_ref().map_or(Value::None, |node| Value::text(node.placed.own.as_str()))),
             // The root of a store with an archive seals its chain.
             ("archive", archive.map_or(Value::None, Archive::anchor)),
         ])
