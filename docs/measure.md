@@ -44,7 +44,7 @@ The sessions run together, `--parallel` at once (4 unless said). Each task's fol
 
 ## Results
 
-Three sessions of each language with `deepseek-flash`, on 10 December 2026, by the workflow `Measure` at commit `38c4fb3`: each task once cold and twice warm, in both languages. The results are in `measure/results/`, and the table is written from them:
+Three sessions of each language with `deepseek-flash`, on 10 December 2026, by the workflow `Measure` at commit `f685fa4`: each task once cold and twice warm, in both languages. The results are in `measure/results/`, and the table is written from them:
 
 <!-- measure:begin -->
 | Model | Task | Language | Start | Runs | Compiles | Checks passed | Leaks | Failed checks per run | Leaks refused per run | Turns before writing | Turns per run | Review calls per run | Tokens per run | Read again per run |
