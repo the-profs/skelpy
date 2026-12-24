@@ -1386,17 +1386,17 @@ impl<'a> Bodies<'a> {
     }
 }
 
-// The kind two sayings of one value share, when it is more known than what was known: never deeper than a value may be,
-// so that a value written from itself, `xs <- [xs]`, is not learned without end.
+// How deep a kind is learned from what is written: one deeper is said by the program.
+const LEARNED: usize = 16;
+
+// The kind two sayings of one value share, when it is more known than what was known: never deeper than one a program
+// means, so that a value written from itself, `xs <- [xs]`, is not learned without end.
 fn more_known(known: &Ty, said: &Ty) -> Option<Ty> {
-    fn depth(t: &Ty) -> usize {
-        match &t.kind {
-            TyKind::List(of) | TyKind::Opt(of) => 1 + depth(of),
-            _ => 0,
-        }
+    fn deeper(t: &Ty, than: usize) -> bool {
+        than == 0 || t.holds().into_iter().any(|of| deeper(of, than - 1))
     }
     let now = refine(known, said)?;
-    (depth(&now) <= crate::value::codec::VALUE_DEPTH && show(&now) != show(known)).then_some(now)
+    (!deeper(&now, LEARNED + 1) && show(&now) != show(known)).then_some(now)
 }
 
 // Each write of a whole row of a record into a collection, `rows[id] <- Row { ... }`: the collection, the record, and

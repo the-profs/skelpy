@@ -173,6 +173,17 @@ fn a_value_written_from_itself_is_told_to_say_its_kind() {
     let program = "shared xs = []\neffect grow() locks xs {\n  allow anyone\n  xs <- [xs]\n}\n";
     let said = check(program);
     assert!(said.contains("nothing says what xs holds: what is written into it does not say what it holds"), "{said}");
+    // Nor is one that is in a tuple, an entry, or an option of itself, and saying so takes no time.
+    for (start, written) in
+        [("[]", "[(xs, 1)]"), ("[:]", "[\"a\": xs]"), ("none", "some(xs)"), ("[]", "[[\"a\": (xs, xs)]]")]
+    {
+        let program =
+            format!("shared xs = {start}\neffect grow() locks xs {{\n  allow anyone\n  xs <- {written}\n}}\n");
+        let began = Instant::now();
+        let said = check(&program);
+        assert!(said.contains("nothing says what xs holds"), "{said}");
+        assert!(began.elapsed() < Duration::from_secs(2), "{written}: {:?}", began.elapsed());
+    }
 }
 
 // A field the select gives no column for is refused, unless it is an Option, which a row may leave out.

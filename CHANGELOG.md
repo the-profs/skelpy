@@ -192,6 +192,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A message sent by 0.6.0 with a value written `some(...)` is known by its key when it is sent again; it was a conflict, and its `else` ran.
 - `min(a, b)` and `max(a, b)` are what an effect gives when they are its last line, which did not compile.
 - `expect orders[id].state is some(state)` asks whether the field is there, as it does in an effect, where it did not compile.
+- A shared value written from itself inside a tuple, a map, or a set, `xs <- [(xs, 1)]`, is told to say its kind: the compiler did not end. In a list, `xs <- [xs]`, it took two seconds.
 - `percent` takes a share of 37 or 38 digits after the point, which stopped the call.
 - `why 'prices[tea]'` says each change of one entry of a map or a set, as of a row.
 
