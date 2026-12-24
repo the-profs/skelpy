@@ -709,16 +709,23 @@ export shared seen = 0
     for k in 0..10_000 {
         call(&mut world, "add", "anna", vec![Value::Int(k)]);
     }
-    let kinds = [("floats", "Float", 3.0), ("bits", "u32", 3.0), ("decimals", "Decimal", 7.0), ("sines", "sines", 3.0)];
+    // Each is held to the fold before it that differs from it in one thing alone: a kind to the same work over `Int`, and
+    // the sine, which one processor works out in twice the time of another, to a fold of the `Float` it is taken of.
+    let kinds = [
+        ("floats", "Float", 0, 3.0),
+        ("bits", "u32", 0, 3.0),
+        ("decimals", "Decimal", 0, 7.0),
+        ("sines", "sines", 1, 2.0),
+    ];
     let costs = in_turns(kinds.len() + 1, |at| {
         let effect = if at == 0 { "whole" } else { kinds[at - 1].0 };
         asked_by_many(&mut world, effect, &[])
     });
-    let whole = costs[0];
-    println!("  a fold of Int over 10000 rows: {whole:.2} ms");
-    for ((_, kind, limit), ms) in kinds.into_iter().zip(&costs[1..]) {
+    println!("  a fold of Int over 10000 rows: {:.2} ms", costs[0]);
+    for ((_, kind, beside, limit), ms) in kinds.into_iter().zip(&costs[1..]) {
         println!("  a fold of {kind} over 10000 rows: {ms:.2} ms");
-        bench.ratio(&format!("a fold of {kind} got dearer beside one of Int"), ms / whole.max(0.05), limit);
+        let other = if beside == 0 { "Int" } else { kinds[beside - 1].1 };
+        bench.ratio(&format!("a fold of {kind} got dearer beside one of {other}"), ms / costs[beside].max(0.05), limit);
     }
 }
 
