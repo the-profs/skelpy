@@ -1,0 +1,42 @@
+record Address { city: Text }
+record Order { id: Id, qty: Int, open: Bool, note: Option[Text], to: Option[Address] }
+
+shared orders: List[Order] = []
+shared parts = 0
+
+effect place() -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, qty: 2, open: true, note: none, to: none }
+  id
+}
+
+test "an order that is there" {
+  let id = place()
+  expect orders[id].qty == 2 and orders[id].open
+  expect orders[id].note.default("none") == "none"
+  expect orders[id].to.city is none
+}
+
+test "whether a field is there is asked of an order that is not" {
+  expect orders[caller].qty is none and orders[caller].note is none
+  expect not (orders[caller].qty is some)
+}
+
+test "is" { expect orders[caller].qty == 1 }
+test "is not" { expect orders[caller].qty != 1 }
+test "holds" { expect orders[caller].open }
+test "does not hold" { expect not orders[caller].open }
+test "either" { expect orders[caller].open or true }
+test "counted" { expect orders[caller].qty + 1 == 2 }
+test "in a list" { expect [orders[caller].qty] != [1] }
+test "in a function" { expect [1, 2].filter(|n| n == orders[caller].qty) == [] }
+test "an option" { expect orders[caller].note.default("none") == "none" }
+test "in one that is there" {
+  let id = place()
+  expect orders[id].to.city != "Rome"
+}
+test "the inner one" { expect orders[orders[caller].id].qty == 1 }
+test "found" { expect orders.find(|order| order.open).qty == 1 }
+test "a tuple" { expect [(1, 2)].find(|pair| pair.0 == 3).1 != 2 }
+test "a line that stops" { expect 12 / parts == 1 }

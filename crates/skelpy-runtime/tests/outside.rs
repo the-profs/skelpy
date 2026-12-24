@@ -8,6 +8,7 @@
 mod numbers;
 
 use numbers::number;
+use skelpy_core::check::given::Said;
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::value::Value;
@@ -47,7 +48,7 @@ fn kind_of(prog: &Program, field: &str) -> SType {
 
 // What a cell reads as in a kind: the value, or what is wrong with it.
 fn read(prog: &Program, kind: &str, cell: &Cell) -> Result<Value, String> {
-    cell_value(prog, &kind_of(prog, &format!("{}_", low(kind))), cell, &|| "x".into(), Cells::default())
+    cell_value(prog, Said::new(&kind_of(prog, &format!("{}_", low(kind)))), cell, &|| "x".into(), Cells::default())
 }
 
 fn answer(prog: &Program, kind: &str, json: &str) -> Result<Value, String> {
@@ -166,7 +167,7 @@ fn an_option_of_each_kind_is_null_or_its_number() {
     let prog = kinds();
     for kind in KINDS {
         let option = kind_of(&prog, &format!("o{}", low(kind)));
-        let read_option = |cell: &Cell| cell_value(&prog, &option, cell, &|| "x".into(), Cells::default());
+        let read_option = |cell: &Cell| cell_value(&prog, Said::new(&option), cell, &|| "x".into(), Cells::default());
         assert_eq!(read_option(&Cell::Null), Ok(Value::None));
         assert_eq!(read_option(&Cell::Integer(7)), Ok(Value::Some(number(kind, "7").into())));
         assert_eq!(read_option(&Cell::Value(number(kind, "7"))), Ok(Value::Some(number(kind, "7").into())));
@@ -294,7 +295,7 @@ fn the_stand_in_keeps_what_an_option_holds_as_a_database_does() {
         Err("x is a decimal, where Float is asked for".into()),
         "a row of the stand-in holds values of the program's kinds"
     );
-    let option = cell_value(&prog, &kind_of(&prog, "ou8"), &cell("mask"), &|| "x".into(), Cells::default());
+    let option = cell_value(&prog, Said::new(&kind_of(&prog, "ou8")), &cell("mask"), &|| "x".into(), Cells::default());
     assert_eq!(option, Ok(Value::None));
 }
 
@@ -496,7 +497,7 @@ fn an_option_of_each_kind_of_data_is_null_or_what_it_holds() {
         ("Bytes", Cell::Bytes(vec![1, 2]), bytes(&[1, 2])),
     ] {
         let option = kind_of(&prog, &format!("o{}", low(kind)));
-        let read_option = |cell: &Cell| cell_value(&prog, &option, cell, &|| "x".into(), Cells::default());
+        let read_option = |cell: &Cell| cell_value(&prog, Said::new(&option), cell, &|| "x".into(), Cells::default());
         assert_eq!(read_option(&Cell::Null), Ok(Value::None));
         assert_eq!(read_option(&cell), Ok(Value::Some(value.into())));
         // A day that is none is not one that is missing.
@@ -801,7 +802,7 @@ impl Reached {
         let field = kind
             .strip_prefix("Option[")
             .map_or(format!("{}_", low(kind)), |kind| format!("o{}", low(kind.trim_end_matches(']'))));
-        cell_value(&self.prog, &kind_of(&self.prog, &field), cell, &|| "x".into(), self.link.cells())
+        cell_value(&self.prog, Said::new(&kind_of(&self.prog, &field)), cell, &|| "x".into(), self.link.cells())
     }
 
     // The type `check --db` says of a column.

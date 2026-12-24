@@ -1,0 +1,84 @@
+about = "records, enums, and pures that take kinds: what each use of them stands for, found from what it is given and where it goes; kept in the state and the log, shown by a view, read as the words of a call; and what the compiler says of a use that says too few kinds, or too many, of two kinds for one, of a value of any kind asked for more than any value has, of a kind that is longer each time, and of a person's value that goes through one"
+
+[[step]]
+run = ["test", "generics.sky"]
+stdout = "generics.sky: ok\n3 tests in 1 program\n"
+
+[[step]]
+run = ["test", "generics.sky", "--simulate", "--runs", "20"]
+stdout = "generics.sky: \"a pure is given values of any kind, and gives them back\" holds in 20 runs\ngenerics.sky: \"a kind that holds others of itself is of any kind\" holds in 20 runs\ngenerics.sky: \"a record of any kind is kept, and read by its fields\" holds in 20 runs\n3 tests in 1 program\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: Page says what it holds, Page[...]\n --> mistakes.sky:8:25\n  |\n8 | pure page_of_none(page: Page) -> Int { 1 }\n  |                         ^^^^\n  = help: Page[Kind], with a kind for its T\n  = see: skelpy explain kind-unknown\n\nerror: Page takes one kind, and is given 2\n --> mistakes.sky:9:24\n  |\n9 | pure page_of_two(page: Page[Int, Text]) -> Int { 1 }\n  |                        ^^^^\n  = help: Page[T]\n  = see: skelpy explain kind-unknown\n\nerror: Item holds no other kind, and is written alone\n  --> mistakes.sky:10:24\n   |\n10 | pure item_of_one(item: Item[Int]) -> Int { 1 }\n   |                        ^^^^\n   = help: Item\n   = see: skelpy explain kind-unknown\n\nerror: Tree says what it holds, Tree[...]\n  --> mistakes.sky:11:25\n   |\n11 | pure tree_of_none(tree: Tree) -> Int { 1 }\n   |                         ^^^^\n   = help: Tree[Kind], with a kind for its T\n   = see: skelpy explain kind-unknown\n\nerror: page_of_texts returns Page[Int], found Page[Text]\n  --> mistakes.sky:12:37\n   |\n12 | pure page_of_texts() -> Page[Int] { Page { rows: [\"a\"] } }\n   |                                     ^^^^\n   = see: skelpy explain wrong-kind\n\nerror: tree_of_texts returns Tree[Int], found Tree[Text]\n  --> mistakes.sky:13:37\n   |\n13 | pure tree_of_texts() -> Tree[Int] { Node(\"a\") }\n   |                                     ^^^^\n   = see: skelpy explain wrong-kind\n\nerror: a of two is Text, found Int\n  --> mistakes.sky:14:37\n   |\n14 | pure two_kinds() -> List[Int] { two(1, \"a\") }\n   |                                     ^\n   = help: a is T, and T is one kind in each call of two\n   = see: skelpy explain wrong-kind\n\nerror: b of two is i32, found Int\n  --> mistakes.sky:15:54\n   |\n15 | pure two_sizes(a: i32, b: Int) -> List[Int] { two(a, b) }\n   |                                                      ^\n   = help: b is T, and T is one kind in each call of two\n   = see: skelpy explain wrong-kind\n\nerror: nothing here says the kind of x\n  --> mistakes.sky:16:31\n   |\n16 | pure not_said() -> Int { run(|x| 1) }\n   |                               ^\n   = help: say it: |x: Int| ...\n   = see: skelpy explain kind-unknown\n\nerror: T is the kind of a value, and here it would be pure(Int) -> Int\n  --> mistakes.sky:18:16\n   |\n18 |   let f = same(|n: Int| n)\n   |                ^\n   = help: a pure that is given a function says so in its kind, f: pure(Int) -> Int\n   = see: skelpy explain any-kind\n\nerror: cannot + T and Int\n  --> mistakes.sky:21:30\n   |\n21 | pure added[T](x: T) -> T { x + 1 }\n   |                              ^\n   = help: T stands for any kind, and a value of any kind is kept, given, and compared with ==: take what only some kinds do as a function, by: pure(T) -> Int\n   = see: skelpy explain wrong-kind\n\nerror: cannot order T and T\n  --> mistakes.sky:22:40\n   |\n22 | pure before[T](a: T, b: T) -> Bool { a < b }\n   |                                        ^\n   = help: T stands for any kind, and a value of any kind is kept, given, and compared with ==: take what only some kinds do as a function, by: pure(T) -> Int\n   = see: skelpy explain wrong-kind\n\nerror: T has no field name\n  --> mistakes.sky:23:33\n   |\n23 | pure field[T](x: T) -> Text { x.name }\n   |                                 ^^^^\n   = help: T stands for any kind, and a value of any kind is kept, given, and compared with ==: take what only some kinds do as a function, by: pure(T) -> Int\n   = see: skelpy explain no-field\n\nerror: T has no methods\n  --> mistakes.sky:24:31\n   |\n24 | pure method[T](x: T) -> Int { x.length() }\n   |                               ^\n   = help: T stands for any kind, and a value of any kind is kept, given, and compared with ==: take what only some kinds do as a function, by: pure(T) -> Int\n   = see: skelpy explain unknown-name\n\nerror: a text shows a value, and T may be a kind that is none, as a List is\n  --> mistakes.sky:25:32\n   |\n25 | pure said[T](x: T) -> Text { \"{x}\" }\n   |                                ^\n   = help: ask the caller for its words, as a function: pure(T) -> Text\n   = see: skelpy explain any-kind\n\nerror: T is not a key\n  --> mistakes.sky:26:24\n   |\n26 | pure keyed[T](x: T) -> Map[T, Int] { [x: 1] }\n   |                        ^^^\n   = help: a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, an amount, Bytes, or a tuple or a tag of these\n   = see: skelpy explain map-key\n\nerror: T is not a key\n  --> mistakes.sky:26:39\n   |\n26 | pure keyed[T](x: T) -> Map[T, Int] { [x: 1] }\n   |                                       ^\n   = help: a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, an amount, Bytes, or a tuple or a tag of these\n   = see: skelpy explain map-key\n\n17 errors\n"
+
+[[step]]
+run = ["check", "said.sky"]
+exit = 1
+stderr = "error: a call does not say the kinds that first takes\n --> said.sky:2:25\n  |\n2 | pure g() -> Int { first[Int]([], 3) }\n  |                         ^^^\n  = help: first(...): what it is given says them, and so does the kind asked for where it is\n  = see: skelpy explain any-kind\n"
+
+[[step]]
+run = ["check", "effects.sky"]
+exit = 1
+stderr = "error: only a record, an enum, and a pure take kinds\n --> effects.sky:1:11\n  |\n1 | effect put[T](x: T) { allow anyone }\n  |           ^\n  = help: say the kind of each value here, which a pure that takes kinds is given\n  = see: skelpy explain any-kind\n"
+
+[[step]]
+run = ["check", "views.sky"]
+exit = 1
+stderr = "error: only a record, an enum, and a pure take kinds\n --> views.sky:2:14\n  |\n2 | view PageView[T](Page[T]) { allow anyone rows }\n  |              ^\n  = help: say the kind of each value here, which a pure that takes kinds is given\n  = see: skelpy explain any-kind\n"
+
+[[step]]
+run = ["check", "names.sky"]
+exit = 1
+stderr = "error: T is already made here, and a kind taken of that name would hide it\n --> names.sky:1:16\n  |\n1 | record Pair[T, T] { a: T }\n  |                ^\n  = help: use another name for the kind taken\n"
+
+[[step]]
+run = ["check", "endless.sky"]
+exit = 1
+stderr = "error: Crate cannot contain itself\n --> endless.sky:2:28\n  |\n2 | record Crate { inside: Box[Crate] }\n  |                            ^^^^^\n  = help: make one of the fields an Option or a List, or keep the Id of the other row\n  = see: skelpy explain endless\n"
+
+[[step]]
+run = ["check", "growing.sky"]
+exit = 1
+stderr = "error: Nest comes back to itself with List[T] as T, longer each time\n --> growing.sky:1:42\n  |\n1 | record Nest[T] { value: T, inner: Option[Nest[List[T]]] }\n  |                                          ^^^^\n  = help: give it T as it is: what grows is a value, such as a List, and not its kind\n  = see: skelpy explain any-kind\n"
+
+[[step]]
+run = ["check", "leaks.sky"]
+exit = 1
+stderr = "error: a personal condition cannot reject or tell\n  --> leaks.sky:16:26\n   |\n16 |     if boxed(one, one) { reject \"the same name\" }\n   |                          ^^^^^^\n   = help: boxed(one, one) reads personal data: write a personal field of the same person, decide by what is not personal, publish a total with declassify, or let the person call the effect themselves\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["check", "copied.sky"]
+exit = 1
+stderr = "error: a personal value needs a personal field\n  --> copied.sky:13:34\n   |\n13 |   for one in people limit 10 { n <- held(Box { value: one.name }) }\n   |                                  ^\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["call", "add", "generics.sky", '["tea", "milk"]', '{"Moved": [2, "up"]}']
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "add", "generics.sky", "[]", '{"Moved": ["up", 2]}']
+exit = 2
+stderr = "skelpy: item 1 of Moved of change is a string, where Int is asked for. usage: skelpy call add <file.sky> <names: List[Text]> <change: Change[Int, Text]>\n"
+
+[[step]]
+run = ["call", "said", "generics.sky"]
+stdout = "ok\nMoved(2, up)\n"
+
+[[step]]
+run = ["call", "shelve", "generics.sky", "top", '{"Moved": [1, {"Moved": ["tea", true]}]}']
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "shelve", "generics.sky", "top", '{"Moved": [1, {"Moved": [3, true]}]}']
+exit = 2
+stderr = "skelpy: item 1 of Moved of item 2 of Moved of change is a number, where Text is asked for. usage: skelpy call shelve <file.sky> <name: Text> <change: Change[Int, Change[Text, Bool]]>\n"
+
+[[step]]
+run = ["call", "prices", "generics.sky"]
+stdout = "ok\n[[3, 3]]\n"
+
+[[step]]
+run = ["check", "generics.sky", "--log", "generics.sky.log"]
+stdout = "generics.sky: ok (0 screens, 4 effects)\ngenerics.sky.log: the program reads it whole (2 events)\n"

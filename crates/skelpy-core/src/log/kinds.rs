@@ -6,7 +6,7 @@
 use crate::check::program::Program;
 use crate::hash::sha256_hex;
 use crate::syntax::ast::SType;
-use crate::syntax::show::{show_tag, show_type};
+use crate::syntax::show::{show_kinds, show_tag, show_type};
 use std::fmt::Write as _;
 
 /// Each shared name whose kind is known, in the order of the names, with the hash of its kind.
@@ -30,14 +30,17 @@ pub fn kind_hashes(prog: &Program) -> Vec<(String, String)> {
         .collect()
 }
 
-// A record as the program declares it, its version and its fields, or an enum, its tags; none for a kind of the language.
+// A record as the program declares it, its version and its fields, or an enum, its tags, each after the kinds it takes;
+// none for a kind of the language.
 fn said(prog: &Program, name: &str) -> Option<String> {
+    let kinds = show_kinds(prog.kinds_of(name));
+    let kinds = if kinds.is_empty() { kinds } else { format!("{kinds} ") };
     if let Some(one) = prog.enum_of(name) {
-        return Some(one.tags.iter().map(show_tag).collect::<Vec<_>>().join(" | "));
+        return Some(format!("{kinds}{}", one.tags.iter().map(show_tag).collect::<Vec<_>>().join(" | ")));
     }
     let record = prog.record(name)?;
     let version = prog.version.get(name).copied().unwrap_or(1);
     let fields: Vec<String> =
         record.fields.iter().map(|field| format!("{} {}", field.name, show_type(&field.ty))).collect();
-    Some(format!("{version} {}", fields.join(", ")))
+    Some(format!("{kinds}{version} {}", fields.join(", ")))
 }

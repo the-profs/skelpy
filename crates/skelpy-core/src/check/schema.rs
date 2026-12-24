@@ -1,10 +1,10 @@
 //! The versions of the records: each `migrate` steps a record from one version to the next, from 1.
 
 use super::program::Program;
-use super::types::{Ty, TyKind, fits, is_kind, show};
+use super::types::{Named, Ty, TyKind, fits, is_kind, show};
 use super::walk::free_names;
 use crate::errors::{Result, Span, fail};
-use crate::syntax::ast::{ExprKind, ItemKind, Migrate, Param, SType, Stmt, StmtKind, TUPLE};
+use crate::syntax::ast::{ExprKind, ItemKind, Migrate, Param, SType, Stmt, StmtKind, TAKEN, TUPLE};
 use crate::syntax::parser::parse_kind;
 use crate::syntax::show::{before_again, show_type};
 use crate::value::json::Json;
@@ -52,8 +52,9 @@ pub fn check_migrates(prog: &mut Program) -> Result<()> {
     Ok(())
 }
 
-/// What a log holds of a record: its name, its version, the hash of the migrations that made it, and its fields at
-/// that version, each as `personal name: Type` says it, which a log written before fields were kept does not have.
+/// What a log holds of a record: its name, its version, the hash of the migrations that made it, the names of the kinds
+/// it takes, and its fields at that version, each as `personal name: Type` says it, which a log written before fields
+/// were kept does not have.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordHeader {
     /// The record.
@@ -62,6 +63,8 @@ pub struct RecordHeader {
     pub version: i64,
     /// The hash of its migrations.
     pub hash: String,
+    /// The names of the kinds it takes, in order.
+    pub kinds: Vec<String>,
     /// Its fields.
     pub fields: Option<Vec<String>>,
 }
@@ -87,6 +90,7 @@ pub fn schema_header(prog: &Program) -> Vec<RecordHeader> {
                 name: name.to_string(),
                 version: prog.version.get(name).copied().unwrap_or(1),
                 hash: migrate_hash::<std::hash::RandomState>(prog, name, None),
+                kinds: record.kinds.iter().map(|kind| kind.name.clone()).collect(),
                 fields: Some(fields),
             })
         })
@@ -221,7 +225,7 @@ pub fn expr_json<S: std::hash::BuildHasher>(
             node("call", fields)
         }
         // Whether what it is read of may be missing is what the checker found, and no step says it.
-        ExprKind::Field { a, name, at: place, rec, blank, maybe: _ } => {
+        ExprKind::Field { a, name, at: place, rec, blank, base: _ } => {
             let mut fields = vec![("a", sub(a)), ("name", text(name))];
             maybe(&mut fields, "at", place.as_ref().filter(|_| at).map(span));
             maybe(&mut fields, "rec", rec.as_deref().map(text));
@@ -418,6 +422,8 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
             ));
             continue;
         };
+        let was_takes: Takes = (&record.kinds, &current.kinds);
+        let same = |was: &str, now: &str| same_field(prog, was_takes, was, (&current.kinds, &current.kinds), now);
         if current.version < record.version {
             problems.push(format!(
                 "schema header does not match: missing {} version {}: the program has {} at version {}",
@@ -427,21 +433,11 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
             problems.push(format!("schema header does not match: {}", record.name));
         } else if current.version == record.version
             && let (Some(was), Some(now)) = (&record.fields, &current.fields)
-            && (was.len() != now.len() || was.iter().zip(now).any(|(was, now)| !same_field(prog, was, now)))
+            && (was.len() != now.len() || was.iter().zip(now).any(|(was, now)| !same(was, now)))
         {
-            let has = |fields: &[String], one: &str| fields.iter().any(|field| same_field(prog, field, one));
-            let added: Vec<&str> = now.iter().filter(|field| !has(was, field)).map(String::as_str).collect();
-            let removed: Vec<&str> = was.iter().filter(|field| !has(now, field)).map(String::as_str).collect();
-            let mut said = Vec::new();
-            if !added.is_empty() {
-                said.push(format!("adds {}", added.join(", ")));
-            }
-            if !removed.is_empty() {
-                said.push(format!("removes {}", removed.join(", ")));
-            }
-            let said = if said.is_empty() { "changes its fields".to_string() } else { said.join(" and ") };
+            let said = fields_changed(was, now, same);
             // The step reads the fields as the log holds them, which it says with their kinds, and whose each was.
-            let reads: Vec<String> = was.iter().map(|field| as_read(prog, &current.name, field)).collect();
+            let reads: Vec<String> = was.iter().map(|field| as_read(prog, was_takes, &current.name, field)).collect();
             problems.push(format!(
                 "record {} {said} without a migration, and the log holds rows of it as they were: write migrate {} {} -> {} ({}) {{ {} {{ ... }} }}",
                 record.name,
@@ -469,7 +465,7 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
                 if let Some(field) = field.filter(|field| field.starts_with("personal ") && !theirs) {
                     problems.push(format!(
                         "migrate {} {} -> {} reads {name} as no one's, and the log holds it as a person's: the first step says whose it is, {}",
-                        record.name, step.from, step.to, as_read(prog, &current.name, field)
+                        record.name, step.from, step.to, as_read(prog, was_takes, &current.name, field)
                     ));
                 }
                 let held = field.map(|field| field.strip_prefix("personal ").unwrap_or(field));
@@ -484,10 +480,10 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
                         let kind = held.split_once(':').map_or("", |(_, kind)| kind.trim());
                         let same = match &wants {
                             Reads::Said(said) => parse_kind(kind).is_some_and(|kind| {
-                                show_type(&resolved(prog, &kind)) == show_type(&resolved(prog, &said.ty))
+                                same_kind(&resolved(prog, was_takes, &kind), &resolved(prog, (&[], &[]), &said.ty))
                             }),
                             Reads::Made(Some(made)) => {
-                                let kind = header_kind(prog, kind);
+                                let kind = header_kind(prog, was_takes, kind);
                                 fits(&kind, made) && fits(made, &kind)
                             }
                             Reads::Made(None) => true,
@@ -508,14 +504,37 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
     problems
 }
 
+// What changed of the fields of a record, as a header writes them: `adds size: Int and removes n: Int`.
+fn fields_changed(was: &[String], now: &[String], same: impl Fn(&str, &str) -> bool) -> String {
+    let added: Vec<&str> = now.iter().filter(|now| !was.iter().any(|was| same(was, now))).map(String::as_str).collect();
+    let removed: Vec<&str> =
+        was.iter().filter(|was| !now.iter().any(|now| same(was, now))).map(String::as_str).collect();
+    let said: Vec<String> = [("adds", added), ("removes", removed)]
+        .into_iter()
+        .filter(|(_, fields)| !fields.is_empty())
+        .map(|(verb, fields)| format!("{verb} {}", fields.join(", ")))
+        .collect();
+    if said.is_empty() { "changes its fields".into() } else { said.join(" and ") }
+}
+
 // A field a header writes, as the first step of a migration reads it: `personal note: Text` with the field that says
 // whose it is, which a header does not write, as the record says it now, or `...` when it no longer does.
-fn as_read(prog: &Program, record: &str, field: &str) -> String {
-    let Some(theirs) = field.strip_prefix("personal ") else { return field.to_string() };
-    let (name, kind) = theirs.split_once(':').unwrap_or((theirs, ""));
-    let now = prog.record(record).and_then(|record| record.fields.iter().find(|one| one.name == name.trim()));
+fn as_read(prog: &Program, takes: Takes, record: &str, field: &str) -> String {
+    let (theirs, name, kind) = parts_of_field(field);
+    let kind = parse_kind(kind).map_or_else(|| kind.to_string(), |kind| show_type(&resolved(prog, takes, &kind)));
+    if !theirs {
+        return format!("{name}: {kind}");
+    }
+    let now = prog.record(record).and_then(|record| record.fields.iter().find(|one| one.name == name));
     let of = now.and_then(|field| field.personal.as_deref()).unwrap_or("...");
-    format!("personal {} of {of}: {}", name.trim(), kind.trim())
+    format!("personal {name} of {of}: {kind}")
+}
+
+// A field a header writes, `personal name: Kind`: whether it is a person's, its name, and its kind.
+fn parts_of_field(field: &str) -> (bool, &str, &str) {
+    let (theirs, field) = field.strip_prefix("personal ").map_or((false, field), |rest| (true, rest));
+    let (name, kind) = field.split_once(':').unwrap_or((field, ""));
+    (theirs, name.trim(), kind.trim())
 }
 
 // The fields of a row a step reads, each with the kind it reads it as when that is known: those the first step says,
@@ -544,29 +563,40 @@ enum Reads<'p> {
     Made(Option<Ty>),
 }
 
-// A kind as a header writes it, `Money[eur]` or `Map[Text, Order]`, as the program names it now: a currency in
-// capitals, and a record or an enum the program renamed with `was` by its name now. A name the program no longer knows
-// stays as it is, and so does a kind of the language, though a record had its name before it was one: a log that old is
-// given the record's name now where it is read.
-fn resolved(prog: &Program, kind: &SType) -> SType {
-    let args = if kind.name == "Money" {
-        kind.args.iter().map(|cur| SType { name: cur.name.to_uppercase(), ..cur.clone() }).collect()
+// The names of the kinds a record takes, as a header writes them and as they are now: one is the same in the same place.
+type Takes<'a> = (&'a [String], &'a [String]);
+
+// A kind as a header writes it, `Map[Text, Order]`, as the program names it now: a kind that the record takes by its
+// name now, `...` when it takes none in its place, and a record or an enum the program renamed with `was` by its own. A
+// name the program no longer knows stays as it is, and so does a kind of the language, though a record had its name
+// before it was one: a log that old is given the record's name now where it is read.
+fn resolved(prog: &Program, takes: Takes, kind: &SType) -> SType {
+    let name = if let Some(at) = takes.0.iter().position(|name| *name == kind.name) {
+        format!("{TAKEN}{}", takes.1.get(at).map_or("...", String::as_str))
     } else {
-        kind.args.iter().map(|arg| resolved(prog, arg)).collect()
+        prog.renames.get(&kind.name).filter(|_| !is_kind(&kind.name)).unwrap_or(&kind.name).clone()
     };
-    let now = prog.renames.get(&kind.name).filter(|_| !is_kind(&kind.name));
-    let name = now.map_or(kind.name.as_str(), String::as_str);
-    SType { name: name.into(), args, span: Span::default() }
+    let args = kind.args.iter().map(|arg| resolved(prog, takes, arg)).collect();
+    SType { name, args, span: Span::default() }
+}
+
+// Whether two kinds as a program writes them are one, a currency in capitals or not.
+fn same_kind(a: &SType, b: &SType) -> bool {
+    let one = if a.name == "Money" { |a: &SType, b: &SType| a.name.eq_ignore_ascii_case(&b.name) } else { same_kind };
+    a.name == b.name && a.args.len() == b.args.len() && a.args.iter().zip(&b.args).all(|(a, b)| one(a, b))
 }
 
 // The kind a header writes, read as the program reads a kind now; what the program does not know is any kind.
-fn header_kind(prog: &Program, text: &str) -> Ty {
-    parse_kind(text).map_or_else(Ty::any, |kind| kind_said(prog, &resolved(prog, &kind)))
+fn header_kind(prog: &Program, takes: Takes, text: &str) -> Ty {
+    parse_kind(text).map_or_else(Ty::any, |kind| kind_said(prog, &resolved(prog, takes, &kind)))
 }
 
 fn kind_said(prog: &Program, kind: &SType) -> Ty {
     if let Some(number) = Number::of(&kind.name) {
         return Ty::of(TyKind::Number(number));
+    }
+    if let Some(name) = kind.taken() {
+        return Ty::of(TyKind::Taken(name.to_string()));
     }
     let arg = |at: usize| kind.args.get(at).map_or_else(Ty::any, |arg| kind_said(prog, arg));
     match kind.name.as_str() {
@@ -578,7 +608,7 @@ fn kind_said(prog: &Program, kind: &SType) -> Ty {
         "Date" => Ty::of(TyKind::Date),
         "Zoned" => Ty::of(TyKind::Zoned),
         "Bytes" => Ty::of(TyKind::Bytes),
-        "Money" => Ty::of(TyKind::Money(kind.args.first().map(|cur| cur.name.clone()))),
+        "Money" => Ty::of(TyKind::Money(kind.args.first().map(|cur| cur.name.to_uppercase()))),
         "List" => Ty::list(arg(0)),
         "Option" => Ty::opt(arg(0)),
         "Result" => Ty::result(arg(0), arg(1)),
@@ -586,23 +616,29 @@ fn kind_said(prog: &Program, kind: &SType) -> Ty {
         "Map" => Ty::map(arg(0), arg(1)),
         TUPLE => Ty::of(TyKind::Tuple((0..kind.args.len()).map(arg).collect())),
         "Personal" | "Replica" => arg(0),
-        name if prog.enums.contains(name) => Ty::of(TyKind::Tag(Some(name.to_string()))),
-        name if prog.records.contains(name) || prog.messages.contains(name) => Ty::of(TyKind::Rec(name.to_string())),
-        _ => Ty::any(),
+        name => {
+            let named = || Named { name: name.to_string(), args: (0..prog.kinds_of(name).len()).map(arg).collect() };
+            if prog.enums.contains(name) {
+                Ty::of(TyKind::Tag(Some(named())))
+            } else if prog.records.contains(name) || prog.messages.contains(name) {
+                Ty::of(TyKind::Rec(named()))
+            } else {
+                Ty::any()
+            }
+        }
     }
 }
 
 // Whether two fields as a header writes them, `personal name: Kind`, are one: the same name, personal or not alike, and
-// the same kind as the program reads it.
-fn same_field(prog: &Program, a: &str, b: &str) -> bool {
-    let read = |field: &str| {
-        let (personal, field) = field.strip_prefix("personal ").map_or((false, field), |rest| (true, rest));
-        let (name, kind) = field.split_once(':').unwrap_or((field, ""));
+// the same kind as the program reads it, each with the kinds that its record takes.
+fn same_field(prog: &Program, a_takes: Takes, a: &str, b_takes: Takes, b: &str) -> bool {
+    let ((a_theirs, a_name, a), (b_theirs, b_name, b)) = (parts_of_field(a), parts_of_field(b));
+    let same = match (parse_kind(a), parse_kind(b)) {
+        (Some(a), Some(b)) => same_kind(&resolved(prog, a_takes, &a), &resolved(prog, b_takes, &b)),
         // A kind a header writes that does not read as one is itself.
-        let kind = parse_kind(kind).map_or_else(|| kind.trim().to_string(), |kind| show_type(&resolved(prog, &kind)));
-        (personal, name.trim().to_string(), kind)
+        _ => a == b,
     };
-    read(a) == read(b)
+    a_theirs == b_theirs && a_name == b_name && same
 }
 
 // Whether the migrations of a record are the ones the log was written with.

@@ -7,6 +7,7 @@ use super::compile::Compiled;
 use super::tenant::kept;
 use skelpy_core::bounds::READ_STEPS;
 use skelpy_core::check::draws::{Around, Draw, Draws};
+use skelpy_core::check::given::Said;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::pure::read_by_pures;
 use skelpy_core::check::walk::{free_names, walk_ui};
@@ -280,7 +281,7 @@ pub(crate) fn row_condition(prog: &Program, flow: &ast::Flow, outside: bool) -> 
 
 fn record_fields(prog: &Program, flow: &ast::Flow) -> Option<Vec<String>> {
     let view = prog.view(&flow.view)?;
-    let record = prog.record(&view.of)?;
+    let record = prog.record(&view.of.name)?;
     Some(record.fields.iter().map(|field| field.name.clone()).collect())
 }
 
@@ -341,14 +342,11 @@ fn flow_code(prog: &Program, code: &mut Code, decl: &ast::Flow) -> FlowCode {
         .as_ref()
         .and_then(|sort| {
             let view = view?;
-            let record = prog.record(&view.of)?;
-            let mut ty = &record.fields.iter().find(|field| field.name == *sort)?.ty;
-            if ty.name == "Option"
-                && let Some(arg) = ty.args.first()
-            {
-                ty = arg;
-            }
-            prog.enum_of(&ty.name).map(|kind| kind.names().map(str::to_string).collect())
+            let record = prog.record(&view.of.name)?;
+            let used = Said::new(&view.of).used(&record.kinds);
+            let said = used.place(&record.fields.iter().find(|field| field.name == *sort)?.ty);
+            let of = if said.ty.name == "Option" { said.args().next()? } else { said };
+            prog.enum_of(&of.ty.name).map(|kind| kind.names().map(str::to_string).collect())
         })
         .unwrap_or_default();
     FlowCode {

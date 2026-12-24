@@ -178,6 +178,24 @@
 {"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":1,"broken":null,"steps":46,"trace":"8499f3fe2613807955b4ece3"}
 {"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":2,"broken":null,"steps":42,"trace":"42e8567ecb08ea6980c60a19"}
 {"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":3,"broken":null,"steps":39,"trace":"8ae33470341fe2f4598c4ed6"}
+{"file":"flows/command/generics/generics.sky","test":"a pure is given values of any kind, and gives them back","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"16c0ee9632e77975323c33b4"}
+{"file":"flows/command/generics/generics.sky","test":"a pure is given values of any kind, and gives them back","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"7aa24ae895111897696a4bc3"}
+{"file":"flows/command/generics/generics.sky","test":"a pure is given values of any kind, and gives them back","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"7aa24ae895111897696a4bc3"}
+{"file":"flows/command/generics/generics.sky","test":"a pure is given values of any kind, and gives them back","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"d6fcdb9169ea107bae487f85"}
+{"file":"flows/command/generics/generics.sky","test":"a pure is given values of any kind, and gives them back","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"1eaaee40a152963217f354e7"}
+{"file":"flows/command/generics/generics.sky","test":"a pure is given values of any kind, and gives them back","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"0ee0bc53878eefbd3d5179a3"}
+{"file":"flows/command/generics/generics.sky","test":"a kind that holds others of itself is of any kind","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"28041340b861c39e3dea0ad5"}
+{"file":"flows/command/generics/generics.sky","test":"a kind that holds others of itself is of any kind","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"a0999a447468bdc8685b195d"}
+{"file":"flows/command/generics/generics.sky","test":"a kind that holds others of itself is of any kind","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"328b305c65efa5b741255f23"}
+{"file":"flows/command/generics/generics.sky","test":"a kind that holds others of itself is of any kind","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"2bc63d2e23908278f682b16a"}
+{"file":"flows/command/generics/generics.sky","test":"a kind that holds others of itself is of any kind","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"779e816d76dcd8a8ed1d17ea"}
+{"file":"flows/command/generics/generics.sky","test":"a kind that holds others of itself is of any kind","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"cd47b202f524dc719f8bf090"}
+{"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":2,"seed":1,"broken":null,"steps":18,"trace":"8a02dc2cacd5df11968c14e0"}
+{"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"ed57b96a20d7aa1b9e62ddb4"}
+{"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"0a5cdf0d317b800b05acdd4c"}
+{"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":3,"seed":1,"broken":null,"steps":22,"trace":"411de12c4121754a46443c7a"}
+{"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":3,"seed":2,"broken":null,"steps":20,"trace":"abd5bd63d4d56d0264960d2f"}
+{"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"47e8547f3cda5dffb1d69551"}
 {"file":"flows/command/lines/lines.sky","test":"min and max are what an effect gives on its last line","nodes":2,"seed":1,"broken":null,"steps":15,"trace":"2a0a97967acc301eb586ec1f"}
 {"file":"flows/command/lines/lines.sky","test":"min and max are what an effect gives on its last line","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"6cdd3e81608b15be47418f77"}
 {"file":"flows/command/lines/lines.sky","test":"min and max are what an effect gives on its last line","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"020bc044ec092045f04f348e"}
@@ -196,12 +214,108 @@
 {"file":"flows/command/lines/lines.sky","test":"an expect asks whether a field is there of a row that may not be","nodes":3,"seed":1,"broken":null,"steps":26,"trace":"d660bbeba6dd28efaf7b6334"}
 {"file":"flows/command/lines/lines.sky","test":"an expect asks whether a field is there of a row that may not be","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"12066a6dc652880aae557d7e"}
 {"file":"flows/command/lines/lines.sky","test":"an expect asks whether a field is there of a row that may not be","nodes":3,"seed":3,"broken":null,"steps":20,"trace":"fc2da78a5c2d06f21654e52a"}
-{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":2,"seed":1,"broken":"expected orders[nowhere].state == Open, and orders[nowhere] is not there","steps":8,"trace":"7cb1c1a95a381add95d63537"}
-{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":2,"seed":2,"broken":"expected orders[nowhere].state == Open, and orders[nowhere] is not there","steps":6,"trace":"f30e2d7d63515bc02801b25f"}
-{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":2,"seed":3,"broken":"expected orders[nowhere].state == Open, and orders[nowhere] is not there","steps":5,"trace":"02dd4fe4bedc675d4710ea7b"}
-{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":1,"broken":"expected orders[nowhere].state == Open, and orders[nowhere] is not there","steps":12,"trace":"e9f0d7879f3dd71d5a14d87c"}
-{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":2,"broken":"expected orders[nowhere].state == Open, and orders[nowhere] is not there","steps":10,"trace":"82ad7f3c0cc4ae4b5cf59149"}
-{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":3,"broken":"expected orders[nowhere].state == Open, and orders[nowhere] is not there","steps":9,"trace":"237ad2068e82da4894de45a2"}
+{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":2,"seed":1,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":8,"trace":"7cb1c1a95a381add95d63537"}
+{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":2,"seed":2,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":6,"trace":"f30e2d7d63515bc02801b25f"}
+{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":2,"seed":3,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":5,"trace":"02dd4fe4bedc675d4710ea7b"}
+{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":1,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":12,"trace":"e9f0d7879f3dd71d5a14d87c"}
+{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":2,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":10,"trace":"82ad7f3c0cc4ae4b5cf59149"}
+{"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":3,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":9,"trace":"237ad2068e82da4894de45a2"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an order that is there","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"25663067b70dad68c1dcb674"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an order that is there","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"d3d634986ac89c4d12a32867"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an order that is there","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"3c29c0ebfc42a58773df9f3b"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an order that is there","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"31d32353350260c6e46d4ff4"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an order that is there","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"c3032f0ddd0ede1fa7752a32"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an order that is there","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"3f86f5d682e2d3527fb9adaa"}
+{"file":"flows/command/missing-rows/missing.sky","test":"whether a field is there is asked of an order that is not","nodes":2,"seed":1,"broken":null,"steps":4,"trace":"93d1eedc60fee88736e940ee"}
+{"file":"flows/command/missing-rows/missing.sky","test":"whether a field is there is asked of an order that is not","nodes":2,"seed":2,"broken":null,"steps":4,"trace":"d351db817c0694094b3cce3d"}
+{"file":"flows/command/missing-rows/missing.sky","test":"whether a field is there is asked of an order that is not","nodes":2,"seed":3,"broken":null,"steps":4,"trace":"d351db817c0694094b3cce3d"}
+{"file":"flows/command/missing-rows/missing.sky","test":"whether a field is there is asked of an order that is not","nodes":3,"seed":1,"broken":null,"steps":8,"trace":"af4a1e2c7254a9b6769effa7"}
+{"file":"flows/command/missing-rows/missing.sky","test":"whether a field is there is asked of an order that is not","nodes":3,"seed":2,"broken":null,"steps":8,"trace":"d2ae39c4bc5e2a333f95cd09"}
+{"file":"flows/command/missing-rows/missing.sky","test":"whether a field is there is asked of an order that is not","nodes":3,"seed":3,"broken":null,"steps":8,"trace":"6a44c1afd84ba2ef64a35296"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is","nodes":2,"seed":1,"broken":"expected orders[caller].qty == 1: orders[caller] is not there","steps":3,"trace":"4f319c341ef21e6d6e4b12f3"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is","nodes":2,"seed":2,"broken":"expected orders[caller].qty == 1: orders[caller] is not there","steps":3,"trace":"3f6d0dcf1f85b76626823220"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is","nodes":2,"seed":3,"broken":"expected orders[caller].qty == 1: orders[caller] is not there","steps":3,"trace":"3f6d0dcf1f85b76626823220"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is","nodes":3,"seed":1,"broken":"expected orders[caller].qty == 1: orders[caller] is not there","steps":7,"trace":"a3a03a1a9822d089882f6e3f"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is","nodes":3,"seed":2,"broken":"expected orders[caller].qty == 1: orders[caller] is not there","steps":7,"trace":"7a5238ceb0f4cf8201ee3ab3"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is","nodes":3,"seed":3,"broken":"expected orders[caller].qty == 1: orders[caller] is not there","steps":7,"trace":"dfe0646b7bc721e8ad6e682f"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is not","nodes":2,"seed":1,"broken":"expected orders[caller].qty != 1: orders[caller] is not there","steps":3,"trace":"2b5b9b0e91f05d6d233ead66"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is not","nodes":2,"seed":2,"broken":"expected orders[caller].qty != 1: orders[caller] is not there","steps":3,"trace":"35046c41bcfe8c3ac4319482"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is not","nodes":2,"seed":3,"broken":"expected orders[caller].qty != 1: orders[caller] is not there","steps":3,"trace":"35046c41bcfe8c3ac4319482"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is not","nodes":3,"seed":1,"broken":"expected orders[caller].qty != 1: orders[caller] is not there","steps":7,"trace":"0584f3ae42bebd303b96d61c"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is not","nodes":3,"seed":2,"broken":"expected orders[caller].qty != 1: orders[caller] is not there","steps":7,"trace":"fa54074cc223c1ea51850296"}
+{"file":"flows/command/missing-rows/missing.sky","test":"is not","nodes":3,"seed":3,"broken":"expected orders[caller].qty != 1: orders[caller] is not there","steps":7,"trace":"a259a97ac40df71f9c771d8e"}
+{"file":"flows/command/missing-rows/missing.sky","test":"holds","nodes":2,"seed":1,"broken":"expected orders[caller].open: orders[caller] is not there","steps":3,"trace":"f82c6c022842d8edf1323a4f"}
+{"file":"flows/command/missing-rows/missing.sky","test":"holds","nodes":2,"seed":2,"broken":"expected orders[caller].open: orders[caller] is not there","steps":3,"trace":"c5d09a7ff173f0ef7f7c3b67"}
+{"file":"flows/command/missing-rows/missing.sky","test":"holds","nodes":2,"seed":3,"broken":"expected orders[caller].open: orders[caller] is not there","steps":3,"trace":"c5d09a7ff173f0ef7f7c3b67"}
+{"file":"flows/command/missing-rows/missing.sky","test":"holds","nodes":3,"seed":1,"broken":"expected orders[caller].open: orders[caller] is not there","steps":7,"trace":"a6fb7b1c0162e0918aefd564"}
+{"file":"flows/command/missing-rows/missing.sky","test":"holds","nodes":3,"seed":2,"broken":"expected orders[caller].open: orders[caller] is not there","steps":7,"trace":"a405292b25c14261cccaba57"}
+{"file":"flows/command/missing-rows/missing.sky","test":"holds","nodes":3,"seed":3,"broken":"expected orders[caller].open: orders[caller] is not there","steps":7,"trace":"afca8a00a882669fafcb86d9"}
+{"file":"flows/command/missing-rows/missing.sky","test":"does not hold","nodes":2,"seed":1,"broken":"expected not orders[caller].open: orders[caller] is not there","steps":3,"trace":"d39007a3e4f1bfdb9b90878c"}
+{"file":"flows/command/missing-rows/missing.sky","test":"does not hold","nodes":2,"seed":2,"broken":"expected not orders[caller].open: orders[caller] is not there","steps":3,"trace":"0847dccefc32d5b99509ab47"}
+{"file":"flows/command/missing-rows/missing.sky","test":"does not hold","nodes":2,"seed":3,"broken":"expected not orders[caller].open: orders[caller] is not there","steps":3,"trace":"0847dccefc32d5b99509ab47"}
+{"file":"flows/command/missing-rows/missing.sky","test":"does not hold","nodes":3,"seed":1,"broken":"expected not orders[caller].open: orders[caller] is not there","steps":7,"trace":"f1f7623d4d9dca2128d244c5"}
+{"file":"flows/command/missing-rows/missing.sky","test":"does not hold","nodes":3,"seed":2,"broken":"expected not orders[caller].open: orders[caller] is not there","steps":7,"trace":"3605407b068fcdaf3b30fef9"}
+{"file":"flows/command/missing-rows/missing.sky","test":"does not hold","nodes":3,"seed":3,"broken":"expected not orders[caller].open: orders[caller] is not there","steps":7,"trace":"d8e3b8bcf7cede3226259850"}
+{"file":"flows/command/missing-rows/missing.sky","test":"either","nodes":2,"seed":1,"broken":"expected orders[caller].open or true: orders[caller] is not there","steps":3,"trace":"37a5621087c84f66f1a28be2"}
+{"file":"flows/command/missing-rows/missing.sky","test":"either","nodes":2,"seed":2,"broken":"expected orders[caller].open or true: orders[caller] is not there","steps":3,"trace":"1df861d4b6c2790dc2969175"}
+{"file":"flows/command/missing-rows/missing.sky","test":"either","nodes":2,"seed":3,"broken":"expected orders[caller].open or true: orders[caller] is not there","steps":3,"trace":"1df861d4b6c2790dc2969175"}
+{"file":"flows/command/missing-rows/missing.sky","test":"either","nodes":3,"seed":1,"broken":"expected orders[caller].open or true: orders[caller] is not there","steps":7,"trace":"0ba7574a58699409e93cddc0"}
+{"file":"flows/command/missing-rows/missing.sky","test":"either","nodes":3,"seed":2,"broken":"expected orders[caller].open or true: orders[caller] is not there","steps":7,"trace":"615f9d63db03377708eedef3"}
+{"file":"flows/command/missing-rows/missing.sky","test":"either","nodes":3,"seed":3,"broken":"expected orders[caller].open or true: orders[caller] is not there","steps":7,"trace":"8b0bab47ff6c4bf252070240"}
+{"file":"flows/command/missing-rows/missing.sky","test":"counted","nodes":2,"seed":1,"broken":"expected orders[caller].qty + 1 == 2: orders[caller] is not there","steps":3,"trace":"df93d1957abe04568fafbefa"}
+{"file":"flows/command/missing-rows/missing.sky","test":"counted","nodes":2,"seed":2,"broken":"expected orders[caller].qty + 1 == 2: orders[caller] is not there","steps":3,"trace":"53350d1e5dcdaa8f5cf7aae6"}
+{"file":"flows/command/missing-rows/missing.sky","test":"counted","nodes":2,"seed":3,"broken":"expected orders[caller].qty + 1 == 2: orders[caller] is not there","steps":3,"trace":"53350d1e5dcdaa8f5cf7aae6"}
+{"file":"flows/command/missing-rows/missing.sky","test":"counted","nodes":3,"seed":1,"broken":"expected orders[caller].qty + 1 == 2: orders[caller] is not there","steps":7,"trace":"ba434e27a9396b3bfe78a561"}
+{"file":"flows/command/missing-rows/missing.sky","test":"counted","nodes":3,"seed":2,"broken":"expected orders[caller].qty + 1 == 2: orders[caller] is not there","steps":7,"trace":"3c98abed0e5dcbe8aa5136bc"}
+{"file":"flows/command/missing-rows/missing.sky","test":"counted","nodes":3,"seed":3,"broken":"expected orders[caller].qty + 1 == 2: orders[caller] is not there","steps":7,"trace":"6518ef65c5ad9bb8e15c7566"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a list","nodes":2,"seed":1,"broken":"expected [orders[caller].qty] != [1]: orders[caller] is not there","steps":3,"trace":"7ce666dafa8fa784e7c3d24f"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a list","nodes":2,"seed":2,"broken":"expected [orders[caller].qty] != [1]: orders[caller] is not there","steps":3,"trace":"fc98d8d909eba6ab769e1441"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a list","nodes":2,"seed":3,"broken":"expected [orders[caller].qty] != [1]: orders[caller] is not there","steps":3,"trace":"fc98d8d909eba6ab769e1441"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a list","nodes":3,"seed":1,"broken":"expected [orders[caller].qty] != [1]: orders[caller] is not there","steps":7,"trace":"44055c8eb9c5293f2af84852"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a list","nodes":3,"seed":2,"broken":"expected [orders[caller].qty] != [1]: orders[caller] is not there","steps":7,"trace":"0e446b51bf7991e05dd826f7"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a list","nodes":3,"seed":3,"broken":"expected [orders[caller].qty] != [1]: orders[caller] is not there","steps":7,"trace":"573fff013df63b0e8385d97a"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a function","nodes":2,"seed":1,"broken":"expected [1, 2].filter(|n| n == orders[caller].qty) == []: orders[caller] is not there","steps":3,"trace":"7a2aae305936b3cc32e78f11"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a function","nodes":2,"seed":2,"broken":"expected [1, 2].filter(|n| n == orders[caller].qty) == []: orders[caller] is not there","steps":3,"trace":"e7b85e3f7d1f0b07d2cdebd3"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a function","nodes":2,"seed":3,"broken":"expected [1, 2].filter(|n| n == orders[caller].qty) == []: orders[caller] is not there","steps":3,"trace":"e7b85e3f7d1f0b07d2cdebd3"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a function","nodes":3,"seed":1,"broken":"expected [1, 2].filter(|n| n == orders[caller].qty) == []: orders[caller] is not there","steps":7,"trace":"fc0fa0407e57a335c6f99681"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a function","nodes":3,"seed":2,"broken":"expected [1, 2].filter(|n| n == orders[caller].qty) == []: orders[caller] is not there","steps":7,"trace":"d44a8322f00c1c919defe71d"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in a function","nodes":3,"seed":3,"broken":"expected [1, 2].filter(|n| n == orders[caller].qty) == []: orders[caller] is not there","steps":7,"trace":"29c33c9486e69401a11e418e"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an option","nodes":2,"seed":1,"broken":"expected orders[caller].note.default(\"none\") == \"none\": orders[caller] is not there","steps":3,"trace":"fc4c905d08fc831de6cbbc66"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an option","nodes":2,"seed":2,"broken":"expected orders[caller].note.default(\"none\") == \"none\": orders[caller] is not there","steps":3,"trace":"4e3eaaf244185de93ec7a768"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an option","nodes":2,"seed":3,"broken":"expected orders[caller].note.default(\"none\") == \"none\": orders[caller] is not there","steps":3,"trace":"4e3eaaf244185de93ec7a768"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an option","nodes":3,"seed":1,"broken":"expected orders[caller].note.default(\"none\") == \"none\": orders[caller] is not there","steps":7,"trace":"d9167bde9726ae83204e07fb"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an option","nodes":3,"seed":2,"broken":"expected orders[caller].note.default(\"none\") == \"none\": orders[caller] is not there","steps":7,"trace":"59cf0661fa35781266840bcc"}
+{"file":"flows/command/missing-rows/missing.sky","test":"an option","nodes":3,"seed":3,"broken":"expected orders[caller].note.default(\"none\") == \"none\": orders[caller] is not there","steps":7,"trace":"7213f53d69f3709aed4bcd39"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in one that is there","nodes":2,"seed":1,"broken":"expected orders[id].to.city != \"Rome\": orders[id].to is not there","steps":8,"trace":"c2e76a0724b0fa8a4c3a1e4b"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in one that is there","nodes":2,"seed":2,"broken":"expected orders[id].to.city != \"Rome\": orders[id].to is not there","steps":6,"trace":"34c50cc9886658d5772c0d36"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in one that is there","nodes":2,"seed":3,"broken":"expected orders[id].to.city != \"Rome\": orders[id].to is not there","steps":6,"trace":"114d1ebfe7f2af33ee299a7f"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in one that is there","nodes":3,"seed":1,"broken":"expected orders[id].to.city != \"Rome\": orders[id].to is not there","steps":12,"trace":"d794cdaa0316cd370727f591"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in one that is there","nodes":3,"seed":2,"broken":"expected orders[id].to.city != \"Rome\": orders[id].to is not there","steps":11,"trace":"432f56b916bd9cde6b9d88a1"}
+{"file":"flows/command/missing-rows/missing.sky","test":"in one that is there","nodes":3,"seed":3,"broken":"expected orders[id].to.city != \"Rome\": orders[id].to is not there","steps":9,"trace":"8b321a35f603425278cb6bcc"}
+{"file":"flows/command/missing-rows/missing.sky","test":"the inner one","nodes":2,"seed":1,"broken":"expected orders[orders[caller].id].qty == 1: orders[caller] is not there","steps":3,"trace":"33b15c1d364ec2baf140be38"}
+{"file":"flows/command/missing-rows/missing.sky","test":"the inner one","nodes":2,"seed":2,"broken":"expected orders[orders[caller].id].qty == 1: orders[caller] is not there","steps":3,"trace":"31472951cfa6224e57366e8d"}
+{"file":"flows/command/missing-rows/missing.sky","test":"the inner one","nodes":2,"seed":3,"broken":"expected orders[orders[caller].id].qty == 1: orders[caller] is not there","steps":3,"trace":"31472951cfa6224e57366e8d"}
+{"file":"flows/command/missing-rows/missing.sky","test":"the inner one","nodes":3,"seed":1,"broken":"expected orders[orders[caller].id].qty == 1: orders[caller] is not there","steps":7,"trace":"978bf6e3dd627fe865862a75"}
+{"file":"flows/command/missing-rows/missing.sky","test":"the inner one","nodes":3,"seed":2,"broken":"expected orders[orders[caller].id].qty == 1: orders[caller] is not there","steps":7,"trace":"5d6b0f5186b355b76351ce81"}
+{"file":"flows/command/missing-rows/missing.sky","test":"the inner one","nodes":3,"seed":3,"broken":"expected orders[orders[caller].id].qty == 1: orders[caller] is not there","steps":7,"trace":"7edf720abe908af981ffbd44"}
+{"file":"flows/command/missing-rows/missing.sky","test":"found","nodes":2,"seed":1,"broken":"expected orders.find(|order| order.open).qty == 1: orders.find(|order| order.open) is not there","steps":3,"trace":"87941cf5fe757ac9fc48d132"}
+{"file":"flows/command/missing-rows/missing.sky","test":"found","nodes":2,"seed":2,"broken":"expected orders.find(|order| order.open).qty == 1: orders.find(|order| order.open) is not there","steps":3,"trace":"03335070782d32c378d3c46e"}
+{"file":"flows/command/missing-rows/missing.sky","test":"found","nodes":2,"seed":3,"broken":"expected orders.find(|order| order.open).qty == 1: orders.find(|order| order.open) is not there","steps":3,"trace":"03335070782d32c378d3c46e"}
+{"file":"flows/command/missing-rows/missing.sky","test":"found","nodes":3,"seed":1,"broken":"expected orders.find(|order| order.open).qty == 1: orders.find(|order| order.open) is not there","steps":7,"trace":"a85d5aade52234f806085469"}
+{"file":"flows/command/missing-rows/missing.sky","test":"found","nodes":3,"seed":2,"broken":"expected orders.find(|order| order.open).qty == 1: orders.find(|order| order.open) is not there","steps":7,"trace":"0e7d6fdef9f3ea48690c4bf2"}
+{"file":"flows/command/missing-rows/missing.sky","test":"found","nodes":3,"seed":3,"broken":"expected orders.find(|order| order.open).qty == 1: orders.find(|order| order.open) is not there","steps":7,"trace":"879149554a47c8fc7bbee687"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a tuple","nodes":2,"seed":1,"broken":"expected [(1, 2)].find(|pair| pair.0 == 3).1 != 2: [(1, 2)].find(|pair| pair.0 == 3) is not there","steps":3,"trace":"f5a0146dd6e2b3d27b821243"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a tuple","nodes":2,"seed":2,"broken":"expected [(1, 2)].find(|pair| pair.0 == 3).1 != 2: [(1, 2)].find(|pair| pair.0 == 3) is not there","steps":3,"trace":"52bce13f104f969728b4dc70"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a tuple","nodes":2,"seed":3,"broken":"expected [(1, 2)].find(|pair| pair.0 == 3).1 != 2: [(1, 2)].find(|pair| pair.0 == 3) is not there","steps":3,"trace":"52bce13f104f969728b4dc70"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a tuple","nodes":3,"seed":1,"broken":"expected [(1, 2)].find(|pair| pair.0 == 3).1 != 2: [(1, 2)].find(|pair| pair.0 == 3) is not there","steps":7,"trace":"6191232a37ab9233c47039ab"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a tuple","nodes":3,"seed":2,"broken":"expected [(1, 2)].find(|pair| pair.0 == 3).1 != 2: [(1, 2)].find(|pair| pair.0 == 3) is not there","steps":7,"trace":"a62181767e8a4b3c03b7569a"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a tuple","nodes":3,"seed":3,"broken":"expected [(1, 2)].find(|pair| pair.0 == 3).1 != 2: [(1, 2)].find(|pair| pair.0 == 3) is not there","steps":7,"trace":"71e2131036bdfcc3483b5783"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a line that stops","nodes":2,"seed":1,"broken":"expected 12 / parts == 1: division by zero","steps":3,"trace":"56650bae37c55c66fdf2d463"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a line that stops","nodes":2,"seed":2,"broken":"expected 12 / parts == 1: division by zero","steps":3,"trace":"7af01557cc6c4d6c8915df9c"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a line that stops","nodes":2,"seed":3,"broken":"expected 12 / parts == 1: division by zero","steps":3,"trace":"7af01557cc6c4d6c8915df9c"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a line that stops","nodes":3,"seed":1,"broken":"expected 12 / parts == 1: division by zero","steps":7,"trace":"73f963247595f1074891127c"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a line that stops","nodes":3,"seed":2,"broken":"expected 12 / parts == 1: division by zero","steps":7,"trace":"fd3920add8ec7b827e30e112"}
+{"file":"flows/command/missing-rows/missing.sky","test":"a line that stops","nodes":3,"seed":3,"broken":"expected 12 / parts == 1: division by zero","steps":7,"trace":"a5fbd99c008030732bacb53b"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"cf46f42e84433f00355af736"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"153a685e7ea2bab49abc1542"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"153a685e7ea2bab49abc1542"}
@@ -730,12 +844,12 @@
 {"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":3,"seed":1,"broken":null,"steps":24,"trace":"8dc0ffe1486ea1db9ca88215"}
 {"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"cf2afe7b005d5b5c7a64a5fe"}
 {"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"7dd537796561b9f94c0c4fa5"}
-{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected items[a].n == 1, and items[a] is not there","steps":8,"trace":"759b738a1c596562ce65171f"}
-{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected items[a].n == 1, and items[a] is not there","steps":6,"trace":"a543fb50627b0f09c12c0b8b"}
-{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected items[a].n == 1, and items[a] is not there","steps":6,"trace":"d018c9c781e27695ea55380a"}
-{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected items[a].n == 1, and items[a] is not there","steps":12,"trace":"f5a7fa07a5b90d0d31e8d397"}
-{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected items[a].n == 1, and items[a] is not there","steps":11,"trace":"a4f671e1bcb375911e075db0"}
-{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected items[a].n == 1, and items[a] is not there","steps":9,"trace":"2b94c474dda664d0190c14d9"}
+{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected items[a].n == 1: items[a] is not there","steps":8,"trace":"759b738a1c596562ce65171f"}
+{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected items[a].n == 1: items[a] is not there","steps":6,"trace":"a543fb50627b0f09c12c0b8b"}
+{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected items[a].n == 1: items[a] is not there","steps":6,"trace":"d018c9c781e27695ea55380a"}
+{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected items[a].n == 1: items[a] is not there","steps":12,"trace":"f5a7fa07a5b90d0d31e8d397"}
+{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected items[a].n == 1: items[a] is not there","steps":11,"trace":"a4f671e1bcb375911e075db0"}
+{"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected items[a].n == 1: items[a] is not there","steps":9,"trace":"2b94c474dda664d0190c14d9"}
 {"file":"harvest/551d8ca7c580/app.sky","test":"name","nodes":2,"seed":1,"broken":null,"steps":8,"trace":"ef542aa9d9d31aca38112751"}
 {"file":"harvest/551d8ca7c580/app.sky","test":"name","nodes":2,"seed":2,"broken":null,"steps":6,"trace":"6a81092f68cd59b90ec0babc"}
 {"file":"harvest/551d8ca7c580/app.sky","test":"name","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"3ba64c414939437244a67cbf"}
@@ -922,30 +1036,30 @@
 {"file":"harvest/b2931af20f69/app.sky","test":"two","nodes":3,"seed":1,"broken":"invariant stock >= 0 does not hold at node a, after the last line","steps":20,"trace":"370bd95ba948916cc2ec79e3"}
 {"file":"harvest/b2931af20f69/app.sky","test":"two","nodes":3,"seed":2,"broken":"invariant stock >= 0 does not hold at node a, after the last line","steps":20,"trace":"e0b2a048918ab6c422e487a7"}
 {"file":"harvest/b2931af20f69/app.sky","test":"two","nodes":3,"seed":3,"broken":"invariant stock >= 0 does not hold at node a, after the last line","steps":12,"trace":"4f889c59e91bae033d67443d"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected orders[anna].state is Paid at seq 1","steps":9,"trace":"a8390cb8f60fe7c4159378a4"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected orders[anna].state is Paid at seq 1","steps":9,"trace":"b8e2de8f493cf6af38e7cd5e"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected orders[anna].state is Paid at seq 1","steps":9,"trace":"a695be70f458fe3bbc8f26c7"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected orders[anna].state is Paid at seq 1","steps":14,"trace":"ff4a3df1373e20d9b77ac03a"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected orders[anna].state is Paid at seq 1","steps":14,"trace":"b97dd1f15b88db639941bf76"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected orders[anna].state is Paid at seq 1","steps":11,"trace":"ce1d3da8fd948bd7365c7e6c"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected orders[anna].state is Paid: orders[anna] is not there","steps":9,"trace":"a8390cb8f60fe7c4159378a4"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected orders[anna].state is Paid: orders[anna] is not there","steps":9,"trace":"b8e2de8f493cf6af38e7cd5e"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected orders[anna].state is Paid: orders[anna] is not there","steps":9,"trace":"a695be70f458fe3bbc8f26c7"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected orders[anna].state is Paid: orders[anna] is not there","steps":14,"trace":"ff4a3df1373e20d9b77ac03a"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected orders[anna].state is Paid: orders[anna] is not there","steps":14,"trace":"b97dd1f15b88db639941bf76"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected orders[anna].state is Paid: orders[anna] is not there","steps":11,"trace":"ce1d3da8fd948bd7365c7e6c"}
 {"file":"harvest/bb6f944eacee/app.sky","test":"claim","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"518fda61a666f628ce184a7d"}
 {"file":"harvest/bb6f944eacee/app.sky","test":"claim","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"a796f060ad53f7070451159b"}
 {"file":"harvest/bb6f944eacee/app.sky","test":"claim","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"9579331ac22de82bd2e97a27"}
 {"file":"harvest/bb6f944eacee/app.sky","test":"claim","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"f38a3fe86e1f9f5b636cbb34"}
 {"file":"harvest/bb6f944eacee/app.sky","test":"claim","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"ce39d5843ac9cd3511455a45"}
 {"file":"harvest/bb6f944eacee/app.sky","test":"claim","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"122385ddbbd3735efd8eaeb9"}
-{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected rs[caller].n == 1, and rs[caller] is not there","steps":3,"trace":"60d8cf7ffe8d90a3c9929e2b"}
-{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected rs[caller].n == 1, and rs[caller] is not there","steps":3,"trace":"970a2134a6621df64999c145"}
-{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected rs[caller].n == 1, and rs[caller] is not there","steps":3,"trace":"970a2134a6621df64999c145"}
-{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected rs[caller].n == 1, and rs[caller] is not there","steps":7,"trace":"330d575f299c39baa4296390"}
-{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected rs[caller].n == 1, and rs[caller] is not there","steps":7,"trace":"8995f3dc24e9598b1303bd13"}
-{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected rs[caller].n == 1, and rs[caller] is not there","steps":7,"trace":"58274157dac3d0db87f4de32"}
-{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":2,"seed":1,"broken":"expected orders[Id.new()].total == 5, and orders[Id.new()] is not there","steps":19,"trace":"3633a2c1dd1e0de11cf0b9a6"}
-{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":2,"seed":2,"broken":"expected orders[Id.new()].total == 5, and orders[Id.new()] is not there","steps":16,"trace":"183724704a4da7af59ffaf08"}
-{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":2,"seed":3,"broken":"expected orders[Id.new()].total == 5, and orders[Id.new()] is not there","steps":13,"trace":"0fe49a862f70537ac8eb909f"}
-{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":3,"seed":1,"broken":"expected orders[Id.new()].total == 5, and orders[Id.new()] is not there","steps":23,"trace":"eebdd16cf3d0628dda2520b9"}
-{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":3,"seed":2,"broken":"expected orders[Id.new()].total == 5, and orders[Id.new()] is not there","steps":22,"trace":"45736e1b5eb88d40f9d88ece"}
-{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":3,"seed":3,"broken":"expected orders[Id.new()].total == 5, and orders[Id.new()] is not there","steps":21,"trace":"c0c42ff6491c35ee30f2e7b8"}
+{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected rs[caller].n == 1: rs[caller] is not there","steps":3,"trace":"60d8cf7ffe8d90a3c9929e2b"}
+{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected rs[caller].n == 1: rs[caller] is not there","steps":3,"trace":"970a2134a6621df64999c145"}
+{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected rs[caller].n == 1: rs[caller] is not there","steps":3,"trace":"970a2134a6621df64999c145"}
+{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected rs[caller].n == 1: rs[caller] is not there","steps":7,"trace":"330d575f299c39baa4296390"}
+{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected rs[caller].n == 1: rs[caller] is not there","steps":7,"trace":"8995f3dc24e9598b1303bd13"}
+{"file":"harvest/bddded188b16/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected rs[caller].n == 1: rs[caller] is not there","steps":7,"trace":"58274157dac3d0db87f4de32"}
+{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":2,"seed":1,"broken":"expected orders[Id.new()].total == 5: orders[Id.new()] is not there","steps":19,"trace":"3633a2c1dd1e0de11cf0b9a6"}
+{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":2,"seed":2,"broken":"expected orders[Id.new()].total == 5: orders[Id.new()] is not there","steps":16,"trace":"183724704a4da7af59ffaf08"}
+{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":2,"seed":3,"broken":"expected orders[Id.new()].total == 5: orders[Id.new()] is not there","steps":13,"trace":"0fe49a862f70537ac8eb909f"}
+{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":3,"seed":1,"broken":"expected orders[Id.new()].total == 5: orders[Id.new()] is not there","steps":23,"trace":"eebdd16cf3d0628dda2520b9"}
+{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":3,"seed":2,"broken":"expected orders[Id.new()].total == 5: orders[Id.new()] is not there","steps":22,"trace":"45736e1b5eb88d40f9d88ece"}
+{"file":"harvest/be52d51891c6/app.sky","test":"a row is there or it is not","nodes":3,"seed":3,"broken":"expected orders[Id.new()].total == 5: orders[Id.new()] is not there","steps":21,"trace":"c0c42ff6491c35ee30f2e7b8"}
 {"file":"harvest/c4d17c07459a/app.sky","test":"a row is there or it is not","nodes":2,"seed":1,"broken":null,"steps":29,"trace":"6851a47054e2021b2107b86b"}
 {"file":"harvest/c4d17c07459a/app.sky","test":"a row is there or it is not","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"01b8255d8bd7a13cfeee53fd"}
 {"file":"harvest/c4d17c07459a/app.sky","test":"a row is there or it is not","nodes":2,"seed":3,"broken":null,"steps":20,"trace":"0df0e4dbfc19fb83d8532c92"}

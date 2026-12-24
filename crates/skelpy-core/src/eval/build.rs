@@ -10,8 +10,8 @@ use super::live;
 use super::{Read, Site, Stop, Totalled};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::check::walk::{children, free_names, inner_blocks, stmt_exprs, walk_own};
-use crate::syntax::ast::{Aggregate, Expr, ExprKind, Lambda, Part, Pattern, SType, Stmt, StmtKind, Unop};
-use crate::syntax::show::show_expr;
+use crate::syntax::ast::{Aggregate, Base, Expr, ExprKind, Lambda, Part, Pattern, SType, Stmt, StmtKind, Unop};
+use crate::syntax::show::{show_expr, show_written};
 use crate::text::own_name;
 use crate::value::func;
 use crate::value::number::{Number, OneOp};
@@ -182,7 +182,8 @@ fn tuple_place(name: &str) -> Option<u32> {
 fn read_in_place(e: &Expr) -> Option<&str> {
     match &e.kind {
         ExprKind::Name(name) => Some(name),
-        ExprKind::Field { a, name, blank: None, maybe: false, .. } if tuple_place(name).is_none() => match &a.kind {
+        ExprKind::Field { a, name, blank: None, base: Base::There, .. } if tuple_place(name).is_none() => match &a.kind
+        {
             ExprKind::Name(held) => Some(held),
             _ => None,
         },
@@ -222,7 +223,7 @@ fn tag_like(name: &str) -> bool {
 
 // Whether an expression reads what may be missing, of which `found` makes no `Option`.
 fn missing(e: &Expr) -> bool {
-    matches!(&e.kind, ExprKind::Index { .. } | ExprKind::Field { maybe: true, .. })
+    matches!(&e.kind, ExprKind::Index { .. } | ExprKind::Field { base: Base::Maybe, .. })
 }
 
 // Whether an operator says whether, and nothing else.
@@ -402,7 +403,7 @@ impl Builder<'_> {
             };
         }
         // A part of a tuple that is in a place of its own.
-        if let ExprKind::Field { a, name, maybe: false, .. } = &e.kind
+        if let ExprKind::Field { a, name, base: Base::There, .. } = &e.kind
             && let ExprKind::Name(held) = &a.kind
             && let Some(Held::Parts { first, n }) = self.named(held)
             && let Some(at) = tuple_place(name).and_then(|at| u16::try_from(at).ok()).filter(|at| *at < n)
@@ -580,14 +581,8 @@ impl Builder<'_> {
                 unless.push(self.op(Op::Unless { src: Src::Slot(there), to: 0 }));
                 self.op(Op::Move { dst, src: Src::Slot(value) });
             }
-            ExprKind::Field { a, name, blank, maybe: true, .. } => {
-                let row = self.slot();
-                self.found(a, row, unless);
-                if let Some(at) = tuple_place(name) {
-                    self.op(Op::Place { dst, src: Src::Slot(row), at });
-                } else {
-                    self.read_field(Src::Slot(row), name, blank.as_deref(), dst);
-                }
+            ExprKind::Field { a, name, blank, base: Base::Maybe, .. } => {
+                self.found_field(a, name, blank.as_deref(), dst, unless);
             }
             _ => {
                 let src = self.src(e);
@@ -595,6 +590,17 @@ impl Builder<'_> {
             }
         }
         self.next = before;
+    }
+
+    // A field of what may be missing to a place, when it is there; it goes on elsewhere, as `found` does, when not.
+    fn found_field(&mut self, of: &Expr, name: &str, blank: Option<&Expr>, dst: u16, unless: &mut Vec<usize>) {
+        let row = self.slot();
+        self.found(of, row, unless);
+        if let Some(at) = tuple_place(name) {
+            self.op(Op::Place { dst, src: Src::Slot(row), at });
+        } else {
+            self.read_field(Src::Slot(row), name, blank, dst);
+        }
     }
 
     // A field of a value to a place, and what it reads as when it is forgotten.
@@ -1085,7 +1091,7 @@ impl Builder<'_> {
                 }
             }
             // The field of what may be missing: an Option of it.
-            ExprKind::Field { maybe: true, .. } => {
+            ExprKind::Field { base: Base::Maybe, .. } => {
                 let mut unless = Vec::new();
                 let held = self.slot();
                 self.found(e, held, &mut unless);
@@ -1094,6 +1100,15 @@ impl Builder<'_> {
                 self.patch_all(unless);
                 let none = self.constant(Value::None);
                 self.op(Op::Move { dst, src: none });
+                self.patch(to_end);
+            }
+            // The field of a row an `expect` needs: the line stops at one that is not there.
+            ExprKind::Field { a, name, blank, base: Base::Must, .. } => {
+                let mut unless = Vec::new();
+                self.found_field(a, name, blank.as_deref(), dst, &mut unless);
+                let to_end = self.op(Op::Jump(0));
+                self.patch_all(unless);
+                self.fail(format!("{} is not there", show_written(a)));
                 self.patch(to_end);
             }
             ExprKind::Field { a, name, blank, .. } => {
@@ -1620,7 +1635,7 @@ impl Builder<'_> {
             };
             let (first, n) = self.all(std::iter::once(recv).chain(&args[1..]));
             let sql = self.code.str(sql.clone());
-            let read = Read { kind: kind.name.clone(), one: name == "one", personal };
+            let read = Read { kind: kind.clone(), one: name == "one", personal };
             self.code.queries.push(QueryCode { sql, read });
             self.op(Op::Query { dst, at: place(self.code.queries.len() - 1), first, n: n - 1 });
             return;

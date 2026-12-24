@@ -10,7 +10,12 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("keyword", r"is a word of the language, and not a name|^\S+ is a kind of the language, and no ", None),
     (
         "kind-unknown",
-        r"^nothing says what \S+ holds: |^\S+ says what it holds, \S+\[\.\.\.\]$|^a query of \S+ names the kind of its rows, |^a Map says the kind of its keys and of its values$|^a Result says the kind it holds |^nothing here says the kind of \S+$|^\S+ holds one kind, |^\S+ holds no other kind, and is written alone$",
+        r"^nothing says what \S+ holds: |^\S+ says what it holds, \S+\[\.\.\.\]$|^a query of \S+ names the kind of its rows, |^a Map says the kind of its keys and of its values$|^a Result says the kind it holds |^nothing here says the kind of \S+$|^\S+ holds one kind, |^\S+ holds no other kind, and is written alone$|^\S+ takes (one kind|\d+ kinds), and is given \d+$",
+        None,
+    ),
+    (
+        "any-kind",
+        r"^\S+ is the kind of a value, and here it would be |^a text shows a value, and \S+ may be a kind that is none|^a call does not say the kinds that |^only a record, an enum, and a pure take kinds$| comes back to itself with ",
         None,
     ),
     (
@@ -113,7 +118,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("module-state", r"only its effects write it|is written only by its own effects", None),
     (
         "personal-leak",
-        r"a personal value needs a personal field|, and written alone it would give another person what is |is written as personal data of .*, and is made from that of |is written as a person's, and |^\S+ writes \S+ as a person's, and takes it in a message|^a message runs as the clock, and |, and which row changes would tell others something of it$|, and rows of it were written whole since \S+ was made$|^the allow of \S+ reads \S+, which reaches only |^declassify (tests|reads) | reaches only the window of .*, would tell the others something of it$|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to a window|a personal value is not written to a database|^when a message is due is kept in the log as it is, |, and what a caller sends is the caller's|which is personal| is a person's only as a (field|parameter) that names whose it is$| is personal, and (the order of the rows|which rows a window gets)",
+        r"a personal value needs a personal field|, and written alone it would give another person what is |is written as personal data of .*, and is made from that of |is written as a person's, and |^\S+ writes \S+ as a person's, and takes it in a message|^a message runs as the clock, and |, and which row changes would tell others something of it$|, and rows of it were written whole since \S+ was made$|^the allow of \S+ reads \S+, which reaches only |^declassify (tests|reads) | reaches only the window of .*, would tell the others something of it$|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to (a window|whoever sends to gate \S+)|a personal value is not written to a database|^when a message is due is kept in the log as it is, |, and what a caller sends is the caller's|which is personal| is a person's only as a (field|parameter) that names whose it is$| is personal, and (the order of the rows|which rows a window gets)",
         None,
     ),
     ("no-allow", r" must start with allow$| must allow$", None),
@@ -273,6 +278,9 @@ mod tests {
             ("the keys of a map are Text, found Int", "map-key"),
             ("a Map says the kind of its keys and of its values", "kind-unknown"),
             ("Text holds no other kind, and is written alone", "kind-unknown"),
+            ("Pair takes 2 kinds, and is given 3", "kind-unknown"),
+            ("T is the kind of a value, and here it would be Secret", "any-kind"),
+            ("Nest comes back to itself with List[T] as T, longer each time", "any-kind"),
             ("(Int, Text) has no 2", "no-field"),
             ("(Int, Text) has no methods", "unknown-name"),
             ("Time has parse, and not new", "unknown-name"),

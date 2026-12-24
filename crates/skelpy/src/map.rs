@@ -6,18 +6,18 @@
 use crate::End;
 use crate::args::Parsed;
 use crate::check::{compiled, entry_of};
+use crate::reaches::Ways;
 use skelpy_core::check::personal::show_owned;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::pure::pure_publishes;
 use skelpy_core::check::relation::{allow_of, reads_guests};
-use skelpy_core::check::replica::replica_record;
 use skelpy_core::check::walk::{each_ui, inner_blocks, ui_actions, walk_expr, walk_stmts};
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, ItemKind, Place, Source, Stmt, StmtKind, UiKind};
 use skelpy_core::syntax::show::{show_duration, show_type, show_written, written_name};
 use skelpy_core::text::own_name;
 use skelpy_core::value::json::{Json, js_number};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// A value of an entry of the map, as `--diff` compares it and the JSON says it: a text, a truth, a list, or none.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -328,7 +328,7 @@ fn declared<'p, T: 'p>(
     names.values().filter_map(move |at| of(&prog.items[*at].kind))
 }
 
-fn screens(prog: &Program) -> impl Iterator<Item = &ast::Screen> {
+pub(crate) fn screens(prog: &Program) -> impl Iterator<Item = &ast::Screen> {
     declared(prog, &prog.screens, |kind| if let ItemKind::Screen(screen) = kind { Some(&**screen) } else { None })
 }
 
@@ -336,7 +336,7 @@ fn shared(prog: &Program) -> impl Iterator<Item = &ast::Shared> {
     declared(prog, &prog.shared, |kind| if let ItemKind::Shared(shared) = kind { Some(shared) } else { None })
 }
 
-fn flows(prog: &Program) -> impl Iterator<Item = &ast::Flow> {
+pub(crate) fn flows(prog: &Program) -> impl Iterator<Item = &ast::Flow> {
     declared(prog, &prog.flows, |kind| if let ItemKind::Flow(flow) = kind { Some(flow) } else { None })
 }
 
@@ -344,11 +344,11 @@ fn records(prog: &Program) -> impl Iterator<Item = &ast::Record> {
     declared(prog, &prog.records, |kind| if let ItemKind::Record(record) = kind { Some(record) } else { None })
 }
 
-fn views(prog: &Program) -> impl Iterator<Item = &ast::View> {
+pub(crate) fn views(prog: &Program) -> impl Iterator<Item = &ast::View> {
     declared(prog, &prog.views, |kind| if let ItemKind::View(view) = kind { Some(view) } else { None })
 }
 
-fn messages(prog: &Program) -> impl Iterator<Item = &ast::Message> {
+pub(crate) fn messages(prog: &Program) -> impl Iterator<Item = &ast::Message> {
     declared(prog, &prog.messages, |kind| if let ItemKind::Message(message) = kind { Some(message) } else { None })
 }
 
@@ -777,13 +777,8 @@ fn screen_map(prog: &Program, screen: &ast::Screen) -> ScreenMap {
         (None, None) => "anyone".into(),
     };
     let reads = prog.reads.get(&screen.name).map(|reads| reads.keys().map(str::to_string).collect::<Vec<_>>());
-    let totals = prog.totals.values().filter(|total| total.screen == screen.name).map(|total| {
-        let agg = match &total.expr.kind {
-            ExprKind::Map { agg: Some(agg), .. } => agg.name(),
-            _ => "",
-        };
-        format!("the {agg} of {}", total.flow)
-    });
+    let totals = prog.totals.values().filter(|total| total.screen == screen.name);
+    let totals = totals.map(|total| format!("the {} of {}", total.agg(), total.flow));
     let shows: BTreeSet<String> = reads.unwrap_or_default().into_iter().chain(totals).collect();
     ScreenMap {
         name: screen.name.clone(),
@@ -984,7 +979,7 @@ pub fn program_map(prog: &Program) -> ProgramMap {
     let view_maps = views(prog)
         .map(|view| ViewMap {
             name: view.name.clone(),
-            of: view.of.clone(),
+            of: show_type(&view.of),
             fields: view_fields(view),
             allow: view.allow.as_ref().map_or_else(|| "anyone".into(), show_written),
         })
@@ -996,12 +991,13 @@ pub fn program_map(prog: &Program) -> ProgramMap {
             |at| if let ItemKind::Invariant(rule) = &prog.items[*at].kind { Some(rule.text.clone()) } else { None },
         )
         .collect();
-    let guarantees = guarantees_of(prog, &screen_maps, &state);
+    let ways = Ways::of(prog);
+    let guarantees = guarantees_of(prog, &ways, &screen_maps, &state);
     ProgramMap {
         effects: effect_maps,
         state,
         records: record_maps,
-        fields: field_maps(prog),
+        fields: field_maps(prog, &ways),
         screens: screen_maps,
         flows: flow_maps,
         views: view_maps,
@@ -1045,7 +1041,7 @@ fn answers_kept(prog: &Program, effect: &ast::Effect) -> Vec<String> {
 // Where each value of the program can go, as the compiler enforces it: each field of a record, through which views and
 // to whom, or nowhere; each shared value, to which screens, or none; each secret, to no window. A sentence changes only
 // when where a value can go changes, so `--diff` shows a review exactly that.
-fn guarantees_of(prog: &Program, screens: &[ScreenMap], state: &[StateMap]) -> Vec<String> {
+fn guarantees_of(prog: &Program, ways: &Ways, screens: &[ScreenMap], state: &[StateMap]) -> Vec<String> {
     let mut out = tenant_guarantees(prog);
     // How long the log keeps what it holds, which a review reads with the records of processing.
     if let Some(keep) = prog.log_keep {
@@ -1083,7 +1079,7 @@ fn guarantees_of(prog: &Program, screens: &[ScreenMap], state: &[StateMap]) -> V
     }
     for record in records(prog) {
         for item in &record.fields {
-            let readers = readers_of(prog, record, item);
+            let readers = ways.readers(&record.name, &item.name);
             let reaches = if readers.is_empty() {
                 "reaches no window and no other effect".to_string()
             } else {
@@ -1144,277 +1140,14 @@ fn guarantees_of(prog: &Program, screens: &[ScreenMap], state: &[StateMap]) -> V
     out
 }
 
-// Whom a condition lets in, as a reader of a field: anyone, or whoever it lets in.
-fn reader_of(allow: Option<&Expr>) -> String {
-    match allow {
-        None => "anyone".into(),
-        Some(allow) if matches!(&allow.kind, ExprKind::Name(name) if name == "anyone") => "anyone".into(),
-        Some(allow) => format!("whoever {} lets in", show_written(allow)),
-    }
-}
-
-/// Who receives a field of a record, and through what, as the compiler enforces it: each view's readers through each
-/// flow of it, a copy a view reads from a replica, a total, and the effect a message goes to. A view no flow shows
-/// reaches no one. The record of processing names the same recipients.
-#[must_use]
-pub fn readers_of(prog: &Program, record: &ast::Record, item: &ast::Field) -> Vec<String> {
-    let rows_of = |view: &str| -> Vec<String> {
-        flows(prog)
-            .filter(|flow| flow.view == view)
-            .map(|flow| match &flow.where_ {
-                Some(where_) => format!("flow {} (rows where {})", flow.name, show_written(where_)),
-                None => format!("flow {}", flow.name),
-            })
-            .collect()
+// Each field of each record, whose it is, and who receives it.
+fn field_maps(prog: &Program, ways: &Ways) -> Vec<FieldMap> {
+    let field = |record: &ast::Record, field: &ast::Field| FieldMap {
+        name: format!("{}.{}", record.name, field.name),
+        personal: field.personal.clone(),
+        seen: ways.seen(&record.name, &field.name),
     };
-    let mut ways: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut way = |reader: String, through: String| {
-        ways.entry(reader).or_default().insert(through);
-    };
-    for view in views(prog) {
-        if view.of != record.name || !view.fields.contains(&item.name) {
-            continue;
-        }
-        for rows in rows_of(&view.name) {
-            for reader in field_readers(prog, view, item) {
-                way(reader.unwrap_or_else(|| reader_of(view.allow.as_ref())), rows.clone());
-            }
-        }
-    }
-    for view in views(prog) {
-        for lookup in &view.lookups {
-            if replica_record(prog, &lookup.replica).as_deref() != Some(record.name.as_str())
-                || lookup.field != item.name
-            {
-                continue;
-            }
-            for rows in rows_of(&view.name) {
-                way(reader_of(view.allow.as_ref()), format!("a copy in {rows}"));
-            }
-        }
-    }
-    for total in prog.totals.values() {
-        let Some(flow) = prog.flow(&total.flow) else { continue };
-        let Some(view) = prog.view(&flow.view).filter(|view| view.of == record.name) else { continue };
-        let ExprKind::Map { item: each, body, agg: Some(agg), .. } = &total.expr.kind else { continue };
-        let mut read = false;
-        walk_expr(body, &mut |e| {
-            if let ExprKind::Field { a, name, .. } = &e.kind
-                && matches!(&a.kind, ExprKind::Name(n) if n == each)
-                && *name == item.name
-            {
-                read = true;
-            }
-        });
-        if read {
-            way(
-                reader_of(view.allow.as_ref()),
-                format!("the {} of flow {}, and not row by row", agg.name(), flow.name),
-            );
-        }
-    }
-    for message in messages(prog) {
-        if message.of == record.name && message.fields.contains(&item.name) {
-            way(format!("the effect message {} goes to", message.name), "the message".into());
-        }
-    }
-    let named = format!("{}.{}", record.name, item.name);
-    for send in &prog.sends {
-        if send.fields.contains(&named) {
-            way(system_text(prog, &send.system), format!("effect {}, for {}", send.effect, send.purpose));
-        }
-    }
-    ways.into_iter()
-        .map(|(reader, through)| {
-            if reader.starts_with("the effect") {
-                reader
-            } else {
-                format!("{reader}, through {}", through.into_iter().collect::<Vec<_>>().join(", "))
-            }
-        })
-        .collect()
-}
-
-/// Whom a field of a view reaches besides whoever its `allow` lets in: the person whose it is, or whom the view gives it
-/// to, and the people a relation the view names ties to its row; none for whoever the allow lets in.
-#[must_use]
-pub fn field_readers(prog: &Program, view: &ast::View, item: &ast::Field) -> Vec<Option<String>> {
-    let mut out: Vec<Option<String>> = Vec::new();
-    if let Some(owner) = field_owner(view, item) {
-        out.push(Some(format!("the person {owner} names")));
-    }
-    if let Some(tied) = tied_readers(prog, view, item) {
-        out.push(Some(tied));
-    }
-    if out.is_empty() {
-        out.push(None);
-    }
-    out
-}
-
-/// The person a field is of, or whom a view gives it to.
-#[must_use]
-pub fn field_owner(view: &ast::View, item: &ast::Field) -> Option<String> {
-    let owned = view.owned.iter().find(|one| one.name == item.name);
-    item.personal.clone().or_else(|| owned.filter(|owned| owned.relation.is_none()).map(|owned| owned.to.clone()))
-}
-
-/// Whom a view shows a person's value to besides that person, or a field to by a relation of its row.
-#[must_use]
-pub fn tied_readers(prog: &Program, view: &ast::View, item: &ast::Field) -> Option<String> {
-    let owned = view.owned.iter().find(|one| one.name == item.name)?;
-    let Some(relation) = &owned.relation else {
-        return item.personal.as_ref().map(|_| format!("the person {} names", owned.to));
-    };
-    let record = prog.relations.get(relation).map_or("row", |found| found.record.as_str());
-    let short = own_name(relation);
-    Some(format!("the people {short} ties to the {record} {} names", owned.to))
-}
-
-// The lines of who sees each field, by `Record.field`, each said once.
-#[derive(Default)]
-struct Seen(BTreeMap<String, Vec<String>>);
-
-impl Seen {
-    fn add(&mut self, record: &str, field: &str, line: String) {
-        let lines = self.0.entry(format!("{record}.{field}")).or_default();
-        if !lines.contains(&line) {
-            lines.push(line);
-        }
-    }
-}
-
-// The fields a message carries out of its module, to the effect it goes to.
-fn message_lines(prog: &Program, seen: &mut Seen) {
-    for message in messages(prog) {
-        let Some(record) = prog.record(&message.of) else { continue };
-        let senders: Vec<&str> = prog
-            .effects()
-            .filter(|effect| {
-                let mut sends = false;
-                walk_stmts(&effect.body, &mut |e| {
-                    if matches!(&e.kind, ExprKind::Call { name, .. } if *name == message.name) {
-                        sends = true;
-                    }
-                });
-                sends
-            })
-            .map(|effect| effect.name.as_str())
-            .collect();
-        let sent = if senders.is_empty() {
-            ", which nothing sends".to_string()
-        } else {
-            format!(", sent by {}", senders.join(", "))
-        };
-        for field in &message.fields {
-            seen.add(&record.name, field, format!("the effect a message {} goes to{sent}", message.name));
-        }
-    }
-}
-
-// Who sees each field of each record, and through what: a view, and the flows and screens that show it; a total a
-// screen receives; a view that reads it from a replica; a message that carries it out of the module.
-fn field_maps(prog: &Program) -> Vec<FieldMap> {
-    let mut seen = Seen::default();
-    // Who a condition lets in, as the map says it: anyone, or when the condition holds.
-    let who = |allow: Option<&Expr>| match allow {
-        None => "anyone".to_string(),
-        Some(allow) if matches!(&allow.kind, ExprKind::Name(name) if name == "anyone") => "anyone".into(),
-        Some(allow) => format!("when {}", show_written(allow)),
-    };
-    let shown_on = |flow: &str| -> Vec<String> {
-        screens(prog)
-            .filter(|screen| prog.reads.get(&screen.name).is_some_and(|reads| reads.contains(flow)))
-            .map(|screen| {
-                let open = who(screen.allow.as_ref());
-                if open == "anyone" { screen.name.clone() } else { format!("{}, open {open}", screen.name) }
-            })
-            .collect()
-    };
-    for view in views(prog) {
-        let Some(record) = prog.record(&view.of) else { continue };
-        let to = who(view.allow.as_ref());
-        let view_flows: Vec<&ast::Flow> = flows(prog).filter(|flow| flow.view == view.name).collect();
-        let lines = |field: &str, through: &str| -> Vec<String> {
-            // A field that is a person's, or that a view gives only to its owner, reaches only the window of that
-            // person, and of the people a relation the view names ties to its row.
-            let readers = record
-                .fields
-                .iter()
-                .find(|item| item.name == field)
-                .map_or_else(|| vec![None], |found| field_readers(prog, view, found));
-            let reader = if readers.contains(&None) {
-                to.clone()
-            } else {
-                format!("only {}", readers.into_iter().flatten().collect::<Vec<_>>().join(" and "))
-            };
-            if view_flows.is_empty() {
-                return vec![format!("{reader}, through {through}, which no flow shows")];
-            }
-            view_flows
-                .iter()
-                .map(|flow| {
-                    let screens = shown_on(&flow.name);
-                    let rows =
-                        flow.where_.as_ref().map(|w| format!(", rows where {}", show_written(w))).unwrap_or_default();
-                    let on = if screens.is_empty() {
-                        ", which no screen shows".to_string()
-                    } else {
-                        format!(" on {}", screens.join(", "))
-                    };
-                    format!("{reader}, through {through} and flow {}{rows}{on}", flow.name)
-                })
-                .collect()
-        };
-        for field in &view.fields {
-            for line in lines(field, &format!("view {}", view.name)) {
-                seen.add(&record.name, field, line);
-            }
-        }
-        for lookup in &view.lookups {
-            if let Some(rows) = replica_record(prog, &lookup.replica) {
-                let through = format!("view {} as {}, a copy read from {}", view.name, lookup.name, lookup.replica);
-                for line in lines(&lookup.name, &through) {
-                    seen.add(&rows, &lookup.field, line);
-                }
-            }
-        }
-        // A total reads its fields over every row a window may see, and the window receives the one value.
-        for flow in &view_flows {
-            for total in prog.totals.values().filter(|total| total.flow == flow.name) {
-                let ExprKind::Map { item: each, body, agg: Some(agg), where_, .. } = &total.expr.kind else {
-                    continue;
-                };
-                let parts = std::iter::once(&**body).chain(where_.as_deref());
-                for part in parts {
-                    walk_expr(part, &mut |e| {
-                        if let ExprKind::Field { a, name, .. } = &e.kind
-                            && matches!(&a.kind, ExprKind::Name(n) if n == each)
-                        {
-                            let line = format!(
-                                "{to}, as the {} of {} on {}, and not row by row",
-                                agg.name(),
-                                flow.name,
-                                total.screen
-                            );
-                            seen.add(&record.name, name, line);
-                        }
-                    });
-                }
-            }
-        }
-    }
-    message_lines(prog, &mut seen);
-    let mut out = Vec::new();
-    for record in records(prog) {
-        for field in &record.fields {
-            let name = format!("{}.{}", record.name, field.name);
-            let mut lines = seen.0.remove(&name).unwrap_or_default();
-            lines.sort();
-            out.push(FieldMap { name, personal: field.personal.clone(), seen: lines });
-        }
-    }
-    out
+    records(prog).flat_map(|record| record.fields.iter().map(|item| field(record, item)).collect::<Vec<_>>()).collect()
 }
 
 /// The line of one field, as the map says it, or none when the program has no such field.

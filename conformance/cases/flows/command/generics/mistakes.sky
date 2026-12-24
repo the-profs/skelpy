@@ -1,0 +1,26 @@
+record Page[T] { rows: List[T] }
+record Item { id: Id }
+enum Tree[T] { Leaf, Node(T) }
+pure two[T](a: T, b: T) -> List[T] { [a, b] }
+pure run[T](f: pure(T) -> Int) -> Int { 1 }
+pure same[T](x: T) -> T { x }
+
+pure page_of_none(page: Page) -> Int { 1 }
+pure page_of_two(page: Page[Int, Text]) -> Int { 1 }
+pure item_of_one(item: Item[Int]) -> Int { 1 }
+pure tree_of_none(tree: Tree) -> Int { 1 }
+pure page_of_texts() -> Page[Int] { Page { rows: ["a"] } }
+pure tree_of_texts() -> Tree[Int] { Node("a") }
+pure two_kinds() -> List[Int] { two(1, "a") }
+pure two_sizes(a: i32, b: Int) -> List[Int] { two(a, b) }
+pure not_said() -> Int { run(|x| 1) }
+pure a_function() -> Int {
+  let f = same(|n: Int| n)
+  f(3)
+}
+pure added[T](x: T) -> T { x + 1 }
+pure before[T](a: T, b: T) -> Bool { a < b }
+pure field[T](x: T) -> Text { x.name }
+pure method[T](x: T) -> Int { x.length() }
+pure said[T](x: T) -> Text { "{x}" }
+pure keyed[T](x: T) -> Map[T, Int] { [x: 1] }

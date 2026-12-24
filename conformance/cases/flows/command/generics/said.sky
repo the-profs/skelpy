@@ -1,0 +1,2 @@
+pure first[T](xs: List[T], other: T) -> T { other }
+pure g() -> Int { first[Int]([], 3) }

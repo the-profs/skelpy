@@ -2,9 +2,11 @@
 //! changed it, who called it, when, and from what to what. A person's value is never said: the answer says that it
 //! changed, and not to what.
 
+use crate::check::given::Said;
 use crate::check::program::Program;
 use crate::log::entries::{entries, is_entry_patch};
 use crate::log::event::Event;
+use crate::syntax::ast::{Field, SType};
 use crate::value::Value;
 use crate::zones::iso_instant;
 
@@ -231,15 +233,38 @@ fn has_personal(value: &Value) -> bool {
     value.any(&|held| matches!(held, Value::Personal(_) | Value::Locked(_) | Value::Sealed | Value::Forgotten))
 }
 
-// Whether the value a path names is a person's by its declaration: a personal field of the record the shared value
-// holds, or of each row of it.
+// Whether the value a path names is a person's by its declaration: a personal field on the way to it, of the record the
+// shared value holds, or of each row of it.
 fn is_personal(prog: &Program, name: &str, fields: &[String]) -> bool {
-    let Some(first) = fields.first() else { return false };
-    let ty = prog.shared_of(name).and_then(|shared| shared.ty.as_ref());
-    let record = ty.map(|ty| ty.args.first().map_or(ty.name.as_str(), |arg| arg.name.as_str()));
-    record
-        .and_then(|record| prog.record(record))
-        .is_some_and(|record| record.fields.iter().any(|field| field.name == *first && field.personal.is_some()))
+    let mut kind = prog.shared_of(name).and_then(|shared| shared.ty.clone());
+    fields.iter().any(|name| {
+        let found = kind.as_ref().and_then(|kind| held_field(prog, Said::new(kind), name));
+        let theirs = found.as_ref().is_some_and(|(field, _)| field.personal.is_some());
+        kind = found.map(|(_, kind)| kind);
+        theirs
+    })
+}
+
+/// The field of this name of the record that a value of a kind holds, however far in, with its kind there.
+#[must_use]
+pub fn held_field<'p>(prog: &'p Program, kind: Said, name: &str) -> Option<(&'p Field, SType)> {
+    fn find<'p>(prog: &'p Program, kind: Said, name: &str, met: &mut Vec<String>) -> Option<(&'p Field, SType)> {
+        let shown = kind.shown();
+        if met.contains(&shown) {
+            return None;
+        }
+        met.push(shown);
+        let used = kind.used(prog.kinds_of(&kind.ty.name));
+        if let Some(record) = prog.record(&kind.ty.name) {
+            let field = record.fields.iter().find(|field| field.name == name)?;
+            return Some((field, used.place(&field.ty).whole()));
+        }
+        if let Some(one) = prog.enum_of(&kind.ty.name) {
+            return one.tags.iter().flat_map(|tag| &tag.holds).find_map(|held| find(prog, used.place(held), name, met));
+        }
+        kind.args().find_map(|kind| find(prog, kind, name, met))
+    }
+    find(prog, kind, name, &mut Vec::new())
 }
 
 fn shown(value: &Value) -> String {

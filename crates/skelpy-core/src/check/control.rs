@@ -37,7 +37,7 @@ pub fn control_kind(prog: &Program, el: &El, name: &str, kept: &Ty, shown: &str)
         TyKind::Duration => ModelKind::Of("Duration"),
         TyKind::Bool => ModelKind::Of("Bool"),
         TyKind::Text | TyKind::Any => ModelKind::Of("Text"),
-        TyKind::Tag(Some(of)) if let Some(found) = prog.enum_of(of).filter(|found| found.plain()) => {
+        TyKind::Tag(Some(of)) if let Some(found) = prog.enum_of(&of.name).filter(|found| found.plain()) => {
             ModelKind::Tags(found.names().map(str::to_string).collect())
         }
         _ => {

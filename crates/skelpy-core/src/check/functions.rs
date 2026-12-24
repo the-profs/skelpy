@@ -29,10 +29,10 @@ pub(super) fn settle_functions(prog: &mut Program, made: &Made) {
         for param in &pures[name] {
             // Apart from every local of the declaration, which `fresh.rs` numbers.
             let name = made.fresh(&format!("{}{AGAIN}1", param.name));
-            // What is wrong of it is said where it is given.
-            let ty = SType { span: e.span.clone(), ..param.ty.clone() };
+            // What is wrong of it is said where it is given, and so is the kind of one that the pure takes the kind of.
+            let ty = (!param.ty.is_open()).then(|| SType { span: e.span.clone(), ..param.ty.clone() });
             args.push(Expr::new(e.span.clone(), ExprKind::Name(name.clone())));
-            it.params.push(LambdaParam { name, ty: Some(ty), span: e.span.clone() });
+            it.params.push(LambdaParam { name, ty, span: e.span.clone() });
         }
     };
     for item in &mut prog.items {

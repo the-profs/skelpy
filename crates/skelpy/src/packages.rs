@@ -23,7 +23,7 @@ use skelpy_core::package::{FILE_BYTES, Failure, MANIFEST_BYTES, Tree};
 use skelpy_core::syntax::ast::{Item, ItemKind};
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::syntax::parser::item_kind;
-use skelpy_core::syntax::show::{show_param, show_tag, show_type};
+use skelpy_core::syntax::show::{show_kinds, show_param, show_tag, show_type};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::disk::{DiskTree, replace_file};
 use skelpy_runtime::outside::http::get;
@@ -714,7 +714,10 @@ fn signature_of(item: &Item) -> Out<String> {
     let params =
         |params: &[skelpy_core::syntax::ast::Param]| params.iter().map(show_param).collect::<Vec<_>>().join(", ");
     Ok(match &item.kind {
-        ItemKind::Pure(pure) => format!("pure {}({}) -> {}", pure.name, params(&pure.params), show_type(&pure.ret)),
+        ItemKind::Pure(pure) => {
+            let kinds = show_kinds(&pure.kinds);
+            format!("pure {}{kinds}({}) -> {}", pure.name, params(&pure.params), show_type(&pure.ret))
+        }
         ItemKind::Effect(effect) => format!(
             "effect {}({}){}",
             effect.name,
@@ -734,14 +737,15 @@ fn signature_of(item: &Item) -> Out<String> {
                     format!("{name}: {}", show_type(&field.ty))
                 })
                 .collect();
-            format!("record {} {{ {} }}", record.name, fields.join(", "))
+            format!("record {}{} {{ {} }}", record.name, show_kinds(&record.kinds), fields.join(", "))
         }
         ItemKind::Enum(found) => {
-            format!("enum {} {{ {} }}", found.name, found.tags.iter().map(show_tag).collect::<Vec<_>>().join(", "))
+            let tags: Vec<String> = found.tags.iter().map(show_tag).collect();
+            format!("enum {}{} {{ {} }}", found.name, show_kinds(&found.kinds), tags.join(", "))
         }
-        ItemKind::View(view) => format!("view {}({}) {{ {} }}", view.name, view.of, view.fields.join(", ")),
+        ItemKind::View(view) => format!("view {}({}) {{ {} }}", view.name, show_type(&view.of), view.fields.join(", ")),
         ItemKind::Message(message) => {
-            format!("message {}({}) {{ {} }}", message.name, message.of, message.fields.join(", "))
+            format!("message {}({}) {{ {} }}", message.name, show_type(&message.of), message.fields.join(", "))
         }
         other => return said(format!("{} cannot be exported", item_kind(other))),
     })

@@ -6,7 +6,7 @@
 use super::types::is_kind;
 use super::walk::{children, holds_lines, inner_blocks, inner_uis, stmt_exprs, ui_exprs};
 use crate::errors::{CompileError, Result, Span};
-use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, NO_NAME, Param, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, KindParam, NO_NAME, Param, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::item_kind;
 use crate::syntax::show::{is_held, written_name};
 use std::collections::{HashMap, HashSet};
@@ -100,6 +100,12 @@ pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -
     for item in items {
         let mut here = Scope::default();
         let mut scope = Scoped { names: &names, scopes: vec![&mut here] };
+        if let ItemKind::Record(ast::Record { kinds, .. })
+        | ItemKind::Enum(ast::Enum { kinds, .. })
+        | ItemKind::Pure(ast::Pure { kinds, .. }) = &item.kind
+        {
+            scope.kinds(kinds)?;
+        }
         match &item.kind {
             ItemKind::Pure(pure) => {
                 scope.params(&pure.params)?;
@@ -289,7 +295,7 @@ fn add(names: &mut Names, name: &str, kind: &str, span: &Span) -> Result<()> {
     if let Some(first) = names.globals.get(name) {
         return fail_help(
             span,
-            format!("{name} is already declared as a {}", first.kind),
+            format!("{name} is already declared as {} {}", article(&first.kind), first.kind),
             format!("the first one is on line {}", first.span.line),
         );
     }
@@ -396,6 +402,21 @@ impl Scoped<'_, '_> {
         inside(&mut child)
     }
 
+    // The kinds a declaration takes, each a name of its own beside the kinds that can be seen from there.
+    fn kinds(&mut self, kinds: &[KindParam]) -> Result<()> {
+        for KindParam { name, span } in kinds {
+            if is_kind(name) {
+                return fail_help(
+                    span,
+                    format!("{name} is a kind of the language, and no kind taken has its name"),
+                    "choose another name, such as T",
+                );
+            }
+            self.make(name, span, "kind taken", true, false)?;
+        }
+        Ok(())
+    }
+
     fn params(&mut self, params: &[Param]) -> Result<()> {
         for param in params {
             // `db: secret` is how an effect asks for the secret `db`, so it names a declared secret on purpose.
@@ -474,7 +495,7 @@ impl Scoped<'_, '_> {
                 self.expr(a)?;
                 // What a pattern names lasts for the rest of the `and` or the block it guards, so it is checked
                 // against what can be seen and is not kept: two tests in a row may name the same thing.
-                pattern.named().try_for_each(|name| self.make(name, &e.span, "name", false, false))
+                pattern.named().try_for_each(|name| self.make(name, &e.span, "held value", false, false))
             }
             ExprKind::Name(name) if written_name(name) == NO_NAME => fail_help(
                 &e.span,

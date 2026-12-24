@@ -6,9 +6,9 @@
 use crate::End;
 use crate::args::Parsed;
 use crate::check::{compiled, entry_of};
-use crate::map::{
-    EffectMap, Entry, ProgramMap, field_owner, kept_text, members_text, one_of, program_map, tied_readers,
-};
+use crate::map::{EffectMap, Entry, ProgramMap, kept_text, members_text, one_of, program_map};
+use crate::reaches::{field_owner, people_in, tied_readers};
+use skelpy_core::check::given::Said;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::pure::pure_reads;
 use skelpy_core::check::relation::reads_guests;
@@ -96,17 +96,14 @@ pub fn screen_surface(prog: &Program, name: &str, map: &ProgramMap) -> Option<Su
             reads.add(Reached {
                 name: server.to_string(),
                 lives: "server",
-                says: shared_text(map, server, fields.as_deref()),
+                says: shared_text(prog, map, server, fields.as_deref()),
             });
         }
     }
     for total in prog.totals.values().filter(|total| total.screen == name) {
-        let agg = match &total.expr.kind {
-            ExprKind::Map { agg: Some(agg), .. } => agg.name(),
-            _ => "",
-        };
         let says = format!(
-            "the {agg} of flow {}, worked out on the server over every row the window may see, and sent as the one value, kept current",
+            "the {} of flow {}, worked out on the server over every row the window may see, and sent as the one value, kept current",
+            total.agg(),
             total.flow
         );
         reads.add(Reached { name: show_written(&total.expr), lives: "total", says });
@@ -271,7 +268,7 @@ fn address_text(prog: &Program, screen: &ast::Screen) -> String {
     format!("/{}", parts.join("/"))
 }
 
-fn shared_text(map: &ProgramMap, name: &str, fields: Option<&[String]>) -> String {
+fn shared_text(prog: &Program, map: &ProgramMap, name: &str, fields: Option<&[String]>) -> String {
     let state = map.state.iter().find(|item| item.name == name);
     let what = match fields {
         Some(fields) => {
@@ -287,26 +284,32 @@ fn shared_text(map: &ProgramMap, name: &str, fields: Option<&[String]>) -> Strin
         _ => ", which nothing changes".into(),
     };
     let ty = state.map_or("a value", |state| state.ty.as_str());
-    format!("on the server, of kind {ty}; the window receives {what}, kept current{changed}")
+    let within = prog.kept.get(name).and_then(|kind| people_in(prog, kind));
+    let within = within.map(|within| format!("; in it {within}")).unwrap_or_default();
+    format!("on the server, of kind {ty}; the window receives {what}, kept current{changed}{within}")
 }
 
 // The rows of a flow as a window receives them: the view and its fields, whose of them is a person's, what is a copy
 // that may be old, to whom, which rows, and how many.
 fn flow_text(prog: &Program, flow: &ast::Flow) -> String {
     let Some(view) = prog.view(&flow.view) else { return String::new() };
-    let record = prog.record(&view.of);
+    let record = prog.record(&view.of.name);
+    let used = Said::new(&view.of).used(prog.kinds_of(&view.of.name));
     let fields = view.fields.iter().map(|field| {
         let found = record.and_then(|record| record.fields.iter().find(|item| item.name == *field));
         let owner = found.and_then(|found| field_owner(view, found));
         let tied = found.and_then(|found| tied_readers(prog, view, found));
-        match (owner, tied) {
-            (Some(owner), tied) => format!(
-                "{field} (personal data of {owner}, to that person{} only)",
+        let within = found.and_then(|found| people_in(prog, &used.place(&found.ty).whole()));
+        let whole = match (owner, tied) {
+            (Some(owner), tied) => Some(format!(
+                "personal data of {owner}, to that person{} only",
                 tied.map(|tied| format!(" and {tied}")).unwrap_or_default()
-            ),
-            (None, Some(tied)) => format!("{field} (to {tied} only)"),
-            (None, None) => field.clone(),
-        }
+            )),
+            (None, Some(tied)) => Some(format!("to {tied} only")),
+            (None, None) => None,
+        };
+        let said: Vec<String> = whole.into_iter().chain(within.map(|within| format!("in it {within}"))).collect();
+        if said.is_empty() { field.clone() } else { format!("{field} ({})", said.join("; ")) }
     });
     let copies = view
         .lookups

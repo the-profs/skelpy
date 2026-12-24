@@ -1,0 +1,43 @@
+record Page[T] {
+  id: Id
+  rows: List[T]
+  best: Option[T]
+  size: Int
+}
+
+record Item {
+  name: Text
+  price: Int
+}
+
+migrate Page 1 -> 2 (id: Id, rows: List[T], best: Option[T]) {
+  Page { id: id, rows: rows, best: best, size: rows.length() * 100 }
+}
+
+shared pages: List[Page[Item]] = []
+
+pure best[T](rows: List[T], by: pure(T) -> Int) -> Option[T] {
+  var found = none
+  for row in rows {
+    if found is some(held) {
+      if by(row) > by(held) { found = some(row) }
+    } else {
+      found = some(row)
+    }
+  }
+  found
+}
+
+pure named(found: Option[Item]) -> Text { if found is some(item) { item.name } else { "none" } }
+
+export effect add(names: List[Text]) {
+  allow anyone
+  let id = Id.new()
+  let rows = map(names) { name in Item { name: name, price: name.length() } }
+  pages[id] <- Page { id: id, rows: rows, best: best(rows, |row| row.price), size: rows.length() }
+}
+
+export effect said() -> List[Text] locks pages {
+  allow anyone
+  map(pages) { page in "{page.size} {named(page.best)}" }
+}

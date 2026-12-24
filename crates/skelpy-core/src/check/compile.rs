@@ -4,9 +4,11 @@
 //! earlier one refused.
 
 use super::effects::{Touched, show_identity};
+use super::endless::check_made;
 use super::expand::{Made, check_components, derive, expand_ui};
 use super::expr::{check_value_expr, is_database, waits_on};
 use super::functions::{check_functions, settle_functions};
+use super::growing::check_turns;
 use super::lines::check_lines;
 use super::markup::check_markup;
 use super::modules::{Unit, link_modules};
@@ -28,9 +30,9 @@ use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
 use crate::eval::code::Code;
 use crate::eval::machine::Machine;
 use crate::eval::{NoHooks, NoNames, Stop, places, places_of};
-use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SType, SheetRole, Stmt, StmtKind, TUPLE, Ui, UiKind};
+use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::parse;
-use crate::syntax::show::{held_name, show_expr};
+use crate::syntax::show::{held_name, show_expr, show_type};
 use crate::text::own_name;
 use crate::value::time::write_duration;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -305,6 +307,7 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
             Err(err) => found.push(err),
         }
     }
+    found.attempt(check_turns(&prog));
     found.attempt(check_made(&prog));
     found.attempt(check_shapes(&prog));
     found.attempt(check_secrets(&prog));
@@ -684,101 +687,6 @@ fn index_items(items: Vec<Item>) -> Result<Program> {
     Ok(prog)
 }
 
-// A value of a record has one of each of its fields in it, and a value of an enum all that one of its tags holds. So a
-// record that holds itself, by itself or through others, can never be made, and neither can an enum whose every tag
-// holds one of it. A tuple has one of each of its kinds too, and a `Result` one of its two; a `List`, a `Map`, or an
-// `Option` may be empty, and ends the chain.
-fn check_made(prog: &Program) -> Result<()> {
-    // The declared kinds a value of a kind needs one of, and none of which can be made as far as is known.
-    fn needs<'p>(prog: &Program, ty: &'p SType, made: &HashSet<&str>, out: &mut Vec<&'p SType>) {
-        match ty.name.as_str() {
-            TUPLE => ty.args.iter().for_each(|ty| needs(prog, ty, made, out)),
-            "Result" => {
-                let mut each = ty.args.iter().map(|ty| {
-                    let mut held = Vec::new();
-                    needs(prog, ty, made, &mut held);
-                    held
-                });
-                let (done, not) = (each.next().unwrap_or_default(), each.next().unwrap_or_default());
-                if !done.is_empty() && !not.is_empty() {
-                    out.extend(done);
-                    out.extend(not);
-                }
-            }
-            name if made.contains(name) => {}
-            name if prog.records.contains(name) || prog.enums.contains(name) => out.push(ty),
-            _ => {}
-        }
-    }
-    fn of<'p>(prog: &'p Program, name: &str, made: &HashSet<&str>) -> Vec<&'p SType> {
-        let mut out = Vec::new();
-        prog.parts_of(name).for_each(|ty| needs(prog, ty, made, &mut out));
-        out
-    }
-    fn walk(
-        prog: &Program,
-        top: &str,
-        name: &str,
-        at: &Span,
-        path: &mut Vec<String>,
-        seen: &mut HashSet<String>,
-        made: &HashSet<&str>,
-    ) -> Result<()> {
-        for ty in of(prog, name, made) {
-            let next = &ty.name;
-            if next == top {
-                let mut chain = path.clone();
-                chain.push(next.clone());
-                let (span, reason) = if path.len() == 1 {
-                    (&ty.span, format!("{top} cannot contain itself"))
-                } else {
-                    (at, format!("{top} contains itself: {}", chain.join(" -> ")))
-                };
-                let help = if prog.enums.contains(top) {
-                    "give it a tag that holds none of it, or hold an Option or a List of it"
-                } else {
-                    "make one of the fields an Option or a List, or keep the Id of the other row"
-                };
-                return fail_help(span, reason, help);
-            }
-            if !seen.insert(next.clone()) {
-                continue;
-            }
-            path.push(next.clone());
-            let inner = if path.len() == 2 { &ty.span } else { at };
-            walk(prog, top, next, inner, path, seen, made)?;
-            path.pop();
-        }
-        Ok(())
-    }
-    let all: Vec<(&str, usize)> = prog.records.iter().chain(prog.enums.iter()).map(|(name, at)| (name, *at)).collect();
-    let mut made: HashSet<&str> = HashSet::new();
-    loop {
-        let known = made.len();
-        for (name, _) in &all {
-            let one = prog.enum_of(name);
-            let can = one.is_none() && of(prog, name, &made).is_empty()
-                || one.is_some_and(|one| {
-                    one.tags.iter().any(|tag| {
-                        let mut held = Vec::new();
-                        tag.holds.iter().for_each(|ty| needs(prog, ty, &made, &mut held));
-                        held.is_empty()
-                    })
-                });
-            if can {
-                made.insert(name);
-            }
-        }
-        if made.len() == known {
-            break;
-        }
-    }
-    for (name, at) in all.into_iter().filter(|(name, _)| !made.contains(name)) {
-        walk(prog, name, name, prog.span(at), &mut vec![name.to_string()], &mut HashSet::new(), &made)?;
-    }
-    Ok(())
-}
-
 // What an effect asks of another system after it wrote, if anything: the place, and the system. The wait comes before
 // the transaction, so every ask comes before the first write, the call of an effect among them, on each way through
 // the body: a branch of an `if` that writes does not keep the other from asking.
@@ -964,7 +872,7 @@ fn check_effects(prog: &Program) -> Result<()> {
         }
         if let Some((missing, at)) = found.missing.first() {
             let locks: Vec<&str> = effect.locks.iter().map(String::as_str).chain([missing.as_str()]).collect();
-            let write = format!("effect {name}(...) locks {}", locks.join(", "));
+            let write = format!("effect {name}(...) locks {}", locks.join(" locks "));
             let help = if prog.relations.values().any(|one| one.collection == *missing) {
                 format!("a relation's rows are read whole, as a count reads them: {write}")
             } else {
@@ -1011,10 +919,12 @@ fn check_messages(prog: &Program) -> Result<()> {
                 format!("say who may {verb} it: allow anyone, or allow owner == caller"),
             );
         }
-        let Some(record) = prog.record(of) else { return fail(span, format!("unknown record {of}")) };
+        let Some(record) = prog.record(&of.name) else {
+            return fail(span, format!("unknown record {}", show_type(of)));
+        };
         for field in fields {
             if !record.fields.iter().any(|one| one.name == *field) {
-                return fail(span, format!("{field} is not a field of {of}"));
+                return fail(span, format!("{field} is not a field of {}", of.name));
             }
         }
     }

@@ -464,6 +464,7 @@ fn same(a: &Value, b: &Value, left: &mut u64) -> Result<bool, Stop> {
             | Value::Held(_)
             | Value::Map(_)
             | Value::Set(_)
+            | Value::Some(_)
             | Value::Ok(_)
             | Value::Err(_)
             | Value::Personal(_)
@@ -479,11 +480,6 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
     let text = op.text();
     match op {
         Bin::Eq | Bin::Ne => {
-            if [a, b].iter().any(|value| matches!(value, Value::None | Value::Some(_))) {
-                return Err(Stop::said(
-                    "cannot compare an Option: a row that may be missing is tested with `is some` or `is none`, or named with `is some(found)`",
-                ));
-            }
             if !unknown(&[a, b]) && a.tag().is_some() != b.tag().is_some() {
                 return Err(Stop::said("cannot compare a tag with another type"));
             }

@@ -8,8 +8,8 @@ use super::pure::{pure_reads, rounds};
 use super::types::{ANY_SOURCE, TyKind};
 use super::walk::{each_stmt, expr_names, line_names, walk_expr, walk_item, walk_stmts};
 use crate::errors::{Result, Span, fail, fail_help};
-use crate::syntax::ast::{self, Expr, ExprKind, ItemKind, Lambda, Stmt, StmtKind};
-use crate::syntax::show::show_expr;
+use crate::syntax::ast::{self, Expr, ExprKind, ItemKind, Lambda, SType, Stmt, StmtKind};
+use crate::syntax::show::{show_expr, show_type};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// `reads catalog[product]`: an effect says what it reads of a replica, which may be old, and which row, so the map and
@@ -373,13 +373,13 @@ fn side_of(prog: &Program, name: &str) -> Side {
     }
 }
 
-/// The record of a replica's rows, as the replica or what it copies says it: `shared products: List[Product]`.
+/// The kind of a replica's rows, a record, as the replica or what it copies says it: `shared products: List[Product]`.
 #[must_use]
-pub fn replica_record(prog: &Program, name: &str) -> Option<String> {
+pub fn replica_record<'p>(prog: &'p Program, name: &str) -> Option<&'p SType> {
     let replica = prog.shared_of(name)?;
     let said = replica.ty.as_ref().or_else(|| prog.shared_of(replica.replica_of.as_ref()?)?.ty.as_ref())?;
     let arg = said.args.first().filter(|_| said.name == "List")?;
-    prog.records.contains(&arg.name).then(|| arg.name.clone())
+    prog.records.contains(&arg.name).then_some(arg)
 }
 
 /// `title = catalog[course].title` in a view: a window is sent the field of a row of a replica, a copy that may be old,
@@ -391,7 +391,7 @@ pub fn replica_record(prog: &Program, name: &str) -> Option<String> {
 ///
 /// The first lookup that does not hold.
 pub fn check_lookups(prog: &Program, view: &ast::View) -> Result<()> {
-    let Some(record) = prog.record(&view.of) else { return Ok(()) };
+    let Some(record) = prog.record(&view.of.name) else { return Ok(()) };
     for lookup in &view.lookups {
         let span = &lookup.span;
         let Some(shared) = prog.shared_of(&lookup.replica) else {
@@ -435,22 +435,27 @@ pub fn check_lookups(prog: &Program, view: &ast::View) -> Result<()> {
         if key.ty.name != "Id" {
             return fail(
                 span,
-                format!("{} is read by the id of a row, an Id, and {} is {}", lookup.replica, lookup.key, key.ty.name),
+                format!(
+                    "{} is read by the id of a row, an Id, and {} is {}",
+                    lookup.replica,
+                    lookup.key,
+                    show_type(&key.ty)
+                ),
             );
         }
-        let Some(rows) = replica_record(prog, &lookup.replica) else {
+        let Some(SType { name: rows, .. }) = replica_record(prog, &lookup.replica) else {
             return fail_help(
                 span,
                 format!("{} does not say what its rows are", lookup.replica),
                 format!("shared {source}: List[Row] = []"),
             );
         };
-        let Some(found) = prog.record(&rows).expect("a record").fields.iter().find(|field| field.name == lookup.field)
+        let Some(found) = prog.record(rows).expect("a record").fields.iter().find(|field| field.name == lookup.field)
         else {
             return fail(span, format!("{} is not a field of {rows}", lookup.field));
         };
         let open = prog.views.keys().map(|name| prog.view(name).expect("a view")).any(|other| {
-            other.of == rows
+            other.of.name == *rows
                 && other.fields.contains(&lookup.field)
                 && matches!(other.allow.as_ref().map(|allow| &allow.kind), Some(ExprKind::Name(n)) if n == "anyone")
         });

@@ -410,7 +410,7 @@ impl Server<'_> {
         if self.outside.waits && matches!(secret.source, Reached::Postgres | Reached::Mysql | Reached::Sqlite) {
             let bytes = skelpy_core::value::codec::encode(&Value::List(params.to_vec().into())).unwrap_or_default();
             let key = format!("{name}\0{sql}\0{}", skelpy_core::value::hex(&bytes));
-            let how = format!("{}{}", read.kind, if read.one { "?" } else { "" });
+            let how = format!("{}{}", show_type(&read.kind), if read.one { "?" } else { "" });
             let prog = self.prog;
             let held = held_answer(&mut self.outside.answers, &key, &how, |answer| match answer {
                 crate::outside::Answer::Rows(rows, cells) => checked_rows(prog, name, read, rows, *cells).map(Some),
@@ -775,7 +775,7 @@ impl Hooks for Server<'_> {
             _ => return Err(halt("unavailable")),
         };
         let Value::Rec(row) = row else { return Err(halt("unavailable")) };
-        let decl = self.prog.record(&message.of);
+        let decl = self.prog.record(message.of.as_str());
         if let Some(allow) = &message.allow {
             let fields: Vec<Value> = decl
                 .map(|record| {

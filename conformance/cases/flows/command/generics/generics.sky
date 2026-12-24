@@ -1,0 +1,135 @@
+record Item {
+  id: Id
+  name: Text
+  price: Int
+}
+
+record Page[T] {
+  id: Id
+  rows: List[T]
+  best: Option[T]
+}
+
+enum Tree[T] {
+  Leaf
+  Node(Tree[T], T, Tree[T])
+}
+
+enum Change[A, B] {
+  Same
+  Moved(A, B)
+}
+
+shared pages: List[Page[Item]] = []
+shared last: Change[Int, Text] = Same
+shared shelves: Map[Text, Change[Int, Change[Text, Bool]]] = [:]
+
+pure best[T](rows: List[T], by: pure(T) -> Int) -> Option[T] {
+  var found = none
+  for row in rows {
+    if found is some(held) {
+      if by(row) > by(held) { found = some(row) }
+    } else {
+      found = some(row)
+    }
+  }
+  found
+}
+
+pure paged[T](id: Id, rows: List[T], by: pure(T) -> Int) -> Page[T] {
+  Page { id: id, rows: rows, best: best(rows, by) }
+}
+
+pure mapped[T, U](xs: List[T], f: pure(T) -> U) -> List[U] {
+  var out = []
+  for x in xs { out = out + [f(x)] }
+  out
+}
+
+pure swap[A, B](pair: (A, B)) -> (B, A) {
+  let (a, b) = pair
+  (b, a)
+}
+
+pure size[T](tree: Tree[T]) -> Int {
+  match tree {
+    Leaf -> 0
+    Node(left, _, right) -> size(left) + 1 + size(right)
+  }
+}
+
+pure listed[T](tree: Tree[T]) -> List[T] {
+  match tree {
+    Leaf -> []
+    Node(left, held, right) -> listed(left) + [held] + listed(right)
+  }
+}
+
+pure same[T](a: T, b: T) -> Bool { a == b }
+
+pure otherwise[T](found: Option[T], other: T) -> T {
+  if found is some(held) { held } else { other }
+}
+
+pure price(item: Item) -> Int { item.price }
+
+export effect add(names: List[Text], change: Change[Int, Text]) {
+  allow anyone
+  let id = Id.new()
+  let item = Id.new()
+  let rows = map(names) { name in Item { id: item, name: name, price: 3 } }
+  pages[id] <- paged(id, rows, price)
+  last <- change
+}
+
+export effect shelve(name: Text, change: Change[Int, Change[Text, Bool]]) {
+  allow anyone
+  shelves[name] <- change
+}
+
+export effect said() -> Change[Int, Text] {
+  allow anyone
+  last
+}
+
+export effect prices() -> List[List[Int]] locks pages {
+  allow anyone
+  map(pages) { page in mapped(page.rows, price) }
+}
+
+view PageView(Page[Item]) {
+  allow anyone
+  id
+  rows
+  best
+}
+
+export flow newest(pages) as PageView limit 10
+
+test "a pure is given values of any kind, and gives them back" {
+  expect mapped([1, 2], |n| n * 2) == [2, 4]
+  expect mapped(["a", "bcd"], |t| t.length()) == [1, 3]
+  expect mapped([(1, "a"), (2, "b")], swap) == [("a", 1), ("b", 2)]
+  expect otherwise(best(["a", "bcd", "ef"], |t| t.length()), "none") == "bcd"
+  expect otherwise(best([1.5], |n| 0), 0.0) == 1.5
+  expect same([1], [1])
+  expect not same(some("a"), none)
+}
+
+test "a kind that holds others of itself is of any kind" {
+  let tree = Node(Node(Leaf, "a", Leaf), "b", Node(Leaf, "c", Leaf))
+  expect size(tree) == 3
+  expect listed(tree) == ["a", "b", "c"]
+  expect size(Node(Leaf, 1, Leaf)) == 1
+}
+
+test "a record of any kind is kept, and read by its fields" {
+  session anna
+  add(["a", "bcd"], Moved(1, "up")) as anna
+  expect pages.length() == 1
+  expect sum(pages) { page in sum(page.rows) { item in item.price } } == 6
+  expect last == Moved(1, "up")
+  add([], Same) as anna
+  expect pages.length() == 2
+  expect last == Same
+}

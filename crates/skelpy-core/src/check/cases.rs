@@ -6,7 +6,7 @@
 //! when a row that takes anything, put after them all, would be of use.
 
 use super::program::Program;
-use super::types::{Ty, TyKind, show};
+use super::types::{Named, Ty, TyKind, show};
 use crate::errors::Span;
 use crate::syntax::ast::{Case, ExprKind, Shape, ShapeKind, Unop};
 use crate::syntax::show::{show_expr, show_many};
@@ -253,9 +253,9 @@ fn shown(takes: &Takes) -> String {
 /// What the kinds of a program are made of, as the checker reads them.
 pub(super) trait Kinds {
     /// The kind of a field of a record; none when it has no such field.
-    fn field(&mut self, record: &str, name: &str) -> Option<Ty>;
-    /// The kinds a tag holds; none when no enum has it.
-    fn held(&mut self, tag: &str) -> Option<Vec<Ty>>;
+    fn field(&mut self, of: &Named, name: &str) -> Option<Ty>;
+    /// The kinds a tag holds, in the use of its enum that `of` is when it is known; none when no enum has it.
+    fn held(&mut self, tag: &str, of: Option<&Named>) -> Option<Vec<Ty>>;
 }
 
 /// What is wrong with a tag written with so many values, or shapes of them, when it holds so many: the reason, and the
@@ -289,8 +289,9 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, kinds: &mut dyn Kinds) -> Option<Wro
         (ShapeKind::Any | ShapeKind::Name(_), _) | (ShapeKind::None, TyKind::Opt(_)) => None,
         (ShapeKind::Either(all), _) => all.iter().find_map(|one| unfit(one, of, kinds)),
         (ShapeKind::Tag(tag, parts), TyKind::Tag(_) | TyKind::Any) => {
+            let of = if let TyKind::Tag(of) = &of.kind { of.as_ref() } else { None };
             // One that no enum has is said by the cases of the whole `match`.
-            let held = kinds.held(tag)?;
+            let held = kinds.held(tag, of)?;
             if let Some((reason, help)) = miscounted(tag, parts.len(), held.len()) {
                 return wrong(reason, Some(help));
             }
@@ -322,8 +323,8 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, kinds: &mut dyn Kinds) -> Option<Wro
             }
             all.iter().zip(places).find_map(|(one, kind)| unfit(one, kind, kinds))
         }
-        (ShapeKind::Record(name, fields), TyKind::Rec(rec)) if name == rec => {
-            fields.iter().find_map(|(said, one)| match kinds.field(name, said) {
+        (ShapeKind::Record(name, fields), TyKind::Rec(rec)) if *name == rec.name => {
+            fields.iter().find_map(|(said, one)| match kinds.field(rec, said) {
                 Some(kind) => unfit(one, &kind, kinds),
                 None => Some((Some(one.span.clone()), format!("{name} has no field {said}"), None)),
             })

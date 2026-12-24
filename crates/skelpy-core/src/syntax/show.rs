@@ -3,8 +3,8 @@
 //! operation, so what is shown reads as it is evaluated.
 
 use super::ast::{
-    Case, Expr, ExprKind, FUNCTION, NO_NAME, Param, Part, Path, Pattern, SType, Shape, ShapeKind, Step, Stmt, StmtKind,
-    TUPLE, Tag, Unop,
+    Case, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Param, Part, Path, Pattern, SType, Shape, ShapeKind, Step,
+    Stmt, StmtKind, TUPLE, Tag, Unop,
 };
 use super::lexer::prec;
 use crate::text::own_name;
@@ -545,7 +545,7 @@ fn path_shown(path: &Path, written: bool) -> String {
 #[must_use]
 pub fn show_type(ty: &SType) -> String {
     if ty.args.is_empty() {
-        return ty.name.clone();
+        return ty.taken().unwrap_or(&ty.name).to_string();
     }
     if ty.name == FUNCTION
         && let Some((gives, given)) = ty.args.split_last()
@@ -555,6 +555,15 @@ pub fn show_type(ty: &SType) -> String {
     }
     let args = ty.args.iter().map(show_type).collect::<Vec<_>>().join(", ");
     if ty.name == TUPLE { format!("({args})") } else { format!("{}[{args}]", ty.name) }
+}
+
+/// The kinds a declaration takes, as it writes them after its name, `[T]`; nothing of one that takes none.
+#[must_use]
+pub fn show_kinds(kinds: &[KindParam]) -> String {
+    if kinds.is_empty() {
+        return String::new();
+    }
+    format!("[{}]", kinds.iter().map(|kind| kind.name.as_str()).collect::<Vec<_>>().join(", "))
 }
 
 /// How many values a tag holds, as a mistake says it: `nothing`, `one value`, `2 values`.

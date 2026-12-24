@@ -154,7 +154,7 @@ pub fn show_owned(owned: &Owned) -> String {
 ///
 /// The first field that names no one, or that would reach someone without a purpose.
 pub fn check_owned(prog: &Program, view: &ast::View) -> Result<()> {
-    let Some(record) = prog.record(&view.of) else { return Ok(()) };
+    let Some(record) = prog.record(&view.of.name) else { return Ok(()) };
     for owned in &view.owned {
         let Some(found) = record.fields.iter().find(|field| field.name == owned.name) else { continue };
         let span = &owned.span;
@@ -223,7 +223,7 @@ pub fn check_owned(prog: &Program, view: &ast::View) -> Result<()> {
                     owned.name,
                     show_type(&found.ty),
                     view.name,
-                    view.of
+                    view.of.name
                 ),
             );
         }
@@ -350,7 +350,7 @@ fn of_row<'a>(prog: &'a Program, record: &ast::Record) -> Known<'a> {
 // through a pure, what the view shows only to some.
 fn check_flow(prog: &Program, flow: &ast::Flow, span: &Span) -> Result<()> {
     let Some(view) = prog.view(&flow.view) else { return Ok(()) };
-    let Some(record) = prog.record(&view.of) else { return Ok(()) };
+    let Some(record) = prog.record(&view.of.name) else { return Ok(()) };
     let mut known = of_row(prog, record);
     for param in &flow.params {
         known.param(&param.name);
@@ -431,7 +431,7 @@ fn check_total(prog: &Program, total: &Total) -> Result<()> {
             );
         }
         known = asked.yes;
-        if let Some(name) = reads_field(prog, part, &view.of, &owned, &mut BTreeSet::new()) {
+        if let Some(name) = reads_field(prog, part, &view.of.name, &owned, &mut BTreeSet::new()) {
             let whom = show_owned(view.owned.iter().find(|one| one.name == name).expect("an owned field"));
             return fail_help(
                 &part.span,
@@ -464,9 +464,9 @@ fn personal_part<'a>(prog: &Program, e: &'a Expr) -> Option<(&'a Expr, String)> 
 // value, in the allow or in a pure it calls, is read by its record.
 fn check_view_allows(prog: &Program) -> Result<()> {
     let views = prog.views.keys().filter_map(|name| prog.view(name));
-    let views = views.map(|view| (&view.name, &view.of, view.allow.as_ref(), view.owned.as_slice()));
+    let views = views.map(|view| (&view.name, &view.of.name, view.allow.as_ref(), view.owned.as_slice()));
     let messages = prog.messages.keys().filter_map(|name| prog.message(name));
-    let messages = messages.map(|message| (&message.name, &message.of, message.allow.as_ref(), &[] as &[Owned]));
+    let messages = messages.map(|message| (&message.name, &message.of.name, message.allow.as_ref(), &[] as &[Owned]));
     for (name, of, allow, owned) in views.chain(messages) {
         let (Some(record), Some(allow)) = (prog.record(of), allow) else { continue };
         let help = "decide who may see a row by its owner, such as owner == caller";

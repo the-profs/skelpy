@@ -3,9 +3,10 @@
 
 use super::ast;
 use super::ast::{
-    Action, Aggregate, Alias, Arg, CallPurpose, CallRef, Daily, Expr, ExprKind, Field, FieldValue, ForHead, Form,
-    GateCall, Item, ItemKind, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param, Part, Path,
-    Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName, WidgetEvent,
+    Action, Aggregate, Alias, Arg, Base, CallPurpose, CallRef, Daily, Expr, ExprKind, Field, FieldValue, ForHead, Form,
+    GateCall, Item, ItemKind, KindParam, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param,
+    Part, Path, Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName,
+    WidgetEvent,
 };
 use super::ast::{FUNCTION, NO_NAME, TUPLE, next_id};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read_source};
@@ -543,7 +544,7 @@ fn lets(whole: &str, names: Parts) -> Vec<Stmt> {
 
 // A field of a value, as the parser reads it: the checker finds the record it is of.
 fn field(of: Expr, name: String, at: Span) -> ExprKind {
-    ExprKind::Field { a: Box::new(of), name, at: Some(at), rec: None, blank: None, maybe: false }
+    ExprKind::Field { a: Box::new(of), name, at: Some(at), rec: None, blank: None, base: Base::There }
 }
 
 // What a tuple of this name holds at a place.
@@ -1315,6 +1316,7 @@ impl Parser {
         self.eat_kw("enum")?;
         let span = self.peek().span.clone();
         let name = self.eat_id()?;
+        let kinds = self.kind_params(&name)?;
         let was = self.was()?;
         self.eat_sym("{")?;
         let mut tags = Vec::new();
@@ -1326,7 +1328,7 @@ impl Parser {
                 if self.sym_at(1, ")") {
                     return fail_help(&span, format!("{name} holds nothing, and is written without parentheses"), name);
                 }
-                self.kinds("(", ")")?
+                self.kinds()?
             } else {
                 Vec::new()
             };
@@ -1334,13 +1336,14 @@ impl Parser {
             self.i += usize::from(self.is_sym(","));
         }
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Enum(ast::Enum { name, tags, was })))
+        Ok(item(span, ItemKind::Enum(ast::Enum { name, kinds, tags, was })))
     }
 
     fn record(&mut self) -> Result<Item> {
         self.eat_kw("record")?;
         let span = self.peek().span.clone();
         let name = self.eat_id()?;
+        let kinds = self.kind_params(&name)?;
         let of = if self.is_id("of") {
             self.i += 1;
             Some(self.qname()?)
@@ -1383,15 +1386,15 @@ impl Parser {
             fields.push(field);
         }
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Record(ast::Record { name, of, fields, was })))
+        Ok(item(span, ItemKind::Record(ast::Record { name, kinds, of, fields, was })))
     }
 
     fn message(&mut self) -> Result<Item> {
         self.eat_kw("message")?;
         let span = self.peek().span.clone();
         let name = self.eat_id()?;
-        self.eat_sym("(")?;
-        let of = self.qname()?;
+        self.open_params()?;
+        let of = self.ty()?;
         self.eat_sym(")")?;
         let purposes = if self.is_kw("for") { Some(self.purposes()?) } else { None };
         self.eat_sym("{")?;
@@ -1416,8 +1419,8 @@ impl Parser {
         self.eat_kw("view")?;
         let span = self.peek().span.clone();
         let name = self.eat_id()?;
-        self.eat_sym("(")?;
-        let of = self.qname()?;
+        self.open_params()?;
+        let of = self.ty()?;
         self.eat_sym(")")?;
         let purposes = if self.is_kw("for") { Some(self.purposes()?) } else { None };
         self.eat_sym("{")?;
@@ -1467,6 +1470,7 @@ impl Parser {
         self.eat_kw("pure")?;
         let span = self.peek().span.clone();
         let name = self.eat_id()?;
+        let kinds = self.kind_params(&name)?;
         let params = self.params()?;
         self.eat_sym("->")?;
         let ret = self.ty()?;
@@ -1475,7 +1479,7 @@ impl Parser {
         let body = self.value_block();
         let declassify_rows = std::mem::replace(&mut self.declassify_rows, outer_rows);
         let body = body?;
-        Ok(item(span, ItemKind::Pure(ast::Pure { name, params, ret, body, purposes, declassify_rows })))
+        Ok(item(span, ItemKind::Pure(ast::Pure { name, kinds, params, ret, body, purposes, declassify_rows })))
     }
 
     fn effect(&mut self) -> Result<Item> {
@@ -1693,7 +1697,7 @@ impl Parser {
         self.eat_kw("flow")?;
         let span = self.peek().span.clone();
         let name = self.eat_id()?;
-        self.eat_sym("(")?;
+        self.open_params()?;
         let collection = self.qname()?;
         let mut params = Vec::new();
         while self.is_sym(",") {
@@ -3201,8 +3205,20 @@ impl Parser {
         Ok(Path { root, steps, span })
     }
 
+    // The `(` after a name, where no kinds are taken: a declaration that takes some has read them.
+    fn open_params(&mut self) -> Result<()> {
+        if self.is_sym("[") || self.is_sym("<") {
+            return fail_help(
+                &self.peek().span,
+                "only a record, an enum, and a pure take kinds",
+                "say the kind of each value here, which a pure that takes kinds is given",
+            );
+        }
+        self.eat_sym("(").map(drop)
+    }
+
     fn params(&mut self) -> Result<Vec<Param>> {
-        self.eat_sym("(")?;
+        self.open_params()?;
         let mut params = Vec::new();
         if !self.is_sym(")") {
             loop {
@@ -3290,7 +3306,7 @@ impl Parser {
             if self.sym_at(1, ")") && self.sym_at(2, "->") {
                 return Parser::given_nothing(&span);
             }
-            let mut args = self.kinds("(", ")")?;
+            let mut args = self.kinds()?;
             // `(Int) -> Bool`, as TypeScript writes a function: read as `pure(Int) -> Bool`, and said with its fix.
             if self.is_sym("->") {
                 self.eat_sym("->")?;
@@ -3313,32 +3329,56 @@ impl Parser {
             if self.is_sym("(") && self.sym_at(1, ")") {
                 return Parser::given_nothing(&self.peek().span);
             }
-            let mut args = self.kinds("(", ")")?;
+            let mut args = self.kinds()?;
             self.eat_sym("->")?;
             args.push(self.ty()?);
             return Ok(SType { name: FUNCTION.into(), args, span });
         }
         let name = self.qname()?;
-        // `List<Order>`, as TypeScript writes it: read as `List[Order]`, and said with its fix.
-        if self.is_sym("<") {
-            let open = self.eat_sym("<")?;
-            let arg = self.ty()?;
-            let fix = format!("{name}[{}]", show_type(&arg));
-            if !self.is_sym(">") {
-                return fail_help(&self.peek().span, "a kind takes what it holds in brackets, not in < >", fix);
-            }
-            let close = self.eat_sym(">")?;
-            let mut slip =
-                CompileError::new(open.clone(), "a kind takes what it holds in brackets, not in < >").help(fix);
-            slip.replace = vec![
-                Replace::Text { span: open, old: "<".into(), text: "[".into(), short: None },
-                Replace::Text { span: close, old: ">".into(), text: "]".into(), short: None },
-            ];
-            self.slips.push(slip);
-            return Ok(SType { name, args: vec![arg], span });
-        }
-        let args = if self.is_sym("[") { self.kinds("[", "]")? } else { Vec::new() };
+        let args = self.kinds_after(&name, Parser::ty, show_type)?;
         Ok(SType { name, args, span })
+    }
+
+    // The kinds a record, an enum, or a pure takes, the `[T]` after its name.
+    fn kind_params(&mut self, name: &str) -> Result<Vec<KindParam>> {
+        let one = |p: &mut Parser| Ok(KindParam { span: p.peek().span.clone(), name: p.eat_id()? });
+        self.kinds_after(name, one, |kind| kind.name.clone())
+    }
+
+    // What is between the brackets after a name, the kinds it is given or the ones it takes: `List[Order]`, and
+    // `List<Order>`, as TypeScript writes it, read the same and said with its fix. Nothing when no bracket follows.
+    fn kinds_after<T>(
+        &mut self,
+        name: &str,
+        one: impl Fn(&mut Parser) -> Result<T>,
+        shown: impl Fn(&T) -> String,
+    ) -> Result<Vec<T>> {
+        let angled = self.is_sym("<");
+        if !angled && !self.is_sym("[") {
+            return Ok(Vec::new());
+        }
+        let open = self.eat_sym(if angled { "<" } else { "[" })?;
+        let mut all = vec![one(self)?];
+        while self.is_sym(",") {
+            self.eat_sym(",")?;
+            all.push(one(self)?);
+        }
+        if !angled {
+            self.eat_sym("]")?;
+            return Ok(all);
+        }
+        let fix = format!("{name}[{}]", all.iter().map(shown).collect::<Vec<_>>().join(", "));
+        if !self.is_sym(">") {
+            return fail_help(&self.peek().span, "a kind takes what it holds in brackets, not in < >", fix);
+        }
+        let close = self.eat_sym(">")?;
+        let mut slip = CompileError::new(open.clone(), "a kind takes what it holds in brackets, not in < >").help(fix);
+        slip.replace = vec![
+            Replace::Text { span: open, old: "<".into(), text: "[".into(), short: None },
+            Replace::Text { span: close, old: ">".into(), text: "]".into(), short: None },
+        ];
+        self.slips.push(slip);
+        Ok(all)
     }
 
     fn given_nothing<T>(at: &Span) -> Result<T> {
@@ -3349,15 +3389,15 @@ impl Parser {
         )
     }
 
-    // Kinds between two brackets, one or more, with a comma between two.
-    fn kinds(&mut self, open: &str, close: &str) -> Result<Vec<SType>> {
-        self.eat_sym(open)?;
+    // Kinds in parentheses, one or more, with a comma between two.
+    fn kinds(&mut self) -> Result<Vec<SType>> {
+        self.eat_sym("(")?;
         let mut kinds = vec![self.ty()?];
         while self.is_sym(",") {
             self.eat_sym(",")?;
             kinds.push(self.ty()?);
         }
-        self.eat_sym(close)?;
+        self.eat_sym(")")?;
         Ok(kinds)
     }
 
@@ -3886,6 +3926,16 @@ impl Parser {
         loop {
             // A `(` or a `[` on a line of its own starts a value, a tuple or a map, and does not go on from this one.
             if self.is_sym("(") && self.on_line() {
+                if let ExprKind::Index { a, i } = &e.kind
+                    && let (ExprKind::Name(name), ExprKind::Name(kind)) = (&a.kind, &i.kind)
+                    && kind.starts_with(|first: char| first.is_ascii_uppercase())
+                {
+                    return fail_help(
+                        &i.span,
+                        format!("a call does not say the kinds that {name} takes"),
+                        format!("{name}(...): what it is given says them, and so does the kind asked for where it is"),
+                    );
+                }
                 let ExprKind::Name(name) = &e.kind else { return fail(&e.span, "only a name can be called") };
                 let name = name.clone();
                 let args = self.args()?;

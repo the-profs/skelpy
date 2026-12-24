@@ -1,0 +1,1 @@
+effect put[T](x: T) { allow anyone }

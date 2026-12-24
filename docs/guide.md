@@ -391,6 +391,51 @@ A `var` changes and a `let` does not, and neither is a place in the state: `all 
 
 A loop that never ends does not stop the server. A call may take ten million steps, each a turn of a loop or a call of a pure, and one that takes more fails as `unavailable`, with nothing written and a line in the server's log. An effect that has more to do says so in its header, `steps 50_000_000`, up to a hundred million ([the reference](reference.md#steps)).
 
+## One pure for every kind
+
+What finds the best of the courses finds the best of the rooms too. A pure, a record, and an enum may take a kind, a name between brackets, and each use says or finds what it is:
+
+```sky
+record Room {
+  name: Text
+  seats: Int
+}
+
+record Podium[T] {
+  first: Option[T]
+  others: List[T]
+}
+
+pure podium[T](all: List[T], by: pure(T) -> Int) -> Podium[T] {
+  var first = none
+  var others = []
+  for one in all {
+    if first is some(held) {
+      if by(one) > by(held) {
+        first = some(one)
+        others = others + [held]
+      } else {
+        others = others + [one]
+      }
+    } else {
+      first = some(one)
+    }
+  }
+  Podium { first: first, others: others }
+}
+
+pure largest(rooms: List[Room]) -> Podium[Room] { podium(rooms, |room| room.seats) }
+
+test "one podium, of rooms and of words" {
+  let hall = Room { name: "Hall", seats: 90 }
+  let attic = Room { name: "Attic", seats: 12 }
+  expect largest([attic, hall]).first is some(room) and room.name == "Hall"
+  expect podium(["a", "bcd", "ef"], |word| word.length()).others == ["a", "ef"]
+}
+```
+
+`podium` never names a field of a `T`, since some kind has none: what it needs to know of one it is given, `by`. Its lines are read once, where they are written, so whoever calls it is told of a mistake in what they give and never of one in its lines. The kind is said where a kind is written, `Podium[Room]`, and not where a value is: `podium(rooms, ...)` finds it from the rooms ([the reference](reference.md#kinds-that-are-taken)).
+
 ## Forms
 
 A form gathers what a person types and sends it once:

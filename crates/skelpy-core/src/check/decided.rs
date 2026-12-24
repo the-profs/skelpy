@@ -7,7 +7,7 @@
 use super::program::Program;
 use crate::syntax::ast::{Enum, Expr, Field, Flow, ItemKind, Migrate, Param, Pure, Record, Screen, Shared};
 use crate::syntax::ast::{Stmt, StmtKind, View, WasName};
-use crate::syntax::show::{quoted, show_expr, show_param, show_type};
+use crate::syntax::show::{quoted, show_expr, show_kinds, show_param, show_type};
 use crate::value::codec;
 use crate::wire::ui_value;
 use std::fmt::Write as _;
@@ -65,13 +65,14 @@ pub fn decided(prog: &Program) -> String {
                 show_expr(init),
                 was(known.as_ref())
             ),
-            ItemKind::Record(Record { name, of, fields, was: known }) => format!(
-                "record {name} of {of:?} {{ {} }} was {}",
+            ItemKind::Record(Record { name, kinds, of, fields, was: known }) => format!(
+                "record {name}{} of {of:?} {{ {} }} was {}",
+                show_kinds(kinds),
                 fields.iter().map(field).collect::<Vec<_>>().join(", "),
                 was(known.as_ref())
             ),
-            ItemKind::Enum(Enum { name, tags, was: known }) => {
-                format!("enum {name} {tags:?} was {}", was(known.as_ref()))
+            ItemKind::Enum(Enum { name, kinds, tags, was: known }) => {
+                format!("enum {name}{} {tags:?} was {}", show_kinds(kinds), was(known.as_ref()))
             }
             ItemKind::Migrate(Migrate { record, from, to, reads, body }) => format!(
                 "migrate {record} {from} -> {to} ({}) {}",
@@ -83,10 +84,11 @@ pub fn decided(prog: &Program) -> String {
                     lookups.iter().map(|one| [&*one.name, &*one.replica, &*one.key, &*one.field]).collect();
                 let theirs: Vec<(&str, &str, Option<&str>)> =
                     owned.iter().map(|one| (&*one.name, &*one.to, one.relation.as_deref())).collect();
-                format!("view {name}({of}) {fields:?} {read:?} {theirs:?} {}", maybe(allow.as_ref()))
+                format!("view {name}({}) {fields:?} {read:?} {theirs:?} {}", show_type(of), maybe(allow.as_ref()))
             }
-            ItemKind::Pure(Pure { name, params: takes, ret, body, purposes: _, declassify_rows: _ }) => {
-                format!("pure {name}({}) -> {} {}", params(takes), show_type(ret), show_expr(body))
+            ItemKind::Pure(Pure { name, kinds, params: takes, ret, body, purposes: _, declassify_rows: _ }) => {
+                let kinds = show_kinds(kinds);
+                format!("pure {name}{kinds}({}) -> {} {}", params(takes), show_type(ret), show_expr(body))
             }
             ItemKind::Flow(flow) => {
                 let Flow { name, collection, params: takes, view, limit: _, from_end, where_, sort, desc } = flow;

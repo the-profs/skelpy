@@ -1,0 +1,93 @@
+// A page holds notes, each with what is its author's: in its own rows, in what is its owner's, in the best of them, and
+// in a tag. What a window, another effect, or another system receives of a page, it receives of the notes in it.
+record Note {
+  id: Id
+  author: Id
+  personal text of author: Text
+  words: Int
+}
+
+enum Pick[T] {
+  Unset
+  Picked(T, Int)
+}
+
+record Page {
+  id: Id
+  owner: Id
+  personal kept of owner: List[Note]
+  rows: List[Note]
+  best: Pick[Note]
+  hidden: List[Secretive]
+  size: Int
+}
+
+record Secretive {
+  why: Text
+}
+
+record Receipt {
+  code: Int
+  lines: List[Line]
+}
+
+record Line {
+  cents: Int
+}
+
+shared pages: List[Page] = []
+export shared top: Option[Note] = none
+shared paid = 0
+
+export effect add(text: Text) {
+  allow anyone
+  let id = Id.new()
+  let note = Note { id: id, author: caller, text: text, words: 1 }
+  pages[id] <- Page { id: id, owner: caller, kept: [note], rows: [note], best: Picked(note, 1), hidden: [], size: 1 }
+}
+
+export effect choose(id: Id) {
+  allow anyone
+  if pages[id] is some(page) {
+    after 0.ms receive(PageSent(page)) key id else unsent()
+  }
+}
+
+effect receive(page: PageSent) {
+  allow caller == clock
+  paid <- paid + page.size
+}
+
+effect unsent() {
+  allow caller == clock
+  paid <- paid - 1
+}
+
+message PageSent(Page) {
+  allow anyone
+  id
+  rows
+  size
+}
+
+effect pay(cents: Int) -> Receipt {
+  allow caller == bank
+  paid <- paid + cents
+  Receipt { code: paid, lines: [Line { cents: cents }] }
+}
+
+secret bank_key = env("BANK_KEY")
+gate bank secret bank_key key transfer: Text {
+  pay(cents: Int)
+}
+
+view PageView(Page) {
+  allow anyone
+  id
+  kept
+  rows
+  best
+  size
+}
+
+export flow newest(pages) as PageView limit 10

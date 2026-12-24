@@ -1,0 +1,14 @@
+record Person {
+  id: Id
+  personal name of id: Text
+}
+record Box[T] { value: T }
+shared people: List[Person] = []
+shared n = ""
+
+pure held[T](box: Box[T]) -> T { box.value }
+
+effect copy() locks people locks n {
+  allow anyone
+  for one in people limit 10 { n <- held(Box { value: one.name }) }
+}

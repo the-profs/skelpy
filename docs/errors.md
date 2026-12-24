@@ -278,6 +278,28 @@ shared items: List[Item] = []
 pure listed(id: Id) -> Bool { items[id] is some }
 ```
 
+A record or an enum that takes kinds is written with one for each, `Page[Item]`: `Page` alone does not say what it holds, and `Page[Int, Text]` says a kind too many.
+
+## any-kind
+
+A kind that a declaration takes, the `T` of `pure best[T](rows: List[T])`, asked for more than every kind has, or given what is none ([kinds that are taken](reference.md#kinds-that-are-taken)). A value of any kind is kept, given, put in a list, and compared with `==`. It has no field, no method, no order, and no words of its own, since some kind has none: `T has no field price` and `cannot order T and T` are the same mistake.
+
+- **`a text shows a value, and T may be a kind that is none`.** Take what only some kinds do as a function, `words: pure(T) -> Text`, and whoever calls says it: `line("price", cents, |n| "{n} cents")`.
+- **`T is the kind of a value, and here it would be pure(Int) -> Int`.** A kind taken stands for the kind of a value. A function and a secret are none, and a pure that is given one says so: `f: pure(T) -> Int`.
+- **`a call does not say the kinds that best takes`.** What it is given says them, and so does the kind asked for where it is: `let none_yet: List[Int] = []` before it, and not `best[Int]([])`.
+- **`only a record, an enum, and a pure take kinds`.** What an effect is given comes from outside, and is read by the kind it says.
+- **`Nest comes back to itself with List[T] as T, longer each time`.** Each `Nest[T]` would hold a `Nest[List[T]]`, and that one a `Nest[List[List[T]]]`, with no end to the kinds. What grows is a value: hold a `List[Nest[T]]`, or a value of an enum that holds itself.
+
+```sky wrong
+pure line[T](name: Text, value: T) -> Text { "{name}: {value}" }
+```
+
+```sky
+pure line[T](name: Text, value: T, words: pure(T) -> Text) -> Text { "{name}: {words(value)}" }
+
+pure price(cents: Int) -> Text { line("price", cents, |n| "{n} cents") }
+```
+
 ## domain
 
 Rows that are one thing, an order with its lines, are one domain: `record Line of Order` says each line belongs to an order, by a field the compiler adds, `order`, and an effect that works in an order's domain says so, `locks orders[order]`. In it, `lines` are that order's lines, and a line it makes is the order's, which the server fills. Rows of a domain are reached through it: an effect of no domain, or of another, reaches no line, and nothing holds the lines or the orders whole, which are each on the node of their root; a replica reads them all. An effect that makes an order writes its first lines with it, each with a new `Id` and built in the effect, `Line { id: l, order: o, ... }`, saying `order: o`, the `Id` made for the order; a line a pure built, or one of an order that was there, is not written so. The field is written there and nowhere else, so `lines[id].order <- other` is a mistake: a line is made again in its order's domain. An order is dropped in its domain, `drop orders[order]` in an effect that locks it, which takes its lines with it.
@@ -856,7 +878,7 @@ effect refused() {
 
 ## personal-leak
 
-A personal value goes only where its person is known: into a field marked `personal` of that person, to the window of that person through a view, or to an effect that takes it as that person's. It is not shown in a refusal, is not written to a database, where `forget` could not clear it, and is never the key of a message, which the log keeps as a text: key by an `Id`. What an effect files as a person's from a message is declared so where the message is taken, `file(who: Id, personal name of who: Text)`.
+A personal value goes only where its person is known: into a field marked `personal` of that person, to the window of that person through a view, or to an effect that takes it as that person's. It is not shown in a refusal, is not written to a database, where `forget` could not clear it, and is never the key of a message, which the log keeps as a text: key by an `Id`. What an effect that a [gate](reference.md#forms) runs gives back is sent to the system that sent the message, so it holds no record with a person's field: give back an `Id`. What an effect files as a person's from a message is declared so where the message is taken, `file(who: Id, personal name of who: Text)`.
 
 A condition says what it read by what it does. The caller's own value may refuse, write, and give a result; someone else's decides only what is that person's: a branch on it writes a personal field of theirs, and nothing that others see, in the effect or in one it calls. Four things are right in its place: write a personal field of the same person; decide by what is not personal; publish a total with `declassify`; or let the person call the effect, whose own value it then is. The rule is the point of the language; mend where the value goes, and never take the `personal` mark away to make the mistake go.
 

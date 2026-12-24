@@ -9,6 +9,7 @@ use super::program::{Program, Relation};
 use super::walk::{each_stmt, walk_expr, walk_item_mut};
 use crate::errors::{Found, Result, Span};
 use crate::syntax::ast::{self, Expr, ExprKind, ItemKind, StmtKind};
+use crate::syntax::show::show_type;
 use crate::text::own_name;
 use std::collections::BTreeSet;
 
@@ -79,7 +80,7 @@ pub fn settle_relations(prog: &mut Program) -> Result<()> {
                 &at,
                 format!(
                     "role is what a row of {collection} lets its person do, and it is one of an enum whose tags hold nothing, not {}",
-                    role.ty.name
+                    show_type(&role.ty)
                 ),
                 Some("enum Role { Owner Editor Reader }".into()),
             );

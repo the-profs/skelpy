@@ -9,9 +9,10 @@ mod files;
 use files::on_disk;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::event_value;
-use skelpy_core::value::Value;
 use skelpy_core::value::personal::DAY;
+use skelpy_core::value::{Personal, Value};
 use skelpy_runtime::disk::{Refusal, refuse, steps};
+use skelpy_runtime::log::keys::{Keys, lock_value, open_value};
 use skelpy_runtime::outside::{Answer, Ask};
 use skelpy_runtime::world::{Ids, Outcome, World};
 use std::path::{Path, PathBuf};
@@ -143,6 +144,96 @@ fn a_presence_shows_no_window_of_another_organisation() {
     assert!(colleague.contains("typed by anna") && colleague.contains("said by anna"), "{colleague}");
     assert!(!stranger.contains("by anna"), "{stranger}");
     assert!(colleague.contains("count: 2") && stranger.contains("count: 1"), "{colleague}\n{stranger}");
+}
+
+const NOTEBOOK: &str = "record Team {
+  id: Id
+  name: Text
+}
+record Member {
+  id: Id
+  person: Id
+  team: Id
+}
+record Note {
+  author: Id
+  personal text of author: Text
+}
+record Page {
+  id: Id
+  team: Id
+  owner: Id
+  personal kept of owner: List[Note]
+  shown: List[Note]
+}
+shared teams: List[Team] = []
+shared members: List[Member] = []
+shared pages: List[Page] = []
+relation people of Team in members by team
+export effect join(team: Id, person: Id) {
+  allow anyone
+  let id = Id.new()
+  members[id] <- Member { id: id, person: person, team: team }
+}
+export effect write(team: Id, owner: Id, kept: Text, shown: Text) {
+  allow anyone
+  let id = Id.new()
+  let theirs = [Note { author: caller, text: kept }]
+  pages[id] <- Page { id: id, team: team, owner: owner, kept: theirs, shown: [Note { author: caller, text: shown }] }
+}
+view PageView(Page) {
+  allow anyone
+  id
+  kept
+  shown to team.people
+}
+export flow all(pages) as PageView limit 5
+";
+
+const BOOK: &str = "<skelpy setup screen home>
+  import app { all }
+</skelpy>
+
+<template>
+  <main>
+    <p s-for=\"page in all key page.id\"><b s-if=\"page.shown is some(notes)\">{notes.length()}</b>{page.kept.length()}</p>
+  </main>
+</template>
+";
+
+#[test]
+fn a_window_that_receives_a_person_s_value_receives_nothing_of_another_s_within_it() {
+    let mut world = World::new(with_screens(NOTEBOOK, &[("Book.skyview", BOOK)]), Ids::Seeded(5));
+    world.logs.echo = false;
+    let team = person("team");
+    let ids: Vec<Value> = ["anna", "bruno", "carla"].iter().map(|who| world.session(who, None)).collect();
+    // Anna writes into a page of bruno's, which the people of the team are shown a part of: bruno and she herself.
+    for who in &ids[..2] {
+        assert!(world.call("join", "carla", vec![team.clone(), who.clone()], None).ok());
+    }
+    let given = vec![team, ids[1].clone(), Value::text("kept for bruno"), Value::text("shown to the team")];
+    assert!(world.call("write", "anna", given, None).ok());
+    let mut seen = |who: &str| world.snapshot(who, true).expect("a snapshot").show();
+    let (writer, owner, stranger) = (seen("anna"), seen("bruno"), seen("carla"));
+    assert!(writer.contains("shown to the team") && !writer.contains("kept for bruno"), "{writer}");
+    assert!(owner.contains("author") && !owner.contains("shown to the team"), "{owner}");
+    assert!(!owner.contains("kept for bruno") && !stranger.contains("author"), "{owner}\n{stranger}");
+}
+
+#[test]
+fn a_person_s_value_within_another_s_is_sealed_in_the_log_with_the_key_of_each() {
+    let of = |who: &str, value: Value| {
+        Value::Personal(Arc::new(Personal { subject: person(who), value, until: None, readers: Vec::new() }))
+    };
+    let holds = |first: Value| of("bruno", Value::List(vec![first, Value::text("by bruno")].into()));
+    let value = holds(of("anna", Value::text("by anna")));
+    let mut keys = Keys::new();
+    let kept = lock_value(&value, &mut keys, 1);
+    assert_eq!(open_value(&kept, &keys, 1).expect("it opens"), value);
+    keys.drop_people(&[person("anna").key()]);
+    assert_eq!(open_value(&kept, &keys, 1).expect("it opens"), holds(Value::Forgotten));
+    keys.drop_people(&[person("bruno").key()]);
+    assert_eq!(open_value(&kept, &keys, 1).expect("it opens"), Value::Forgotten);
 }
 
 const IMPORT: &str = "record Person {

@@ -2,6 +2,7 @@
 //! `check --fix` makes of a kind that says nothing, and what checking costs as a program grows.
 
 use skelpy_core::check::compile::compile;
+use skelpy_core::check::schema::schema_header;
 use skelpy_core::errors::diagnostics::diagnostics;
 use skelpy_core::syntax::parser::parse;
 use std::fmt::Write;
@@ -96,6 +97,23 @@ fn the_edit_of_a_bare_result_does_not_depend_on_the_order_of_the_pures() {
 fn a_step_that_says_a_field_twice_is_refused() {
     let program = "record Box {\n  id: Id\n  size: Int\n}\n\nmigrate Box 1 -> 2 (id: Id, n: Int, n: Int) {\n  Box { id: id, size: n }\n}\n\nshared boxes: List[Box] = []\n";
     assert_ne!(check(program), "ok");
+}
+
+// A step reads the fields of the row it is given, also one that has the name of a pure or of a module: a program given a
+// pure of that name later reads the log its steps wrote as before, and so its hash does not change.
+#[test]
+fn a_step_reads_a_field_that_has_the_name_of_a_pure() {
+    let box_of = |pure: &str| {
+        let text = format!(
+            "record Box {{\n  id: Id\n  size: Int\n  all: List[Int]\n}}\n\nmigrate Box 1 -> 2 (id: Id, most: Int) {{\n  Box {{ id: id, big: most, all: [1, 9].filter(|one| one > most) }}\n}}\n\nmigrate Box 2 -> 3 {{\n  Box {{ id: id, size: big, all: all }}\n}}\n\nshared boxes: List[Box] = []\n\npure {pure}(n: Int) -> Int {{ n }}\n"
+        );
+        parse(&text, None).and_then(compile).unwrap_or_else(|why| panic!("{why}\n{text}"))
+    };
+    let hash = |pure: &str| schema_header(&box_of(pure))[0].hash.clone();
+    assert!(hash("other").starts_with("2:"));
+    for pure in ["most", "big", "all"] {
+        assert_eq!(hash(pure), hash("other"), "a pure named {pure}");
+    }
 }
 
 // A query reads its rows as the record it names, so a column of its select that is not a field, and a field no column

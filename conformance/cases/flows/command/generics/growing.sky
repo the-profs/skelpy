@@ -1,0 +1,2 @@
+record Nest[T] { value: T, inner: Option[Nest[List[T]]] }
+pure deep[T](x: T, n: Int) -> Int { if n == 0 { 0 } else { deep([x], n - 1) } }

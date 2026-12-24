@@ -395,10 +395,19 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    // What an effect gives answers whoever calls it.
+    // What an effect gives answers whoever calls it: another effect, the operator, or, through a gate, another system,
+    // which is sent it as a text, whoever's it is.
     fn gives(&self, value: &Expr, at: &Span, under: Option<&Under>) -> Result<()> {
         if self.personal(value) {
             return fail(at, NEEDS_FIELD);
+        }
+        let through = self.prog.gates().find(|(_, gate)| gate.calls.iter().any(|call| call.name == self.effect.name));
+        if let Some((_, gate)) = through.filter(|_| carries(self.prog, value)) {
+            return fail_help(
+                at,
+                format!("a personal value cannot be given to whoever sends to gate {}", gate.name),
+                "give back what is no one's, such as an id",
+            );
         }
         refused(under, at, "give a result, which answers whoever calls")
     }

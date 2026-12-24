@@ -95,8 +95,8 @@ pub struct Totalled {
 /// What a query asks its rows to be read as: a record, and whether it gives one row or none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Read {
-    /// The record.
-    pub kind: String,
+    /// The record, `Row`, with the kinds it is given.
+    pub kind: SType,
     /// Whether it gives one row or none, `one[Kind]`.
     pub one: bool,
     /// Whether it is sent a person's data, as a call that says what for is.

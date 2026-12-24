@@ -1,0 +1,18 @@
+// What an effect answers a gate leaves for another system, so it holds nothing of a person's.
+record Note {
+  id: Id
+  author: Id
+  personal text of author: Text
+}
+
+shared notes: List[Note] = []
+
+secret bank_key = env("BANK_KEY")
+gate bank secret bank_key key transfer: Text {
+  found(id: Id)
+}
+
+effect found(id: Id) -> Option[Note] {
+  allow caller == bank
+  notes[id]
+}

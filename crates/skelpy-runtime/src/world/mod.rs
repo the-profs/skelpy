@@ -820,11 +820,12 @@ pub(crate) fn hash_args(keys: &mut Keys, args: &[Value], at: i64) -> String {
 fn collect_subjects(values: &[Value], visit: &mut impl FnMut(String)) {
     for value in values {
         value.each(&mut |item| {
-            let Value::Personal(personal) = item else { return true };
-            for one in people_of(&personal.subject) {
-                visit(one.key());
+            if let Value::Personal(personal) = item {
+                for one in people_of(&personal.subject) {
+                    visit(one.key());
+                }
             }
-            false
+            true
         });
     }
 }

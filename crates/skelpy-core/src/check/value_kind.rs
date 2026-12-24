@@ -2,42 +2,46 @@
 //! program writes before it runs. A window sends whatever it likes, so an effect checks every argument against its
 //! parameters before it runs, and a value of the wrong kind never reaches `allow`, a write, or the log.
 
+use super::given::{Said, Used};
 use super::program::Program;
 use super::types::{Ty, TyKind};
-use crate::syntax::ast::{Param, Record, SType, TUPLE, Tag};
+use crate::syntax::ast::{Param, Record, SType, TAKEN, TUPLE, Tag};
 use crate::syntax::show::{show_many, show_type};
 use crate::value::Value;
 use crate::value::number::Number;
 
-fn mismatch(ty: &SType, value: &Value) -> String {
+fn mismatch(ty: Said, value: &Value) -> String {
+    let ty = ty.whole();
     // What it holds is said by its name alone, but for a map and a tuple, which say each kind.
     let want = match ty.args.as_slice() {
         [arg] => format!("{}[{}]", ty.name, arg.name),
-        _ => show_type(ty),
+        _ => show_type(&ty),
     };
     format!("{} where {want} is asked for", value.kind_name())
 }
 
 // What is wrong with what a tag holds: as many values as the tag says, each of its kind.
-fn held_error(prog: &Program, tag: &Tag, held: &[Value]) -> Option<String> {
+fn held_error(prog: &Program, tag: &Tag, held: &[Value], used: Used) -> Option<String> {
     if held.len() != tag.holds.len() {
         let (holds, has) = (show_many(tag.holds.len()), show_many(held.len()));
         return Some(format!("{} with {has}, where it holds {holds}", tag.name));
     }
-    let wrong = held.iter().zip(&tag.holds).find_map(|(value, ty)| kind_error(prog, value, ty));
+    let wrong = held.iter().zip(&tag.holds).find_map(|(value, ty)| said_error(prog, value, used.place(ty)));
     wrong.map(|wrong| format!("{wrong} in {}", tag.name))
 }
 
 // What is wrong with a value against a record, or a message of one: it has every field that the kind is made of, each of
 // its kind, and no other. One that a window left out would be a row that the program reads and finds without it.
-fn fields_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
-    let (source, wanted): (&Record, Vec<&str>) = if let Some(record) = prog.record(&ty.name) {
-        (record, record.fields.iter().map(|field| field.name.as_str()).collect())
+fn fields_error(prog: &Program, value: &Value, said: Said) -> Option<String> {
+    let ty = said.ty;
+    let (source, wanted, used): (&Record, Vec<&str>, Used) = if let Some(record) = prog.record(&ty.name) {
+        (record, record.fields.iter().map(|field| field.name.as_str()).collect(), said.used(&record.kinds))
     } else {
         let message = prog.message(&ty.name)?;
-        (prog.record(&message.of)?, message.fields.iter().map(String::as_str).collect())
+        let record = prog.record(&message.of.name)?;
+        (record, message.fields.iter().map(String::as_str).collect(), Said::new(&message.of).used(&record.kinds))
     };
-    let Value::Rec(rec) = value else { return Some(mismatch(ty, value)) };
+    let Value::Rec(rec) = value else { return Some(mismatch(said, value)) };
     // A record names its record when it says one.
     if let Some((said, _)) = rec.ty()
         && **said != *source.name
@@ -54,7 +58,7 @@ fn fields_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
         let Some(declared) = declared.filter(|_| wanted.contains(&&**key)) else {
             return Some(format!("{key} is not a field of {}", ty.name));
         };
-        if let Some(wrong) = kind_error(prog, item, &declared.ty) {
+        if let Some(wrong) = said_error(prog, item, used.place(&declared.ty)) {
             return Some(format!("{key} of {}: {wrong}", ty.name));
         }
     }
@@ -64,14 +68,21 @@ fn fields_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
 /// What is wrong with a value against a type, none when it is of the type.
 #[must_use]
 pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
+    said_error(prog, value, Said::new(ty))
+}
+
+/// The same against a kind of a place of a declaration, in one use of it.
+#[must_use]
+pub fn said_error(prog: &Program, value: &Value, said: Said) -> Option<String> {
+    let ty = said.ty;
     match value {
         // A personal value is of the kind of what it holds. The server decides whose it is.
-        Value::Personal(personal) => return kind_error(prog, &personal.value, ty),
+        Value::Personal(personal) => return said_error(prog, &personal.value, said),
         // A person's value read without their key, as a log is read by a tool, was of its kind when the server sealed it.
         Value::Forgotten | Value::Sealed => return None,
         _ => {}
     }
-    let fits = |fine: bool| if fine { None } else { Some(mismatch(ty, value)) };
+    let fits = |fine: bool| if fine { None } else { Some(mismatch(said, value)) };
     if let Some(number) = Number::of(&ty.name) {
         return fits(Number::of_value(value) == Some(number));
     }
@@ -82,62 +93,62 @@ pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
         "Zoned" => return fits(matches!(value, Value::Zoned(_))),
         "Bytes" => return fits(matches!(value, Value::Bytes(_))),
         TUPLE => {
-            let Value::Tuple(items) = value else { return Some(mismatch(ty, value)) };
+            let Value::Tuple(items) = value else { return Some(mismatch(said, value)) };
             if items.len() != ty.args.len() {
-                return Some(mismatch(ty, value));
+                return Some(mismatch(said, value));
             }
-            return items.iter().zip(&ty.args).find_map(|(item, arg)| kind_error(prog, item, arg));
+            return items.iter().zip(said.args()).find_map(|(item, arg)| said_error(prog, item, arg));
         }
         "Set" => {
-            let Value::Set(set) = value else { return Some(mismatch(ty, value)) };
-            let arg = ty.args.first()?;
-            return set.iter().find_map(|(key, ())| kind_error(prog, key.value(), arg));
+            let Value::Set(set) = value else { return Some(mismatch(said, value)) };
+            let arg = said.args().next()?;
+            return set.iter().find_map(|(key, ())| said_error(prog, key.value(), arg));
         }
         "Map" => {
-            let Value::Map(map) = value else { return Some(mismatch(ty, value)) };
-            let [key, item] = ty.args.as_slice() else { return None };
+            let Value::Map(map) = value else { return Some(mismatch(said, value)) };
+            let (key, item) = (said.args().next()?, said.args().nth(1)?);
             return map.iter().find_map(|(held, value)| {
-                kind_error(prog, held.value(), key).or_else(|| kind_error(prog, value, item))
+                said_error(prog, held.value(), key).or_else(|| said_error(prog, value, item))
             });
         }
         "Text" => return fits(matches!(value, Value::Text(_))),
         "Bool" => return fits(matches!(value, Value::Bool(_))),
         "Id" => return fits(matches!(value, Value::Id(_))),
         "Money" => {
-            let Value::Money { currency, .. } = value else { return Some(mismatch(ty, value)) };
+            let Value::Money { currency, .. } = value else { return Some(mismatch(said, value)) };
             // A currency is written in capitals, as `1000 eur` is read, so another spelling is not one of ours.
             return fits(ty.args.first().is_none_or(|arg| arg.name.to_uppercase() == currency.as_str()));
         }
         "List" => {
-            let Value::List(items) = value else { return Some(mismatch(ty, value)) };
-            let arg = ty.args.first()?;
-            return items.iter().find_map(|item| kind_error(prog, item, arg));
+            let Value::List(items) = value else { return Some(mismatch(said, value)) };
+            let arg = said.args().next()?;
+            return items.iter().find_map(|item| said_error(prog, item, arg));
         }
         "Option" => {
             return match value {
                 Value::None => None,
-                Value::Some(inner) => kind_error(prog, inner, ty.args.first()?),
-                _ => Some(mismatch(ty, value)),
+                Value::Some(inner) => said_error(prog, inner, said.args().next()?),
+                _ => Some(mismatch(said, value)),
             };
         }
         "Result" => {
             let (held, arg) = match value {
-                Value::Ok(held) => (held, ty.args.first()?),
-                Value::Err(held) => (held, ty.args.get(1)?),
-                _ => return Some(mismatch(ty, value)),
+                Value::Ok(held) => (held, said.args().next()?),
+                Value::Err(held) => (held, said.args().nth(1)?),
+                _ => return Some(mismatch(said, value)),
             };
-            return kind_error(prog, held, arg);
+            return said_error(prog, held, arg);
         }
         "secret" => return None,
         _ => {}
     }
     if let Some(one) = prog.enum_of(&ty.name) {
         let Some((tag, held)) = value.tag().and_then(|(name, held)| Some((one.tag(name)?, held))) else {
-            return Some(mismatch(ty, value));
+            return Some(mismatch(said, value));
         };
-        return held_error(prog, tag, held);
+        return held_error(prog, tag, held, said.used(&one.kinds));
     }
-    fields_error(prog, value, ty)
+    fields_error(prog, value, said)
 }
 
 /// What is wrong with the arguments of a call against the parameters of the effect: how many, and each one's kind. A
@@ -188,10 +199,18 @@ pub fn type_of(ty: &Ty, span: &crate::errors::Span) -> Option<SType> {
             args: cur.iter().map(|cur| SType { name: cur.clone(), args: Vec::new(), span: span.clone() }).collect(),
             span: span.clone(),
         }),
-        TyKind::Tag(of) => plain(of.as_deref().unwrap_or("a tag")),
-        TyKind::Rec(name) => plain(name),
-        TyKind::List(_) | TyKind::Opt(_) | TyKind::Set(_) | TyKind::Map(..) | TyKind::Tuple(_) | TyKind::Result(..) => {
+        TyKind::Tag(None) => plain("a tag"),
+        TyKind::Taken(name) => plain(&format!("{TAKEN}{name}")),
+        TyKind::Rec(_)
+        | TyKind::Tag(Some(_))
+        | TyKind::List(_)
+        | TyKind::Opt(_)
+        | TyKind::Set(_)
+        | TyKind::Map(..)
+        | TyKind::Tuple(_)
+        | TyKind::Result(..) => {
             let name = match &ty.kind {
+                TyKind::Rec(of) | TyKind::Tag(Some(of)) => of.name.as_str(),
                 TyKind::List(_) => "List",
                 TyKind::Opt(_) => "Option",
                 TyKind::Set(_) => "Set",

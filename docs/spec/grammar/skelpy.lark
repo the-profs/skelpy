@@ -741,9 +741,11 @@ range_text_record_bare_aggregate_unary: or_text_record_bare_aggregate_unary _ran
 was: "was" SPACE qname _was_1
 _was_1: (_module_2 "," _module_2 qname)*
 replica: "replica" SPACE NAME SPACE "of" SPACE qname _module_2 "=" _module_2 value _shared_2
-record_declaration: "record" SPACE NAME _record_declaration_1 _shared_2 _module_2 "{" _record_declaration_2 _module_2 "}"
-_record_declaration_1: (SPACE "of" SPACE qname)?
-_record_declaration_2: (_module_2 fields)?
+record_declaration: "record" SPACE NAME _record_declaration_1 _record_declaration_2 _shared_2 _module_2 "{" _record_declaration_3 _module_2 "}"
+_record_declaration_1: (_module_2 kinds)?
+_record_declaration_2: (SPACE "of" SPACE qname)?
+_record_declaration_3: (_module_2 fields)?
+kinds: "[" _module_2 NAME _item_name_1 _module_2 "]"
 fields: field_name _fields_1 _cases_text_name_value_case_2
 _fields_1: (NEW_LINE field_name | _module_2 "," _module_2 field_name | SPACE field_unkept)*
 # field(name)
@@ -755,12 +757,12 @@ purposes: "for" SPACE qname _was_1
 # field(unkept)
 field_unkept: _field_unkept_1 _module_2 ":" _module_2 type _field_name_2
 _field_unkept_1: UNKEPT | "personal" SPACE NAME SPACE "of" SPACE NAME
-enum: "enum" SPACE NAME _shared_2 _module_2 "{" _enum_2 _module_2 "}"
+enum: "enum" SPACE NAME _record_declaration_1 _shared_2 _module_2 "{" _enum_2 _module_2 "}"
 _enum_1: (_module_2 "," _module_2 tag | SPACE tag)*
 _enum_2: (_module_2 tag _enum_1 _cases_text_name_value_case_2)?
 tag: NAME _tag_1
 _tag_1: (_range_text_record_bare_aggregate_operand_1 "(" _module_2 type _type_1 _module_2 ")")?
-view_declaration: "view" SPACE NAME _module_2 "(" _module_2 qname _module_2 ")" _view_declaration_1 _module_2 "{" _view_declaration_2 _module_2 "}"
+view_declaration: "view" SPACE NAME _module_2 "(" _module_2 type _module_2 ")" _view_declaration_1 _module_2 "{" _view_declaration_2 _module_2 "}"
 _view_declaration_1: (_module_2 purposes)?
 _view_declaration_2: (_module_2 view_body)?
 view_body: allow_line _view_body_1 | view_fields_name
@@ -778,7 +780,7 @@ view_field_not_to: NOT_TO | NOT_TO LINE_SPACE "to" SPACE NAME _view_field_name_1
 view_fields_after_value: view_field_after_value _view_fields_name_1 _cases_text_name_value_case_2
 # view_field(after_value)
 view_field_after_value: AFTER_VALUE | AFTER_VALUE LINE_SPACE "to" SPACE NAME _view_field_name_1 | AFTER_VALUE _module_2 "=" _module_2 qname _module_2 "[" _module_2 NAME _module_2 "]" _module_2 "." _module_2 NAME
-message: "message" SPACE NAME _module_2 "(" _module_2 qname _module_2 ")" _view_declaration_1 _module_2 "{" _message_1 _module_2 "}"
+message: "message" SPACE NAME _module_2 "(" _module_2 type _module_2 ")" _view_declaration_1 _module_2 "{" _message_1 _module_2 "}"
 _message_1: (_module_2 message_body)?
 message_body: allow_line _message_body_1 | message_fields_name
 _message_body_1: (NEW_LINE message_fields_name | _module_2 "," _module_2 message_fields_name | SPACE message_fields_after_value)?
@@ -787,7 +789,7 @@ message_fields_name: NAME _message_fields_name_1 _cases_text_name_value_case_2
 _message_fields_name_1: (_module_2 "," _module_2 NAME | SPACE NAME)*
 # message_fields(after_value)
 message_fields_after_value: AFTER_VALUE _message_fields_name_1 _cases_text_name_value_case_2
-pure: "pure" SPACE NAME _module_2 parameters _module_2 "->" _module_2 type _pure_1 _module_2 block_text
+pure: "pure" SPACE NAME _record_declaration_1 _module_2 parameters _module_2 "->" _module_2 type _pure_1 _module_2 block_text
 _pure_1: (SPACE purposes)?
 parameters: "(" _parameters_2 _module_2 ")"
 _parameters_1: (_module_2 "," _module_2 parameter)*

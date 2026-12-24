@@ -198,9 +198,9 @@ fn newest(place: &str) -> usize {
 // Whether a value of a kind may be a person's `Id`, or hold one.
 fn may_say_who(prog: &Program, ty: &Ty) -> bool {
     match &ty.kind {
-        TyKind::Id | TyKind::Rec(_) | TyKind::Any => true,
-        TyKind::Tag(Some(name)) => {
-            prog.reached(prog.parts_of(name)).into_iter().any(|kind| kind == "Id" || prog.records.contains(kind))
+        TyKind::Id | TyKind::Rec(_) | TyKind::Any | TyKind::Taken(_) => true,
+        TyKind::Tag(Some(of)) if !of.args.iter().any(|of| may_say_who(prog, of)) => {
+            prog.reached(prog.parts_of(&of.name)).into_iter().any(|kind| kind == "Id" || prog.records.contains(kind))
         }
         _ => ty.holds().into_iter().any(|of| may_say_who(prog, of)),
     }
@@ -686,9 +686,11 @@ impl<'a> Known<'a> {
         inner
     }
 
-    // Whether the kind of an expression says it is a person's.
+    // Whether the kind of an expression says it is a person's, or that it is one where a kind taken by the pure around it
+    // holds a person's values, which each call of the pure says.
     fn marked(&self, e: &Expr) -> bool {
-        self.prog.types.get(&e.id).is_some_and(|t| t.marks.personal.is_some())
+        let marks = self.prog.types.get(&e.id).map(|t| &t.marks);
+        marks.is_some_and(|marks| marks.personal.is_some() || !marks.wholes.is_empty())
     }
 
     /// A name bound to a value, by a `let`.

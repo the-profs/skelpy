@@ -590,7 +590,8 @@ widget-part-word-21 ::= ([0-9A-Z_a-gi-z] widget-part-word-1 | [h] widget-part-wo
 widget-part-word-61 ::= ([0-9A-Z_a-hj-z] widget-part-word-1 | [i] widget-part-word-94)?
 widget-part-word-94 ::= ([0-9A-Z_a-km-z] widget-part-word-1 | [l] widget-part-word-58)?
 use ::= "use" space qname (space "as" space name | space? "{" (space? import-names)? space? "}")?
-pure ::= "pure" space name space? parameters space? "->" space? type (space purposes)? space? block-text
+pure ::= "pure" space name (space? kinds)? space? parameters space? "->" space? type (space purposes)? space? block-text
+kinds ::= "[" space? name (space? "," space? name)* space? "]"
 purposes ::= "for" space qname (space? "," space? qname)*
 # block(text)
 block-text ::= "{" space? lines-text space? "}"

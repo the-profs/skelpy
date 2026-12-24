@@ -24,7 +24,7 @@ pub fn check_pures(prog: &mut Program) -> Result<()> {
     let mut hidden: HashSet<&str> = HashSet::new();
     for view in prog.views.keys() {
         let view = prog.view(view).expect("a view");
-        let Some(record) = prog.record(&view.of) else { continue };
+        let Some(record) = prog.record(&view.of.name) else { continue };
         let unshown = record.fields.iter().filter(|field| !view.fields.contains(&field.name));
         hidden.extend(unshown.map(|field| field.name.as_str()));
     }

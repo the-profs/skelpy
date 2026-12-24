@@ -1,6 +1,7 @@
 //! What an expression may say wherever it stands: a text within its ceiling, an `Option` tested and not compared, a
 //! tag that is declared, and a query of a database that is a literal of one statement.
 
+use super::given::Said;
 use super::library::is_asked;
 use super::program::Program;
 use super::pure::pure_publishes;
@@ -9,7 +10,7 @@ use crate::bounds::TEXT_BYTES_MOST;
 use crate::errors::suggest::slip_in_file;
 use crate::errors::{CompileError, Replace, Result, Span, foreign};
 use crate::eval::Stop;
-use crate::syntax::ast::{Expr, ExprKind, Pattern, Secret, Source};
+use crate::syntax::ast::{Expr, ExprKind, Pattern, Record, SType, Secret, Source};
 use crate::syntax::show::is_held;
 
 /// Whether a secret is a connection to a database: the memory stand-in, or a database a program reads and writes.
@@ -138,7 +139,7 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
                 && let Some(record) = prog.record(&kind.name)
                 && let Some(columns) = selected(sql)
             {
-                columns_of(record, &columns, span)?;
+                columns_of(record, kind, &columns, span)?;
             }
         }
         _ => {}
@@ -246,7 +247,8 @@ fn kindless(prog: &Program, e: &Expr, conn: &str, name: &str, sql: &str) -> Comp
 // A query's rows are read as the record it names, so the columns its select gives, when they are written out, are the
 // fields of the record: none that is not one, and every one that is not an Option. A column is named as SQL names it,
 // in any case.
-fn columns_of(record: &crate::syntax::ast::Record, columns: &[String], span: &crate::errors::Span) -> Result<()> {
+fn columns_of(record: &Record, kind: &SType, columns: &[String], span: &crate::errors::Span) -> Result<()> {
+    let used = Said::new(kind).used(&record.kinds);
     let field = |column: &str| record.fields.iter().any(|field| field.name.eq_ignore_ascii_case(column));
     if let Some(column) = columns.iter().find(|column| !field(column)) {
         let names = record.fields.iter().map(|field| field.name.as_str());
@@ -259,7 +261,8 @@ fn columns_of(record: &crate::syntax::ast::Record, columns: &[String], span: &cr
         .help(help));
     }
     if let Some(missing) = record.fields.iter().find(|field| {
-        field.ty.name != "Option" && !columns.iter().any(|column| column.eq_ignore_ascii_case(&field.name))
+        used.place(&field.ty).ty.name != "Option"
+            && !columns.iter().any(|column| column.eq_ignore_ascii_case(&field.name))
     }) {
         return Err(CompileError::new(
             span.clone(),

@@ -240,7 +240,7 @@ pub fn logged_write(patch: Option<&Value>, before: &Value, after: &Value, first:
 }
 
 /// The hash of the arguments of a message, which tells two messages with one key apart: the SHA-256, as hex, of the
-/// bytes of the list of them, each person's value in them as `seal` gives it.
+/// bytes of the list of them, each person's value in them as `seal` gives it, what it holds of another's sealed first.
 ///
 /// # Panics
 /// Never: a list of values has bytes, its length within 32 bits for what a message carries.
@@ -248,7 +248,7 @@ pub fn logged_write(patch: Option<&Value>, before: &Value, after: &Value, first:
 pub fn args_hash(args: &[Value], seal: Option<&dyn Fn(&Value) -> Value>) -> String {
     fn canonical(value: Value, seal: Option<&dyn Fn(&Value) -> Value>) -> Value {
         match (&value, seal) {
-            (Value::Personal(_), Some(seal)) => seal(&value),
+            (Value::Personal(_), Some(of)) => of(&value.clone().map_children(&mut |child| canonical(child, seal))),
             (Value::Time(at), _) => Value::Int(*at),
             _ => value.map_children(&mut |child| canonical(child, seal)),
         }

@@ -147,21 +147,22 @@ State, records, and what a window reads:
 ```ebnf
 shared = "shared" name (":" type)? "=" value was?
 replica = "replica" name "of" qname "=" value was?
-record_declaration = "record" name ("of" qname)? was? "{" fields? "}"
+record_declaration = "record" name kinds? ("of" qname)? was? "{" fields? "}"
 fields = field(name) (/ field(name) | "," field(name) | field(unkept))* ","?
 field(n) = (n | "personal" name "of" name) ":" type (~ field_clause)*
 unkept := name - "keep"
 field_clause = "keep" duration | purposes
-enum = "enum" name was? "{" (tag (","? tag)* ","?)? "}"
+kinds = "[" name ("," name)* "]"
+enum = "enum" name kinds? was? "{" (tag (","? tag)* ","?)? "}"
 tag = name (~ "(" type ("," type)* ")")?
-view_declaration = "view" name "(" qname ")" purposes? "{" view_body? "}"
+view_declaration = "view" name "(" type ")" purposes? "{" view_body? "}"
 view_body = allow_line (/ view_fields(name) | "," view_fields(name) | view_fields(after_value))? | view_fields(name)
 allow_line = "allow" value
 view_fields(n) = view_field(n) (/ view_field(name) | "," view_field(name) | view_field(not_to))* ","?
 view_field(n) = n | n ~ "to" name ("." name)? | n "=" qname "[" name "]" "." name
 not_to := name - "to"
 after_value := not_to - (three_letters | "by")
-message = "message" name "(" qname ")" purposes? "{" message_body? "}"
+message = "message" name "(" type ")" purposes? "{" message_body? "}"
 message_body = allow_line (/ message_fields(name) | "," message_fields(name) | message_fields(after_value))?
   | message_fields(name)
 message_fields(n) = n (","? name)* ","?
@@ -179,7 +180,7 @@ log_keep = "log" ~ "keep" duration
 What runs:
 
 ```ebnf
-pure = "pure" name parameters "->" type purposes? block(text)
+pure = "pure" name kinds? parameters "->" type purposes? block(text)
 effect = "effect" name parameters ("->" type)? effect_clause* was? statements
 effect_clause = "locks" qname ("[" name "]")? | "reads" qname ("[" value "]")? | purposes | "outside" "tenant" | "across" "tenants"
   | "commits" size | "waits" duration | "steps" int

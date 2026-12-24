@@ -1063,12 +1063,16 @@ impl Says {
     fn of(prog: &Program) -> Says {
         let item = |item: &RecordHeader| {
             let fields = item.fields.iter().flatten().map(|field| Value::text(field.as_str())).collect();
-            record(vec![
+            let mut said = vec![
                 ("name", Value::text(item.name.as_str())),
                 ("version", Value::Int(item.version)),
                 ("hash", Value::text(item.hash.as_str())),
                 ("fields", Value::List(fields)),
-            ])
+            ];
+            if !item.kinds.is_empty() {
+                said.push(("kinds", Value::List(item.kinds.iter().map(|kind| Value::text(kind.as_str())).collect())));
+            }
+            record(said)
         };
         let kinds = kind_hashes(prog).into_iter().map(|(name, hash)| (name.into(), Value::text(hash))).collect();
         Says {

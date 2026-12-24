@@ -7,7 +7,8 @@
 use crate::End;
 use crate::args::Parsed;
 use crate::check::{compiled, entry_of};
-use crate::map::{program_map, readers_of, system_text};
+use crate::map::{program_map, system_text};
+use crate::reaches::Ways;
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::{self, ItemKind, Source};
 use skelpy_core::syntax::show::show_duration;
@@ -112,7 +113,7 @@ impl Processing {
 /// The record of processing of a program.
 #[must_use]
 pub fn processing_of(prog: &Program) -> Processing {
-    let map = program_map(prog);
+    let (map, ways) = (program_map(prog), Ways::of(prog));
     let kept = |record: &ast::Record, field: &ast::Field| Kept {
         field: format!("{}.{}", record.name, field.name),
         whose: format!("the person {} names", field.personal.as_deref().unwrap_or_default()),
@@ -120,7 +121,7 @@ pub fn processing_of(prog: &Program) -> Processing {
             || "until forget".to_string(),
             |keep| format!("{} after it is written, or until forget", show_duration(keep)),
         ),
-        received_by: readers_of(prog, record, field),
+        received_by: ways.readers(&record.name, &field.name),
     };
     let personal: Vec<(&ast::Record, &ast::Field)> = prog
         .records

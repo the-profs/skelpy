@@ -29,7 +29,8 @@ pub enum Whose {
 }
 
 /// What a value came from, beside its kind: the values it holds a copy of, which may be old, `copies`; the values with
-/// a replica it read as they are now, `sources`; and whose person's value it holds, when it holds one.
+/// a replica it read as they are now, `sources`; whose person's value it holds, when it holds one; and the kinds taken
+/// by the pure around it whose values it compared whole, `wholes`, which are a person's where such a kind holds one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Marks {
     /// The sources it holds a copy of.
@@ -38,6 +39,8 @@ pub struct Marks {
     pub sources: BTreeSet<String>,
     /// Whose person's value it holds.
     pub personal: Option<Whose>,
+    /// The kinds taken whose values it compared whole.
+    pub wholes: BTreeSet<String>,
 }
 
 impl Marks {
@@ -45,6 +48,7 @@ impl Marks {
     pub fn add(&mut self, other: &Marks) {
         self.copies.extend(other.copies.iter().cloned());
         self.sources.extend(other.sources.iter().cloned());
+        self.wholes.extend(other.wholes.iter().cloned());
         if other.personal.is_some() && self.personal != Some(Whose::Other) {
             self.personal = other.personal;
         }
@@ -58,6 +62,15 @@ pub struct Ty {
     pub kind: TyKind,
     /// What it came from.
     pub marks: Marks,
+}
+
+/// A record or an enum of the program, with the kind given for each one it takes: `Page` of `Item`, for `Page[Item]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    /// Its name.
+    pub name: String,
+    /// The kinds it is given, in order.
+    pub args: Vec<Ty>,
 }
 
 /// The kinds of a value.
@@ -86,9 +99,12 @@ pub enum TyKind {
     /// `Money[cur]`, or of a currency not known.
     Money(Option<String>),
     /// A tag of an enum, or of one not known.
-    Tag(Option<String>),
+    Tag(Option<Named>),
     /// A record.
-    Rec(String),
+    Rec(Named),
+    /// A kind that the declaration around it takes, the `T` of `pure first[T](xs: List[T])`: one not known there, and the
+    /// same one wherever it is named.
+    Taken(String),
     /// `List[T]`.
     List(Box<Ty>),
     /// `Option[T]`.
@@ -105,6 +121,19 @@ pub enum TyKind {
     Func(Vec<Ty>, Box<Ty>),
     /// A secret: queried, or a text verified against it, and nothing else.
     Secret,
+}
+
+impl Named {
+    /// One that takes no kinds.
+    #[must_use]
+    pub fn plain(name: &str) -> Named {
+        Named { name: name.to_string(), args: Vec::new() }
+    }
+
+    // It with the next of these for each kind it is given.
+    fn given(&self, with: impl Iterator<Item = Ty>) -> Named {
+        Named { name: self.name.clone(), args: with.take(self.args.len()).collect() }
+    }
 }
 
 impl Ty {
@@ -177,6 +206,7 @@ impl Ty {
             TyKind::Map(a, b) | TyKind::Result(a, b) => vec![a, b],
             TyKind::Tuple(all) => all.iter().collect(),
             TyKind::Func(takes, gives) => takes.iter().chain([&**gives]).collect(),
+            TyKind::Rec(of) | TyKind::Tag(Some(of)) => of.args.iter().collect(),
             _ => Vec::new(),
         }
     }
@@ -198,9 +228,21 @@ impl Ty {
                 let takes: Vec<Ty> = with.by_ref().take(takes.len()).collect();
                 TyKind::Func(takes, Box::new(with.next()?))
             }
+            TyKind::Rec(of) => TyKind::Rec(of.given(with)),
+            TyKind::Tag(Some(of)) => TyKind::Tag(Some(of.given(with))),
             other => other.clone(),
         };
         Some(Ty { kind, marks: self.marks.clone() })
+    }
+
+    /// The kind with each kind it holds as `one` makes it.
+    ///
+    /// # Panics
+    ///
+    /// Never: it is made of as many kinds as it holds.
+    #[must_use]
+    pub fn each_held(&self, one: impl Fn(&Ty) -> Ty) -> Ty {
+        self.holding(self.holds().into_iter().map(one)).expect("as many kinds as it holds")
     }
 
     /// Whether it is any kind.
@@ -249,8 +291,12 @@ pub fn show(t: &Ty) -> String {
         TyKind::Money(cur) => {
             cur.as_ref().map_or_else(|| "Money".into(), |cur| format!("Money[{}]", cur.to_lowercase()))
         }
-        TyKind::Tag(of) => of.clone().unwrap_or_else(|| "a tag".into()),
-        TyKind::Rec(name) => name.clone(),
+        TyKind::Tag(None) => "a tag".into(),
+        TyKind::Rec(of) | TyKind::Tag(Some(of)) if of.args.iter().all(Ty::is_any) => of.name.clone(),
+        TyKind::Rec(of) | TyKind::Tag(Some(of)) => {
+            format!("{}[{}]", of.name, of.args.iter().map(show).collect::<Vec<_>>().join(", "))
+        }
+        TyKind::Taken(name) => name.clone(),
         TyKind::List(of) => {
             if of.is_any() {
                 "List".into()
@@ -284,8 +330,9 @@ pub fn show_marked(t: &Ty) -> String {
 /// averaged.
 #[must_use]
 pub fn unpersonal(t: &Ty) -> Ty {
-    let mut out = t.holding(t.holds().into_iter().map(unpersonal)).expect("as many kinds as it holds");
+    let mut out = t.each_held(unpersonal);
     out.marks.personal = None;
+    out.marks.wholes.clear();
     out
 }
 
@@ -295,7 +342,7 @@ pub fn unnumbered(t: &Ty) -> Ty {
     if matches!(t.kind, TyKind::Number(_)) {
         return Ty { kind: TyKind::Any, marks: t.marks.clone() };
     }
-    t.holding(t.holds().into_iter().map(unnumbered)).expect("as many kinds as it holds")
+    t.each_held(unnumbered)
 }
 
 /// Whether a value of kind `got` is one of kind `want`, as far as either is known. A value is not an `Option` of it: a
@@ -311,8 +358,13 @@ pub fn fits(got: &Ty, want: &Ty) -> bool {
         return true;
     }
     match (&got.kind, &want.kind) {
-        (K::Money(a), K::Money(b)) | (K::Tag(a), K::Tag(b)) => a.is_none() || b.is_none() || a == b,
-        (K::Rec(a), K::Rec(b)) => a == b,
+        (K::Money(a), K::Money(b)) => a.is_none() || b.is_none() || a == b,
+        (K::Tag(None), K::Tag(_)) | (K::Tag(_), K::Tag(None)) => true,
+        // Two of one declaration are given as many kinds, and each is held to the one in its place.
+        (K::Tag(Some(a)), K::Tag(Some(b))) | (K::Rec(a), K::Rec(b)) => {
+            a.name == b.name && a.args.iter().zip(&b.args).all(|(a, b)| fits(a, b))
+        }
+        (K::Taken(a), K::Taken(b)) => a == b,
         (K::Number(a), K::Number(b)) => a == b,
         (K::List(a), K::List(b)) | (K::Set(a), K::Set(b)) | (K::Opt(a), K::Opt(b)) => fits(a, b),
         (K::Map(a, x), K::Map(b, y)) | (K::Result(a, x), K::Result(b, y)) => fits(a, b) && fits(x, y),
@@ -324,6 +376,7 @@ pub fn fits(got: &Ty, want: &Ty) -> bool {
             | K::Money(_)
             | K::Tag(_)
             | K::Rec(_)
+            | K::Taken(_)
             | K::List(_)
             | K::Set(_)
             | K::Map(..)
@@ -351,14 +404,7 @@ pub fn join(a: &Ty, b: &Ty) -> Option<Ty> {
         (TyKind::Opt(x), TyKind::Opt(y)) => return join(x, y).map(Ty::opt),
         (TyKind::Opt(x), _) => return join(x, b).map(Ty::opt),
         (_, TyKind::Opt(y)) => return join(a, y).map(Ty::opt),
-        // Two lists, two tuples, two maps, two sets, two results, and two functions share the kinds each place of them
-        // shares.
-        (TyKind::List(_), TyKind::List(_))
-        | (TyKind::Tuple(_), TyKind::Tuple(_))
-        | (TyKind::Map(..), TyKind::Map(..))
-        | (TyKind::Result(..), TyKind::Result(..))
-        | (TyKind::Set(_), TyKind::Set(_))
-        | (TyKind::Func(..), TyKind::Func(..)) => return each(a, b, join),
+        _ if alike(a, b) => return each(a, b, join),
         _ => {}
     }
     if fits(a, b) {
@@ -366,6 +412,25 @@ pub fn join(a: &Ty, b: &Ty) -> Option<Ty> {
         return Some(if vague { a.clone() } else { b.clone() });
     }
     fits(b, a).then(|| a.clone())
+}
+
+/// Whether two kinds hold others in the same places: two lists, two maps, two of one record or enum that takes kinds.
+/// What they share is what each place of them shares.
+#[must_use]
+pub fn alike(a: &Ty, b: &Ty) -> bool {
+    match (&a.kind, &b.kind) {
+        (TyKind::Rec(a), TyKind::Rec(b)) | (TyKind::Tag(Some(a)), TyKind::Tag(Some(b))) => {
+            a.name == b.name && !a.args.is_empty()
+        }
+        (TyKind::List(_), TyKind::List(_))
+        | (TyKind::Opt(_), TyKind::Opt(_))
+        | (TyKind::Tuple(_), TyKind::Tuple(_))
+        | (TyKind::Map(..), TyKind::Map(..))
+        | (TyKind::Result(..), TyKind::Result(..))
+        | (TyKind::Set(_), TyKind::Set(_))
+        | (TyKind::Func(..), TyKind::Func(..)) => true,
+        _ => false,
+    }
 }
 
 /// The kind of two that hold as many kinds, each place of it what `both` makes of the two there; none when they do not,

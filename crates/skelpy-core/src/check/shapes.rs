@@ -10,7 +10,7 @@ use crate::errors::suggest::did_you_mean;
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{Expr, ExprKind, FieldValue, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
 use crate::syntax::parser::stmt_kind;
-use crate::syntax::show::show_expr;
+use crate::syntax::show::{show_expr, show_type};
 use std::collections::{BTreeSet, HashMap};
 
 fn not_in_effect(kind: &str) -> Option<&'static str> {
@@ -673,7 +673,7 @@ fn keyed_row(prog: &Program, root: &str, key: &Expr, name: &str, fields: &[Field
     if declared.ty.name != "Id" {
         return fail_help(
             span,
-            format!("the id of {name} is {}, and a row's id is an Id", declared.ty.name),
+            format!("the id of {name} is {}, and a row's id is an Id", show_type(&declared.ty)),
             "write `id: Id`",
         );
     }

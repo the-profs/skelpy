@@ -2,6 +2,7 @@
 //! a database as the record a query names, and the answer of a model or a service, as JSON, as the kind a call names,
 //! each checked field by field before the program sees it.
 
+use skelpy_core::check::given::{Said, Used};
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::{Enum, SType, TUPLE, Tag};
 use skelpy_core::syntax::show::{show_many, show_type};
@@ -245,16 +246,17 @@ pub struct Cells {
 /// A cell that is not of the kind, said with where it is.
 pub fn cell_value(
     prog: &Program,
-    type_: &SType,
+    said: Said,
     cell: &Cell,
     at: &dyn Fn() -> String,
     mode: Cells,
 ) -> Result<Value, String> {
+    let type_ = said.ty;
     if type_.name == "Option" {
         return match cell {
             Cell::Null | Cell::Value(Value::None) => Ok(Value::None),
             _ => {
-                let inner = type_.args.first().ok_or_else(|| format!("{} is of no kind", at()))?;
+                let inner = said.args().next().ok_or_else(|| format!("{} is of no kind", at()))?;
                 Ok(Value::Some(Arc::new(cell_value(prog, inner, cell, at, mode)?)))
             }
         };
@@ -380,27 +382,30 @@ fn hex16(text: &str) -> Option<[u8; 16]> {
 /// A record the program does not have, a column missing or left over, or a cell not of its field's kind.
 pub fn row_value(
     prog: &Program,
-    kind: &str,
+    kind: &SType,
     row: &[(String, Cell)],
     at: &dyn Fn() -> String,
     mode: Cells,
 ) -> Result<Value, String> {
-    let record = prog.record(kind).ok_or_else(|| format!("{kind} is not a record"))?;
+    let name = kind.name.as_str();
+    let record = prog.record(name).ok_or_else(|| format!("{name} is not a record"))?;
+    let used = Said::new(kind).used(&record.kinds);
     let mut fields: Vec<(Arc<str>, Value)> = Vec::with_capacity(record.fields.len());
     for field in &record.fields {
+        let said = used.place(&field.ty);
         let value = match row.iter().find(|(name, _)| *name == field.name) {
-            Some((_, cell)) => cell_value(prog, &field.ty, cell, &|| format!("{} of {}", field.name, at()), mode)?,
-            None if field.ty.name == "Option" => Value::None,
-            None => return Err(format!("{} has no column {}, which {kind} asks for", at(), field.name)),
+            Some((_, cell)) => cell_value(prog, said, cell, &|| format!("{} of {}", field.name, at()), mode)?,
+            None if said.ty.name == "Option" => Value::None,
+            None => return Err(format!("{} has no column {}, which {name} asks for", at(), field.name)),
         };
         fields.push((field.name.as_str().into(), value));
     }
     for (column, _) in row {
         if !record.fields.iter().any(|field| field.name == *column) {
-            return Err(format!("{} has a column {column}, which is not a field of {kind}", at()));
+            return Err(format!("{} has a column {column}, which is not a field of {name}", at()));
         }
     }
-    Ok(Value::Rec(Rec::sorted_as(fields, Some((kind.into(), prog.version.get(kind).copied().unwrap_or(1))))))
+    Ok(Value::Rec(Rec::sorted_as(fields, Some((name.into(), prog.version.get(name).copied().unwrap_or(1))))))
 }
 
 /// What a model or a service answered, read as the kind a call names.
@@ -409,7 +414,7 @@ pub fn row_value(
 /// An answer that is not JSON, or not of the kind, said with where.
 pub fn answer_value(prog: &Program, kind: &SType, text: &str, at: &str) -> Result<Value, String> {
     let data = parse_json(text).ok_or_else(|| format!("{at} is not JSON"))?;
-    json_value(prog, kind, &data, at)
+    json_value(prog, Said::new(kind), &data, at)
 }
 
 // A JSON value read as a kind, as `json_of` writes one: a record from an object, field by field, with no key that is not
@@ -418,19 +423,20 @@ pub fn answer_value(prog: &Program, kind: &SType, text: &str, at: &str) -> Resul
 // an object of one name, `ok` or `err`, and a tag that holds values from one of its name; and a value of one field as a
 // row's column.
 #[allow(clippy::too_many_lines)]
-fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Value, String> {
+fn json_value(prog: &Program, said: Said, data: &Json, at: &str) -> Result<Value, String> {
+    let type_ = said.ty;
     if type_.name == "Option" {
         if matches!(data, Json::Null) {
             return Ok(Value::None);
         }
-        let inner = type_.args.first().ok_or_else(|| format!("{at} is of no kind"))?;
+        let inner = said.args().next().ok_or_else(|| format!("{at} is of no kind"))?;
         return Ok(Value::Some(Arc::new(json_value(prog, inner, data, at)?)));
     }
-    let held = |n: usize| type_.args.get(n).ok_or_else(|| format!("{at} is of no kind"));
+    let held = |n: usize| said.args().nth(n).ok_or_else(|| format!("{at} is of no kind"));
     let no_key = |value: Value| format!("{at} holds {}, which is no key", value.kind_name());
     if type_.name == "List" || type_.name == "Set" {
         let Json::List(items) = data else {
-            return Err(format!("{at} is not a list, which {} is read from", show_type(type_)));
+            return Err(format!("{at} is not a list, which {} is read from", said.shown()));
         };
         if items.len() > QUERY_ROWS {
             return Err(format!("{at} holds more than {QUERY_ROWS} items"));
@@ -451,16 +457,12 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
         let items = match data {
             Json::List(items) if items.len() == type_.args.len() => items,
             _ => {
-                return Err(format!(
-                    "{at} is not a list of {}, which {} is read from",
-                    type_.args.len(),
-                    show_type(type_)
-                ));
+                return Err(format!("{at} is not a list of {}, which {} is read from", type_.args.len(), said.shown()));
             }
         };
         let values = items
             .iter()
-            .zip(&type_.args)
+            .zip(said.args())
             .enumerate()
             .map(|(i, (item, of))| json_value(prog, of, item, &format!("{i} of {at}")))
             .collect::<Result<Vec<_>, _>>()?;
@@ -468,15 +470,15 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
     }
     if type_.name == "Map" {
         let Json::Object(entries) = data else {
-            return Err(format!("{at} is not an object, which {} is read from", show_type(type_)));
+            return Err(format!("{at} is not an object, which {} is read from", said.shown()));
         };
         if entries.len() > QUERY_ROWS {
             return Err(format!("{at} holds more than {QUERY_ROWS} items"));
         }
         let (key, value) = (held(0)?, held(1)?);
         // A kind whose JSON is a text is its own name there, and any other is read from the JSON the name writes.
-        let plain = ["Text", "Id", "Date", "Zoned", "Decimal", "Bytes"].contains(&key.name.as_str())
-            || prog.is_plain(&key.name);
+        let plain = ["Text", "Id", "Date", "Zoned", "Decimal", "Bytes"].contains(&key.ty.name.as_str())
+            || prog.is_plain(&key.ty.name);
         let mut read = Vec::with_capacity(entries.len());
         for (name, item) in entries {
             let at = format!("\"{name}\" of {at}");
@@ -501,11 +503,11 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
             _ => None,
         };
         return of.ok_or_else(|| {
-            format!("{at} is not an object of ok or of err alone, which {} is read from", show_type(type_))
+            format!("{at} is not an object of ok or of err alone, which {} is read from", said.shown())
         });
     }
     if let (Some(found), Json::Object(entries)) = (prog.enum_of(&type_.name), data) {
-        return tag_of(prog, found, entries, at);
+        return tag_of(prog, found, said.used(&found.kinds), entries, at);
     }
     if type_.name == "Zoned" {
         let read = if let Json::Text(text) = data { Zoned::parse(text) } else { None };
@@ -517,11 +519,13 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
         let Json::Object(item) = data else {
             return Err(format!("{at} is not an object, which {} is read from", record.name));
         };
+        let used = said.used(&record.kinds);
         let mut fields: Vec<(Arc<str>, Value)> = Vec::new();
         for field in &record.fields {
+            let said = used.place(&field.ty);
             let value = match item.iter().find(|(key, _)| *key == field.name) {
-                Some((_, value)) => json_value(prog, &field.ty, value, &format!("{} of {at}", field.name))?,
-                None if field.ty.name == "Option" => Value::None,
+                Some((_, value)) => json_value(prog, said, value, &format!("{} of {at}", field.name))?,
+                None if said.ty.name == "Option" => Value::None,
                 None => return Err(format!("{at} has no {}, which {} asks for", field.name, record.name)),
             };
             fields.push((field.name.as_str().into(), value));
@@ -537,12 +541,12 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
     if matches!(data, Json::Null) {
         return Err(format!("{at} is null, and is not an Option"));
     }
-    cell_value(prog, type_, &cell_of(type_, data, at)?, &|| at.to_string(), Cells::default())
+    cell_value(prog, said, &cell_of(type_, data, at)?, &|| at.to_string(), Cells::default())
 }
 
 // A tag that holds values from an object of its name alone: with what it holds, `{"Circle": 2}`, or a list of them when
 // they are more, `{"Rect": [3, 4]}`.
-fn tag_of(prog: &Program, found: &Enum, entries: &[(String, Json)], at: &str) -> Result<Value, String> {
+fn tag_of(prog: &Program, found: &Enum, used: Used, entries: &[(String, Json)], at: &str) -> Result<Value, String> {
     let [(name, data)] = entries else {
         return Err(format!("{at} is not an object of one tag alone, which {} is read from", found.name));
     };
@@ -557,7 +561,9 @@ fn tag_of(prog: &Program, found: &Enum, entries: &[(String, Json)], at: &str) ->
         _ => return Err(format!("{at} is {name}, which {}", json_form(tag))),
     };
     let held = given.iter().zip(&tag.holds).enumerate();
-    let held = held.map(|(n, (data, kind))| json_value(prog, kind, data, &place(n))).collect::<Result<Vec<_>, _>>()?;
+    let held = held
+        .map(|(n, (data, kind))| json_value(prog, used.place(kind), data, &place(n)))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(Value::Held(Held::new(tag.name.as_str().into(), held.into_iter())))
 }
 

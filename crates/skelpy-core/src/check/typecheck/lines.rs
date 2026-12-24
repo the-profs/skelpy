@@ -93,6 +93,15 @@ impl Adds for Marks {
     }
 }
 
+/// What a function is asked to be given where nothing said so far says it: the kind of no value.
+pub(super) fn unsaid() -> Ty {
+    Ty::of(TyKind::Taken(String::new()))
+}
+
+fn is_unsaid(t: &Ty) -> bool {
+    *t == unsaid() || t.holds().into_iter().any(is_unsaid)
+}
+
 // Whether lines have a `var`, in a block inside them too.
 fn has_var(lines: &[Stmt]) -> bool {
     let var = |line: &Stmt| matches!(line.kind, StmtKind::Var { .. });
@@ -362,7 +371,7 @@ impl<'a> Checker<'a> {
         let mut inner = scope.inner();
         let mut kinds = Vec::with_capacity(it.params.len());
         for (at, param) in it.params.iter().enumerate() {
-            let place = takes.get(at);
+            let place = takes.get(at).filter(|place| !is_unsaid(place));
             let kind = match (&param.ty, place) {
                 (Some(ty), place) => {
                     let said = self.taken(ty);

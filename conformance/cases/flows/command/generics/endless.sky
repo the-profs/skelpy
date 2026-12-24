@@ -1,0 +1,4 @@
+record Box[T] { value: T }
+record Crate { inside: Box[Crate] }
+enum Kept[T] { Empty, Full(List[T]) }
+record Shelf { kept: Kept[Shelf] }

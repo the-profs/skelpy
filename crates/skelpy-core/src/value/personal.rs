@@ -269,8 +269,9 @@ pub fn subjects(value: &Value) -> Vec<Value> {
 }
 
 /// What a window receives of a value: a person's value whose subject is the window's person stays as it is, and
-/// anyone else's is sealed, wherever it travels. One a view shows to the people a relation ties to its row reaches them
-/// too, and keeps of its readers the window's alone, so no window learns who else reads it.
+/// anyone else's is sealed, wherever it travels, within a value that the window receives too. One a view shows to the
+/// people a relation ties to its row reaches them too, and keeps of its readers the window's alone, so no window learns
+/// who else reads it.
 #[must_use]
 pub fn for_viewer(value: Value, viewer: Option<&Value>) -> Value {
     viewer_changed(&value, viewer).unwrap_or(value)
@@ -286,12 +287,18 @@ fn viewer_changed(value: &Value, viewer: Option<&Value>) -> Option<Value> {
             // A value already as the window keeps it, with no readers or the window's alone, is the same value.
             let readers: &[Value] = if mine { &[] } else { reads.map_or(&[], std::slice::from_ref) };
             if !mine && reads.is_none() {
-                Some(Value::Sealed)
-            } else if personal.readers == readers {
-                None
-            } else {
-                Some(Value::Personal(Arc::new(Personal { readers: readers.to_vec(), ..(**personal).clone() })))
+                return Some(Value::Sealed);
             }
+            let held = viewer_changed(&personal.value, viewer);
+            if held.is_none() && personal.readers == readers {
+                return None;
+            }
+            Some(Value::Personal(Arc::new(Personal {
+                subject: personal.subject.clone(),
+                value: held.unwrap_or_else(|| personal.value.clone()),
+                until: personal.until,
+                readers: readers.to_vec(),
+            })))
         }
         other => other.map_changed(&mut |child| viewer_changed(child, viewer)),
     }

@@ -3,6 +3,7 @@
 //! against the record the query names and the values the program gives. What the row check would find at run time, a
 //! missing column, a column of another kind, a column that may be NULL, is found here first.
 
+use skelpy_core::check::given::Said;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::types::TyKind;
 use skelpy_core::check::walk::{inner_blocks, walk_stmts};
@@ -20,8 +21,8 @@ pub struct Statement {
     pub db: String,
     /// The text.
     pub sql: String,
-    /// The record a query's rows are read as.
-    pub kind: Option<String>,
+    /// The record a query's rows are read as, with the kinds it is given.
+    pub kind: Option<SType>,
     /// Whether it writes.
     pub write: bool,
     /// The kinds of its values.
@@ -121,7 +122,7 @@ pub fn statements_of(prog: &Program) -> Vec<Statement> {
             out.push(Statement {
                 db,
                 sql: sql.clone(),
-                kind: kind.as_ref().map(|kind| kind.name.clone()),
+                kind: kind.as_deref().cloned(),
                 write: false,
                 params: args.iter().skip(1).map(kind_of).collect(),
                 at: e.span.clone(),
@@ -215,8 +216,8 @@ fn number_reads_as(kind: Number, column: &Column, dialect: Dialect) -> Option<St
 }
 
 // The kinds of the database that a field of a record is read from, and what to write instead when it is not one.
-fn reads_as(prog: &Program, type_: &SType, column: &Column, dialect: Dialect) -> Option<String> {
-    let held = if type_.name == "Option" { type_.args.first()? } else { type_ };
+fn reads_as(prog: &Program, said: Said, column: &Column, dialect: Dialect) -> Option<String> {
+    let held = if said.ty.name == "Option" { said.args().next()?.ty } else { said.ty };
     let name = held.name.as_str();
     let t = column.type_.as_str();
     let c = column.name.as_str();
@@ -325,7 +326,7 @@ fn reads_as(prog: &Program, type_: &SType, column: &Column, dialect: Dialect) ->
 // What the first build calls a kind of value.
 fn kind_word(kind: &TyKind) -> &'static str {
     match kind {
-        TyKind::Any => "any",
+        TyKind::Any | TyKind::Taken(_) => "any",
         TyKind::Number(Number::Int) => "int",
         TyKind::Number(number) => number.name(),
         TyKind::Text => "text",
@@ -421,18 +422,22 @@ pub fn problems_of(prog: &Program, statement: &Statement, description: &Descript
     if statement.write {
         return problems;
     }
-    let Some(record) = statement.kind.as_deref().and_then(|kind| prog.record(kind)) else { return problems };
+    let Some(kind) = &statement.kind else { return problems };
+    let Some(record) = prog.record(&kind.name) else { return problems };
+    let used = Said::new(kind).used(&record.kinds);
     for field in &record.fields {
+        let said = used.place(&field.ty);
+        let is_option = said.ty.name == "Option";
         let Some(column) = description.columns.iter().rev().find(|column| column.name == field.name) else {
-            if field.ty.name != "Option" {
+            if !is_option {
                 problems.push(format!("no column {}, which {} asks for", field.name, record.name));
             }
             continue;
         };
-        if let Some(wrong) = reads_as(prog, &field.ty, column, description.dialect) {
+        if let Some(wrong) = reads_as(prog, said, column, description.dialect) {
             problems.push(wrong);
         }
-        if field.ty.name != "Option" && column.nullable == Some(true) {
+        if !is_option && column.nullable == Some(true) {
             problems.push(format!(
                 "{} may be NULL, and is not an Option of {}; make the field an Option, or the column not null",
                 field.name, record.name

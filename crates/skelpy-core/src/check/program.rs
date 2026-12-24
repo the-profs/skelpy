@@ -5,7 +5,7 @@ use super::types::{Ty, TyKind};
 use super::whose::Gives;
 use crate::errors::Span;
 use crate::ordered::Ordered;
-use crate::syntax::ast::{self, Expr, Item, ItemKind, SType, TextTable};
+use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, KindParam, SType, TextTable};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -54,6 +54,14 @@ pub struct Total {
     pub flow: String,
     /// The aggregate.
     pub expr: Expr,
+}
+
+impl Total {
+    /// The name of the aggregate: `sum`, `count`, or `mean`.
+    #[must_use]
+    pub fn agg(&self) -> &'static str {
+        if let ExprKind::Map { agg: Some(agg), .. } = &self.expr.kind { agg.name() } else { "" }
+    }
 }
 
 /// A call that sends a person's data to another system.
@@ -302,6 +310,12 @@ impl Program {
         fields.chain(held)
     }
 
+    /// The kinds that a record or an enum takes, by its name: none of any other name.
+    #[must_use]
+    pub fn kinds_of(&self, name: &str) -> &[KindParam] {
+        self.record(name).map(|one| one.kinds.as_slice()).or_else(|| Some(&self.enum_of(name)?.kinds)).unwrap_or(&[])
+    }
+
     /// The name of every kind that a value of these kinds has in it, theirs among them, however far in, each once.
     #[must_use]
     pub fn reached<'p>(&'p self, kinds: impl IntoIterator<Item = &'p SType>) -> Vec<&'p str> {
@@ -310,6 +324,10 @@ impl Program {
         let mut left: Vec<&SType> = kinds.into_iter().collect();
         left.reverse();
         while let Some(kind) = left.pop() {
+            // What a kind taken stands for is among the ones given, which are read beside it.
+            if kind.taken().is_some() {
+                continue;
+            }
             left.extend(kind.args.iter().rev());
             if met.insert(kind.name.as_str()) {
                 out.push(kind.name.as_str());
@@ -325,11 +343,12 @@ impl Program {
     #[must_use]
     pub fn reached_by<'p>(&'p self, ty: &'p Ty) -> Vec<&'p str> {
         match &ty.kind {
-            TyKind::Rec(name) | TyKind::Tag(Some(name)) => {
-                let mut out = self.reached(self.parts_of(name));
-                if !out.contains(&name.as_str()) {
-                    out.insert(0, name);
+            TyKind::Rec(of) | TyKind::Tag(Some(of)) => {
+                let mut out = self.reached(self.parts_of(&of.name));
+                if !out.contains(&of.name.as_str()) {
+                    out.insert(0, &of.name);
                 }
+                out.extend(of.args.iter().flat_map(|of| self.reached_by(of)));
                 out
             }
             _ => ty.holds().into_iter().flat_map(|of| self.reached_by(of)).collect(),

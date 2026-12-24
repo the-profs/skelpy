@@ -11,8 +11,8 @@ use crate::errors::suggest::slip;
 use crate::errors::{CompileError, Replace, Result, Span};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    self, Action, Alias, Expr, ExprKind, FUNCTION, Item, ItemKind, Lambda, Param, Pattern, SType, Stmt, StmtKind,
-    TUPLE, TextsRead, Ui, UiKind,
+    self, Action, Alias, Base, Expr, ExprKind, FUNCTION, Item, ItemKind, KindParam, Lambda, Param, Pattern, SType,
+    Stmt, StmtKind, TAKEN, TUPLE, TextsRead, Ui, UiKind,
 };
 use crate::syntax::parser::item_kind;
 use crate::text::own_name;
@@ -38,7 +38,8 @@ pub struct Unit {
     pub pkg: Option<String>,
 }
 
-// What a name of a file stands for: a declaration of some module. A tag says the enum it is of.
+// What a name of a file stands for: a declaration of some module. A tag says the enum it is of, and a record the kinds
+// it takes, which a migration of it names.
 #[derive(Clone, Debug)]
 struct Decl {
     module: String,
@@ -47,6 +48,7 @@ struct Decl {
     exported: bool,
     tag: bool,
     of: Option<String>,
+    kinds: Vec<KindParam>,
     span: Option<Span>,
 }
 
@@ -99,6 +101,7 @@ fn declared(unit: &Unit) -> Ordered<Decl> {
             exported: item.exported,
             tag: false,
             of: None,
+            kinds: if let ItemKind::Record(record) = &item.kind { record.kinds.clone() } else { Vec::new() },
             span: Some(item.span.clone()),
         };
         set(key, decl);
@@ -111,6 +114,7 @@ fn declared(unit: &Unit) -> Ordered<Decl> {
                     exported: item.exported,
                     tag: true,
                     of: Some(e.name.clone()),
+                    kinds: Vec::new(),
                     span: None,
                 };
                 set(tag.to_string(), decl);
@@ -124,6 +128,8 @@ struct Linker {
     // The file of each module, where it is not the module's path: a package's.
     files: HashMap<String, String>,
     errors: Vec<CompileError>,
+    // The fields that each step of a migration makes, by its record and its version, which the step after it reads.
+    made: HashMap<(String, i64), HashSet<String>>,
 }
 
 impl Linker {
@@ -212,7 +218,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
     // A program that keeps organisations apart binds `tenant` in every file.
     let kept_apart =
         units.iter().any(|unit| unit.items.iter().any(|item| matches!(item.kind, ItemKind::Tenant { .. })));
-    let mut linker = Linker { files: HashMap::new(), errors: Vec::new() };
+    let mut linker = Linker { files: HashMap::new(), errors: Vec::new(), made: HashMap::new() };
     for unit in &units {
         if let Some(file) = &unit.file {
             linker.files.insert(unit.path.clone(), file.clone());
@@ -486,8 +492,11 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
             addresses: &addresses,
             texts: texts.as_ref(),
             pkg: unit.pkg.clone(),
+            kinds: Vec::new(),
+            fields: HashSet::new(),
             linker: &mut linker,
         };
+        unit.items.iter().for_each(|item| resolver.makes(item));
         // The entry's declarations come first, so its first screen is the one a window opens on, unless a view says
         // that its screen is.
         let mut items = Vec::new();
@@ -616,6 +625,11 @@ struct Resolver<'a> {
     texts: Option<&'a (Vec<String>, Option<TextsRead>)>,
     // The package whose view this is, which names its component.
     pkg: Option<String>,
+    // The kinds that the declaration being read takes.
+    kinds: Vec<KindParam>,
+    // The fields that the migration being read reads, each of a row as it was. A record had a field before the file had
+    // another thing of its name, so within the migration the name is the field's.
+    fields: HashSet<String>,
     linker: &'a mut Linker,
 }
 
@@ -738,8 +752,10 @@ impl Resolver<'_> {
     }
 
     fn ty(&mut self, t: &mut SType) {
-        // The kinds of a tuple and of a function are named by no word of a file.
-        if t.name != TUPLE && t.name != FUNCTION {
+        if self.kinds.iter().any(|kind| kind.name == t.name) {
+            t.name.insert(0, TAKEN);
+        } else if t.name != TUPLE && t.name != FUNCTION {
+            // The kinds of a tuple and of a function are named by no word of a file.
             t.name = self.reference(&t.name.clone(), &t.span.clone());
         }
         for arg in &mut t.args {
@@ -769,6 +785,16 @@ impl Resolver<'_> {
     fn item(&mut self, mut item: Item) -> Item {
         let span = item.span.clone();
         let module = self.module.clone();
+        self.kinds = match &item.kind {
+            ItemKind::Record(ast::Record { kinds, .. })
+            | ItemKind::Enum(ast::Enum { kinds, .. })
+            | ItemKind::Pure(ast::Pure { kinds, .. }) => kinds.clone(),
+            ItemKind::Migrate(migrate) => {
+                self.declaration(&migrate.record).map(|decl| decl.kinds.clone()).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        self.fields = if let ItemKind::Migrate(step) = &item.kind { self.reads(step) } else { HashSet::new() };
         match &mut item.kind {
             ItemKind::Shared(shared) => {
                 shared.name = canonical(&module, &shared.name);
@@ -797,7 +823,7 @@ impl Resolver<'_> {
             }
             ItemKind::View(view) => {
                 view.name = canonical(&module, &view.name);
-                view.of = self.reference(&view.of.clone(), &span);
+                self.ty(&mut view.of);
                 for lookup in &mut view.lookups {
                     lookup.replica = self.reference(&lookup.replica.clone(), &lookup.span.clone());
                 }
@@ -813,7 +839,7 @@ impl Resolver<'_> {
             }
             ItemKind::Message(message) => {
                 message.name = canonical(&module, &message.name);
-                message.of = self.reference(&message.of.clone(), &span);
+                self.ty(&mut message.of);
                 if let Some(allow) = &mut message.allow {
                     self.expr(allow);
                 }
@@ -945,7 +971,29 @@ impl Resolver<'_> {
     }
 
     fn is_module(&self, alias: &str) -> bool {
-        self.alias(alias).is_some() && !self.names.has(alias)
+        self.alias(alias).is_some() && !self.names.has(alias) && !self.fields.contains(alias)
+    }
+
+    // Notes the fields that a step of a migration makes, before any step is read: they are written in any order.
+    fn makes(&mut self, item: &Item) {
+        let ItemKind::Migrate(step) = &item.kind else { return };
+        let ExprKind::Record { fields, .. } = &step.body.kind else { return };
+        if let Some(record) = self.declaration(&step.record).map(full) {
+            let names = fields.iter().map(|field| field.name.clone()).collect();
+            self.linker.made.insert((record, step.to), names);
+        }
+    }
+
+    // The fields that a step of a migration reads: those it says, or those that the step before it makes.
+    fn reads(&self, step: &ast::Migrate) -> HashSet<String> {
+        match &step.reads {
+            Some(reads) => reads.iter().map(|param| param.name.clone()).collect(),
+            None => self
+                .declaration(&step.record)
+                .and_then(|decl| self.linker.made.get(&(full(decl), step.from)))
+                .cloned()
+                .unwrap_or_default(),
+        }
     }
 
     // Only the effects of the module that declares a `shared` write it or drop its rows.
@@ -1015,7 +1063,7 @@ impl Resolver<'_> {
                                 at: None,
                                 rec: None,
                                 blank: None,
-                                maybe: false,
+                                base: Base::There,
                             },
                         );
                     }
@@ -1072,15 +1120,18 @@ impl Resolver<'_> {
         }
     }
 
-    // Whether a name, or one of a module this file imports, `shapes.Circle`, is a tag.
-    fn is_tag(&self, name: &str) -> bool {
-        let decl = match name.split_once('.') {
+    // What a name, or one of a module this file imports, `shapes.Circle`, stands for.
+    fn declaration(&self, name: &str) -> Option<&Decl> {
+        match name.split_once('.') {
             Some((alias, member)) if self.is_module(alias) => {
                 self.alias(alias).and_then(|target| self.exports.get(target)).and_then(|theirs| get(theirs, member))
             }
             _ => self.names.get(name),
-        };
-        decl.is_some_and(|decl| decl.tag)
+        }
+    }
+
+    fn is_tag(&self, name: &str) -> bool {
+        self.declaration(name).is_some_and(|decl| decl.tag)
     }
 
     // `t.key(...)`: a text of the files `texts` names, with an argument for each of its holes.
@@ -1123,6 +1174,9 @@ impl Resolver<'_> {
 
     // What a name alone reads.
     fn named(&mut self, name: &str, span: &Span) -> ExprKind {
+        if self.fields.contains(name) {
+            return ExprKind::Name(name.to_string());
+        }
         // `offline` in a view is the state of its window, which no name of the view hides.
         if name == "offline" && self.view && !self.names.has("offline") {
             return ExprKind::Offline;

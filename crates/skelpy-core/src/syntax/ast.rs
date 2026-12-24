@@ -100,6 +100,17 @@ pub enum Form {
     Exponent,
 }
 
+/// Whether what a field is read of is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Base {
+    /// It is, or the field is an Option itself, which is none of a row that is not there.
+    There,
+    /// It may be missing, so what is read is an Option of the field: `orders[id].total`.
+    Maybe,
+    /// It may be missing, and the `expect` that reads the field fails when it is.
+    Must,
+}
+
 /// The forms of an expression.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExprKind {
@@ -151,7 +162,7 @@ pub enum ExprKind {
         /// The organisation it runs in.
         in_: Option<Box<Expr>>,
     },
-    /// A field read, `a.name`. `rec`, `blank`, and `maybe` are the checker's.
+    /// A field read, `a.name`. `rec`, `blank`, and `base` are the checker's.
     Field {
         /// What it is read of.
         a: Box<Expr>,
@@ -163,8 +174,8 @@ pub enum ExprKind {
         rec: Option<String>,
         /// What a person's field reads as once forgotten.
         blank: Option<Box<Expr>>,
-        /// Whether what it is read of may be missing, so what is read is an Option of the field: `orders[id].total`.
-        maybe: bool,
+        /// Whether what it is read of is there.
+        base: Base,
     },
     /// `a[i]`.
     Index {
@@ -552,6 +563,10 @@ pub const TUPLE: &str = "()";
 /// function is given, and then the kind of what it gives.
 pub const FUNCTION: &str = "pure";
 
+/// What the name of a kind starts with where it is one that the declaration around it takes, the `T` of
+/// `record Page[T]`: the linker writes it there, so the name is told from a declaration's in every module.
+pub const TAKEN: char = '\'';
+
 /// A kind as it is written, `Option[Id]`, `Map[Text, Int]`; the name of a tuple's, `(Int, Text)`, is `TUPLE`, and of a
 /// function's, `pure(Int) -> Bool`, `FUNCTION`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -562,6 +577,26 @@ pub struct SType {
     pub args: Vec<SType>,
     /// Where.
     pub span: Span,
+}
+
+impl SType {
+    /// A kind by its name alone, of which nothing else is said.
+    #[must_use]
+    pub fn named(name: &str) -> SType {
+        SType { name: name.to_string(), args: Vec::new(), span: Span::default() }
+    }
+
+    /// The name of the kind that the declaration around it takes, when it is one, `T`.
+    #[must_use]
+    pub fn taken(&self) -> Option<&str> {
+        self.name.strip_prefix(TAKEN)
+    }
+
+    /// Whether it is said with a kind that the declaration around it takes, `List[T]`.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.taken().is_some() || self.args.iter().any(SType::is_open)
+    }
 }
 
 /// A parameter.
@@ -1205,11 +1240,22 @@ pub struct Shared {
     pub was: Option<Vec<WasName>>,
 }
 
+/// A kind that a record, an enum, or a pure takes, the `T` of `record Page[T]`: whatever kind it is given stands there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KindParam {
+    /// Its name.
+    pub name: String,
+    /// Where it is.
+    pub span: Span,
+}
+
 /// `record Name { fields }`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
     /// Its name.
     pub name: String,
+    /// The kinds it takes, `record Page[T]`.
+    pub kinds: Vec<KindParam>,
     /// The record whose rows its rows belong to, each with its domain, `record Line of Order`.
     pub of: Option<String>,
     /// Its fields.
@@ -1223,8 +1269,8 @@ pub struct Record {
 pub struct View {
     /// Its name.
     pub name: String,
-    /// Its record.
-    pub of: String,
+    /// The kind of its record, `Order` or `Page[Order]`.
+    pub of: SType,
     /// Its fields.
     pub fields: Vec<String>,
     /// Fields read from a replica.
@@ -1242,8 +1288,8 @@ pub struct View {
 pub struct Message {
     /// Its name.
     pub name: String,
-    /// Its record.
-    pub of: String,
+    /// The kind of its record, `Order` or `Page[Order]`.
+    pub of: SType,
     /// Its fields.
     pub fields: Vec<String>,
     /// Who may read it.
@@ -1257,6 +1303,8 @@ pub struct Message {
 pub struct Pure {
     /// Its name.
     pub name: String,
+    /// The kinds it takes, `pure first[T](xs: List[T])`.
+    pub kinds: Vec<KindParam>,
     /// Its parameters.
     pub params: Vec<Param>,
     /// What it gives.
@@ -1377,6 +1425,8 @@ impl Flow {
 pub struct Enum {
     /// Its name.
     pub name: String,
+    /// The kinds it takes, `enum Tree[T]`.
+    pub kinds: Vec<KindParam>,
     /// Its tags.
     pub tags: Vec<Tag>,
     /// The names the log knew.

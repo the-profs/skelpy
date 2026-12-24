@@ -39,6 +39,15 @@ effect answer(id: Id, reply: Text) for support {
 - A field without `keep` is kept until `forget`.
 - `log keep 2.years`, a line of the program, is the log's own retention: it removes from the archive the events older than that, and only those that hold nothing of a person's that still opens, so a person's events stay until their `forget` or their `keep` ([the archive](../spec/log.md#the-archive)).
 
+## A person's value within another's
+
+A field of one person may hold a record of another: `personal kept of owner: Note`, whose `Note` has a `personal text of author`. Each value stays its own person's, however far in it is.
+
+- **A window receives each to whom it is.** The owner's window is sent `kept`, and in it `text` sealed unless the owner is the author too. A relation that a view shows `kept` to receives the note, and not its text. The same holds of a row in a list, in a tag, or in a shared value.
+- **The log seals each with its own person's key,** one inside the other. A `forget` of the author clears the text in the owner's field, and the owner's field stays; one of the owner clears the field whole.
+- **`skelpy map` says each way out,** `Note.text ... only the person author names, in Page.kept`, and so do its guarantees, the record of processing, `surface`, and `why`: a field goes where the value that holds it goes.
+- **What an effect gives back to a gate** is sent to another system, which is no person's window, so it holds no record with a personal field ([personal-leak](../errors.md#personal-leak)).
+
 ## What a condition tells
 
 A value says something of a person where it is shown, and as much where it decides. `if people[who] is some(p) and p.salary > 1000 { rich <- rich + 1 }` writes no salary, and whoever reads `rich` before and after learns one. So a condition on a personal value is followed as the value is: what a branch does tells what the condition read to whoever sees that it was done.

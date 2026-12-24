@@ -379,7 +379,8 @@ fn nonce() -> [u8; 12] {
 
 /// A value as the log writes it to disk, in the event `at` or a checkpoint of it: each person's value sealed with their
 /// key, made when they have none, by AES-256 in GCM with a random nonce and the subject as what it binds, its bytes the
-/// nonce, the tag, and what is sealed; one kept until a day that ended, `forgotten`.
+/// nonce, the tag, and what is sealed; one kept until a day that ended, `forgotten`. What a person's value holds of
+/// another's is sealed with the other's key within it, so a forget of either clears what is theirs.
 ///
 /// # Panics
 /// When the system gives no randomness, without which nothing is sealed.
@@ -391,16 +392,17 @@ pub fn lock_value(value: &Value, keys: &mut Keys, at: i64) -> Value {
 // is then not copied. Whatever holds others is walked, so a person's value is sealed wherever it is.
 fn locked(value: &Value, keys: &mut Keys, at: i64) -> Option<Value> {
     let Value::Personal(personal) = value else { return value.map_changed(&mut |child| locked(child, keys, at)) };
+    let within = locked(&personal.value, keys, at);
     let subjects = subjects_of(&personal.subject, personal.until);
     if subjects.is_empty() {
-        return None;
+        return within.map(|value| Value::Personal(Arc::new(Personal { value, ..(**personal).clone() })));
     }
     if subjects.iter().any(|subject| keys.make(subject, at).is_none()) {
         return Some(Value::Forgotten);
     }
     let Some(key) = keys.sealing(&subjects, at) else { return Some(Value::Forgotten) };
     let nonce = nonce();
-    let mut held = skelpy_core::value::codec::encode(&personal.value).ok()?;
+    let mut held = skelpy_core::value::codec::encode(within.as_ref().unwrap_or(&personal.value)).ok()?;
     let tag = key
         .seal_in_place_separate_tag(
             Nonce::assume_unique_for_key(nonce),
@@ -437,7 +439,7 @@ pub fn open_value(value: &Value, keys: &Keys, at: i64) -> Result<Value, Sealed> 
             let inner = skelpy_core::value::codec::decode(opened).map_err(|_| refused())?;
             Ok(Value::Personal(Arc::new(Personal {
                 subject: locked.subject.clone(),
-                value: inner,
+                value: open_value(&inner, keys, at)?,
                 until: locked.until,
                 readers: Vec::new(),
             })))

@@ -146,12 +146,10 @@ pub(crate) enum Sk {
         key: String,
         body: Vec<St>,
     },
-    /// `expect value`, with each row it reads a field of, in the order they are written, and where the rows inside
-    /// each end, so a row that does not read is passed over with what is inside it.
+    /// `expect value`.
     Expect {
         value: Ex,
         shown: String,
-        rows: Vec<Row>,
     },
     ExpectFailure(String),
     ExpectReject(String),
@@ -174,15 +172,6 @@ pub(crate) enum Sk {
         then: Vec<St>,
         els: Vec<St>,
     },
-}
-
-/// A row an expectation reads a field of, `orders[id].qty`: the row, how it is written, and the place after the last
-/// row inside it.
-#[derive(Debug)]
-pub(crate) struct Row {
-    pub(crate) ex: Ex,
-    pub(crate) shown: String,
-    pub(crate) end: usize,
 }
 
 /// A parameter of an effect, as a call reads it.
@@ -372,7 +361,7 @@ impl Compiled {
         for name in prog.messages.keys() {
             let Some(message) = prog.message(name) else { continue };
             let fields: Vec<String> = prog
-                .record(&message.of)
+                .record(&message.of.name)
                 .map(|record| record.fields.iter().map(|field| field.name.clone()).collect())
                 .unwrap_or_default();
             let params: Vec<&str> = fields.iter().map(String::as_str).collect();
@@ -382,7 +371,7 @@ impl Compiled {
             });
             compiled.messages.insert(
                 name.to_string(),
-                MessageCode { of: message.of.clone(), fields: message.fields.clone(), allow },
+                MessageCode { of: message.of.name.clone(), fields: message.fields.clone(), allow },
             );
         }
         compiled.migrates = migrates_of(prog, &mut compiled.code);
@@ -603,9 +592,7 @@ impl Compiled {
                     body: self.block(prog, body, scope, in_test),
                 },
                 StmtKind::Expect(expr) => {
-                    let mut rows = Vec::new();
-                    self.rows(expr, scope, &mut rows);
-                    Sk::Expect { value: self.ex(expr, scope), shown: show_written(expr), rows }
+                    Sk::Expect { value: self.ex(expr, scope), shown: show_written(expr) }
                 }
                 StmtKind::ExpectFailure(name) => Sk::ExpectFailure(name.clone()),
                 StmtKind::ExpectReject(text) => Sk::ExpectReject(text.clone()),
@@ -651,29 +638,6 @@ impl Compiled {
     pub(crate) fn mark(&self, record: &str, field: &str) -> Mark {
         let Some(fields) = self.marks.get(record) else { return Mark::NoRecord };
         fields.iter().find(|(name, _)| *name == field).map_or(Mark::Plain, |(_, mark)| mark.clone())
-    }
-
-    // The rows an expectation reads a field of, each before the ones inside it.
-    fn rows(&mut self, expr: &Expr, scope: &Scope, out: &mut Vec<Row>) {
-        // One that asks whether a field is there holds or not of a row that is not.
-        if let ExprKind::Is { a, pattern } = &expr.kind
-            && !matches!(pattern, ast::Pattern::Tag(..))
-            && matches!(a.kind, ExprKind::Field { .. })
-        {
-            return;
-        }
-        let at = out.len();
-        if let ExprKind::Field { a, .. } = &expr.kind
-            && matches!(a.kind, ExprKind::Index { .. })
-        {
-            out.push(Row { ex: self.ex(a, scope), shown: show_written(a), end: 0 });
-        }
-        for child in skelpy_core::check::walk::children(expr) {
-            self.rows(child, scope, out);
-        }
-        if at < out.len() && out[at].end == 0 {
-            out[at].end = out.len();
-        }
     }
 }
 

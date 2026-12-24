@@ -5,12 +5,15 @@
 use crate::End;
 use crate::args::Parsed;
 use crate::check::{compiled, entry_of};
-use crate::map::{field_owner, program_map, tied_readers};
+use crate::map::program_map;
+use crate::reaches::{field_owner, tied_readers};
 use crate::surface::{open_to, screen_surface};
+use skelpy_core::check::given::Said;
 use skelpy_core::check::program::{Program, Relation};
-use skelpy_core::check::walk::{each_ui, walk_expr};
-use skelpy_core::syntax::ast::{Expr, ExprKind, ForHead, UiKind};
-use skelpy_core::syntax::show::show_written;
+use skelpy_core::check::walk::{each_ui, walk_expr, walk_ui};
+use skelpy_core::log::why::held_field;
+use skelpy_core::syntax::ast::{Expr, ExprKind, ForHead, SType, Screen, UiKind};
+use skelpy_core::syntax::show::{show_written, written_name};
 use skelpy_core::text::own_name;
 use skelpy_runtime::world::World;
 use std::path::Path;
@@ -35,25 +38,27 @@ pub fn why_reaches(prog: &Program, screen_name: &str, path: &str) -> Result<Vec<
     let head = parts.next().unwrap_or("");
     let fields: Vec<&str> = parts.collect();
     let open = format!("screen {screen_name} is open {}", open_to(screen.allow.as_ref()));
-    let mut row: Option<&ForHead> = None;
-    each_ui(&screen.ui, &mut |node| {
-        if let UiKind::For { head: found, .. } = &node.kind
-            && found.item == head
-            && row.is_none()
-        {
-            row = Some(found);
+    match bound(screen, head) {
+        Some(Bound::Row(row)) => return Ok(row_reaches(prog, row, &fields, open)),
+        Some(Bound::Each(of)) if says_presence(of) => {
+            return Ok(vec![
+                format!(
+                    "{head} is a row of presence: what the windows on the screen say of themselves, and nothing of the server's"
+                ),
+                open,
+            ]);
         }
-    });
-    if let Some(row) = row {
-        if row.source.is_none() {
-            return Ok(row_reaches(prog, row, &fields, open));
+        // What it is found in is what reaches the window: `row` of `for row in page.rows` is one of `page.rows`.
+        Some(Bound::Each(of) | Bound::In(of)) => {
+            let Some(of) = path_of(of).filter(|of| of.split('.').next() != Some(head)) else {
+                return Ok(vec![format!("{head} is worked out in the window from {}", show_written(of)), open]);
+            };
+            let path = fields.iter().fold(of.clone(), |path, field| format!("{path}.{field}"));
+            let mut out = vec![format!("{head} is found in {of}")];
+            out.extend(why_reaches(prog, screen_name, &path)?);
+            return Ok(out);
         }
-        return Ok(vec![
-            format!(
-                "{head} is a row of presence: what the windows on the screen say of themselves, and nothing of the server's"
-            ),
-            open,
-        ]);
+        None => {}
     }
     let map = program_map(prog);
     let Some(surface) = screen_surface(prog, screen_name, &map) else { return Ok(Vec::new()) };
@@ -69,13 +74,88 @@ pub fn why_reaches(prog: &Program, screen_name: &str, path: &str) -> Result<Vec<
         Some(shared) if !fields.is_empty() => format!("{} of {shared}", fields.join(".")),
         _ => read.name.clone(),
     };
-    Ok(vec![format!("{what}: {}", read.says), open])
+    let mut out = vec![format!("{what}: {}", read.says)];
+    if let Some(kind) = shared.and_then(|name| prog.kept.get(name)) {
+        out.extend(theirs(prog, kind, &fields));
+    }
+    out.push(open);
+    Ok(out)
+}
+
+// What a name of a screen's nodes stands for.
+enum Bound<'p> {
+    // The row of a flow.
+    Row(&'p ForHead),
+    // Each of a value that a `for` walks.
+    Each(&'p Expr),
+    // What a value was found to hold, `page.best is some(item)`.
+    In(&'p Expr),
+}
+
+fn bound<'p>(screen: &'p Screen, name: &str) -> Option<Bound<'p>> {
+    let mut found: Option<Bound> = None;
+    each_ui(&screen.ui, &mut |node| {
+        if let UiKind::For { head, .. } = &node.kind
+            && written_name(&head.item) == name
+        {
+            found.get_or_insert(head.source.as_ref().map_or(Bound::Row(head), Bound::Each));
+        }
+    });
+    walk_ui(&screen.ui, &mut |e| {
+        if let ExprKind::Is { a, pattern } = &e.kind
+            && pattern.named().any(|held| written_name(held) == name)
+        {
+            found.get_or_insert(Bound::In(a));
+        }
+    });
+    found
+}
+
+fn says_presence(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Name(name) => name == "presence",
+        ExprKind::Field { a, .. } => says_presence(a),
+        _ => false,
+    }
+}
+
+// The names that lead to what an expression is a part of, `page.rows` of `page.rows.filter(|row| row.open)`; none when
+// it is worked out from more than one value.
+fn path_of(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Name(name) => Some(written_name(name).to_string()),
+        ExprKind::Field { a, name, .. } => Some(format!("{}.{name}", path_of(a)?)),
+        ExprKind::Method { recv, .. } => path_of(recv),
+        ExprKind::Index { a, .. } => path_of(a),
+        _ => None,
+    }
+}
+
+// Whose each field of a path into a value of this kind is, of those that are a person's.
+fn theirs(prog: &Program, kind: &SType, fields: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut kind = kind.clone();
+    for name in fields {
+        let Some((field, of)) = held_field(prog, Said::new(&kind), name) else { break };
+        if let Some(owner) = &field.personal {
+            out.push(personal_text(name, owner, None));
+        }
+        kind = of;
+    }
+    out
+}
+
+fn personal_text(name: &str, owner: &str, tied: Option<String>) -> String {
+    let receive = tied.map_or_else(|| " receives".to_string(), |tied| format!(", and those of {tied}, receive"));
+    format!(
+        "{name} is personal data of {owner}: only the window of the person {owner} names{receive} it, and every other receives it sealed"
+    )
 }
 
 fn row_reaches(prog: &Program, row: &ForHead, fields: &[&str], open: String) -> Vec<String> {
     let flow = prog.flow(&row.flow).expect("a flow the checker found");
     let view = prog.view(&flow.view).expect("a view the checker found");
-    let record = prog.record(&view.of);
+    let record = prog.record(&view.of.name);
     let rows = match &flow.where_ {
         Some(condition) => format!("the rows of {} where {}", flow.collection, show_written(condition)),
         None => format!("every row of {}", flow.collection),
@@ -112,17 +192,15 @@ fn row_reaches(prog: &Program, row: &ForHead, fields: &[&str], open: String) -> 
     let owner = found.and_then(|found| field_owner(view, found));
     let tied = found.and_then(|found| tied_readers(prog, view, found));
     match (owner, tied) {
-        (Some(owner), tied) => {
-            let receive =
-                tied.map_or_else(|| " receives".to_string(), |tied| format!(", and those of {tied}, receive"));
-            out.push(format!(
-                "{name} is personal data of {owner}: only the window of the person {owner} names{receive} it, and every other receives it sealed"
-            ));
-        }
+        (Some(owner), tied) => out.push(personal_text(name, &owner, tied)),
         (None, Some(tied)) => {
             out.push(format!("only the windows of {tied} receive {name}, and every other receives it sealed"));
         }
         (None, None) => {}
+    }
+    if let Some(found) = found {
+        let used = Said::new(&view.of).used(prog.kinds_of(&view.of.name));
+        out.extend(theirs(prog, &used.place(&found.ty).whole(), &fields[1..]));
     }
     out.push(open);
     out

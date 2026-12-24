@@ -7,10 +7,11 @@ use super::checkpoint::{Base, note_runs};
 use super::scope::Mode;
 use crate::log::keys::{Sealed, open_value};
 use crate::log::old::read_old;
+use skelpy_core::check::given::Said;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::schema::{RecordHeader, schema_problems};
 use skelpy_core::check::types::is_kind;
-use skelpy_core::check::value_kind::{argument_error, kind_error};
+use skelpy_core::check::value_kind::{argument_error, kind_error, said_error};
 use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
 use skelpy_core::log::earlier::Earlier;
 use skelpy_core::log::entries::{apply_entries, is_entry_patch};
@@ -52,15 +53,16 @@ pub struct Root {
 
 // What keeps a row the last step of a migration made from being a row of its record now: a field it lacks, a field the
 // record does not have, or a field of another kind. A field the compiler adds, which a step may leave out, is not asked.
-fn unlike_record(prog: &Program, name: &str, row: &Value) -> Option<String> {
-    let record = prog.record(name)?;
+fn unlike_record(prog: &Program, kind: &SType, row: &Value) -> Option<String> {
+    let record = prog.record(&kind.name)?;
+    let used = Said::new(kind).used(&record.kinds);
     let Value::Rec(rec) = row else { return Some(format!("it is {}, and not a record", row.kind_name())) };
     for field in &record.fields {
         match rec.get(&field.name) {
             None if field.implicit => {}
             None => return Some(format!("it has no {}", field.name)),
             Some(value) => {
-                if let Some(why) = kind_error(prog, value, &field.ty) {
+                if let Some(why) = said_error(prog, value, used.place(&field.ty)) {
                     return Some(format!("its {} is {why}", field.name));
                 }
             }
@@ -68,7 +70,7 @@ fn unlike_record(prog: &Program, name: &str, row: &Value) -> Option<String> {
     }
     rec.iter()
         .find(|(key, _)| !record.fields.iter().any(|field| *field.name == ***key))
-        .map(|(key, _)| format!("{key} is not a field of {name}"))
+        .map(|(key, _)| format!("{key} is not a field of {}", kind.name))
 }
 
 /// A write of an event as the state takes it: the value after, of a write that says what was before and after.
@@ -441,15 +443,7 @@ impl World {
         }
         if version == now
             && self.unsaid_rows.contains(&*name)
-            && let Some(why) = kind_error(
-                &self.prog,
-                moved.as_ref().unwrap_or(value),
-                &skelpy_core::syntax::ast::SType {
-                    name: name.to_string(),
-                    args: Vec::new(),
-                    span: skelpy_core::errors::Span::default(),
-                },
-            )
+            && let Some(why) = kind_error(&self.prog, moved.as_ref().unwrap_or(value), &SType::named(&name))
         {
             self.unmigrated.get_or_insert_with(|| {
                 format!("a row of {name} in the log is not a {name} of the program: {why}; write a migrate for it")
@@ -506,7 +500,7 @@ impl World {
         let made = Value::Rec(made.with_type(&Some((name.clone(), step.to))));
         // The last step makes the row as the program reads it now, and is held to the record.
         if self.prog.version.get(&**name) == Some(&step.to)
-            && let Some(why) = unlike_record(&self.prog, name, &made)
+            && let Some(why) = unlike_record(&self.prog, &SType::named(name), &made)
         {
             return Err(format!("{said} made a row of {name} that is not a {name} of the program: {why}"));
         }
@@ -604,36 +598,43 @@ fn row_field_holding<'r>(row: &'r Value, held: &Value) -> &'r str {
 }
 
 /// What a log says of each record, as its root holds it: under the names the program gives them now. `Date` is a record
-/// in a log written when a record could take that name, and the kind in one of a format since.
+/// in a log written when a record could take that name, and the kind in one of a format since; and a kind that a record
+/// takes is that one, whatever else had its name.
 fn header_of(prog: &Program, root: &Value) -> Vec<RecordHeader> {
-    let mut renames = Renames::default();
-    for (old, now) in prog.renames.iter() {
-        if int_of(root, "format") < LOG_FORMAT || !is_kind(old) {
-            renames.insert(old, now.clone());
+    let renames = |kinds: &[String]| {
+        let mut out = Renames::default();
+        for (old, now) in prog.renames.iter() {
+            if (int_of(root, "format") < LOG_FORMAT || !is_kind(old)) && !kinds.iter().any(|kind| kind == old) {
+                out.insert(old, now.clone());
+            }
         }
-    }
+        out
+    };
     root.field("header")
         .map(|list| {
             list.items()
                 .iter()
                 .map(|item| {
-                    let fields = match item.field("fields") {
-                        Some(Value::List(fields)) => Some(
-                            fields
-                                .iter()
-                                .filter_map(|field| match field {
-                                    Value::Text(text) => Some(rename_field(&renames, text)),
-                                    _ => None,
-                                })
-                                .collect(),
-                        ),
+                    let texts = |field: &str| match item.field(field) {
+                        Some(Value::List(all)) => {
+                            let said = all.iter().filter_map(|one| match one {
+                                Value::Text(text) => Some(text.to_string()),
+                                _ => None,
+                            });
+                            Some(said.collect::<Vec<String>>())
+                        }
                         _ => None,
                     };
+                    let kinds = texts("kinds").unwrap_or_default();
+                    let renames = renames(&kinds);
+                    let fields = texts("fields")
+                        .map(|fields| fields.iter().map(|field| rename_field(&renames, field)).collect());
                     let name = text_of(item, "name");
                     RecordHeader {
                         name: prog.renames.get(name).cloned().unwrap_or_else(|| name.to_string()),
                         version: int_of(item, "version"),
                         hash: text_of(item, "hash").to_string(),
+                        kinds,
                         fields,
                     }
                 })
@@ -991,19 +992,16 @@ impl World {
 // What keeps a value of the state from being of a kind: the rows of a collection and a record held as a step of a
 // migration holds one, a field the compiler adds not asked of a row written before it.
 fn unlike_kind(prog: &Program, value: &Value, kind: &SType) -> Option<String> {
-    let row = |name: &str, value: &Value| {
-        if prog.record(name).is_some() && !matches!(value, Value::Forgotten) {
-            unlike_record(prog, name, value)
+    let one = |kind: &SType, value: &Value| {
+        if prog.record(&kind.name).is_some() && !matches!(value, Value::Forgotten) {
+            unlike_record(prog, kind, value)
         } else {
-            kind_error(prog, value, &SType { name: name.to_string(), args: Vec::new(), span: kind.span.clone() })
+            kind_error(prog, value, kind)
         }
     };
     match (value, kind.args.first()) {
-        (Value::List(rows), Some(of)) if kind.name == "List" && of.args.is_empty() => {
-            rows.iter().find_map(|item| row(&of.name, item))
-        }
-        (_, None) => row(&kind.name, value),
-        _ => kind_error(prog, value, kind),
+        (Value::List(rows), Some(of)) if kind.name == "List" => rows.iter().find_map(|item| one(of, item)),
+        _ => one(kind, value),
     }
 }
 

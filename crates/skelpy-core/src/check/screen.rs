@@ -5,6 +5,7 @@
 use super::draws::check_draws;
 use super::effects::reachable_pures;
 use super::expr::reject_of_an_effect;
+use super::given::Said;
 use super::library::is_asked;
 use super::personal::show_owned;
 use super::program::{Program, Total};
@@ -13,14 +14,14 @@ use super::walk::{children_mut, each_ui, free_names, free_places, inner_uis_mut,
 use crate::bounds::FLOW_ROWS_MOST;
 use crate::errors::{Result, fail, fail_help};
 use crate::ordered::Ordered;
-use crate::syntax::ast::{self, Aggregate, Expr, ExprKind, ItemKind, SType, Stmt, StmtKind, TUPLE, Ui, UiKind};
-use crate::syntax::show::{show_expr, show_type};
+use crate::syntax::ast::{self, Aggregate, Expr, ExprKind, ItemKind, Stmt, StmtKind, TUPLE, Ui, UiKind};
+use crate::syntax::show::show_expr;
 use std::collections::{BTreeSet, HashSet};
 
 // Whether the values of a kind go one before another: all but what holds others, and an Option of one that does.
-fn has_order(prog: &Program, ty: &SType) -> bool {
-    match ty.name.as_str() {
-        "Option" => ty.args.first().is_some_and(|of| has_order(prog, of)),
+fn has_order(prog: &Program, said: Said) -> bool {
+    match said.ty.name.as_str() {
+        "Option" => said.args().next().is_some_and(|of| has_order(prog, of)),
         "List" | "Set" | "Map" | "Result" | TUPLE => false,
         name => !prog.records.contains(name) && (!prog.enums.contains(name) || prog.is_plain(name)),
     }
@@ -209,7 +210,7 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
         }
         return fail(span, format!("unknown view {}", flow.view));
     };
-    let record = prog.record(&view.of);
+    let record = prog.record(&view.of.name);
     let fields: HashSet<&str> =
         record.map(|record| record.fields.iter().map(|field| field.name.as_str()).collect()).unwrap_or_default();
     let param = |name: &str| flow.params.iter().any(|param| param.name == name);
@@ -279,14 +280,18 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
         return fail(span, format!("{sort} is not in view {}, and a flow sorts by what its view shows", view.name));
     }
     if let Some(sort) = &flow.sort
-        && let Some(field) = record.and_then(|record| record.fields.iter().find(|field| field.name == *sort))
-        && !has_order(prog, &field.ty)
+        && let Some(record) = record
+        && let Some(field) = record.fields.iter().find(|field| field.name == *sort)
     {
-        return fail_help(
-            span,
-            format!("{sort} is {}, which has no order to sort by", show_type(&field.ty)),
-            "sort by a number, a time, an amount, a Text, a Bool, an Id, or a tag that holds nothing",
-        );
+        let used = Said::new(&view.of).used(&record.kinds);
+        let said = used.place(&field.ty);
+        if !has_order(prog, said) {
+            return fail_help(
+                span,
+                format!("{sort} is {}, which has no order to sort by", said.shown()),
+                "sort by a number, a time, an amount, a Text, a Bool, an Id, or a tag that holds nothing",
+            );
+        }
     }
     let (Some(where_), Some(_)) = (&flow.where_, record) else { return Ok(()) };
     let known = |n: &str| {
@@ -394,7 +399,7 @@ fn hidden_fields(screen: &ast::Screen, prog: &Program, span: &crate::errors::Spa
     for see in &screen.sees {
         let Some(view) = prog.view(see) else { return fail(span, format!("unknown view {see}")) };
         allowed.extend(view.fields.iter().cloned());
-        let Some(record) = prog.record(&view.of) else { continue };
+        let Some(record) = prog.record(&view.of.name) else { continue };
         for field in &record.fields {
             if !view.fields.contains(&field.name) {
                 hidden.insert(field.name.clone());
@@ -467,7 +472,7 @@ fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, windo
         );
     }
     let Some(view) = prog.view(&flow.view) else { return Ok(()) };
-    let Some(record) = prog.record(&view.of) else { return Ok(()) };
+    let Some(record) = prog.record(&view.of.name) else { return Ok(()) };
     let shown: HashSet<&str> =
         view.fields.iter().map(String::as_str).chain(view.lookups.iter().map(|lookup| lookup.name.as_str())).collect();
     let personal: HashSet<&str> =

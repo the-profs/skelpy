@@ -12,6 +12,8 @@
 use super::cases::miscounted;
 use super::control::control_kind;
 use super::expr::{is_database, second_statement};
+use super::given::{Given, Said};
+use super::growing::Turns;
 use super::library::{Method, Takes, asked, gives, is_asked, kinds_with, library};
 use super::personal::{personal_access, personal_of};
 use super::program::{Program, WindowName};
@@ -19,8 +21,8 @@ use super::pure::{comes_back, pure_reads, rounds};
 use super::replica::replica_record;
 use super::through::{leaving, picks};
 use super::types::{
-    ANY_SOURCE, KINDS, Marks, Ty, TyKind, Whose, each, fits, is_kind, join, mixed_source, show, show_marked,
-    unnumbered, unpersonal,
+    ANY_SOURCE, KINDS, Marks, Named, Ty, TyKind, Whose, alike, each, fits, is_kind, join, mixed_source, show,
+    show_marked, unnumbered, unpersonal,
 };
 use super::value_kind::type_of;
 use super::walk::{
@@ -31,10 +33,10 @@ use crate::errors::suggest::{did_you_mean, slip, slip_in_file};
 use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    self, Action, Aggregate, El, Expr, ExprKind, FUNCTION, Form, ItemKind, ModelKind, Param, Part, Path, Pattern,
-    SType, Source, Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
+    self, Action, Aggregate, Base, El, Expr, ExprKind, FUNCTION, Form, ItemKind, KindParam, ModelKind, Param, Part,
+    Path, Pattern, SType, Source, Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
 };
-use crate::syntax::show::{is_held, show_expr, show_tag, show_type, show_written};
+use crate::syntax::show::{is_held, show_expr, show_kinds, show_tag, show_type, show_written};
 use crate::text::own_name;
 use crate::value::Value;
 use crate::value::number::{DIGITS, NUMBERS, Number, ROUNDINGS, Width, an};
@@ -45,6 +47,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 mod lines;
+mod uses;
 
 fn number(kind: Number) -> Ty {
     Ty::of(TyKind::Number(kind))
@@ -68,7 +71,7 @@ fn duration() -> Ty {
     Ty::of(TyKind::Duration)
 }
 fn rec(name: &str) -> Ty {
-    Ty::of(TyKind::Rec(name.to_string()))
+    Ty::of(TyKind::Rec(Named::plain(name)))
 }
 
 // The kinds a row is ordered by, in `first ... by` and `min` and `max`.
@@ -145,7 +148,8 @@ fn is_literal(e: &Expr) -> bool {
             !values.is_empty() && values.into_iter().all(is_literal)
         }
         ExprKind::List(items) => items.iter().all(is_literal),
-        ExprKind::Tuple(items) => items.iter().any(is_literal),
+        ExprKind::Tuple(items) | ExprKind::Tag { args: items, .. } => items.iter().any(is_literal),
+        ExprKind::Record { fields, .. } => fields.iter().any(|field| is_literal(&field.value)),
         ExprKind::Entries(entries) => {
             entries.is_empty() || entries.iter().any(|(key, value)| is_literal(key) || is_literal(value))
         }
@@ -199,6 +203,22 @@ fn of_time(name: &str) -> bool {
     let one = name.strip_suffix('s').unwrap_or(name);
     UNITS.iter().any(|(unit, _)| *unit == name || *unit == one)
         || ["milli", "millisecond", "sec", "second", "minute", "h", "hr", "d", "week", "month"].contains(&one)
+}
+
+// What can be done with a value of a kind that a pure takes, which is any.
+fn any_kind(name: &str) -> String {
+    format!(
+        "{name} stands for any kind, and a value of any kind is kept, given, and compared with ==: take what only some \
+         kinds do as a function, by: pure({name}) -> Int"
+    )
+}
+
+// A record or an enum that takes kinds as one says them, `Page[Kind]`, and what stands there.
+fn kinds_to_say(name: &str, kinds: &[KindParam]) -> (String, String) {
+    match kinds {
+        [one] => (format!("{name}[Kind]"), format!("with a kind for its {}", one.name)),
+        kinds => (format!("{name}{}", show_kinds(kinds)), "with a kind for each".into()),
+    }
 }
 
 // What an operator of a kind of time and another kind says of how the other is written.
@@ -271,29 +291,26 @@ fn into_one(x: Number, y: Number) -> String {
     format!("both sides are of one kind: {}.of(...) or {}.of(...) gives a number in the other's", x.name(), y.name())
 }
 
-// Of the kinds of values written side by side, the one that takes them all: where two numbers are written, a `Float`,
+// Of the kinds of two values written side by side, the one that takes both: where two numbers are written, a `Float`,
 // then a `Decimal`, then an `Int`, wherever in the kinds they are. None when nothing takes both.
-fn widest(kinds: &[Ty]) -> Option<Ty> {
-    fn wide(a: &Ty, b: &Ty) -> Option<Ty> {
-        let rank = |kind: Number| match kind {
-            Number::Float => 2,
-            Number::Decimal => 1,
-            _ => 0,
-        };
-        match (&a.kind, &b.kind) {
-            (TyKind::Number(x), TyKind::Number(y)) => Some(if rank(*y) > rank(*x) { b.clone() } else { a.clone() }),
-            (TyKind::Opt(x), TyKind::Opt(y)) => wide(x, y).map(Ty::opt),
-            (TyKind::Opt(x), _) if !b.is_any() => wide(x, b).map(Ty::opt),
-            (_, TyKind::Opt(y)) if !a.is_any() => wide(a, y).map(Ty::opt),
-            (TyKind::List(_), TyKind::List(_))
-            | (TyKind::Tuple(_), TyKind::Tuple(_))
-            | (TyKind::Map(..), TyKind::Map(..))
-            | (TyKind::Result(..), TyKind::Result(..))
-            | (TyKind::Set(_), TyKind::Set(_))
-            | (TyKind::Func(..), TyKind::Func(..)) => each(a, b, wide),
-            _ => join(a, b),
-        }
+fn wide(a: &Ty, b: &Ty) -> Option<Ty> {
+    let rank = |kind: Number| match kind {
+        Number::Float => 2,
+        Number::Decimal => 1,
+        _ => 0,
+    };
+    match (&a.kind, &b.kind) {
+        (TyKind::Number(x), TyKind::Number(y)) => Some(if rank(*y) > rank(*x) { b.clone() } else { a.clone() }),
+        (TyKind::Opt(x), TyKind::Opt(y)) => wide(x, y).map(Ty::opt),
+        (TyKind::Opt(x), _) if !b.is_any() => wide(x, b).map(Ty::opt),
+        (_, TyKind::Opt(y)) if !a.is_any() => wide(a, y).map(Ty::opt),
+        _ if alike(a, b) => each(a, b, wide),
+        _ => join(a, b),
     }
+}
+
+// As `wide`, of the kinds of any number of them.
+fn widest(kinds: &[Ty]) -> Option<Ty> {
     let (first, rest) = kinds.split_first()?;
     rest.iter().try_fold(first.clone(), |all, next| wide(&all, next))
 }
@@ -410,8 +427,8 @@ impl Ctx<'_> {
 struct Notes {
     rec: HashMap<u32, Option<String>>,
     blank: HashMap<u32, Expr>,
-    // The fields read of what may be missing, each an Option of the field.
-    maybe: HashSet<u32>,
+    // The fields read of what may be missing.
+    base: HashMap<u32, Base>,
     // The values put where an Option of them is asked for, each with how many times `some` is written around it.
     lifted: HashMap<u32, u32>,
     // The value `some` was just written around, which is read next and has it already.
@@ -472,6 +489,9 @@ struct Checker<'a> {
     made_from: HashMap<String, Marks>,
     // The place among `rounds` of each pure.
     round_of: HashMap<&'a str, usize>,
+    // The pure being read, when one is, and what each gives the kinds that others take.
+    within: Option<&'a str>,
+    turns: Turns,
     // What each step of a migration made, by its place among the items.
     shapes: HashMap<usize, Option<Ordered<Ty>>>,
     types: HashMap<u32, Ty>,
@@ -552,6 +572,8 @@ impl<'a> Checker<'a> {
             lines: Lines::default(),
             asked: HashMap::new(),
             case_ifs: HashSet::new(),
+            within: None,
+            turns: Turns::default(),
             probing: false,
         }
     }
@@ -578,6 +600,9 @@ impl<'a> Checker<'a> {
         }
         for name in prog.pures.keys() {
             self.pure_marks(name);
+        }
+        if let Err(wrong) = self.turns.check() {
+            self.err(&wrong.span, wrong.reason, wrong.help);
         }
         for name in prog.effects.keys() {
             self.at = format!("effect {name}");
@@ -719,16 +744,16 @@ impl<'a> Checker<'a> {
     // A shared map is one value, locked, logged, and sent whole, and a row in one would be too: a window that reads one row
     // would be sent them all, past the view that says who reads a row and which of its fields.
     fn rows_kept(&mut self) {
-        fn holds_row(t: &Ty) -> Option<&str> {
+        fn holds_row(t: &Ty) -> Option<&Ty> {
             match &t.kind {
-                TyKind::Rec(name) => Some(name),
+                TyKind::Rec(_) => Some(t),
                 _ => t.holds().into_iter().find_map(holds_row),
             }
         }
         let prog = self.prog;
         for (name, at) in prog.shared.iter() {
             let Some(t) = self.shared.get(name).filter(|t| matches!(t.kind, TyKind::Map(..))) else { continue };
-            let Some(row) = holds_row(t).map(str::to_string) else { continue };
+            let Some(row) = holds_row(t).map(show) else { continue };
             self.err(
                 prog.span(*at),
                 format!("{name} is a map, which is one value, and {row} is a row: rows are kept in a List"),
@@ -755,6 +780,10 @@ impl<'a> Checker<'a> {
                     format!("shared {name}: Map[Text, Int] = [:], with the kinds of its keys and its values")
                 }
                 TyKind::Set(_) => format!("shared {name}: Set[Text] = Set.of([]), with the kind it holds"),
+                TyKind::Rec(of) | TyKind::Tag(Some(of)) => {
+                    let (whole, with) = kinds_to_say(&of.name, prog.kinds_of(&of.name));
+                    format!("shared {name}: {whole} = ..., {with}")
+                }
                 _ => format!("shared {name}: List[Row] = [], with the record of its rows"),
             };
             let why = if self.written.contains(name) {
@@ -863,7 +892,7 @@ impl<'a> Checker<'a> {
     // once, as the first to ask it takes it. The kind a pure or an effect gives is said where it is read, with what its
     // body gives (`bare_result`), and not by whatever reads it first.
     fn says_nothing(&mut self, ty: &SType) -> bool {
-        is_bare(ty)
+        is_bare(self.prog, ty)
             && !self.silent()
             && !self.result_places.contains(&place(&ty.span))
             && self.bare.insert(place(&ty.span))
@@ -873,15 +902,8 @@ impl<'a> Checker<'a> {
     #[allow(clippy::too_many_lines)]
     fn declared(&mut self, ty: &SType) -> Ty {
         if self.says_nothing(ty) {
-            self.err(
-                &ty.span,
-                format!("{0} says what it holds, {0}[...]", ty.name),
-                Some(match ty.name.as_str() {
-                    "Map" => "Map[Text, Int], with the kinds of its keys and of its values".into(),
-                    "Result" => "Result[Id, Text], with the kind it holds when it was done, and when it was not".into(),
-                    _ => format!("{}[Kind], with the kind it holds", ty.name),
-                }),
-            );
+            let (message, help) = self.bare_said(ty);
+            self.err(&ty.span, message, Some(help));
         }
         if let Some(kind) = Number::of(&ty.name) {
             return number(kind);
@@ -891,11 +913,27 @@ impl<'a> Checker<'a> {
             TUPLE | FUNCTION => ty.args.len(),
             "Map" | "Result" => 2,
             "Money" | "List" | "Option" | "Personal" | "Replica" | "Set" => 1,
-            _ => 0,
+            name => self.prog.kinds_of(name).len(),
         };
-        if !ty.args.is_empty() && ty.args.len() != takes && (takes > 0 || is_kind(&ty.name)) {
+        let known = |name: &str| {
+            let prog = self.prog;
+            let ours = prog.records.contains(name) || prog.enums.contains(name) || prog.messages.contains(name);
+            is_kind(name) || ours || ty.taken().is_some()
+        };
+        if !ty.args.is_empty() && ty.args.len() != takes && (takes > 0 || known(&ty.name)) {
             let (message, help) = match takes {
-                0 => (format!("{} holds no other kind, and is written alone", ty.name), ty.name.clone()),
+                0 => {
+                    let alone = ty.taken().unwrap_or(&ty.name);
+                    (format!("{alone} holds no other kind, and is written alone"), alone.to_string())
+                }
+                _ if !is_kind(&ty.name) => {
+                    let (name, kinds) = (&ty.name, self.prog.kinds_of(&ty.name));
+                    let word = if takes == 1 { "one kind".to_string() } else { format!("{takes} kinds") };
+                    (
+                        format!("{name} takes {word}, and is given {}", ty.args.len()),
+                        format!("{name}{}", show_kinds(kinds)),
+                    )
+                }
                 1 => (
                     format!("{0} holds one kind, {0}[...]", ty.name),
                     format!("{}[{}]", ty.name, show_type(&ty.args[0])),
@@ -972,13 +1010,21 @@ impl<'a> Checker<'a> {
             "secret" => return Ty::of(TyKind::Secret),
             _ => {}
         }
+        if let Some(name) = ty.taken() {
+            return Ty::of(TyKind::Taken(name.to_string()));
+        }
         let prog = self.prog;
+        let kinds = prog.kinds_of(&ty.name);
+        let used = |checker: &mut Self| {
+            let args = (0..kinds.len()).map(|at| ty.args.get(at).map_or_else(Ty::any, |arg| checker.declared(arg)));
+            Named { name: ty.name.clone(), args: args.collect() }
+        };
         if prog.enums.contains(&ty.name) {
-            return Ty::of(TyKind::Tag(Some(ty.name.clone())));
+            return Ty::of(TyKind::Tag(Some(used(self))));
         }
         // A message is the row it was made from, with the fields it lists.
         if prog.records.contains(&ty.name) || prog.messages.contains(&ty.name) {
-            return rec(&ty.name);
+            return Ty::of(TyKind::Rec(used(self)));
         }
         // The names other languages give two of the kinds, each of which is no name of ours.
         if ["i64", "f64"].contains(&ty.name.as_str())
@@ -990,8 +1036,52 @@ impl<'a> Checker<'a> {
         }
         let names =
             prog.records.keys().chain(prog.enums.keys()).chain(prog.messages.keys()).chain(KINDS).chain(NUMBERS);
-        self.err_name(&ty.span, format!("unknown type {}", ty.name), &ty.name, names);
+        let message = format!("unknown type {}", ty.name);
+        // `T` where nothing takes it.
+        if ty.name.len() == 1 && ty.args.is_empty() {
+            let name = &ty.name;
+            let help =
+                format!("a pure, a record, or an enum takes a kind by its name: pure first[{name}](all: List[{name}])");
+            self.err(&ty.span, message, Some(help));
+        } else {
+            self.err_name(&ty.span, message, &ty.name, names);
+        }
         Ty::any()
+    }
+
+    // What is wrong with a written kind that holds something and does not say what, and how it says it.
+    fn bare_said(&self, ty: &SType) -> (String, String) {
+        let name = &ty.name;
+        let help = match (name.as_str(), self.prog.kinds_of(name)) {
+            ("Map", _) => "Map[Text, Int], with the kinds of its keys and of its values".into(),
+            ("Result", _) => "Result[Id, Text], with the kind it holds when it was done, and when it was not".into(),
+            (_, []) => format!("{name}[Kind], with the kind it holds"),
+            (_, kinds) => {
+                let (whole, with) = kinds_to_say(name, kinds);
+                format!("{whole}, {with}")
+            }
+        };
+        (format!("{name} says what it holds, {name}[...]"), help)
+    }
+
+    // A row of a record, of which nothing else is known: any kind for each it takes.
+    fn unknown(&self, record: &str) -> Ty {
+        let args = vec![Ty::any(); self.prog.kinds_of(record).len()];
+        Ty::of(TyKind::Rec(Named { name: record.to_string(), args }))
+    }
+
+    // The kind of a place of a record or an enum, in the use of it that `of` is.
+    fn place_of(&mut self, of: &Named, ty: &SType) -> Ty {
+        let place = self.declared(ty);
+        Given::said(self.prog.kinds_of(&of.name), &of.args).put(&place, &Ty::any())
+    }
+
+    // The record a view or a message is of.
+    fn record_of(&mut self, of: &SType) -> Named {
+        match self.declared(of).kind {
+            TyKind::Rec(of) => of,
+            _ => Named::plain(&of.name),
+        }
     }
 
     // The kind of what a pure or a function is given or gives, or of what a `var` holds: a function's too.
@@ -1017,19 +1107,20 @@ impl<'a> Checker<'a> {
     // missing there, and a field that reaches only its owner, which is empty for the others, each as an Option.
     fn row_of(&mut self, view: &ast::View) -> Ty {
         let prog = self.prog;
+        let of = self.record_of(&view.of);
         if view.lookups.is_empty() && view.owned.is_empty() {
-            return rec(&view.of);
+            return Ty::of(TyKind::Rec(of));
         }
         if !self.dynamic.contains_key(&view.name) {
-            let record = prog.record(&view.of).expect("a record");
+            let record = prog.record(&of.name).expect("a record");
             let mut fields: Ordered<Ty> = Ordered::default();
             for field in &record.fields {
-                let t = self.declared(&field.ty);
+                let t = self.place_of(&of, &field.ty);
                 fields.insert(field.name.clone(), t);
             }
             for lookup in &view.lookups {
-                let found =
-                    replica_record(prog, &lookup.replica).and_then(|rows| self.field_type(&rows, &lookup.field));
+                let rows = replica_record(prog, &lookup.replica).map(|rows| self.record_of(rows));
+                let found = rows.and_then(|rows| self.field_type(&rows, &lookup.field));
                 let source = prog
                     .shared_of(&lookup.replica)
                     .and_then(|shared| shared.replica_of.clone())
@@ -1113,25 +1204,27 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn field_type(&mut self, record: &str, name: &str) -> Option<Ty> {
-        if let Some(built) = self.table(record) {
+    fn field_type(&mut self, of: &Named, name: &str) -> Option<Ty> {
+        if let Some(built) = self.table(&of.name) {
             return built.get(name).cloned();
         }
         let prog = self.prog;
-        let message = prog.message(record);
-        if message.is_some_and(|message| !message.fields.iter().any(|field| field == name)) {
-            return None;
+        if let Some(message) = prog.message(&of.name) {
+            let of = self.record_of(&message.of);
+            return message.fields.iter().any(|field| field == name).then(|| self.field_type(&of, name)).flatten();
         }
-        let of = message.map_or(record, |message| message.of.as_str());
-        let found = prog.record(of)?.fields.iter().find(|field| field.name == name)?;
-        Some(self.declared(&found.ty))
+        let found = prog.record(&of.name)?.fields.iter().find(|field| field.name == name)?;
+        Some(self.place_of(of, &found.ty))
     }
 
-    // The kinds a tag holds; none when no enum has it.
-    fn held_by(&mut self, tag: &str) -> Option<Vec<Ty>> {
+    // The kinds a tag holds, in the use of its enum that `of` is when it is known; none when no enum has it.
+    fn held_by(&mut self, tag: &str, of: Option<&Named>) -> Option<Vec<Ty>> {
         let prog = self.prog;
-        let holds = &prog.enum_of(prog.tags.get(tag)?)?.tag(tag)?.holds;
-        Some(holds.iter().map(|ty| self.declared(ty)).collect())
+        let one = prog.tags.get(tag)?;
+        let open = Named::plain(one);
+        let of = of.filter(|of| of.name == *one).unwrap_or(&open);
+        let holds = &prog.enum_of(one)?.tag(tag)?.holds;
+        Some(holds.iter().map(|ty| self.place_of(of, ty)).collect())
     }
 
     // Whether a value of a kind may be a key of a map and in a set (`value::key`): what a tag holds is to be one too.
@@ -1149,11 +1242,11 @@ impl<'a> Checker<'a> {
             | TyKind::Bytes
             | TyKind::Tag(None) => true,
             TyKind::Tuple(all) => all.iter().all(|of| self.is_key(of, met)),
-            TyKind::Tag(Some(name)) => {
+            TyKind::Tag(Some(of)) => {
                 let prog = self.prog;
-                let held = prog.enum_of(name).filter(|_| met.insert(name.clone()));
+                let held = prog.enum_of(&of.name).filter(|_| met.insert(show(&Ty::of(TyKind::Tag(Some(of.clone()))))));
                 held.into_iter().flat_map(|one| &one.tags).flat_map(|tag| &tag.holds).all(|ty| {
-                    let of = self.declared(ty);
+                    let of = self.place_of(of, ty);
                     self.is_key(&of, met)
                 })
             }
@@ -1180,10 +1273,11 @@ impl<'a> Checker<'a> {
         for name in prog.flows.keys() {
             let flow = prog.flow(name).expect("a flow");
             if let Some(view) = prog.view(&flow.view)
-                && prog.records.contains(&view.of)
+                && prog.records.contains(&view.of.name)
             {
                 let span = prog.span(*prog.flows.get(name).expect("a flow")).clone();
-                self.learn(&flow.collection, &rec(&view.of), &span);
+                let row = self.declared(&view.of);
+                self.learn(&flow.collection, &row, &span);
             }
         }
         let bodies = prog.effects.keys().map(|name| &prog.effect(name).expect("an effect").body).chain(
@@ -1197,7 +1291,8 @@ impl<'a> Checker<'a> {
             collect_writes(body, prog, &mut writes);
         }
         for (root, record, span) in writes {
-            self.learn(&root, &rec(&record), &span);
+            let row = self.unknown(&record);
+            self.learn(&root, &row, &span);
         }
         for name in prog.shared.keys() {
             let Some(of) = &prog.shared_of(name).expect("a shared").replica_of else { continue };
@@ -1311,11 +1406,12 @@ impl<'a> Checker<'a> {
     }
 
     // A row's own fields, which a view's or a message's `allow` names.
-    fn row_scope(&mut self, record: &str) -> Scope<'static> {
+    fn row_scope(&mut self, of: &SType) -> Scope<'static> {
         let mut scope = self.globals();
-        if let Some(record) = self.prog.record(record) {
+        let of = self.record_of(of);
+        if let Some(record) = self.prog.record(&of.name) {
             for field in &record.fields {
-                let t = self.row_field(field);
+                let t = self.row_field(&of, field);
                 scope.set(field.name.clone(), t);
             }
         }
@@ -1323,8 +1419,8 @@ impl<'a> Checker<'a> {
     }
 
     // A field of a row as a name: a personal one is its person's, someone the row does not say is the caller.
-    fn row_field(&mut self, field: &ast::Field) -> Ty {
-        let t = self.declared(&field.ty);
+    fn row_field(&mut self, of: &Named, field: &ast::Field) -> Ty {
+        let t = self.place_of(of, &field.ty);
         if field.personal.is_some() { t.personal(Whose::Other) } else { t }
     }
 
@@ -1545,13 +1641,15 @@ impl<'a> Checker<'a> {
     fn flow(&mut self, flow: &'a ast::Flow) {
         let prog = self.prog;
         let Some(where_) = &flow.where_ else { return };
-        let record = prog.view(&flow.view).and_then(|view| prog.record(&view.of));
         let mut scope = self.param_scope(&flow.params, self.globals());
-        if let Some(record) = record {
+        if let Some(view) = prog.view(&flow.view)
+            && let Some(record) = prog.record(&view.of.name)
+        {
+            let of = self.record_of(&view.of);
             // A row's own fields are what the condition names. The caller and the parameters stay what they are.
             for field in &record.fields {
                 if field.name != "caller" && !flow.params.iter().any(|param| param.name == field.name) {
-                    let t = self.row_field(field);
+                    let t = self.row_field(&of, field);
                     scope.set(field.name.clone(), t);
                 }
             }
@@ -1564,12 +1662,14 @@ impl<'a> Checker<'a> {
         // the caller, the clock, a secret, is given to it as an argument.
         let mut scope = self.params_in(&pure.params, self.state(), true);
         let want = self.taken(&pure.ret);
+        let around = self.within.replace(&pure.name);
         self.gives = Some(Gives { name: pure.name.clone(), kind: Wanted::Said(want.clone()), effect: false });
         self.ask(&pure.body, &want);
         let got = self.expr(&pure.body, &mut scope);
         self.gives = None;
         let got = self.given(&pure.name, &pure.body, got, &want);
         self.bare_result(&pure.ret, Some(&got));
+        self.within = around;
     }
 
     // What a pure's body is made from, the pure typed first when it has not been, with those it calls back.
@@ -1665,13 +1765,13 @@ impl<'a> Checker<'a> {
     // where the pure or the effect is read, and never by a call that reads the result first.
     fn bare_result(&mut self, ret: &SType, got: Option<&Ty>) {
         let mut places = Vec::new();
-        bare_places(ret, got, &mut places);
+        bare_places(self.prog, ret, got, &mut places);
         if places.is_empty() || self.silent() || !self.bare.insert(place(&ret.span)) {
             return;
         }
-        let whole = filled(ret, got).map(|ret| show_type(&ret));
+        let whole = filled(self.prog, ret, got).map(|ret| show_type(&ret));
         for (written, known) in places {
-            let message = format!("{0} says what it holds, {0}[...]", written.name);
+            let (message, says) = self.bare_said(written);
             match known {
                 Some(known) => {
                     let shown = show(&known);
@@ -1684,9 +1784,7 @@ impl<'a> Checker<'a> {
                     }];
                     self.err_edit(&written.span, message, Some(help), replace);
                 }
-                None => {
-                    self.err(&written.span, message, Some(format!("{}[Kind], with the kind it holds", written.name)));
-                }
+                None => self.err(&written.span, message, Some(says)),
             }
         }
     }
@@ -1722,7 +1820,11 @@ impl<'a> Checker<'a> {
         let got = self.expr(&item.body, &mut scope);
         self.migrating = false;
         self.step_said(index, item);
-        if !fits(&got, &rec(&item.record)) {
+        // The row it makes is of the kinds the row it reads was of.
+        let kinds = self.prog.kinds_of(&item.record).iter().map(|kind| Ty::of(TyKind::Taken(kind.name.clone())));
+        let want = Ty::of(TyKind::Rec(Named { name: item.record.clone(), args: kinds.collect() }));
+        let got = self.settle(&item.body, got, &want);
+        if !fits(&got, &want) {
             self.err(
                 &item.body.span,
                 format!("a migration of {0} makes {0}, found {1}", item.record, show(&got)),
@@ -2145,12 +2247,13 @@ impl<'a> Checker<'a> {
                 if names.is_empty() {
                     return;
                 }
-                let Some(of) = self.types.get(&a.id) else { return };
-                let marks = all_marks(of);
+                let Some(of) = self.types.get(&a.id).cloned() else { return };
+                let marks = all_marks(&of);
                 // What is no tag of the enum holds nothing known, which was said where it is asked.
-                let is = matches!(&of.kind, TyKind::Opt(of) if matches!(of.kind, TyKind::Tag(_)))
-                    || matches!(of.kind, TyKind::Tag(_));
-                let held = if is { self.held_by(tag).unwrap_or_default() } else { Vec::new() };
+                let held = match within(&of) {
+                    TyKind::Tag(of) => self.held_by(tag, of.as_ref()).unwrap_or_default(),
+                    _ => Vec::new(),
+                };
                 for (at, name) in names.iter().enumerate().filter(|(_, name)| !name.is_empty()) {
                     scope.set(name.clone(), held.get(at).map_or_else(Ty::any, |of| of.with_marks([&marks])));
                 }
@@ -2232,7 +2335,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Step::Field { name, at, .. } => {
-                    self.found.step_rec.insert(place_of(step), field_record(&t));
+                    self.found.step_rec.insert(place_of(step), field_record(&t).map(|of| of.name.clone()));
                     t = self.field_of(&t, name, at.as_ref().unwrap_or(span));
                 }
             }
@@ -2429,7 +2532,7 @@ impl<'a> Checker<'a> {
                 | TyKind::Bytes
                 | TyKind::Tag(None) => true,
                 // One that holds values is no one value.
-                TyKind::Tag(Some(name)) => prog.is_plain(name),
+                TyKind::Tag(Some(of)) => prog.is_plain(&of.name),
                 TyKind::Opt(of) => takes(prog, of),
                 _ => false,
             }
@@ -2449,21 +2552,29 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // Whether a call gives as many arguments as it takes; what it gives is read when it does not, and that is said.
+    fn as_many(&mut self, name: &str, takes: usize, args: &'a [Expr], scope: &mut Scope, span: &Span) -> bool {
+        if args.len() == takes {
+            return true;
+        }
+        for arg in args {
+            self.ask(arg, &Ty::any());
+            self.expr(arg, scope);
+        }
+        let word = if takes == 1 { "argument" } else { "arguments" };
+        self.err(span, format!("{name} takes {takes} {word}, found {}", args.len()), None);
+        false
+    }
+
     fn call_args(&mut self, name: &str, all: &[Param], args: &'a [Expr], scope: &mut Scope, span: &Span) {
         // A secret parameter is given by the server, so a call does not pass it.
         let params: Vec<&Param> = all.iter().filter(|param| !param.secret).collect();
-        if args.len() != params.len() {
-            for arg in args {
-                self.ask(arg, &Ty::any());
-                self.expr(arg, scope);
-            }
-            let word = if params.len() == 1 { "argument" } else { "arguments" };
-            self.err(span, format!("{name} takes {} {word}, found {}", params.len(), args.len()), None);
+        if !self.as_many(name, params.len(), args, scope, span) {
             return;
         }
         let effect = self.prog.effects.contains(name);
         for (param, arg) in params.into_iter().zip(args) {
-            let want = if effect { self.declared(&param.ty) } else { self.taken(&param.ty) };
+            let want = self.declared(&param.ty);
             self.ask(arg, &want);
             let got = self.expr(arg, scope);
             let got = self.settle(arg, got, &want);
@@ -2533,14 +2644,18 @@ fn describe(path: &Path) -> String {
     out
 }
 
+// The kind of a value, or of the one there is when it may be missing.
+fn within(t: &Ty) -> &TyKind {
+    match &t.kind {
+        TyKind::Opt(of) => &of.kind,
+        kind => kind,
+    }
+}
+
 // The record that a field is read from, kept on the field so that whether it is personal is a fact of that record.
-fn field_record(t: &Ty) -> Option<String> {
-    let inner = match &t.kind {
-        TyKind::Opt(of) => of,
-        _ => t,
-    };
-    match &inner.kind {
-        TyKind::Rec(name) => Some(name.clone()),
+fn field_record(t: &Ty) -> Option<&Named> {
+    match within(t) {
+        TyKind::Rec(of) => Some(of),
         _ => None,
     }
 }
@@ -2565,6 +2680,7 @@ impl<'a> Checker<'a> {
             for (field, marks) in fields.iter().zip(&mut from) {
                 if personal_of(prog, Some(name), &field.name) == Some(true) {
                     marks.personal = None;
+                    marks.wholes.clear();
                 }
             }
         }
@@ -2601,9 +2717,9 @@ impl<'a> Checker<'a> {
                 format!("{} is one of two, and a text shows a value", show(&t)),
                 Some("match it, and show what each holds".into()),
             ),
-            TyKind::Tag(Some(name)) if !self.prog.is_plain(name) => self.err(
+            TyKind::Tag(Some(of)) if !self.prog.is_plain(&of.name) => self.err(
                 &e.span,
-                format!("{name} may hold others, and a text shows a value"),
+                format!("{} may hold others, and a text shows a value", of.name),
                 Some("match it, and show what each holds".into()),
             ),
             TyKind::List(_) | TyKind::Rec(_) | TyKind::Map(..) | TyKind::Set(_) | TyKind::Tuple(_) => {
@@ -2615,6 +2731,11 @@ impl<'a> Checker<'a> {
                 &e.span,
                 format!("a text shows a value, and this is {}", show(&t)),
                 Some("call it, and show what it gives".into()),
+            ),
+            TyKind::Taken(kind) => self.err(
+                &e.span,
+                format!("a text shows a value, and {kind} may be a kind that is none, as a List is"),
+                Some(format!("ask the caller for its words, as a function: pure({kind}) -> Text")),
             ),
             TyKind::Secret => self.err(&e.span, "a secret is never shown", None),
             _ => {}
@@ -2774,29 +2895,30 @@ impl<'a> Checker<'a> {
             ExprKind::Binop { op, a, b } => self.binop(e, op, a, b, scope),
             ExprKind::Field { a, name, at, .. } => {
                 let base = self.expr(a, scope);
-                let record = field_record(&base);
+                let of = field_record(&base);
+                let record = of.map(|of| of.name.clone());
                 self.found.rec.insert(e.id, record.clone());
                 let t = self.field_of(&base, name, at.as_ref().unwrap_or(&e.span));
                 // A personal field may be forgotten, and is then read as the empty value of its kind.
                 let personal = record.as_deref().and_then(|record| prog.record(record)).is_some_and(|record| {
                     record.fields.iter().any(|field| field.name == *name && field.personal.is_some())
                 });
-                // The field of what may be missing is an Option of it, but for a field that is one already.
-                let maybe = matches!(base.kind, TyKind::Opt(_)) && !self.asserting;
-                let field = match (&base.kind, &record) {
-                    (TyKind::Opt(_), Some(record)) => self.field_type(record, name),
+                let field = match (&base.kind, of) {
+                    (TyKind::Opt(_), Some(of)) => self.field_type(of, name),
                     (TyKind::Opt(of), None) => match &of.kind {
                         TyKind::Tuple(all) => name.parse::<usize>().ok().and_then(|at| all.get(at)).cloned(),
                         _ => None,
                     },
                     _ => None,
                 };
-                let maybe = maybe && !matches!(&field, Some(Ty { kind: TyKind::Opt(_), .. }));
-                if maybe {
-                    self.found.maybe.insert(e.id);
-                } else {
-                    self.found.maybe.remove(&e.id);
-                }
+                // The field of what may be missing is an Option of it, but for a field that is one already.
+                let there = match (&base.kind, &field) {
+                    (TyKind::Opt(_), _) if self.asserting => Base::Must,
+                    (TyKind::Opt(_), Some(Ty { kind: TyKind::Opt(_), .. })) => Base::There,
+                    (TyKind::Opt(_), _) => Base::Maybe,
+                    _ => Base::There,
+                };
+                self.found.base.insert(e.id, there);
                 if personal && let Some(blank) = blank_of(field.as_ref().unwrap_or(&t), &e.span) {
                     self.found.blank.insert(e.id, blank);
                 }
@@ -3114,7 +3236,8 @@ impl<'a> Checker<'a> {
                 let (reason, _) = miscounted(n, 0, tag.holds.len()).expect("a tag that holds values");
                 self.err(&e.span, reason, Some(show_tag(tag)));
             }
-            return Ty::of(TyKind::Tag(Some(of.clone())));
+            let args = vec![Ty::any(); prog.kinds_of(of).len()];
+            return Ty::of(TyKind::Tag(Some(Named { name: of.clone(), args })));
         }
         if n == "Id" {
             return Ty::any();
@@ -3188,12 +3311,13 @@ impl<'a> Checker<'a> {
                 let inner = self.field_of(of, name, span);
                 if self.asserting || matches!(inner.kind, TyKind::Opt(_)) { inner } else { Ty::opt(inner) }
             }
-            TyKind::Rec(record) => {
-                if let Some(found) = self.field_type(record, name) {
+            TyKind::Rec(of) => {
+                if let Some(found) = self.field_type(of, name) {
                     return found;
                 }
-                let fields = self.fields_of(record);
-                self.err_name(span, format!("{record} has no field {name}"), name, fields.iter().map(String::as_str));
+                let fields = self.fields_of(&of.name);
+                let message = format!("{} has no field {name}", of.name);
+                self.err_name(span, message, name, fields.iter().map(String::as_str));
                 Ty::any()
             }
             TyKind::Tuple(all) => {
@@ -3210,6 +3334,7 @@ impl<'a> Checker<'a> {
                         "a length of time is a whole number and its unit, one of {}, and one of an Int n is n * 1.min",
                         UNITS.map(|(unit, _)| unit).join(", ")
                     )),
+                    TyKind::Taken(kind) => Some(any_kind(kind)),
                     _ => None,
                 };
                 self.err(span, format!("{} has no field {name}", show(t)), help);
@@ -3369,11 +3494,7 @@ impl<'a> Checker<'a> {
                 self.err(&e.span, format!("cannot compare {} with {}", show(&a), show(&b)), help);
             }
             // Two values compared whole are compared in all they hold, a personal field too.
-            return if carries_personal(prog, &a) || carries_personal(prog, &b) {
-                boolean().personal(Whose::Other)
-            } else {
-                boolean()
-            };
+            return boolean().with_marks([&compared(prog, &a), &compared(prog, &b)]);
         }
         if a.is_any() || b.is_any() {
             // The other side says what the result is, as far as it can.
@@ -3406,6 +3527,7 @@ impl<'a> Checker<'a> {
             }
             let help = match (ka, kb) {
                 (TyKind::Number(kind), TyKind::Number(other)) => Some(into_one(*kind, *other)),
+                (TyKind::Taken(kind), _) | (_, TyKind::Taken(kind)) => Some(any_kind(kind)),
                 _ => time_help(ka, kb),
             };
             self.err(&e.span, format!("cannot order {} and {}", show(&a), show(&b)), help);
@@ -3482,6 +3604,7 @@ impl<'a> Checker<'a> {
             (TyKind::Money(_), TyKind::Number(Number::Float)) | (TyKind::Number(Number::Float), TyKind::Money(_)) => {
                 Some("an amount is exact and a Float is not: a rate is a Decimal, a.times(rate, \"half_even\")".into())
             }
+            (TyKind::Taken(kind), _) | (_, TyKind::Taken(kind)) => Some(any_kind(kind)),
             _ => time_help(ka, kb),
         };
         self.err(&e.span, format!("cannot {op} {} and {}", show(&a), show(&b)), help);
@@ -3571,6 +3694,9 @@ impl<'a> Checker<'a> {
                 | ExprKind::List(_)
                 | ExprKind::Tuple(_)
                 | ExprKind::Entries(_)
+                | ExprKind::Tag { .. }
+                | ExprKind::Record { .. }
+                | ExprKind::Call { .. }
                 | ExprKind::If { .. }
                 | ExprKind::Match(_)
                 | ExprKind::Block(_)
@@ -3635,6 +3761,10 @@ impl<'a> Checker<'a> {
                     (keys, values) = (k, v);
                 }
                 TyKind::Map(Box::new(keys), Box::new(values))
+            }
+            (ExprKind::Tag { .. } | ExprKind::Record { .. } | ExprKind::Call { .. }, _) => {
+                let Some(kind) = self.settled_use(e, want) else { return got };
+                kind
             }
             // What a map or a set is made of, of the kind it is to hold.
             (ExprKind::Method { args, .. }, TyKind::Map(..) | TyKind::Set(_)) => {
@@ -3744,7 +3874,7 @@ impl<'a> Checker<'a> {
         let t = self.expr(row, scope);
         let Some(found) = found else { return boolean() };
         let of = own_name(&found.record);
-        if !fits(&t, &id()) && t.kind != TyKind::Rec(found.record.clone()) {
+        if !fits(&t, &id()) && !matches!(&t.kind, TyKind::Rec(of) if of.name == found.record) {
             let mut lower = of.chars();
             let lower: String = lower.next().map(|c| c.to_lowercase().chain(lower).collect()).unwrap_or_default();
             let short = own_name(relation);
@@ -3792,17 +3922,14 @@ impl<'a> Checker<'a> {
         if let Pattern::Tag(name, names) = pattern {
             let of = self.prog.tags.get(name);
             // A tag alone asks which it is, whatever it holds.
-            let holds = if names.is_empty() { None } else { self.held_by(name) };
+            let holds = if names.is_empty() { None } else { self.held_by(name, None) };
             if let Some((reason, help)) = holds.and_then(|holds| miscounted(name, names.len(), holds.len())) {
                 self.err(&e.span, reason, Some(format!("is {help}")));
             }
-            let inner = match &subject.kind {
-                TyKind::Opt(of) => of,
-                _ => &subject,
-            };
-            match &inner.kind {
-                TyKind::Tag(Some(tag)) if of.is_some_and(|of| of != tag) => {
-                    self.err(&e.span, format!("{name} is a tag of {}, and this is {tag}", of.expect("an enum")), None);
+            match within(&subject) {
+                TyKind::Tag(Some(tag)) if of.is_some_and(|of| *of != tag.name) => {
+                    let of = of.expect("an enum");
+                    self.err(&e.span, format!("{name} is a tag of {of}, and this is {}", tag.name), None);
                 }
                 TyKind::Any | TyKind::Tag(_) => {}
                 _ => self.err(&e.span, format!("{} is not a tag", show(&subject)), None),
@@ -3835,32 +3962,6 @@ impl<'a> Checker<'a> {
             self.err(at.as_ref().unwrap_or(span), reason, help);
         }
         fit
-    }
-
-    // `Rect(3.0, 4.0)`: a tag with a value of each kind it holds. It holds what they came from, so it is a person's, or a
-    // copy, when one of them is.
-    fn tag(&mut self, e: &'a Expr, name: &str, args: &'a [Expr], scope: &mut Scope) -> Ty {
-        let prog = self.prog;
-        let of = prog.tags.get(name).expect("a tag, as the linker found it");
-        let holds = self.held_by(name).unwrap_or_default();
-        let mut marks = Marks::default();
-        for (at, arg) in args.iter().enumerate() {
-            let got = self.expr(arg, scope);
-            let Some(want) = holds.get(at) else { continue };
-            let got = self.settle(arg, got, want);
-            if !fits(&got, want) {
-                let message = format!("{name} holds {}, found {}", show(want), show(&got));
-                self.err(&arg.span, message, turned(&got, want));
-            }
-            marks.add(&all_marks(&got));
-        }
-        // One that holds nothing is a name, and is not called.
-        let said = if holds.is_empty() { 1 } else { args.len() };
-        if let Some((reason, _)) = miscounted(name, said, holds.len()) {
-            let tag = prog.enum_of(of).and_then(|one| one.tag(name)).expect("a tag of its enum");
-            self.err(&e.span, reason, Some(show_tag(tag)));
-        }
-        Ty { kind: TyKind::Tag(Some(of.clone())), marks }
     }
 
     // What `value?` gives: what an Option or a Result holds. When it holds none, the pure or the effect it is in ends
@@ -3936,54 +4037,6 @@ impl<'a> Checker<'a> {
         held
     }
 
-    fn record(&mut self, e: &'a Expr, name: &str, fields: &'a [ast::FieldValue], scope: &mut Scope) -> Ty {
-        let prog = self.prog;
-        let Some(record) = prog.record(name) else {
-            for field in fields {
-                self.expr(&field.value, scope);
-            }
-            self.err_name(&e.span, format!("unknown record {name}"), name, prog.records.keys());
-            return Ty::any();
-        };
-        let mut seen: HashSet<&str> = HashSet::new();
-        for field in fields {
-            let got = self.expr(&field.value, scope);
-            let Some(declared) = record.fields.iter().find(|item| item.name == field.name) else {
-                let names: Vec<&str> = record.fields.iter().map(|item| item.name.as_str()).collect();
-                self.err_name(
-                    field.at.as_ref().unwrap_or(&field.value.span),
-                    format!("{name} has no field {}", field.name),
-                    &field.name,
-                    names,
-                );
-                continue;
-            };
-            if !seen.insert(&field.name) {
-                self.err(&field.value.span, format!("{} is given twice", field.name), None);
-            }
-            let want = self.declared(&declared.ty);
-            let got = self.settle(&field.value, got, &want);
-            if !fits(&got, &want) {
-                self.err(
-                    &field.value.span,
-                    format!("{} of {name} is {}, found {}", field.name, show(&want), show(&got)),
-                    turned(&got, &want),
-                );
-            }
-        }
-        // A migration carries the field the compiler adds, the organisation of a row, from the row before.
-        let missing: Vec<&str> = record
-            .fields
-            .iter()
-            .filter(|field| !(seen.contains(field.name.as_str()) || field.implicit && self.migrating))
-            .map(|field| field.name.as_str())
-            .collect();
-        if !missing.is_empty() {
-            self.err(&e.span, format!("{name} needs {}", missing.join(", ")), None);
-        }
-        rec(name)
-    }
-
     fn call(&mut self, e: &'a Expr, name: &str, args: &'a [Expr], in_: Option<&'a Expr>, scope: &mut Scope) -> Ty {
         let prog = self.prog;
         self.organisation(in_, scope);
@@ -3991,16 +4044,11 @@ impl<'a> Checker<'a> {
             let given: Vec<Ty> = args.iter().map(|arg| self.expr(arg, scope)).collect();
             if let [one] = given.as_slice() {
                 // A row that may be missing is what an index gives, and the message is made of it when it is there.
-                let row = match &one.kind {
-                    TyKind::Opt(of) => of,
-                    _ => one,
-                };
-                if !fits(row, &rec(&message.of)) {
-                    self.err(
-                        &args[0].span,
-                        format!("message {name} is made from {}, found {}", message.of, show(one)),
-                        None,
-                    );
+                let row = Ty::of(within(one).clone());
+                let want = self.declared(&message.of);
+                if !fits(&row, &want) {
+                    let message = format!("message {name} is made from {}, found {}", show(&want), show(one));
+                    self.err(&args[0].span, message, None);
                 }
             }
             return rec(name);
@@ -4065,24 +4113,20 @@ impl<'a> Checker<'a> {
         }
         self.pure_call(name, args, scope, &e.span)
     }
+}
 
-    fn pure_call(&mut self, name: &str, args: &'a [Expr], scope: &mut Scope, span: &Span) -> Ty {
-        let prog = self.prog;
-        let Some(pure) = prog.pure(name) else {
-            for arg in args {
-                self.ask(arg, &Ty::any());
-                self.expr(arg, scope);
-            }
-            if let Some(help) = foreign::method(name) {
-                self.err(span, format!("unknown pure {name}"), Some(help.into()));
-                return Ty::any();
-            }
-            self.err_name(span, format!("unknown pure {name}"), name, prog.pures.keys());
-            return Ty::any();
-        };
-        self.call_args(name, &pure.params, args, scope, span);
-        self.taken(&pure.ret)
+// What a value made by comparing one of this kind whole came from: a person's data when it holds some, and when a kind
+// taken by the pure around it does, which each call of the pure knows.
+fn compared(prog: &Program, t: &Ty) -> Marks {
+    fn taken(t: &Ty, out: &mut BTreeSet<String>) {
+        if let TyKind::Taken(name) = &t.kind {
+            out.insert(name.clone());
+        }
+        t.holds().into_iter().for_each(|of| taken(of, out));
     }
+    let mut out = Marks { personal: carries_personal(prog, t).then_some(Whose::Other), ..Marks::default() };
+    taken(t, &mut out.wholes);
+    out
 }
 
 /// Whether a value of this kind holds a personal field somewhere inside it.
@@ -4112,7 +4156,7 @@ impl<'a> Checker<'a> {
         let answer = |checker: &mut Self| match kind {
             None => text(),
             Some(kind) => {
-                checker.answer_kind(kind, &mut HashSet::new());
+                checker.answer_kind(Said::new(kind), &mut HashSet::new());
                 checker.declared(kind)
             }
         };
@@ -4161,45 +4205,35 @@ impl<'a> Checker<'a> {
 
     // A kind an answer of JSON is read as: what a value holds, a record of such kinds, or a list, an Option, a Result, a
     // set, a map, or a tuple of them.
-    fn answer_kind(&mut self, kind: &SType, seen: &mut HashSet<String>) {
+    fn answer_kind(&mut self, said: Said, seen: &mut HashSet<String>) {
+        let kind = said.ty;
         if ["Option", "Result", "List", "Set", "Map", TUPLE].contains(&kind.name.as_str()) && !kind.args.is_empty() {
-            for arg in &kind.args {
-                self.answer_kind(arg, seen);
-            }
+            said.args().for_each(|arg| self.answer_kind(arg, seen));
             return;
         }
         let prog = self.prog;
         if Number::of(&kind.name).is_some() || COLUMN_KINDS.contains(&kind.name.as_str()) || kind.name == "Zoned" {
             return;
         }
-        if prog.enums.contains(&kind.name) {
-            if seen.insert(kind.name.clone()) {
-                prog.parts_of(&kind.name).for_each(|held| self.answer_kind(held, seen));
-            }
-            return;
-        }
-        let Some(record) = prog.record(&kind.name) else {
+        if !prog.enums.contains(&kind.name) && !prog.records.contains(&kind.name) {
             self.err(
                 &kind.span,
                 format!("an answer is read as a record, a list, an Option, or a value, and {} is not one", kind.name),
                 None,
             );
-            return;
-        };
-        if !seen.insert(record.name.clone()) {
-            return;
-        }
-        for field in &record.fields {
-            self.answer_kind(&field.ty, seen);
+        } else if seen.insert(said.shown()) {
+            let used = said.used(prog.kinds_of(&kind.name));
+            prog.parts_of(&kind.name).for_each(|held| self.answer_kind(used.place(held), seen));
         }
     }
 
     // The kind of a query's rows: a record whose fields a column can hold, each an Int, a Text, a Bool, an amount, an
     // Id, a Time, a tag of an enum, or an Option of one. Each row is checked against it when it comes.
     fn query_row(&mut self, kind: &SType) -> Ty {
-        fn column(prog: &Program, ty: &SType) -> bool {
+        fn column(prog: &Program, said: Said) -> bool {
+            let ty = said.ty;
             if ty.name == "Option" {
-                return ty.args.first().is_some_and(|arg| arg.name != "Option" && column(prog, arg));
+                return said.args().next().is_some_and(|arg| arg.ty.name != "Option" && column(prog, arg));
             }
             Number::of(&ty.name).is_some() || COLUMN_KINDS.contains(&ty.name.as_str()) || prog.is_plain(&ty.name)
         }
@@ -4212,8 +4246,9 @@ impl<'a> Checker<'a> {
             );
             return Ty::any();
         };
+        let used = Said::new(kind).used(&record.kinds);
         for field in &record.fields {
-            if !column(prog, &field.ty) {
+            if !column(prog, used.place(&field.ty)) {
                 self.err(
                     &kind.span,
                     format!("{} of {} cannot be a column of a row", field.name, record.name),
@@ -4499,7 +4534,7 @@ impl<'a> Checker<'a> {
             return boolean();
         }
         // How many times the history of a test has a name.
-        if name == "of" && (t.is_any() || t.kind == TyKind::Rec("History".into())) {
+        if name == "of" && (t.is_any() || t == rec("History")) {
             return int();
         }
         if name == "short" {
@@ -4547,7 +4582,8 @@ impl<'a> Checker<'a> {
         // What another language names so is said with what is written here.
         let ours = foreign::method(name).filter(|_| !names.contains(&name.as_str()));
         if names.is_empty() {
-            self.err(&e.span, format!("{shown} has no methods"), ours.map(str::to_string));
+            let help = if let TyKind::Taken(kind) = &t.kind { Some(any_kind(kind)) } else { ours.map(str::to_string) };
+            self.err(&e.span, format!("{shown} has no methods"), help);
         } else if near.replace.is_empty() {
             let mut has = format!("the methods of {shown} are {}", names.join(", "));
             if !others.is_empty() {
@@ -4625,7 +4661,7 @@ impl<'a> Checker<'a> {
             let flow = prog.flow(name).expect("a flow");
             let marks = self.marks_of(&flow.collection);
             let row = match prog.view(&flow.view) {
-                Some(view) if prog.records.contains(&view.of) => self.row_of(view),
+                Some(view) if prog.records.contains(&view.of.name) => self.row_of(view),
                 _ => Ty::any(),
             };
             scope.set(name, Ty::list(row.with_marks([&marks])).with_marks([&marks]));
@@ -5078,8 +5114,8 @@ fn note(e: &mut Expr, notes: &mut Notes, types: &mut HashMap<u32, Ty>) {
         }
         return;
     }
-    if let ExprKind::Field { rec, blank, maybe, .. } = &mut e.kind {
-        *maybe = notes.maybe.contains(&id);
+    if let ExprKind::Field { rec, blank, base, .. } = &mut e.kind {
+        *base = notes.base.get(&id).copied().unwrap_or(Base::There);
         if let Some(found) = notes.rec.get(&id) {
             rec.clone_from(found);
         }
@@ -5121,13 +5157,13 @@ enum Before {
 
 // What the program's kinds are made of, for the cases of a `match`.
 impl super::cases::Kinds for Checker<'_> {
-    fn field(&mut self, record: &str, name: &str) -> Option<Ty> {
-        let known = self.prog.record(record)?.fields.iter().any(|one| one.name == name);
-        known.then(|| self.field_type(record, name).unwrap_or_else(Ty::any))
+    fn field(&mut self, of: &Named, name: &str) -> Option<Ty> {
+        let known = self.prog.record(&of.name)?.fields.iter().any(|one| one.name == name);
+        known.then(|| self.field_type(of, name).unwrap_or_else(Ty::any))
     }
 
-    fn held(&mut self, tag: &str) -> Option<Vec<Ty>> {
-        self.held_by(tag)
+    fn held(&mut self, tag: &str, of: Option<&Named>) -> Option<Vec<Ty>> {
+        self.held_by(tag, of)
     }
 }
 
@@ -5152,35 +5188,31 @@ fn refine(a: &Ty, b: &Ty) -> Option<Ty> {
     match (&a.kind, &b.kind) {
         (TyKind::Any, _) => Some(b.clone()),
         (_, TyKind::Any) => Some(a.clone()),
-        (TyKind::List(x), TyKind::List(y)) => refine(x, y).map(Ty::list),
-        (TyKind::Opt(x), TyKind::Opt(y)) => refine(x, y).map(Ty::opt),
-        (TyKind::Tuple(_), TyKind::Tuple(_))
-        | (TyKind::Map(..), TyKind::Map(..))
-        | (TyKind::Result(..), TyKind::Result(..))
-        | (TyKind::Set(_), TyKind::Set(_))
-        | (TyKind::Func(..), TyKind::Func(..)) => each(a, b, refine),
+        _ if alike(a, b) => each(a, b, refine),
         _ => join(a, b),
     }
 }
 
-// Whether a written kind holds something and does not say what.
-fn is_bare(ty: &SType) -> bool {
+// Whether a written kind holds something, or takes a kind, and does not say what.
+fn is_bare(prog: &Program, ty: &SType) -> bool {
     ty.args.is_empty()
-        && matches!(ty.name.as_str(), "List" | "Option" | "Result" | "Personal" | "Replica" | "Map" | "Set")
+        && (matches!(ty.name.as_str(), "List" | "Option" | "Result" | "Personal" | "Replica" | "Map" | "Set")
+            || !prog.kinds_of(&ty.name).is_empty())
 }
 
 // Whether a kind a body gives is of a written kind that holds something.
 fn same_holder(written: &SType, got: &Ty) -> bool {
-    matches!(
-        (written.name.as_str(), &got.kind),
+    match (written.name.as_str(), &got.kind) {
         ("List", TyKind::List(_))
-            | ("Option", TyKind::Opt(_))
-            | ("Map", TyKind::Map(..))
-            | ("Result", TyKind::Result(..))
-            | ("Set", TyKind::Set(_))
-            | (TUPLE, TyKind::Tuple(_))
-            | (FUNCTION, TyKind::Func(..))
-    )
+        | ("Option", TyKind::Opt(_))
+        | ("Map", TyKind::Map(..))
+        | ("Result", TyKind::Result(..))
+        | ("Set", TyKind::Set(_))
+        | (TUPLE, TyKind::Tuple(_))
+        | (FUNCTION, TyKind::Func(..)) => true,
+        (name, TyKind::Rec(of) | TyKind::Tag(Some(of))) => of.name == name,
+        _ => false,
+    }
 }
 
 // What a kind a body gives holds at a place where a written kind holds something: what is inside a list or an Option,
@@ -5200,22 +5232,22 @@ fn told<'t>(written: &SType, got: Option<&'t Ty>) -> Option<&'t Ty> {
 
 // Each place of a written kind that does not say what it holds, with the kind the body gives there when it is known,
 // read with the kind the body gives at the same place.
-fn bare_places<'t>(written: &'t SType, got: Option<&Ty>, out: &mut Vec<(&'t SType, Option<Ty>)>) {
-    if is_bare(written) {
+fn bare_places<'t>(prog: &Program, written: &'t SType, got: Option<&Ty>, out: &mut Vec<(&'t SType, Option<Ty>)>) {
+    if is_bare(prog, written) {
         out.push((written, told(written, got).cloned()));
         return;
     }
     for (at, arg) in written.args.iter().enumerate() {
-        bare_places(arg, inside(written, got, at), out);
+        bare_places(prog, arg, inside(written, got, at), out);
     }
 }
 
 // A written kind with each place that says nothing written as the body gives it, when the body says each.
-fn filled(written: &SType, got: Option<&Ty>) -> Option<SType> {
-    if is_bare(written) {
+fn filled(prog: &Program, written: &SType, got: Option<&Ty>) -> Option<SType> {
+    if is_bare(prog, written) {
         return told(written, got).map(|kind| SType { name: show(kind), ..written.clone() });
     }
     let args: Option<Vec<SType>> =
-        written.args.iter().enumerate().map(|(at, arg)| filled(arg, inside(written, got, at))).collect();
+        written.args.iter().enumerate().map(|(at, arg)| filled(prog, arg, inside(written, got, at))).collect();
     Some(SType { args: args?, ..written.clone() })
 }

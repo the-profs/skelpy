@@ -1318,7 +1318,8 @@ line-text-line-name-for-line-on-line ::= range-text-record-bare-aggregate-match-
 range-text-record-bare-aggregate-unary ::= or-text-record-bare-aggregate-unary (line-space? ".." space? or-text-record-bare-aggregate-unary)?
 was ::= "was" space qname (space? "," space? qname)*
 replica ::= "replica" space name space "of" space qname space? "=" space? value (space was)?
-record-declaration ::= "record" space name (space "of" space qname)? (space was)? space? "{" (space? fields)? space? "}"
+record-declaration ::= "record" space name (space? kinds)? (space "of" space qname)? (space was)? space? "{" (space? fields)? space? "}"
+kinds ::= "[" space? name (space? "," space? name)* space? "]"
 fields ::= field-name (new-line field-name | space? "," space? field-name | space field-unkept)* (space? ",")?
 # field(name)
 field-name ::= (name | "personal" space name space "of" space name) space? ":" space? type (line-space field-clause)*
@@ -1467,9 +1468,9 @@ unkept-21 ::= ([0-9A-Z_b-hj-z] unkept-1 | [a] unkept-15 | [i] unkept-61)?
 unkept-22 ::= ([0-9A-Z_a-gi-z] unkept-1 | [h] unkept-62)?
 unkept-62 ::= ([0-9A-Z_a-hj-z] unkept-1 | [i] unkept-95)?
 unkept-95 ::= ([0-9A-Z_a-km-z] unkept-1 | [l] unkept-60)?
-enum ::= "enum" space name (space was)? space? "{" (space? tag (space? "," space? tag | space tag)* (space? ",")?)? space? "}"
+enum ::= "enum" space name (space? kinds)? (space was)? space? "{" (space? tag (space? "," space? tag | space tag)* (space? ",")?)? space? "}"
 tag ::= name (line-space? "(" space? type (space? "," space? type)* space? ")")?
-view-declaration ::= "view" space name space? "(" space? qname space? ")" (space? purposes)? space? "{" (space? view-body)? space? "}"
+view-declaration ::= "view" space name space? "(" space? type space? ")" (space? purposes)? space? "{" (space? view-body)? space? "}"
 view-body ::= allow-line (new-line view-fields-name | space? "," space? view-fields-name | space view-fields-after-value)? | view-fields-name
 allow-line ::= "allow" space value
 # view_fields(name)
@@ -1777,13 +1778,13 @@ after-value-59 ::= ([0-9A-Z_] after-value-1 | [a-df-z] after-value-61 | [e] afte
 after-value-21 ::= ([0-9A-Z_] after-value-1 | [a-gi-z] after-value-22 | [h] after-value-60)?
 after-value-60 ::= ([0-9A-Z_] after-value-1 | [a-hj-z] after-value-61 | [i] after-value-98)?
 after-value-98 ::= [0-9A-Z_a-km-z] after-value-1 | [l] after-value-103
-message ::= "message" space name space? "(" space? qname space? ")" (space? purposes)? space? "{" (space? message-body)? space? "}"
+message ::= "message" space name space? "(" space? type space? ")" (space? purposes)? space? "{" (space? message-body)? space? "}"
 message-body ::= allow-line (new-line message-fields-name | space? "," space? message-fields-name | space message-fields-after-value)? | message-fields-name
 # message_fields(name)
 message-fields-name ::= name (space? "," space? name | space name)* (space? ",")?
 # message_fields(after_value)
 message-fields-after-value ::= after-value (space? "," space? name | space name)* (space? ",")?
-pure ::= "pure" space name space? parameters space? "->" space? type (space purposes)? space? block-text
+pure ::= "pure" space name (space? kinds)? space? parameters space? "->" space? type (space purposes)? space? block-text
 parameters ::= "(" (space? parameter (space? "," space? parameter)*)? space? ")"
 parameter ::= (name | "personal" space name space "of" space name) space? ":" space? ("secret" | type)
 effect ::= "effect" space name space? parameters (space? "->" space? type)? (space effect-clause)* (space was)? space? statements

@@ -1,0 +1,18 @@
+record Person {
+  id: Id
+  personal name of id: Text
+}
+record Box[T] { value: T }
+shared people: List[Person] = []
+shared n = 0
+
+pure same[T](x: T, y: T) -> Bool { x == y }
+pure boxed[T](x: T, y: T) -> Bool { same(Box { value: x }, Box { value: y }) }
+
+effect compare() locks people {
+  allow anyone
+  for one in people limit 10 {
+    if boxed(one.id, caller) { reject "the same person" }
+    if boxed(one, one) { reject "the same name" }
+  }
+}

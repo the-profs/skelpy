@@ -17,7 +17,7 @@ use super::types::Ty;
 use super::walk::{children, each_stmt, expr_names, inner_blocks, line_names, stmt_exprs, walk_expr, walk_stmts};
 use crate::errors::{Found, Result, Span};
 use crate::syntax::ast::{self, Expr, ExprKind, SType, Source, Step, Stmt, StmtKind};
-use crate::syntax::show::{show_expr, show_type};
+use crate::syntax::show::{show_expr, show_kinds, show_type};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 // A declaration that uses a person's field: an effect, a pure, a view, or a message.
@@ -61,10 +61,12 @@ impl User<'_> {
     fn header(&self) -> String {
         let ret = |ret: Option<&SType>| ret.map(|ret| format!(" -> {}", show_type(ret))).unwrap_or_default();
         match self {
-            User::View(one) => format!("view {}({})", one.name, one.of),
-            User::Message(one) => format!("message {}({})", one.name, one.of),
+            User::View(one) => format!("view {}({})", one.name, show_type(&one.of)),
+            User::Message(one) => format!("message {}({})", one.name, show_type(&one.of)),
             User::Effect(one) => format!("effect {}(...){}", one.name, ret(one.ret.as_ref())),
-            User::Pure(one) => format!("pure {}(...){}", one.name, ret(Some(&one.ret))),
+            User::Pure(one) => {
+                format!("pure {}{}(...){}", one.name, show_kinds(&one.kinds), ret(Some(&one.ret)))
+            }
         }
     }
 }
@@ -183,7 +185,7 @@ pub fn check_purposes(prog: &mut Program) -> Result<()> {
             match user {
                 User::View(ast::View { of, fields, .. }) | User::Message(ast::Message { of, fields, .. }) => {
                     for field in fields {
-                        use_field(&mut found, *user, Some(of), field, span);
+                        use_field(&mut found, *user, Some(&of.name), field, span);
                     }
                 }
                 User::Pure(pure) => walk_expr(&pure.body, &mut |e| exprs(&mut found, *user, e)),

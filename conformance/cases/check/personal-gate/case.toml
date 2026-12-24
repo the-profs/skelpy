@@ -1,0 +1,6 @@
+about = "what an effect answers a gate is sent to another system, so a record that holds a person's value is not one"
+
+[[step]]
+run = ["check", "app.sky"]
+exit = 1
+stderr = "error: a personal value cannot be given to whoever sends to gate bank\n  --> app.sky:17:3\n   |\n17 |   notes[id]\n   |   ^^^^^\n   = help: give back what is no one's, such as an id\n   = see: skelpy explain personal-leak\n"

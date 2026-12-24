@@ -1,0 +1,33 @@
+about = "a log that holds a record that takes kinds, read by later versions of its program: one that gives the kind it takes another name reads it as it is; one whose shared value holds a page of texts where it held a page of items, and one that changed the record without a step, are refused, each with why; and one step of migrate moves the record whatever its kind, reading a field that has the name of a pure as the field, as a step of the record that a page holds does"
+
+[[step]]
+run = ["call", "add", "app.sky", '["a", "bcd"]']
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "said", "app.sky"]
+stdout = "ok\n[2 bcd]\n"
+
+[[step]]
+run = ["check", "renamed.sky", "--log", "app.sky.log"]
+stdout = "renamed.sky: ok (0 screens, 2 effects)\napp.sky.log: the program reads it whole (1 event)\n"
+
+[[step]]
+run = ["check", "texts.sky", "--log", "app.sky.log"]
+exit = 1
+stderr = "app.sky.log: the log holds pages as it was before its kind changed, and the program says it is List[Page[Text]]: its rows is Item where Text is asked for; keep its kind, or give the new one another name and this one up with retired pages\n"
+stdout = "texts.sky: ok (0 screens, 2 effects)\n"
+
+[[step]]
+run = ["check", "longer.sky", "--log", "app.sky.log"]
+exit = 1
+stderr = "app.sky.log: record Page adds size: Int without a migration, and the log holds rows of it as they were: write migrate Page 1 -> 2 (id: Id, rows: List[T], best: Option[T]) { Page { ... } }\n"
+stdout = "longer.sky: ok (0 screens, 2 effects)\n"
+
+[[step]]
+run = ["check", "migrated.sky", "--log", "app.sky.log"]
+stdout = "migrated.sky: ok (0 screens, 2 effects)\napp.sky.log: the program reads it whole (1 event)\n"
+
+[[step]]
+run = ["check", "items.sky", "--log", "app.sky.log"]
+stdout = "items.sky: ok (0 screens, 2 effects)\napp.sky.log: the program reads it whole (1 event)\n"

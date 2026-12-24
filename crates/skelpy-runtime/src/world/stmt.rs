@@ -2,7 +2,7 @@
 //! "Statements"): what they write goes to the call's draft, what they send to its schedule, and a line of a test that
 //! does not hold stops the test with what it expected.
 
-use super::compile::{After, Invoke, Row, Shape, Sk, St, Wait, Write};
+use super::compile::{After, Invoke, Shape, Sk, St, Wait, Write};
 use super::scope::Mode;
 use super::{Outcome, Tell, Thrown, Touched, World};
 use skelpy_core::bounds::{COMMIT_BYTES_MOST, GIVEN_BYTES_MOST};
@@ -173,20 +173,15 @@ impl World {
                     self.turn.gate_key = prev_key;
                 }
             }
-            Sk::Expect { value, shown, rows } => {
-                let held = match self.eval(value, frame, Mode::Expect, caller) {
-                    Ok(held) => held,
-                    Err(err) => {
-                        // A field of a row that is not there fails the line, and the line says which row.
-                        if let Some(missing) = self.missing_row(rows, frame, caller) {
-                            return Err(Thrown::Error(format!("expected {shown}, and {missing} is not there")));
-                        }
-                        return Err(err);
-                    }
+            Sk::Expect { value, shown } => {
+                let why = match self.eval(value, frame, Mode::Expect, caller) {
+                    Ok(held) if held.is_truthy() => return Ok(()),
+                    Ok(_) => format!("expected {shown} at seq {}", self.st.seq),
+                    // One that stopped says what it met: a row that is not there, a division by zero.
+                    Err(Thrown::Error(met)) => format!("expected {shown}: {met}"),
+                    Err(err) => return Err(err),
                 };
-                if !held.is_truthy() {
-                    return Err(Thrown::Error(format!("expected {shown} at seq {}", self.st.seq)));
-                }
+                return Err(Thrown::Error(why));
             }
             Sk::ExpectFailure(name) => {
                 if !matches!(&self.last_outcome, Outcome::Failed(failure) if failure == name) {
@@ -261,21 +256,6 @@ impl World {
         caller: &Value,
     ) -> Result<Vec<Value>, Thrown> {
         exs.iter().map(|ex| self.eval(ex, frame, mode, caller).and_then(given)).collect()
-    }
-
-    // The first row an expectation reads a field of that is not there; a row that does not read is passed over with
-    // the rows inside it.
-    fn missing_row(&mut self, rows: &[Row], frame: &[Value], caller: &Value) -> Option<String> {
-        let mut at = 0;
-        while at < rows.len() {
-            let row = &rows[at];
-            match self.eval(&row.ex, frame, Mode::Expect, caller) {
-                Ok(Value::None) => return Some(row.shown.clone()),
-                Ok(_) => at += 1,
-                Err(_) => at = row.end,
-            }
-        }
-        None
     }
 
     /// What a `let x = effect(...)` binds and what a line that calls an effect does: the call made as the window the
