@@ -1253,7 +1253,7 @@ impl World {
                 self.surf.cause_before = Vec::new();
             }
             self.surf.last_patch_bytes = 0;
-            self.note_session(&code.name, None);
+            self.note_session(&code.name);
             return self.remember_filed(Outcome::Done(result), &filed);
         }
         self.st.seq += 1;
@@ -1288,7 +1288,9 @@ impl World {
         if !forgets.is_empty() {
             // What this commit wrote is in the index before the marks of the people are looked up in it.
             self.reindex_live(&rewritten);
-            for name in self.apply_forgets(&forgets) {
+            let cleared = self.apply_forgets(&forgets);
+            self.note_cleared(self.st.seq, &cleared);
+            for name in cleared {
                 let value = c.shared_at.get(name.as_str()).map_or(Value::None, |at| self.st.shared[*at].clone());
                 put(&mut changed, &name, value);
             }
@@ -1333,7 +1335,7 @@ impl World {
         // The rows of a root of a domain this commit took away go with it, in events that follow it at once.
         self.clear_dropped_now();
         self.end_waiting();
-        self.note_session(&code.name, None);
+        self.note_session(&code.name);
         self.remember_filed(Outcome::Done(result), &filed)
     }
 

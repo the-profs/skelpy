@@ -36,7 +36,7 @@ fn bytes(value: &Value) -> usize {
 fn delta(before: &Value, after: &Value) -> Value {
     let delta = row_delta(Some(before), after);
     assert!(is_delta(&delta));
-    assert_eq!(&apply_delta(Some(before), &delta), after, "the delta {delta:?}");
+    assert_eq!(apply_delta(before, &delta).as_ref(), Some(after), "the delta {delta:?}");
     delta
 }
 
@@ -103,7 +103,7 @@ fn any_rows_are_taken_to_any_other_rows() {
         let mut seen = std::collections::HashSet::new();
         after.retain(|row| seen.insert(row.field("id").unwrap().show()));
         delta(&list(before.clone()), &list(after.clone()));
-        assert_eq!(apply_delta(None, &row_delta(None, &list(after.clone()))), list(after));
+        assert_eq!(apply_delta(&list(Vec::new()), &row_delta(None, &list(after.clone()))), Some(list(after)));
     }
 }
 
@@ -176,19 +176,31 @@ fn rows_that_come_last_need_no_place() {
     assert_eq!((delta.field("order"), delta.field("place")), (None, None));
 }
 
-// A window takes a delta that names a key it does not hold, or a place past its rows, as well as it can, and never
-// stops: what it is sent comes from a server, but a window keeps going.
+// A window whose rows are not those a delta is of is told so, and asks for its screen whole; it neither stops nor goes on
+// with rows no one holds.
 #[test]
-fn a_delta_a_window_cannot_follow_is_taken_without_stopping() {
+fn a_delta_that_is_not_of_what_a_window_holds_is_said_to_be() {
     let before = list(vec![row(1, 1), row(2, 1)]);
-    let odd = Value::Rec(Rec::sorted(vec![
-        ("at".into(), list(vec![Value::Int(7), Value::Int(-1), Value::text("x")])),
-        ("drop".into(), list(vec![id(9)])),
-        ("k".into(), Value::text("delta")),
-        ("place".into(), list(vec![id(2), Value::text("nobody"), Value::Int(3)])),
-        ("upsert".into(), list(vec![row(3, 1)])),
-    ]));
-    assert_eq!(apply_delta(Some(&before), &odd).items().len(), 3);
+    let of = |fields: Vec<(&str, Value)>| {
+        let mut all = vec![("drop", list(Vec::new())), ("k", Value::text("delta")), ("upsert", list(vec![row(3, 1)]))];
+        all.retain(|(name, _)| fields.iter().all(|(given, _)| given != name));
+        all.extend(fields);
+        apply_delta(
+            &before,
+            &Value::Rec(Rec::sorted(all.into_iter().map(|(name, value)| (name.into(), value)).collect())),
+        )
+    };
+    assert_eq!(of(vec![]).map(|rows| rows.items().len()), Some(3));
+    assert_eq!(of(vec![("drop", list(vec![id(9)]))]), None);
+    assert_eq!(of(vec![("order", list(vec![id(1), id(9), id(2)]))]), None);
+    let put = |key: Value, at: Value| of(vec![("place", list(vec![key])), ("at", list(vec![at]))]);
+    assert_eq!(put(id(3), Value::Int(0)), Some(list(vec![row(3, 1), row(1, 1), row(2, 1)])));
+    for (key, at) in
+        [(id(9), Value::Int(0)), (id(2), Value::Int(7)), (id(2), Value::Int(-1)), (id(2), Value::text("x"))]
+    {
+        assert_eq!(put(key, at), None);
+    }
+    assert_eq!(apply_delta(&Value::Int(1), &row_delta(None, &before)), None);
 }
 
 // The least time of a run of `times` calls, of seven runs: what the machine's other work leaves out.
@@ -219,7 +231,7 @@ fn all_changed(rows: u32) -> (Value, Value) {
 
 fn time_apply(before: &Value, after: &Value, times: u32) -> Duration {
     let delta = row_delta(Some(before), after);
-    time(times, || apply_delta(Some(before), &delta))
+    time(times, || apply_delta(before, &delta))
 }
 
 // Ten times the rows costs about ten times, not a hundred, on both sides: the window finds a row by its key and not by

@@ -6,7 +6,7 @@
 use super::compile::Compiled;
 use super::flow::{self, Env, Scope};
 use super::forget::is_forgotten;
-use super::session::Presence as WindowMode;
+use super::session::{Place as At, Presence as WindowMode};
 use super::tenant::{Place, by_field, kept, view_of};
 use super::{Thrown, World};
 use skelpy_core::check::draws::flow_of;
@@ -32,6 +32,13 @@ const CAUSES: usize = 8;
 /// Names and their values in the order they were first set, as what changed is kept.
 pub(crate) type Changes = Vec<(Arc<str>, Value)>;
 
+/// The names of what changed, each once, in the order they first did.
+type Names = Arc<[Arc<str>]>;
+
+/// What a window holds of the rows of one draw of its screen, by the names it holds them by, or of one map or set of the
+/// state, by its own name: what it was last sent of them. The windows that were sent the same share it.
+type Rows = Arc<Map<Arc<str>, Value>>;
+
 /// A name set, or set anew in the place it has.
 pub(crate) fn put(into: &mut Changes, name: &str, value: Value) {
     match into.iter_mut().find(|(held, _)| **held == *name) {
@@ -56,22 +63,25 @@ fn texts(names: &[Arc<str>]) -> Value {
     Value::List(names.iter().map(|name| Value::text(&**name)).collect())
 }
 
-/// A patch worked out once for every window of a screen at the same place: what changed, the rows of its flows as the
-/// windows hold them after it, none for those they draw no more, where each is, and whether it holds a person's value,
-/// which one window alone receives.
-struct SharedPatch {
-    changed: Value,
-    rows: Vec<(Arc<str>, Option<Value>)>,
+/// A patch worked out once for the windows of a screen that moved the same rows to the same place, are told of the same
+/// names, and hold the same of all it says: what each held of it before and holds after, and where the rows are.
+struct Shared {
+    /// Which patch it is, of those worked out for a change.
+    number: usize,
+    names: Names,
+    before: Vec<(Arc<str>, Option<Rows>)>,
+    after: Vec<(Arc<str>, Rows)>,
     drawn: Vec<Drawn>,
-    personal: bool,
+    changed: Value,
+    whole: Vec<Arc<str>>,
 }
 
+/// So many patches of a change are kept for the windows of one screen at one place: they differ only by what the
+/// windows hold, which is the same but for the few that were sent something apart.
+const SHARED: usize = 16;
+
 /// What was worked out of a screen's draws: which, by their places, and the rows of each.
-#[derive(Default)]
-struct Worked {
-    draws: Vec<usize>,
-    rows: Vec<Drawn>,
-}
+type Worked = Vec<(usize, Vec<Drawn>)>;
 
 /// Rows worked out for a window: the name the window holds them by, where they start, and whether they are the last of
 /// a flow `from end`, of which a window that did not move them, or moved them past the last, goes on showing the last.
@@ -82,21 +92,58 @@ struct Drawn {
     last: bool,
 }
 
-/// What a window was sent and is to be sent, which goes when the window does.
+/// What a window holds and is to be sent, which goes when the window does.
+///
+/// A patch says only what changed of what the window holds, so a window is right only while what is kept here is what
+/// its frames made it hold:
+///
+/// - It changes only as a frame is made for the window, to what that frame makes it hold. The server sends each frame
+///   it makes, in order, or ends the connection, or sends the screen whole.
+/// - The window holds the state as it was at its `cursor`, a commit of the log, and what changes without a commit as it
+///   was at `heard`. A patch says all that changed after them, and only a frame that does moves them. A patch of what
+///   the window did of its own says nothing of the others' and moves neither.
+/// - What is not here the window is not known to hold, and is sent whole. A window that connects again says the commit
+///   it was last sent and nothing of what it holds, so nothing is here.
+/// - A patch worked out for a window is another's only when both held the same of all it says.
+/// - A patch is of the place, and for the standing, the window was last sent its screen whole for.
 #[derive(Default)]
 struct Held {
-    /// What it was last sent of the rows of each flow, by the name it holds them by, and of each map and set of the
-    /// program's state its screen reads.
-    seen: Map<Arc<str>, Value>,
+    /// Where the window was when it was last sent its screen whole, or connected again: none before.
+    at: Option<At>,
+    /// Whether it was a guest's then, which is sent less than a member's.
+    guest: bool,
+    /// The last change without a commit it was told of.
+    heard: u64,
+    /// What it holds of the rows of each draw, by the draw's name, and of each map and set its screen reads.
+    seen: Map<Arc<str>, Rows>,
     /// Where the rows it was last sent start, of each it moved and each of a flow `from end`.
     starts: BTreeMap<Arc<str>, i64>,
-    /// The turn of the last change it was sent: its own patch does not send it again.
-    sent: Option<u64>,
+    /// The turn of the last value it set that was taken, which its next frame says: what a frame before says of a value it
+    /// set is older than that.
+    set: Option<i64>,
     /// What it is told of its own, as a layer `back` closed, in the order it came.
     extra: Changes,
     /// The flows and totals its own change reached, a value it keeps or where it scrolled: worked out for its next patch,
     /// and sent as a delta from what it holds; a flow it scrolled with its window worked out.
     again: Vec<Again>,
+}
+
+/// What a patch says: what changed, by name; the draws of which every row is said, since the window may hold others;
+/// and what the window held before of each set of rows and each table it may say something of.
+#[derive(Default)]
+struct Said {
+    changed: Changes,
+    whole: Vec<Arc<str>>,
+    before: Vec<(Arc<str>, Option<Rows>)>,
+}
+
+/// What changes without a commit, counted: the values a copy of another node changed, and the presences of each screen,
+/// each name with the count of its last change.
+#[derive(Default)]
+struct Moved {
+    count: u64,
+    copies: BTreeMap<Arc<str>, u64>,
+    presences: Map<Arc<str>, Vec<(Arc<str>, u64)>>,
 }
 
 /// The windows at one place that see each other, by their names, in the order they opened, with what each keeps of each
@@ -122,8 +169,8 @@ fn place_key(args: Option<&[Value]>, tenant: Option<&Value>) -> Vec<u8> {
         .unwrap_or_default()
 }
 
-/// What a window is told of the change it is sent besides the values: the names and flows it changed, the effect,
-/// whether the server is slow, its size, and the log's place.
+/// What a window is told of the last change besides the values: the names and flows it changed, the effect, whether the
+/// server is slow, and its size.
 #[derive(Clone)]
 struct Shell {
     fields: Value,
@@ -131,7 +178,6 @@ struct Shell {
     effects: Value,
     slow: Value,
     bytes: Value,
-    seq: Value,
 }
 
 /// What the world keeps of what its windows were sent and what changed since.
@@ -148,23 +194,31 @@ pub(crate) struct Surface {
     pub(crate) cause_before: Changes,
     /// Whether the patches of a change are being sent to every window now.
     on: bool,
-    /// What each window was sent and is to be sent, by the window.
+    /// What each window holds and is to be sent, by the window.
     held: Map<Arc<str>, Held>,
-    /// The screens a window set a presence on, whose windows have not been told yet.
+    /// What changed without a commit.
+    moved: Moved,
+    /// The screens whose presences changed, whose windows have not been told yet.
     presences: Vec<Arc<str>>,
+    /// The names each forget cleared, by its event, which does not say them.
+    cleared: Map<i64, Vec<Arc<str>>>,
+    /// The names the commits after a place in the log wrote, by the place, up to the commit they were found at.
+    since: (i64, Map<i64, Names>),
     /// Who is on each screen, worked out for the change being sent.
     places: Map<Arc<str>, Arc<Places>>,
-    shared: Map<String, SharedPatch>,
-    envelopes: Map<String, Value>,
-    /// The last change as it was last seen, at its place in the log, and its turn: a turn for each change, which the
-    /// windows are sent.
-    observed: (i64, Changes, u64),
+    /// The patches worked out for the change being sent, by the screen and where its rows were moved; how many; and
+    /// each as the windows told the rest the same are sent it.
+    shared: Map<String, Vec<Arc<Shared>>>,
+    patches: usize,
+    envelopes: Map<(usize, String), Value>,
     /// The deltas of the windows of flows worked out for the change being sent, by the flow, what a window held and
     /// what it is to hold: the windows that held the same and are to hold the same are sent one delta.
     deltas: Vec<(Arc<str>, Value, Value, Value)>,
     /// The rows each flow's view showed, by the flow's place, for the program, by its address, that showed them.
     shown: (usize, Map<usize, flow::Shown>),
-    shell: Option<(i64, Shell)>,
+    shell: Option<Shell>,
+    /// The nodes of each screen, and the pures it runs, as they are sent.
+    nodes: Map<Arc<str>, (Value, Value)>,
     machine: Machine,
     /// The windows of flows worked out for the change being sent, by what each is worked out from: the windows that
     /// hold the same share one.
@@ -210,10 +264,38 @@ fn draw_name(name: &str) -> &str {
     name.split('=').next().unwrap_or(name)
 }
 
-// What a list of changes changed of a draw: its rows, or what its arguments read.
-fn draw_changed(c: &Compiled, draw: &flow::DrawCode, changed: &Changes) -> bool {
-    flow::flow_changed(&c.window.flows[draw.flow], changed)
-        || draw.reads.iter().any(|name| changed.iter().any(|(held, _)| **held == **name))
+// Whether one of these names is what an expression reads.
+fn reads(read: &[String], names: &[Arc<str>]) -> bool {
+    read.iter().any(|name| names.iter().any(|one| **one == **name))
+}
+
+// Whether a change of these names reaches a draw: its rows, or what its arguments read.
+fn draw_changed(c: &Compiled, draw: &flow::DrawCode, names: &[Arc<str>]) -> bool {
+    let flow = &c.window.flows[draw.flow];
+    flow::flow_changed(flow, names) || reads(&flow.names, names) || reads(&draw.reads, names)
+}
+
+// The same value, or the same rows or entries, known without reading them.
+fn same_value(held: &Value, other: &Value) -> bool {
+    match (held, other) {
+        (Value::List(held), Value::List(other)) => held.same(other),
+        (Value::Map(held), Value::Map(other)) => held.same(other),
+        (Value::Set(held), Value::Set(other)) => held.same(other),
+        _ => false,
+    }
+}
+
+// Whether two windows hold the same of some rows or of a table.
+fn same_rows(held: Option<&Rows>, other: Option<&Rows>) -> bool {
+    match (held, other) {
+        (None, None) => true,
+        (Some(held), Some(other)) => {
+            Arc::ptr_eq(held, other)
+                || (held.len() == other.len()
+                    && held.iter().all(|(name, rows)| other.get(name).is_some_and(|there| same_value(rows, there))))
+        }
+        _ => false,
+    }
 }
 
 // The draws of a screen a change reached, or reached one whose rows their arguments read, and with each those rows.
@@ -235,12 +317,19 @@ fn needs(draws: &[flow::DrawCode], at: usize, other: usize) -> bool {
     draws[at].needs.iter().any(|one| *one == other || needs(draws, *one, other))
 }
 
-/// A window kept past a change.
+/// A window kept past a change, while what it was worked out from stays.
 struct Lasting {
     value: Value,
     start: i64,
     personal: bool,
-    stamp: skelpy_core::value::list::Stamp,
+    from: Source,
+}
+
+/// What a window of a flow was worked out from: the rows its plan found, or the whole of its collection.
+#[derive(PartialEq)]
+enum Source {
+    Plan(skelpy_core::value::list::Stamp),
+    Rows(skelpy_core::value::list::Mark),
 }
 
 /// The windows kept past a change, at most; past it they are worked out again.
@@ -266,6 +355,7 @@ impl World {
         self.surf.on = true;
         if !outer {
             self.surf.shared.clear();
+            self.surf.patches = 0;
             self.surf.envelopes.clear();
             self.surf.windows.clear();
             self.surf.deltas.clear();
@@ -295,23 +385,13 @@ impl World {
     pub fn resume(&mut self, name: &str) -> Result<Option<Value>, Thrown> {
         self.session(name, None);
         let seq = self.st.seq;
-        let Some(state) = self.st.sessions.get_mut(name) else { return self.snapshot(name, true).map(Some) };
-        let cursor = state.cursor;
-        let behind = cursor > 0 && cursor < seq;
-        state.mode = if behind { WindowMode::Late } else { WindowMode::CaughtUp };
-        self.st.present.insert(name.into());
-        let sent = if behind {
-            Some(self.reconnect(name, cursor)?)
-        } else if (cursor == 0 && seq > 0) || self.surf.held.get(name).is_none_or(|held| held.sent.is_none()) {
-            Some(self.snapshot(name, true)?)
-        } else if self.has_own(name) {
-            Some(self.snapshot(name, false)?)
-        } else {
-            None
-        };
         if let Some(state) = self.st.sessions.get_mut(name) {
-            state.mode = WindowMode::CaughtUp;
+            let behind = state.cursor > 0 && state.cursor < seq;
+            state.mode = if behind { WindowMode::Late } else { WindowMode::CaughtUp };
         }
+        self.st.present.insert(name.into());
+        let sent = if self.has_untold(name) { Some(self.snapshot(name, false)?) } else { None };
+        self.mark_caught_up(name);
         Ok(sent)
     }
 
@@ -319,6 +399,18 @@ impl World {
     #[must_use]
     pub fn has_own(&self, name: &str) -> bool {
         self.surf.held.get(name).is_some_and(|held| !held.extra.is_empty() || !held.again.is_empty())
+    }
+
+    /// Whether a window is to be told anything: a commit after the last it was sent, a change without one, what it did of
+    /// its own, or its screen, when it was sent none yet or another.
+    #[must_use]
+    pub fn has_untold(&self, name: &str) -> bool {
+        let behind = self.st.sessions.get(name).is_none_or(|state| state.cursor < self.st.seq);
+        let set = self.surf.held.get(name).is_some_and(|held| held.set.is_some());
+        behind || set || self.has_own(name) || !self.follows(name) || {
+            let on = self.on_screen(name);
+            self.heard_after(name, &on).next().is_some()
+        }
     }
 
     // What the world keeps of a window it sends to.
@@ -329,9 +421,35 @@ impl World {
         self.surf.held.get_mut(session).expect("the window")
     }
 
-    /// A window is gone, and what was kept to send it.
+    /// Nothing a window holds is known, as when it is gone, or connects again.
     pub(crate) fn let_go_of(&mut self, session: &str) {
         self.surf.held.remove(session);
+    }
+
+    // Where a window is.
+    fn place(&self, session: &str) -> Option<At> {
+        let state = self.st.sessions.get(session)?;
+        Some(At { screen: state.screen.clone(), args: state.args.clone(), tenant: state.tenant.clone() })
+    }
+
+    // Whether a window is where it was, and what it was, when it was last sent its screen whole, so that a patch is of
+    // what it holds.
+    fn follows(&self, session: &str) -> bool {
+        let (Some(held), Some(state)) = (self.surf.held.get(session), self.st.sessions.get(session)) else {
+            return false;
+        };
+        held.at
+            .as_ref()
+            .is_some_and(|at| at.screen == state.screen && at.args == state.args && at.tenant == state.tenant)
+            && held.guest == self.is_guest(session)
+    }
+
+    // What a window holds is of where it is and what it is now.
+    fn placed(&mut self, session: &str) {
+        let (at, guest) = (self.place(session), self.is_guest(session));
+        let held = self.held(session);
+        held.at = at;
+        held.guest = guest;
     }
 
     /// A window that connects again from a place in the log it was sent: what changed since, or its screen whole when
@@ -341,24 +459,56 @@ impl World {
     /// When an expression the screen reads stops.
     pub fn reconnect(&mut self, session: &str, cursor: i64) -> Result<Value, Thrown> {
         self.session(session, None);
-        let changed = if cursor <= 0 || cursor > self.st.seq { None } else { self.patches_since(cursor) };
-        let Some(changed) = changed else { return self.snapshot(session, true) };
-        self.surf.last_patch_bytes = codec::size(&rec(changed.clone())).unwrap_or(usize::MAX);
-        self.surf.last_changed = changed;
+        if cursor <= 0 || cursor > self.st.seq {
+            return self.snapshot(session, true);
+        }
+        if let Some(state) = self.st.sessions.get_mut(session) {
+            state.cursor = cursor;
+        }
+        let held = self.held(session);
+        held.seen.clear();
+        held.starts.clear();
+        held.heard = 0;
+        self.placed(session);
+        self.say_starts(session);
         self.snapshot(session, false)
     }
 
-    /// What the commits after a place in the log changed, as the one change the windows are sent next: a server sends
-    /// the commits of a turn as one patch. False when the events in memory do not reach back to the place.
-    pub fn changed_since(&mut self, seq: i64) -> bool {
-        let Some(changed) = self.patches_since(seq) else { return false };
-        let effect = self.st.log.last().map(|event| event.name.clone()).unwrap_or_default();
-        self.surf.last_patch_bytes = codec::size(&rec(changed.clone())).unwrap_or(usize::MAX);
-        self.surf.last_changed = changed;
+    // The names a screen keeps whose start reads something start again as it is now, so a window that connects again,
+    // which says only the others, is told them.
+    fn say_starts(&mut self, session: &str) {
+        let on = self.on_screen(session);
+        let Some(screen) = on.screen() else { return };
+        let read: Vec<&str> = screen
+            .locals
+            .iter()
+            .chain(&screen.presence)
+            .filter_map(|stmt| match &stmt.kind {
+                ast::StmtKind::Local { name, expr } | ast::StmtKind::Presence { name, expr, .. } => {
+                    (!free_names(expr, &BTreeSet::new()).is_empty()).then_some(name.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        let Some(state) = self.st.sessions.get(session) else { return };
+        let kept = state.locals.iter().chain(&state.presence);
+        let own: Changes = kept.filter(|(name, _)| read.contains(&&**name)).cloned().collect();
+        if !own.is_empty() {
+            self.publish_session(session, own);
+        }
+    }
+
+    /// What the commits after a place in the log changed is one change, which the shell of the patches says: a server
+    /// sends the commits of a turn as one patch.
+    pub fn changed_since(&mut self, seq: i64) {
+        let from = self.st.log.partition_point(|event| event.seq <= seq);
+        let events = &self.st.log[from..];
+        let effect = events.last().map(|event| event.name.clone()).unwrap_or_default();
+        self.surf.last_patch_bytes = events.iter().map(|event| codec::size(&event.writes).unwrap_or(0)).sum();
         self.surf.cause_caller = None;
         self.surf.cause_before = Vec::new();
-        self.note_session(&effect, None);
-        true
+        let names = self.names_since(seq).unwrap_or_default();
+        self.note_changed(&effect, &names);
     }
 
     /// A window brought up to date is no longer behind.
@@ -370,25 +520,70 @@ impl World {
         }
     }
 
-    /// Who is on these screens changed, so what the windows on them show of `presence` is sent again. The values here
-    /// only name what changed: each window is sent its own, seen from where it is.
+    /// Who is on these screens changed, so what the windows on them show of `presence` is sent again, each window its
+    /// own, seen from where it is. A screen that shows nothing of who is there has nothing to send.
     pub fn presence_moved(&mut self, screens: &[Arc<str>]) {
-        let mut changed: Changes = Vec::new();
-        for name in screens {
-            let Some(screen) = self.c.window.screens.get(name) else { continue };
-            for (item, _, _) in &screen.presence {
-                put(&mut changed, item, Value::Bool(false));
-            }
-            put(&mut changed, "presence", record(vec![("count", Value::Int(0))]));
+        let mut names: Vec<Arc<str>> = Vec::new();
+        for screen in screens.iter().filter(|screen| self.shows_presence(screen)).cloned().collect::<Vec<_>>() {
+            let Some(kept) = self.c.window.screens.get(&screen) else { continue };
+            let of: Vec<Arc<str>> =
+                kept.presence.iter().map(|(name, _, _)| name.clone()).chain(["presence".into()]).collect();
+            self.told_presence(&screen, &of);
+            names.extend(of);
         }
-        self.surf.last_changed = changed;
-        self.note_session("", None);
+        self.note_changed("", &names);
+    }
+
+    // Presences of a screen changed, which its windows are to be told.
+    pub(crate) fn told_presence(&mut self, screen: &Arc<str>, names: &[Arc<str>]) {
+        self.surf.moved.count += 1;
+        let count = self.surf.moved.count;
+        let held = self.surf.moved.presences.entry(screen.clone()).or_default();
+        for name in names {
+            match held.iter_mut().find(|(one, _)| one == name) {
+                Some((_, at)) => *at = count,
+                None => held.push((name.clone(), count)),
+            }
+        }
+        if !self.surf.presences.contains(screen) {
+            self.surf.presences.push(screen.clone());
+        }
+    }
+
+    /// The presences of a screen are the change the patches sent next are of: no effect made it.
+    pub fn presence_told(&mut self, screen: &str) {
+        let held = self.surf.moved.presences.get(screen).map_or(&[][..], Vec::as_slice);
+        let names: Vec<Arc<str>> = held.iter().map(|(name, _)| name.clone()).collect();
+        self.note_changed("", &names);
+    }
+
+    // What a copy of another node changed, which no commit of this log says.
+    pub(crate) fn copied(&mut self, names: impl Iterator<Item = Arc<str>>) {
+        self.surf.moved.count += 1;
+        let count = self.surf.moved.count;
+        self.surf.moved.copies.extend(names.map(|name| (name, count)));
+    }
+
+    // What an event that forgot cleared, by name, which it does not say.
+    pub(crate) fn note_cleared(&mut self, seq: i64, names: &[String]) {
+        self.surf.cleared.insert(seq, names.iter().map(|name| name.as_str().into()).collect());
+    }
+
+    // The names cleared by an event that forgot: none when it is not of this process, which did not see them cleared.
+    pub(crate) fn cleared_by(&self, seq: i64) -> Option<&[Arc<str>]> {
+        self.surf.cleared.get(&seq).map(Vec::as_slice)
     }
 
     /// Whether a window is awake, and so is sent what changes.
     #[must_use]
     pub fn is_awake(&self, name: &str) -> bool {
-        self.st.sessions.get(name).is_none_or(|state| state.mode != WindowMode::Suspended)
+        self.st.sessions.get(name).is_none_or(|state| !matches!(state.mode, WindowMode::Suspended | WindowMode::Bound))
+    }
+
+    /// Whether a window is on a screen.
+    #[must_use]
+    pub fn is_on(&self, name: &str, screen: &str) -> bool {
+        self.st.sessions.get(name).is_some_and(|state| *state.screen == *screen)
     }
 
     /// The screen a window is on.
@@ -418,36 +613,47 @@ impl World {
     pub fn set_scroll(&mut self, session: &str, name: &str, offset: i64) -> Result<(), Thrown> {
         self.session(session, None);
         // The patch that answers it is of no effect, also when it moves nothing, and never of the last one that ran.
-        self.note_session("", Some(&Vec::new()));
+        self.note_changed("", &[]);
         let on = self.on_screen(session);
         let c = self.c.clone();
         let Some(screen) = c.window.screens.get(&on.name) else { return Ok(()) };
         let Some(at) = screen.draws.iter().position(|draw| *draw.name == *draw_name(name)) else { return Ok(()) };
-        // Rows of an argument it does not draw are none of its rows.
-        if name.contains('=') && self.surf.held.get(session).is_none_or(|held| !held.seen.contains_key(name)) {
-            return Ok(());
-        }
         let name: Arc<str> = name.into();
-        if let Some(state) = self.st.sessions.get_mut(session) {
-            state.scroll.insert(name.clone(), offset.max(0));
-        }
+        let was = match self.st.sessions.get_mut(session) {
+            Some(state) => state.scroll.insert(name.clone(), offset.max(0)),
+            None => None,
+        };
         // Of the window's rows only these move, and none of its totals, which are of every row.
-        let presence = self.reads_presence(&on, &c.window.flows[screen.draws[at].flow]);
+        let read: Vec<usize> =
+            (0..screen.draws.len()).filter(|one| *one == at || needs(&screen.draws, at, *one)).collect();
+        let presence = read.iter().any(|at| self.reads_presence(&on, &screen.draws[*at]));
         let mut env = self.visible_env(session, &on, presence)?;
-        let read = (0..screen.draws.len()).filter(|one| *one == at || needs(&screen.draws, at, *one)).collect();
         let wanted = Wanted { draws: Some(read), totals: Some(Vec::new()), worked: Vec::new() };
         let drawn = self.apply_flows(&mut env, &on, session, &wanted)?;
-        self.put_at(session, &drawn.rows, true);
+        // Rows of an argument it does not draw are none of its rows.
+        if !drawn.iter().any(|(_, rows)| rows.iter().any(|one| one.name == name)) {
+            if let Some(state) = self.st.sessions.get_mut(session) {
+                match was {
+                    Some(at) => state.scroll.insert(name, at),
+                    None => state.scroll.remove(&name),
+                };
+            }
+            return Ok(());
+        }
+        self.put_at(session, drawn.iter().flat_map(|(_, rows)| rows), true);
         let worked = env.get(&c, &name).cloned();
         self.publish_again(session, vec![Again { name: name.clone(), worked }]);
-        self.note_session("", Some(&vec![(name, Value::None)]));
+        self.note_changed("", &[name]);
         Ok(())
     }
 
     // Where the rows worked out for a window start, kept, which it is told. Rows it asks for now, `moving`, stay where
     // they were put, which is the last when it asked for some past them.
-    fn put_at(&mut self, session: &str, drawn: &[Drawn], moving: bool) {
-        for one in drawn {
+    fn put_at<'d>(&mut self, session: &str, drawn: impl Iterator<Item = &'d Drawn>, moving: bool) {
+        let still = self.st.sessions.get(session).is_none_or(|state| state.scroll.is_empty())
+            && self.surf.held.get(session).is_none_or(|held| held.starts.is_empty());
+        // Of a window that moved nothing, only the last rows of a flow `from end` are said to start anywhere.
+        for one in drawn.filter(|one| !still || one.last) {
             let Some(state) = self.st.sessions.get_mut(session) else { return };
             let asked = state.scroll.get(&one.name).copied();
             if asked.is_some() && (moving || asked == Some(BOTTOM)) {
@@ -468,10 +674,14 @@ impl World {
         }
     }
 
-    // Whether a flow's rows read what a window works out of its presence.
-    fn reads_presence(&self, on: &On, flow: &flow::FlowCode) -> bool {
+    // Whether a draw reads what a window works out of its presence, in its rows or its arguments.
+    fn reads_presence(&self, on: &On, draw: &flow::DrawCode) -> bool {
         let Some(screen) = self.c.window.screens.get(&on.name) else { return false };
-        flow.names.iter().any(|name| name == "presence" || screen.presence.iter().any(|(held, _, _)| **held == **name))
+        self.c.window.flows[draw.flow]
+            .names
+            .iter()
+            .chain(&draw.reads)
+            .any(|name| name == "presence" || screen.presence.iter().any(|(held, _, _)| **held == **name))
     }
 
     // The flows and totals of a window's own change, for its next patch, each once.
@@ -506,7 +716,7 @@ impl World {
         let mut names: Vec<Arc<str>> =
             screen.draws.iter().filter(|draw| draw.by.is_empty()).map(|draw| draw.name.clone()).collect();
         if let Some(held) = self.surf.held.get(session) {
-            names.extend(held.seen.keys().filter(|name| name.contains('=')).cloned());
+            names.extend(held.seen.values().flat_map(|rows| rows.keys()).filter(|name| name.contains('=')).cloned());
         }
         names
     }
@@ -516,15 +726,7 @@ impl World {
         self.publish_again(session, names.into_iter().map(|name| Again { name, worked: None }).collect());
     }
 
-    // A window set a presence, which the others on its screen are to see.
-    pub(crate) fn told_presence(&mut self, session: &str) {
-        let on = self.on_screen(session).name;
-        if !self.surf.presences.contains(&on) {
-            self.surf.presences.push(on);
-        }
-    }
-
-    /// The screens a window set a presence on since this was last asked, taken: the windows there are to be told.
+    /// The screens whose presences changed since this was last asked, taken: the windows there are to be told.
     pub fn take_presences(&mut self) -> Vec<Arc<str>> {
         std::mem::take(&mut self.surf.presences)
     }
@@ -563,197 +765,276 @@ impl World {
         "another person".into()
     }
 
-    /// What a window is sent now: its screen whole, `full`, or what changed for it since it was last sent.
+    /// What a window is sent now: its screen whole, `full`, or what changed for it since it was last sent; and its screen
+    /// whole too when no patch would be of what it holds, as when it was sent none yet, or is at another place, or the
+    /// events in memory do not reach back to what it was sent.
     ///
     /// # Errors
     /// When an expression the screen reads stops.
     pub fn snapshot(&mut self, session: &str, full: bool) -> Result<Value, Thrown> {
         self.session(session, None);
         let on = self.on_screen(session);
-        let chosen = self.languages_of(session);
-        let said = said_of(&chosen);
-        let speaking = !self.prog.texts.is_empty()
-            && (full || self.st.sessions.get(session).and_then(|state| state.said.as_deref()) != Some(said.as_str()));
-        // A guest's window is sent less than the members', so it never takes their patch.
-        let guest = self.prog.tenant.is_some() && self.is_guest(session);
-        // What of the last change the window was sent already, its own patch does not send again: only its presence,
-        // which the others change without a commit.
-        let (last, fresh) = self.unsent(session, &on);
         if !full
-            && !speaking
-            && self.surf.on
-            && !guest
-            && fresh
-            && !self.has_own(session)
-            && self.can_share_patch(&on)
-            && let Some(changed) = self.shared_patch(session, &on)?
+            && self.follows(session)
+            && let Some(names) = self.untold(session, &on)
         {
-            self.brought_to_now(session, false);
-            self.mark_sent(session);
-            return Ok(self.patch_envelope(session, &on, changed));
+            return self.patch_for(session, &on, Some(names));
         }
-        let with_presence = full || self.patch_needs_presence(&on);
-        let mut env = self.visible_env(session, &on, with_presence)?;
-        let wanted = if full { Wanted::default() } else { self.wanted(session, &on, &last) };
-        let drawn = self.apply_flows(&mut env, &on, session, &wanted)?;
-        self.put_at(session, &drawn.rows, false);
-        let shell = self.patch_shell();
-        let state = self.st.sessions.get(session).cloned();
-        let mut body: Vec<(Arc<str>, Value)> = vec![
-            ("k".into(), Value::text(if full { "snap" } else { "patch" })),
-            ("screen".into(), Value::text(&*on.name)),
-            ("seq".into(), shell.seq),
-            ("bytes".into(), shell.bytes),
-            ("slow".into(), shell.slow),
-            ("mode".into(), Value::text(state.as_ref().map_or("connected", |state| state.mode.name()))),
-            ("fields".into(), shell.fields),
-            ("flows".into(), shell.flows),
-            ("effects".into(), shell.effects),
-            ("open".into(), self.open_list(session)),
-            ("forgotten".into(), Value::Bool(self.caller_forgotten(session))),
-        ];
-        self.push_places(session, &mut body);
-        if with_presence && let Some(own) = self.own_presence(session, &env) {
+        self.whole_for(session, &on)
+    }
+
+    /// What a window is sent of what it did of its own, a value it set or where it scrolled: nothing of what others
+    /// changed, which it is sent with the others.
+    ///
+    /// # Errors
+    /// When an expression the screen reads stops.
+    pub fn own_patch(&mut self, session: &str) -> Result<Value, Thrown> {
+        self.session(session, None);
+        let on = self.on_screen(session);
+        if self.follows(session) { self.patch_for(session, &on, None) } else { self.whole_for(session, &on) }
+    }
+
+    // The names a window has not been told of: those the commits after its cursor wrote, and those that changed without
+    // one. None when the events in memory do not reach back to its cursor.
+    fn untold(&mut self, session: &str, on: &On) -> Option<Names> {
+        let cursor = self.st.sessions.get(session).map_or(0, |state| state.cursor);
+        let names = self.names_since(cursor)?;
+        let mut more: Vec<Arc<str>> = Vec::new();
+        for name in self.heard_after(session, on) {
+            if !names.contains(name) && !more.contains(name) {
+                more.push(name.clone());
+            }
+        }
+        if more.is_empty() { Some(names) } else { Some(names.iter().cloned().chain(more).collect()) }
+    }
+
+    // The names that changed without a commit since a window was last told: those of the copies of other nodes, and the
+    // presences of its screen.
+    fn heard_after<'w>(&'w self, session: &str, on: &On) -> impl Iterator<Item = &'w Arc<str>> {
+        let heard = self.surf.held.get(session).map_or(0, |held| held.heard);
+        let moved = &self.surf.moved;
+        let presences = moved.presences.get(&on.name).into_iter().flatten().map(|(name, at)| (name, at));
+        moved.copies.iter().chain(presences).filter(move |(_, at)| **at > heard).map(|(name, _)| name)
+    }
+
+    // The names the commits after a place in the log wrote, found once for the windows that were all sent up to there.
+    fn names_since(&mut self, cursor: i64) -> Option<Names> {
+        if self.surf.since.0 != self.st.seq {
+            self.surf.since = (self.st.seq, Map::default());
+        }
+        if let Some(names) = self.surf.since.1.get(&cursor) {
+            return Some(names.clone());
+        }
+        let names: Names = self.written_since(cursor)?.into();
+        self.surf.since.1.insert(cursor, names.clone());
+        Some(names)
+    }
+
+    // A window's screen whole.
+    fn whole_for(&mut self, session: &str, on: &On) -> Result<Value, Thrown> {
+        let chosen = self.languages_of(session);
+        let mut env = self.visible_env(session, on, self.shows_presence(&on.name))?;
+        let drawn = self.apply_flows(&mut env, on, session, &Wanted::default())?;
+        self.put_at(session, drawn.iter().flat_map(|(_, rows)| rows), false);
+        let shown = self.shown_values(session, on, &env);
+        self.hold_all(session, on, &env, &drawn, &shown);
+        let mut body = self.shell_of(session, on, "snap");
+        if let Some(own) = self.own_presence(session, &env) {
             body.push(("own".into(), own));
         }
-        if speaking {
-            body.push(("texts".into(), self.texts_value(&chosen)));
-            if let Some((_, language)) = chosen.first() {
-                body.push(("language".into(), Value::text(language.as_str())));
-            }
-            if let Some(state) = self.st.sessions.get_mut(session) {
-                state.said = Some(said);
-            }
-        }
-        if full {
-            self.push_whole(session, &on, &env, &drawn, &mut body);
-        } else {
-            let changed = rec(self.client_changes(session, &on, &env, &last, &drawn));
-            if let Some(by) = self.caused_by(session) {
-                body.push(("cause".into(), self.cause_of(session, &on, &by, &changed)));
-            }
-            body.push(("changed".into(), changed));
-        }
-        self.brought_to_now(session, full);
-        self.mark_sent(session);
+        self.push_texts(session, &chosen, true, &mut body);
+        self.push_whole(session, on, shown, &mut body);
         Ok(rec(body))
     }
 
-    // Where in the log a window was brought to by what it is sent. A patch says the last change alone, and a window that
-    // is hidden was not sent those before it: it stays where it was, and is sent them when it wakes.
-    fn brought_to_now(&mut self, session: &str, whole: bool) {
-        if (whole || self.is_awake(session))
-            && let Some(state) = self.st.sessions.get_mut(session)
-        {
-            state.cursor = self.st.seq;
+    // What changed for a window: of these names, and of its own; of its own alone when no names are given, and then the
+    // window is as far as it was.
+    fn patch_for(&mut self, session: &str, on: &On, names: Option<Names>) -> Result<Value, Thrown> {
+        let others = names.is_some();
+        let names = names.unwrap_or_default();
+        let chosen = self.languages_of(session);
+        let speaking = self.is_spoken_to_anew(session, &chosen);
+        // What a guest's window is sent, and what a window did of its own, is not what another is sent.
+        let apart = !self.surf.on || !others || speaking || self.has_own(session) || self.is_guest(session);
+        let key = if apart { String::new() } else { format!("{}\0{}", on.name, self.scroll_key(session)) };
+        if !apart && let Some(patch) = self.shared_with(session, &key, &names) {
+            self.told_all(session);
+            return Ok(self.envelope(session, on, &patch));
+        }
+        let wanted = self.wanted(session, on, &names);
+        let with_presence = self.needs_presence(on, &names, &wanted);
+        let mut env = self.visible_env(session, on, with_presence)?;
+        let drawn = self.apply_flows(&mut env, on, session, &wanted)?;
+        self.put_at(session, drawn.iter().flat_map(|(_, rows)| rows), false);
+        let said = self.changes_for(session, on, &env, &names, &drawn);
+        if others {
+            self.told_all(session);
+        }
+        let changed = rec(said.changed);
+        if !apart && !with_presence && self.same_for_all(on, &names) {
+            let after: Vec<(Arc<str>, Rows)> = said
+                .before
+                .iter()
+                .filter_map(|(name, _)| Some((name.clone(), self.surf.held.get(session)?.seen.get(name)?.clone())))
+                .collect();
+            // A patch of rows that hold a person's value is one window's alone.
+            let personal = |value: &Value| !value.is_table() && holds_personal(value);
+            if !holds_personal(&changed) && !after.iter().any(|(_, rows)| rows.values().any(personal)) {
+                self.surf.patches += 1;
+                let patch = Arc::new(Shared {
+                    number: self.surf.patches,
+                    names,
+                    before: said.before,
+                    after,
+                    drawn: drawn.into_iter().flat_map(|(_, rows)| rows).collect(),
+                    changed,
+                    whole: said.whole,
+                });
+                let sent = self.envelope(session, on, &patch);
+                let kept = self.surf.shared.entry(key).or_default();
+                if kept.len() < SHARED {
+                    kept.push(patch);
+                }
+                return Ok(sent);
+            }
+        }
+        let mut body = self.shell_of(session, on, "patch");
+        if with_presence && let Some(own) = self.own_presence(session, &env) {
+            body.push(("own".into(), own));
+        }
+        self.push_texts(session, &chosen, speaking, &mut body);
+        self.push_changed(session, on, changed, &said.whole, &mut body);
+        Ok(rec(body))
+    }
+
+    // The window was sent every change up to now, by a commit and without one.
+    fn told_all(&mut self, session: &str) {
+        let count = self.surf.moved.count;
+        self.held(session).heard = count;
+        let seq = self.st.seq;
+        if let Some(state) = self.st.sessions.get_mut(session) {
+            state.cursor = seq;
         }
     }
 
-    // What a screen sent whole says besides: where the window is, every value it reads, the screen's nodes, and the pures
-    // it runs.
-    fn push_whole(&mut self, session: &str, on: &On, env: &Env, drawn: &Worked, body: &mut Vec<(Arc<str>, Value)>) {
-        let state = self.st.sessions.get(session).cloned();
-        let viewer = state.as_ref().map(|state| state.id.clone());
+    // The patch worked out for a window that holds what this one does of all it says, when there is one: the window holds
+    // after it what that one did.
+    fn shared_with(&mut self, session: &str, key: &str, names: &Names) -> Option<Arc<Shared>> {
+        let held = self.surf.held.get_mut(session)?;
+        let found = self.surf.shared.get(key)?.iter().find(|patch| {
+            (Arc::ptr_eq(&patch.names, names) || patch.names == *names)
+                && patch.before.iter().all(|(name, rows)| same_rows(held.seen.get(name), rows.as_ref()))
+        })?;
+        for (name, rows) in &found.after {
+            held.seen.insert(name.clone(), rows.clone());
+        }
+        let patch = found.clone();
+        self.put_at(session, patch.drawn.iter(), false);
+        Some(patch)
+    }
+
+    // Whether the texts of a window's languages are new to it.
+    fn is_spoken_to_anew(&self, session: &str, chosen: &[(String, String)]) -> bool {
+        !self.prog.texts.is_empty()
+            && self.st.sessions.get(session).and_then(|state| state.said.as_deref()) != Some(said_of(chosen).as_str())
+    }
+
+    // The texts of the languages chosen, and the language, when they are new to the window.
+    fn push_texts(
+        &mut self,
+        session: &str,
+        chosen: &[(String, String)],
+        anew: bool,
+        body: &mut Vec<(Arc<str>, Value)>,
+    ) {
+        if !anew || self.prog.texts.is_empty() {
+            return;
+        }
+        body.push(("texts".into(), self.texts_value(chosen)));
+        if let Some((_, language)) = chosen.first() {
+            body.push(("language".into(), Value::text(language.as_str())));
+        }
+        if let Some(state) = self.st.sessions.get_mut(session) {
+            state.said = Some(said_of(chosen));
+        }
+    }
+
+    // Every value of a screen, as a window may see it.
+    fn shown_values(&self, session: &str, on: &On, env: &Env) -> Changes {
+        let c = self.c.clone();
+        let viewer = self.st.sessions.get(session).map(|state| state.id.clone());
+        env.each(&c)
+            .filter_map(|(name, value)| Some((name.into(), self.shown_value(on, name, value, viewer.as_ref())?)))
+            .collect()
+    }
+
+    // The window is sent its screen whole, and holds that alone: what its own change did is in it.
+    fn hold_all(&mut self, session: &str, on: &On, env: &Env, drawn: &Worked, shown: &Changes) {
+        let c = self.c.clone();
+        let mut seen: Map<Arc<str>, Rows> =
+            drawn_rows(&c, on, env, drawn).map(|(draw, rows)| (draw.name.clone(), rows)).collect();
+        let tables = shown.iter().filter(|(name, value)| self.is_table(name, value));
+        seen.extend(tables.map(|(name, value)| (name.clone(), one_table(name.clone(), value.clone()))));
+        // Where it moved rows of an argument it does not draw is said of nothing. Where it moved the rows of a flow on
+        // another screen stays, for when it comes back to it.
+        let drawn = |name: &str| seen.get(draw_name(name)).is_some_and(|rows| rows.contains_key(name));
+        if let Some(state) = self.st.sessions.get_mut(session) {
+            state.scroll.retain(|name, _| !name.contains('=') || drawn(name));
+        }
+        let held = self.held(session);
+        held.starts.retain(|name, _| drawn(name));
+        held.seen = seen;
+        held.again.clear();
+        held.extra.clear();
+        self.told_all(session);
+        self.placed(session);
+    }
+
+    // What a screen sent whole says besides: where the window is, its values, the screen's nodes, and the pures it runs.
+    fn push_whole(&mut self, session: &str, on: &On, shown: Changes, body: &mut Vec<(Arc<str>, Value)>) {
         // Under `skelpy dev` the window checks its page and says what fails.
         if self.dev.audits {
             body.push(("audit".into(), Value::Bool(true)));
         }
         // Where the window is, for the browser to show and keep in its history.
-        let (args, tenant) =
-            state.as_ref().map_or((Vec::new(), None), |state| (state.args.clone(), state.tenant.clone()));
-        body.push(("path".into(), Value::text(self.path_at(&on.name, &args, tenant.as_ref()).as_str())));
-        let c = self.c.clone();
-        let mut shown: Vec<(Arc<str>, Value)> = Vec::new();
-        let mut tables: Vec<(Arc<str>, Value)> = Vec::new();
-        for (name, value) in env.each(&c) {
-            if let Some(value) = self.shown_value(on, name, value, viewer.as_ref()) {
-                if self.is_table(name, &value) {
-                    tables.push((name.into(), value.clone()));
-                }
-                shown.push((name.into(), value));
-            }
-        }
+        body.push(("path".into(), Value::text(self.place_of(session).as_str())));
         body.push(("env".into(), rec(shown)));
         // The names the window sets and gives again when it connects again.
         if let Some(names) = self.prog.windows.get(&on.name).filter(|names| !names.is_empty()) {
             body.push(("keeps".into(), Value::List(names.keys().map(Value::text).collect())));
         }
-        body.push((
-            "ui".into(),
-            on.screen().map_or_else(|| Value::List(Vec::new().into()), |screen| ui_value(&screen.ui)),
-        ));
-        body.push(("pures".into(), self.pure_payload(on)));
-        // It is sent whole: what its own change did is in it.
-        let seen: Map<Arc<str>, Value> = drawn
-            .rows
-            .iter()
-            .filter_map(|one| Some((one.name.clone(), env.get(&c, &one.name)?.clone())))
-            .chain(tables)
-            .collect();
-        let gone = self.held(session).seen.keys().filter(|name| !seen.contains_key(*name)).cloned().collect();
-        self.let_go_of_rows(session, gone);
-        // Where it moved rows of an argument it does not draw is said of nothing.
-        if let Some(state) = self.st.sessions.get_mut(session) {
-            state.scroll.retain(|name, _| !name.contains('=') || seen.contains_key(name));
-        }
-        let held = self.held(session);
-        held.seen = seen;
-        held.again.clear();
-        held.extra.clear();
+        let (nodes, pures) = self.nodes_of(on);
+        body.push(("ui".into(), nodes));
+        body.push(("pures".into(), pures));
     }
 
-    // The turn of the last change: a new one when it is another change than the one last seen.
-    fn turn(&mut self) -> u64 {
-        let (seq, seen, turn) = &self.surf.observed;
-        if *seq != self.st.seq || *seen != self.surf.last_changed {
-            let turn = turn + 1;
-            self.surf.observed = (self.st.seq, self.surf.last_changed.clone(), turn);
+    // The nodes of a screen and the pures it runs, made once for the windows it is sent whole.
+    fn nodes_of(&mut self, on: &On) -> (Value, Value) {
+        if let Some(made) = self.surf.nodes.get(&on.name) {
+            return made.clone();
         }
-        self.surf.observed.2
-    }
-
-    // The window was sent the last change.
-    fn mark_sent(&mut self, session: &str) {
-        let turn = self.turn();
-        self.held(session).sent = Some(turn);
-    }
-
-    // What of the last change a window was not sent yet, and whether that is all of it: all of it, or, when it was sent
-    // this change, what its presence is, which the others change without a commit.
-    fn unsent(&mut self, session: &str, on: &On) -> (Changes, bool) {
-        let turn = self.turn();
-        let last = &self.surf.last_changed;
-        if self.surf.held.get(session).and_then(|held| held.sent) != Some(turn) {
-            return (last.clone(), true);
-        }
-        let screen = self.c.window.screens.get(&on.name);
-        let presence = last
-            .iter()
-            .filter(|(name, _)| {
-                &**name == "presence"
-                    || screen.is_some_and(|screen| screen.presence.iter().any(|(held, _, _)| held == name))
-            })
-            .cloned()
-            .collect();
-        (presence, false)
+        let nodes = on.screen().map_or_else(|| Value::List(Vec::new().into()), |screen| ui_value(&screen.ui));
+        let made = (nodes, self.pure_payload(on));
+        self.surf.nodes.insert(on.name.clone(), made.clone());
+        made
     }
 
     // The draws and totals a window's patch works out: those the change it is sent reached, and those its own did.
-    fn wanted(&self, session: &str, on: &On, last: &Changes) -> Wanted {
+    fn wanted(&self, session: &str, on: &On, names: &[Arc<str>]) -> Wanted {
         let again: &[Again] = self.surf.held.get(session).map_or(&[], |held| held.again.as_slice());
         let c = &self.c;
         let Some(screen) = c.window.screens.get(&on.name) else {
             return Wanted { draws: Some(Vec::new()), totals: Some(Vec::new()), worked: Vec::new() };
         };
         let draws = reached(&screen.draws, &|draw| {
-            draw_changed(c, draw, last) || again.iter().any(|one| *draw.name == *draw_name(&one.name))
+            draw_changed(c, draw, names) || again.iter().any(|one| *draw.name == *draw_name(&one.name))
         });
         // What it scrolled to, worked out then, unless the change it is sent reached its rows since.
         let still = |name: &str| {
             !flow::reaches(
                 &screen.draws,
                 screen.draws.iter().position(|draw| *draw.name == *draw_name(name)).unwrap_or(0),
-                &|draw| draw_changed(c, draw, last),
+                &|draw| draw_changed(c, draw, names),
             )
         };
         let worked = again
@@ -764,15 +1045,17 @@ impl World {
         let mut totals = Vec::new();
         for (at, _) in &screen.totals {
             let Some(total) = self.prog.totals.values().nth(*at) else { continue };
-            let changed = c.window.flow(&total.flow).is_some_and(|flow| flow::flow_changed(flow, last))
-                || free_names(&total.expr, &BTreeSet::new())
-                    .iter()
-                    .any(|name| last.iter().any(|(held, _)| **held == **name));
-            if changed || again.iter().any(|one| *one.name == *total.name) {
+            if self.total_changed(total, names) || again.iter().any(|one| *one.name == *total.name) {
                 totals.push(total.name.as_str().into());
             }
         }
         Wanted { draws: Some(draws), totals: Some(totals), worked }
+    }
+
+    // Whether a change of these names reaches a total: the rows of its flow, or what it reads besides.
+    fn total_changed(&self, total: &skelpy_core::check::program::Total, names: &[Arc<str>]) -> bool {
+        let rows = |flow: &flow::FlowCode| flow::flow_changed(flow, names) || reads(&flow.names, names);
+        self.c.window.flow(&total.flow).is_some_and(rows) || reads(&free_names(&total.expr, &BTreeSet::new()), names)
     }
 
     /// What a window changed of its own, values it keeps: its next patch says them, with the flows whose arguments or
@@ -788,57 +1071,63 @@ impl World {
             names.push(name.clone());
             self.tell_own(session, &name, value);
         }
-        let reads = |read: &[String]| read.iter().any(|name| names.iter().any(|held| **held == **name));
         let c = self.c.clone();
         let prog = self.prog.clone();
         let mut reached: Vec<Again> = Vec::new();
         if let Some(screen) = c.window.screens.get(&on.name) {
             for (at, draw) in screen.draws.iter().enumerate() {
-                if flow::reaches(&screen.draws, at, &|draw| {
-                    reads(&c.window.flows[draw.flow].names) || reads(&draw.reads)
-                }) {
+                if flow::reaches(&screen.draws, at, &|draw| draw_changed(&c, draw, &names)) {
                     reached.push(Again { name: draw.name.clone(), worked: None });
                 }
             }
             for (at, _) in &screen.totals {
                 let Some(total) = prog.totals.values().nth(*at) else { continue };
-                let rows = c.window.flow(&total.flow).is_some_and(|flow| reads(&flow.names));
-                if rows || reads(&free_names(&total.expr, &BTreeSet::new())) {
+                if self.total_changed(total, &names) {
                     reached.push(Again { name: total.name.as_str().into(), worked: None });
                 }
             }
         }
-        let mut changed = self.held(session).extra.clone();
-        for one in &reached {
-            put(&mut changed, &one.name, Value::None);
-        }
+        let mut changed: Vec<Arc<str>> = self.held(session).extra.iter().map(|(name, _)| name.clone()).collect();
+        changed.extend(reached.iter().map(|one| one.name.clone()));
         self.publish_again(session, reached);
-        self.note_session("", Some(&changed));
+        self.note_changed("", &changed);
     }
 
-    /// What a change changed, said in the shell of the patches: the names that are no flow and no collection, the
-    /// flows, and the flows whose rows it reached.
-    pub(crate) fn note_session(&mut self, effect: &str, changes: Option<&Changes>) {
-        let changes = changes.cloned().unwrap_or_else(|| self.surf.last_changed.clone());
+    /// What the last change changed, said in the shell of the patches.
+    pub(crate) fn note_session(&mut self, effect: &str) {
+        let names: Vec<Arc<str>> = self.surf.last_changed.iter().map(|(name, _)| name.clone()).collect();
+        self.note_changed(effect, &names);
+    }
+
+    // What a change changed, said in the shell of the patches: the names that are no flow and no collection, the flows,
+    // and the flows whose rows it reached.
+    fn note_changed(&mut self, effect: &str, names: &[Arc<str>]) {
         let c = self.c.clone();
         let is_flow = |name: &str| c.window.flow_at.contains_key(flow_of(name));
         let collection = |name: &str| c.shared_at.get(name).is_some_and(|at| c.collection[*at]);
-        let fields: Vec<Arc<str>> = changes
-            .iter()
-            .filter(|(name, _)| !is_flow(name) && !collection(name))
-            .map(|(name, _)| name.clone())
-            .collect();
-        let mut flows: Vec<Arc<str>> =
-            changes.iter().filter(|(name, _)| is_flow(name)).map(|(name, _)| flow_of(name).into()).collect();
+        let (mut fields, mut flows): (Vec<Arc<str>>, Vec<Arc<str>>) = (Vec::new(), Vec::new());
+        for name in names {
+            if is_flow(name) {
+                flows.push(flow_of(name).into());
+            } else if !collection(name) && !fields.contains(name) {
+                fields.push(name.clone());
+            }
+        }
         flows.dedup();
         for flow in &c.window.flows {
-            if flow::flow_changed(flow, &changes) && !flows.contains(&flow.name) {
+            if flow::flow_changed(flow, names) && !flows.contains(&flow.name) {
                 flows.push(flow.name.clone());
             }
         }
         self.surf.last_fields = fields;
         self.surf.last_flows = flows;
         self.surf.last_effect = effect.into();
+        self.surf.shell = None;
+    }
+
+    /// A value a window set was taken, its turn as the window counts them, which its next frame says.
+    pub fn taken(&mut self, session: &str, turn: i64) {
+        self.held(session).set = Some(turn);
     }
 
     /// What a window alone is told of its own with its next patch, as a layer `back` closed.
@@ -910,10 +1199,9 @@ impl World {
         self.c.window.screens.get(&on.name).map(|screen| screen.totals.clone()).unwrap_or_default()
     }
 
-    fn patch_shell(&mut self) -> Shell {
+    fn shell(&mut self) -> Shell {
         if self.surf.on
-            && let Some((seq, shell)) = &self.surf.shell
-            && *seq == self.st.seq
+            && let Some(shell) = &self.surf.shell
         {
             return shell.clone();
         }
@@ -927,10 +1215,51 @@ impl World {
             },
             slow: Value::Bool(self.dev.slow),
             bytes: Value::Int(i64::try_from(self.surf.last_patch_bytes).unwrap_or(i64::MAX)),
-            seq: Value::Int(self.st.seq),
         };
-        self.surf.shell = Some((self.st.seq, shell.clone()));
+        self.surf.shell = Some(shell.clone());
         shell
+    }
+
+    // What every frame of a screen says besides its values.
+    fn shell_of(&mut self, session: &str, on: &On, kind: &str) -> Vec<(Arc<str>, Value)> {
+        let shell = self.shell();
+        let state = self.st.sessions.get(session);
+        let mut body: Vec<(Arc<str>, Value)> = vec![
+            ("k".into(), Value::text(kind)),
+            ("screen".into(), Value::text(&*on.name)),
+            ("seq".into(), Value::Int(state.map_or(0, |state| state.cursor))),
+            ("bytes".into(), shell.bytes),
+            ("slow".into(), shell.slow),
+            ("mode".into(), Value::text(state.map_or("connected", |state| state.mode.name()))),
+            ("fields".into(), shell.fields),
+            ("flows".into(), shell.flows),
+            ("effects".into(), shell.effects),
+            ("open".into(), self.open_list(session)),
+            ("forgotten".into(), Value::Bool(self.caller_forgotten(session))),
+        ];
+        if let Some(set) = self.surf.held.get_mut(session).and_then(|held| held.set.take()) {
+            body.push(("set".into(), Value::Int(set)));
+        }
+        self.push_places(session, &mut body);
+        body
+    }
+
+    // What a patch changed, with why it came under `skelpy dev`.
+    fn push_changed(
+        &self,
+        session: &str,
+        on: &On,
+        changed: Value,
+        whole: &[Arc<str>],
+        body: &mut Vec<(Arc<str>, Value)>,
+    ) {
+        if let Some(by) = self.caused_by(session) {
+            body.push(("cause".into(), self.cause_of(session, on, &by, &changed)));
+        }
+        if !whole.is_empty() {
+            body.push(("whole".into(), texts(whole)));
+        }
+        body.push(("changed".into(), changed));
     }
 
     // Who called the effect a patch comes from, as this window is told it, or none when no cause is said.
@@ -969,82 +1298,51 @@ impl World {
         ])
     }
 
-    fn patch_envelope(&mut self, session: &str, on: &On, changed: Value) -> Value {
-        let by = self.caused_by(session);
-        let state = self.st.sessions.get(session);
-        let mode = state.map_or("connected", |state| state.mode.name());
-        let open = self.open_list(session);
-        let open_names: Vec<String> = open.items().iter().map(Value::show).collect();
-        let forgotten = self.caller_forgotten(session);
-        let key = format!(
-            "{}\0{mode}\0{}\0{}\0{}\0{}\0{}",
-            on.name,
-            self.scroll_key(session),
-            self.surf.held.get(session).map(|held| format!("{:?}", held.starts)).unwrap_or_default(),
-            open_names.join(","),
-            u8::from(forgotten),
-            by.as_deref().unwrap_or("")
+    // A patch windows share, as one of them is sent it: the same for those that are told the rest the same.
+    fn envelope(&mut self, session: &str, on: &On, patch: &Shared) -> Value {
+        let by = self.caused_by(session).unwrap_or_default();
+        let mode = self.st.sessions.get(session).map_or("connected", |state| state.mode.name());
+        let open: Vec<String> = self.open_list(session).items().iter().map(Value::show).collect();
+        let held = self.surf.held.get(session);
+        let set = held.and_then(|held| held.set);
+        let starts = held.map(|held| &held.starts).filter(|starts| !starts.is_empty());
+        let rest = format!(
+            "{mode}\0{set:?}\0{}\0{}\0{}\0{by}",
+            starts.map(|starts| format!("{starts:?}")).unwrap_or_default(),
+            open.join(","),
+            u8::from(self.caller_forgotten(session)),
         );
-        if self.surf.on
-            && let Some(hit) = self.surf.envelopes.get(&key)
-        {
-            return hit.clone();
+        let key = (patch.number, rest);
+        if let Some(hit) = self.surf.envelopes.get(&key) {
+            let hit = hit.clone();
+            self.held(session).set = None;
+            return hit;
         }
-        let shell = self.patch_shell();
-        let mut body: Vec<(Arc<str>, Value)> = vec![
-            ("k".into(), Value::text("patch")),
-            ("screen".into(), Value::text(&*on.name)),
-            ("seq".into(), shell.seq),
-            ("bytes".into(), shell.bytes),
-            ("slow".into(), shell.slow),
-            ("mode".into(), Value::text(mode)),
-            ("fields".into(), shell.fields),
-            ("flows".into(), shell.flows),
-            ("effects".into(), shell.effects),
-            ("open".into(), open),
-            ("forgotten".into(), Value::Bool(forgotten)),
-        ];
-        self.push_places(session, &mut body);
-        if let Some(by) = &by {
-            body.push(("cause".into(), self.cause_of(session, on, by, &changed)));
-        }
-        body.push(("changed".into(), changed));
+        let mut body = self.shell_of(session, on, "patch");
+        self.push_changed(session, on, patch.changed.clone(), &patch.whole, &mut body);
         let value = rec(body);
-        if self.surf.on {
-            self.surf.envelopes.insert(key, value.clone());
-        }
+        self.surf.envelopes.insert(key, value.clone());
         value
     }
 
-    // Whether what changed reaches what a window works out of its presence.
-    fn patch_needs_presence(&self, on: &On) -> bool {
-        let presence: Vec<Arc<str>> = self
-            .c
-            .window
-            .screens
-            .get(&on.name)
-            .map(|screen| screen.presence.iter().map(|(name, _, _)| name.clone()).collect())
-            .unwrap_or_default();
-        if self.surf.last_changed.iter().any(|(name, _)| &**name == "presence" || presence.contains(name)) {
-            return true;
-        }
+    // Whether a patch says or reads what a window works out of its presence.
+    fn needs_presence(&self, on: &On, names: &[Arc<str>], wanted: &Wanted) -> bool {
         let Some(screen) = self.c.window.screens.get(&on.name) else { return false };
-        let reads = |names: &[String]| names.iter().any(|name| presence.iter().any(|item| **item == **name));
-        (0..screen.draws.len()).any(|at| {
-            flow::reaches(&screen.draws, at, &|draw| draw_changed(&self.c, draw, &self.surf.last_changed))
-                && flow::reaches(&screen.draws, at, &|draw| {
-                    reads(&self.c.window.flows[draw.flow].names) || reads(&draw.reads)
-                })
-        })
+        let presence = |name: &str| name == "presence" || screen.presence.iter().any(|(held, _, _)| **held == *name);
+        names.iter().any(|name| presence(name))
+            || screen.draws.iter().enumerate().any(|(at, draw)| wanted.draw(at) && self.reads_presence(on, draw))
+            || screen.totals.iter().any(|(at, _)| {
+                let Some(total) = self.prog.totals.values().nth(*at) else { return false };
+                wanted.total(&total.name)
+                    && self.c.window.flow(&total.flow).is_some_and(|flow| flow.names.iter().any(|name| presence(name)))
+            })
     }
 
-    // Whether the patch of this change is the same for every window of the screen at the same place.
-    fn can_share_patch(&self, on: &On) -> bool {
-        if self.patch_needs_presence(on) {
-            return false;
-        }
+    // Whether what a change of these names is worked out from is the same for every window of the screen that moved the
+    // same rows to the same place: its rows read nothing of who is looking.
+    fn same_for_all(&self, on: &On, names: &[Arc<str>]) -> bool {
         let Some(screen) = self.c.window.screens.get(&on.name) else { return true };
-        let changed = |draw: &flow::DrawCode| draw_changed(&self.c, draw, &self.surf.last_changed);
+        let changed = |draw: &flow::DrawCode| draw_changed(&self.c, draw, names);
         if (0..screen.draws.len()).any(|at| !screen.draws[at].same && flow::reaches(&screen.draws, at, &changed)) {
             return false;
         }
@@ -1052,11 +1350,9 @@ impl World {
         for (at, _) in &screen.totals {
             let Some(total) = self.prog.totals.values().nth(*at) else { continue };
             let Some(flow) = self.c.window.flow(&total.flow) else { continue };
-            if !flow::flow_changed(flow, &self.surf.last_changed) {
-                continue;
-            }
-            if !flow::same_for_all(flow)
-                || free_names(&total.expr, &BTreeSet::new()).iter().any(|name| **name != *flow.name)
+            if self.total_changed(total, names)
+                && (!flow::same_for_all(flow)
+                    || free_names(&total.expr, &BTreeSet::new()).iter().any(|name| **name != *flow.name))
             {
                 return false;
             }
@@ -1064,139 +1360,67 @@ impl World {
         true
     }
 
-    fn shared_patch(&mut self, session: &str, on: &On) -> Result<Option<Value>, Thrown> {
-        let key = format!("{}\0{}", on.name, self.scroll_key(session));
-        if let Some(hit) = self.surf.shared.get(&key) {
-            // A patch that holds a person's value is what one window receives, so it is built for each window.
-            if hit.personal {
-                return Ok(None);
-            }
-            let (changed, rows, drawn) = (hit.changed.clone(), hit.rows.clone(), hit.drawn.clone());
-            let mut gone = Vec::new();
-            let seen = &mut self.held(session).seen;
-            for (name, value) in rows {
-                match value {
-                    Some(value) => {
-                        seen.insert(name, value);
-                    }
-                    None => gone.push(name),
-                }
-            }
-            self.let_go_of_rows(session, gone);
-            self.put_at(session, &drawn, false);
-            return Ok(Some(changed));
-        }
-        let mut env = self.visible_env(session, on, false)?;
-        let last = self.surf.last_changed.clone();
-        let wanted = self.wanted(session, on, &last);
-        let drawn = self.apply_flows(&mut env, on, session, &wanted)?;
-        self.put_at(session, &drawn.rows, false);
-        let told = self.client_changes(session, on, &env, &last, &drawn);
-        let c = self.c.clone();
-        let gone = told.iter().filter(|(name, value)| name.contains('=') && *value == Value::None);
-        let rows: Vec<(Arc<str>, Option<Value>)> = drawn
-            .rows
-            .iter()
-            .map(|one| (one.name.clone(), env.get(&c, &one.name).cloned()))
-            .chain(gone.map(|(name, _)| (name.clone(), None)))
-            .chain(
-                last.iter()
-                    .filter(|(name, value)| self.is_table(name, value) && told.iter().any(|(held, _)| held == name))
-                    .map(|(name, value)| (name.clone(), Some(value.clone()))),
-            )
-            .collect();
-        let changed = rec(told);
-        let personal = holds_personal(&changed)
-            || rows
-                .iter()
-                .any(|(_, value)| value.as_ref().is_some_and(|value| !value.is_table() && holds_personal(value)));
-        self.surf.shared.insert(key, SharedPatch { changed: changed.clone(), rows, drawn: drawn.rows, personal });
-        Ok(Some(changed))
-    }
-
-    // What changed for a window: what it set of its own, the program's state it reads, its presence, its flows by what
-    // changed of their rows or what its own change reached, each as a delta from what it holds, none for the rows of an
-    // argument it draws no more, and its totals.
-    fn client_changes(&mut self, session: &str, on: &On, env: &Env, last: &Changes, drawn: &Worked) -> Changes {
+    // What a patch says to a window: what it set of its own; of the names that changed, the program's state it reads and
+    // its presence; its flows whose rows changed or its own change reached, each as a delta from what it holds, none for
+    // the rows of an argument it draws no more; and its totals.
+    fn changes_for(&mut self, session: &str, on: &On, env: &Env, names: &[Arc<str>], drawn: &Worked) -> Said {
         let held = self.held(session);
         let (own, again) = (std::mem::take(&mut held.extra), std::mem::take(&mut held.again));
-        let reached = |name: &str| again.iter().any(|one| *one.name == *name);
-        let mut changed = own;
+        let mut said = Said { changed: own, ..Said::default() };
         let c = self.c.clone();
         let viewer = self.st.sessions.get(session).map(|state| state.id.clone());
-        for (name, value) in last {
+        for name in names {
             // What changed for every window is the program's state, and presence, which each window works out as its own.
             // A value a window keeps, and a flow, are its own, and never taken from what another window changed.
-            let presence = self.has_presence(session, name);
-            if &**name != "presence" && !self.prog.shared.contains(name) && !presence {
+            if &**name != "presence" && !self.prog.shared.contains(name) && !self.has_presence(session, name) {
                 continue;
             }
-            let next = if &**name == "presence" && env.has(&c, "presence") {
-                env.get(&c, "presence").cloned().unwrap_or(Value::None)
-            } else if presence && env.has(&c, name) {
-                env.get(&c, name).cloned().unwrap_or(Value::None)
+            let Some(value) = env.get(&c, name) else { continue };
+            let Some(shown) = self.shown_value(on, name, value, viewer.as_ref()) else { continue };
+            if self.is_table(name, &shown) {
+                self.hold(session, name, &one_table(name.clone(), shown), false, &mut said);
             } else {
-                value.clone()
-            };
-            let Some(shown) = self.shown_value(on, name, &next, viewer.as_ref()) else { continue };
-            if !self.is_table(name, &shown) {
-                put(&mut changed, name, shown);
-            } else if let Some(sent) = self.delta_sent(session, name, &shown) {
-                put(&mut changed, name, sent);
+                put(&mut said.changed, name, shown);
             }
         }
-        for one in &drawn.rows {
-            let Some(value) = env.get(&c, &one.name) else { continue };
-            if let Some(sent) = self.delta_sent(session, &one.name, value) {
-                put(&mut changed, &one.name, sent);
-            }
-        }
-        for name in self.drawn_no_more(session, on, drawn) {
-            put(&mut changed, &name, Value::None);
+        for (draw, rows) in drawn_rows(&c, on, env, drawn) {
+            self.hold(session, &draw.name, &rows, !draw.by.is_empty(), &mut said);
         }
         for (at, _) in self.screen_totals(on) {
             let Some(total) = self.prog.totals.values().nth(at) else { continue };
-            let Some(flow) = c.window.flow(&total.flow) else { continue };
-            let read = free_names(&total.expr, &BTreeSet::new());
-            if flow::flow_changed(flow, last)
-                || read.iter().any(|name| last.iter().any(|(held, _)| **held == **name))
-                || reached(&total.name)
-            {
-                put(&mut changed, &total.name, env.get(&c, &total.name).cloned().unwrap_or(Value::None));
+            if self.total_changed(total, names) || again.iter().any(|one| *one.name == *total.name) {
+                put(&mut said.changed, &total.name, env.get(&c, &total.name).cloned().unwrap_or(Value::None));
             }
         }
-        changed
+        said
     }
 
-    // The rows a window holds of arguments it draws no more, let go of: of a draw made for each value of the arguments
-    // that read a row, those of no row there is now.
-    fn drawn_no_more(&mut self, session: &str, on: &On, drawn: &Worked) -> Vec<Arc<str>> {
-        let c = self.c.clone();
-        let Some(screen) = c.window.screens.get(&on.name) else { return Vec::new() };
-        let now: Set<&str> = drawn.rows.iter().map(|one| &*one.name).collect();
-        let worked = |name: &str| {
-            drawn.draws.iter().any(|at| !screen.draws[*at].by.is_empty() && *screen.draws[*at].name == *draw_name(name))
-        };
-        let seen = &self.held(session).seen;
-        let gone: Vec<Arc<str>> =
-            seen.keys().filter(|name| !now.contains(&***name) && name.contains('=') && worked(name)).cloned().collect();
-        self.let_go_of_rows(session, gone.clone());
-        gone
-    }
-
-    // Rows a window holds no more, with where they started. Where it moved the rows of a flow on another screen stays,
-    // for when it comes back to it.
-    fn let_go_of_rows(&mut self, session: &str, names: Vec<Arc<str>>) {
-        for name in names {
-            let held = self.held(session);
-            held.seen.remove(&name);
-            held.starts.remove(&name);
-            if name.contains('=')
-                && let Some(state) = self.st.sessions.get_mut(session)
-            {
-                state.scroll.remove(&name);
+    // The rows of a draw, or a table, a window holds from now on, and what it is sent of them: each whole when it holds
+    // none of it yet, else what changed of it, and none for the rows of an argument it draws no more, with where they
+    // started. Of a draw with rows for each value of an argument, `each`, that it is not known to hold any of, it is
+    // told that these are all.
+    fn hold(&mut self, session: &str, name: &Arc<str>, rows: &Rows, each: bool, said: &mut Said) {
+        let before = self.held(session).seen.insert(name.clone(), rows.clone());
+        for (one, value) in rows.iter() {
+            let sent = match before.as_ref().and_then(|before| before.get(one)) {
+                Some(held) => self.delta(one, held, value),
+                None => Some(value.clone()),
+            };
+            said.changed.extend(sent.map(|sent| (one.clone(), sent)));
+        }
+        let gone = before.iter().flat_map(|before| before.keys()).filter(|one| !rows.contains_key(*one));
+        said.changed.extend(gone.map(|one| (one.clone(), Value::None)));
+        if each {
+            if before.is_none() {
+                said.whole.push(name.clone());
+            }
+            let kept = |one: &Arc<str>| draw_name(one) != &**name || rows.contains_key(one);
+            self.held(session).starts.retain(|one, _| kept(one));
+            if let Some(state) = self.st.sessions.get_mut(session) {
+                state.scroll.retain(|one, _| kept(one));
             }
         }
+        said.before.push((name.clone(), before));
     }
 
     // Whether a value is a map or a set of the program's state, which a window that holds it is sent by what changed.
@@ -1204,34 +1428,25 @@ impl World {
         value.is_table() && self.c.shared_at.contains_key(name)
     }
 
-    // What a window is sent of a flow's window, or of a map or a set: the whole of it when it holds none yet, else the
-    // delta from what it was last sent, worked out once for the windows of this change that held the same and are to hold
-    // the same; nothing when they are the same.
-    fn delta_sent(&mut self, session: &str, name: &Arc<str>, value: &Value) -> Option<Value> {
-        // A window that holds none of it yet, as one that connected again on a new socket, takes it whole.
-        let Some(before) = self.held(session).seen.insert(name.clone(), value.clone()) else {
-            return Some(value.clone());
-        };
-        let same = |held: &Value, other: &Value| match (held, other) {
-            (Value::List(held), Value::List(other)) => held.same(other),
-            (Value::Map(held), Value::Map(other)) => held.same(other),
-            (Value::Set(held), Value::Set(other)) => held.same(other),
-            _ => false,
-        };
-        let cached = self
-            .surf
-            .deltas
-            .iter()
-            .find(|(known, held, asked, _)| known == name && same(held, &before) && same(asked, value));
+    // What changed from the rows, the map, or the set a window holds to those it is to hold, worked out once for the
+    // windows of this change that held the same and are to hold the same; nothing when they are the same.
+    fn delta(&mut self, name: &Arc<str>, held: &Value, value: &Value) -> Option<Value> {
+        if same_value(held, value) {
+            return None;
+        }
+        let cached =
+            self.surf.deltas.iter().find(|(known, before, asked, _)| {
+                known == name && same_value(held, before) && same_value(asked, value)
+            });
         let delta = if let Some((_, _, _, delta)) = cached {
             delta.clone()
         } else {
-            let delta = entry_delta(&before, value).unwrap_or_else(|| row_delta(Some(&before), value));
+            let delta = entry_delta(held, value).unwrap_or_else(|| row_delta(Some(held), value));
             if self.surf.on {
                 if self.surf.deltas.len() >= DELTAS {
                     self.surf.deltas.remove(0);
                 }
-                self.surf.deltas.push((name.clone(), before, value.clone(), delta.clone()));
+                self.surf.deltas.push((name.clone(), held.clone(), value.clone(), delta.clone()));
             }
             delta
         };
@@ -1371,7 +1586,7 @@ impl World {
     fn apply_flows(&mut self, env: &mut Env, on: &On, session: &str, wanted: &Wanted) -> Result<Worked, Thrown> {
         let c = self.c.clone();
         let prog = self.prog.clone();
-        let mut out = Worked::default();
+        let mut out = Worked::new();
         let Some(screen) = c.window.screens.get(&on.name) else { return Ok(out) };
         // A guest's window is sent the rows of a view whose allow reads a relation across organisations, and of every
         // other flow none, and a total of none.
@@ -1387,31 +1602,28 @@ impl World {
         let result = (|| -> Result<(), Thrown> {
             for (at, draw) in screen.draws.iter().enumerate().filter(|(at, _)| wanted.draw(*at)) {
                 let flow = &c.window.flows[draw.flow];
-                out.draws.push(at);
+                let mut rows: Vec<Drawn> = Vec::new();
                 for (name, args) in flow::given(&mut r, &screen.draws, at, env).map_err(Thrown::from)? {
                     let asked = state.as_ref().and_then(|state| state.scroll.get(&name).copied());
                     if let Some((_, worked)) = wanted.worked.iter().find(|(held, _)| *held == name) {
                         env.set(&name, worked.clone());
                         let start = self.surf.held.get(session).and_then(|held| held.starts.get(&name).copied());
-                        out.rows.push(Drawn {
-                            name,
-                            start: start.unwrap_or(0),
-                            last: start.is_some() && asked.is_none(),
-                        });
+                        rows.push(Drawn { name, start: start.unwrap_or(0), last: start.is_some() && asked.is_none() });
                         continue;
                     }
                     if shut(flow) {
                         env.set(&name, Value::List(Vec::new().into()));
-                        out.rows.push(Drawn { name, start: 0, last: false });
+                        rows.push(Drawn { name, start: 0, last: false });
                         continue;
                     }
                     let params = flow.decl.params.iter().map(|param| Arc::from(param.name.as_str()));
                     let over: Vec<(Arc<str>, Value)> = params.zip(args).chain(identities.iter().cloned()).collect();
                     let (value, start, personal) = self.window_of(&mut r, draw.flow, flow, env, &over, asked)?;
                     env.set(&name, if personal { for_viewer(value, viewer.as_ref()) } else { value });
-                    let last = flow.decl.from_end && start > 0 && asked.is_none_or(|asked| asked > start);
-                    out.rows.push(Drawn { name, start, last });
+                    let last = flow.decl.from_end && asked.is_none_or(|asked| asked > start);
+                    rows.push(Drawn { name, start, last });
                 }
+                out.push((at, rows));
             }
             for (at, func) in &screen.totals {
                 let Some(total) = prog.totals.values().nth(*at) else { continue };
@@ -1450,32 +1662,47 @@ impl World {
             self.surf.shown = (program, Map::default());
         }
         let shown = if apart { None } else { Some(self.surf.shown.1.entry(at).or_default()) };
-        let key = if self.surf.on { flow::window_key(r.prog, r.c, at, flow, env, over, offset) } else { None };
-        let Some(key) = key else {
+        let Some(key) = flow::window_key(r.prog, r.c, at, flow, env, over, offset) else {
             return flow::window(r, flow, env, over, offset, shown).map_err(Thrown::from);
         };
-        if let Some(shared) = self.surf.windows.get(&key) {
+        if self.surf.on
+            && let Some(shared) = self.surf.windows.get(&key)
+        {
             return Ok(shared.clone());
         }
-        let stamp = if apart { None } else { flow::plan_stamp(r, flow, env, over) };
-        let kept = self.surf.lasting.get(&key).filter(|kept| stamp == Some(kept.stamp));
+        let source = |r: &mut flow::Reader| {
+            if apart {
+                return None;
+            }
+            if let Some(stamp) = flow::plan_stamp(r, flow, env, over) {
+                return Some(Source::Plan(stamp));
+            }
+            match env.get(r.c, &flow.decl.collection) {
+                Some(Value::List(rows)) => Some(Source::Rows(rows.mark())),
+                _ => None,
+            }
+        };
+        let from = source(r);
+        let kept = self.surf.lasting.get(&key).filter(|kept| from.as_ref() == Some(&kept.from));
         let worked = if let Some(kept) = kept {
             (kept.value.clone(), kept.start, kept.personal)
         } else {
             let worked = flow::window(r, flow, env, over, offset, shown).map_err(Thrown::from)?;
             let personal = worked.2;
             // The rows were asked for by the window, so a collection that is long enough has its index now.
-            if let Some(stamp) = if apart { None } else { flow::plan_stamp(r, flow, env, over) } {
+            if let Some(from) = source(r) {
                 if self.surf.lasting.len() >= LASTING {
                     self.surf.lasting.clear();
                 }
                 self.surf
                     .lasting
-                    .insert(key.clone(), Lasting { value: worked.0.clone(), start: worked.1, personal, stamp });
+                    .insert(key.clone(), Lasting { value: worked.0.clone(), start: worked.1, personal, from });
             }
             worked
         };
-        self.surf.windows.insert(key, worked.clone());
+        if self.surf.on {
+            self.surf.windows.insert(key, worked.clone());
+        }
         Ok(worked)
     }
 
@@ -1685,6 +1912,25 @@ impl World {
         }
         format!("/{}", parts.join("/"))
     }
+}
+
+// The rows worked out for each draw of a screen, as a window is to hold them.
+fn drawn_rows<'c>(
+    c: &'c Compiled,
+    on: &On,
+    env: &'c Env,
+    worked: &'c Worked,
+) -> impl Iterator<Item = (&'c flow::DrawCode, Rows)> {
+    let draws = c.window.screens.get(&on.name).map_or(&[][..], |screen| screen.draws.as_slice());
+    worked.iter().map(move |(at, rows)| {
+        let held = rows.iter().filter_map(|one| Some((one.name.clone(), env.get(c, &one.name)?.clone())));
+        (&draws[*at], Arc::new(held.collect()))
+    })
+}
+
+// A map or a set, as a window is to hold it.
+fn one_table(name: Arc<str>, value: Value) -> Rows {
+    Arc::new([(name, value)].into_iter().collect())
 }
 
 fn said_of(chosen: &[(String, String)]) -> String {

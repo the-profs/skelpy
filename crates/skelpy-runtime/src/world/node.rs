@@ -617,6 +617,7 @@ impl World {
         };
         self.st.log.push(event);
         self.note_event(None);
+        self.note_cleared(self.st.seq, &cleared);
         let mut changed = if self.carrying { std::mem::take(&mut self.surf.last_changed) } else { Vec::new() };
         for name in cleared {
             if let Some(&at) = self.c.shared_at.get(name.as_str()) {
@@ -631,11 +632,14 @@ impl World {
     // What the copy of the other nodes holds of a person goes too.
     fn forget_in_copies(&mut self, id: &Value) {
         let Some(copies) = self.st.copies.as_mut() else { return };
+        let mut held_in: Vec<Arc<str>> = Vec::new();
         for held in copies.held.values_mut() {
-            for value in held.values.values_mut() {
+            for (at, value) in &mut held.values {
                 *value = skelpy_core::value::personal::redact(value.clone(), id);
+                held_in.push(self.c.shared[*at].clone());
             }
         }
+        self.copied(held_in.into_iter());
         self.st.unsee();
     }
 
@@ -863,10 +867,11 @@ impl World {
             return held_to;
         }
         let mut held = self.st.copies.as_ref().and_then(|copies| copies.held.get(node).cloned()).unwrap_or_default();
-        if *whole {
-            held.values.clear();
-        }
         let mut changed: Vec<(Arc<str>, Value)> = Vec::new();
+        if *whole {
+            // What the copy held and a whole one does not say changed too.
+            changed.extend(held.values.drain().map(|(at, _)| (self.c.shared[at].clone(), Value::None)));
+        }
         for (name, value) in values.iter() {
             let Some(&at) = self.c.shared_at.get(&**name) else { continue };
             held.values.insert(at, value.clone());
@@ -899,6 +904,7 @@ impl World {
             copies.held.insert(node.to_string(), held);
         }
         self.st.unsee();
+        self.copied(changed.iter().map(|(name, _)| name.clone()));
         if self.carrying {
             for (name, value) in changed {
                 super::surface::put(&mut self.surf.last_changed, &name, value);
@@ -1011,7 +1017,7 @@ impl World {
         }
         let now = self.wall().unwrap_or(self.st.time);
         self.devices.presence_said.insert(node.to_string(), now);
-        self.drop_presence(node);
+        let mut screens = self.drop_presence(node);
         let home = self.c.screens.first().map_or_else(|| Arc::from(""), |screen| screen.name.clone());
         for window in windows.iter() {
             let (
@@ -1036,6 +1042,9 @@ impl World {
             }
             let tenant = window.field("tenant").filter(|tenant| !matches!(tenant, Value::None)).cloned();
             let phantom: Arc<str> = format!("@{node}/{name}").into();
+            if !screens.iter().any(|held| **held == **screen) {
+                screens.push((**screen).into());
+            }
             let session = Session {
                 id: id.clone(),
                 locals: Vec::new(),
@@ -1054,7 +1063,7 @@ impl World {
             self.st.sessions.put(phantom.clone(), session);
             self.st.present.insert(phantom);
         }
-        super::surface::put(&mut self.surf.last_changed, "presence", record(vec![("count", Value::Int(0))]));
+        self.presence_moved(&screens);
     }
 
     // The windows of another node, as it said them, gone from here: the screens they were on.

@@ -2,9 +2,10 @@
 //! order or of the field its condition names, held to the window read row by row: every row tested, sorted stably,
 //! and sliced, as the first build reads it, for orders either way, a condition or none, a scroll, and the last rows.
 
+use skelpy_client::session::{Happened, Session};
 use skelpy_core::check::program::Program;
-use skelpy_core::value::Value;
-use skelpy_runtime::world::{Ids, World};
+use skelpy_core::value::{Value, codec};
+use skelpy_runtime::world::{Ids, Outcome, World};
 use std::sync::Arc;
 
 fn program() -> Arc<Program> {
@@ -305,7 +306,7 @@ impl Held {
         for flow in FLOWS {
             let Some(value) = values.and_then(|values| values.field(flow)) else { continue };
             self.1 += usize::from(value.field("place").is_some() || value.field("order").is_some());
-            let next = if is_delta(value) { apply_delta(self.0.get(flow), value) } else { value.clone() };
+            let next = if is_delta(value) { apply_delta(&self.0[flow], value).unwrap() } else { value.clone() };
             self.0.insert(flow.to_string(), next);
         }
     }
@@ -542,8 +543,10 @@ fn a_commit_and_its_patch_to_a_window_of_a_thousand_rows_cost_less_than_ten_of_o
 #[test]
 fn a_window_sent_no_rows_of_a_flow_yet_is_sent_them_whole() {
     let mut world = filled(100, 10);
+    let drawn = world.seq();
     world.session("again", None);
     world.set_local("again", "q", Value::text("a")).expect("q is set");
+    world.reconnect("again", drawn).unwrap();
     assert!(world.call("add", "anna", vec![Value::Int(5)], None).ok());
     let patch = world.snapshot("again", false).unwrap();
     let up = patch.field("changed").and_then(|changed| changed.field("up")).expect("up is sent");
@@ -665,7 +668,9 @@ fn a_window_that_reads_its_own_rows_in_a_value_alone_is_not_sent_another_s() {
 #[test]
 fn a_window_shown_again_is_sent_nothing_when_nothing_changed_and_what_was_set_meanwhile() {
     let body = "    <p s-for=\"r in app.all key r.id\">{r.title}</p>\n";
-    let mut world = World::new(compiled("shown", SLOTS, &page(body)), Ids::Seeded(5));
+    // A screen of a presence is told who is there again, as it was itself away.
+    let alone = page(body).replace("  presence typing = false\n", "");
+    let mut world = World::new(compiled("shown", SLOTS, &alone), Ids::Seeded(5));
     world.logs.echo = false;
     world.session("w", None);
     puts(&mut world, &[("a", "mon")]);
@@ -748,7 +753,7 @@ fn a_window_sees_who_is_on_its_screen_in_its_own_organisation_alone() {
     for name in ["anna", "bruno"] {
         world.session(name, None);
         let company = match world.call("found", name, vec![Value::text(name)], None) {
-            skelpy_runtime::world::Outcome::Done(company) => company,
+            Outcome::Done(company) => company,
             other => panic!("{other:?}"),
         };
         assert!(world.go(name, "Page", Vec::new(), true, Some(company)).unwrap());
@@ -816,7 +821,7 @@ fn a_hidden_window_is_sent_what_it_missed_whoever_changed_it_and_whatever_it_was
     // What the window holds of the rows after a patch, which says them whole, as a delta of what it held, or not at all.
     let take = |held: &mut Value, patch: &Value| {
         if let Some(sent) = patch.field("env").or(patch.field("changed")).unwrap().field("all") {
-            *held = if is_delta(sent) { apply_delta(Some(held), sent) } else { sent.clone() };
+            *held = if is_delta(sent) { apply_delta(held, sent).unwrap() } else { sent.clone() };
         }
     };
     let titles = |held: &Value| held.items().iter().map(|row| field_text(row, "title")).collect::<String>();
@@ -883,7 +888,7 @@ fn a_table_is_written_sent_and_kept_by_its_entries() {
         let said = patch.field("env").or(patch.field("changed")).unwrap();
         for (held, name) in held.iter_mut().zip(names) {
             if let Some(sent) = said.field(name) {
-                *held = if is_delta(sent) { apply_delta(Some(held), sent) } else { sent.clone() };
+                *held = if is_delta(sent) { apply_delta(held, sent).unwrap() } else { sent.clone() };
             }
         }
     };
@@ -925,4 +930,638 @@ fn a_table_is_written_sent_and_kept_by_its_entries() {
     let again = World::open(&prog, &dir.join("app.log"), Ids::Seeded(5)).unwrap();
     assert!(is(&again) == now, "the log gives back the tables");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A window that connected again in the middle of a turn held the rows of its first commit, and the patch worked out for
+// it, which lacked them, went to every other window of the screen.
+#[test]
+fn a_patch_worked_out_for_a_window_that_holds_more_is_not_another_s() {
+    let body = "    <p s-for=\"r in app.all key r.id\">{r.title}</p>\n";
+    let mut world = World::new(compiled("shared", SLOTS, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    puts(&mut world, &[("a", "mon")]);
+    let mut held = [Value::None, Value::None];
+    for (name, held) in ["w", "x"].iter().zip(&mut held) {
+        world.session(name, None);
+        *held = world.snapshot(name, true).unwrap().field("env").unwrap().field("all").unwrap().clone();
+    }
+    // A turn of a built server: a commit, the window back from where it was, another commit, and one patch for both.
+    let began = world.seq();
+    puts(&mut world, &[("b", "mon")]);
+    held[0] = world.reconnect("w", began).unwrap().field("changed").unwrap().field("all").unwrap().clone();
+    puts(&mut world, &[("c", "mon")]);
+    world.changed_since(began);
+    let sent = world.fanout(|world| ["w", "x"].map(|name| world.snapshot(name, false).unwrap()));
+    for (held, sent) in held.iter().zip(&sent) {
+        let after = apply_delta(held, sent.field("changed").unwrap().field("all").unwrap()).unwrap();
+        assert_eq!(after.items().iter().map(|row| field_text(row, "title")).collect::<String>(), "abc");
+    }
+}
+
+const SHOP: &str = "record Order {
+  id: Id
+  owner: Id
+  title: Text
+  personal phone of owner: Text
+  n: Int
+}
+record Line {
+  id: Id
+  order: Id
+  text: Text
+}
+shared orders: List[Order] = []
+shared lines: List[Line] = []
+export shared stock: Map[Text, Int] = [:]
+export shared tags: Set[Text] = Set.of([])
+export shared left = 5
+view OrderRow(Order) {
+  allow anyone
+  id
+  title
+  n
+}
+view OwnRow(Order) {
+  allow caller == owner
+  id
+  title
+  phone
+}
+view LineRow(Line) {
+  allow anyone
+  id
+  order
+  text
+}
+export flow all(orders) as OrderRow limit 6 sort title
+export flow last(orders) as OrderRow limit 3 from end
+export flow mine(orders) as OwnRow limit 4 sort title desc
+export flow found(orders, t: Text) as OrderRow limit 5 where title == t sort n
+export flow lines_of(lines, o: Id) as LineRow limit 3 where order == o
+export effect add(title: Text) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, owner: caller, title: title, phone: title, n: 0 }
+}
+export effect bump(id: Id) {
+  allow anyone
+  if orders[id] is some(o) { orders[id].n <- o.n + 1 }
+}
+export effect take_out(id: Id) {
+  allow anyone
+  drop orders[id]
+}
+export effect write(order: Id, text: Text) {
+  allow anyone
+  let id = Id.new()
+  lines[id] <- Line { id: id, order: order, text: text }
+}
+export effect put(k: Text, v: Int) {
+  allow anyone
+  stock[k] <- v
+}
+export effect del(k: Text) {
+  allow anyone
+  drop stock[k]
+}
+export effect tag(t: Text) {
+  allow anyone
+  tags <- tags.with(t)
+}
+export effect untag(t: Text) {
+  allow anyone
+  drop tags[t]
+}
+export effect buy(said: Text) {
+  allow anyone
+  left <- left - 1
+  q = said
+}
+export effect jump(word: Bool) {
+  allow anyone
+  if word { tell scroll \"bottom\" } else { tell scroll \"top\" }
+}
+export effect forget_me() {
+  allow anyone
+  forget caller
+}
+";
+
+const SHOP_HOME: &str = "<skelpy setup screen home>
+  import app
+  local was = app.left
+  presence typing = false
+  presence word = \"\"
+</skelpy>
+
+<template>
+  <main>
+  <p>{app.left} {was} {typing} {presence.count} {presence.word.length()} {count(app.all) { r in true }}</p>
+  <p s-for=\"p in app.stock.entries()\">{p.0} {p.1}</p>
+  <p s-for=\"t in app.tags.list()\">{t}</p>
+  <div s-scroll=\"app.all\"><p s-for=\"o in app.all key o.id\">{o.title} {o.n}
+    <i s-for=\"l in app.lines_of(o.id) key l.id\">{l.text}</i></p></div>
+  <div s-scroll=\"app.last\"><p s-for=\"o in app.last key o.id\">{o.title}</p></div>
+  </main>
+</template>
+";
+
+const SHOP_SHELF: &str = "<skelpy setup screen>
+  import app
+  params(t: Text)
+  local q = \"a\"
+</skelpy>
+
+<template>
+  <main>
+  <p>{app.left} {t}</p>
+  <p s-for=\"p in app.stock.entries()\">{p.0} {p.1}</p>
+  <div s-scroll=\"app.all\"><p s-for=\"o in app.all key o.id\">{o.title}</p></div>
+  <label>Q <input s-model=\"q\" /></label>
+  <p s-for=\"o in app.mine key o.id\">{o.title} {o.phone}</p>
+  <p s-for=\"o in app.found(q) key o.id\">{o.title}</p>
+  <p s-for=\"o in app.found(t) key o.id\">{o.title}</p>
+  </main>
+</template>
+";
+
+// A window's socket: none, one opened on which it said nothing yet, or one on which it said where it is.
+#[derive(Clone, Copy, PartialEq)]
+enum Socket {
+    Closed,
+    Open,
+    Greeted,
+}
+
+// A window's browser and its connection: the session a browser runs, the name of the window of each connection, what of
+// the frames it is sent was not delivered yet, and whether the server is let write to it.
+struct Browser {
+    session: Session,
+    device: &'static str,
+    /// The address it shows.
+    path: String,
+    name: String,
+    frames: Vec<Vec<u8>>,
+    socket: Socket,
+    missed: bool,
+    behind: bool,
+    hidden: bool,
+}
+
+// A server of windows as a built one is, or one of `skelpy dev`, `causes`: what the windows send in a turn is run one
+// after another, the commits of the turn go to them as one patch at its end, or each at once, and nothing goes out
+// before.
+struct Shop {
+    world: World,
+    browsers: Vec<Browser>,
+    connections: usize,
+    causes: bool,
+    turn_from: i64,
+}
+
+impl Shop {
+    fn new(prog: &Arc<Program>, causes: bool) -> Shop {
+        let mut world = World::new(prog.clone(), Ids::Seeded(5));
+        world.logs.echo = false;
+        world.dev.causes = causes;
+        Shop { world, browsers: Vec::new(), connections: 0, causes, turn_from: 0 }
+    }
+
+    // A socket opened: a window bound to its person, which says nothing yet.
+    fn connect(&mut self, at: usize) {
+        self.connections += 1;
+        let browser = &mut self.browsers[at];
+        browser.name = format!("window-{}", self.connections);
+        (browser.socket, browser.missed, browser.behind) = (Socket::Open, false, false);
+        self.world.bind(&browser.name, browser.device);
+    }
+
+    // The socket cut: what was on its way is lost.
+    fn cut(&mut self, at: usize) {
+        let browser = &mut self.browsers[at];
+        browser.socket = Socket::Closed;
+        browser.frames.clear();
+        browser.session.take_sent();
+        browser.session.closed();
+        let screen = self.world.screen_name(&browser.name);
+        self.world.close(&browser.name);
+        self.world.presence_moved(&[screen.as_str().into()]);
+    }
+
+    fn send(&mut self, at: usize, frame: &Value) {
+        self.browsers[at].frames.push(codec::encode(frame).unwrap());
+    }
+
+    fn broadcast(&mut self) {
+        let Shop { world, browsers, .. } = self;
+        world.fanout(|world| {
+            for browser in browsers.iter_mut().filter(|browser| browser.socket != Socket::Closed) {
+                if !world.is_awake(&browser.name) || !world.has_untold(&browser.name) {
+                    continue;
+                }
+                if browser.behind || browser.missed {
+                    browser.missed = true;
+                    continue;
+                }
+                let patch = world.snapshot(&browser.name, false).unwrap();
+                browser.frames.push(codec::encode(&patch).unwrap());
+            }
+        });
+    }
+
+    fn committed(&mut self, before: i64) {
+        if self.causes && self.world.seq() != before {
+            self.broadcast();
+        }
+    }
+
+    // What a window sent, run as the server runs it.
+    fn receive(&mut self, at: usize) {
+        for bytes in self.browsers[at].session.take_sent() {
+            let msg = codec::decode(&bytes).unwrap();
+            let name = self.browsers[at].name.clone();
+            let kind = field_text(&msg, "k");
+            if self.browsers[at].socket != Socket::Greeted && kind != "hello" {
+                continue;
+            }
+            match kind.as_str() {
+                "hello" => self.hello(at, &name, &msg),
+                "suspend" => self.world.suspend(&name),
+                "resume" => {
+                    let screen = self.world.screen_name(&name);
+                    self.world.presence_moved(&[screen.as_str().into()]);
+                    if let Some(sent) = self.world.resume(&name).unwrap() {
+                        self.send(at, &sent);
+                    }
+                }
+                // Of a place the window was sent away from meanwhile, it is of nothing.
+                "scroll" if !["", self.world.place_of(&name).as_str()].contains(&field_text(&msg, "at").as_str()) => {}
+                "scroll" => {
+                    self.world.set_scroll(&name, &field_text(&msg, "flow"), field_int(&msg, "offset")).unwrap();
+                    let Value::Rec(patch) = self.world.own_patch(&name).unwrap() else { panic!("a patch") };
+                    let turn = ("turn".into(), msg.field("turn").unwrap().clone());
+                    let fields = patch.fields().into_iter().chain([turn]).collect();
+                    self.send(at, &Value::Rec(skelpy_core::value::Rec::sorted(fields)));
+                }
+                "assign" => {
+                    let value = msg.field("value").unwrap().clone();
+                    let set = field_text(&msg, "name");
+                    self.world.set_local(&name, &set, value).unwrap();
+                    self.world.taken(&name, field_int(&msg, "turn"));
+                    if !self.world.has_presence(&name, &set) {
+                        let patch = self.world.own_patch(&name).unwrap();
+                        self.send(at, &patch);
+                    }
+                }
+                other => panic!("{other}"),
+            }
+        }
+    }
+
+    fn hello(&mut self, at: usize, name: &str, msg: &Value) {
+        let flag = |name: &str| msg.field(name) == Some(&Value::Bool(true));
+        self.browsers[at].socket = Socket::Greeted;
+        self.world.arrive(name, field_int(msg, "seq"), flag("hidden"));
+        let opened = match msg.field("path") {
+            Some(Value::Text(path)) => self.world.visit(name, path, &[], false).unwrap(),
+            _ => true,
+        };
+        if let Some(Value::Rec(kept)) = msg.field("kept") {
+            for (local, value) in kept.fields() {
+                self.world.set_local(name, &local, value).unwrap();
+            }
+        }
+        if let Some(Value::Rec(places)) = msg.field("scrolls") {
+            let places: Vec<(Arc<str>, i64)> = places
+                .iter()
+                .map(|(flow, at)| (flow.clone(), if let Value::Int(at) = at { *at } else { panic!("a place") }))
+                .collect();
+            self.world.scrolled_to(name, &places);
+        }
+        let screen = self.world.screen_name(name);
+        self.world.presence_moved(&[screen.as_str().into()]);
+        let sent = if flag("base") && opened {
+            self.world.reconnect(name, field_int(msg, "seq")).unwrap()
+        } else {
+            self.world.snapshot(name, true).unwrap()
+        };
+        self.world.mark_caught_up(name);
+        self.send(at, &sent);
+    }
+
+    fn go(&mut self, at: usize, screen: &str, args: Vec<Value>) {
+        let name = self.browsers[at].name.clone();
+        let from = self.world.screen_name(&name);
+        let moved = self.world.go(&name, screen, args, true, None).unwrap();
+        let sent = if moved { self.world.snapshot(&name, true) } else { self.world.own_patch(&name) };
+        self.send(at, &sent.unwrap());
+        self.world.presence_moved(&[from.as_str().into(), screen.into()]);
+    }
+
+    fn call(&mut self, at: usize, effect: &str, args: Vec<Value>) {
+        let (name, before) = (self.browsers[at].name.clone(), self.world.seq());
+        assert!(self.world.call(effect, &name, args, None).ok(), "{effect}");
+        self.committed(before);
+        if self.world.has_own(&name) && (self.causes || self.world.seq() == self.turn_from) {
+            let patch = self.world.own_patch(&name).unwrap();
+            self.send(at, &patch);
+        }
+    }
+
+    // The end of a turn: what it committed goes out, and some of what each browser was sent reaches it, `most` frames at
+    // most for one whose network is slow.
+    fn settle(&mut self) {
+        if !self.causes && self.world.seq() != self.turn_from {
+            self.world.changed_since(self.turn_from);
+            self.broadcast();
+        }
+        for screen in self.world.take_presences() {
+            self.world.presence_told(&screen);
+            self.broadcast();
+        }
+        self.turn_from = self.world.seq();
+    }
+
+    fn deliver(&mut self, at: usize, most: usize) {
+        let browser = &mut self.browsers[at];
+        let ready = browser.frames.len().min(most);
+        for frame in browser.frames.drain(..ready) {
+            for happened in browser.session.receive(&frame) {
+                match happened {
+                    Happened::Arrived { path, .. } => browser.path = path,
+                    Happened::Log { level: "warn" | "error", line } => panic!("{line}"),
+                    _ => {}
+                }
+            }
+        }
+        if !browser.behind && browser.missed && self.world.is_awake(&browser.name) {
+            browser.missed = false;
+            let whole = self.world.snapshot(&browser.name, true).unwrap();
+            browser.frames.push(codec::encode(&whole).unwrap());
+        }
+    }
+}
+
+// What a window holds is what a window opened now at its place is sent, whatever it was sent before and however: many
+// windows call, type, scroll, go from screen to screen, hide, fall behind, lose their connection, and come back, some
+// saying where they were only turns after the others were told more, on a built server, whose turns are one patch, and
+// on one of `skelpy dev`.
+#[test]
+fn what_a_window_holds_is_what_one_opened_now_is_sent() {
+    let prog = compiled_views("shop", SHOP, &[("Home", SHOP_HOME), ("Shelf", SHOP_SHELF)]);
+    let rounds = std::env::var("SKELPY_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(12);
+    for round in 0..rounds {
+        shop_round(&prog, round);
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn shop_round(prog: &Arc<Program>, round: u64) {
+    let words = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let mut seed = Seed(round * 977 + 3);
+    let mut shop = Shop::new(prog, round % 3 == 2);
+    // Two people have two windows each, and the others one.
+    for (n, device) in ["anna", "anna", "bruno", "bruno", "carla", "dario", "elena", "fabio"].into_iter().enumerate() {
+        shop.browsers.push(Browser {
+            session: Session::new(&[], &format!("s{n}")),
+            device,
+            path: "/".into(),
+            name: String::new(),
+            frames: Vec::new(),
+            socket: Socket::Closed,
+            missed: false,
+            behind: false,
+            hidden: false,
+        });
+        shop.connect(n);
+        shop.browsers[n].session.opened("/", &[], &[]);
+        shop.receive(n);
+    }
+    shop.settle();
+    for turn in 0..160 {
+        for _ in 0..=seed.below(6) {
+            let at = usize::try_from(seed.below(8)).unwrap();
+            let word = Value::text(words[usize::try_from(seed.below(8)).unwrap()]);
+            let (what, n) = (seed.below(24), i64::try_from(seed.below(4)).unwrap());
+            if shop.browsers[at].socket == Socket::Closed {
+                match what {
+                    0..8 => shop.connect(at),
+                    8 => {
+                        let hidden = &mut shop.browsers[at].hidden;
+                        *hidden = !*hidden;
+                        let shown = !*hidden;
+                        shop.browsers[at].session.visible(shown);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            if shop.browsers[at].socket == Socket::Open {
+                if what < 8 {
+                    let path = shop.browsers[at].path.clone();
+                    shop.browsers[at].session.opened(&path, &[], &[]);
+                    shop.receive(at);
+                }
+                continue;
+            }
+            // One that is behind has its frames wait.
+            if shop.browsers[at].behind || shop.browsers[at].missed {
+                shop.browsers[at].behind = what < 12;
+                continue;
+            }
+            let order = {
+                let Some(Value::List(orders)) = shop.world.read("orders") else { panic!("orders") };
+                let count = u64::try_from(orders.len()).unwrap();
+                (count > 0).then(|| orders[usize::try_from(seed.below(count)).unwrap()].field("id").unwrap().clone())
+            };
+            let named = |of: &str, id: &Value| skelpy_core::wire::rows_name(of, std::slice::from_ref(id));
+            match (what, order) {
+                (0..=2, _) => shop.call(at, "add", vec![word]),
+                (3, Some(id)) => shop.call(at, "bump", vec![id]),
+                (4, Some(id)) => shop.call(at, "take_out", vec![id]),
+                (5..=6, Some(id)) => shop.call(at, "write", vec![id, word]),
+                (7, _) => shop.call(at, "put", vec![word, Value::Int(n)]),
+                (8, _) => shop.call(at, "del", vec![word]),
+                (9, _) => shop.call(at, ["tag", "untag"][usize::from(n == 0)], vec![word]),
+                (10, _) => shop.call(at, "buy", vec![word]),
+                (11, _) => shop.call(at, "jump", vec![Value::Bool(n > 1)]),
+                (12, _) if n == 0 => shop.call(at, "forget_me", Vec::new()),
+                (13, _) => {
+                    let (screen, args) = if n > 1 { ("Home", Vec::new()) } else { ("Shelf", vec![word]) };
+                    shop.go(at, screen, args);
+                }
+                (14..=15, _) => {
+                    let (name, value) = match (shop.world.screen_name(&shop.browsers[at].name).as_str(), n) {
+                        ("Shelf", _) => ("q", word),
+                        (_, 0) => ("word", word),
+                        _ => ("typing", Value::Bool(n > 1)),
+                    };
+                    shop.browsers[at].session.assign(name, value);
+                    shop.receive(at);
+                }
+                (16..=17, order) => {
+                    let nested = order.filter(|_| n == 3).map(|id| named("lines_of", &id));
+                    let flow =
+                        nested.unwrap_or_else(|| ["all", "last", "found"][usize::try_from(n % 3).unwrap()].into());
+                    let to = i64::try_from(seed.below(9)).unwrap();
+                    shop.browsers[at].session.move_window(&flow, to);
+                    shop.receive(at);
+                }
+                (18..=19, _) => {
+                    let hidden = &mut shop.browsers[at].hidden;
+                    *hidden = !*hidden;
+                    let shown = !*hidden;
+                    shop.browsers[at].session.visible(shown);
+                    shop.receive(at);
+                }
+                (20, _) => shop.browsers[at].behind = true,
+                (21, _) => shop.cut(at),
+                _ => {}
+            }
+        }
+        shop.settle();
+        for at in 0..8 {
+            let most = usize::try_from(seed.below(4)).unwrap() * 3;
+            shop.deliver(at, most);
+            if shop.browsers[at].socket != Socket::Closed {
+                shop.receive(at);
+            }
+        }
+        if turn % 40 == 39 {
+            shop.agrees(&format!("round {round}, turn {turn}"));
+        }
+    }
+}
+
+impl Shop {
+    // Every window there, shown, and sent all it is to be sent: what each holds is its screen as it is sent whole now.
+    fn agrees(&mut self, when: &str) {
+        for at in 0..self.browsers.len() {
+            if self.browsers[at].socket == Socket::Closed {
+                self.connect(at);
+            }
+            if self.browsers[at].socket == Socket::Open {
+                let path = self.browsers[at].path.clone();
+                self.browsers[at].session.opened(&path, &[], &[]);
+                self.receive(at);
+            }
+            if std::mem::take(&mut self.browsers[at].hidden) {
+                self.browsers[at].session.visible(true);
+                self.receive(at);
+            }
+            self.browsers[at].behind = false;
+        }
+        for _ in 0..2 {
+            self.settle();
+            for at in 0..self.browsers.len() {
+                self.deliver(at, usize::MAX);
+                self.receive(at);
+            }
+        }
+        for browser in &mut self.browsers {
+            assert!(!self.world.has_untold(&browser.name), "{when}: {} is to be told more", browser.name);
+            let whole = self.world.snapshot(&browser.name, true).unwrap();
+            let Some(Value::Rec(env)) = whole.field("env") else { panic!("a screen") };
+            let held = &browser.session.env;
+            for (name, value) in env.iter() {
+                let one = held.get(&**name);
+                let places = ["all", "last"].map(|flow| (flow, browser.session.offset(flow)));
+                assert!(
+                    one == Some(value),
+                    "{when}: {} at {}, {places:?}, holds {name} as {}, and not {}; {:?} {:?}",
+                    browser.name,
+                    browser.path,
+                    one.map(Value::show).unwrap_or_default(),
+                    value.show(),
+                    whole.field("scrolls"),
+                    whole.field("starts")
+                );
+            }
+            let more: Vec<&String> = held.keys().filter(|name| env.get(name).is_none()).collect();
+            assert!(more.is_empty(), "{when}: {} holds {more:?} still", browser.name);
+            // Where its rows are is said with them.
+            for flow in ["all", "last"] {
+                let said =
+                    [whole.field("scrolls"), whole.field("starts")].into_iter().flatten().find_map(|at| at.field(flow));
+                assert_eq!(
+                    Value::Int(browser.session.offset(flow)),
+                    *said.unwrap_or(&Value::Int(0)),
+                    "{when}: {flow} of {} at {}, {:?} {:?}",
+                    browser.name,
+                    browser.path,
+                    whole.field("scrolls"),
+                    whole.field("starts")
+                );
+            }
+        }
+    }
+}
+
+// A window that hid was told of the commits of its own node's log alone, and what a copy of another node changes is in
+// none.
+#[test]
+fn a_hidden_window_of_a_node_is_sent_what_the_copies_of_the_others_changed() {
+    let prog = compiled("node", SLOTS, &page("    <p s-for=\"r in app.all key r.id\">{r.title}</p>\n"));
+    let names = vec!["a".to_string(), "b".to_string()];
+    let node = |name: &str, seed: u32| {
+        let placed = skelpy_runtime::cluster::Placed::new(&prog, name, &names).unwrap();
+        let mut world = World::on_node(prog.clone(), Ids::Seeded(seed), Arc::new(placed), None, None);
+        world.logs.echo = false;
+        world.session("w", None);
+        world.snapshot("w", true).unwrap();
+        world
+    };
+    let (mut a, mut b) = (node("a", 5), node("b", 6));
+    b.suspend("w");
+    puts(&mut a, &[("x", "mon")]);
+    let copy = a.copy_for(b.copy_up_to("a")).unwrap();
+    b.apply_copy("a", &copy);
+    let woken = b.resume("w").unwrap().expect("a row came");
+    let rows = woken.field("changed").unwrap().field("all").unwrap().field("upsert").unwrap().items();
+    assert_eq!(rows.iter().map(|row| field_text(row, "title")).collect::<Vec<_>>(), ["x"]);
+    assert!(!b.has_untold("w"));
+}
+
+// The rows of an organisation stayed on the screen of a person who was taken out of it.
+#[test]
+fn a_window_whose_person_leaves_an_organisation_is_sent_its_screen_as_a_stranger_sees_it() {
+    let app = format!(
+        "{COMPANIES}record Note {{
+  id: Id
+  text: Text
+}}
+view NoteRow(Note) {{
+  allow anyone
+  id
+  text
+}}
+shared texts: List[Note] = []
+export flow all(texts) as NoteRow limit 9
+export effect write(text: Text) {{
+  allow anyone
+  let id = Id.new()
+  texts[id] <- Note {{ id: id, text: text }}
+}}
+export effect leave(id: Id) {{
+  allow anyone
+  drop members[id]
+}}
+"
+    );
+    let home =
+        "<skelpy setup screen home>\n  outside tenant\n</skelpy>\n\n<template>\n  <main>home</main>\n</template>\n";
+    let screen = "<skelpy setup screen>\n  import app\n</skelpy>\n\n<template>\n  <main><p s-for=\"n in app.all key n.id\">{n.text}</p></main>\n</template>\n";
+    let mut world = World::new(compiled_views("leave", &app, &[("Home", home), ("Page", screen)]), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("anna", None);
+    let Outcome::Done(company) = world.call("found", "anna", vec![Value::text("one")], None) else { panic!("found") };
+    assert!(world.go("anna", "Page", Vec::new(), true, Some(company)).unwrap());
+    world.snapshot("anna", true).unwrap();
+    assert!(world.call("write", "anna", vec![Value::text("ours")], None).ok());
+    let patch = world.snapshot("anna", false).unwrap();
+    assert_eq!(patch.field("k"), Some(&Value::text("patch")));
+    let member = world.read("members").unwrap().items().iter().next().unwrap().field("id").unwrap().clone();
+    assert!(world.call("leave", "anna", vec![member], None).ok());
+    let sent = world.snapshot("anna", false).unwrap();
+    assert_eq!(sent.field("env").and_then(|env| env.field("all")).map(|rows| rows.items().len()), Some(0));
 }

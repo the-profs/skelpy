@@ -553,9 +553,9 @@ impl Reader<'_> {
     }
 }
 
-/// Whether what changed reaches the rows of the flow.
-pub(crate) fn flow_changed(flow: &FlowCode, changed: &[(Arc<str>, Value)]) -> bool {
-    flow.sources.iter().any(|name| changed.iter().any(|(held, _)| held == name))
+/// Whether a change of these names of the state reaches the rows of the flow.
+pub(crate) fn flow_changed(flow: &FlowCode, changed: &[Arc<str>]) -> bool {
+    flow.sources.iter().any(|name| changed.contains(name))
 }
 
 /// The rows of a flow a window may see, in the collection's order.

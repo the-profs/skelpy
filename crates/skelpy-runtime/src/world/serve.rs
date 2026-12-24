@@ -322,10 +322,13 @@ impl World {
         self.persist();
     }
 
-    /// A window bound to the device that holds `token`: its person is the device's.
+    /// A window bound to the device that holds `token`: its person is the device's. It is sent nothing, and is not there
+    /// for the others, until it arrives and says where it is.
     pub fn bind(&mut self, name: &str, token: &str) -> Value {
         let id = self.account(token);
-        self.session(name, Some(id))
+        let id = self.session(name, Some(id));
+        self.not_arrived(name);
+        id
     }
 
     /// The person of a device: none when it is not one.

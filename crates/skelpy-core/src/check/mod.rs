@@ -6,6 +6,7 @@
 
 pub mod compile;
 mod control;
+pub mod decided;
 mod declassify;
 pub mod domain;
 pub mod draws;

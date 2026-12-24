@@ -11,7 +11,7 @@ state are the [reference](../reference.md)'s.
 | What | Its version |
 | --- | --- |
 | The page of a window | `page`: a hash of the version of Skelpy, the runtime of the window, and the page with its stylesheets. A window of another `page` loads the page again |
-| A program's screens | `drawn`: a hash of the screens of the program as a window draws them. A window drawn with another is sent its screen whole |
+| What a window holds | `drawn`: a hash of what decides it, the program's screens, its flows, its views, its pures, its records and their migrations, and how its state starts; the log its commits are numbered in, by the salt of its root, which a log put back from a copy has another of; and the window's person. A window of another `drawn` is sent its screen whole. What a program says otherwise, as what an effect does, is not in it, so a server started again, or a version that changes only that, brings its windows up to date with a patch |
 | MCP | `2026-07-28`, the version a client says in each request; and `2025-11-25`, `2025-06-18`, and `2025-03-26`, which a client chooses with `initialize` |
 | The log | Its `format` ([the log](log.md)) |
 
@@ -101,16 +101,22 @@ no longer.
 
 | `k` | Fields | What it asks |
 | --- | --- | --- |
-| `hello` | `seq`, `base`, `path`, `trail`, `languages`, `kept`, `scrolls`, `drawn`, `page` | To be where it was: the last commit it drew, whether it has a screen drawn, its address and the addresses before it, the languages of its browser, the values of `keeps` that are no longer as its screen starts them, where it moved the rows of each flow, and the versions it was drawn with |
-| `suspend` | | Nothing while its tab is hidden |
+| `hello` | `seq`, `base`, `hidden`, `path`, `trail`, `languages`, `kept`, `scrolls`, `drawn`, `page` | To be where it was: the last commit it was sent, whether it has a screen drawn, whether its tab is hidden, its address and the addresses before it, the languages of its browser, the values of `keeps` that are no longer as its screen starts them, where it moved the rows of each flow, and the versions it was drawn with |
+| `suspend` | | Nothing while its tab is hidden, and to be out of the `presence` of the others |
 | `resume` | `seq` | What changed while it was hidden, and nothing when nothing did |
 | `go` | `name`, `args`, `in` | To open a screen, in an organisation when it says one |
 | `visit` | `path`, `trail`, `back` | To open an address it was at, as the browser's back or forward |
 | `back` | | To go back |
 | `scroll` | `at`, `flow`, `offset`, `turn` | The rows of a flow from this place, by the name it holds them by; the patch that answers says the `turn` |
 | `call` | `name`, `args`, `id`, `field`, `gen` | To call an effect; `id` is the window's own for the call, which the server keeps so that a call sent again is answered once; `field` and `gen`, of an input that calls as it is typed, the input and the turn of what was typed |
-| `assign` | `at`, `name`, `value`, `gen` | To set a value its screen keeps: a `local`, or a `presence` |
+| `assign` | `at`, `name`, `value`, `turn`, `gen` | To set a value its screen keeps, a `local` or a `presence`; `turn` counts the values the window set, and the next frame it is sent says it, `set` |
 | `audit` | `lines` | Under `skelpy dev`, what the window found wrong with its page |
+
+`hello` is the first a window says on a socket, and once more after `again`: until it does it is sent nothing of its
+screen, what it sends is not run, and it is not there for the others. What changed since `seq` is found when `hello` is
+run, and what the window holds besides is not known: it says none of it. A window whose tab is hidden when it connects
+says so, and is answered as any other, and is then sent nothing until its `resume`. After a `hello` it sends again each
+`scroll` and each `call` that was not answered.
 
 Of the calls of an input that calls as it is typed, the server runs only the last, once the typing pauses, 40 ms and 350 under `--slow`, and answers an earlier one, and one an `assign` with a later `gen` made stale, as done without running it. A `scroll` and an `assign` say in `at` the address the window was at, the `path` it was last sent, and one from another place than the window is at now is let go of, since the server sent it on meanwhile. A value a window sets that its screen does not keep, or not of its kind, closes it with 1003.
 
@@ -126,17 +132,20 @@ Of the calls of an input that calls as it is typed, the server runs only the las
 | `again` | | Under `skelpy dev`, the program was swapped: it says `hello` again, as on a new socket, and what it sent before is not read |
 | `mistake` | `said` | Under `skelpy dev`, what is wrong with the program as it is written now, or nothing once it is mended |
 
-A `snap` and a `patch` say `screen`, its name; `seq`, the last commit; `bytes`, the size of that commit's patch; `slow`,
+A `snap` and a `patch` say `screen`, its name; `seq`, the commit the window is brought up to; `set`, the turn of the last value it set
+that was taken, when one was since the frame before; `bytes`, the size of the last commit's patch; `slow`,
 whether the server is `--slow`; `mode`; `fields`, `flows`, and `effects`, what the last commit changed and which effect
-made it; `scrolls`, where the rows start of each flow the window moved, and `starts`, of a flow `from end` it did not;
+made it; `scrolls`, where the rows start of each flow the window moved, and `starts`, of a flow `from end` it did not,
+which a `patch` says of those the window was sent rows of since its `hello`, any other starting where it did;
 `own`, of each `presence` that reads true since another window's is, what this one holds; `open`, the effects whose `allow` holds for the window; `forgotten`, whether
 its person is; and `texts`, the texts of its language, with `language`, its tag, when they are new to it: each `t:<set>:<key>` a list of texts and of the places of arguments, or, of a text counted by one, `{by, language, forms}`, the place of the argument, the language whose rule chooses the form, and the list of each form. A `snap` adds `path`, the window's
-address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads; `keeps`, the names of its `local`s and `presence`s; `ui`, the screen's nodes; `pures`, the pures
+address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads, when it reads any; `keeps`, the names of its `local`s and `presence`s; `ui`, the screen's nodes; `pures`, the pures
 the screen runs; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
 `skelpy dev`, the effect and who called it, with each value before and after. Of a flow, `changed` says the rows whole
-when the window holds none of it yet, and else what changed of them, `{k: "delta", drop, upsert, place?, at?,
+when the server has sent the window none of it since its `hello`, and else what changed of them, `{k: "delta", drop, upsert, place?, at?,
 order?}`, and nothing when they did not; a window's own patch, after it typed or scrolled, says the flows whose rows or
-arguments read what it set, or the flow it scrolled, so, and not the others. A row answers to a key, its `id`, or the
+arguments read what it set, or the flow it scrolled, so, and not the others, says nothing of the commits it was not sent
+yet, and leaves `seq` as it was. A row answers to a key, its `id`, or the
 row itself when it has none, which a delta sends as it is, a value and not a text. A window keeps the rows it holds
 where they are, drops those whose keys `drop` says, puts each row of `upsert` in the place of the row of its key, or
 last when it holds none, and then, when the delta says `place`, puts the row of each key of `place` at the index of
@@ -146,12 +155,20 @@ outside a longest run of rows that kept their order. When most rows moved, the d
 every row in its order, and a row it does not name goes last. A map and a set of the state are said so too, whole when
 the window holds none of it yet, and else as `{k: "delta", drop, upsert}`: the keys gone, and each entry made or changed, a
 tuple of its key and its value, or what a set holds. One sent after a move says `nav`, how the
-browser's history moves: `push`, `back`, `restore`, or `replace`; one sent after a `hello` says `page` and `drawn`. A server that says no cause, a built one, sends the commits of a turn, those whose calls came together, as one `patch`, whose `seq` is the last of them and whose `changed`, `fields`, and `flows` are what they changed together; a window is sent the `ok` of its call after the patch that holds what the call committed.
+browser's history moves: `push`, `back`, `restore`, or `replace`; a `snap` that answers a `hello` of another `drawn` or of no screen says `page` and `drawn`. A server that says no cause, a built one, sends the commits of a turn, those whose calls came together, as one `patch`, whose `seq` is the last of them and whose `changed`, `fields`, and `flows` are what they changed together; a window is sent the `ok` of its call after the patch that holds what the call committed.
 
 A window holds the rows of a flow by a name, in `env`, `changed`, `scrolls`, and `scroll`: the flow's; `@2`, `@3`, and so
 on after it for the rows of each other set of arguments the screen draws it with, in the order the screen writes them;
 and, when an argument reads a row the flow is drawn inside, for each value of the arguments that do, a `=` after it and
 the hex of the bytes of their list. Rows of a name with a `=` that are drawn no more are sent as none, and let go of.
+The server does not know which of them a window holds that connected again, so the first patch that says rows of such a
+draw says every row there is of it, and names it in `whole`, by what comes before the `=`: the window lets go of the rows
+of that draw the patch does not say.
+
+What the window says of a value it set is newer than what a frame says of it until one says its `turn` in `set`. A window
+that is sent a patch that is not of what it holds, one of another screen, or a delta of a name it holds nothing of or that
+drops or places a row or an entry that is not there, takes none of it: it asks for its screen whole, with a `hello` of
+`seq` 0 and no `path`, and reads no patch until that comes.
 
 ### The nodes of a screen
 

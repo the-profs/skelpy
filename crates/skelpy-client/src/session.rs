@@ -41,6 +41,18 @@ pub struct Told {
     pub forgotten: bool,
 }
 
+/// How the window stands with the server.
+#[derive(Default)]
+struct Link {
+    /// The connection is open, and the window said where it is.
+    connected: bool,
+    /// The window is hidden, which it says when it connects.
+    hidden: bool,
+    /// What the window held was not what a patch says changed: it asked for its screen whole, and takes no patch until
+    /// that comes.
+    asked: bool,
+}
+
 /// The most bytes of what a window had set that it says when it connects again, so the message is one a server takes.
 const KEPT_MOST: usize = 1 << 20;
 
@@ -131,9 +143,13 @@ pub struct Session {
     pub arrived: bool,
     seq: i64,
     has_view: bool,
+    link: Link,
     open_effects: HashSet<String>,
     pending: Vec<Pending>,
-    unanswered: HashMap<String, Vec<Value>>,
+    /// The names the window set, each with the turn it last did, until the server says it took that: what the server says
+    /// of one before then is older. And how many times it set any.
+    unanswered: HashMap<String, i64>,
+    sets: i64,
     /// What a page loaded before this one had set, until the first screen is here.
     before: Vec<(String, Value)>,
     /// The names the screen keeps for the window, each `local` and `presence`, and those whose value is no longer the
@@ -187,21 +203,6 @@ fn names(value: Option<&Value>) -> String {
         .join(", ")
 }
 
-/// Whether the window set a value since the one a patch says, which the server has not answered yet: the patch's is
-/// then older, and the window keeps its own. A patch answers the window's settings in the order it sent them, each with
-/// what it set, so one with a value the window sent answers it and every one before it.
-fn own_newer(unanswered: &mut HashMap<String, Vec<Value>>, key: &str, value: &Value) -> bool {
-    let Some(sent) = unanswered.get_mut(key) else { return false };
-    if let Some(at) = sent.iter().position(|one| one == value) {
-        sent.drain(..=at);
-    }
-    if !sent.is_empty() {
-        return true;
-    }
-    unanswered.remove(key);
-    false
-}
-
 impl Session {
     /// A session, with what a page loaded again by a new version kept of what the window had set, and a seed of its
     /// own for the ids of its calls, which no other window's share.
@@ -222,9 +223,11 @@ impl Session {
             arrived: false,
             seq: 0,
             has_view: false,
+            link: Link::default(),
             open_effects: HashSet::new(),
             pending: Vec::new(),
             unanswered: HashMap::new(),
+            sets: 0,
             before,
             keeps: HashSet::new(),
             changed: Vec::new(),
@@ -305,20 +308,34 @@ impl Session {
         }
     }
 
-    /// The connection opened: the window says where it is, which languages its person prefers, what it set, where it
-    /// moved each flow, and the version of what it drew, and sends again the calls still on their way, and then where
-    /// the person went meanwhile.
+    // The window asks for its screen whole, where the server has it: what it holds is not what a patch says changed.
+    fn ask_whole(&mut self) {
+        self.link.asked = true;
+        let hello = record(vec![
+            ("k", Value::text("hello")),
+            ("seq", Value::Int(0)),
+            ("base", Value::Bool(false)),
+            ("hidden", Value::Bool(self.link.hidden)),
+            ("languages", texts(&self.languages)),
+        ]);
+        self.send(&hello);
+    }
+
+    /// The connection opened: the window says where it is, whether it is hidden, which languages its person prefers,
+    /// what it set, where it moved each flow, and the version of what it drew, and sends again the moves and the calls
+    /// that were not answered, and then where the person went meanwhile.
     pub fn opened(&mut self, path: &str, trail: &[String], languages: &[String]) {
         self.offline = false;
+        self.link.connected = true;
         self.languages = languages.to_vec();
         // What the window set on the connection that closed was taken or lost there; the snapshot says which.
         self.unanswered.clear();
-        self.moving.clear();
         let scrolls = self.flows.iter().map(|(flow, at)| (Arc::from(flow.as_str()), Value::Int(*at))).collect();
         let hello = record(vec![
             ("k", Value::text("hello")),
             ("seq", Value::Int(self.seq)),
-            ("base", Value::Bool(self.has_view)),
+            ("base", Value::Bool(self.has_view && !self.link.asked)),
+            ("hidden", Value::Bool(self.link.hidden)),
             ("path", Value::text(path)),
             ("trail", texts(trail)),
             ("languages", texts(languages)),
@@ -328,6 +345,12 @@ impl Session {
             ("page", Value::text(self.page_version.as_str())),
         ]);
         self.send(&hello);
+        // The rows of a move the server did not answer are not here, whether or not it was told of it.
+        let mut moving: Vec<(i64, String)> = self.moving.iter().map(|(flow, turn)| (*turn, flow.clone())).collect();
+        moving.sort_unstable();
+        for (turn, flow) in moving {
+            self.say_move(&flow, turn);
+        }
         for call in self.pending.clone() {
             self.dispatch(&call);
         }
@@ -338,11 +361,16 @@ impl Session {
 
     /// The connection closed: whether the window is to say so, the first time.
     pub fn closed(&mut self) -> bool {
+        self.link.connected = false;
         !std::mem::replace(&mut self.offline, true)
     }
 
-    /// The window is hidden, or shown again.
+    /// The window is hidden, or shown again: said now, or, while there is no connection, once there is one.
     pub fn visible(&mut self, shown: bool) {
+        self.link.hidden = !shown;
+        if !self.link.connected {
+            return;
+        }
         let message = if shown {
             record(vec![("k", Value::text("resume")), ("seq", Value::Int(self.seq))])
         } else {
@@ -411,7 +439,11 @@ impl Session {
     }
 
     fn view(&mut self, kind: &str, msg: &Value, happened: &mut Vec<Happened>) {
+        if kind == "patch" && self.link.asked {
+            return;
+        }
         if kind == "snap" {
+            self.link.asked = false;
             let drawn = text_of(msg.field("drawn"));
             if !drawn.is_empty() {
                 self.drawn = drawn.to_string();
@@ -428,6 +460,8 @@ impl Session {
                 self.arrived = true;
                 // At another place the window's values start again, and a form sent from the place before is gone.
                 self.changed.clear();
+                self.unanswered.clear();
+                self.moving.clear();
                 self.env = Map::default();
                 for call in &mut self.pending {
                     call.from = None;
@@ -441,20 +475,15 @@ impl Session {
         }
         let screen = text_of(msg.field("screen"));
         if kind == "patch" && !self.shown_screen.is_empty() && !screen.is_empty() && screen != self.shown_screen {
-            // The server is the truth about which screen a window is on: a patch for another one, as after the server
-            // started again, asks for a snapshot of that one.
-            self.shown_screen.clear();
-            let hello = record(vec![
-                ("k", Value::text("hello")),
-                ("seq", Value::Int(0)),
-                ("base", Value::Bool(false)),
-                ("languages", texts(&self.languages)),
-            ]);
-            self.send(&hello);
+            // The server is the truth about which screen a window is on: a patch for another one asks for that one whole.
+            self.ask_whole();
             return;
         }
         if let Some(Value::Int(seq)) = msg.field("seq") {
             self.seq = *seq;
+        }
+        if let Some(Value::Int(set)) = msg.field("set") {
+            self.unanswered.retain(|_, turn| *turn > *set);
         }
         self.told.slow = matches!(msg.field("slow"), Some(Value::Bool(true)));
         self.remember_cost(msg, happened);
@@ -467,13 +496,18 @@ impl Session {
             self.pures = msg.field("pures").cloned().unwrap_or(Value::None);
             self.has_view = true;
             happened.push(Happened::Snapshot);
-        } else if let Some(Value::Rec(changed)) = msg.field("changed") {
-            self.take_changes(changed, msg);
+        } else if let Some(Value::Rec(changed)) = msg.field("changed")
+            && !self.take_changes(changed, msg)
+        {
+            let line = "skelpy: a patch was not of what the window holds, and it asks for its screen whole".to_string();
+            happened.push(Happened::Log { level: "warn", line });
+            self.ask_whole();
+            return;
         }
         // The texts of the window's language, sent when it opens and when its language changes.
         if let Some(Value::Rec(said)) = msg.field("texts") {
             for (key, value) in said.iter() {
-                self.put(key, value);
+                self.env.insert(key.to_string(), value.clone());
             }
         }
         if let Some(Value::Text(language)) = msg.field("language") {
@@ -494,12 +528,16 @@ impl Session {
 
     // The values of a snapshot, in place of those the window had.
     fn take_values(&mut self, msg: &Value) {
-        // A snapshot is the window's values whole, as at a new place, where it set nothing yet.
-        self.unanswered.clear();
-        let env = match msg.field("env") {
+        let mut env: Map<String, Value> = match msg.field("env") {
             Some(Value::Rec(rec)) => rec.iter().map(|(name, value)| (name.to_string(), value.clone())).collect(),
             _ => Map::default(),
         };
+        // But for those the window set since it was made.
+        for name in self.unanswered.keys() {
+            if let Some(held) = self.held(name) {
+                env.insert(name.clone(), held.clone());
+            }
+        }
         let before = std::mem::replace(&mut self.env, env);
         self.keeps =
             msg.field("keeps").map(|names| names.items().iter().map(Value::show).collect()).unwrap_or_default();
@@ -516,12 +554,20 @@ impl Session {
         self.take_own(msg);
     }
 
-    // The values of a patch, but those the window set since it was made.
-    fn take_changes(&mut self, changed: &Rec, msg: &Value) {
+    // The values of a patch, but those the window set since it was made: false when what it says changed is not of what
+    // the window holds.
+    fn take_changes(&mut self, changed: &Rec, msg: &Value) -> bool {
+        // Of these draws the patch says every row there is, so any other the window holds is drawn no more.
+        for draw in msg.field("whole").map(Value::items).into_iter().flatten().map(|draw| text_of(Some(draw))) {
+            let kept = |name: &str| {
+                name.strip_prefix(draw).is_none_or(|rest| !rest.starts_with('=')) || changed.get(name).is_some()
+            };
+            self.env.retain(|name, _| kept(name));
+            self.flows.retain(|name, _| kept(name));
+            self.starts.retain(|name, _| kept(name));
+        }
         for (key, value) in changed.iter() {
-            // Of a presence, what the window set is answered by what the window holds, and not by what it reads.
-            let own = msg.field("own").and_then(|own| own.field(key));
-            if own_newer(&mut self.unanswered, key, own.unwrap_or(value)) {
+            if self.unanswered.contains_key(&**key) {
                 continue;
             }
             self.own.remove(&**key);
@@ -532,14 +578,19 @@ impl Session {
             if value == &Value::None && key.contains('=') {
                 self.env.remove(&**key);
                 self.flows.remove(&**key);
+                self.starts.remove(&**key);
+            } else if is_delta(value) {
+                let Some(next) = self.env.get(&**key).and_then(|held| apply_delta(held, value)) else { return false };
+                self.env.insert(key.to_string(), next);
             } else {
-                self.put(key, value);
+                self.env.insert(key.to_string(), value.clone());
             }
             if !self.moving.contains_key(&**key) {
                 self.ends.remove(&**key);
             }
         }
         self.take_own(msg);
+        true
     }
 
     // Of the presences whose name reads true because another window's is, what this window holds.
@@ -580,13 +631,14 @@ impl Session {
                 scrolls.insert(flow.clone(), *at);
             }
         }
+        // A patch says where the last rows start of the flows the server sent rows of since the window connected: any
+        // other starts where it did.
+        if text_of(msg.field("k")) == "snap" {
+            self.starts.clear();
+        }
+        self.starts.extend(read("starts"));
+        self.starts.retain(|flow, _| !scrolls.contains_key(flow));
         self.flows = scrolls;
-        self.starts = read("starts");
-    }
-
-    fn put(&mut self, key: &str, value: &Value) {
-        let next = if is_delta(value) { apply_delta(self.env.get(key), value) } else { value.clone() };
-        self.env.insert(key.to_string(), next);
     }
 
     fn remember_cost(&mut self, msg: &Value, happened: &mut Vec<Happened>) {
@@ -668,12 +720,18 @@ impl Session {
         self.flows.insert(flow.to_string(), offset);
         self.moves += 1;
         self.moving.insert(flow.to_string(), self.moves);
+        if self.link.connected {
+            self.say_move(flow, self.moves);
+        }
+    }
+
+    fn say_move(&mut self, flow: &str, turn: i64) {
         let message = record(vec![
             ("k", Value::text("scroll")),
             ("at", Value::text(self.shown_path.as_str())),
             ("flow", Value::text(flow)),
-            ("offset", Value::Int(offset)),
-            ("turn", Value::Int(self.moves)),
+            ("offset", Value::Int(self.offset(flow))),
+            ("turn", Value::Int(turn)),
         ]);
         self.send(&message);
     }
@@ -686,13 +744,15 @@ impl Session {
         }
         self.own.remove(name);
         self.env.insert(name.to_string(), value.clone());
-        self.unanswered.entry(name.to_string()).or_default().push(value.clone());
+        self.sets += 1;
+        self.unanswered.insert(name.to_string(), self.sets);
         self.note_changed(name);
         let message = record(vec![
             ("k", Value::text("assign")),
             ("at", Value::text(self.shown_path.as_str())),
             ("name", Value::text(name)),
             ("value", value),
+            ("turn", Value::Int(self.sets)),
         ]);
         self.send(&message);
     }
@@ -772,18 +832,35 @@ impl Session {
 mod tests {
     use super::*;
 
+    // The values the window set twice were told apart by what they were, and one answer to all of them was taken for the
+    // answer to the first.
     #[test]
-    fn a_patch_answers_the_values_the_window_set_in_order() {
-        let mut unanswered: HashMap<String, Vec<Value>> = HashMap::new();
-        unanswered.insert("q".into(), vec![Value::text("a"), Value::text("ab"), Value::text("abc")]);
-        // A value the window set since is newer than the patch's.
-        assert!(own_newer(&mut unanswered, "q", &Value::text("a")));
-        assert_eq!(unanswered["q"], vec![Value::text("ab"), Value::text("abc")]);
-        assert!(own_newer(&mut unanswered, "q", &Value::text("other")));
-        // The last one answered, the patch's value is taken.
-        assert!(!own_newer(&mut unanswered, "q", &Value::text("abc")));
-        assert!(!unanswered.contains_key("q"));
-        assert!(!own_newer(&mut unanswered, "r", &Value::Int(1)));
+    fn what_a_window_set_is_its_own_until_the_server_says_it_took_it() {
+        let mut session = Session::new(&[], "s");
+        let patch = |set: Option<i64>, on: bool| {
+            let mut fields = vec![("k", Value::text("patch")), ("changed", record(vec![("on", Value::Bool(on))]))];
+            fields.extend(set.map(|set| ("set", Value::Int(set))));
+            fields
+        };
+        for on in [true, false, true, false] {
+            session.assign("on", Value::Bool(on));
+        }
+        // Made before the server took any of them, or the last of them.
+        for (set, on) in [(None, true), (Some(3), true)] {
+            receive(&mut session, patch(set, on));
+            assert_eq!(session.env.get("on"), Some(&Value::Bool(false)));
+        }
+        // One answer to them all, and then what another window changed.
+        receive(&mut session, patch(Some(4), false));
+        receive(&mut session, patch(None, true));
+        assert_eq!(session.env.get("on"), Some(&Value::Bool(true)));
+        // A screen sent whole, made before the server took the last.
+        session.assign("on", Value::Bool(false));
+        let env = |on: bool| record(vec![("on", Value::Bool(on))]);
+        receive(&mut session, vec![("k", Value::text("snap")), ("env", env(true))]);
+        assert_eq!(session.env.get("on"), Some(&Value::Bool(false)));
+        receive(&mut session, vec![("k", Value::text("snap")), ("set", Value::Int(5)), ("env", env(true))]);
+        assert_eq!(session.env.get("on"), Some(&Value::Bool(true)));
     }
 
     #[test]

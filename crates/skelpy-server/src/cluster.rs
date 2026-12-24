@@ -663,7 +663,7 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
             let up_to = handle
                 .ask(move |host| {
                     let up_to = host.world.apply_copy(&from, &value);
-                    host.broadcast(false, None);
+                    host.broadcast(None);
                     up_to
                 })
                 .await;
@@ -671,12 +671,7 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
             up_to.map_or_else(stopped, |up_to| plain(up_to.to_string()))
         }
         PRESENCE => {
-            let told = handle
-                .ask(move |host| {
-                    host.world.apply_presence(&from, &value);
-                    host.broadcast(false, None);
-                })
-                .await;
+            let told = handle.ask(move |host| host.world.apply_presence(&from, &value)).await;
             told.map_or_else(stopped, |()| plain(String::new()))
         }
         GATE => {
@@ -862,12 +857,7 @@ pub(crate) fn start_sender(link: Arc<Link>, handle: Handle) {
             let told = quiet
                 .ask(|host: &mut Host| {
                     let screens = host.world.expire_presence();
-                    if !screens.is_empty() {
-                        host.world.presence_moved(&screens);
-                        for screen in &screens {
-                            host.broadcast(false, Some(screen));
-                        }
-                    }
+                    host.world.presence_moved(&screens);
                 })
                 .await;
             if told.is_none() {

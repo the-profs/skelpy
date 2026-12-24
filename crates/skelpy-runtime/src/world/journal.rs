@@ -511,31 +511,31 @@ impl World {
         Ok(made)
     }
 
-    /// What the events after a place in the log changed, by name, in the order each was first changed: a write of rows
-    /// as the patch it is, and any other value as it is now, brought to the versions of its records. None when the events
-    /// in memory do not reach back to the place, as for a world opened from a checkpoint after it.
-    pub(crate) fn patches_since(&mut self, seq: i64) -> Option<Vec<(Arc<str>, Value)>> {
+    /// The names of the state the events after a place in the log wrote or cleared, in the order each was first changed.
+    /// None when the events in memory do not reach back to the place, as for a world opened from a checkpoint after it,
+    /// or when one of them forgot someone before this process opened the log: an event does not say what a forget
+    /// cleared.
+    pub(crate) fn written_since(&self, seq: i64) -> Option<Vec<Arc<str>>> {
         if self.base.as_ref().is_some_and(|base| seq < base.seq) {
             return None;
         }
         // The log is in the order of its numbers, so the events after the place are found by halving, not read whole.
         let from = self.st.log.partition_point(|event| event.seq <= seq);
-        let events: Vec<Event> = self.st.log[from..].to_vec();
-        let mut changed = Vec::new();
-        for event in events {
-            let Value::Rec(writes) = &event.writes else { continue };
-            let schema: HashMap<&str, i64> = event.schema.iter().map(|(name, ver)| (name.as_str(), *ver)).collect();
-            for (name, value) in writes.iter() {
-                // What a map or a set is now, whichever of its entries were written: a later write is in it too.
-                let value = match self.c.shared_at.get(&**name) {
-                    Some(&at) if is_entry_patch(value) => self.st.shared[at].clone(),
-                    _ if is_row_patch(value) => value.clone(),
-                    _ => self.migrate(committed(value).clone(), &schema),
-                };
-                super::surface::put(&mut changed, name, value);
+        let mut names: Vec<Arc<str>> = Vec::new();
+        let mut add = |name: &Arc<str>| {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        };
+        for event in &self.st.log[from..] {
+            if let Value::Rec(writes) = &event.writes {
+                writes.iter().for_each(|(name, _)| add(name));
+            }
+            if !forgotten_by(event).is_empty() {
+                self.cleared_by(event.seq)?.iter().for_each(&mut add);
             }
         }
-        Some(changed)
+        Some(names)
     }
 
     // What an event let out by `declassify`, kept by its collection and what it added up, so a total after a restart still differs

@@ -98,14 +98,33 @@ fn place_of_path(prog: &Program, path: &str) -> Option<Named> {
 }
 
 impl World {
-    /// A window arrived, from the last commit it drew: behind when that is before the log's last.
-    pub fn arrive(&mut self, name: &str, cursor: i64) {
+    /// A window arrived, from the last commit it drew: behind when that is before the log's last; and, when its tab is
+    /// hidden, `hidden`, not there for the others, and sent nothing after the screen it opens until it wakes. What it
+    /// holds is not known from before.
+    pub fn arrive(&mut self, name: &str, cursor: i64, hidden: bool) {
         self.session(name, None);
+        self.let_go_of(name);
         let seq = self.st.seq;
         if let Some(state) = self.st.sessions.get_mut(name) {
-            state.mode = if cursor > 0 && cursor < seq { Presence::Late } else { Presence::CaughtUp };
+            state.mode = match hidden {
+                true => Presence::Suspended,
+                false if cursor > 0 && cursor < seq => Presence::Late,
+                false => Presence::CaughtUp,
+            };
         }
-        self.st.present.insert(name.into());
+        if hidden {
+            self.st.present.remove(name);
+        } else {
+            self.st.present.insert(name.into());
+        }
+    }
+
+    // A window of a device that has not said where it is yet.
+    pub(crate) fn not_arrived(&mut self, name: &str) {
+        if let Some(state) = self.st.sessions.get_mut(name) {
+            state.mode = Presence::Bound;
+        }
+        self.st.present.remove(name);
     }
 
     /// The languages a window's browser prefers, of which the texts of its views are given in the first they have:
@@ -194,9 +213,14 @@ impl World {
 }
 
 impl World {
-    /// Whether the windows on a screen show anything of who else is there: a `presence`, or `presence.count`.
+    /// Whether the windows on a screen show anything of who else is there: a `presence`, `presence.count`, or the rows of
+    /// a flow that reads it.
     #[must_use]
     pub fn shows_presence(&self, screen: &str) -> bool {
         self.c.screen_at.get(screen).is_some_and(|at| self.c.screens[*at].shows_presence)
+            || self.c.window.screens.get(screen).is_some_and(|kept| {
+                let reads = |flow: usize| self.c.window.flows[flow].names.iter().any(|name| name == "presence");
+                kept.draws.iter().any(|draw| reads(draw.flow))
+            })
     }
 }

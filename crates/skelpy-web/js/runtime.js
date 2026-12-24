@@ -998,6 +998,7 @@ parent.postMessage({ skelpy: "ready" }, "*");
   const seed = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
   if (zoning) w.zones(give(new Uint8Array(await zoning)));
   call(() => w.start(give(seed, takeKept())));
+  call(() => w.visible(document.hidden ? 0 : 1));
 
   // The socket, opened again when it closes: the wait doubles with each failure, from 200 ms (600 ms on a slow link) up
   // to 5 s, and a random part is added so that windows that lost the server together do not come back together.
@@ -1031,8 +1032,6 @@ parent.postMessage({ skelpy: "ready" }, "*");
     else if (came.close) disconnected();
     else received(came.data);
   }
-  document.addEventListener("visibilitychange", () => {
-    if (!socket || socket.readyState !== WebSocket.OPEN) return;
-    call(() => w.visible(document.hidden ? 0 : 1));
-  });
+  // Said while the socket is closed too: the window says it when it connects again.
+  document.addEventListener("visibilitychange", () => call(() => w.visible(document.hidden ? 0 : 1)));
 })();
