@@ -4,8 +4,12 @@
 
 #[path = "../../../conformance/runner/src/port.rs"]
 mod port;
+#[allow(dead_code, reason = "each test uses a part of it")]
+#[path = "../../../conformance/runner/src/service.rs"]
+mod service;
 
 use port::free_port;
+use service::{Answer, service};
 use skelpy_runtime::log::lock::{Lock, holder};
 use skelpy_server::hand::OldServer;
 use std::io::{Read as _, Write as _};
@@ -238,22 +242,13 @@ effect enter(personal name of caller: Text) {
 }
 
 // A service that takes a while to answer each request, and counts them.
-fn service(wait: Duration) -> (u16, std::sync::Arc<AtomicUsize>) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = listener.local_addr().expect("its address").port();
+fn slow_service(wait: Duration) -> (u16, std::sync::Arc<AtomicUsize>) {
     let count = std::sync::Arc::new(AtomicUsize::new(0));
     let counted = count.clone();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let (mut stream, counted) = (stream.expect("a connection"), counted.clone());
-            std::thread::spawn(move || {
-                let mut head = [0u8; 4096];
-                let _ = stream.read(&mut head);
-                counted.fetch_add(1, Ordering::SeqCst);
-                std::thread::sleep(wait);
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 4\r\nconnection: close\r\n\r\npaid");
-            });
-        }
+    let port = service(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(wait);
+        Some(Answer::fine("paid"))
     });
     (port, count)
 }
@@ -262,7 +257,7 @@ fn service(wait: Duration) -> (u16, std::sync::Arc<AtomicUsize>) {
 // version, sent the payment a second time.
 #[test]
 fn a_service_is_sent_a_payment_once_though_a_new_version_takes_over_meanwhile() {
-    let (at, payments) = service(Duration::from_secs(2));
+    let (at, payments) = slow_service(Duration::from_secs(2));
     let shop = Program::new(&format!(
         "secret bank = http(\"http://127.0.0.1:{at}\", env(\"BANK_KEY\")) keeps nothing
 shared paid = 0
@@ -331,7 +326,7 @@ fn a_server_takes_its_log_back_from_a_new_version_that_ended() {
 // calls had not ended in five minutes; and the call that waited was made again, and paid twice.
 #[test]
 fn a_program_saved_while_a_new_version_waits_does_not_end_it() {
-    let (at, payments) = service(Duration::from_secs(3));
+    let (at, payments) = slow_service(Duration::from_secs(3));
     let source = format!(
         "secret bank = http(\"http://127.0.0.1:{at}\", env(\"BANK_KEY\")) keeps nothing
 shared paid = 0
@@ -601,7 +596,7 @@ effect enter(personal name of caller: Text) {
 // forgotten again was deleted here and not there.
 #[test]
 fn a_person_forgotten_again_is_deleted_again_where_their_data_was_sent() {
-    let (at, asked) = service(Duration::ZERO);
+    let (at, asked) = slow_service(Duration::ZERO);
     let shop = Program::new(&format!(
         "secret crm = http(\"http://127.0.0.1:{at}\", env(\"CRM_KEY\")) forget \"/people/{{id}}\"
 purpose support \"Answering a person\"

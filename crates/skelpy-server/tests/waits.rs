@@ -4,14 +4,16 @@
 //! program that `skelpy dev` swaps for the one they were made in.
 
 mod common;
+#[allow(dead_code, reason = "each test uses a part of it")]
+#[path = "../../../conformance/runner/src/service.rs"]
+mod service;
 
 use futures_util::{SinkExt, StreamExt};
+use service::{Answer, service};
 use skelpy_core::log::event::record;
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::world::{Ids, World};
 use skelpy_server::{Options, serve};
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -24,35 +26,14 @@ const SLOW: Duration = Duration::from_millis(600);
 // A service on this machine that answers each request after a while, with the path it was asked: its address, and how
 // many requests came.
 fn slow_service() -> (String, Arc<AtomicUsize>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-    let address = format!("http://{}", listener.local_addr().expect("an address"));
     let count = Arc::new(AtomicUsize::new(0));
     let counted = count.clone();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            counted.fetch_add(1, Ordering::SeqCst);
-            std::thread::spawn(move || {
-                let mut reader = BufReader::new(stream.try_clone().expect("the stream"));
-                let mut line = String::new();
-                let _ = reader.read_line(&mut line);
-                let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
-                loop {
-                    let mut header = String::new();
-                    if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
-                        break;
-                    }
-                }
-                std::thread::sleep(SLOW);
-                let mut stream = stream;
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{path}",
-                    path.len()
-                );
-            });
-        }
+    let port = service(move |asked| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(SLOW);
+        Some(Answer::fine(asked.path.as_str()))
     });
-    (address, count)
+    (format!("http://127.0.0.1:{port}"), count)
 }
 
 fn world(address: &str) -> World {

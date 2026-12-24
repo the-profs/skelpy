@@ -6,10 +6,14 @@
 mod common;
 #[path = "../../../conformance/runner/src/port.rs"]
 mod port;
+#[allow(dead_code, reason = "each test uses a part of it")]
+#[path = "../../../conformance/runner/src/service.rs"]
+mod service;
 
 use common::{Authority, folder, program};
 use futures_util::StreamExt;
 use port::free_port;
+use service::{Answer, service};
 use skelpy_core::log::event::record;
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::cluster::node_of;
@@ -269,43 +273,6 @@ fn an_address_brings_a_node_as_many_new_people_as_a_server_alone() {
     socket_opens(a, &known).expect("a device that has a person is not a new one");
 }
 
-// A node of a cluster that is not one: it takes each request and says what `answer` gives, or closes the connection.
-fn stand_in(answer: impl Fn(&str, &[u8]) -> Option<Vec<u8>> + Send + 'static) -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = listener.local_addr().expect("its address").port();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.expect("a connection");
-            let mut got = Vec::new();
-            let mut piece = [0u8; 8192];
-            let (head, length) = loop {
-                let Some(end) = got.windows(4).position(|four| four == b"\r\n\r\n") else {
-                    match stream.read(&mut piece) {
-                        Ok(read) if read > 0 => got.extend_from_slice(&piece[..read]),
-                        _ => break (String::new(), 0),
-                    }
-                    continue;
-                };
-                let head = String::from_utf8_lossy(&got[..end]).to_lowercase();
-                let length = head.split("content-length: ").nth(1).and_then(|rest| rest.lines().next());
-                got.drain(..end + 4);
-                break (head.clone(), length.and_then(|length| length.trim().parse().ok()).unwrap_or(0));
-            };
-            while got.len() < length {
-                let Ok(read) = stream.read(&mut piece) else { break };
-                got.extend_from_slice(&piece[..read]);
-            }
-            let path = head.split(' ').nth(1).unwrap_or("").to_string();
-            if let Some(body) = answer(&path, &got) {
-                let _ =
-                    write!(stream, "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n", body.len());
-                let _ = stream.write_all(&body);
-            }
-        }
-    });
-    port
-}
-
 // The node of the call's domain stopped once it had committed it: the window was told it failed.
 #[test]
 fn a_call_a_node_took_and_did_not_answer_is_sent_again_by_its_id_and_answered() {
@@ -314,24 +281,25 @@ fn a_call_a_node_took_and_did_not_answer_is_sent_again_by_its_id_and_answered() 
     // The whole program is on b, by its name, or on a: the node that is not one is the one that holds it.
     let holder = node_of(&["a".to_string(), "b".to_string()], "group:opened").to_string();
     let other = if holder == "a" { "b" } else { "a" };
-    let there = stand_in(move |path, body| {
-        if path != "/cluster/call" {
+    // A node of the cluster that is not one: it takes each request, and answers the third.
+    let there = service(move |request| {
+        if request.path != "/cluster/call" {
             return None;
         }
-        let call = codec::decode(body).expect("a call");
+        let call = codec::decode(&request.body).expect("a call");
         let mut asked = seen.lock().expect("unpoisoned");
         asked.push(call.field("callId").cloned());
         // It is taken twice with no answer.
         (asked.len() > 2).then(|| {
-            codec::encode(&record(vec![
+            let answer = codec::encode(&record(vec![
                 ("ok", Value::Bool(true)),
                 ("failure", Value::text("")),
                 ("reject", Value::text("")),
                 ("result", Value::None),
                 ("opened", Value::Int(0)),
                 ("seq", Value::Int(0)),
-            ]))
-            .expect("an answer")
+            ]));
+            Answer::fine(answer.expect("an answer"))
         })
     });
     let here = free_port();

@@ -1,5 +1,10 @@
 //! The command as a person runs it.
 
+#[allow(dead_code, reason = "each test uses a part of it")]
+#[path = "../../../conformance/runner/src/service.rs"]
+mod service;
+
+use service::{Answer, service};
 use std::process::Command;
 
 fn skelpy(args: &[&str]) -> std::process::Output {
@@ -83,45 +88,23 @@ fn the_security_report_names_the_platform_the_program_runs_on_and_its_bill_of_ma
 // A registry on this machine that serves one package, `shop`, and sends `/here` to it and `/away` off the machine over
 // plain http; how many times `/away` was asked is counted.
 fn registry() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-    use std::io::{BufRead as _, BufReader, Write as _};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = listener.local_addr().expect("an address").port();
     let away = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = away.clone();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut reader = BufReader::new(stream.try_clone().expect("a stream"));
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_err() {
-                continue;
-            }
-            let path = line.split(' ').nth(1).unwrap_or("/").to_string();
-            loop {
-                let mut header = String::new();
-                if reader.read_line(&mut header).map_or(true, |read| read == 0) || header == "\r\n" {
-                    break;
-                }
-            }
-            let (status, location, body) = if let Some(rest) = path.strip_prefix("/away") {
-                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                ("302 Found", Some(format!("http://example.com/away{rest}")), String::new())
-            } else if let Some(rest) = path.strip_prefix("/here") {
-                ("302 Found", Some(format!("/shop{rest}")), String::new())
-            } else if path == "/shop/sky.json" {
-                ("200 OK", None, r#"{"name":"shop","version":"1.0.0"}"#.to_string())
-            } else if path == "/shop/lib.sky" {
-                ("200 OK", None, "export pure hello() -> Text {\n  \"one\"\n}\n".to_string())
-            } else {
-                ("404 Not Found", None, "no".to_string())
-            };
-            let location = location.map(|to| format!("Location: {to}\r\n")).unwrap_or_default();
-            let mut stream = stream;
-            let _ = write!(
-                stream,
-                "HTTP/1.1 {status}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-        }
+    let port = service(move |request| {
+        let found = |to: String| Answer { status: 302, header: Some(("location", to)), body: Vec::new() };
+        let path = request.path.as_str();
+        Some(if let Some(rest) = path.strip_prefix("/away") {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            found(format!("http://example.com/away{rest}"))
+        } else if let Some(rest) = path.strip_prefix("/here") {
+            found(format!("/shop{rest}"))
+        } else if path == "/shop/sky.json" {
+            Answer::fine(r#"{"name":"shop","version":"1.0.0"}"#)
+        } else if path == "/shop/lib.sky" {
+            Answer::fine("export pure hello() -> Text {\n  \"one\"\n}\n")
+        } else {
+            Answer { status: 404, header: None, body: b"no".to_vec() }
+        })
     });
     (port, away)
 }

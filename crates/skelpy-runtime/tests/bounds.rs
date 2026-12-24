@@ -5,14 +5,16 @@
 //! and those of what a window reads; and each bound past its line, refused by the compiler with its kind `bound`. And how
 //! large a value may be that a program works out and gives or writes.
 
+#[allow(dead_code, reason = "each test uses a part of it")]
+#[path = "../../../conformance/runner/src/service.rs"]
+mod service;
+
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::CompileError;
 use skelpy_core::errors::kinds::kind_of;
 use skelpy_core::package::Failure;
 use skelpy_core::value::Value;
 use skelpy_runtime::world::{Ids, Outcome, World};
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -334,36 +336,17 @@ fn a_declassify_that_says_no_number_counts_five_rows() {
 }
 
 // A server on this machine that answers each request it is sent, after a while, with the same text.
-fn slow_server(after: Duration, requests: usize) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for _ in 0..requests {
-            let Ok((stream, _)) = listener.accept() else { return };
-            std::thread::spawn(move || {
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                // The request is read to the end of its headers; a GET sends no body.
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim_end().is_empty() {
-                        break;
-                    }
-                }
-                std::thread::sleep(after);
-                let mut stream = stream;
-                let body = "late but here";
-                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(body.as_bytes());
-            });
-        }
+fn slow_server(after: Duration) -> String {
+    let port = service::service(move |_| {
+        std::thread::sleep(after);
+        Some(service::Answer::fine("late but here"))
     });
-    address
+    format!("http://127.0.0.1:{port}")
 }
 
 // A program that asks the service at an address, its secret saying how long it is waited for, or not. The key is
 // `PATH`, which every system sets; the server here takes any.
-fn service(address: &str, waits: &str) -> Arc<Program> {
+fn asking(address: &str, waits: &str) -> Arc<Program> {
     compiled(&format!(
         "secret crm = http(\"{address}\", env(\"PATH\")) keeps nothing{waits}
 effect status() -> Text {{
@@ -383,8 +366,8 @@ fn secret_wait(prog: &Program) -> i64 {
 
 #[test]
 fn a_service_whose_secret_waits_a_second_is_not_waited_for_two() {
-    assert_eq!(secret_wait(&service("https://crm.example.com", " waits 1.s")), 1000);
-    let mut world = world_of(service(&slow_server(Duration::from_secs(2), 1), " waits 1.s"));
+    assert_eq!(secret_wait(&asking("https://crm.example.com", " waits 1.s")), 1000);
+    let mut world = world_of(asking(&slow_server(Duration::from_secs(2)), " waits 1.s"));
     let start = Instant::now();
     assert_eq!(world.call("status", "anna", Vec::new(), None), Outcome::Failed("unavailable".into()));
     let took = start.elapsed();
@@ -395,8 +378,8 @@ fn a_service_whose_secret_waits_a_second_is_not_waited_for_two() {
 
 #[test]
 fn a_service_whose_secret_says_nothing_is_waited_for_ten_seconds() {
-    assert_eq!(secret_wait(&service("https://crm.example.com", "")), 10_000);
-    let mut world = world_of(service(&slow_server(Duration::from_secs(2), 1), ""));
+    assert_eq!(secret_wait(&asking("https://crm.example.com", "")), 10_000);
+    let mut world = world_of(asking(&slow_server(Duration::from_secs(2)), ""));
     assert_eq!(world.call("status", "anna", Vec::new(), None), Outcome::Done(Value::text("late but here")));
 }
 

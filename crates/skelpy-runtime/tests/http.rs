@@ -4,74 +4,34 @@
 
 #[path = "../../../conformance/runner/src/port.rs"]
 mod port;
+#[allow(dead_code, reason = "each test uses a part of it")]
+#[path = "../../../conformance/runner/src/service.rs"]
+mod service;
 
+use service::{Answer, Request, service};
 use skelpy_core::syntax::ast::{Secret, Source};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::outside::http::{Client, path_of};
 use skelpy_runtime::outside::{Asked, Outside};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-/// A request the server was sent: its method, path, headers in lower case, and body.
-#[derive(Clone, Debug)]
-struct Request {
-    method: String,
-    path: String,
-    headers: Vec<(String, String)>,
-    body: String,
-}
-
-impl Request {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(held, _)| held == name).map(|(_, value)| value.as_str())
-    }
-}
-
-/// A server that gives each request the next of its answers, a status and a body, and closes the connection.
+/// A server that gives each request the next of its answers, a status and a body, and none after the last.
 struct Server {
     address: String,
     sent: Arc<Mutex<Vec<Request>>>,
 }
 
 fn serve(answers: Vec<(u16, String)>) -> Server {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
     let sent = Arc::new(Mutex::new(Vec::new()));
     let kept = sent.clone();
-    std::thread::spawn(move || {
-        for (status, body) in answers {
-            let Ok((stream, _)) = listener.accept() else { return };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let mut parts = line.split_whitespace();
-            let (method, path) = (parts.next().unwrap().to_string(), parts.next().unwrap().to_string());
-            let mut headers = Vec::new();
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let line = line.trim_end();
-                if line.is_empty() {
-                    break;
-                }
-                let (name, value) = line.split_once(':').unwrap();
-                headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
-            }
-            let length =
-                headers.iter().find(|(name, _)| name == "content-length").map_or(0, |(_, n)| n.parse().unwrap());
-            let mut bytes = vec![0; length];
-            reader.read_exact(&mut bytes).unwrap();
-            kept.lock().unwrap().push(Request { method, path, headers, body: String::from_utf8(bytes).unwrap() });
-            let location = if (300..400).contains(&status) { "location: http://127.0.0.1:1/elsewhere\r\n" } else { "" };
-            let mut stream = stream;
-            let head =
-                format!("HTTP/1.1 {status} X\r\n{location}content-length: {}\r\nconnection: close\r\n\r\n", body.len());
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(body.as_bytes());
-        }
+    let port = service(move |request| {
+        let mut kept = kept.lock().unwrap();
+        let (status, body) = answers.get(kept.len())?;
+        kept.push(request.clone());
+        let header = (300..400).contains(status).then(|| ("location", "http://127.0.0.1:1/elsewhere".to_string()));
+        Some(Answer { status: *status, header, body: body.clone().into() })
     });
-    Server { address, sent }
+    Server { address: format!("http://127.0.0.1:{port}"), sent }
 }
 
 fn secret(source: Source, address: &str) -> Secret {
@@ -103,7 +63,7 @@ fn a_model_is_sent_the_prompt_with_its_key_and_answers_its_text_blocks() {
     assert_eq!(sent.header("anthropic-version"), Some("2023-06-01"));
     assert_eq!(sent.header("content-type"), Some("application/json"));
     assert_eq!(
-        parse_json(&sent.body).unwrap(),
+        parse_json(std::str::from_utf8(&sent.body).unwrap()).unwrap(),
         parse_json(r#"{"model":"claude-test","max_tokens":2048,"messages":[{"role":"user","content":"Say hello"}]}"#)
             .unwrap()
     );
@@ -130,7 +90,7 @@ fn a_path_read_is_asked_again_when_the_service_was_busy_and_a_post_is_not() {
     assert!(failed.retry);
     let sent = server.sent.lock().unwrap();
     assert_eq!(sent.len(), 4);
-    assert_eq!((sent[3].method.as_str(), sent[3].body.as_str()), ("POST", "{}"));
+    assert_eq!((sent[3].method.as_str(), sent[3].body.as_slice()), ("POST", b"{}".as_slice()));
     assert_eq!(sent[0].header("authorization"), Some("Bearer token"));
 }
 
