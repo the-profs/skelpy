@@ -105,6 +105,7 @@ fn a_turn_of_commits_goes_to_each_window_as_one_patch() {
     let server = serve(
         world,
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
+        None,
     )
     .expect("it listens");
     let port = server.port;

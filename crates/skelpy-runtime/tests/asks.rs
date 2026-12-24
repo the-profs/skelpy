@@ -107,7 +107,7 @@ fn an_answer_that_comes_after_the_log_was_let_go_of_commits_nothing_that_the_dis
     assert!(matches!(first, Outcome::Waiting), "{first:?}");
     let asks = world.take_asks();
     // The new version asks the server to let go of its log; the service answers after.
-    world.close_log();
+    let lock = world.close_log().expect("the lock of its log");
     let before = world.seq();
     world.answered(asks[0].0, Ok(Answer::Text("/slow".into())));
     let woken = world.take_woken();
@@ -121,7 +121,7 @@ fn an_answer_that_comes_after_the_log_was_let_go_of_commits_nothing_that_the_dis
         woken.iter().map(|w| (&w.id, &w.outcome)).collect::<Vec<_>>()
     );
     // And should the server take its log back, what it committed meanwhile is written then.
-    world.reopen_log(&path).expect("it takes the log back");
+    world.reopen_log(&path, lock).expect("it takes the log back");
     assert!(world.call("quick", "anna", Vec::new(), None).ok());
     drop(world);
     let read = World::reading(&prog, &path).expect("the store reads");

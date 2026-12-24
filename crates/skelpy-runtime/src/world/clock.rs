@@ -21,7 +21,7 @@ const RETRY_MAX: i64 = 3_600_000;
 #[derive(Clone, Debug)]
 pub(crate) struct EveryJob {
     at_job: usize,
-    at: i64,
+    pub(crate) at: i64,
     pub(crate) key: String,
     daily: bool,
     // Whether the log says when it last ran, or when a server first had it: one it says neither of is placed when the

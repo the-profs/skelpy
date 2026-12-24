@@ -169,6 +169,15 @@ impl World {
             .collect()
     }
 
+    /// The other nodes of a cluster that have not said they forgot a person this node forgot, each told until it does.
+    #[must_use]
+    pub fn forgetting(&self, id: &Value) -> Vec<String> {
+        let jobs = self.st.outbox.iter().map(|(_, job)| job);
+        jobs.filter(|job| job.kind == "forget" && job.args.first() == Some(id))
+            .filter_map(|job| job.node.clone())
+            .collect()
+    }
+
     /// A shared value as a window reads it: on a node of a cluster, with what the other nodes hold of it.
     #[must_use]
     pub fn read_seen(&self, name: &str) -> Option<Value> {

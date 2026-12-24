@@ -66,7 +66,8 @@ runtime asks for it beside the module, and gives it to the window before the fir
 A window is the page of the server, which loads `/runtime.js`, and its socket. The person of a window is the device's,
 by its cookie: `skelpy`, 32 small hex digits, 128 random bits, `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure`
 when the request came over https, to the server or to a proxy it trusts, `SKELPY_TRUST_PROXY=1`, that says so in
-`x-forwarded-proto`. A page without the cookie is given one.
+`x-forwarded-proto`. A page without the cookie is given one, and so is one whose cookie is anything else than 32 small
+hex digits, which is no device.
 
 `/live` is upgraded to a WebSocket when the request comes from the server's own origin and the address it comes from
 has not opened too many: a request of another origin is answered 403, and one past the quota 429. Each frame is
@@ -217,7 +218,7 @@ JSON:
 
 | Value | What | Answer |
 | --- | --- | --- |
-| `{effect, args, in, stamp}` | A call of an effect as the operator, in an organisation when `in` says one | `{ok, failure, reject, result, erasing}`: `result` as text; `erasing`, after a `forget`, the services that have not yet deleted the person |
+| `{effect, args, in, stamp}` | A call of an effect as the operator, in an organisation when `in` says one | `{ok, failure, reject, result, erasing}`: `result` as text; `erasing`, after a `forget`, the services that have not yet deleted the person, and the nodes of a cluster, `node b`, that did not within five seconds |
 | `{read, args, stamp}` | A read of an agent: `state`, `events`, `logs`, `windows`, or `why`, with texts for its arguments | `{ok, value}` |
 | `{op: "operator-link"}` | A code that makes a window the operator, from this machine only | `{ok, code, minutes}` |
 | `{op: "operator-unlink"}` | Every window that is the operator made a stranger, from this machine only | `{ok, gone}`, and `waiting` as above |
@@ -230,19 +231,24 @@ its arguments, a `.`, the time, a `.`, the word, and, with `in`, a `.` and the h
 
 ### A new version
 
-A server that holds a log answers, on loopback and a port of its own, the version that takes its place, which says the
-token of the lock in `x-skelpy-operator` and asks its steps on one connection. The lock says this port as `control`.
+A server that holds a log answers, on loopback and a port of its own, in clear, the version that takes its place, which
+says the token of the lock in `x-skelpy-operator` and asks its steps on one connection. The lock says this port as
+`control`. `POST /operator` is answered there too, as on the port the server listens on: the commands of this machine ask
+it there, whichever address the server listens on, and whether or not it serves TLS.
 
 - `POST /let-go` is answered once the server let go of the log. It serves meanwhile: a call that has the answer of
   another system, or waits for one, ends first, and a call that asked nothing yet asks nothing, and is run by the new
   version. A call does not wait for the writes to databases, which are done once by their keys by either server. When
-  they do not end in five minutes, the answer is 503 and the server goes on. From then on what comes is held.
+  they do not end in five minutes, the answer is 503 and the server goes on. Under `skelpy dev`, a program saved
+  meanwhile runs, and the calls and the wait go on in it. From the answer on what comes is held, and no process but the
+  new version takes the log ([the lock](log.md#the-lock)).
 - `POST /resume` opens the log again, for the old one to go on with what it held. The old one does so by itself when
-  the connection closes before `done`, as when the new version was killed, once no process holds the log. When the log
-  was written meanwhile, or does not open, the old one has no state to go on with, and ends.
+  the connection closes before `done`, as when the new version was killed, once that one holds the log no more. When the
+  new one wrote to the log, or it does not open, the old one has no state to go on with, and ends.
 - `POST /done` stops the old one listening, and it is answered then. The windows close with 1012, to connect to the new
   one, and each request held, one whose body it was still reading, or whose call had not run, is sent on to the new one
-  and answered with its answer; another node's is answered 503, and sent again by that node. The old one ends when it
+  and answered with its answer, one of the operator on this machine too, as the new one takes the token the old one had;
+  another node's is answered 503, and sent again by that node. The old one ends when it
   has answered every request, 30 s after at most.
 
 ## A gate
@@ -290,7 +296,7 @@ number of one opening says nothing of another, and a copy of another opening is 
 | `/cluster/presence` | The sender's windows that are present, each `{name, id, screen, args, tenant, presence}` | |
 | `/cluster/call` | `{effect, caller, args, callId, tenant}`: a call of a domain this node holds, as the person who made it, once by `callId`, so it is sent again when it was not answered | `{ok, failure, reject, result, opened, seq}` |
 | `/cluster/account` | `{key, make}`: the hash of a device's token, and whether a new device is made a person | Some person, or none |
-| `/cluster/join` | `{code, address}` | Some person, none, or `busy` |
+| `/cluster/join` | `{code, address}`: a code of `/account` and the address that gave it, asked of the node that counts for the address, the one the address falls on; or `{code}`, asked by that node of the one the code is on | Some person, none, or `busy` |
 | `/cluster/devices` | `{id}` | JSON: the person's devices |
 | `/cluster/gate` | `{gate, effect, args, key}`: a gate's message another node took, whose effect's domain this node holds | `{ok, failure, reject, result, duplicate}` |
 
@@ -324,4 +330,4 @@ documentation, `skelpy://docs/<section>`, and the prompt is `write_program`. The
 | A message through a gate | 2 MiB, and a key of 256 characters |
 | A request between nodes | 256 MiB |
 | How far two clocks of a cluster may differ, and a stamp of the operator from the server's | 5 minutes |
-| An address a window says, and the addresses before it | 2048 characters, and 64 |
+| An address a window says, and the addresses before it | 8 KiB, and 64 |

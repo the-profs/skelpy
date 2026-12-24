@@ -98,7 +98,7 @@ pub fn served(source: &str, view: &str, opts: Options) -> (u16, PathBuf) {
     world.logs.echo = false;
     world.start_clock(skelpy_runtime::world::serve::wall_clock);
     let opts = Options { hostname: Some("127.0.0.1".into()), operator_token: "t".into(), log: Some(log), ..opts };
-    let server = serve(world, opts).expect("it listens");
+    let server = serve(world, opts, None).expect("it listens");
     let port = server.port;
     std::thread::spawn(move || server.wait());
     (port, dir)

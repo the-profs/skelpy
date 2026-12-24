@@ -11,6 +11,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
 use skelpy_core::value::{Value, base64, codec};
+use skelpy_runtime::log::lock::{Handing, Lock};
 use skelpy_runtime::outside::Ask;
 use skelpy_runtime::world::operator::Stamp;
 use skelpy_runtime::world::serve::{Delivered, GateAway, wall_clock};
@@ -110,6 +111,8 @@ struct Window {
 pub(crate) struct Host {
     pub(crate) world: World,
     pub(crate) opts: Arc<Options>,
+    /// What this server says of itself in the log's holder.
+    holder: String,
     /// The way back to this thread, for what is done off it, and where that is done.
     jobs: Sender<Job>,
     net: tokio::runtime::Handle,
@@ -127,9 +130,9 @@ pub(crate) struct Host {
     /// The calls of inputs that call as they are typed, by the window and the input: the last turn typed, and its call
     /// while it waits for the typing to pause.
     live: Map<(Arc<str>, String), (i64, Option<Value>)>,
-    /// While the server prepares to let go of its log, what is told once it has; and how many asks of calls are with
+    /// While the server prepares to let go of its log, who is given it once it has; and how many asks of calls are with
     /// other systems, which it waits for.
-    leaving: Option<Box<dyn FnOnce() + Send>>,
+    leaving: Option<Given>,
     asking: usize,
     /// While the log is let go of for a new version, the jobs that came, held until this server takes it back.
     held: Option<Vec<Job>>,
@@ -150,9 +153,7 @@ pub(crate) struct Host {
     forwarding: Map<Arc<str>, UnboundedSender<Forwarded>>,
     /// The room of the frame now run, which a call sent to another node keeps until it is answered.
     room: Option<OwnedSemaphorePermit>,
-    /// Under `skelpy dev`, how many times the program was swapped, so what another system answers a call of the program
-    /// before is not given to one of this; and what is wrong with the program as it is written now, or nothing.
-    swaps: u64,
+    /// Under `skelpy dev`, what is wrong with the program as it is written now, or nothing.
     mistake: String,
 }
 
@@ -165,6 +166,9 @@ struct Forwarded {
     /// The room its frame takes, so a window sends another node no more at once than it sends this one.
     _taken: Option<OwnedSemaphorePermit>,
 }
+
+/// What the log is given to once the server let go of it, or why it could not.
+type Given = Box<dyn FnOnce(Result<Handing, String>) + Send>;
 
 /// An answer the turn gives once what it committed is on disk.
 type Reply = Box<dyn FnOnce() + Send>;
@@ -190,6 +194,7 @@ type Answering<T> = tokio::sync::oneshot::Receiver<T>;
 pub(crate) fn start(
     mut world: World,
     opts: Arc<Options>,
+    holder: String,
     net: tokio::runtime::Handle,
     cluster: Option<Arc<Link>>,
 ) -> Handle {
@@ -202,6 +207,7 @@ pub(crate) fn start(
     let host = Host {
         world,
         opts,
+        holder,
         jobs: jobs.clone(),
         net,
         windows: Map::default(),
@@ -224,7 +230,6 @@ pub(crate) fn start(
         cluster,
         forwarding: Map::default(),
         room: None,
-        swaps: 0,
         mistake: String::new(),
     };
     std::thread::Builder::new()
@@ -340,11 +345,18 @@ impl Host {
         if self.asking > 0 || self.world.between_answers() {
             return;
         }
-        if let Some(gone) = self.leaving.take() {
-            self.held = Some(Vec::new());
-            self.world.close_log();
-            gone();
-        }
+        let Some(given) = self.leaving.take() else { return };
+        self.held = Some(Vec::new());
+        let Some(lock) = self.world.close_log() else { return given(Err("the server keeps no log".into())) };
+        given(lock.hand().map_err(|(lock, why)| {
+            // It holds the log still, and goes on with it.
+            Handle(self.jobs.clone()).tell_always(move |host| {
+                if let Err(why) = host.resume(lock) {
+                    crate::hand::stop(&why);
+                }
+            });
+            why.to_string()
+        }));
     }
 
     // A turn begins: where the log stands, for the one patch of its commits.
@@ -378,14 +390,12 @@ impl Host {
             // A write is done once by its key, by this server or the next, so it is not waited for.
             let of_call = matches!(ask, Ask::Read { .. } | Ask::Answer { .. });
             self.asking += usize::from(of_call);
-            let (handle, swaps) = (Handle(self.jobs.clone()), self.swaps);
+            let handle = Handle(self.jobs.clone());
             self.net.spawn_blocking(move || {
                 let answer = ask.perform();
                 handle.tell(move |host| {
                     host.asking -= usize::from(of_call);
-                    if host.swaps == swaps {
-                        host.answered(ticket, answer);
-                    }
+                    host.answered(ticket, answer);
                 });
             });
         }
@@ -1096,15 +1106,15 @@ impl Host {
         }
     }
 
-    /// The server prepares to let go of its log for a new version, and says once it has, `gone`: the calls that wait for
-    /// what they asked of another system end first, since run again by the new version they would ask it twice, and the
-    /// calls that asked nothing yet wait for the new version to run them. Everything else goes on meanwhile. False when
-    /// it prepares already, or has let go.
-    pub(crate) fn prepare_to_leave(&mut self, gone: Box<dyn FnOnce() + Send>) -> bool {
+    /// The server prepares to let go of its log for a new version, and gives it once it has, `given`: the calls that
+    /// wait for what they asked of another system end first, since run again by the new version they would ask it
+    /// twice, and the calls that asked nothing yet wait for the new version to run them. Everything else goes on
+    /// meanwhile. False when it prepares already, or has let go.
+    pub(crate) fn prepare_to_leave(&mut self, given: Given) -> bool {
         if self.leaving.is_some() || self.held.is_some() {
             return false;
         }
-        self.leaving = Some(gone);
+        self.leaving = Some(given);
         self.world.prepare_to_leave(true);
         true
     }
@@ -1116,56 +1126,49 @@ impl Host {
         }
     }
 
-    /// The log taken back, when the new version could not open it, or ended before it said it had: this server goes on,
-    /// with its clock and what came meanwhile.
-    pub(crate) fn resume(&mut self, log: &std::path::Path, holder: &str) -> Result<(), String> {
+    /// The log taken back, with its lock, when the new version could not open it, or ended before it said it had: this
+    /// server goes on, with its clock and what came meanwhile.
+    pub(crate) fn resume(&mut self, lock: Arc<Lock>) -> Result<(), String> {
         let before = self.world.seq();
+        self.world.prepare_to_leave(self.leaving.is_some());
         // Taking the log back runs the calls that other systems answered meanwhile.
-        self.world.reopen_log(log).map_err(|why| why.join("\n"))?;
-        self.world.announce(holder)?;
+        let log = self.opts.log.clone().unwrap_or_default();
+        self.world.reopen_log(&log, lock).map_err(|why| why.join("\n"))?;
+        self.world.announce(&self.holder)?;
         if self.world.seq() != before {
             self.committed();
         }
         self.answer_woken();
-        self.world.prepare_to_leave(false);
         for job in self.held.take().unwrap_or_default() {
-            (job.run)(self);
+            self.run(job);
         }
         Ok(())
     }
 
     /// Under `skelpy dev`, the program swapped for another, on the same log and with the windows as they are: this world
-    /// lets go of the log and `open` opens it with the new one, as a new version that takes a log over does; and each
-    /// window says again where it is and what it holds, as when it connects. When `open` fails, this program goes on.
-    pub(crate) fn swap(&mut self, open: impl FnOnce() -> Result<World, String>, holder: &str) -> Result<(), String> {
-        if self.held.is_some() {
-            return Err("the log is given to another version of the program".into());
-        }
-        self.stay();
-        let log = self.opts.log.clone();
-        if log.is_some() {
-            self.held = Some(Vec::new());
-            self.world.close_log();
-        }
-        let mut world = match open().and_then(|world| world.announce(holder).map(|()| world)) {
+    /// closes the log and `open` opens it with the new one, under the same lock, so no other process has it between the
+    /// two and what the lock says of this server holds; and each window says again where it is and what it holds, as
+    /// when it connects. The calls that wait for other systems go on in the new program, with what those answer, and so
+    /// does the giving of the log to a new version that waits for them. When `open` fails, this program goes on.
+    pub(crate) fn swap(&mut self, open: impl FnOnce(Option<Arc<Lock>>) -> Result<World, String>) -> Result<(), String> {
+        let lock = self.world.close_log();
+        let mut world = match open(lock.clone()) {
             Ok(world) => world,
             Err(why) => {
-                if let Some(log) = log {
-                    self.resume(&log, holder)?;
+                if let Some(lock) = lock {
+                    self.resume(lock)?;
                 }
                 return Err(why);
             }
         };
         world.hold_commits();
         world.ask_off_world();
+        world.prepare_to_leave(self.leaving.is_some());
         world.carry_over(&mut self.world);
         self.world = world;
-        self.swaps += 1;
-        // The calls that waited are gone with the program they were of: a window sends its own again.
-        self.waits.clear();
+        // What was typed and not called yet is of the program before: a window sends it again.
         self.live.clear();
         self.turn_from = None;
-        self.held = None;
         if !self.mistake.is_empty() {
             self.mistaken(String::new());
         }
@@ -1176,6 +1179,12 @@ impl Host {
                 self.world.bind(&name, &token);
             }
         }
+        let before = self.world.seq();
+        self.world.take_up();
+        if self.world.seq() != before {
+            self.committed();
+        }
+        self.answer_woken();
         self.say_again();
         Ok(())
     }

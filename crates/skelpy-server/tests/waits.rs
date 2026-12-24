@@ -1,6 +1,9 @@
 //! A call that asks another system waits for it off the world (docs/foundation-roadmap.md, step B8): while one
 //! window's call waits for a slow service, another window's call runs and is answered, and the first is answered once
-//! the service is; and while a job of the clock waits for it, the windows' calls run.
+//! the service is; while a job of the clock waits for it, the windows' calls run; and the calls that wait go on in the
+//! program that `skelpy dev` swaps for the one they were made in.
+
+mod common;
 
 use futures_util::{SinkExt, StreamExt};
 use skelpy_core::log::event::record;
@@ -9,6 +12,8 @@ use skelpy_runtime::world::{Ids, World};
 use skelpy_server::{Options, serve};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -16,12 +21,16 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 /// How long the service takes to answer.
 const SLOW: Duration = Duration::from_millis(600);
 
-// A service on this machine that answers each request after a while, with the path it was asked.
-fn slow_service() -> String {
+// A service on this machine that answers each request after a while, with the path it was asked: its address, and how
+// many requests came.
+fn slow_service() -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let address = format!("http://{}", listener.local_addr().expect("an address"));
+    let count = Arc::new(AtomicUsize::new(0));
+    let counted = count.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            counted.fetch_add(1, Ordering::SeqCst);
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stream.try_clone().expect("the stream"));
                 let mut line = String::new();
@@ -43,7 +52,7 @@ fn slow_service() -> String {
             });
         }
     });
-    address
+    (address, count)
 }
 
 fn world(address: &str) -> World {
@@ -65,8 +74,9 @@ fn frame(fields: Vec<(&str, Value)>) -> Message {
 #[test]
 fn a_call_that_waits_for_a_service_holds_no_other() {
     let server = serve(
-        world(&slow_service()),
+        world(&slow_service().0),
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
+        None,
     )
     .expect("it listens");
     let port = server.port;
@@ -110,11 +120,12 @@ fn a_call_that_waits_for_a_service_holds_no_other() {
 
 #[test]
 fn a_job_of_the_clock_that_waits_for_a_service_holds_no_call() {
-    let mut world = world(&slow_service());
+    let mut world = world(&slow_service().0);
     world.start_clock(skelpy_runtime::world::serve::wall_clock);
     let server = serve(
         world,
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
+        None,
     )
     .expect("it listens");
     let port = server.port;
@@ -174,12 +185,13 @@ fn a_call_that_asks_a_service_and_then_writes_waits_off_the_world_and_commits_on
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("a folder");
     let path = base.join("app.sky.log");
-    let prog = asking(&slow_service());
+    let prog = asking(&slow_service().0);
     let mut world = World::open(&prog, &path, Ids::Seeded(1)).expect("made");
     world.logs.echo = false;
     let server = serve(
         world,
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
+        None,
     )
     .expect("it listens");
     let port = server.port;
@@ -235,4 +247,108 @@ fn a_call_that_asks_a_service_and_then_writes_waits_off_the_world_and_commits_on
     assert!(events[1].writes.field("last").is_some() && events[1].writes.field("count").is_some());
     drop(server);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+// A program whose calls and jobs ask the service at an address, and write how much each counts.
+fn paying(address: &str, each: i64) -> Arc<skelpy_core::check::program::Program> {
+    let source = format!(
+        "secret svc = http(\"{address}\", env(\"PATH\")) keeps nothing
+shared count = 0
+shared jobs = 0
+
+effect fetch() -> Text {{
+  allow anyone
+  let said = svc.get(\"/fetch\")
+  count <- count + {each}
+  said
+}}
+
+effect kick() {{
+  allow anyone
+  after 0.ms ping()
+}}
+
+effect ping() {{
+  allow caller == clock
+  let said = svc.get(\"/job\")
+  jobs <- jobs + said.length()
+}}
+"
+    );
+    let source = skelpy_core::syntax::lexer::read_source(&source);
+    let tree = skelpy_runtime::disk::DiskTree::new(std::env::temp_dir());
+    Arc::new(skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles"))
+}
+
+// A value a server holds, asked as an agent asks it.
+fn held(port: u16, name: &str) -> String {
+    let asked = record(vec![("read", Value::text("state")), ("args", Value::List(vec![Value::text(name)].into()))]);
+    common::operator(port, &asked)
+}
+
+// The log was let go of between two programs, so a command that came then took it, and the server never had it again;
+// and the calls that waited went with the program before: a service was asked twice, and the operator was refused.
+#[test]
+fn a_program_is_swapped_under_the_lock_of_its_log_and_the_calls_that_wait_go_on_in_it() {
+    use skelpy_runtime::log::lock::{Held, Lock, holder};
+    let (address, asks) = slow_service();
+    let path = common::folder("swapped").join("app.sky.log");
+    let mut world = World::open(&paying(&address, 1), &path, Ids::Random).expect("made");
+    world.logs.echo = false;
+    world.start_clock(skelpy_runtime::world::serve::wall_clock);
+    let opts = Options {
+        hostname: Some("127.0.0.1".into()),
+        operator_token: "t".into(),
+        log: Some(path.clone()),
+        ..Options::default()
+    };
+    let server = serve(world, opts, None).expect("it listens");
+    let (port, running) = (server.port, server.running());
+    let call = |effect: &'static str| {
+        let asked = record(vec![("effect", Value::text(effect)), ("args", Value::List(Vec::new().into()))]);
+        move || common::operator(port, &asked)
+    };
+    let swap = |to: Arc<skelpy_core::check::program::Program>| {
+        let path = path.clone();
+        running.swap(move |lock| {
+            let held = holder(&path).expect("it is held");
+            assert_eq!(held.port, Some(port), "a command that comes now asks this server");
+            assert!(matches!(Lock::take(&path, Duration::ZERO), Err(Held::By(_))));
+            let mut world =
+                World::new(to, Ids::Random).on_locked(&path, lock.expect("the lock")).map_err(|why| why.join("\n"))?;
+            world.logs.echo = false;
+            world.start_clock(skelpy_runtime::world::serve::wall_clock);
+            Ok(world)
+        })
+    };
+    call("kick")();
+    let answered = std::thread::spawn(call("fetch"));
+    let until = Instant::now() + Duration::from_secs(20);
+    while asks.load(Ordering::SeqCst) < 2 {
+        assert!(Instant::now() < until, "both are asked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // One that does not open leaves the program before, and what waits.
+    let refused = running.swap(|_| Err("no".into()));
+    assert_eq!(refused, Err("no".to_string()));
+    swap(paying(&address, 100)).expect("swapped");
+    let said = answered.join().expect("it is answered");
+    assert!(said.contains("\"ok\":true") && said.contains("/fetch"), "{said}");
+    while !held(port, "jobs").contains("\"value\":4") {
+        assert!(Instant::now() < until, "the job ends: {}", held(port, "jobs"));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Each ran once, in the program as it is now, and the service was asked once for each.
+    assert!(held(port, "count").contains("\"value\":100"), "{}", held(port, "count"));
+    assert_eq!(asks.load(Ordering::SeqCst), 2);
+    // Of a service the program now says is another, that other is asked.
+    let (other, others) = slow_service();
+    let answered = std::thread::spawn(call("fetch"));
+    while asks.load(Ordering::SeqCst) < 3 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    swap(paying(&other, 1)).expect("swapped");
+    assert!(answered.join().expect("it is answered").contains("\"ok\":true"));
+    assert_eq!((asks.load(Ordering::SeqCst), others.load(Ordering::SeqCst)), (3, 1));
+    assert!(held(port, "count").contains("\"value\":101"), "{}", held(port, "count"));
 }

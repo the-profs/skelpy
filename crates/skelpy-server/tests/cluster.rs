@@ -1,6 +1,7 @@
 //! Two nodes of a cluster in one process: a device whose account is on the other node is that node's person here, asked
 //! once; a node that does not answer keeps such a device out rather than making it a stranger; and a request between
-//! nodes is taken only when it is signed with the cluster's key by another node, once.
+//! nodes is taken only when it is signed with the cluster's key by another node, once. The codes of `/account` an
+//! address gives are counted for the cluster, and a cookie that holds no token of a server is no device.
 
 mod common;
 
@@ -70,7 +71,7 @@ fn node_over(own: &str, a: u16, b: u16, over: &Over) -> u16 {
         tls,
         ..Options::default()
     };
-    let server = serve(world, opts).expect("it listens");
+    let server = serve(world, opts, None).expect("it listens");
     let port = server.port;
     std::thread::spawn(move || server.wait());
     port
@@ -376,4 +377,55 @@ fn the_list_of_nodes_is_checked_before_a_node_starts() {
     let far = "a=http://127.0.0.1:1,b=http://b.example:2";
     assert!(given(far, "a", KEY).expect_err("plain http away").contains("https only, but on this machine"));
     assert!(given("a,b=http://127.0.0.1:2", "a", KEY).expect_err("no address").contains("has no address"));
+}
+
+// Each node counted the codes given for those that fell on it, by the node they were given at: an address had as many
+// tries as there are pairs of nodes, times ten.
+#[test]
+fn an_address_gives_ten_codes_that_are_not_there_in_a_cluster_too() {
+    let (a, b) = (free_port(), free_port());
+    node("a", a, b);
+    node("b", a, b);
+    let mut answers = std::collections::BTreeMap::new();
+    for n in 0..40 {
+        let (port, code) = (if n % 2 == 0 { a } else { b }, format!("{{\"code\":\"AAAAA-AAA{n:02}\"}}"));
+        let head = format!("POST /account/join HTTP/1.1\r\norigin: http://127.0.0.1:{port}\r\n");
+        *answers.entry(request(port, &head, code.as_bytes()).0).or_insert(0) += 1;
+    }
+    assert_eq!(answers.into_iter().collect::<Vec<_>>(), [(404, 10), (429, 30)]);
+}
+
+// A code that is there is taken wherever it is given, and is not one of the ten.
+#[test]
+fn a_code_is_taken_at_any_node_and_is_not_counted_against_its_address() {
+    let (a, b) = (free_port(), free_port());
+    node("a", a, b);
+    node("b", a, b);
+    // A device with a person, whose code makes another device that person.
+    let token = token_on("a");
+    socket_opens(a, &token).expect("the window opens");
+    for n in 0..12 {
+        let (at, other) = if n % 2 == 0 { (a, b) } else { (b, a) };
+        let head =
+            format!("POST /account/link HTTP/1.1\r\norigin: http://127.0.0.1:{at}\r\ncookie: skelpy={token}\r\n");
+        let (_, said) = request(at, &head, b"");
+        let said = String::from_utf8(said).expect("text");
+        let code = said.split("\"code\":\"").nth(1).and_then(|rest| rest.split('"').next()).expect("a code");
+        let head = format!("POST /account/join HTTP/1.1\r\norigin: http://127.0.0.1:{other}\r\n");
+        let (status, _) = request(other, &head, format!("{{\"code\":\"{code}\"}}").as_bytes());
+        assert_eq!(status, 200, "code {n}");
+    }
+}
+
+#[test]
+fn a_cookie_that_holds_no_token_is_no_device() {
+    let (a, b) = (free_port(), free_port());
+    node("a", a, b);
+    for cookie in ["../../x", "ABABABABABABABABABABABABABABABAB"] {
+        let (_, head, _) = common::request(a, "GET", "/", &[("cookie", &format!("skelpy={cookie}"))], b"");
+        assert!(common::token_of(&head).is_some_and(|token| token.len() == 32), "{cookie}: a new device: {head}");
+    }
+    let token = token_on("a");
+    let (_, head, _) = common::request(a, "GET", "/", &[("cookie", &format!("skelpy={token}"))], b"");
+    assert_eq!(common::token_of(&head), None, "a device it has keeps its token");
 }

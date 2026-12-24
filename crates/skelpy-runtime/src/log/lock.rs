@@ -1,23 +1,29 @@
 //! The one writer of a store (docs/spec/log.md, "The lock"): the system's lock of the file `lock` in the store's
 //! folder, which the system lets go of when the process that holds it ends, however it ends, so a lock is never left
-//! behind; and `holder`, beside it, which says who holds it and where its server answers, for another process to ask.
+//! behind; `holder`, beside it, which says who holds it and where its server answers, for another process to ask; and
+//! `handing`, locked by a server for as long as it gives the store to a new version, so no one else takes it between
+//! the two.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-// How long the one that wants a lock waits out another that only looks at it, which holds it a moment.
-const LOOKS: Duration = Duration::from_millis(10);
+// How long the one that wants a lock waits at least for one that holds it: long enough for it to say who it is.
+const LEAST: Duration = Duration::from_millis(10);
 // How long the words of a holder are waited for: it writes them right after it has the lock.
 const SAYS: Duration = Duration::from_millis(500);
 // How long between two looks at what is waited for.
 const AGAIN: Duration = Duration::from_millis(1);
 
-/// A store's lock, held until it is dropped.
+/// A store's lock, held until it is dropped, or given to a new version by `hand`.
 pub struct Lock {
-    _file: File,
-    holder: PathBuf,
+    file: File,
+    dir: PathBuf,
+    // Whether what `holder` says is of this lock, and goes with it.
+    says: AtomicBool,
 }
 
 /// Who holds a store, as `holder` says it: the process, and where its server answers, in JSON.
@@ -29,32 +35,75 @@ pub enum Held {
     Io(io::Error),
 }
 
+/// A store let go of for a new version, which alone takes it until this is dropped: every other waits.
+pub struct Handing {
+    lock: Arc<Lock>,
+    _mark: File,
+}
+
+// A file of a store that a lock is taken of, made when it is not there.
+fn lock_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)
+}
+
 impl Lock {
-    /// The lock of the store in a folder, taken; held by another process, what it says of itself.
+    /// The lock of the store in a folder, taken. One held by a server that answers is not waited for; one a command
+    /// writes to, a server opens, or a server gives to a new version, is, `within` at most.
     ///
     /// # Errors
-    /// When another process holds it, or the disk refuses.
-    pub fn take(dir: &Path) -> Result<Lock, Held> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(dir.join("lock"))
-            .map_err(Held::Io)?;
-        let holder = dir.join("holder");
-        let until = Instant::now() + LOOKS;
+    /// When another process holds it, with what it says of itself, or the disk refuses.
+    pub fn take(dir: &Path, within: Duration) -> Result<Lock, Held> {
+        Lock::taken(dir, within, |lock| {
+            let free = !is_locked(&dir.join("handing"));
+            if !free {
+                lock.unlock()?;
+            }
+            Ok(free)
+        })
+    }
+
+    /// The lock of a store the server that held it gave to this process: only one that looks at it, or a command that
+    /// had it before, is waited for, `within` at most.
+    ///
+    /// # Errors
+    /// As `take`.
+    pub fn given(dir: &Path, within: Duration) -> Result<Lock, Held> {
+        Lock::taken(dir, within, |_| Ok(true))
+    }
+
+    // The lock taken once it is free, and `mine` says so of it once it is held.
+    fn taken(dir: &Path, within: Duration, mine: impl Fn(&File) -> io::Result<bool>) -> Result<Lock, Held> {
+        let file = lock_file(&dir.join("lock")).map_err(Held::Io)?;
+        let mut began = Instant::now();
         loop {
             match file.try_lock() {
-                Ok(()) => break,
-                Err(TryLockError::WouldBlock) if Instant::now() < until => std::thread::sleep(AGAIN),
-                Err(TryLockError::WouldBlock) => return Err(Held::By(std::fs::read_to_string(&holder).ok())),
+                Ok(()) if mine(&file).map_err(Held::Io)? => break,
+                Ok(()) => {}
+                // Those that only look share the lock, and no one holds it then: they are waited out, however long.
+                Err(TryLockError::WouldBlock) => {
+                    if file.try_lock_shared().is_ok() {
+                        file.unlock().map_err(Held::Io)?;
+                        began = Instant::now();
+                    }
+                }
                 Err(TryLockError::Error(err)) => return Err(Held::Io(err)),
             }
+            if began.elapsed() >= LEAST {
+                let said = std::fs::read_to_string(dir.join("holder")).ok();
+                let serves = said.as_deref().and_then(read_holder).is_some_and(|held| held.port.is_some());
+                if serves || began.elapsed() >= within {
+                    return Err(Held::By(said));
+                }
+            }
+            std::thread::sleep(AGAIN);
         }
-        let lock = Lock { _file: file, holder };
-        lock.announce(&format!("{{\"pid\":{}}}", std::process::id())).map_err(Held::Io)?;
+        let lock = Lock { file, dir: dir.to_path_buf(), says: AtomicBool::new(false) };
+        lock.announce_process().map_err(Held::Io)?;
         Ok(lock)
+    }
+
+    fn announce_process(&self) -> io::Result<()> {
+        self.announce(&format!("{{\"pid\":{}}}", std::process::id()))
     }
 
     /// What the holder says of itself, as JSON: its process, and, for a server, the port of its operator's route, its
@@ -68,11 +117,51 @@ impl Lock {
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&self.holder)?;
+        self.says.store(true, Ordering::Relaxed);
+        let mut file = options.open(self.dir.join("holder"))?;
         #[cfg(unix)]
         file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         file.write_all(json.as_bytes())?;
         file.sync_all()
+    }
+
+    /// The store let go of for a new version, which takes it with `given`: no one else does meanwhile.
+    ///
+    /// # Errors
+    /// When the disk refuses, and the store is held as before.
+    pub fn hand(self: Arc<Lock>) -> Result<Handing, (Arc<Lock>, io::Error)> {
+        let let_go = || {
+            let mark = lock_file(&self.dir.join("handing"))?;
+            mark.lock()?;
+            // It answers no one now.
+            self.announce_process()?;
+            // What `holder` says from here on is of the new version.
+            self.says.store(false, Ordering::Relaxed);
+            self.file.unlock()?;
+            Ok(mark)
+        };
+        match let_go() {
+            Ok(mark) => Ok(Handing { lock: self, _mark: mark }),
+            Err(why) => Err((self, why)),
+        }
+    }
+}
+
+impl Handing {
+    /// The store taken back from a new version that did not take it, or gave it back; or this again, while a process
+    /// holds the store.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn take_back(self) -> io::Result<Result<Arc<Lock>, Handing>> {
+        match self.lock.file.try_lock() {
+            Ok(()) => {
+                self.lock.announce_process()?;
+                Ok(Ok(self.lock))
+            }
+            Err(TryLockError::WouldBlock) => Ok(Err(self)),
+            Err(TryLockError::Error(err)) => Err(err),
+        }
     }
 }
 
@@ -81,21 +170,28 @@ impl Lock {
 pub struct Holder {
     /// The process.
     pub pid: i64,
-    /// The port of its operator's route.
+    /// The port it listens on, which the windows and its operator's route are at.
     pub port: Option<u16>,
     /// The token its operator's route takes from this machine.
     pub token: Option<String>,
-    /// The port on which it gives the store to a new version.
+    /// The port, on this machine alone, on which it gives the store to a new version and answers its operator's route.
     pub control: Option<u16>,
 }
 
-// Whether a process holds the store in a folder. It is looked at with a lock that others may share, and nothing is
+// Whether a process holds the lock of a file. It is looked at with a lock that others may share, and nothing is
 // written, so those that look do not stand in the way of each other.
-fn is_held(dir: &Path) -> bool {
-    File::open(dir.join("lock")).is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
+fn is_locked(path: &Path) -> bool {
+    File::open(path).is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }
 
-/// Who holds the store in a folder: none when no process does. One that does not say who it is has the process 0.
+// Whether a process holds the store in a folder, or gives it to another. The lock is looked at again after the mark:
+// one that was given meanwhile is held by the new version from before the mark went.
+fn is_held(dir: &Path) -> bool {
+    ["lock", "handing", "lock"].iter().any(|file| is_locked(&dir.join(file)))
+}
+
+/// Who holds the store in a folder, or gives it to another: none when no process does. One that does not say who it is
+/// has the process 0.
 #[must_use]
 pub fn holder(dir: &Path) -> Option<Holder> {
     let until = Instant::now() + SAYS;
@@ -111,8 +207,9 @@ pub fn holder(dir: &Path) -> Option<Holder> {
     None
 }
 
-/// Who holds the store in a folder, once it is a server that answers: one that opens its store, or takes it back, holds
-/// it a while before it does, and a command that writes to it lets go of it. After a time, whoever holds it.
+/// Who holds the store in a folder, once it is a server that answers: one that opens its store, takes it back, or gives
+/// it to a new version, does a while after, and a command that writes to it lets go of it. After a time, whoever holds
+/// it.
 #[must_use]
 pub fn serving(dir: &Path, within: Duration) -> Option<Holder> {
     let until = Instant::now() + within;
@@ -149,6 +246,8 @@ fn read_holder(said: &str) -> Option<Holder> {
 impl Drop for Lock {
     fn drop(&mut self) {
         // What a holder said is no longer so; the system lets go of the lock with the file.
-        let _ = std::fs::remove_file(&self.holder);
+        if *self.says.get_mut() {
+            let _ = std::fs::remove_file(self.dir.join("holder"));
+        }
     }
 }

@@ -21,6 +21,7 @@ use skelpy_core::bounds::MESSAGE_BYTES;
 use skelpy_core::url::decode_component;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
+use skelpy_runtime::log::lock::Handing;
 use skelpy_runtime::world::Outcome;
 use skelpy_runtime::world::operator::{READS, Stamp, read_name};
 use skelpy_runtime::world::serve::{Joined, token_key};
@@ -48,8 +49,8 @@ pub(crate) struct Shared {
     pub(crate) answering: AtomicUsize,
     /// Where the new version listens: this server's own address, or this machine's when it listens on every one.
     pub(crate) reach: String,
-    /// What this server says of itself in the log's holder.
-    pub(crate) holder: String,
+    /// The log given to a new version, until that one is done or this server takes it back.
+    pub(crate) given: std::sync::Mutex<Option<Handing>>,
     /// On a node of a cluster, the way to the others.
     pub(crate) cluster: Option<Arc<Link>>,
     /// TLS, when the server serves it.
@@ -385,12 +386,17 @@ async fn operator(shared: &Arc<Shared>, req: &Request<Bytes>, peer: SocketAddr) 
             return operator_answer(&outcome, Vec::new());
         }
     }
+    let forgets = (effect == "forget").then(|| args.first().cloned()).flatten();
     let Some(answered) =
         shared.handle.ask(move |host| host.operator_call(&effect, args, place.as_ref(), stamp.as_ref())).await
     else {
         return stopped();
     };
-    let Ok(Ended { outcome, erasing, .. }) = answered.await else { return stopped() };
+    let Ok(Ended { outcome, mut erasing, .. }) = answered.await else { return stopped() };
+    // On a node of a cluster, a person is forgotten once every node said so.
+    if let (Some(link), Some(person), true) = (&shared.cluster, forgets, outcome.ok()) {
+        erasing.extend(link.forgetting(&shared.handle, person).await.into_iter().map(|node| format!("node {node}")));
+    }
     operator_answer(&outcome, erasing)
 }
 
@@ -403,7 +409,8 @@ fn operator_answer(outcome: &Outcome, erasing: Vec<String>) -> Answer {
         Outcome::Rejected(reject) => body.push(("reject".into(), Json::Text(reject.clone()))),
         Outcome::Waiting => body.push(("failure".into(), Json::Text("busy".into()))),
     }
-    // A forget says the services that have not yet deleted the person, which the server asks until they do.
+    // A forget says the services and the nodes that have not yet deleted the person, which the server asks until they
+    // do.
     if !erasing.is_empty() {
         body.push(("erasing".into(), Json::List(erasing.into_iter().map(Json::Text).collect())));
     }
@@ -560,7 +567,12 @@ async fn account(shared: &Arc<Shared>, req: &Request<Bytes>, peer: SocketAddr, s
                 // On a node of a cluster, a code is taken on the node it is on.
                 Some(link) => match link.join(&shared.handle, code, address).await {
                     Some(joined) => Some(joined),
-                    None => return text(StatusCode::SERVICE_UNAVAILABLE, "the node of this code does not answer"),
+                    None => {
+                        return text(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "a node that is asked for this code does not answer",
+                        );
+                    }
                 },
                 None => shared.handle.ask(move |host| host.world.join(&code, &address)).await,
             };
@@ -703,7 +715,7 @@ fn no_node() -> Answer {
 // run it.
 async fn device<B>(shared: &Arc<Shared>, req: &Request<B>) -> Option<(String, bool)> {
     match cookie_token(header(req, "cookie")) {
-        Some(token) => Some((token, false)),
+        Some(token) => Some((token.to_string(), false)),
         None => Some((shared.handle.ask(|host| host.world.fresh_token()).await?, true)),
     }
 }

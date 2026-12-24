@@ -30,12 +30,13 @@ use skelpy_core::value::{Rec, Value, hex};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Where a world keeps its log, and how much of it is there.
 pub(crate) struct Disk {
     path: PathBuf,
     // The log's one writer: this process, until the world is dropped.
-    lock: Lock,
+    lock: Arc<Lock>,
     store: Store,
     keys: KeyFile,
     // How many of the world's events are on disk, and the number and the time of the last of them.
@@ -100,9 +101,9 @@ fn holder_pid(said: Option<&str>) -> Option<String> {
     }
 }
 
-// The log's lock, taken: a log another process holds is not opened, and says which process that is.
-fn locked(path: &Path) -> Result<Lock, Vec<String>> {
-    Lock::take(path).map_err(|held| match held {
+// The log's lock, or why it was not taken: a log another process holds is not opened, and says which process that is.
+fn locked(path: &Path, lock: Result<Lock, Held>) -> Result<Arc<Lock>, Vec<String>> {
+    lock.map(Arc::new).map_err(|held| match held {
         Held::By(said) => {
             let pid = holder_pid(said.as_deref());
             match pid {
@@ -150,24 +151,26 @@ impl World {
     /// # Panics
     /// When the system gives no randomness, of which a new log's salt is made.
     pub fn open(prog: &Arc<Program>, path: &Path, ids: Ids) -> Result<World, Vec<String>> {
-        World::open_as(prog, path, World::new(prog.clone(), ids))
+        World::new(prog.clone(), ids).on_log(path, Duration::ZERO)
     }
 
-    /// A world that is a node of a cluster, on its log, as `open` opens one.
+    /// This world, as it starts, on its log, as `open` opens one: a log that a command writes to, or that a server
+    /// opens or gives to a new version, is waited for, `within` at most.
     ///
     /// # Errors
     /// As `open`.
-    pub fn open_node(
-        prog: &Arc<Program>,
-        path: &Path,
-        ids: Ids,
-        placed: Arc<crate::cluster::Placed>,
-    ) -> Result<World, Vec<String>> {
-        World::open_as(prog, path, World::on_node(prog.clone(), ids, placed, None, None))
+    pub fn on_log(self, path: &Path, within: Duration) -> Result<World, Vec<String>> {
+        let taken = take_over(path).map_err(|why| vec![why])?;
+        crate::disk::make_dir(path).map_err(|err| vec![io_trouble(path)(err)])?;
+        let mut world = self.on_locked(path, locked(path, Lock::take(path, within))?)?;
+        if let Some(lost) = taken.map(|taken| taken.lost).filter(|lost| *lost > 0) {
+            world.server_log(format!("log: lost {}", lost_events(lost as u64)));
+        }
+        Ok(world)
     }
 
     // A world on a new log, made in its folder.
-    fn begin_log(mut self, path: &Path, lock: Lock) -> Result<World, Vec<String>> {
+    fn begin_log(mut self, path: &Path, lock: Arc<Lock>) -> Result<World, Vec<String>> {
         let mut salt = [0u8; 16];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt).expect("the system's randomness");
         let root = self.log_root(&hex(&salt), None, &Says::of(&self.prog), (self.st.seq, self.st.time));
@@ -177,12 +180,22 @@ impl World {
         Ok(self)
     }
 
-    // A world, as it starts, on its log.
-    fn open_as(prog: &Arc<Program>, path: &Path, made: World) -> Result<World, Vec<String>> {
-        let taken = take_over(path).map_err(|why| vec![why])?;
-        let mut world = made;
-        crate::disk::make_dir(path).map_err(|err| vec![io_trouble(path)(err)])?;
-        let lock = locked(path)?;
+    /// This world, as it starts, on the log the server that held it gave to this process, waited for `within` at most.
+    ///
+    /// # Errors
+    /// As `open`.
+    pub fn on_given(self, path: &Path, within: Duration) -> Result<World, Vec<String>> {
+        self.on_locked(path, locked(path, Lock::given(path, within))?)
+    }
+
+    /// This world, as it starts, on the log whose lock this process holds, as one that takes the place of another on
+    /// the same log is opened.
+    ///
+    /// # Errors
+    /// As `open`.
+    pub fn on_locked(self, path: &Path, lock: Arc<Lock>) -> Result<World, Vec<String>> {
+        let mut world = self;
+        let prog = &world.prog.clone();
         restore::finish(path).map_err(|err| vec![io_trouble(path)(err)])?;
         if !path.join("root").exists() {
             return world.begin_log(path, lock);
@@ -192,8 +205,6 @@ impl World {
         // What a stop cut from the end is said, whichever build wrote it: no commit it held was answered.
         if let Some(cut) = &opened.cut {
             world.server_log(format!("log: trimmed {} bytes, lost {}", cut.bytes, lost_events(cut.frames)));
-        } else if let Some(lost) = taken.map(|taken| taken.lost).filter(|lost| *lost > 0) {
-            world.server_log(format!("log: lost {}", lost_events(lost as u64)));
         }
         readable(prog, &opened.root)?;
         let mut keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
@@ -367,24 +378,24 @@ impl World {
         self.devices.unsaved.push(account_frame(device, id, i64::from(self.next_id)));
     }
 
-    /// The log let go of, once what was committed is on disk, as a server does that hands it to a new version: the world
-    /// goes on in memory, and commits nothing it can keep until the log is opened again.
-    pub fn close_log(&mut self) {
-        self.answered_meanwhile = Some(Vec::new());
+    /// The log closed, once what was committed is on disk, for another world to open it: this one goes on in memory,
+    /// and commits nothing it can keep until the log is opened again. The lock of the log, which this process still
+    /// holds: none in a world that keeps no log.
+    pub fn close_log(&mut self) -> Option<Arc<Lock>> {
         let holding = std::mem::replace(&mut self.holding, false);
         self.persist();
         self.holding = holding;
-        self.disk = None;
+        let disk = self.disk.take()?;
+        self.answered_meanwhile = Some(Vec::new());
+        Some(disk.lock)
     }
 
-    /// The log opened again by the world that let go of it, when the new version it was handed to could not open it:
-    /// it is as the world left it.
+    /// The log opened again by the world that closed it, when the one it was closed for could not open it: it is as the
+    /// world left it.
     ///
     /// # Errors
-    /// When another process holds it, when one that held it meanwhile wrote to it, so the world is no longer the log's, or
-    /// when the disk refuses.
-    pub fn reopen_log(&mut self, path: &Path) -> Result<(), Vec<String>> {
-        let lock = locked(path)?;
+    /// When one that held it meanwhile wrote to it, so the world is no longer the log's, or when the disk refuses.
+    pub fn reopen_log(&mut self, path: &Path, lock: Arc<Lock>) -> Result<(), Vec<String>> {
         let (store, opened) = Store::open(path, Reading::FromCheckpoint).map_err(|err| vec![trouble(path)(err)])?;
         let keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
         // What is on the disk is what the log holds, the last event read from it: an event the world holds after it,
@@ -443,7 +454,7 @@ impl World {
                 return Err(format!("{shown} is there and is not a log; a copy does not replace it"));
             }
             // A live log is not replaced behind the back of the process that writes it.
-            match Lock::take(&to) {
+            match Lock::take(&to, Duration::ZERO) {
                 Ok(lock) => drop(lock),
                 Err(Held::By(said)) => {
                     let pid = holder_pid(said.as_deref()).unwrap_or_else(|| "another".into());
@@ -984,7 +995,7 @@ impl Disk {
     fn new(
         prog: &Program,
         path: &Path,
-        lock: Lock,
+        lock: Arc<Lock>,
         store: Store,
         keys: KeyFile,
         durable: usize,
