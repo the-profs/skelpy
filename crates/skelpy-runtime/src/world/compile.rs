@@ -259,6 +259,8 @@ pub(crate) struct MigrateCode {
     pub(crate) fields: Vec<String>,
     // The kind of each field the first step says it reads, which a row is held to before the step runs.
     pub(crate) kinds: Vec<Option<skelpy_core::syntax::ast::SType>>,
+    // The fields that may hold a person's value, which the checker followed into what the step makes.
+    pub(crate) theirs: Vec<String>,
 }
 
 /// A program compiled for the world.
@@ -636,6 +638,12 @@ impl Compiled {
 
     // The rows an expectation reads a field of, each before the ones inside it.
     fn rows(&mut self, expr: &Expr, scope: &Scope, out: &mut Vec<Row>) {
+        // One that asks whether a field is there holds or not of a row that is not.
+        if let ExprKind::Is { a, pattern: ast::Pattern::None | ast::Pattern::Some(_) } = &expr.kind
+            && matches!(a.kind, ExprKind::Field { .. })
+        {
+            return;
+        }
         let at = out.len();
         if let ExprKind::Field { a, .. } = &expr.kind
             && matches!(a.kind, ExprKind::Index { .. })
@@ -675,7 +683,13 @@ fn migrates_of(prog: &Program, code: &mut Code) -> Vec<MigrateCode> {
                 Some(reads) => reads.iter().map(|param| Some(param.ty.clone())).collect(),
                 None => vec![None; fields.len()],
             };
-            out.push(MigrateCode { record: step.record.clone(), from: step.from, to: step.to, func, fields, kinds });
+            // A later step reads what the first made, which the checker followed.
+            let theirs = match &step.reads {
+                Some(reads) => reads.iter().filter(|p| p.personal.is_some()).map(|p| p.name.clone()).collect(),
+                None => fields.clone(),
+            };
+            let (record, from, to) = (step.record.clone(), step.from, step.to);
+            out.push(MigrateCode { record, from, to, func, fields, kinds, theirs });
         }
     }
     out

@@ -59,6 +59,15 @@ impl<'a> Upgrade<'a> {
 
     /// The event as this build writes it.
     fn event(&mut self, event: &Event) -> Event {
+        // A row a migration made held what was personal as no one's: it is marked as the program says it is, where the
+        // row is of the record as the program has it.
+        let now = |record: &str| {
+            let written = event.schema.iter().find(|(name, _)| name == record).map(|(_, version)| *version);
+            written.is_some_and(|written| self.prog.version.get(record) == Some(&written))
+        };
+        let mark = |record: &str, field: &str| if now(record) { self.c.mark(record, field) } else { Mark::NoRecord };
+        let writes = seal_value(event.writes.clone(), &mark, Some(event.time));
+        let event = &Event { writes, ..event.clone() };
         let mut out = event.clone();
         let its_own = ITS_OWN.contains(&event.name.as_str());
         let ops: Vec<Value> = event.schedule.items().iter().map(|op| self.op(op, event.seq)).collect();

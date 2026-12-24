@@ -1,0 +1,12 @@
+about = "min and max on the last line of an effect; a line that starts with a minus, which goes on from the one before, and one whose minus touches its number, refused; and an expect that asks whether a field is there"
+
+[[step]]
+run = ["test", "lines.sky"]
+exit = 1
+stdout = "4 tests in 1 program, 1 failed\n"
+stderr = "lines.sky: an expect of a field of a row that is not there fails: expected orders[nowhere].state == Open, and orders[nowhere] is not there\n"
+
+[[step]]
+run = ["check", "minus.sky"]
+exit = 1
+stderr = "error: a line that starts with a minus goes on from the line before\n --> minus.sky:6:3\n  |\n6 |   -3\n  |   ^\n  = help: write a space after it to go on, `- 3`, or parentheses for a value of its own, `(-3)`\n"

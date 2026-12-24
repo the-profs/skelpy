@@ -227,6 +227,18 @@ pub fn event_value(event: &Event) -> Value {
     record(fields)
 }
 
+/// What an event holds of a name it wrote: the rows or the entries a patch says it changed, or the value whole, before and
+/// after. The first patch the log holds of a name says the value it is a patch of, `from`, so what the log holds does not
+/// change with the start the program gives the name.
+#[must_use]
+pub fn logged_write(patch: Option<&Value>, before: &Value, after: &Value, first: bool) -> Value {
+    match patch {
+        Some(patch) if first => set_field(patch, "from", before.clone()),
+        Some(patch) => patch.clone(),
+        None => record(vec![("before", before.clone()), ("after", after.clone())]),
+    }
+}
+
 /// The hash of the arguments of a message, which tells two messages with one key apart: the SHA-256, as hex, of the
 /// bytes of the list of them, each person's value in them as `seal` gives it.
 ///

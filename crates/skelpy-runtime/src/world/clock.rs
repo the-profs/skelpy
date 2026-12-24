@@ -6,7 +6,7 @@ use super::compile::Compiled;
 use super::scope::Mode;
 use super::{Outcome, Thrown, World};
 use crate::world::call::Rewritten;
-use skelpy_core::log::event::{Event, PendingJob, ran_mark, record};
+use skelpy_core::log::event::{Event, PendingJob, logged_write, ran_mark, record};
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::value::personal::clear_ended;
 use skelpy_core::value::{Rec, Value};
@@ -436,8 +436,7 @@ impl World {
                 }
                 _ => row_patch(&before, &value),
             };
-            let entry =
-                rows.clone().unwrap_or_else(|| record(vec![("before", before.clone()), ("after", value.clone())]));
+            let entry = logged_write(rows.as_ref(), &before, &value, !self.st.written[at]);
             logged.push((self.c.shared[at].clone(), entry));
             rewritten.push(Rewritten { at, before, after: value, rows });
         }

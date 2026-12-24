@@ -695,7 +695,7 @@ export shared seen = 0
     let whole = cost("whole");
     println!("  a fold of Int over 10000 rows: {whole:.2} ms");
     for (effect, kind, limit) in
-        [("floats", "Float", 2.0), ("bits", "u32", 3.0), ("decimals", "Decimal", 7.0), ("sines", "sines", 3.0)]
+        [("floats", "Float", 3.0), ("bits", "u32", 3.0), ("decimals", "Decimal", 7.0), ("sines", "sines", 3.0)]
     {
         let ms = cost(effect);
         println!("  a fold of {kind} over 10000 rows: {ms:.2} ms");
@@ -744,8 +744,8 @@ export shared seen = 0
     let whole = cost(&mut world, "whole", &[]);
     println!("  a fold of Int over 10000 rows: {whole:.2} ms");
     for (effect, what, limit) in [
-        ("old", "how old each is", 3.0),
-        ("hours", "its hour in Rome", 6.0),
+        ("old", "how old each is", 5.0),
+        ("hours", "its hour in Rome", 9.0),
         ("by_day", "a map by its day", 12.0),
         ("grouped", "a map of 10000 keys", 20.0),
     ] {

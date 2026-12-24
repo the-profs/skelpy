@@ -5,6 +5,7 @@
 
 use super::personal::{carries, personal_of, whose};
 use super::program::Program;
+use super::schema::steps_of;
 use super::types::Whose;
 use super::walk::{conjuncts, stmt_exprs};
 use super::whose::{Known, People, ends, shown};
@@ -51,7 +52,7 @@ pub(super) fn check_effect(prog: &Program, effect: &ast::Effect) -> Result<()> {
         }
     }
     let mut known = Known::new(prog);
-    params_of(effect, &mut known);
+    params_of(&effect.params, &mut known);
     Walk { prog, effect, through: Vec::new() }.block(&effect.body, &mut known, None)
 }
 
@@ -68,15 +69,64 @@ pub(super) fn check_pure(prog: &Program, pure: &ast::Pure) -> Result<()> {
     made_of_one(prog, &known, &pure.body)
 }
 
-fn params_of(effect: &ast::Effect, known: &mut Known) {
-    for param in &effect.params {
+fn params_of(params: &[ast::Param], known: &mut Known) {
+    for param in params {
         known.param(&param.name);
     }
-    for param in &effect.params {
+    for param in params {
         if let Some(of) = &param.personal {
             known.personal_param(&param.name, of);
         }
     }
+}
+
+/// Checks the steps of the migrations of a record, from the first: what is personal of the rows a log holds, which the
+/// first step says, is written into a personal field of the same person, and a step before the last keeps the field that
+/// says whose it is.
+///
+/// # Errors
+///
+/// The first value a step would give to someone else, or to everyone.
+pub(super) fn check_steps(prog: &Program, record: &str) -> Result<()> {
+    let steps = steps_of(prog, record);
+    let mut known = Known::new(prog);
+    if let Some(reads) = steps.first().and_then(|first| first.reads.as_ref()) {
+        params_of(reads, &mut known);
+    }
+    for (at, step) in steps.iter().enumerate() {
+        if at + 1 == steps.len() {
+            made_of_one(prog, &known, &step.body)?;
+            return if whose(prog, &step.body).is_some() {
+                needs_field(prog, &step.body, &step.body.span)
+            } else {
+                Ok(())
+            };
+        }
+        let ExprKind::Record { fields, .. } = &step.body.kind else { return Ok(()) };
+        let mut next = Known::new(prog);
+        for field in fields {
+            next.param(&field.name);
+        }
+        for field in fields {
+            made_of_one(prog, &known, &field.value)?;
+            let people = known.people(&field.value);
+            if whose(prog, &field.value).is_none() || people.as_ref().is_some_and(std::collections::BTreeSet::is_empty)
+            {
+                continue;
+            }
+            let says = fields.iter().find(|one| known.who(&one.value).is_some_and(|who| known.all_are(&people, &who)));
+            let Some(says) = says else {
+                return fail_help(
+                    &field.value.span,
+                    format!("{} is personal data, and {record} at version {} does not say whose", field.name, step.to),
+                    "keep the field that names the person in every step",
+                );
+            };
+            next.personal_param(&field.name, &says.name);
+        }
+        known = next;
+    }
+    Ok(())
 }
 
 // Each record an expression makes, whose personal fields are each given what is of the person the record names.

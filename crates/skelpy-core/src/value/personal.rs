@@ -120,7 +120,9 @@ pub fn sealed(value: &Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<i64
             value.map_changed(&mut |child| sealed(child, mark, now))
         }
         Value::Rec(rec) => {
-            let (name, _) = rec.ty().as_ref()?;
+            let Some((name, _)) = rec.ty() else {
+                return value.map_changed(&mut |child| sealed(child, mark, now));
+            };
             if mark(name, "") == Mark::NoRecord {
                 return None;
             }

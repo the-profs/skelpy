@@ -7,8 +7,11 @@ use super::scope::Mode;
 use super::surface::{Changes, merged, put};
 use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, Tell, Thrown, Touched, Turn, World};
 use skelpy_core::check::value_kind::argument_error;
+use skelpy_core::log::earlier::other_forms;
 use skelpy_core::log::entries::entry_patch;
-use skelpy_core::log::event::{CROSS, Event, apply_schedule, call_key, foreign_deliveries, record, set_field, text_of};
+use skelpy_core::log::event::{
+    CROSS, Event, apply_schedule, call_key, foreign_deliveries, logged_write, record, set_field, text_of,
+};
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::syntax::ast::{ItemKind, Source};
@@ -1084,15 +1087,23 @@ impl World {
             if key.is_empty() {
                 continue;
             }
+            let given = op.field("args").map(|args| args.items().to_vec()).unwrap_or_default();
             let hash = match text_of(op, "hash") {
-                "" => self.hash_args(&op.field("args").map(|args| args.items().to_vec()).unwrap_or_default()),
+                "" => self.hash_args(&given),
                 hash => hash.to_string(),
             };
             if by.is_empty() {
                 let given = Value::List(self.kept_args(at, args, &filed).into());
                 by = self.hash_args(&[Value::text(&*code.name), given])[..16].to_string();
             }
-            if self.sent.same(key, &hash) == Some(true) {
+            let same = match self.sent.same(key, &hash) {
+                Some(false) => other_forms(&given).iter().any(|form| {
+                    let hash = self.hash_args(form);
+                    self.sent.same(key, &hash) == Some(true)
+                }),
+                same => same == Some(true),
+            };
+            if same {
                 duplicates.push(place);
                 again &= self.sent.called_by(key, &by) != Some(false);
             } else {
@@ -1185,10 +1196,8 @@ impl World {
             if !changes {
                 continue;
             }
-            let logged_value = patch
-                .clone()
-                .unwrap_or_else(|| record(vec![("before", item.before.clone()), ("after", item.sealed.clone())]));
-            logged.push((name.clone(), logged_value));
+            let first = !self.st.written[item.at];
+            logged.push((name.clone(), logged_write(patch.as_ref(), &item.before, &item.sealed, first)));
             deep.push(if patch.is_some() { codec::VALUE_DEPTH + 3 } else { codec::VALUE_DEPTH });
             written.push((name, patch.unwrap_or_else(|| item.sealed.clone())));
             rewritten.push(Rewritten { at: item.at, before: item.before.clone(), after: item.sealed.clone(), rows });

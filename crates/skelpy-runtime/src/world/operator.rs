@@ -4,7 +4,7 @@
 
 use super::tenant::Given;
 use super::{Outcome, World};
-use skelpy_core::log::why::{fields_at, value_path};
+use skelpy_core::log::why::{fields_at, part_of, value_path};
 use skelpy_core::value::json::{Json, json_of};
 use skelpy_core::value::{Value, codec, hex};
 use skelpy_core::zones::iso_instant;
@@ -231,12 +231,8 @@ impl World {
         let found = value_path(&self.prog, path)?;
         let mut value = self.read_seen(&found.name).unwrap_or(Value::None);
         if let Some(id) = &found.id {
-            let rows: Vec<Value> = match &value {
-                Value::List(rows) => rows.iter().cloned().collect(),
-                _ => Vec::new(),
-            };
-            match rows.into_iter().find(|row| row.field("id").is_some_and(|key| key.key() == *id)) {
-                Some(row) => value = row,
+            match part_of(&value, id) {
+                Some(part) => value = part,
                 None => {
                     return Ok(Json::Object(vec![
                         ("path".into(), Json::Text(path.into())),

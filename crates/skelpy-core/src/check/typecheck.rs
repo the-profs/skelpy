@@ -1638,17 +1638,25 @@ impl<'a> Checker<'a> {
                     Some(format!("migrate {} {} -> {} ({}) {{", item.record, item.from, item.to, once.join(", "))),
                 );
             }
-            if param.personal.is_some() || param.secret {
+            if param.secret {
                 self.err(
                     &param.span,
-                    format!("a step reads {} by its kind, and whose it is is the record's to say", param.name),
+                    format!("a row holds no secret, and a step reads {} by its kind", param.name),
                     Some(format!("{}: {}", param.name, show_type(&param.ty))),
                 );
             }
-            let t = self.declared(&param.ty);
-            scope.set(param.name.clone(), t);
+            // Whose a field was is said by the row it was in.
+            if let Some(of) = &param.personal
+                && !reads.iter().any(|other| other.name == *of)
+            {
+                self.err(
+                    &param.span,
+                    format!("personal of {of} is not a field the step reads"),
+                    Some(format!("{of}: Id, personal {} of {of}: {}", param.name, show_type(&param.ty))),
+                );
+            }
         }
-        scope
+        self.param_scope(reads, &scope)
     }
 
     // The names a first step read without saying them, said at the step.
@@ -1658,13 +1666,17 @@ impl<'a> Checker<'a> {
             return;
         }
         let span = self.prog.span(index).clone();
-        // A field the record still has is offered with its kind now, which is most often what it was.
+        // A field the record still has is offered with its kind now, and whose it is, which is most often what it was.
         let record = self.prog.record(&item.record);
         let kinds: Vec<String> = unsaid
             .iter()
             .map(|name| {
                 let now = record.and_then(|record| record.fields.iter().find(|field| field.name == *name));
-                format!("{name}: {}", now.map_or_else(|| "...".to_string(), |field| show_type(&field.ty)))
+                let kind = now.map_or_else(|| "...".to_string(), |field| show_type(&field.ty));
+                match now.and_then(|field| field.personal.as_ref()) {
+                    Some(of) => format!("personal {name} of {of}: {kind}"),
+                    None => format!("{name}: {kind}"),
+                }
             })
             .collect();
         self.err(
@@ -3460,7 +3472,12 @@ impl<'a> Checker<'a> {
     }
 
     fn is_test(&mut self, e: &'a Expr, a: &'a Expr, pattern: &Pattern, scope: &mut Scope) -> Ty {
+        // Whether a field is there is asked of the row as it may be, in an `expect` too.
+        let asks = !matches!(pattern, Pattern::Tag(_)) && matches!(a.kind, ExprKind::Field { .. });
+        let asserting = self.asserting;
+        self.asserting = asserting && !asks;
         let subject = self.expr(a, scope);
+        self.asserting = asserting;
         if let Pattern::Tag(name) = pattern {
             let of = self.prog.tags.get(name);
             let inner = match &subject.kind {

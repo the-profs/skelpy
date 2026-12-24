@@ -43,6 +43,14 @@ run = ["why", "table.sky", "prices"]
 stdout = "#1 {{time}} price, called by the operator: prices[tea] 250 -> 300\n#2 {{time}} fill, called by the operator: prices[1] nothing -> 1\n#2 {{time}} fill, called by the operator: prices[2] nothing -> 1\n#2 {{time}} fill, called by the operator: prices[3] nothing -> 1\n#3 {{time}} remove, called by the operator: prices[tea] 300 -> nothing\n"
 
 [[step]]
+run = ["why", "table.sky", "prices[tea]"]
+stdout = "#1 {{time}} price, called by the operator: 250 -> 300\n#3 {{time}} remove, called by the operator: 300 -> nothing\n"
+
+[[step]]
+run = ["why", "table.sky", "open[tea]"]
+stdout = "#3 {{time}} remove, called by the operator: true -> nothing\n"
+
+[[step]]
 run = ["why", "table.sky", "open"]
 stdout = "#3 {{time}} remove, called by the operator: open[tea] true -> nothing\n"
 

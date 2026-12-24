@@ -257,3 +257,71 @@ pub fn as_before(value: &Value) -> Option<Value> {
         other => other.map_changed(&mut as_before),
     }
 }
+
+// How many forms of the arguments of one message are tried: more only when many of them are options in options.
+const FORMS: usize = 64;
+
+/// The arguments of a message in each other form an earlier build may have hashed them in. It kept what an `Option`
+/// holds as the program wrote it, `4` or `some(4)`, so the hash of a message it sent may be of either, where that of one
+/// sent now is always of the first (`as_before`). Each form is given as arguments whose hash as of now is the hash it had.
+#[must_use]
+pub fn other_forms(args: &[Value]) -> Vec<Vec<Value>> {
+    let mut forms: Vec<Vec<Value>> = vec![Vec::new()];
+    for arg in args {
+        let deepest = somes(arg);
+        let mut ways = vec![arg.clone()];
+        for left in 0..=deepest {
+            let way = with_somes(arg, left + 1).unwrap_or_else(|| arg.clone());
+            if deepest > 0 && !ways.contains(&way) {
+                ways.push(way);
+            }
+        }
+        forms = forms
+            .iter()
+            .flat_map(|form| ways.iter().map(|way| [&form[..], std::slice::from_ref(way)].concat()))
+            .collect();
+        forms.truncate(FORMS);
+    }
+    // The first is that of the arguments as they are.
+    forms.remove(0);
+    forms
+}
+
+// How many `some` are around what the deepest option in a value holds, as `some(some(4))` has two; none around a `none`.
+fn somes(value: &Value) -> usize {
+    let (around, held) = unwrapped(value);
+    let mut deepest = if matches!(held, Value::None) { 0 } else { around };
+    let _ = held.map_changed(&mut |child| {
+        deepest = deepest.max(somes(child));
+        None
+    });
+    deepest
+}
+
+// A value with at most so many `some` around what each option in it holds; none when it is so already.
+fn with_somes(value: &Value, most: usize) -> Option<Value> {
+    let (around, held) = unwrapped(value);
+    if around == 0 || matches!(held, Value::None) {
+        return value.map_changed(&mut |child| with_somes(child, most));
+    }
+    // One more than an option had is what is hashed as all it had.
+    let left = most.min(around + 1);
+    let inner = held.map_changed(&mut |child| with_somes(child, most));
+    if left == around && inner.is_none() {
+        return None;
+    }
+    let mut out = inner.unwrap_or_else(|| held.clone());
+    for _ in 0..left {
+        out = Value::Some(std::sync::Arc::new(out));
+    }
+    Some(out)
+}
+
+fn unwrapped(value: &Value) -> (usize, &Value) {
+    let (mut around, mut held) = (0, value);
+    while let Value::Some(inner) = held {
+        around += 1;
+        held = inner;
+    }
+    (around, held)
+}

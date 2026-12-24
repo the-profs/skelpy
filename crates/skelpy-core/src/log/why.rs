@@ -8,13 +8,13 @@ use crate::log::event::Event;
 use crate::value::Value;
 use crate::zones::iso_instant;
 
-/// A value of the program as a person writes it, `stock`, `orders[<id>]`, or `orders[<id>].qty`: the stored name, the
-/// row by the hex of its id, and the fields inside.
+/// A value of the program as a person writes it, `stock`, `orders[<id>]`, `orders[<id>].qty`, or `prices[tea]`: the stored
+/// name, the row by the hex of its id or the entry by its key as it is shown, and the fields inside.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValuePath {
     /// The shared name, as the program holds it.
     pub name: String,
-    /// The row, by the hex of its id.
+    /// The row, by the hex of its id, or the entry of a map or a set, by its key as it is shown.
     pub id: Option<String>,
     /// The fields inside, in order.
     pub fields: Vec<String>,
@@ -44,13 +44,10 @@ fn ident(text: &str) -> bool {
 /// A path that is not a value of the program, or names none it holds.
 pub fn value_path(prog: &Program, path: &str) -> Result<ValuePath, String> {
     let wrong = || format!("{path} is not a value of the program: write stock, orders[<id>], or orders[<id>].qty");
-    // `name`, then `[id]` when there is one, then `.field` after `.field`.
+    // `name`, then `[id]` when there is one, then `.field` after `.field`. A key is any text, so it ends at the last `]`.
     let (head, id, rest) = match path.split_once('[') {
         Some((head, after)) => {
-            let (id, rest) = after.split_once(']').ok_or_else(wrong)?;
-            if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
-                return Err(wrong());
-            }
+            let (id, rest) = after.rsplit_once(']').ok_or_else(wrong)?;
             (head, Some(id.to_string()), rest)
         }
         None => (path, None, ""),
@@ -92,7 +89,23 @@ pub fn value_path(prog: &Program, path: &str) -> Result<ValuePath, String> {
             prog.shared.keys().collect::<Vec<_>>().join(", ")
         ));
     };
+    let keyed = prog.kept.get(&name).is_some_and(|kind| matches!(kind.name.as_str(), "Map" | "Set"));
+    let is_id = |id: &String| id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !keyed && !id.as_ref().is_none_or(is_id) {
+        return Err(wrong());
+    }
     Ok(ValuePath { name, id, fields })
+}
+
+/// What a value holds under an id or a key as a path says it: a row of a collection, or an entry of a map or a set.
+#[must_use]
+pub fn part_of(value: &Value, id: &str) -> Option<Value> {
+    match value {
+        Value::List(rows) => rows.iter().find(|row| row.field("id").is_some_and(|key| key.key() == id)).cloned(),
+        Value::Map(map) => map.iter().find(|(key, _)| key.value().show() == id).map(|(_, held)| held.clone()),
+        Value::Set(set) => set.iter().any(|(key, ())| key.value().show() == id).then_some(Value::Bool(true)),
+        _ => None,
+    }
 }
 
 /// The value at the fields inside a value: none past one it does not have.
@@ -183,7 +196,7 @@ fn row_changes(written: &Value) -> Vec<(String, Change)> {
             Some(Value::None) => Value::text("none"),
             held => held.cloned().unwrap_or_default(),
         };
-        return entries(written).map(|(key, before, after)| (shown(key), Some((side(before), side(after))))).collect();
+        return entries(written).map(|(key, before, after)| (key.show(), Some((side(before), side(after))))).collect();
     }
     let Some(Value::List(rows)) = written.field("rows") else { return vec![(String::new(), change_of(written))] };
     rows.iter()
@@ -198,9 +211,16 @@ fn row_changes(written: &Value) -> Vec<(String, Change)> {
         .collect()
 }
 
-// The change to one row of a collection, by the hex of its id, in what an event wrote.
+// The change to one row of a collection, by the hex of its id, or to one entry, by its key, in what an event wrote.
 fn row_change(written: &Value, id: &str) -> Change {
-    let Some(Value::List(rows)) = written.field("rows") else { return change_of(written) };
+    if is_entry_patch(written) {
+        return row_changes(written).into_iter().find(|(key, _)| key == id)?.1;
+    }
+    let Some(Value::List(rows)) = written.field("rows") else {
+        let (before, after) = change_of(written)?;
+        let part = |value: &Value| part_of(value, id).unwrap_or_default();
+        return Some((part(&before), part(&after)));
+    };
     let patch = rows.iter().find(|patch| patch.field("id").is_some_and(|key| key.key() == id))?;
     Some((patch.field("before")?.clone(), patch.field("after")?.clone()))
 }

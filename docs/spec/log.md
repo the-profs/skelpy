@@ -147,13 +147,18 @@ keys, before, after}`: three lists of one length, the keys in their order, and i
 and what it holds after, `some` of it, `some(true)` in a set, and none where it is not there, since an entry of a map may
 hold none.
 
+The first event the log holds of a name says the value it began from: one that writes rows or entries has `from` beside
+them, the value before the event, and one written whole has it as `before`. So what the log holds stays as it was when the
+program gives the name another start, and is held to its kind when it gives it another kind. A log of a format before 6 has
+no `from`, and its rows are applied to the start the program gives the name now.
+
 ### What an event sends
 
 Each item of `schedule` is a record whose `op` says what it is:
 
 | `op` | Fields |
 | --- | --- |
-| `after` | `name`, the effect; `args`; `at`, when it is due, in milliseconds since 1970; for one without a key, `job`, its place among those the event sends; and, for a message with a key, `key`, the effect and the key the program gave it, `name\|key`; `hash`, which tells two messages with one key apart, the SHA-256, as hex, of the bytes of the list of its arguments, each person's value in them written as a text, the HMAC-SHA-256, as hex, of the bytes of the value it holds, keyed with the 64 hex digits of the person's key, and, wherever in them they are, a person's among them, each `Time` written as an `int`, its milliseconds since 1970, and each `some` as what it holds, unless that is a `none` or a `some`, so that a message sent by a build before format 6 is known by its hash; `by`, which call sent it, the first 16 hex digits of the hash, made in the same way, of the name of its effect and the list of what the event keeps of its arguments; `from`, the log that sent it; `undo` and `undoArgs`, its `else`; and `then` and `thenArgs`, its `then`, when it has one. A write to a database adds `db`, the connection, and `sql`, the statement. `tenant`, in a program with a tenant, is the organisation it runs in |
+| `after` | `name`, the effect; `args`; `at`, when it is due, in milliseconds since 1970; for one without a key, `job`, its place among those the event sends; and, for a message with a key, `key`, the effect and the key the program gave it, `name\|key`; `hash`, which tells two messages with one key apart, the SHA-256, as hex, of the bytes of the list of its arguments, each person's value in them written as a text, the HMAC-SHA-256, as hex, of the bytes of the value it holds, keyed with the 64 hex digits of the person's key, and, wherever in them they are, a person's among them, each `Time` written as an `int`, its milliseconds since 1970, and each `some` as what it holds, unless that is a `none` or a `some`, so that a message sent by a build before format 6 is known by its hash, or by that of its arguments with each `some` the program wrote then, which is tried when the first is not the one kept; `by`, which call sent it, the first 16 hex digits of the hash, made in the same way, of the name of its effect and the list of what the event keeps of its arguments; `from`, the log that sent it; `undo` and `undoArgs`, its `else`; and `then` and `thenArgs`, its `then`, when it has one. A write to a database adds `db`, the connection, and `sql`, the statement. `tenant`, in a program with a tenant, is the organisation it runs in |
 | `again` | `key` and `by`: a call that wrote something names a message sent before with the same arguments, which is not sent again, and is the last to have used the key. A call whose `by` is that of the last to use every key it names is that call made again, is answered as it was, and has no event |
 | `ran` | `seq` and `ord`: this event ran, or handed to another node, the job of `after` without a key that the event `seq` sent as its `job` `ord` |
 | `stop` | `name` and `args`: the jobs of `after` without a key, of that effect with those arguments, are not run |
@@ -308,7 +313,8 @@ two `u64`s, in the order of the hashes and then of the events, each once. An eve
 bits, offset basis `0xcbf29ce484222325` and prime `0x100000001b3`, of the bytes of: `c` and the hex of its `caller`; for
 each name it writes, `w` and the name as the event holds it; of a name it writes whole, `W` and the name; `p` and the hex of each person whose value it holds, wherever in it; and of a name it
 writes by its rows, for each row, `r`, the name, a byte 0, and the row's `id` as `why` writes it, or `W` and the name
-when that `id` is sealed. Two things may have one hash: a reader holds each event it finds to what it looks for.
+when that `id` is sealed; and of a map or a set it writes by its entries, for each, `r`, the name, a byte 0, and its key as
+a text shows it. Two things may have one hash: a reader holds each event it finds to what it looks for.
 
 A finder is written beside the segment's index when the segment is full, of the events the store read as they were
 written. A segment a server opened from a checkpoint inside it, which did not read the events before, has none until it

@@ -883,20 +883,14 @@ impl Decimal {
         self.divide(&one, places, rounding)
     }
 
-    /// A hundredth of it, when its digits after the point are not too many then.
+    /// A whole number of the smallest units of an amount times it, over 1 or, for a share in hundredths, 100, rounded to
+    /// one of them.
     #[must_use]
-    pub fn hundredth(&self) -> Option<Decimal> {
-        let (minus, size) = self.sign();
-        Decimal::made(minus, size, u32::from(self.scale) + 2)
-    }
-
-    /// A whole number of the smallest units of an amount times it, rounded to one of them.
-    #[must_use]
-    pub fn of_amount(&self, amount: i64, rounding: Rounding) -> Option<i64> {
+    pub fn of_amount(&self, amount: i64, over: u64, rounding: Rounding) -> Option<i64> {
         let (minus, size) = self.sign();
         let size = rounded(
             Wide::product(u128::from(amount.unsigned_abs()), size),
-            Wide::of(10u128.pow(u32::from(self.scale))),
+            Wide::product(10u128.pow(u32::from(self.scale)), u128::from(over)),
             rounding,
         )
         .filter(|size| size.high == 0)?

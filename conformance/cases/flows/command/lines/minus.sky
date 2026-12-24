@@ -1,0 +1,7 @@
+shared n: Int = 0
+
+effect set() -> Int {
+  allow anyone
+  n <- 5
+  -3
+}

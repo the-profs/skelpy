@@ -98,6 +98,9 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - Words of `skelpy call` that are not what the effect takes exit 2, as any other wrong use of a command, where they exited 1. `skelpy map --field` given the name of a record of a module says the name with its module.
 - A component is held to the kinds of its props also when no screen draws it, so `skelpy publish` and `skelpy add` refuse one whose template does not compile. A package in the lock whose folder is missing is brought back by `skelpy install`, as the mistake now says.
 - The first line of a built server names it `skelpy`, and not `skelpy dev`.
+- The first step of a `migrate` says which fields it reads were a person's, `personal note of owner: Text`, and gives them to no one else ([migrate-reads](docs/errors.md#migrate-reads)). A log is refused when the step reads one as no one's, with what to write.
+- A line that starts with a minus touching what follows it, `-3`, does not compile: it went on from the line before, so `n <- 5` and then `-3` wrote 2. `- 3` goes on, and `(-3)` is a value of its own.
+- What the first write of a name began from is kept in the log ([a write](docs/spec/log.md#a-write)): a program that gave a map, a set, or a collection another start changed what the log held of it, and one that gave the name another kind lost it without a word.
 
 ### Fixed
 
@@ -185,6 +188,12 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A device signed out while a node was down stayed the person's there when the node that was asked stopped too; and a `forget` waited for a node that was down before it was sent to the others.
 - On a cluster, the rows a `shared` collection starts with were read once for each node.
 - A command waits for a log that a server opens or takes back, ten seconds at most ([the lock](docs/spec/log.md#the-lock)), where it said to try again; and one that looks who holds a log no longer stands in the way of a server that starts at that moment.
+- A `migrate` of a record with a person's values made them no one's: every window was sent them, the log kept them as they are, and `forget` left them. They are sealed now, those a 0.6.0 log holds so when it is first opened.
+- A message sent by 0.6.0 with a value written `some(...)` is known by its key when it is sent again; it was a conflict, and its `else` ran.
+- `min(a, b)` and `max(a, b)` are what an effect gives when they are its last line, which did not compile.
+- `expect orders[id].state is some(state)` asks whether the field is there, as it does in an effect, where it did not compile.
+- `percent` takes a share of 37 or 38 digits after the point, which stopped the call.
+- `why 'prices[tea]'` says each change of one entry of a map or a set, as of a row.
 
 ## [0.6.0] - 2026-12-17
 

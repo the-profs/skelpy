@@ -26,7 +26,8 @@ use skelpy_core::log::rows::{RowFold, is_row_patch};
 use skelpy_core::log::sent::Sent;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::syntax::show::show_type;
-use skelpy_core::value::Value;
+use skelpy_core::value::personal::{Mark, sealed};
+use skelpy_core::value::{Personal, Rec, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -178,10 +179,10 @@ impl World {
         }
         if let Some(start) = start {
             // The state the checkpoint kept, at the versions of its records now.
-            let schema: HashMap<&str, i64> = start.schema.iter().map(|(name, version)| (name, *version)).collect();
+            let of = Written::of_checkpoint(start);
             for (name, value) in start.shared.iter() {
                 if let Some(&at) = self.c.shared_at.get(name) {
-                    self.st.shared[at] = self.migrate(value.clone(), &schema);
+                    self.st.shared[at] = self.migrate(value.clone(), &of);
                     self.st.written[at] = true;
                 }
             }
@@ -336,10 +337,10 @@ impl World {
                     "the log no longer holds every event before that instant, as its program keeps events with nothing of a person's in them for a time".into(),
                 );
             };
-            let schema: HashMap<&str, i64> = start.schema.iter().map(|(name, version)| (name, *version)).collect();
+            let of = Written::of_checkpoint(&start);
             for (name, value) in start.shared.iter() {
                 if let Some(&at) = self.c.shared_at.get(name) {
-                    self.st.shared[at] = self.migrate(value.clone(), &schema);
+                    self.st.shared[at] = self.migrate(value.clone(), &of);
                 }
             }
             let after: Vec<Event> = events.into_iter().filter(|event| event.seq > start.seq).collect();
@@ -360,8 +361,7 @@ impl World {
         let mut folds: HashMap<usize, RowFold> = HashMap::new();
         for event in events {
             let Value::Rec(writes) = &event.writes else { continue };
-            let schema: HashMap<&str, i64> =
-                event.schema.iter().map(|(name, version)| (name.as_str(), *version)).collect();
+            let of = Written::of_event(event);
             for (name, value) in writes.iter() {
                 // A name the program gave up with `retired` is read by nothing: its history stays in the log.
                 if self.prog.retired.contains(name) {
@@ -369,36 +369,20 @@ impl World {
                 }
                 let Some(&at) = self.c.shared_at.get(&**name) else { continue };
                 self.st.written[at] = true;
-                if is_entry_patch(value) {
-                    self.st.shared[at] = apply_entries(&self.st.shared[at], value);
-                    continue;
-                }
-                if !is_row_patch(value) {
+                let value = self.migrate(committed(value).clone(), &of);
+                // The first patch the log holds of a name says what it is a patch of.
+                if let Some(from) = value.field("from") {
                     folds.remove(&at);
-                    let value = self.migrate(committed(value).clone(), &schema);
-                    self.st.shared[at] = value;
+                    self.st.shared[at] = from.clone();
+                }
+                if is_row_patch(&value) {
+                    let shared = &self.st.shared;
+                    folds.entry(at).or_insert_with(|| RowFold::new(Some(&shared[at]))).apply(&value);
                     continue;
                 }
-                let rows: Vec<Value> = value
-                    .field("rows")
-                    .map(|rows| {
-                        rows.items()
-                            .iter()
-                            .map(|item| {
-                                let id = item.field("id").cloned().unwrap_or_default();
-                                let before = self.migrate(item.field("before").cloned().unwrap_or_default(), &schema);
-                                let after = self.migrate(item.field("after").cloned().unwrap_or_default(), &schema);
-                                skelpy_core::log::event::record(vec![("id", id), ("before", before), ("after", after)])
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let patch = skelpy_core::log::event::record(vec![
-                    ("k", Value::text("rows")),
-                    ("rows", Value::List(rows.into())),
-                ]);
-                let shared = &self.st.shared;
-                folds.entry(at).or_insert_with(|| RowFold::new(Some(&shared[at]))).apply(&patch);
+                folds.remove(&at);
+                self.st.shared[at] =
+                    if is_entry_patch(&value) { apply_entries(&self.st.shared[at], &value) } else { value };
             }
         }
         for (at, fold) in folds {
@@ -409,27 +393,27 @@ impl World {
         }
     }
 
-    // A value of a log brought to the versions of its records now, wherever it holds them.
-    fn migrate(&mut self, value: Value, schema: &HashMap<&str, i64>) -> Value {
-        // With no step to run and no row to hold to its record, a value is as the log has it.
-        if self.c.migrates.is_empty() && self.unsaid_rows.is_empty() {
+    // A value of a log as the program reads it now: brought to the versions of its records, wherever it holds them, with
+    // each person's value marked as the program says it is, as a write marks it.
+    fn migrate(&mut self, value: Value, of: &Written) -> Value {
+        // With no step to run, no row to hold to its record, and no value of a person's, it is as the log has it.
+        if self.c.migrates.is_empty() && self.unsaid_rows.is_empty() && !self.c.personal {
             return value;
         }
-        self.migrated(&value, schema).unwrap_or(value)
+        self.migrated(&value, of).unwrap_or(value)
     }
 
     // What a value is at the versions of its records now, or none when it is at them. What a record holds is brought
     // there before it, since a step reads its fields as the kinds the program has now, and once more after each step,
     // which may make a record of its own kind as it was. Each step of `migrate` reads the fields of the row it is given,
     // and the organisation a row belongs to goes from the row before to the row after, unless the step says it.
-    fn migrated(&mut self, value: &Value, schema: &HashMap<&str, i64>) -> Option<Value> {
-        let mut moved = value.map_changed(&mut |child| self.migrated(child, schema));
-        let (name, ver) = match value {
-            Value::Rec(rec) => rec.ty().clone()?,
-            _ => return moved,
-        };
+    fn migrated(&mut self, value: &Value, of: &Written) -> Option<Value> {
+        let mut moved = value.map_changed(&mut |child| self.migrated(child, of));
+        let Value::Rec(row) = value else { return moved };
+        let Some((name, ver)) = row.ty().clone() else { return moved };
         let now = self.prog.version.get(&*name).copied().unwrap_or(1);
-        let mut version = if ver > 0 { ver } else { schema.get(&*name).copied().unwrap_or(now) };
+        let mut version = if ver > 0 { ver } else { of.schema.get(&*name).copied().unwrap_or(now) };
+        let steps = version < now;
         while version < now
             && let Some(at) = self
                 .c
@@ -445,7 +429,15 @@ impl World {
                 }
             };
             version += 1;
-            moved = made.map_changed(&mut |child| self.migrated(child, schema)).or(Some(made));
+            moved = made.map_changed(&mut |child| self.migrated(child, of)).or(Some(made));
+        }
+        if version == now && self.c.personal {
+            let c = self.c.clone();
+            let mark = |record: &str, field: &str| c.mark(record, field);
+            if steps && let Some(Value::Rec(made)) = &mut moved {
+                *made = with_days(row, made, |field| mark(&name, field));
+            }
+            moved = sealed(moved.as_ref().unwrap_or(value), &mark, Some(of.time)).or(moved);
         }
         if version == now
             && self.unsaid_rows.contains(&*name)
@@ -483,7 +475,17 @@ impl World {
                 }
                 (Some(_), None) => None,
             };
-            if let Some(why) = wrong {
+            // What the step makes of a person's value is held to that person, so it says that it reads one.
+            let unsaid = match value {
+                Some(Value::Personal(theirs)) if !step.theirs.contains(field) => {
+                    let of = row_field_holding(row, &theirs.subject);
+                    Some(format!(
+                        "its {field} is personal data, and the step reads it as no one's: write personal {field} of {of}"
+                    ))
+                }
+                _ => None,
+            };
+            if let Some(why) = wrong.or(unsaid) {
                 return Err(format!("a row of {name} at version {} cannot go through {said}: {why}", step.from));
             }
             args.push(value.map_or(Value::None, |v| v.reveal().clone()));
@@ -524,13 +526,12 @@ impl World {
         let mut changed = Vec::new();
         for event in events {
             let Value::Rec(writes) = &event.writes else { continue };
-            let schema: HashMap<&str, i64> = event.schema.iter().map(|(name, ver)| (name.as_str(), *ver)).collect();
+            let of = Written::of_event(&event);
             for (name, value) in writes.iter() {
                 // What a map or a set is now, whichever of its entries were written: a later write is in it too.
                 let value = match self.c.shared_at.get(&**name) {
                     Some(&at) if is_entry_patch(value) => self.st.shared[at].clone(),
-                    _ if is_row_patch(value) => value.clone(),
-                    _ => self.migrate(committed(value).clone(), &schema),
+                    _ => self.migrate(committed(value).clone(), &of),
                 };
                 super::surface::put(&mut changed, name, value);
             }
@@ -558,6 +559,47 @@ impl World {
         self.rel.past.entry(key.to_string()).or_default().push(rows);
         self.rel.released_at(&event.declassify, event.time);
     }
+}
+
+// How a value of a log was written: the version of each record then, and when.
+struct Written<'a> {
+    schema: HashMap<&'a str, i64>,
+    time: i64,
+}
+
+impl<'a> Written<'a> {
+    fn of_event(event: &'a Event) -> Written<'a> {
+        Written { schema: event.schema.iter().map(|(name, ver)| (name.as_str(), *ver)).collect(), time: event.time }
+    }
+
+    fn of_checkpoint(start: &'a CheckpointData) -> Written<'a> {
+        Written { schema: start.schema.iter().map(|(name, ver)| (name, *ver)).collect(), time: start.time }
+    }
+}
+
+// A row the steps of a migration made, each person's value in it kept until the day the row before kept it: that of the
+// field of its name, or the first of the row's when the step made it of another. A step does not keep a value longer.
+fn with_days(before: &Rec, made: &Rec, mark: impl Fn(&str) -> Mark) -> Rec {
+    let day = |value: &Value| if let Value::Personal(theirs) = value { theirs.until } else { None };
+    let first = before.iter().filter_map(|(_, value)| day(value)).min();
+    if first.is_none() {
+        return made.clone();
+    }
+    made.with_values(made.iter().map(|(name, value)| {
+        let kept = matches!(mark(name), Mark::Personal { keep: Some(_), .. });
+        let until = before.get(name).and_then(day).or(first);
+        if !kept || matches!(value, Value::Personal(_) | Value::Forgotten) {
+            return value.clone();
+        }
+        let theirs = Personal { subject: Value::None, value: value.clone(), until, readers: Vec::new() };
+        Value::Personal(Arc::new(theirs))
+    }))
+}
+
+// The field of a row that holds a value, as the one that says whose another is.
+fn row_field_holding<'r>(row: &'r Value, held: &Value) -> &'r str {
+    let Value::Rec(row) = row else { return "..." };
+    row.iter().find(|(_, value)| value.reveal() == held).map_or("...", |(name, _)| name)
 }
 
 /// What a log says of each record, as its root holds it: under the names the program gives them now. `Date` is a record

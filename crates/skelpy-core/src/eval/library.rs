@@ -522,16 +522,13 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<V
         }
         (Value::Money { amount, currency }, Lib::Percent | Lib::Times) => {
             let rate = match (args.first(), lib) {
-                (Some(Value::Decimal(rate)), Lib::Times) => Some(*rate),
-                (Some(Value::Decimal(share)), _) => share.hundredth(),
-                (Some(Value::Int(share)), Lib::Percent) => {
-                    Decimal::of_parts(i128::from(*share), 0).and_then(|n| n.hundredth())
-                }
+                (Some(Value::Decimal(rate)), _) => Some(*rate),
+                (Some(Value::Int(share)), Lib::Percent) => Decimal::of_parts(i128::from(*share), 0),
                 _ => return Ok(None),
             };
             let Some(rounding) = text(1).and_then(Rounding::of) else { return Ok(None) };
-            let name = if lib == Lib::Times { "times" } else { "percent" };
-            let amount = rate.and_then(|rate| rate.of_amount(*amount, rounding));
+            let (name, over) = if lib == Lib::Times { ("times", 1) } else { ("percent", 100) };
+            let amount = rate.and_then(|rate| rate.of_amount(*amount, over, rounding));
             Some(Value::Money { amount: checked(amount, name)?, currency: *currency })
         }
         (Value::Money { amount, currency }, Lib::Split) => match int(0) {

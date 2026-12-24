@@ -79,7 +79,7 @@ fn check_starts(prog: &Program) -> Result<()> {
     found.settle()
 }
 
-// A pure called on the last line of an effect is the effect's result, as any other expression there is: a line that
+// A pure, `min`, or `max` called on the last line of an effect is the effect's result, as any other expression there is: a line that
 // reads as a call is one of an effect, and only the program says which of the two the name is.
 fn settle_results(prog: &mut Program) {
     fn last(body: &mut [ast::Stmt], pures: &HashSet<String>) {
@@ -89,7 +89,9 @@ fn settle_results(prog: &mut Program) {
                 last(then, pures);
                 last(els, pures);
             }
-            StmtKind::Call { name, args, as_: None, in_: None } if pures.contains(name) => {
+            StmtKind::Call { name, args, as_: None, in_: None }
+                if pures.contains(name) || matches!(name.as_str(), "min" | "max") =>
+            {
                 let kind = ast::ExprKind::Call {
                     name: std::mem::take(name),
                     args: std::mem::take(args),

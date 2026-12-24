@@ -165,7 +165,7 @@ bits-and-text-nothing-nothing ::= shift-text-nothing-nothing (space? "&" space? 
 # shift(text, NOTHING, NOTHING)
 shift-text-nothing-nothing ::= sum-text-nothing-nothing (space? ("<<" space | ">>" space?) sum-text-nothing-nothing)*
 # sum(text, NOTHING, NOTHING)
-sum-text-nothing-nothing ::= product-text-nothing-nothing (space? ("+" | "-") space? product-text-nothing-nothing)*
+sum-text-nothing-nothing ::= product-text-nothing-nothing (space? "+" space? product-text-nothing-nothing | line-space? "-" space? product-text-nothing-nothing | new-line spaced-minus space? product-text-nothing-nothing)*
 # product(text, NOTHING, NOTHING)
 product-text-nothing-nothing ::= unary-text-nothing-nothing (space? ("*" | "/" | "%") space-after-slash? unary-text-nothing-nothing)*
 # unary(text, NOTHING, NOTHING)
@@ -369,7 +369,7 @@ bits-and-hole-text-nothing-nothing-inline ::= shift-hole-text-nothing-nothing-in
 # shift(hole_text, NOTHING, NOTHING), inline
 shift-hole-text-nothing-nothing-inline ::= sum-hole-text-nothing-nothing-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-hole-text-nothing-nothing-inline)*
 # sum(hole_text, NOTHING, NOTHING), inline
-sum-hole-text-nothing-nothing-inline ::= product-hole-text-nothing-nothing-inline (inline-space? ("+" | "-") inline-space? product-hole-text-nothing-nothing-inline)*
+sum-hole-text-nothing-nothing-inline ::= product-hole-text-nothing-nothing-inline (inline-space? "+" inline-space? product-hole-text-nothing-nothing-inline | line-space? "-" inline-space? product-hole-text-nothing-nothing-inline | inline-new-line spaced-minus inline-space? product-hole-text-nothing-nothing-inline)*
 # product(hole_text, NOTHING, NOTHING), inline
 product-hole-text-nothing-nothing-inline ::= unary-hole-text-nothing-nothing-inline (inline-space? ("*" | "/" | "%") inline-space? unary-hole-text-nothing-nothing-inline)*
 # unary(hole_text, NOTHING, NOTHING), inline
@@ -528,6 +528,8 @@ aggregate-hole-text-nothing-nothing-inline ::= "fold" line-space? "(" inline-spa
 bracketed-hole-text-inline ::= "[" (inline-space? (full-hole-text-inline (inline-space? "," inline-space? full-hole-text-inline)* | entry-hole-text-inline (inline-space? "," inline-space? entry-hole-text-inline)* | ":"))? inline-space? "]" | "(" inline-space? full-hole-text-inline (inline-space? "," inline-space? full-hole-text-inline)* inline-space? ")"
 # entry(hole_text), inline
 entry-hole-text-inline ::= full-hole-text-inline inline-space? ":" inline-space? full-hole-text-inline
+inline-new-line ::= [\t ]* [\n\r] [\t-\n\r ]*
+spaced-minus ::= "-" [\t-\n\r ]
 # pattern, inline
 pattern-inline ::= "none" | "some" (inline-space? "(" inline-space? name inline-space? ")")? | qname-inline
 # member(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
@@ -547,7 +549,7 @@ bits-and-hole-text-record-bare-aggregate-inline ::= shift-hole-text-record-bare-
 # shift(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 shift-hole-text-record-bare-aggregate-inline ::= sum-hole-text-record-bare-aggregate-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-hole-text-record-bare-aggregate-inline)*
 # sum(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
-sum-hole-text-record-bare-aggregate-inline ::= product-hole-text-record-bare-aggregate-inline (inline-space? ("+" | "-") inline-space? product-hole-text-record-bare-aggregate-inline)*
+sum-hole-text-record-bare-aggregate-inline ::= product-hole-text-record-bare-aggregate-inline (inline-space? "+" inline-space? product-hole-text-record-bare-aggregate-inline | line-space? "-" inline-space? product-hole-text-record-bare-aggregate-inline | inline-new-line spaced-minus inline-space? product-hole-text-record-bare-aggregate-inline)*
 # product(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 product-hole-text-record-bare-aggregate-inline ::= unary-hole-text-record-bare-aggregate-inline (inline-space? ("*" | "/" | "%") inline-space? unary-hole-text-record-bare-aggregate-inline)*
 # unary(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
@@ -570,7 +572,6 @@ record-hole-text-inline ::= record-name-inline inline-space? "{" (inline-space? 
 record-name-inline ::= name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name | capital-name
 # record_field(hole_text), inline
 record-field-hole-text-inline ::= name inline-space? ":" inline-space? full-hole-text-inline
-inline-new-line ::= [\t ]* [\n\r] [\t-\n\r ]*
 # call(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 call-hole-text-record-bare-aggregate-inline ::= call-word line-space? arguments-hole-text-inline
 # bare_aggregate(hole_text), inline
@@ -589,6 +590,7 @@ bracketed-text ::= "[" (space? (full-text (space? "," space? full-text)* | entry
 # entry(text)
 entry-text ::= full-text space? ":" space? full-text
 space-after-slash ::= [\t-\n\r ] ([\t-\n\r ] | comment)*
+new-line ::= [\t ]* ([\n\r] | comment) ([\t-\n\r ] | comment)*
 pattern ::= "none" | "some" (space? "(" space? name space? ")")? | qname
 # member(text, record(text), bare_aggregate(text))
 member-text-record-bare-aggregate ::= (name | "history" | "presence") (space? "." space? name | line-space? "[" space? expr-text-record-bare-aggregate space? "]")* space? "." space? name | "(" space? member-text-record-bare-aggregate space? ")"
@@ -607,7 +609,7 @@ bits-and-text-record-bare-aggregate ::= shift-text-record-bare-aggregate (space?
 # shift(text, record(text), bare_aggregate(text))
 shift-text-record-bare-aggregate ::= sum-text-record-bare-aggregate (space? ("<<" space | ">>" space?) sum-text-record-bare-aggregate)*
 # sum(text, record(text), bare_aggregate(text))
-sum-text-record-bare-aggregate ::= product-text-record-bare-aggregate (space? ("+" | "-") space? product-text-record-bare-aggregate)*
+sum-text-record-bare-aggregate ::= product-text-record-bare-aggregate (space? "+" space? product-text-record-bare-aggregate | line-space? "-" space? product-text-record-bare-aggregate | new-line spaced-minus space? product-text-record-bare-aggregate)*
 # product(text, record(text), bare_aggregate(text))
 product-text-record-bare-aggregate ::= unary-text-record-bare-aggregate (space? ("*" | "/" | "%") space-after-slash? unary-text-record-bare-aggregate)*
 # unary(text, record(text), bare_aggregate(text))
@@ -629,7 +631,6 @@ record-text ::= record-name space? "{" (space? record-field-text (new-line recor
 record-name ::= name space? "." (space? name space? ".")* space? capital-name | capital-name
 # record_field(text)
 record-field-text ::= name space? ":" space? full-text
-new-line ::= [\t ]* ([\n\r] | comment) ([\t-\n\r ] | comment)*
 # call(text, record(text), bare_aggregate(text))
 call-text-record-bare-aggregate ::= call-word line-space? arguments-text
 # bare_aggregate(text)
@@ -1084,7 +1085,7 @@ leading-both-text-record-bare-aggregate-statement-name-text ::= leading-shift-te
 # leading_shift(text, record(text), bare_aggregate(text), statement_name, text)
 leading-shift-text-record-bare-aggregate-statement-name-text ::= leading-sum-text-record-bare-aggregate-statement-name-text (space? ("<<" space | ">>" space?) sum-text-record-bare-aggregate)*
 # leading_sum(text, record(text), bare_aggregate(text), statement_name, text)
-leading-sum-text-record-bare-aggregate-statement-name-text ::= leading-product-text-record-bare-aggregate-statement-name-text (space? ("+" | "-") space? product-text-record-bare-aggregate)*
+leading-sum-text-record-bare-aggregate-statement-name-text ::= leading-product-text-record-bare-aggregate-statement-name-text (space? "+" space? product-text-record-bare-aggregate | line-space? "-" space? product-text-record-bare-aggregate | new-line spaced-minus space? product-text-record-bare-aggregate)*
 # leading_product(text, record(text), bare_aggregate(text), statement_name, text)
 leading-product-text-record-bare-aggregate-statement-name-text ::= leading-unary-text-record-bare-aggregate-statement-name-text (space? ("*" | "/" | "%") space-after-slash? unary-text-record-bare-aggregate)*
 # leading_unary(text, record(text), bare_aggregate(text), statement_name, text)
@@ -1250,7 +1251,7 @@ leading-both-text-record-bare-aggregate-statement-name-line-start ::= leading-sh
 # leading_shift(text, record(text), bare_aggregate(text), statement_name, line_start)
 leading-shift-text-record-bare-aggregate-statement-name-line-start ::= leading-sum-text-record-bare-aggregate-statement-name-line-start (space? ("<<" space | ">>" space?) sum-text-record-bare-aggregate)*
 # leading_sum(text, record(text), bare_aggregate(text), statement_name, line_start)
-leading-sum-text-record-bare-aggregate-statement-name-line-start ::= leading-product-text-record-bare-aggregate-statement-name-line-start (space? ("+" | "-") space? product-text-record-bare-aggregate)*
+leading-sum-text-record-bare-aggregate-statement-name-line-start ::= leading-product-text-record-bare-aggregate-statement-name-line-start (space? "+" space? product-text-record-bare-aggregate | line-space? "-" space? product-text-record-bare-aggregate | new-line spaced-minus space? product-text-record-bare-aggregate)*
 # leading_product(text, record(text), bare_aggregate(text), statement_name, line_start)
 leading-product-text-record-bare-aggregate-statement-name-line-start ::= leading-unary-text-record-bare-aggregate-statement-name-line-start (space? ("*" | "/" | "%") space-after-slash? unary-text-record-bare-aggregate)*
 # leading_unary(text, record(text), bare_aggregate(text), statement_name, line_start)
@@ -1432,7 +1433,7 @@ leading-both-text-record-bare-aggregate-name-on-line-nothing ::= leading-shift-t
 # leading_shift(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
 leading-shift-text-record-bare-aggregate-name-on-line-nothing ::= leading-sum-text-record-bare-aggregate-name-on-line-nothing (space? ("<<" space | ">>" space?) sum-text-record-bare-aggregate)*
 # leading_sum(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
-leading-sum-text-record-bare-aggregate-name-on-line-nothing ::= leading-product-text-record-bare-aggregate-name-on-line-nothing (space? ("+" | "-") space? product-text-record-bare-aggregate)*
+leading-sum-text-record-bare-aggregate-name-on-line-nothing ::= leading-product-text-record-bare-aggregate-name-on-line-nothing (space? "+" space? product-text-record-bare-aggregate | line-space? "-" space? product-text-record-bare-aggregate | new-line spaced-minus space? product-text-record-bare-aggregate)*
 # leading_product(text, record(text), bare_aggregate(text), name_on_line, NOTHING)
 leading-product-text-record-bare-aggregate-name-on-line-nothing ::= leading-unary-text-record-bare-aggregate-name-on-line-nothing (space? ("*" | "/" | "%") space-after-slash? unary-text-record-bare-aggregate)*
 # leading_unary(text, record(text), bare_aggregate(text), name_on_line, NOTHING)

@@ -305,7 +305,7 @@ effect add_line(order: Id, price: Int) locks orders[order] {
 
 ## migrate-reads
 
-A step of a `migrate` reads the record as it was, which the program no longer declares. The first step says the fields it reads, with their kinds as the log holds them, `migrate Order 1 -> 2 (id: Id, price: Int)`; a later step reads what the step before it made, and says nothing. A step before the last is a record literal, the record as it was at its version. When a log holds rows of a record that changed without a step, opening it says the step to write, with the fields its rows hold.
+A step of a `migrate` reads the record as it was, which the program no longer declares. The first step says the fields it reads, with their kinds as the log holds them, `migrate Order 1 -> 2 (id: Id, price: Int)`; a later step reads what the step before it made, and says nothing. A field that was a person's is said so, `personal note of owner: Text`, as a parameter of an effect is, and a step gives it to no one else: it writes it, and what it makes from it, into a personal field of the same person, and a step before the last keeps the field that says whose it is. A log that holds a person's value the step reads as no one's is refused, with what to write. A step before the last is a record literal, the record as it was at its version. When a log holds rows of a record that changed without a step, opening it says the step to write, with the fields its rows hold.
 
 ```sky wrong
 record Order {

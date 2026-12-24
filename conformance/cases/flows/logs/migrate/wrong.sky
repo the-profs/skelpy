@@ -5,8 +5,8 @@ record Note {
   words: Int
 }
 
-migrate Note 1 -> 2 (id: Id, author: Text, body: Text) {
-  Note { id: id, author: id, body: body, words: 1 }
+migrate Note 1 -> 2 (id: Id, author: Text, personal body of author: Text) {
+  Note { id: id, author: id, body: "", words: 1 }
 }
 
 shared notes: List[Note] = []

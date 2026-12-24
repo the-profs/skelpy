@@ -2,7 +2,7 @@
 //! on each field it reads the record it is read from, so the passes here that read it run after it and ask the record.
 
 use super::declassify::check_declassify;
-use super::personal_effect::{check_effect, check_pure};
+use super::personal_effect::{check_effect, check_pure, check_steps};
 use super::program::{Mode, Program, QueueNeed};
 use super::sent::Sent;
 use super::typecheck::carries_personal;
@@ -265,6 +265,9 @@ pub fn check_personal(prog: &mut Program) -> Result<()> {
         }
         for (name, at) in prog.flows.iter() {
             check_flow(prog, prog.flow(name).expect("a flow"), prog.span(*at))?;
+        }
+        for name in prog.records.keys() {
+            check_steps(prog, name)?;
         }
         for name in prog.pures.keys() {
             check_pure(prog, prog.pure(name).expect("a pure"))?;

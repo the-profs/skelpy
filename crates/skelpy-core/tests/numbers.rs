@@ -260,13 +260,17 @@ fn a_decimal_has_one_form() {
 #[test]
 fn an_amount_times_a_rate_is_rounded_once() {
     let rate = |text: &str| Decimal::parse(text).expect("a decimal");
-    assert_eq!(rate("0.22").of_amount(1050, Rounding::HalfEven), Some(231));
-    assert_eq!(rate("0.5").of_amount(5, Rounding::HalfEven), Some(2));
-    assert_eq!(rate("0.5").of_amount(5, Rounding::HalfUp), Some(3));
-    assert_eq!(rate("0.5").of_amount(-5, Rounding::HalfUp), Some(-3));
-    assert_eq!(rate("-0.1").of_amount(i64::MIN, Rounding::Down), Some(922_337_203_685_477_580));
-    assert_eq!(rate("2").of_amount(i64::MAX, Rounding::Down), None);
-    assert_eq!(rate("1").of_amount(i64::MIN, Rounding::Down), Some(i64::MIN));
+    assert_eq!(rate("0.22").of_amount(1050, 1, Rounding::HalfEven), Some(231));
+    assert_eq!(rate("0.5").of_amount(5, 1, Rounding::HalfEven), Some(2));
+    assert_eq!(rate("0.5").of_amount(5, 1, Rounding::HalfUp), Some(3));
+    assert_eq!(rate("0.5").of_amount(-5, 1, Rounding::HalfUp), Some(-3));
+    assert_eq!(rate("-0.1").of_amount(i64::MIN, 1, Rounding::Down), Some(922_337_203_685_477_580));
+    assert_eq!(rate("2").of_amount(i64::MAX, 1, Rounding::Down), None);
+    assert_eq!(rate("1").of_amount(i64::MIN, 1, Rounding::Down), Some(i64::MIN));
+    // A share in hundredths of as many digits as a decimal holds.
+    let share = "0.12345678901234567890123456789012345678";
+    assert_eq!(rate(share).of_amount(100_000, 100, Rounding::HalfEven), Some(123));
+    assert_eq!(rate("22").of_amount(1050, 100, Rounding::HalfEven), Some(231));
 }
 
 // The value of a number that 128 bits with a sign hold, and none of one of `u128` they do not.

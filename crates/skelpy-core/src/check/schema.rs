@@ -4,7 +4,7 @@ use super::program::Program;
 use super::types::{Ty, TyKind, fits, is_kind, show};
 use super::walk::free_names;
 use crate::errors::{Result, Span, fail};
-use crate::syntax::ast::{ExprKind, ItemKind, Migrate, SType, TUPLE};
+use crate::syntax::ast::{ExprKind, ItemKind, Migrate, Param, SType, TUPLE};
 use crate::syntax::parser::parse_kind;
 use crate::syntax::show::show_type;
 use crate::value::json::Json;
@@ -93,7 +93,7 @@ pub fn schema_header(prog: &Program) -> Vec<RecordHeader> {
 }
 
 // The steps of a record's migrations, in the order of the versions they step from.
-fn steps_of<'p>(prog: &'p Program, name: &str) -> Vec<&'p crate::syntax::ast::Migrate> {
+pub(super) fn steps_of<'p>(prog: &'p Program, name: &str) -> Vec<&'p crate::syntax::ast::Migrate> {
     let mut steps: Vec<&crate::syntax::ast::Migrate> = prog
         .migrates
         .iter()
@@ -367,8 +367,8 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
                 said.push(format!("removes {}", removed.join(", ")));
             }
             let said = if said.is_empty() { "changes its fields".to_string() } else { said.join(" and ") };
-            // The step reads the fields as the log holds them, which it says with their kinds.
-            let reads: Vec<&str> = was.iter().map(|field| field.strip_prefix("personal ").unwrap_or(field)).collect();
+            // The step reads the fields as the log holds them, which it says with their kinds, and whose each was.
+            let reads: Vec<String> = was.iter().map(|field| as_read(prog, &current.name, field)).collect();
             problems.push(format!(
                 "record {} {said} without a migration, and the log holds rows of it as they were: write migrate {} {} -> {} ({}) {{ {} {{ ... }} }}",
                 record.name,
@@ -384,12 +384,24 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
         {
             // The first step the log needs reads its rows as the log holds them, which the header says.
             for (name, wants) in step_reads(prog, &record.name, step) {
-                let held = was
-                    .iter()
-                    .map(|field| field.strip_prefix("personal ").unwrap_or(field))
-                    .find(|field| field.split_once(':').is_some_and(|(held, _)| held.trim() == name));
+                let field = was.iter().find(|field| {
+                    let field = field.strip_prefix("personal ").unwrap_or(field);
+                    field.split_once(':').is_some_and(|(held, _)| held.trim() == name)
+                });
+                // A person's value stays one: the step says it is, and what it makes of it is then held to that person.
+                let theirs = match &wants {
+                    Reads::Said(param) => param.personal.is_some(),
+                    Reads::Made(kind) => kind.as_ref().is_some_and(|kind| kind.marks.personal.is_some()),
+                };
+                if let Some(field) = field.filter(|field| field.starts_with("personal ") && !theirs) {
+                    problems.push(format!(
+                        "migrate {} {} -> {} reads {name} as no one's, and the log holds it as a person's: the first step says whose it is, {}",
+                        record.name, step.from, step.to, as_read(prog, &current.name, field)
+                    ));
+                }
+                let held = field.map(|field| field.strip_prefix("personal ").unwrap_or(field));
                 let said = match &wants {
-                    Reads::Said(kind) => format!("{name}: {}", show_type(kind)),
+                    Reads::Said(param) => format!("{name}: {}", show_type(&param.ty)),
                     Reads::Made(Some(kind)) if !kind.is_any() => format!("{name}: {}", show(kind)),
                     Reads::Made(_) => name.clone(),
                 };
@@ -399,7 +411,7 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
                         let kind = held.split_once(':').map_or("", |(_, kind)| kind.trim());
                         let same = match &wants {
                             Reads::Said(said) => parse_kind(kind).is_some_and(|kind| {
-                                show_type(&resolved(prog, &kind)) == show_type(&resolved(prog, said))
+                                show_type(&resolved(prog, &kind)) == show_type(&resolved(prog, &said.ty))
                             }),
                             Reads::Made(Some(made)) => {
                                 let kind = header_kind(prog, kind);
@@ -423,11 +435,21 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
     problems
 }
 
+// A field a header writes, as the first step of a migration reads it: `personal note: Text` with the field that says
+// whose it is, which a header does not write, as the record says it now, or `...` when it no longer does.
+fn as_read(prog: &Program, record: &str, field: &str) -> String {
+    let Some(theirs) = field.strip_prefix("personal ") else { return field.to_string() };
+    let (name, kind) = theirs.split_once(':').unwrap_or((theirs, ""));
+    let now = prog.record(record).and_then(|record| record.fields.iter().find(|one| one.name == name.trim()));
+    let of = now.and_then(|field| field.personal.as_deref()).unwrap_or("...");
+    format!("personal {} of {of}: {}", name.trim(), kind.trim())
+}
+
 // The fields of a row a step reads, each with the kind it reads it as when that is known: those the first step says,
 // or, for a later one, the names it reads among the fields the step before it made, of the kind that step made each.
 fn step_reads<'p>(prog: &'p Program, record: &str, step: &'p Migrate) -> Vec<(String, Reads<'p>)> {
     if let Some(reads) = &step.reads {
-        return reads.iter().map(|param| (param.name.clone(), Reads::Said(&param.ty))).collect();
+        return reads.iter().map(|param| (param.name.clone(), Reads::Said(param))).collect();
     }
     let before = steps_of(prog, record).into_iter().find(|before| before.to == step.from);
     let Some(ExprKind::Record { fields, .. }) = before.map(|before| &before.body.kind) else { return Vec::new() };
@@ -445,7 +467,7 @@ fn step_reads<'p>(prog: &'p Program, record: &str, step: &'p Migrate) -> Vec<(St
 
 // What a step reads a field as: the kind the first step says, or the kind the step before it made, when that is known.
 enum Reads<'p> {
-    Said(&'p crate::syntax::ast::SType),
+    Said(&'p Param),
     Made(Option<Ty>),
 }
 

@@ -4,6 +4,7 @@
 //!
 //! A hash is 64 bits of FNV-1a, so two things may share one: what asks holds each event it is given to what it asked.
 
+use skelpy_core::log::entries::{entries, is_entry_patch};
 use skelpy_core::value::Value;
 use skelpy_core::value::personal::people_of;
 use std::fs::File;
@@ -58,7 +59,8 @@ pub fn whole(name: &str) -> u64 {
     fnv(b'W', &[name])
 }
 
-/// What finds the events that wrote a row of a collection, by the row's `id` as `why` names it.
+/// What finds the events that wrote a row of a collection, by the row's `id` as `why` names it, or an entry of a map or a
+/// set, by its key as it is shown.
 #[must_use]
 pub fn row(name: &str, id: &str) -> u64 {
     fnv(b'r', &[name, id])
@@ -72,7 +74,7 @@ pub fn person(who: &str) -> u64 {
 }
 
 /// What finds an event, from its frame as the log holds it: who called it, each person whose values it holds, each name
-/// it wrote, and each row it wrote, or the name written whole when its rows are not all named by an `id` that is not
+/// it wrote, and each row or entry it wrote, or the name written whole when its rows are not all named by an `id` that is not
 /// sealed. None for a frame that is not an event.
 #[must_use]
 pub fn terms_of(frame: &Value) -> Vec<u64> {
@@ -90,6 +92,10 @@ pub fn terms_of(frame: &Value) -> Vec<u64> {
     if let Some(Value::Rec(writes)) = frame.field("writes") {
         for (name, written) in writes.iter() {
             out.push(wrote(name));
+            if is_entry_patch(written) {
+                out.extend(entries(written).map(|(key, _, _)| row(name, &key.show())));
+                continue;
+            }
             let Some(Value::List(rows)) = written.field("rows") else {
                 out.push(whole(name));
                 continue;

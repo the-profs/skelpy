@@ -1,0 +1,63 @@
+enum State { Open Paid }
+
+record Order {
+  id: Id
+  state: State
+  note: Option[Text]
+}
+
+shared orders: List[Order] = []
+
+effect place(note: Option[Text]) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, state: Open, note: note }
+  id
+}
+
+effect most(n: Int) -> Int {
+  allow anyone
+  if n > 10 {
+    max(n, 20)
+  } else {
+    min(n, 3)
+  }
+}
+
+effect below(n: Int) -> Int {
+  allow anyone
+  let fee = n
+    - 1
+  (-fee)
+}
+
+test "min and max are what an effect gives on its last line" {
+  session anna
+  let low = most(7) as anna
+  let high = most(12) as anna
+  expect low == 3 and high == 20
+}
+
+test "a line in parentheses is a value of its own, and one that starts with a minus goes on" {
+  session anna
+  let fee = below(5) as anna
+  expect fee == -4
+}
+
+test "an expect asks whether a field is there of a row that may not be" {
+  session anna
+  let with = place("window") as anna
+  let without = place(none) as anna
+  let nowhere = Id.new()
+  expect orders[with].state is some(state) and state == Open
+  expect orders[with].state == Open
+  expect orders[with].note is some(note) and note == "window"
+  expect orders[without].note is none
+  expect orders[nowhere].state is none
+  expect not (orders[nowhere].note is some)
+}
+
+test "an expect of a field of a row that is not there fails" {
+  let nowhere = Id.new()
+  expect orders[nowhere].state == Open
+}

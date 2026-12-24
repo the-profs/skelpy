@@ -250,7 +250,8 @@ path_step = "." name | ~ "[" value "]"
 ```
 
 A line that is a value, the result of an effect or a call on a line of its own, does not start with `-` or `if`, which
-would be read as going on from the line before, nor with a word that starts a line of its own: `at`,
+would be read as going on from the line before (a `-` that touches what
+follows it is a mistake there, `spaced_minus`), nor with a word that starts a line of its own: `at`,
 `queue`, `database`, `locks`, and the `key` and `then` of an `after`. `leading` is such a value; it is also what
 follows `key` and `when`, so that `key (...)` is not read as a call. What a call is given, and the `[` of what is read
 by a key, start on the line of what they follow, so a `(` or a `[` that starts a line, `line_start`, starts a value of
@@ -269,7 +270,8 @@ leading_bits(t, r, a, n, s) = leading_xor(t, r, a, n, s) ("|" bits_xor(t, r, a))
 leading_xor(t, r, a, n, s) = leading_both(t, r, a, n, s) ("^" bits_and(t, r, a))*
 leading_both(t, r, a, n, s) = leading_shift(t, r, a, n, s) ("&" shift(t, r, a))*
 leading_shift(t, r, a, n, s) = leading_sum(t, r, a, n, s) (("<<" | ">>") sum(t, r, a))*
-leading_sum(t, r, a, n, s) = leading_product(t, r, a, n, s) (("+" | "-") product(t, r, a))*
+leading_sum(t, r, a, n, s) = leading_product(t, r, a, n, s) ("+" product(t, r, a) | ~ "-" product(t, r, a)
+  | / spaced_minus product(t, r, a))*
 leading_product(t, r, a, n, s) = leading_unary(t, r, a, n, s) (("*" | "/" | "%") unary(t, r, a))*
 leading_unary(t, r, a, n, s) = "not" unary(t, r, a) | "~" unary(t, r, a) | prefixed(t, r, a) | number(t, r, a)
   | leading_atom(t, r, a, n, s) step(t, r, a)*
@@ -298,7 +300,9 @@ bits_or(t, r, a) = bits_xor(t, r, a) ("|" bits_xor(t, r, a))*
 bits_xor(t, r, a) = bits_and(t, r, a) ("^" bits_and(t, r, a))*
 bits_and(t, r, a) = shift(t, r, a) ("&" shift(t, r, a))*
 shift(t, r, a) = sum(t, r, a) (("<<" | ">>") sum(t, r, a))*
-sum(t, r, a) = product(t, r, a) (("+" | "-") product(t, r, a))*
+sum(t, r, a) = product(t, r, a) ("+" product(t, r, a) | ~ "-" product(t, r, a)
+  | / spaced_minus product(t, r, a))*
+spaced_minus := "-" [ \t\r\n]
 product(t, r, a) = unary(t, r, a) (("*" | "/" | "%") unary(t, r, a))*
 unary(t, r, a) = "not" unary(t, r, a) | "-" unary(t, r, a) | "~" unary(t, r, a) | prefixed(t, r, a)
   | postfix(t, r, a)

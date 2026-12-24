@@ -5,7 +5,7 @@ record Note {
   words: Int
 }
 
-migrate Note 1 -> 2 (id: Id, author: Id, body: Text) {
+migrate Note 1 -> 2 (id: Id, author: Id, personal body of author: Text) {
   Note { id: id, author: author, body: body, words: 1 }
 }
 

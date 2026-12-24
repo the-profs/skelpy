@@ -5,7 +5,7 @@
 use skelpy_core::check::compile::compile;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::checkpoint::CheckpointData;
-use skelpy_core::log::earlier::{Earlier, as_before};
+use skelpy_core::log::earlier::{Earlier, as_before, other_forms};
 use skelpy_core::log::event::{Crossing, Event, PendingJob, args_hash, event_from, record};
 use skelpy_core::syntax::parser::parse;
 use skelpy_core::value::{Personal, Rec, Value};
@@ -205,4 +205,26 @@ fn a_message_of_before_has_the_hash_it_had() {
     assert_eq!(args_hash(&args(1), None), args_hash(&was, None));
     let seal = |value: &Value| value.reveal().clone();
     assert_eq!(args_hash(&args(1), Some(&seal)), args_hash(&was, Some(&seal)));
+}
+
+#[test]
+fn a_message_sent_before_is_known_by_its_hash_however_its_options_were_written() {
+    let seven = Value::Int(7);
+    let two = some(some(seven.clone()));
+    // What a build before wrote as an option of an option, the value bare, in one `some`, or in both, by its bytes.
+    let written = [seven.clone(), some(seven.clone()), two.clone()];
+    // The hash of a form is of what is left once one `some` is taken as what it holds.
+    let as_was = |value: &Value| args_hash(&[some(value.clone()), Value::Int(1)], None);
+    let as_now = |form: &[Value]| args_hash(form, None);
+    let args = [two, Value::Int(1)];
+    let forms = other_forms(&args);
+    for was in &written[1..] {
+        let known = as_now(&args) == as_was(was) || forms.iter().any(|form| as_now(form) == as_was(was));
+        assert!(known, "{}", was.show());
+    }
+    assert!(forms.iter().any(|form| as_now(form) == as_now(&[seven.clone(), Value::Int(1)])));
+    // Arguments without an option have one form, and those of another value are none of these.
+    assert!(other_forms(&[seven.clone(), list(vec![Value::None])]).is_empty());
+    let other = as_now(&[some(some(Value::Int(8))), Value::Int(1)]);
+    assert!(forms.iter().all(|form| as_now(form) != other));
 }

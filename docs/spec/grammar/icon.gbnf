@@ -195,7 +195,7 @@ bits-and-single-quoted-nothing-nothing-inline ::= shift-single-quoted-nothing-no
 # shift(single_quoted, NOTHING, NOTHING), inline
 shift-single-quoted-nothing-nothing-inline ::= sum-single-quoted-nothing-nothing-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-single-quoted-nothing-nothing-inline)*
 # sum(single_quoted, NOTHING, NOTHING), inline
-sum-single-quoted-nothing-nothing-inline ::= product-single-quoted-nothing-nothing-inline (inline-space? ("+" | "-") inline-space? product-single-quoted-nothing-nothing-inline)*
+sum-single-quoted-nothing-nothing-inline ::= product-single-quoted-nothing-nothing-inline (inline-space? "+" inline-space? product-single-quoted-nothing-nothing-inline | line-space? "-" inline-space? product-single-quoted-nothing-nothing-inline | inline-new-line spaced-minus inline-space? product-single-quoted-nothing-nothing-inline)*
 # product(single_quoted, NOTHING, NOTHING), inline
 product-single-quoted-nothing-nothing-inline ::= unary-single-quoted-nothing-nothing-inline (inline-space? ("*" | "/" | "%") inline-space? unary-single-quoted-nothing-nothing-inline)*
 # unary(single_quoted, NOTHING, NOTHING), inline
@@ -204,6 +204,8 @@ unary-single-quoted-nothing-nothing-inline ::= "not" (inline-space "not" inline-
 prefixed-single-quoted-nothing-nothing-inline ::= "forgotten" (inline-space "not" inline-space unary-single-quoted-nothing-nothing-inline | inline-space? "-" inline-space? unary-single-quoted-nothing-nothing-inline | inline-space? "~" inline-space? unary-single-quoted-nothing-nothing-inline | inline-space prefixed-single-quoted-nothing-nothing-inline | inline-space postfix-single-quoted-nothing-nothing-inline) | "preview" inline-space qname-inline (inline-space? arguments-single-quoted-inline)? | "refusal" line-space qname-inline | "pending" inline-space qname-inline | "declassify" inline-space? "(" inline-space? expr-single-quoted-nothing-nothing-inline (inline-space? "," inline-space? int)? inline-space? ")"
 # qname, inline
 qname-inline ::= name (inline-space? "." inline-space? name)*
+inline-new-line ::= [\t ]* [\n\r] [\t-\n\r ]*
+spaced-minus ::= "-" [\t-\n\r ]
 # pattern, inline
 pattern-inline ::= "none" | "some" (inline-space? "(" inline-space? name inline-space? ")")? | qname-inline
 # member(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
@@ -223,7 +225,7 @@ bits-and-single-quoted-record-bare-aggregate-inline ::= shift-single-quoted-reco
 # shift(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
 shift-single-quoted-record-bare-aggregate-inline ::= sum-single-quoted-record-bare-aggregate-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-single-quoted-record-bare-aggregate-inline)*
 # sum(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
-sum-single-quoted-record-bare-aggregate-inline ::= product-single-quoted-record-bare-aggregate-inline (inline-space? ("+" | "-") inline-space? product-single-quoted-record-bare-aggregate-inline)*
+sum-single-quoted-record-bare-aggregate-inline ::= product-single-quoted-record-bare-aggregate-inline (inline-space? "+" inline-space? product-single-quoted-record-bare-aggregate-inline | line-space? "-" inline-space? product-single-quoted-record-bare-aggregate-inline | inline-new-line spaced-minus inline-space? product-single-quoted-record-bare-aggregate-inline)*
 # product(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
 product-single-quoted-record-bare-aggregate-inline ::= unary-single-quoted-record-bare-aggregate-inline (inline-space? ("*" | "/" | "%") inline-space? unary-single-quoted-record-bare-aggregate-inline)*
 # unary(single_quoted, record(single_quoted), bare_aggregate(single_quoted)), inline
@@ -403,7 +405,7 @@ bits-and-nothing-nothing-nothing-inline ::= shift-nothing-nothing-nothing-inline
 # shift(NOTHING, NOTHING, NOTHING), inline
 shift-nothing-nothing-nothing-inline ::= sum-nothing-nothing-nothing-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-nothing-nothing-nothing-inline)*
 # sum(NOTHING, NOTHING, NOTHING), inline
-sum-nothing-nothing-nothing-inline ::= product-nothing-nothing-nothing-inline (inline-space? ("+" | "-") inline-space? product-nothing-nothing-nothing-inline)*
+sum-nothing-nothing-nothing-inline ::= product-nothing-nothing-nothing-inline (inline-space? "+" inline-space? product-nothing-nothing-nothing-inline | line-space? "-" inline-space? product-nothing-nothing-nothing-inline | inline-new-line spaced-minus inline-space? product-nothing-nothing-nothing-inline)*
 # product(NOTHING, NOTHING, NOTHING), inline
 product-nothing-nothing-nothing-inline ::= unary-nothing-nothing-nothing-inline (inline-space? ("*" | "/" | "%") inline-space? unary-nothing-nothing-nothing-inline)*
 # unary(NOTHING, NOTHING, NOTHING), inline
@@ -574,7 +576,7 @@ bits-and-nothing-record-bare-aggregate-inline ::= shift-nothing-record-bare-aggr
 # shift(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
 shift-nothing-record-bare-aggregate-inline ::= sum-nothing-record-bare-aggregate-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-nothing-record-bare-aggregate-inline)*
 # sum(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
-sum-nothing-record-bare-aggregate-inline ::= product-nothing-record-bare-aggregate-inline (inline-space? ("+" | "-") inline-space? product-nothing-record-bare-aggregate-inline)*
+sum-nothing-record-bare-aggregate-inline ::= product-nothing-record-bare-aggregate-inline (inline-space? "+" inline-space? product-nothing-record-bare-aggregate-inline | line-space? "-" inline-space? product-nothing-record-bare-aggregate-inline | inline-new-line spaced-minus inline-space? product-nothing-record-bare-aggregate-inline)*
 # product(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
 product-nothing-record-bare-aggregate-inline ::= unary-nothing-record-bare-aggregate-inline (inline-space? ("*" | "/" | "%") inline-space? unary-nothing-record-bare-aggregate-inline)*
 # unary(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
@@ -597,7 +599,6 @@ record-nothing-inline ::= record-name-inline inline-space? "{" (inline-space? re
 record-name-inline ::= name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name | capital-name
 # record_field(NOTHING), inline
 record-field-nothing-inline ::= name inline-space? ":" inline-space? full-nothing-inline
-inline-new-line ::= [\t ]* [\n\r] [\t-\n\r ]*
 # call(NOTHING, record(NOTHING), bare_aggregate(NOTHING)), inline
 call-nothing-record-bare-aggregate-inline ::= call-word line-space? arguments-nothing-inline
 # bare_aggregate(NOTHING), inline
@@ -646,7 +647,7 @@ leading-both-single-quoted-record-bare-aggregate-statement-name-single-quoted-in
 # leading_shift(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
 leading-shift-single-quoted-record-bare-aggregate-statement-name-single-quoted-inline ::= leading-sum-single-quoted-record-bare-aggregate-statement-name-single-quoted-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-single-quoted-record-bare-aggregate-inline)*
 # leading_sum(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
-leading-sum-single-quoted-record-bare-aggregate-statement-name-single-quoted-inline ::= leading-product-single-quoted-record-bare-aggregate-statement-name-single-quoted-inline (inline-space? ("+" | "-") inline-space? product-single-quoted-record-bare-aggregate-inline)*
+leading-sum-single-quoted-record-bare-aggregate-statement-name-single-quoted-inline ::= leading-product-single-quoted-record-bare-aggregate-statement-name-single-quoted-inline (inline-space? "+" inline-space? product-single-quoted-record-bare-aggregate-inline | line-space? "-" inline-space? product-single-quoted-record-bare-aggregate-inline | inline-new-line spaced-minus inline-space? product-single-quoted-record-bare-aggregate-inline)*
 # leading_product(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
 leading-product-single-quoted-record-bare-aggregate-statement-name-single-quoted-inline ::= leading-unary-single-quoted-record-bare-aggregate-statement-name-single-quoted-inline (inline-space? ("*" | "/" | "%") inline-space? unary-single-quoted-record-bare-aggregate-inline)*
 # leading_unary(single_quoted, record(single_quoted), bare_aggregate(single_quoted), statement_name, single_quoted), inline
@@ -823,7 +824,7 @@ bits-and-double-quoted-nothing-nothing-inline ::= shift-double-quoted-nothing-no
 # shift(double_quoted, NOTHING, NOTHING), inline
 shift-double-quoted-nothing-nothing-inline ::= sum-double-quoted-nothing-nothing-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-double-quoted-nothing-nothing-inline)*
 # sum(double_quoted, NOTHING, NOTHING), inline
-sum-double-quoted-nothing-nothing-inline ::= product-double-quoted-nothing-nothing-inline (inline-space? ("+" | "-") inline-space? product-double-quoted-nothing-nothing-inline)*
+sum-double-quoted-nothing-nothing-inline ::= product-double-quoted-nothing-nothing-inline (inline-space? "+" inline-space? product-double-quoted-nothing-nothing-inline | line-space? "-" inline-space? product-double-quoted-nothing-nothing-inline | inline-new-line spaced-minus inline-space? product-double-quoted-nothing-nothing-inline)*
 # product(double_quoted, NOTHING, NOTHING), inline
 product-double-quoted-nothing-nothing-inline ::= unary-double-quoted-nothing-nothing-inline (inline-space? ("*" | "/" | "%") inline-space? unary-double-quoted-nothing-nothing-inline)*
 # unary(double_quoted, NOTHING, NOTHING), inline
@@ -847,7 +848,7 @@ bits-and-double-quoted-record-bare-aggregate-inline ::= shift-double-quoted-reco
 # shift(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
 shift-double-quoted-record-bare-aggregate-inline ::= sum-double-quoted-record-bare-aggregate-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-double-quoted-record-bare-aggregate-inline)*
 # sum(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
-sum-double-quoted-record-bare-aggregate-inline ::= product-double-quoted-record-bare-aggregate-inline (inline-space? ("+" | "-") inline-space? product-double-quoted-record-bare-aggregate-inline)*
+sum-double-quoted-record-bare-aggregate-inline ::= product-double-quoted-record-bare-aggregate-inline (inline-space? "+" inline-space? product-double-quoted-record-bare-aggregate-inline | line-space? "-" inline-space? product-double-quoted-record-bare-aggregate-inline | inline-new-line spaced-minus inline-space? product-double-quoted-record-bare-aggregate-inline)*
 # product(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
 product-double-quoted-record-bare-aggregate-inline ::= unary-double-quoted-record-bare-aggregate-inline (inline-space? ("*" | "/" | "%") inline-space? unary-double-quoted-record-bare-aggregate-inline)*
 # unary(double_quoted, record(double_quoted), bare_aggregate(double_quoted)), inline
@@ -889,7 +890,7 @@ bits-and-quoted-in-hole-nothing-nothing-inline ::= shift-quoted-in-hole-nothing-
 # shift(quoted_in_hole, NOTHING, NOTHING), inline
 shift-quoted-in-hole-nothing-nothing-inline ::= sum-quoted-in-hole-nothing-nothing-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-quoted-in-hole-nothing-nothing-inline)*
 # sum(quoted_in_hole, NOTHING, NOTHING), inline
-sum-quoted-in-hole-nothing-nothing-inline ::= product-quoted-in-hole-nothing-nothing-inline (inline-space? ("+" | "-") inline-space? product-quoted-in-hole-nothing-nothing-inline)*
+sum-quoted-in-hole-nothing-nothing-inline ::= product-quoted-in-hole-nothing-nothing-inline (inline-space? "+" inline-space? product-quoted-in-hole-nothing-nothing-inline | line-space? "-" inline-space? product-quoted-in-hole-nothing-nothing-inline | inline-new-line spaced-minus inline-space? product-quoted-in-hole-nothing-nothing-inline)*
 # product(quoted_in_hole, NOTHING, NOTHING), inline
 product-quoted-in-hole-nothing-nothing-inline ::= unary-quoted-in-hole-nothing-nothing-inline (inline-space? ("*" | "/" | "%") inline-space? unary-quoted-in-hole-nothing-nothing-inline)*
 # unary(quoted_in_hole, NOTHING, NOTHING), inline
@@ -934,7 +935,7 @@ bits-and-quoted-in-hole-record-bare-aggregate-inline ::= shift-quoted-in-hole-re
 # shift(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
 shift-quoted-in-hole-record-bare-aggregate-inline ::= sum-quoted-in-hole-record-bare-aggregate-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-quoted-in-hole-record-bare-aggregate-inline)*
 # sum(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
-sum-quoted-in-hole-record-bare-aggregate-inline ::= product-quoted-in-hole-record-bare-aggregate-inline (inline-space? ("+" | "-") inline-space? product-quoted-in-hole-record-bare-aggregate-inline)*
+sum-quoted-in-hole-record-bare-aggregate-inline ::= product-quoted-in-hole-record-bare-aggregate-inline (inline-space? "+" inline-space? product-quoted-in-hole-record-bare-aggregate-inline | line-space? "-" inline-space? product-quoted-in-hole-record-bare-aggregate-inline | inline-new-line spaced-minus inline-space? product-quoted-in-hole-record-bare-aggregate-inline)*
 # product(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
 product-quoted-in-hole-record-bare-aggregate-inline ::= unary-quoted-in-hole-record-bare-aggregate-inline (inline-space? ("*" | "/" | "%") inline-space? unary-quoted-in-hole-record-bare-aggregate-inline)*
 # unary(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole)), inline
@@ -1002,7 +1003,7 @@ leading-both-double-quoted-record-bare-aggregate-statement-name-double-quoted-in
 # leading_shift(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
 leading-shift-double-quoted-record-bare-aggregate-statement-name-double-quoted-inline ::= leading-sum-double-quoted-record-bare-aggregate-statement-name-double-quoted-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-double-quoted-record-bare-aggregate-inline)*
 # leading_sum(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
-leading-sum-double-quoted-record-bare-aggregate-statement-name-double-quoted-inline ::= leading-product-double-quoted-record-bare-aggregate-statement-name-double-quoted-inline (inline-space? ("+" | "-") inline-space? product-double-quoted-record-bare-aggregate-inline)*
+leading-sum-double-quoted-record-bare-aggregate-statement-name-double-quoted-inline ::= leading-product-double-quoted-record-bare-aggregate-statement-name-double-quoted-inline (inline-space? "+" inline-space? product-double-quoted-record-bare-aggregate-inline | line-space? "-" inline-space? product-double-quoted-record-bare-aggregate-inline | inline-new-line spaced-minus inline-space? product-double-quoted-record-bare-aggregate-inline)*
 # leading_product(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
 leading-product-double-quoted-record-bare-aggregate-statement-name-double-quoted-inline ::= leading-unary-double-quoted-record-bare-aggregate-statement-name-double-quoted-inline (inline-space? ("*" | "/" | "%") inline-space? unary-double-quoted-record-bare-aggregate-inline)*
 # leading_unary(double_quoted, record(double_quoted), bare_aggregate(double_quoted), statement_name, double_quoted), inline
@@ -1158,7 +1159,7 @@ leading-both-single-quoted-nothing-nothing-statement-name-single-quoted-inline :
 # leading_shift(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
 leading-shift-single-quoted-nothing-nothing-statement-name-single-quoted-inline ::= leading-sum-single-quoted-nothing-nothing-statement-name-single-quoted-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-single-quoted-nothing-nothing-inline)*
 # leading_sum(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
-leading-sum-single-quoted-nothing-nothing-statement-name-single-quoted-inline ::= leading-product-single-quoted-nothing-nothing-statement-name-single-quoted-inline (inline-space? ("+" | "-") inline-space? product-single-quoted-nothing-nothing-inline)*
+leading-sum-single-quoted-nothing-nothing-statement-name-single-quoted-inline ::= leading-product-single-quoted-nothing-nothing-statement-name-single-quoted-inline (inline-space? "+" inline-space? product-single-quoted-nothing-nothing-inline | line-space? "-" inline-space? product-single-quoted-nothing-nothing-inline | inline-new-line spaced-minus inline-space? product-single-quoted-nothing-nothing-inline)*
 # leading_product(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
 leading-product-single-quoted-nothing-nothing-statement-name-single-quoted-inline ::= leading-unary-single-quoted-nothing-nothing-statement-name-single-quoted-inline (inline-space? ("*" | "/" | "%") inline-space? unary-single-quoted-nothing-nothing-inline)*
 # leading_unary(single_quoted, NOTHING, NOTHING, statement_name, single_quoted), inline
@@ -1188,7 +1189,7 @@ leading-both-double-quoted-nothing-nothing-statement-name-double-quoted-inline :
 # leading_shift(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
 leading-shift-double-quoted-nothing-nothing-statement-name-double-quoted-inline ::= leading-sum-double-quoted-nothing-nothing-statement-name-double-quoted-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-double-quoted-nothing-nothing-inline)*
 # leading_sum(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
-leading-sum-double-quoted-nothing-nothing-statement-name-double-quoted-inline ::= leading-product-double-quoted-nothing-nothing-statement-name-double-quoted-inline (inline-space? ("+" | "-") inline-space? product-double-quoted-nothing-nothing-inline)*
+leading-sum-double-quoted-nothing-nothing-statement-name-double-quoted-inline ::= leading-product-double-quoted-nothing-nothing-statement-name-double-quoted-inline (inline-space? "+" inline-space? product-double-quoted-nothing-nothing-inline | line-space? "-" inline-space? product-double-quoted-nothing-nothing-inline | inline-new-line spaced-minus inline-space? product-double-quoted-nothing-nothing-inline)*
 # leading_product(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
 leading-product-double-quoted-nothing-nothing-statement-name-double-quoted-inline ::= leading-unary-double-quoted-nothing-nothing-statement-name-double-quoted-inline (inline-space? ("*" | "/" | "%") inline-space? unary-double-quoted-nothing-nothing-inline)*
 # leading_unary(double_quoted, NOTHING, NOTHING, statement_name, double_quoted), inline
@@ -1266,7 +1267,7 @@ bits-and-view-text-nothing-nothing-inline ::= shift-view-text-nothing-nothing-in
 # shift(view_text, NOTHING, NOTHING), inline
 shift-view-text-nothing-nothing-inline ::= sum-view-text-nothing-nothing-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-view-text-nothing-nothing-inline)*
 # sum(view_text, NOTHING, NOTHING), inline
-sum-view-text-nothing-nothing-inline ::= product-view-text-nothing-nothing-inline (inline-space? ("+" | "-") inline-space? product-view-text-nothing-nothing-inline)*
+sum-view-text-nothing-nothing-inline ::= product-view-text-nothing-nothing-inline (inline-space? "+" inline-space? product-view-text-nothing-nothing-inline | line-space? "-" inline-space? product-view-text-nothing-nothing-inline | inline-new-line spaced-minus inline-space? product-view-text-nothing-nothing-inline)*
 # product(view_text, NOTHING, NOTHING), inline
 product-view-text-nothing-nothing-inline ::= unary-view-text-nothing-nothing-inline (inline-space? ("*" | "/" | "%") inline-space? unary-view-text-nothing-nothing-inline)*
 # unary(view_text, NOTHING, NOTHING), inline
@@ -1311,7 +1312,7 @@ bits-and-view-text-record-bare-aggregate-inline ::= shift-view-text-record-bare-
 # shift(view_text, record(view_text), bare_aggregate(view_text)), inline
 shift-view-text-record-bare-aggregate-inline ::= sum-view-text-record-bare-aggregate-inline (inline-space? ("<<" inline-space | ">>" inline-space?) sum-view-text-record-bare-aggregate-inline)*
 # sum(view_text, record(view_text), bare_aggregate(view_text)), inline
-sum-view-text-record-bare-aggregate-inline ::= product-view-text-record-bare-aggregate-inline (inline-space? ("+" | "-") inline-space? product-view-text-record-bare-aggregate-inline)*
+sum-view-text-record-bare-aggregate-inline ::= product-view-text-record-bare-aggregate-inline (inline-space? "+" inline-space? product-view-text-record-bare-aggregate-inline | line-space? "-" inline-space? product-view-text-record-bare-aggregate-inline | inline-new-line spaced-minus inline-space? product-view-text-record-bare-aggregate-inline)*
 # product(view_text, record(view_text), bare_aggregate(view_text)), inline
 product-view-text-record-bare-aggregate-inline ::= unary-view-text-record-bare-aggregate-inline (inline-space? ("*" | "/" | "%") inline-space? unary-view-text-record-bare-aggregate-inline)*
 # unary(view_text, record(view_text), bare_aggregate(view_text)), inline

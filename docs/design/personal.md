@@ -26,6 +26,7 @@ effect answer(id: Id, reply: Text) for support {
 - Each declaration says its own purpose, so a pure that reads the field says it, and an effect that calls the pure says nothing for it: the use is the pure's. A screen reads a field through a view, whose purpose is its use.
 - A purpose follows a value into a tuple, a map, an `Option`, and a `let`, and into the choice of what is sent: a service asked only when `p.note == "ill"` is told the note, and the call says a purpose the note is kept for.
 - `forget`, `skelpy person`, a test, a migration, and an invariant are not uses: they are the person's rights, the program's checks, and the program kept as it is.
+- A step of a `migrate` says which fields of the rows it reads were a person's, `personal note of owner: Text`, and is held to what an effect is: what it makes from one goes into a personal field of the same person. A value read from the log is marked as the program says it is, so a row a migration made is sealed, shown, and forgotten as any other.
 
 ## Retention
 

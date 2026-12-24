@@ -2854,6 +2854,17 @@ impl Parser {
                 _ => String::new(),
             };
             let Some(p) = prec(&text).filter(|p| *p >= min) else { break };
+            // `-3` on a line of its own reads as a value and would be taken from the line before.
+            if text == "-" && !self.on_line() {
+                let next = &self.peek_at(1).span;
+                if next.line == op.span.line && next.col == op.span.col + 1 {
+                    return fail_help(
+                        &op.span,
+                        "a line that starts with a minus goes on from the line before",
+                        "write a space after it to go on, `- 3`, or parentheses for a value of its own, `(-3)`",
+                    );
+                }
+            }
             self.i += if shifts { 2 } else { 1 };
             let right = self.bin(p + 1)?;
             left = holding(op.span, ExprKind::Binop { op: text, a: Box::new(left), b: Box::new(right) })?;
