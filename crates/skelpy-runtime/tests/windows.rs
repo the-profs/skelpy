@@ -506,36 +506,27 @@ fn a_row_put_first_in_a_window_of_a_thousand_rows_sends_as_many_bytes_as_in_one_
     assert!(sizes[1] < 1024, "{} bytes", sizes[1]);
 }
 
-// The least time of a run of `times` calls, of five runs: what the machine's other work leaves out.
-fn time<T>(times: u32, mut body: impl FnMut() -> T) -> std::time::Duration {
-    std::hint::black_box(body());
-    (0..5)
-        .map(|_| {
-            let started = std::time::Instant::now();
-            for _ in 0..times {
-                std::hint::black_box(body());
-            }
-            started.elapsed() / times
-        })
-        .min()
-        .unwrap_or_default()
-}
-
 // A commit of one row costs a window of 1000 rows less than ten times one of 100: the rows its view showed before are
-// taken as they were, and its delta compares them where they are.
+// taken as they were, and its delta compares them where they are. The two are measured in turn, so what else the machine
+// does slows both, and the least time of each is what that work leaves out.
 #[test]
 fn a_commit_and_its_patch_to_a_window_of_a_thousand_rows_cost_less_than_ten_of_one_of_a_hundred() {
-    let mut measured = Vec::new();
-    for limit in [100, 1000] {
-        let mut world = filled(limit, 3000);
-        let mut n = 10_000;
-        measured.push(time(30, || {
-            n += 1;
-            assert!(world.call("add", "anna", vec![Value::Int(n)], None).ok());
-            world.snapshot("anna", false).expect("a patch")
-        }));
+    const CALLS: u32 = 10;
+    let mut worlds = [100, 1000].map(|limit| filled(limit, 3000));
+    let mut least = [std::time::Duration::MAX; 2];
+    let mut n = 10_000;
+    for _ in 0..15 {
+        for (world, least) in worlds.iter_mut().zip(&mut least) {
+            let started = std::time::Instant::now();
+            for _ in 0..CALLS {
+                n += 1;
+                assert!(world.call("add", "anna", vec![Value::Int(n)], None).ok());
+                std::hint::black_box(world.snapshot("anna", false).expect("a patch"));
+            }
+            *least = (*least).min(started.elapsed() / CALLS);
+        }
     }
-    assert!(measured[1] < measured[0] * 10, "1000 rows {:?}, 100 rows {:?}", measured[1], measured[0]);
+    assert!(least[1] < least[0] * 10, "1000 rows {:?}, 100 rows {:?}", least[1], least[0]);
 }
 
 // A window that connects again on a new socket holds what it drew and is sent what changed since: of a flow the server
