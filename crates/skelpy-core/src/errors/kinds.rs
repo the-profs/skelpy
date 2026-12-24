@@ -10,9 +10,15 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("keyword", r"is a word of the language, and not a name|^\S+ is a kind of the language, and no ", None),
     (
         "kind-unknown",
-        r"^nothing says what \S+ holds: |^\S+ says what it holds, \S+\[\.\.\.\]$|^a query of \S+ names the kind of its rows, |^a Map says the kind of its keys and of its values$|^\S+ holds one kind, |^\S+ holds no other kind, and is written alone$",
+        r"^nothing says what \S+ holds: |^\S+ says what it holds, \S+\[\.\.\.\]$|^a query of \S+ names the kind of its rows, |^a Map says the kind of its keys and of its values$|^a Result says the kind it holds |^\S+ holds one kind, |^\S+ holds no other kind, and is written alone$",
         None,
     ),
+    (
+        "missing-case",
+        r"^this match has no case for |^a match of .+ says what to do with any other value$|^no value (is left for|reaches) |^the cases of (a|this) match are | is not a case of |^a match has a case for each value$| in a case$|^\S+ is named in a part of a case |^a case takes a |, and a case takes a shape$| takes a tuple of \d+, and this is ",
+        None,
+    ),
+    ("question-mark", r"^\? (ends|asks) |^this \? may end |^or_err makes a Result of |^default is ", None),
     (
         "domain",
         r" are kept in the domains of | is the roots of domains, | works in the domain of \S+, and reads no other row | is kept in domains, each with its node| is a row of the domain of a row of | is the domain the effect works in, | names a row of \S+, and is an Id$| is not a collection of the roots of a domain$|, and a domain is one root with the rows of it$|^the roots of a domain are kept in one collection|, and the compiler adds it$|^\S+ is of itself$|^\S+ is of \S+, which is not a record$|^an organisation keeps its rows together already|^an effect works in one domain",
@@ -137,7 +143,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("no-field", r" has no field |^\(.+\) has no \d+$|^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",
-        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$|^if expression needs else$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|is named twice$|^\S+ is a part of \(.+\) here$",
+        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|is named twice$|^\S+ is a part of \(.+\) here$",
         Some(r"^expected a List, found "),
     ),
     (
@@ -158,7 +164,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
         "wrong-kind",
-        r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, | is one value, and is written whole$| is a set, whose values have none of their own$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^money cannot be divided$| gives no result$",
+        r", found |^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, | is one value, and is written whole$| is a set, whose values have none of their own$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^money cannot be divided$| gives no result$",
         None,
     ),
 ];

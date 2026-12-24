@@ -68,6 +68,7 @@ pub const KEYWORDS: &[&str] = &[
     "flow",
     "if",
     "else",
+    "match",
     "for",
     "in",
     "preview",

@@ -184,6 +184,8 @@ pub(crate) fn kind(value: &Value) -> &'static str {
         Value::Id(_) => "id",
         Value::None => "none",
         Value::Some(_) => "some",
+        Value::Ok(_) => "ok",
+        Value::Err(_) => "err",
         Value::Personal(_) => "personal",
         Value::Locked { .. } => "locked",
         Value::Forgotten => "forgotten",

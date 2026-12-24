@@ -8,7 +8,7 @@ use super::program::Program;
 use super::walk::{conjuncts, free_names, inner_uis, walk_expr};
 use crate::bounds::NESTED_ROWS_MOST;
 use crate::errors::{Result, fail, fail_help};
-use crate::syntax::ast::{El, Expr, ExprKind, Flow, Pattern, Ui, UiKind};
+use crate::syntax::ast::{El, Expr, ExprKind, Flow, Ui, UiKind};
 use crate::syntax::show::show_expr;
 use crate::value::Value;
 use crate::wire::expr_value;
@@ -143,8 +143,8 @@ impl<'u> Draws<'u> {
                 }
                 UiKind::If { cond, then, els } => {
                     for part in conjuncts(cond) {
-                        if let ExprKind::Is { pattern: Pattern::Some(name), .. } = &part.kind
-                            && !name.is_empty()
+                        if let ExprKind::Is { pattern, .. } = &part.kind
+                            && let Some(name) = pattern.named()
                         {
                             inside.push(Binder::Around(Around::Found { name, cond: part }));
                         }
@@ -344,7 +344,9 @@ fn check_scrolls(ui: &[Ui], draws: &Draws) -> Result<()> {
                 UiKind::For { head, .. } => inside.push(&head.item),
                 UiKind::If { cond, then, els } => {
                     for part in conjuncts(cond) {
-                        if let ExprKind::Is { pattern: Pattern::Some(name), .. } = &part.kind {
+                        if let ExprKind::Is { pattern, .. } = &part.kind
+                            && let Some(name) = pattern.named()
+                        {
                             inside.push(name);
                         }
                     }

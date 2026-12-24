@@ -9,7 +9,7 @@
 //! their names; only a `let` may take the place of a local that can be seen (`names.rs`).
 
 use super::walk::{children_mut, inner_blocks_mut, stmt_exprs_mut};
-use crate::syntax::ast::{Expr, ExprKind, Item, ItemKind, Param, Pattern, Stmt, StmtKind};
+use crate::syntax::ast::{Expr, ExprKind, Item, ItemKind, Param, Stmt, StmtKind};
 use crate::syntax::show::AGAIN;
 use std::collections::HashMap;
 
@@ -109,11 +109,19 @@ impl Locals {
             // A test that guards nothing holds its name for nothing, and binds it all the same.
             ExprKind::Is { a, pattern } => {
                 self.expr(a);
-                if let Pattern::Some(name) = pattern
-                    && !name.is_empty()
-                {
+                if let Some(name) = pattern.named_mut() {
                     self.inner(|locals| locals.bind(name));
                 }
+            }
+            ExprKind::Match(one) => {
+                let one = &mut **one;
+                self.expr(&mut one.of);
+                self.inner(|locals| {
+                    if let Some(held) = &mut one.held {
+                        locals.bind(held);
+                    }
+                    locals.expr(&mut one.body);
+                });
             }
             ExprKind::Fold { list, init, acc, item, body } => {
                 self.expr(list);
@@ -153,9 +161,9 @@ impl Locals {
                 self.cond(a);
                 self.cond(b);
             }
-            ExprKind::Is { a, pattern: Pattern::Some(name) } if !name.is_empty() => {
+            ExprKind::Is { a, pattern } if pattern.named().is_some() => {
                 self.expr(a);
-                self.bind(name);
+                self.bind(pattern.named_mut().expect("a name"));
             }
             _ => self.expr(e),
         }

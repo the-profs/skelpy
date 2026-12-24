@@ -4,7 +4,7 @@
 //! values when it has some, which the window keeps for it.
 
 use crate::check::draws::{Draw, Draws};
-use crate::syntax::ast::{Action, Attr, El, Expr, ExprKind, ModelKind, Part, Pattern, Ui, UiKind, Unop};
+use crate::syntax::ast::{Action, Attr, El, Expr, ExprKind, Match, ModelKind, Part, Pattern, Ui, UiKind, Unop};
 use crate::value::{Rec, Value, codec, hex};
 use std::sync::Arc;
 
@@ -265,11 +265,25 @@ pub fn expr_value(e: &Expr) -> Value {
         ExprKind::Index { a, i } => node("index", vec![("a", expr_value(a)), ("i", expr_value(i))]),
         ExprKind::None => node("none", Vec::new()),
         ExprKind::Some(value) => node("some", vec![("value", expr_value(value))]),
+        ExprKind::Ok(value) => node("ok", vec![("value", expr_value(value))]),
+        ExprKind::Err(value) => node("err", vec![("value", expr_value(value))]),
+        ExprKind::Try(value) => node("try", vec![("value", expr_value(value))]),
+        ExprKind::Match(it) => {
+            let mut fields = vec![("of", expr_value(&it.of)), ("body", expr_value(&it.body))];
+            if let Some(held) = &it.held {
+                fields.push(("held", text(held)));
+            }
+            node("match", fields)
+        }
+        ExprKind::Unmatched => node("unmatched", Vec::new()),
         ExprKind::Is { a, pattern } => {
             let (pat, name) = match pattern {
                 Pattern::None => ("none", ""),
                 Pattern::Some(name) => ("some", name.as_str()),
                 Pattern::Tag(name) => ("tag", name.as_str()),
+                Pattern::Ok(name) => ("ok", name.as_str()),
+                Pattern::Err(name) => ("err", name.as_str()),
+                Pattern::Held(name) => ("held", name.as_str()),
             };
             node("is", vec![("a", expr_value(a)), ("pat", text(pat)), ("name", text(name))])
         }
@@ -378,11 +392,28 @@ pub fn expr_of(v: &Value) -> Expr {
         "currency" => ExprKind::Currency { a: boxed("a"), cur: text_at("cur", "EUR") },
         "none" => ExprKind::None,
         "some" => ExprKind::Some(boxed("value")),
+        "ok" => ExprKind::Ok(boxed("value")),
+        "err" => ExprKind::Err(boxed("value")),
+        "try" => ExprKind::Try(boxed("value")),
+        // Its cases are for the checker alone.
+        "match" => ExprKind::Match(Box::new(Match {
+            of: expr_of(v.field("of").unwrap_or(&Value::None)),
+            held: match v.field("held") {
+                Some(Value::Text(held)) => Some(held.to_string()),
+                _ => None,
+            },
+            cases: Vec::new(),
+            body: expr_of(v.field("body").unwrap_or(&Value::None)),
+        })),
+        "unmatched" => ExprKind::Unmatched,
         "is" => {
             let name = text_at("name", "");
             let pattern = match text_at("pat", "none").as_str() {
                 "some" => Pattern::Some(name),
                 "tag" => Pattern::Tag(name),
+                "ok" => Pattern::Ok(name),
+                "err" => Pattern::Err(name),
+                "held" => Pattern::Held(name),
                 _ => Pattern::None,
             };
             ExprKind::Is { a: boxed("a"), pattern }

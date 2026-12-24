@@ -24,6 +24,7 @@ pub fn kind(name: &str) -> Option<&'static str> {
         "Dict" | "Dictionary" | "HashMap" | "BTreeMap" | "map" | "dict" => "Map",
         "HashSet" | "BTreeSet" | "set" => "Set",
         "Optional" | "Maybe" | "Nullable" | "option" => "Option",
+        "Either" | "result" => "Result",
         "DateTime" | "Datetime" | "Timestamp" | "Instant" => "Time",
         "LocalDate" | "date" => "Date",
         "ZonedDateTime" => "Zoned",
@@ -58,7 +59,7 @@ pub fn method(name: &str) -> Option<&'static str> {
         "any" | "some" | "every" | "all" => "count(xs) { x in x > 1 } > 0",
         "push" | "append" | "add" | "concat" => "xs + [x], or rows <- append(rows, row)",
         "get" => "xs[at] is an Option of what is there",
-        "unwrap" | "unwrap_or" | "or" | "expect" => "if x is some(found) { found } else { 0 }",
+        "unwrap" | "unwrap_or" | "or" | "expect" => "x.default(0) is what it holds, or 0 when it holds nothing",
         "to_string" | "toString" | "str" | "format" => "a text shows a value in a hole: \"{x}\"",
         "to_upper" | "toUpperCase" | "to_uppercase" => "text.upper()",
         "to_lower" | "toLowerCase" | "to_lowercase" => "text.lower()",
@@ -81,8 +82,7 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
         ("+" | "-" | "*" | "/" | "%", "=", _) | ("+", "+", _) => {
             "a shared value is written again whole, n <- n + 1, and a value of the screen, n = n + 1"
         }
-        (_, "?", "?") => "what may be missing is tested: if a is some(found) { found } else { 0 }",
-        (_, "?", ".") => "a field of what may be missing is an Option of it: rows[id].name is some(name)",
+        ("?", "?", _) => "what may be missing has a value to take its place: a.default(0)",
         (_, "?", _) => "one of two values is an if: if a { 1 } else { 2 }",
         (_, "=", ">") | (_, "->", _) => "a block names each value before `in`: map(xs) { x in x + 1 }",
         (_, "#", _) => "a comment starts with //",
@@ -94,10 +94,12 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
         (_, "struct" | "class" | "interface" | "type" | "trait", _) => "record Order { id: Id, total: Int }",
         (_, "while" | "loop", _) => "a loop ends with the list it walks: for row in rows limit 20 { ... }",
         (_, "elif" | "elsif" | "elseif", _) => "if a { 1 } else if b { 2 } else { 3 }",
-        (_, "switch" | "case", _) => "if state is Open { 1 } else if state is Closed { 2 } else { 3 }",
+        ("switch", _, _) | (_, "switch" | "case", _) => "match state { Open -> 1, Closed -> 2 }",
         (_, "var" | "const" | "mut", _) => "let total = 1 names a value, and shared total = 1 one of the state",
         (_, "return", _) => "the last line of an effect is what it gives, and a pure is one expression",
-        (_, "throw" | "raise", _) => "reject \"why\" ends an effect, and changes nothing",
+        (_, "throw" | "raise" | "try" | "catch", _) => {
+            "reject \"why\" ends an effect, and changes nothing, and a pure gives a Result, ok(value) or err(why)"
+        }
         (_, "async" | "await", _) => "a call waits by itself, and says nothing of it",
         (number, digits, _) if digits.starts_with('_') && number.ends_with(|c: char| c.is_ascii_digit()) => {
             "each _ of a number is between two digits, 1_000"
@@ -129,7 +131,8 @@ mod tests {
             ("pure f(a: Bool) -> Bool { !a }", "not a"),
             ("shared n = 0\neffect f() {\n  allow anyone\n  n += 1\n}", "n <- n + 1"),
             ("pure f(a: Bool) -> Int { a ? 1 : 2 }", "if a { 1 } else { 2 }"),
-            ("pure f(a: Option[Int]) -> Int { a ?? 1 }", "is some(found)"),
+            ("pure f(a: Option[Int]) -> Int { a ?? 1 }", "a.default(0)"),
+            ("enum S { A, B }\npure f(a: S) -> Int { switch a { A -> 1 } }", "match state {"),
             ("pure f(xs: List[Int]) -> List[Int] { map(xs) { x -> x + 1 } }", "{ x in x + 1 }"),
             ("# a\nshared a = 1", "//"),
             ("shared a = 'tea'", "double quotes"),
@@ -141,7 +144,7 @@ mod tests {
             ("shared a: String = \"\"", "Text"),
             ("pure f(a: Int) -> Option[Int] { if a > 1 { null } else { some(a) } }", "none"),
             ("pure f(xs: List[Int]) -> Int { xs.len() }", "xs.length()"),
-            ("pure f(a: Option[Int]) -> Int { a.unwrap() }", "is some(found)"),
+            ("pure f(a: Option[Int]) -> Int { a.unwrap() }", "x.default(0)"),
             ("pure f(a: Int) -> Text { \"n \" + a }", "\"n {a}\""),
             ("pure f(a: Money[eur]) -> Money[eur] { a / 2 }", "split"),
         ] {

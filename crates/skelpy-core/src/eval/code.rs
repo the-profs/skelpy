@@ -4,7 +4,7 @@
 //! one place, so nothing is copied only to be read. The names a function does not make, the shared state and what the
 //! server or the window gives, it reads by their names (`Names`).
 
-use super::build::{Builder, small};
+use super::build::{Builder, Whole, small};
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
 use super::{Read, Site, Totalled};
@@ -37,6 +37,10 @@ pub(crate) enum Shape {
     None,
     /// Some.
     Some,
+    /// Ok.
+    Ok,
+    /// Err.
+    Err,
     /// The tag of the name.
     Tag(u32),
 }
@@ -66,12 +70,18 @@ pub(crate) enum Op {
     Related { dst: u16, at: u32, first: u16 },
     /// `some(value)`.
     Some { dst: u16, src: Src },
+    /// `ok(value)`.
+    Ok { dst: u16, src: Src },
+    /// `err(value)`.
+    Err { dst: u16, src: Src },
     /// Whether a value is of a shape.
     Is { dst: u16, src: Src, shape: Shape },
     /// On at the place when a value is not of a shape.
     UnlessIs { src: Src, shape: Shape, to: u32 },
-    /// What a value that is some holds, to a place; on at `to` when it is not.
+    /// What a value that is some, or ok, holds, to a place; on at `to` when it is not, with the value where it was.
     BindSome { dst: u16, src: Src, to: u32 },
+    /// The mistake a value that is err holds, to a place; on at `to` when it is not.
+    BindErr { dst: u16, src: Src, to: u32 },
     /// What a list or a map has at a key, to a place; on at `to` when it has nothing there: `rows[id] is some(row)`,
     /// which makes no `Option`.
     BindAt { dst: u16, held: Src, key: Src, to: u32 },
@@ -121,6 +131,10 @@ pub(crate) enum Op {
     End,
     /// The value a function gives, and its end.
     Return(Src),
+    /// The value a `?` ends an effect with.
+    Gave(Src),
+    /// So many of the innermost walks, and of the maps being gathered, left before their end.
+    Leave { walks: u16, gathers: u16 },
     /// Stops with the text.
     Fail(u32),
     /// A query of a database, of the database and the parameters in places one after another.
@@ -274,6 +288,8 @@ pub struct Code {
     global_at: HashMap<Arc<str>, u32>,
     // The names of the messages of the program, which a call of one of them may be of.
     pub(super) messages: HashSet<String>,
+    // The tags of the program, which are read as the constants they are; none when they are not known.
+    pub(super) tags: HashSet<String>,
     pub(crate) fields: Vec<FieldCode>,
     pub(crate) interps: Vec<Vec<Piece>>,
     pub(crate) phrases: Vec<PhraseCode>,
@@ -295,11 +311,12 @@ impl Code {
     #[must_use]
     pub fn new(prog: &Program) -> Code {
         let pures: Vec<&crate::syntax::ast::Pure> = prog.pures.keys().filter_map(|name| prog.pure(name)).collect();
-        Code::of_pures(
+        Code::made(
             pures
                 .iter()
                 .map(|pure| (pure.name.as_str(), pure.params.iter().map(|p| p.name.as_str()).collect(), &pure.body)),
             prog.messages.keys().map(str::to_string).collect(),
+            prog.tags.keys().map(str::to_string).collect(),
         )
     }
 
@@ -309,6 +326,14 @@ impl Code {
     pub fn of_pures<'p>(
         pures: impl IntoIterator<Item = (&'p str, Vec<&'p str>, &'p Expr)>,
         messages: HashSet<String>,
+    ) -> Code {
+        Code::made(pures, messages, HashSet::new())
+    }
+
+    fn made<'p>(
+        pures: impl IntoIterator<Item = (&'p str, Vec<&'p str>, &'p Expr)>,
+        messages: HashSet<String>,
+        tags: HashSet<String>,
     ) -> Code {
         let mut code = Code {
             serial: SERIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -322,6 +347,7 @@ impl Code {
             globals: Vec::new(),
             global_at: HashMap::new(),
             messages,
+            tags,
             fields: Vec::new(),
             interps: Vec::new(),
             phrases: Vec::new(),
@@ -343,7 +369,7 @@ impl Code {
             }
         }
         for (at, (_, params, body)) in pures.iter().enumerate() {
-            code.funcs[at] = Builder::compile(&mut code, params, body, false);
+            code.funcs[at] = Builder::compile(&mut code, params, body, Whole::Pure);
         }
         code
     }
@@ -374,7 +400,7 @@ impl Code {
 
     /// An expression as a function of the names given, in their order: its value.
     pub fn add(&mut self, expr: &Expr, params: &[&str]) -> usize {
-        let func = Builder::compile(self, params, expr, false);
+        let func = Builder::compile(self, params, expr, Whole::Value);
         self.funcs.push(func);
         self.funcs.len() - 1
     }
@@ -382,7 +408,7 @@ impl Code {
     /// A condition as a function of the names given: its value, and the names it binds when it holds, `rows[id] is
     /// some(row) and row.n > 3` binds `row`, for the block it guards.
     pub fn add_bound(&mut self, expr: &Expr, params: &[&str]) -> usize {
-        let func = Builder::compile(self, params, expr, true);
+        let func = Builder::compile(self, params, expr, Whole::Bound);
         self.funcs.push(func);
         self.funcs.len() - 1
     }

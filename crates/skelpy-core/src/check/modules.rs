@@ -9,7 +9,7 @@ use crate::errors::suggest::slip;
 use crate::errors::{CompileError, Replace, Result, Span};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    Action, Alias, Expr, ExprKind, Item, ItemKind, Param, Pattern, SType, Stmt, StmtKind, TextsRead, Ui, UiKind,
+    self, Action, Alias, Expr, ExprKind, Item, ItemKind, Param, Pattern, SType, Stmt, StmtKind, TextsRead, Ui, UiKind,
 };
 use crate::syntax::parser::item_kind;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -960,6 +960,21 @@ impl Resolver<'_> {
         }
     }
 
+    // The tags and the records the cases of a `match` name.
+    fn cases(&mut self, cases: &mut [ast::Case]) {
+        fn shape(resolver: &mut Resolver, one: &mut ast::Shape) {
+            if let ast::ShapeKind::Tag(name) | ast::ShapeKind::Record(name, _) = &mut one.kind {
+                *name = resolver.reference(&name.clone(), &one.span);
+            }
+            for part in one.parts_mut() {
+                shape(resolver, part);
+            }
+        }
+        for case in cases {
+            shape(self, &mut case.shape);
+        }
+    }
+
     // A statement, with each name resolved: the names it holds here, its expressions, and its blocks.
     fn stmt(&mut self, s: &mut Stmt) {
         let span = s.span.clone();
@@ -968,6 +983,15 @@ impl Resolver<'_> {
                 let root = path.root.clone();
                 self.owned(&root, &path.span.clone());
                 path.root = self.plain(&root);
+            }
+            StmtKind::Cases { cases, .. } => self.cases(cases),
+            // `ok(id)` on a line is a value, the result of the effect.
+            StmtKind::Call { name, args, as_: None, in_: None }
+                if matches!(name.as_str(), "ok" | "err") && !self.names.has(name) =>
+            {
+                let call =
+                    ExprKind::Call { name: std::mem::take(name), args: std::mem::take(args), as_: None, in_: None };
+                s.kind = StmtKind::Result(Expr::new(span.clone(), call));
             }
             StmtKind::Call { name, args, as_, in_ } => {
                 // `db.query(...)` on a line is a value, the result of the effect: only a module makes a dotted call.
@@ -1100,6 +1124,21 @@ impl Resolver<'_> {
                 *n = self.plain(&n.clone());
                 return;
             }
+            // `ok(id)` and `err(why)` make a Result, in a file that has nothing of its own of that name.
+            ExprKind::Call { name, args, as_: None, in_: None }
+                if matches!(name.as_str(), "ok" | "err") && !self.names.has(name) =>
+            {
+                let word = std::mem::take(name);
+                let mut args = std::mem::take(args);
+                if args.len() != 1 {
+                    let reason = format!("{word} takes 1 argument, found {}", args.len());
+                    self.linker.err(&span, reason, Some(format!("{word}(id), {word}((id, total))")), Vec::new());
+                    e.kind = ExprKind::None;
+                    return;
+                }
+                let of = Box::new(args.remove(0));
+                e.kind = if word == "ok" { ExprKind::Ok(of) } else { ExprKind::Err(of) };
+            }
             ExprKind::Call { name, .. }
             | ExprKind::Preview { name, .. }
             | ExprKind::Record { name, .. }
@@ -1156,6 +1195,7 @@ impl Resolver<'_> {
                 }
             }
             ExprKind::Is { pattern: Pattern::Tag(name), .. } => *name = self.reference(&name.clone(), &span),
+            ExprKind::Match(one) => self.cases(&mut one.cases),
             // `p.members` names a relation of this file, or of a module it imports by its last part; a role is a tag.
             ExprKind::Related { relation, roles, .. } => {
                 *relation = self.plain(&relation.clone());

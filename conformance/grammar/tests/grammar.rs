@@ -32,6 +32,11 @@ static RULES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ("int", r" is larger than (an Int|an amount|any whole number) holds, "),
         ("order", r"^U\+[0-9A-F]+ here changes the order "),
         ("tuple-name", r"^\S+ is named twice$|^\S+ is a part of \(.+\) here$"),
+        (
+            "case",
+            r"^\S+ is (named|written) twice in a case$|^\S+ is named in a part of a case |^a case takes a text as it is, and this one has a hole$",
+        ),
+        ("after-question", r"^a value follows a \? on its line$"),
         ("depth", r" is nested deeper than \d+ levels$"),
         (
             "address",

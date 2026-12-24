@@ -52,6 +52,8 @@ fn text(value: &Value) -> String {
         }
         Value::Tag(name) => format!(".{name}"),
         Value::Some(inner) => format!("some({})", text(inner)),
+        Value::Ok(inner) => format!("ok({})", text(inner)),
+        Value::Err(inner) => format!("err({})", text(inner)),
         Value::Personal(personal) => {
             let day = personal.until.map(|day| format!(", until {day}")).unwrap_or_default();
             format!("personal({}, {}{day})", text(&personal.subject), text(&personal.value))

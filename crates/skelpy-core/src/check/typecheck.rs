@@ -31,7 +31,7 @@ use crate::syntax::ast::{
     self, Action, Aggregate, El, Expr, ExprKind, Form, ItemKind, ModelKind, Param, Part, Path, Pattern, SType, Source,
     Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
 };
-use crate::syntax::show::{show_expr, show_type, show_written};
+use crate::syntax::show::{is_held, show_expr, show_type, show_written};
 use crate::value::Value;
 use crate::value::number::{DIGITS, NUMBERS, Number, ROUNDINGS, Width, an};
 use crate::value::time::{Date, UNITS};
@@ -124,14 +124,15 @@ fn blank_of(ty: &Ty, span: &Span) -> Option<Expr> {
 // Whether an expression is numbers written in the program, whose kind the place they are in says, or holds some.
 fn is_literal(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Literal(_) | ExprKind::None => true,
+        ExprKind::Int(_) | ExprKind::Literal(_) | ExprKind::None | ExprKind::Unmatched => true,
         ExprKind::Unop { op, a } => *op != Unop::Not && is_literal(a),
         ExprKind::Binop { op, a, b } => {
             matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>")
                 && is_literal(a)
                 && is_literal(b)
         }
-        ExprKind::Some(value) => is_literal(value),
+        ExprKind::Some(value) | ExprKind::Ok(value) | ExprKind::Err(value) => is_literal(value),
+        ExprKind::Match(one) => is_literal(&one.body),
         ExprKind::List(items) => items.iter().all(is_literal),
         ExprKind::Tuple(items) => items.iter().any(is_literal),
         ExprKind::Entries(entries) => {
@@ -276,6 +277,7 @@ fn widest(kinds: &[Ty]) -> Option<Ty> {
             (TyKind::List(_), TyKind::List(_))
             | (TyKind::Tuple(_), TyKind::Tuple(_))
             | (TyKind::Map(..), TyKind::Map(..))
+            | (TyKind::Result(..), TyKind::Result(..))
             | (TyKind::Set(_), TyKind::Set(_)) => each(a, b, wide),
             _ => join(a, b),
         }
@@ -454,6 +456,11 @@ struct Checker<'a> {
     written: HashSet<String>,
     // Whether this reads the program only to learn kinds, and says nothing.
     quiet: bool,
+    // What the pure or the effect being read gives, by its name, which `?` ends early, and none of the kind when
+    // it says none; none where there is nothing to end.
+    gives: Option<(String, Option<Ty>)>,
+    // The `if`s a `match` is written as, whose branches are its cases.
+    case_ifs: HashSet<u32>,
     // Whether the body of a fold is read only for the kind it goes on with, which says nothing: it is read again.
     probing: bool,
 }
@@ -501,6 +508,8 @@ impl<'a> Checker<'a> {
             result_places: HashSet::new(),
             written: HashSet::new(),
             quiet: false,
+            gives: None,
+            case_ifs: HashSet::new(),
             probing: false,
         }
     }
@@ -813,15 +822,16 @@ impl<'a> Checker<'a> {
     }
 
     /// The kind that a written type stands for.
+    #[allow(clippy::too_many_lines)]
     fn declared(&mut self, ty: &SType) -> Ty {
         if self.says_nothing(ty) {
             self.err(
                 &ty.span,
                 format!("{0} says what it holds, {0}[...]", ty.name),
-                Some(if ty.name == "Map" {
-                    "Map[Text, Int], with the kinds of its keys and of its values".into()
-                } else {
-                    format!("{}[Kind], with the kind it holds", ty.name)
+                Some(match ty.name.as_str() {
+                    "Map" => "Map[Text, Int], with the kinds of its keys and of its values".into(),
+                    "Result" => "Result[Id, Text], with the kind it holds when it was done, and when it was not".into(),
+                    _ => format!("{}[Kind], with the kind it holds", ty.name),
                 }),
             );
         }
@@ -831,7 +841,7 @@ impl<'a> Checker<'a> {
         // How many kinds it holds: two for a map, one for the other kinds that hold something, and none for the rest.
         let takes = match ty.name.as_str() {
             TUPLE => ty.args.len(),
-            "Map" => 2,
+            "Map" | "Result" => 2,
             "Money" | "List" | "Option" | "Personal" | "Replica" | "Set" => 1,
             _ => 0,
         };
@@ -841,6 +851,10 @@ impl<'a> Checker<'a> {
                 1 => (
                     format!("{0} holds one kind, {0}[...]", ty.name),
                     format!("{}[{}]", ty.name, show_type(&ty.args[0])),
+                ),
+                _ if ty.name == "Result" => (
+                    "a Result says the kind it holds when it was done, and when it was not".into(),
+                    "Result[Id, Text]".into(),
                 ),
                 _ => ("a Map says the kind of its keys and of its values".into(), "Map[Text, Int]".into()),
             };
@@ -885,6 +899,11 @@ impl<'a> Checker<'a> {
             }
             "List" => return Ty::list(arg(self)),
             "Option" => return Ty::opt(arg(self)),
+            "Result" => {
+                let ok = arg(self);
+                let err = ty.args.get(1).map_or_else(Ty::any, |arg| self.declared(arg));
+                return Ty::result(ok, err);
+            }
             // A person's value whose subject this parameter does not name.
             "Personal" => return arg(self).personal(Whose::Other),
             // A copy that may be old, of a value this parameter does not name.
@@ -1447,7 +1466,9 @@ impl<'a> Checker<'a> {
         let state = self.state();
         let mut scope = self.param_scope(&pure.params, &state);
         let want = self.declared(&pure.ret);
+        let outer = self.gives.replace((pure.name.clone(), Some(want.clone())));
         let got = self.expr(&pure.body, &mut scope);
+        self.gives = outer;
         self.typing.remove(&pure.name);
         let got = self.settle(&pure.body, got, &want);
         self.bare_result(&pure.ret, Some(&got));
@@ -1494,7 +1515,9 @@ impl<'a> Checker<'a> {
         scope.set("now", time());
         let mut ctx = Ctx { effect: Some(effect), result: None };
         let want = effect.ret.as_ref().map(|ret| self.declared(ret));
+        self.gives = Some((effect.name.clone(), want.clone()));
         self.stmts(&effect.body, &mut scope, &mut ctx);
+        self.gives = None;
         if let Some(ret) = &effect.ret {
             // A result that does not say what it holds is told what its body gives, when that is known.
             self.bare_result(ret, ctx.result.as_ref());
@@ -1506,7 +1529,7 @@ impl<'a> Checker<'a> {
                 self.err(
                     span,
                     format!("{} returns {}, and a way through it gives no result", effect.name, show(&want)),
-                    Some("each branch of its last if gives one, or rejects: if found { a } else { b }".into()),
+                    Some("each branch of its last if or match gives one, or rejects: if found { a } else { b }".into()),
                 );
             } else {
                 self.err(span, format!("{} returns {} and gives no result", effect.name, show(&want)), None);
@@ -1808,7 +1831,21 @@ impl<'a> Checker<'a> {
     fn stmt(&mut self, stmt: &'a Stmt, scope: &mut Scope, ctx: &mut Ctx<'a>) {
         let prog = self.prog;
         match &stmt.kind {
-            StmtKind::Allow(expr) => self.need(expr, scope, &boolean()),
+            // An `allow` answers yes or no, and ends nothing.
+            StmtKind::Allow(expr) => {
+                let gives = self.gives.take();
+                self.need(expr, scope, &boolean());
+                self.gives = gives;
+            }
+            StmtKind::Cases { of, cases } => {
+                let t = self.expr(of, scope);
+                if !self.cases(&t, cases, &stmt.span)
+                    && let ExprKind::Name(name) = &of.kind
+                {
+                    // What is wrong with a case is said once, and not again by the condition it is.
+                    scope.set(name.clone(), Ty::any());
+                }
+            }
             StmtKind::Let { name, expr } => {
                 // `let x = effect(...)` is a call of an effect on a line of its own, which gives its result.
                 if let ExprKind::Call { name: called, .. } = &expr.kind
@@ -1818,7 +1855,7 @@ impl<'a> Checker<'a> {
                 }
                 let mut t = self.expr(expr, scope);
                 // `let (count, name) = pair` names each thing the tuple holds.
-                if name.starts_with('(') {
+                if name.starts_with('(') && !is_held(name) {
                     let named = name.split(',').count();
                     let help = match &t.kind {
                         TyKind::Any => None,
@@ -1932,9 +1969,11 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
-                if ctx.result.is_none() {
-                    ctx.result = Some(got);
-                }
+                // `ok(id)` says what it holds when it was done, and another branch what it holds when it was not.
+                ctx.result = match ctx.result.take() {
+                    Some(before) => Some(refine(&before, &got).unwrap_or(before)),
+                    None => Some(got),
+                };
             }
             StmtKind::Expect(expr) => {
                 self.asserting = true;
@@ -1965,17 +2004,21 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            StmtKind::Close(_) | StmtKind::ExpectFailure(_) | StmtKind::ExpectReject(_) => {}
+            StmtKind::Unmatched | StmtKind::Close(_) | StmtKind::ExpectFailure(_) | StmtKind::ExpectReject(_) => {}
         }
     }
 
     // `x is some(found)` names what x holds, for the rest of an `and` and for the block the condition guards.
     fn bind_pattern(&self, cond: &'a Expr, scope: &mut Scope) {
         match &cond.kind {
-            ExprKind::Is { a, pattern: Pattern::Some(name) } if !name.is_empty() => {
+            ExprKind::Is { a, pattern } => {
+                let Some(name) = pattern.named() else { return };
                 // The condition was read just before, and what it asks of with it.
-                let held = match self.types.get(&a.id) {
-                    Some(Ty { kind: TyKind::Opt(of), marks }) => of.with_marks([marks]),
+                let held = match (pattern, self.types.get(&a.id)) {
+                    (Pattern::Held(_), Some(t)) => t.clone(),
+                    (Pattern::Some(_), Some(Ty { kind: TyKind::Opt(of), marks }))
+                    | (Pattern::Ok(_), Some(Ty { kind: TyKind::Result(of, _), marks }))
+                    | (Pattern::Err(_), Some(Ty { kind: TyKind::Result(_, of), marks })) => of.with_marks([marks]),
                     _ => Ty::any(),
                 };
                 scope.set(name.clone(), held);
@@ -2402,6 +2445,11 @@ impl<'a> Checker<'a> {
                 format!("{} may be missing, and a text shows a value", show(&t)),
                 Some("test it with is some(name), and show the name".into()),
             ),
+            TyKind::Result(..) => self.err(
+                &e.span,
+                format!("{} is one of two, and a text shows a value", show(&t)),
+                Some("match it, and show what each holds".into()),
+            ),
             TyKind::List(_) | TyKind::Rec(_) | TyKind::Map(..) | TyKind::Set(_) | TyKind::Tuple(_) => {
                 let help =
                     if matches!(t.kind, TyKind::Rec(_)) { "show one of its fields" } else { "show one of its values" };
@@ -2451,6 +2499,34 @@ impl<'a> Checker<'a> {
             }
             ExprKind::None => Ty::opt(Ty::any()),
             ExprKind::Some(value) => Ty::opt(self.expr(value, scope)),
+            ExprKind::Ok(value) => Ty::result(self.expr(value, scope), Ty::any()),
+            ExprKind::Err(value) => Ty::result(Ty::any(), self.expr(value, scope)),
+            ExprKind::Try(value) => {
+                let t = self.expr(value, scope);
+                self.ended(e, value, &t)
+            }
+            ExprKind::Unmatched => Ty::any(),
+            ExprKind::Match(one) => {
+                let t = self.expr(&one.of, scope);
+                let mut inner = scope.clone();
+                let known = self.cases(&t, &one.cases, &e.span);
+                let held = match (&one.held, &one.of.kind) {
+                    (Some(held), _) => Some(held),
+                    (None, ExprKind::Name(name)) if !known => Some(name),
+                    _ => None,
+                };
+                if let Some(held) = held {
+                    // What is wrong with a case is said once, and not again by the condition it is.
+                    inner.set(held.clone(), if known { t } else { Ty::any() });
+                }
+                let mut case = &one.body;
+                for _ in one.cases.iter().take_while(|case| case.guarded || !case.shape.asks_nothing()) {
+                    let ExprKind::If { els, .. } = &case.kind else { break };
+                    self.case_ifs.insert(case.id);
+                    case = els;
+                }
+                self.expr(&one.body, &mut inner)
+            }
             ExprKind::Refusal(name) => {
                 if !prog.effects.contains(name) {
                     self.err_name(&e.span, format!("unknown effect {name}"), name, prog.effects.keys());
@@ -2607,7 +2683,8 @@ impl<'a> Checker<'a> {
                 let b = self.expr(els, scope);
                 let (a, b) = self.settle_both((then, &a), (els, &b));
                 join(&a, &b).unwrap_or_else(|| {
-                    self.err(&els.span, format!("the branches of an if are {} and {}", show(&a), show(&b)), None);
+                    let what = if self.case_ifs.contains(&e.id) { "cases of a match" } else { "branches of an if" };
+                    self.err(&els.span, format!("the {what} are {} and {}", show(&a), show(&b)), None);
                     Ty::any()
                 })
             }
@@ -3284,7 +3361,14 @@ impl<'a> Checker<'a> {
         }
         let holds = matches!(
             e.kind,
-            ExprKind::Some(_) | ExprKind::List(_) | ExprKind::Tuple(_) | ExprKind::Entries(_) | ExprKind::If { .. }
+            ExprKind::Some(_)
+                | ExprKind::Ok(_)
+                | ExprKind::Err(_)
+                | ExprKind::List(_)
+                | ExprKind::Tuple(_)
+                | ExprKind::Entries(_)
+                | ExprKind::If { .. }
+                | ExprKind::Match(_)
         );
         if !holds && !is_literal(e) {
             return got;
@@ -3293,6 +3377,18 @@ impl<'a> Checker<'a> {
             (ExprKind::Some(value), TyKind::Opt(of)) => {
                 let inner = got.inner().cloned().unwrap_or_else(Ty::any);
                 TyKind::Opt(Box::new(self.settle(value, inner, of)))
+            }
+            (ExprKind::Ok(value), TyKind::Result(of, _)) => {
+                let TyKind::Result(inner, err) = &got.kind else { return got };
+                TyKind::Result(Box::new(self.settle(value, (**inner).clone(), of)), err.clone())
+            }
+            (ExprKind::Err(value), TyKind::Result(_, of)) => {
+                let TyKind::Result(ok, inner) = &got.kind else { return got };
+                TyKind::Result(ok.clone(), Box::new(self.settle(value, (**inner).clone(), of)))
+            }
+            (ExprKind::Match(one), _) => {
+                let of = self.types.get(&one.body.id).cloned().unwrap_or_else(Ty::any);
+                self.settle(&one.body, of, want).kind
             }
             (ExprKind::List(items), TyKind::List(of)) => {
                 let mut all = Ty::any();
@@ -3493,11 +3589,92 @@ impl<'a> Checker<'a> {
             }
             return boolean();
         }
-        if !matches!(subject.kind, TyKind::Any | TyKind::Opt(_)) {
-            let word = if matches!(pattern, Pattern::None) { "none" } else { "some" };
-            self.err(&e.span, format!("`is {word}` asks of an Option, found {}", show(&subject)), None);
+        let (word, holder, fit) = match pattern {
+            Pattern::None => ("none", "an Option", matches!(subject.kind, TyKind::Opt(_))),
+            Pattern::Some(_) => ("some", "an Option", matches!(subject.kind, TyKind::Opt(_))),
+            Pattern::Ok(_) => ("ok", "a Result", matches!(subject.kind, TyKind::Result(..))),
+            Pattern::Err(_) => ("err", "a Result", matches!(subject.kind, TyKind::Result(..))),
+            Pattern::Tag(_) | Pattern::Held(_) => return boolean(),
+        };
+        if !fit && !subject.is_any() {
+            self.err(&e.span, format!("`is {word}` asks of {holder}, found {}", show(&subject)), None);
         }
         boolean()
+    }
+
+    // What is wrong with the cases of a `match` over a value of a kind, said. Whether they are its cases.
+    fn cases(&mut self, of: &Ty, cases: &[ast::Case], span: &Span) -> bool {
+        let prog = self.prog;
+        let unfit = cases.iter().find_map(|case| {
+            super::cases::unfit(&case.shape, of, &mut |record, field| {
+                let known = prog.record(record)?.fields.iter().any(|one| one.name == field);
+                known.then(|| self.field_type(record, field).unwrap_or_else(Ty::any))
+            })
+        });
+        let fit = unfit.is_none();
+        let wrong = match unfit {
+            Some(one) => vec![one],
+            None => super::cases::wrong_cases(prog, of, cases),
+        };
+        for (at, reason, help) in wrong {
+            self.err(at.as_ref().unwrap_or(span), reason, help);
+        }
+        fit
+    }
+
+    // What `value?` gives: what an Option or a Result holds. When it holds none, the pure or the effect it is in ends
+    // there, and gives what is missing, which is to be of the kind it gives.
+    fn ended(&mut self, e: &Expr, value: &Expr, of: &Ty) -> Ty {
+        let shown = show_expr(value);
+        let held = of.holds().first().map_or_else(Ty::any, |held| (*held).clone());
+        let Some((name, gives)) = self.gives.clone() else {
+            self.err(
+                &e.span,
+                "? ends the pure or the effect it is in, and there is none here to end",
+                Some(format!("{shown}.default(...), or match {shown} {{ ... }}")),
+            );
+            return held;
+        };
+        let said =
+            gives.as_ref().map_or_else(|| format!("{name} says no result"), |t| format!("{name} gives {}", show(t)));
+        let gives = gives.map(|gives| gives.kind);
+        match &of.kind {
+            TyKind::Any => {}
+            TyKind::Opt(_) if matches!(gives, Some(TyKind::Any | TyKind::Opt(_))) => {}
+            TyKind::Opt(_) => {
+                let instead = if let Some(TyKind::Result(..)) = gives {
+                    format!("{shown}.or_err(\"why\")?")
+                } else {
+                    format!("{shown}.default(...), or an Option as what {name} gives")
+                };
+                self.err(&e.span, format!("? ends {name} with none, and {said}"), Some(instead));
+            }
+            TyKind::Result(_, err) => {
+                let fit = match &gives {
+                    Some(TyKind::Result(_, own)) => fits(err, own),
+                    other => *other == Some(TyKind::Any),
+                };
+                if !fit {
+                    let instead = if let Some(TyKind::Result(..)) = gives {
+                        format!("match {shown} {{ ok(held) -> ..., err(why) -> ... }}, with the err {name} gives")
+                    } else {
+                        format!(
+                            "match {shown} {{ ok(held) -> ..., err(why) -> ... }}, or a Result as what {name} gives"
+                        )
+                    };
+                    self.err(&e.span, format!("? ends {name} with an err of {}, and {said}", show(err)), Some(instead));
+                }
+            }
+            _ => {
+                self.err(
+                    &e.span,
+                    format!("? asks an Option or a Result for what it holds, found {}", show(of)),
+                    Some(shown),
+                );
+                return Ty::any();
+            }
+        }
+        held
     }
 
     fn record(&mut self, e: &'a Expr, name: &str, fields: &'a [ast::FieldValue], scope: &mut Scope) -> Ty {
@@ -3732,10 +3909,10 @@ impl<'a> Checker<'a> {
         answer(self)
     }
 
-    // A kind an answer of JSON is read as: what a value holds, a record of such kinds, or a list, an Option, a set, a
-    // map, or a tuple of them.
+    // A kind an answer of JSON is read as: what a value holds, a record of such kinds, or a list, an Option, a Result, a
+    // set, a map, or a tuple of them.
     fn answer_kind(&mut self, kind: &SType, seen: &mut HashSet<String>) {
-        if ["Option", "List", "Set", "Map", TUPLE].contains(&kind.name.as_str()) && !kind.args.is_empty() {
+        if ["Option", "Result", "List", "Set", "Map", TUPLE].contains(&kind.name.as_str()) && !kind.args.is_empty() {
             for arg in &kind.args {
                 self.answer_kind(arg, seen);
             }
@@ -3940,6 +4117,32 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // `found.default(0)`, what an Option or a Result holds, or a value when it holds none; and `found.or_err("why")`, an
+    // Option as a Result. What is given is worked out only when it is needed.
+    fn instead(&mut self, e: &'a Expr, name: &str, of: &Ty, args: &'a [Expr], given: &[Ty]) -> Ty {
+        let held = of.holds().first().map_or_else(Ty::any, |held| (*held).clone());
+        let ([arg], [got]) = (args, given) else {
+            self.err(&e.span, format!("{name} takes 1 argument, found {}", given.len()), None);
+            return if name == "default" { held } else { Ty::result(held, Ty::any()) };
+        };
+        if name == "or_err" {
+            if let TyKind::Result(..) = of.kind {
+                self.err(&e.span, format!("or_err makes a Result of an Option, and this is {}", show(of)), None);
+            }
+            return Ty::result(held, got.clone());
+        }
+        let got = self.settle(arg, got.clone(), &held);
+        // Also where neither kind says all, `xs.first().default([])`.
+        join(&held, &got).filter(|_| fits(&got, &held)).unwrap_or_else(|| {
+            self.err(
+                &arg.span,
+                format!("default is {}, as what {} holds, found {}", show(&held), show(of), show(&got)),
+                None,
+            );
+            held
+        })
+    }
+
     #[allow(clippy::too_many_lines)]
     fn method(&mut self, e: &'a Expr, scope: &mut Scope) -> Ty {
         let ExprKind::Method { recv, name, args, kind, .. } = &e.kind else { unreachable!() };
@@ -4047,6 +4250,11 @@ impl<'a> Checker<'a> {
                 );
             }
             return text();
+        }
+        if let TyKind::Opt(_) | TyKind::Result(..) = &t.kind
+            && matches!(name.as_str(), "default" | "or_err")
+        {
+            return self.instead(e, name, &t, args, &given);
         }
         let methods = if t.is_any() { None } else { library(&t.kind) };
         if let Some(method) = methods.and_then(|all| all.iter().find(|(one, _, _)| one == name)) {
@@ -4621,7 +4829,7 @@ fn note(e: &mut Expr, notes: &mut Notes, types: &mut HashMap<u32, Ty>) {
 // Whether each way through a body ends with a result, or rejects.
 fn ends(body: &[Stmt]) -> bool {
     match body.last().map(|stmt| &stmt.kind) {
-        Some(StmtKind::Result(_) | StmtKind::Reject(_)) => true,
+        Some(StmtKind::Result(_) | StmtKind::Reject(_) | StmtKind::Unmatched) => true,
         Some(StmtKind::If { then, els, .. }) => ends(then) && ends(els),
         _ => false,
     }
@@ -4666,6 +4874,7 @@ fn refine(a: &Ty, b: &Ty) -> Option<Ty> {
         (TyKind::Opt(x), TyKind::Opt(y)) => refine(x, y).map(Ty::opt),
         (TyKind::Tuple(_), TyKind::Tuple(_))
         | (TyKind::Map(..), TyKind::Map(..))
+        | (TyKind::Result(..), TyKind::Result(..))
         | (TyKind::Set(_), TyKind::Set(_)) => each(a, b, refine),
         _ => join(a, b),
     }
@@ -4673,7 +4882,8 @@ fn refine(a: &Ty, b: &Ty) -> Option<Ty> {
 
 // Whether a written kind holds something and does not say what.
 fn is_bare(ty: &SType) -> bool {
-    ty.args.is_empty() && matches!(ty.name.as_str(), "List" | "Option" | "Personal" | "Replica" | "Map" | "Set")
+    ty.args.is_empty()
+        && matches!(ty.name.as_str(), "List" | "Option" | "Result" | "Personal" | "Replica" | "Map" | "Set")
 }
 
 // Whether a kind a body gives is of a written kind that holds something.
@@ -4683,6 +4893,7 @@ fn same_holder(written: &SType, got: &Ty) -> bool {
         ("List", TyKind::List(_))
             | ("Option", TyKind::Opt(_))
             | ("Map", TyKind::Map(..))
+            | ("Result", TyKind::Result(..))
             | ("Set", TyKind::Set(_))
             | (TUPLE, TyKind::Tuple(_))
     )

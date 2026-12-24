@@ -33,6 +33,8 @@ are `int` and `money` here.
 | `rec` | Fields in order, each a name and a value; with a type's name and its version, or without |
 | `tag` | A tag of an enum, by its name |
 | `some` | An `Option` that holds a value |
+| `ok` | A `Result` that holds what was asked for |
+| `err` | A `Result` that holds why there is none |
 | `personal` | A person's value: whose it is, a value, the value itself, and, for a value kept for a time, the day after which it is cleared, as milliseconds since 1970 |
 | `forgotten` | A person's value that `forget` cleared |
 | `sealed` | Someone else's person's value, as a window that is not theirs receives it |
@@ -82,8 +84,10 @@ at its start is part of it.
 | 25 | `tuple` | a `u32`, how many, then each value |
 | 26 | `map` | a `u32`, how many keys, then each key and its value, in the order of the keys |
 | 27 | `set` | a `u32`, how many, then each key, in the order of the keys |
+| 28 | `ok` | a value |
+| 29 | `err` | a value |
 
-Bytes 17 to 27 are of the log's format 6 ([the formats](log.md#the-formats)); a store holds none before its root says it.
+Bytes 17 to 29 are of the log's format 6 ([the formats](log.md#the-formats)); a store holds none before its root says it.
 
 A `bool` written with a byte other than 0 or 1 reads as false. Bytes are read as one value or as values one after
 another, a frame of the log or a message, and what is read must end where the bytes end. A reader refuses, and does
@@ -92,7 +96,7 @@ currency that is not three capital letters, a width of a `fixed` that is none of
 its one form, a `float` that is not finite or a zero with a sign, a `date` outside the years 1 to 9999, a zone that is
 not known or not in its one form, a `tuple` of fewer than two values, a key that is none of the kinds of one, keys that
 are not each after the one before it, so one given twice too, and a value nested more than 512 deep, each value one level
-and each value inside a `list`, a `rec`, a `some`, a `tuple`, a `map`, its keys among them, a `set`, a `personal`, or a
+and each value inside a `list`, a `rec`, a `some`, an `ok`, an `err`, a `tuple`, a `map`, its keys among them, a `set`, a `personal`, or a
 `locked` one more, so bytes from a window or a file cannot run a reader out of its stack; a value nested deeper has no
 bytes. A program's value is held to 448 levels, when a call commits it and when a call is given it, so what carries one,
 an event, a frame to a window, or a checkpoint, is read.
@@ -156,6 +160,8 @@ expects in words and with placeholders. This is that text, the same for every bu
 | `rec` | `{` each field as its name `: ` its value, after `, ` but the first `}`; with a type, its name, `@`, and its version before the brace |
 | `tag` | `.` and its name |
 | `some` | `some(` its value `)` |
+| `ok` | `ok(` its value `)` |
+| `err` | `err(` its value `)` |
 | `personal` | `personal(` whose `, ` the value `)`, or with `, until ` the day before the parenthesis |
 | `forgotten` | `forgotten` |
 | `sealed` | `sealed` |

@@ -6,9 +6,9 @@
 use super::types::is_kind;
 use super::walk::{children, inner_blocks, inner_uis, stmt_exprs, ui_exprs};
 use crate::errors::{CompileError, Result, Span};
-use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, Param, Pattern, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, Param, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::item_kind;
-use crate::syntax::show::written_name;
+use crate::syntax::show::{is_held, written_name};
 use std::collections::{HashMap, HashSet};
 
 // The names the runtime binds before a program runs. `tenant` is one in a program that keeps organisations apart, and
@@ -330,6 +330,12 @@ impl Scoped<'_, '_> {
     // the place of a local that can be seen, which `fresh.rs` gave it a name of its own for, and not of a session or of
     // anything else made here.
     fn make(&mut self, held: &str, span: &Span, what: &str, remember: bool, asks: bool) -> Result<()> {
+        let scope = self.scopes.last_mut().expect("a scope");
+        // A value a `match` or a `?` reads, under a name no program writes, hides nothing and is hidden by nothing.
+        if is_held(held) {
+            scope.names.insert(held.to_string());
+            return Ok(());
+        }
         let name = written_name(held);
         let hides = if what == "variable" {
             self.has(held) || self.has_written(name, true)
@@ -447,7 +453,7 @@ impl Scoped<'_, '_> {
                 self.expr(a)?;
                 // What a pattern names lasts for the rest of the `and` or the block it guards, so it is checked
                 // against what can be seen and is not kept: two tests in a row may name the same thing.
-                if let Pattern::Some(name) = pattern {
+                if let Some(name) = pattern.named() {
                     self.make(name, &e.span, "name", false, false)?;
                 }
                 Ok(())

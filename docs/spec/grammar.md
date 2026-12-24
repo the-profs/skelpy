@@ -79,7 +79,7 @@ keyword := "shared" | "local" | "presence" | "secret" | "pure" | "effect" | "vie
   | "close" | "as" | "not" | "and" | "or" | "true" | "false" | "allow" | "anyone" | "reject" | "record" | "let"
   | "drop" | "export" | "use" | "component" | "forgotten" | "failure" | "enum" | "migrate" | "personal" | "none"
   | "some" | "is" | "after" | "stop" | "every" | "gate" | "forget" | "declassify" | "replica" | "go" | "back"
-  | "pending"
+  | "pending" | "match"
 qname = name ("." name)*
 capital_name := [A-Z] [A-Za-z0-9_]*
 record_name = (name ".")* capital_name
@@ -229,6 +229,7 @@ keyword_statement = "allow" value
   | "queue" name "full" statements
   | "let" item_name "=" (value | acting(name))
   | if_statement
+  | match_statement
   | "session" name
   | "close" "session" name
   | "database" ~ qname ("from" plain | plain)
@@ -243,6 +244,8 @@ after = "after" (duration | "(" value ")") qname arguments(text) ("in" postfix(t
   ("key" leading(text, record(text), bare_aggregate(text), statement_name, text))? ("then" qname arguments(text))?
   ("else" qname arguments(text))?
 if_statement = "if" condition statements ("else" (if_statement | statements))?
+match_statement = "match" condition cases(text, statement_name, statement_case)
+statement_case(t) = statements | statement
 tell = "tell" "go" qname arguments(text)? ("in" postfix(text, record(text), bare_aggregate(text)))?
   | "tell" ("back" | name) (~ plain)? (~ arguments(text))?
 path(n) = n path_step* | ("key" | "then") ("." name path_step*)?
@@ -289,7 +292,7 @@ opens a block, as in the condition of an `if`; and with `a`, a call of `sum` and
 value = full(text)
 condition = expr(text, NOTHING, NOTHING)
 full(t) = expr(t, record(t), bare_aggregate(t))
-expr(t, r, a) = if_expression(t, r, a) | or(t, r, a)
+expr(t, r, a) = or(t, r, a)
 or(t, r, a) = and(t, r, a) ("or" and(t, r, a))*
 and(t, r, a) = compare(t, r, a) ("and" compare(t, r, a))*
 compare(t, r, a) = bits_or(t, r, a) compare_tail(t, r, a)*
@@ -305,17 +308,19 @@ sum(t, r, a) = product(t, r, a) ("+" product(t, r, a) | ~ "-" product(t, r, a)
 spaced_minus := "-" [ \t\r\n]
 product(t, r, a) = unary(t, r, a) (("*" | "/" | "%") unary(t, r, a))*
 unary(t, r, a) = "not" unary(t, r, a) | "-" unary(t, r, a) | "~" unary(t, r, a) | prefixed(t, r, a)
-  | postfix(t, r, a)
+  | if_expression(t, r, a) | match_expression(t) | postfix(t, r, a)
 prefixed(t, r, a) = "forgotten" unary(t, r, a)
   | "preview" qname arguments(t)?
   | "refusal" ~ qname
   | "pending" qname
   | "declassify" "(" expr(t, r, a) ("," int)? ")"
-pattern = "none" | "some" ("(" name ")")? | qname
+pattern = "none" | "some" ("(" name ")")? | ("ok" | "err") ~ "(" name ")" | qname
 member(t, r, a) = (name | "history" | "presence") ("." name | ~ "[" expr(t, r, a) "]")* "." name
   | "(" member(t, record(t), bare_aggregate(t)) ")"
 if_expression(t, r, a) = "if" expr(t, NOTHING, NOTHING) "{" expr(t, r, a) "}" "else"
   (if_expression(t, r, a) | "{" expr(t, r, a) "}")
+match_expression(t) = "match" expr(t, NOTHING, NOTHING) cases(t, name, value_case)
+value_case(t) = "{" full(t) "}" | full(t)
 postfix(t, r, a) = number(t, r, a) | atom(t, r, a) step(t, r, a)*
 step(t, r, a) = "." name
   | "." place
@@ -324,6 +329,7 @@ step(t, r, a) = "." name
     (~ "for" name)?
   | ~ "[" expr(t, r, a) "]"
   | ~ currency
+  | ~ "?"
 atom(t, r, a) = t | literal(t, r, a) | r | name | "history" | "presence" | call(t, r, a) | a
   | aggregate(t, r, a) | bracketed(t)
 bracketed(t) = "[" (full(t) ("," full(t))* | entry(t) ("," entry(t))* | ":")? "]" | "(" full(t) ("," full(t))* ")"
@@ -343,6 +349,21 @@ aggregate(t, r, a) = "fold" ~ "(" full(t) "," full(t) ")" "{" name "," item_name
   | "sum" ~ "(" full(t) ("," full(t))? ")" "{" item_name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
   | ("map" | "count" | "mean") ~ "(" full(t) ")" "{" item_name "in" expr(t, r, a) ("where" expr(t, r, a))? "}"
   | ("first" | "last") ~ "(" full(t) ")" "{" item_name "in" expr(t, r, a) "}" (~ "by" name)?
+```
+
+A `match`, an expression or a statement, holds its cases between its braces, a line or a comma between two. A case is a
+shape, a condition that it asks as well, and what it gives, or does. The name `n` of a shape is the one of what holds
+the `match`: in a statement, a line does not start with the words that `statement_name` leaves out.
+
+```ebnf
+cases(t, n, c) = "{" case(t, n, c) (/ case(t, n, c) | "," case(t, n, c))* ","? "}"
+case(t, n, c) = shape(t, n) ("if" full(t))? "->" c(t)
+shape(t, n) = one_shape(t, n) ("|" one_shape(t, name))*
+one_shape(t, n) = "none" | "some" "(" shape(t, name) ")" | ("ok" | "err") "(" shape(t, name) ")"
+  | n | (name ".")* capital_name | record_name "{" (shape_field(t) ("," shape_field(t))* ","?)? "}"
+  | "(" shape(t, name) ("," shape(t, name))* ")"
+  | "true" | "false" | t | "-"? (int (~ currency)? | duration | fraction)
+shape_field(t) = name (":" shape(t, name))?
 ```
 
 How tightly each operator binds, from the loosest; the operators of a line are read from the left.
@@ -504,6 +525,8 @@ refused, with the mistake that says which.
 | `int` | A whole number is at most 340282366920938463463374607431768211455, the largest a `u128` holds, and where the form of the language asks for one at most 9223372036854775807, the largest an `Int` holds |
 | `order` | No character changes the order a line is shown in, U+202A to U+202E and U+2066 to U+2069 |
 | `tuple-name` | A name between the parentheses of what a tuple holds is said once there, and no `is some(name)` inside names another so |
+| `case` | A name is said once in the shape of a case, and not in one of the shapes that `\|` parts; so is a field of a record in it, and a text there has no hole |
+| `after-question` | What follows a `?` on its line is not the start of a value, `a ? b`: a statement after it starts a line of its own |
 | `depth` | An expression, or a block, is nested at most 200 deep |
 | `address` | The address of a model or a service is one of HTTPS, or of HTTP on this machine, with no password, no `?`, and no `#`, and a model is named; or it is `memory://` and the secret's name, and a model is not named |
 | `character` | A character HTML writes by its number, `&#...;`, is a character |

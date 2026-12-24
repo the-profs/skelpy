@@ -7,7 +7,7 @@ use super::personal::{carries, personal_of, whose};
 use super::program::Program;
 use super::schema::steps_of;
 use super::types::Whose;
-use super::walk::{conjuncts, stmt_exprs};
+use super::walk::{conjuncts, stmt_exprs, walk_expr};
 use super::whose::{Known, People, ends, shown};
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, Path, Step, Stmt, StmtKind};
@@ -198,6 +198,16 @@ impl<'a> Walk<'a> {
     fn stmt(&self, stmt: &'a Stmt, known: &mut Known<'a>, under: Option<&Under>) -> Result<()> {
         for e in stmt_exprs(stmt) {
             made_of_one(self.prog, known, e)?;
+            // What `?` ends the effect with is its result.
+            let mut found = Ok(());
+            walk_expr(e, &mut |e| {
+                if let ExprKind::Try(of) = &e.kind
+                    && found.is_ok()
+                {
+                    found = self.gives(of, &e.span, under);
+                }
+            });
+            found?;
         }
         match &stmt.kind {
             StmtKind::Allow(expr) => {
@@ -212,12 +222,7 @@ impl<'a> Walk<'a> {
                 holds(known, |known| known.assume(expr));
             }
             StmtKind::Let { name, expr } => known.given(name, expr),
-            StmtKind::Result(expr) => {
-                if self.personal(expr) {
-                    return fail(&stmt.span, NEEDS_FIELD);
-                }
-                refused(under, &stmt.span, "give a result, which answers whoever calls")?;
-            }
+            StmtKind::Result(expr) => self.gives(expr, &stmt.span, under)?,
             StmtKind::Write { path, expr, .. } => self.write(stmt, path, expr, known, under)?,
             StmtKind::Drop(path) => {
                 self.which(path)?;
@@ -298,6 +303,14 @@ impl<'a> Walk<'a> {
             self.runs(&stmt.span, name, args, known, under, false)?;
         }
         Ok(())
+    }
+
+    // What an effect gives answers whoever calls it.
+    fn gives(&self, value: &Expr, at: &Span, under: Option<&Under>) -> Result<()> {
+        if self.personal(value) {
+            return fail(at, NEEDS_FIELD);
+        }
+        refused(under, at, "give a result, which answers whoever calls")
     }
 
     // A window keeps what it is given, so a personal value, or a record that holds one, does not reach it by `=` or a

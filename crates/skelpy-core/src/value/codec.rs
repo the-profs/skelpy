@@ -36,6 +36,8 @@ const BYTES: u8 = 24;
 const TUPLE: u8 = 25;
 const MAP: u8 = 26;
 const SET: u8 = 27;
+const OK: u8 = 28;
+const ERR: u8 = 29;
 
 /// How deep the bytes of a value may nest, each list, record, tuple, map, set, `some`, and person's value one level: deeper bytes are
 /// not a value, and a value deeper has no bytes. It bounds what a window, a node, or a file can make a reader walk, so
@@ -317,6 +319,14 @@ fn written(value: &Value, out: &mut impl Sink, depth: usize) -> Result<(), TooLo
             out.byte(SOME);
             written(inner, out, depth + 1)?;
         }
+        Value::Ok(inner) => {
+            out.byte(OK);
+            written(inner, out, depth + 1)?;
+        }
+        Value::Err(inner) => {
+            out.byte(ERR);
+            written(inner, out, depth + 1)?;
+        }
         Value::Personal(personal) => {
             if let Some(day) = personal.until {
                 out.byte(PERSONAL_UNTIL);
@@ -523,7 +533,7 @@ impl<'a> Reader<'a> {
                     self.skip()?;
                 }
             }
-            SOME => self.skip()?,
+            SOME | OK | ERR => self.skip()?,
             PERSONAL | PERSONAL_UNTIL => {
                 if kind == PERSONAL_UNTIL {
                     self.take(8)?;
@@ -653,6 +663,8 @@ impl<'a> Reader<'a> {
             }
             TAG => Value::Tag(self.name()?),
             SOME => Value::Some(Arc::new(self.value()?)),
+            OK => Value::Ok(Arc::new(self.value()?)),
+            ERR => Value::Err(Arc::new(self.value()?)),
             PERSONAL | PERSONAL_UNTIL => {
                 let until = if kind == PERSONAL_UNTIL { Some(self.i64()?) } else { None };
                 let subject = self.value()?;

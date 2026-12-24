@@ -28,6 +28,7 @@ use crate::eval::machine::Machine;
 use crate::eval::{NoHooks, NoNames, Stop};
 use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SType, SheetRole, Stmt, StmtKind, TUPLE, Ui, UiKind};
 use crate::syntax::parser::parse;
+use crate::syntax::show::{held_name, show_expr};
 use crate::value::time::write_duration;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -103,10 +104,30 @@ fn settle_results(prog: &mut Program) {
             _ => {}
         }
     }
+    // `check(order)?` on a line that is not the last goes on when there is something, and what it holds is let go.
+    fn asked(body: &mut [ast::Stmt], tail: bool) {
+        let count = body.len();
+        for (at, stmt) in body.iter_mut().enumerate() {
+            let tail = tail && at + 1 == count;
+            if let StmtKind::Result(expr) = &mut stmt.kind
+                && matches!(expr.kind, ast::ExprKind::Try(_))
+                && !tail
+            {
+                let name = held_name(&show_expr(expr), 0);
+                let expr = std::mem::replace(expr, ast::Expr::new(stmt.span.clone(), ast::ExprKind::None));
+                stmt.kind = StmtKind::Let { name, expr };
+            }
+            let tail = tail && matches!(stmt.kind, StmtKind::If { .. });
+            for block in super::walk::inner_blocks_mut(stmt) {
+                asked(block, tail);
+            }
+        }
+    }
     let pures = prog.pures.keys().map(str::to_string).collect();
     for item in &mut prog.items {
         if let ItemKind::Effect(effect) = &mut item.kind {
             last(&mut effect.body, &pures);
+            asked(&mut effect.body, true);
         }
     }
 }

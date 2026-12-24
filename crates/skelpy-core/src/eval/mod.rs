@@ -21,7 +21,7 @@ use std::hash::BuildHasher;
 const TEXT_MAX: usize = 4096;
 
 /// Why an evaluation stopped.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Stop {
     /// A mistake met as the program runs, said: `* gives a number outside 64 bits`, `division by zero`.
     Said(String),
@@ -35,6 +35,9 @@ pub enum Stop {
     /// A hook asked another system, a database, a model, or a service, and the call waits for its answer, which comes
     /// off the evaluation: the call is run again once it is there.
     Wait,
+    /// A `?` of an expression of an effect found nothing to go on with, and the effect ends with what it gives back:
+    /// `none`, or `err` of a mistake. One of a pure ends the pure, and stops nothing.
+    Gave(Value),
 }
 
 // What reads a value gives a mistake by its address, so what it gives when there is none, as most do, is small.

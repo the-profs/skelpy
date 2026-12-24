@@ -2,15 +2,18 @@
 //! the other side refuses it.
 
 use super::program::Program;
-use super::walk::{any_stmt, children, inner_blocks};
+use super::walk::{any_stmt, children, conjuncts, inner_blocks, stmt_exprs};
 use crate::errors::{Result, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, Stmt, StmtKind};
+use crate::syntax::show::is_held;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy)]
 enum Carried {
     Row,
     Record,
+    // A row a condition found, `rows[id] is some(row)`: whole it needs a message, and a field of it is a value.
+    Found,
 }
 
 fn is_collection(prog: &Program, name: &str) -> bool {
@@ -27,6 +30,8 @@ pub fn check_payload(effect: &ast::Effect, prog: &Program) -> Result<()> {
         for stmt in stmts {
             if let StmtKind::Let { name, expr } = &stmt.kind
                 && let Some(kind) = payload_kind(expr, prog, bound)
+                // What a `match` reads is a row only when it is one whole.
+                && (!is_held(name) || whole_row(expr, prog, bound))
             {
                 bound.insert(name.clone(), kind);
             }
@@ -42,7 +47,16 @@ pub fn check_payload(effect: &ast::Effect, prog: &Program) -> Result<()> {
             let branches = matches!(stmt.kind, StmtKind::If { .. });
             for block in inner_blocks(stmt) {
                 if branches {
-                    walk(block, &mut bound.clone(), prog)?;
+                    let mut bound = bound.clone();
+                    for part in stmt_exprs(stmt).into_iter().flat_map(conjuncts) {
+                        if let ExprKind::Is { a, pattern } = &part.kind
+                            && let Some(name) = pattern.named()
+                            && whole_row(a, prog, &bound)
+                        {
+                            bound.insert(name.clone(), Carried::Found);
+                        }
+                    }
+                    walk(block, &mut bound, prog)?;
                 } else {
                     walk(block, bound, prog)?;
                 }
@@ -51,6 +65,16 @@ pub fn check_payload(effect: &ast::Effect, prog: &Program) -> Result<()> {
         Ok(())
     }
     walk(&effect.body, &mut HashMap::new(), prog)
+}
+
+// Whether an expression is a row of a collection that may be missing, and not a part of one: `rows[id]`, or what a
+// `match` reads of it.
+fn whole_row(expr: &Expr, prog: &Program, bound: &HashMap<String, Carried>) -> bool {
+    match &expr.kind {
+        ExprKind::Index { a, .. } => matches!(&a.kind, ExprKind::Name(n) if is_collection(prog, n)),
+        ExprKind::Name(n) => is_held(n) && bound.contains_key(n),
+        _ => false,
+    }
 }
 
 fn payload_kind(expr: &Expr, prog: &Program, bound: &HashMap<String, Carried>) -> Option<Carried> {
@@ -69,6 +93,9 @@ fn carries_row(expr: &Expr, prog: &Program, bound: &HashMap<String, Carried>) ->
     match &expr.kind {
         ExprKind::Call { name, .. } if prog.messages.contains(name) => false,
         ExprKind::Index { a, .. } if matches!(&a.kind, ExprKind::Name(n) if is_collection(prog, n)) => true,
+        ExprKind::Field { a, .. } if matches!(&a.kind, ExprKind::Name(n) if matches!(bound.get(n), Some(Carried::Found))) => {
+            false
+        }
         ExprKind::Field { a, .. } => carries_row(a, prog, bound),
         ExprKind::Name(n) => bound.contains_key(n),
         _ => false,
@@ -179,6 +206,14 @@ pub fn check_crossings(effect: &ast::Effect, prog: &Program) -> Result<()> {
             };
             if let Some(item) = &item {
                 items.push(item.clone());
+            }
+            // One branch of an `if` runs and not the other, so a key in both names one intention.
+            if let StmtKind::If { then, els, .. } = &stmt.kind {
+                let mut other = seen.clone();
+                walk(then, effect, prog, seen, items)?;
+                walk(els, effect, prog, &mut other, items)?;
+                seen.extend(other);
+                continue;
             }
             for block in inner_blocks(stmt) {
                 walk(block, effect, prog, seen, items)?;

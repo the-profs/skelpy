@@ -1,0 +1,36 @@
+# Results and match
+
+Status: built, on main and not released yet, step D3 of the [foundation roadmap](../foundation-roadmap.md). The [reference](../reference.md#what-may-be-missing-and-what-may-fail) says how each form is written, and [the bytes of a value](../spec/values.md) how a `Result` is kept.
+
+A program had one way to say that there is nothing, `Option`, and one way to look at what a value is, `if ... is`. A pure that fails for three reasons had to give a text or a record of its own to say which, whoever read an `Option` through three pures wrote three `if`s, and a tag added to an enum left every chain of `if`s as it was, silent, with the new tag in the last `else`.
+
+## Results
+
+`Result[T, E]` is `ok(value)` of the kind `T`, or `err(why)` of the kind `E`. `E` is any kind, and an enum says best each way a thing fails.
+
+- **`ok` and `err` are written.** A value where an `Option` of it is asked for becomes `some(value)`, since there is one thing it can mean. A value where a `Result` is asked for does not become `ok`: an `err` whose kind is the same as the value's would read as success. So what a pure gives in the end says which it is.
+- **There are no exceptions.** What an effect may fail with is in its header, `-> Result[Money[eur], Reason]`, and whoever calls it reads it there. A `reject` stays what it is: the refusal of a call, with nothing kept, said to the person who made it. A mistake of the program, a division by zero, still stops the effect.
+- **`ok` and `err` are words only in their forms,** `ok(x)`, `err(x)`, `is ok`, `is err`. A program that has a pure called `ok` keeps it. `Result` is a name of a kind, as `Option` is, and `match` is a word of the language.
+- **A `Result` is a value:** a field, a parameter, what a service answers, a word of `skelpy call`. It is no key and no column, and it has no order, since `ok` is neither before nor after `err`.
+
+## The question mark
+
+`x?` gives what `x` holds, or ends the pure or the effect it is written in, which gives the `none` or the `err(why)` itself.
+
+- **One kind of mistake goes through.** The `err` of what ends is of the kind of the `err` that ends it. Nothing is turned from one kind to another out of sight: `x.or_err(why)` makes a `Result` of an `Option`, and a `match` makes one `err` of another.
+- **An effect that ends so keeps what it changed,** because it gave a result and did not refuse. A `?` after a change would therefore keep half of what the effect does, and does not compile. A `?` reads, and the changes come after; where something must be refused after a change, `reject` undoes it.
+- **Where there is nothing to end it does not compile:** in a screen, in an `allow`, and in a test.
+
+`x.default(v)` gives `v` in its place, and works `v` out only when it is needed.
+
+## Match
+
+`match` holds a value against shapes, one in another: a tag, `none`, `some(p)`, `ok(p)`, `err(p)`, a value, a tuple, a record by the fields it names, a name, `_`, and one or another, `a | b`. A case may ask a condition as well, `n if n < 0`.
+
+- **It takes every value, or does not compile.** The mistake names a value left out, `(Large, _)`, and not only that there is one. A case that nothing reaches is a mistake too, as it is where the reader and the program disagree. Whether a case is needed is worked out as Maranget's *Warnings for pattern matching* does, over the kinds of what is matched, and held in the tests against each value of small kinds, one by one.
+- **A name takes anything, and a tag has a capital letter,** so a tag with a slip in it, `Payed`, is a tag the enum does not have, and never a name that takes every value. The same slip in lower case, `paid`, is a name; the cases after it are then never reached, which is the mistake said.
+- **What a `|` parts names nothing,** since only one of its shapes holds. A case for each says what it means.
+- **It is the `if`s it stands for.** The parser reads a `match` as a chain of `if ... is`, and the checker keeps its cases beside it to hold them. So each rule that reads a condition, whose value it tests, what a call may tell of a person, the purpose a field is kept for, the row an effect touches, what a window is sent, holds of a `match` with no code of its own, and cannot forget it.
+- **What it costs.** What is matched is worked out once. A tuple, an `Option`, or a `Result` written to be matched, `match (size, seats)`, is not made: each part is read where it is. A tag is compared as a number when the program knows it.
+
+A forgotten value is of no kind's cases. A name or `_` takes it; with neither, the `match` gives what is worked out of a forgotten value, forgotten, and as a statement refuses the call.

@@ -14,7 +14,7 @@ use super::typecheck::carries_personal;
 use super::types::{Ty, TyKind};
 use super::walk::{children, each_stmt, inner_blocks, stmt_exprs, walk_expr, walk_stmts};
 use crate::errors::{Found, Result, Span};
-use crate::syntax::ast::{self, Expr, ExprKind, Pattern, SType, Source, Step, StmtKind};
+use crate::syntax::ast::{self, Expr, ExprKind, SType, Source, Step, StmtKind};
 use crate::syntax::show::{show_expr, show_type};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -436,10 +436,13 @@ impl<'a> MadeFrom<'a> {
         });
         // `name is some(found)`, in a condition or inside an expression.
         walk_stmts(&effect.body, &mut |e| {
-            if let ExprKind::Is { a, pattern: Pattern::Some(found) } = &e.kind
-                && !found.is_empty()
-            {
-                made.entry(found.clone()).or_default().push(a);
+            let (found, of) = match &e.kind {
+                ExprKind::Is { a, pattern } => (pattern.named(), &**a),
+                ExprKind::Match(one) => (one.held.as_ref(), &one.of),
+                _ => return,
+            };
+            if let Some(found) = found {
+                made.entry(found.clone()).or_default().push(of);
             }
         });
         MadeFrom { prog, made, pures: HashMap::new() }

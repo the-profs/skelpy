@@ -64,6 +64,10 @@ pub enum Value {
     Tag(String),
     /// `some` of a value.
     Some(Box<Value>),
+    /// `ok` of a value.
+    Ok(Box<Value>),
+    /// `err` of a value.
+    Err(Box<Value>),
     /// A person's value, whose it is, the value, and the end of the day it is kept until, when it is kept for a time.
     Personal(Box<Value>, Box<Value>, Option<i64>),
     /// A person's value that `forget` cleared.
@@ -83,7 +87,7 @@ impl Value {
         }
     }
 
-    /// Whether the value is of a kind that only a log of format 6 holds, bytes 17 to 27, or holds one.
+    /// Whether the value is of a kind that only a log of format 6 holds, bytes 17 to 29, or holds one.
     pub fn has_newer_kinds(&self) -> bool {
         match self {
             Value::Fixed(..)
@@ -96,7 +100,9 @@ impl Value {
             | Value::Bytes(_)
             | Value::Tuple(_)
             | Value::Map(_)
-            | Value::Set(_) => true,
+            | Value::Set(_)
+            | Value::Ok(_)
+            | Value::Err(_) => true,
             Value::List(items) => items.iter().any(Value::has_newer_kinds),
             Value::Rec(_, fields) => fields.iter().any(|(_, value)| value.has_newer_kinds()),
             Value::Some(inner) | Value::Personal(_, inner, _) => inner.has_newer_kinds(),
@@ -242,8 +248,12 @@ impl Value {
             Value::Tag(name) => {
                 let _ = write!(out, ".{name}");
             }
-            Value::Some(value) => {
-                out.push_str("some(");
+            Value::Some(value) | Value::Ok(value) | Value::Err(value) => {
+                out.push_str(match self {
+                    Value::Some(_) => "some(",
+                    Value::Ok(_) => "ok(",
+                    _ => "err(",
+                });
                 value.write(out);
                 out.push(')');
             }
@@ -498,6 +508,8 @@ impl Reader<'_> {
             7 => Value::Rec(None, self.fields()?),
             8 => Value::Tag(self.text()?),
             9 => Value::Some(Box::new(self.value()?)),
+            28 => Value::Ok(Box::new(self.value()?)),
+            29 => Value::Err(Box::new(self.value()?)),
             10 | 15 => {
                 let until = if kind == 15 { Some(self.i64()?) } else { None };
                 let owner = self.value()?;
@@ -893,9 +905,13 @@ impl Writer<'_> {
             "true" | "false" => self.out.extend_from_slice(&[1, u8::from(word == "true")]),
             "forgotten" => self.out.push(11),
             "sealed" => self.out.push(13),
-            "some" => {
+            "some" | "ok" | "err" => {
                 self.eat("(")?;
-                self.out.push(9);
+                self.out.push(match word.as_str() {
+                    "some" => 9,
+                    "ok" => 28,
+                    _ => 29,
+                });
                 self.value()?;
                 self.eat(")")?;
             }

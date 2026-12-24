@@ -4,7 +4,7 @@
 
 use super::expr::reject_id_new;
 use super::program::Program;
-use super::walk::{each_stmt, each_ui, free_names, inner_blocks, walk_expr, walk_item};
+use super::walk::{each_stmt, each_ui, free_names, inner_blocks, stmt_exprs, walk_expr, walk_item};
 use crate::errors::suggest::did_you_mean;
 use crate::errors::{CompileError, Result, Span, fail, fail_help, foreign};
 use crate::syntax::ast::{Expr, ExprKind, FieldValue, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
@@ -96,6 +96,7 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
                 });
                 std::mem::replace(&mut found, Ok(()))?;
                 results(&effect.body, true)?;
+                early_ends(prog, &effect.body, &mut Changed::default())?;
             }
             ItemKind::Test(test) => {
                 // `stock = 5` says what the state starts from, before anything happens to it; afterwards only effects
@@ -336,6 +337,8 @@ fn for_body(item: &str, body: &[Stmt]) -> Result<()> {
                 StmtKind::After(_)
                     | StmtKind::Let { .. }
                     | StmtKind::If { .. }
+                    | StmtKind::Cases { .. }
+                    | StmtKind::Unmatched
                     | StmtKind::Reject(_)
                     | StmtKind::Write { .. }
             ) {
@@ -439,6 +442,88 @@ fn results(body: &[Stmt], tail: bool) -> Result<()> {
         let is_if = matches!(stmt.kind, StmtKind::If { .. });
         for block in inner_blocks(stmt) {
             results(block, is_if && last)?;
+        }
+    }
+    Ok(())
+}
+
+// What an effect has done before a statement: whether it changed something, and the name of what a call that may have
+// changed something gave, which `?` may ask at once, with whether something was changed before the call.
+#[derive(Clone, Default)]
+struct Changed<'a> {
+    before: bool,
+    call: Option<(&'a str, bool)>,
+}
+
+// Whether an effect writes, sends, or tells something, itself or by an effect it calls.
+fn changes(prog: &Program, body: &[Stmt], seen: &mut BTreeSet<String>) -> bool {
+    let mut found = false;
+    each_stmt(body, &mut |stmt| {
+        let called = match &stmt.kind {
+            StmtKind::Call { name, .. }
+            | StmtKind::Let { expr: Expr { kind: ExprKind::Call { name, .. }, .. }, .. } => Some(name),
+            _ => None,
+        };
+        found = found
+            || matches!(
+                stmt.kind,
+                StmtKind::Write { .. }
+                    | StmtKind::Drop(_)
+                    | StmtKind::After(_)
+                    | StmtKind::Stop { .. }
+                    | StmtKind::Forget(_)
+                    | StmtKind::Tell { .. }
+                    | StmtKind::Assign { .. }
+            )
+            || called.is_some_and(|name| {
+                seen.insert(name.clone()) && prog.effect(name).is_some_and(|effect| changes(prog, &effect.body, seen))
+            });
+    });
+    found
+}
+
+// A `?` that finds nothing ends an effect with a result, and what the effect changed before is kept: so it comes before
+// the first change, and an effect that ends early has done nothing. One that must undo what it did rejects.
+fn early_ends<'a>(prog: &Program, body: &'a [Stmt], changed: &mut Changed<'a>) -> Result<()> {
+    for stmt in body {
+        for e in stmt_exprs(stmt) {
+            let mut found = Ok(());
+            walk_expr(e, &mut |e| {
+                let ExprKind::Try(of) = &e.kind else { return };
+                let before = match (&of.kind, changed.call) {
+                    (ExprKind::Name(name), Some((held, before))) if name == held => before,
+                    _ => changed.before,
+                };
+                if before {
+                    first(&mut found, || {
+                        fail_help(
+                            &e.span,
+                            "this ? may end the effect after it has changed something, which would be kept",
+                            "ask it before the first change, or match it, and reject what cannot be done, which keeps nothing",
+                        )
+                    });
+                }
+            });
+            found?;
+        }
+        let own = |stmt: &'a Stmt| changes(prog, std::slice::from_ref(stmt), &mut BTreeSet::new());
+        match &stmt.kind {
+            StmtKind::If { then, els, .. } => {
+                let mut other = changed.clone();
+                early_ends(prog, then, changed)?;
+                early_ends(prog, els, &mut other)?;
+                changed.before |= other.before;
+            }
+            // Each round of a `for` comes after the ones before it.
+            StmtKind::For { body, .. } => {
+                changed.before |= changes(prog, body, &mut BTreeSet::new());
+                early_ends(prog, body, changed)?;
+            }
+            StmtKind::Let { name, .. } if own(stmt) => {
+                changed.call = Some((name, changed.before));
+                changed.before = true;
+            }
+            _ => changed.before |= own(stmt),
         }
     }
     Ok(())

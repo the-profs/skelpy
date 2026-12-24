@@ -245,7 +245,72 @@ test "an hour begun is paid" {
 }
 ```
 
-`fees["centre"]` is an `Option`, since an area may have no fee, and `is some(fee)` names it. `(until - since) / 1.hour` is an `Int`, how many whole hours; a `Duration` is not a number until it is divided by another. A text shows each as a person reads it, `{95.min}` as `1h 35min` and a `Date` as `2026-12-21`, and `Date.parse(text)` gives an `Option` of what a person typed. Two values that go together without a record are a tuple, `(plate, 2)`. [The reference](reference.md#time-and-the-calendar) has every operator, method, and zone.
+`fees["centre"]` is an `Option`, since an area may have no fee; `is some(fee)` names it, and `fees[area].default(100 eur)` is the same pure in fewer words. `(until - since) / 1.hour` is an `Int`, how many whole hours; a `Duration` is not a number until it is divided by another. A text shows each as a person reads it, `{95.min}` as `1h 35min` and a `Date` as `2026-12-21`, and `Date.parse(text)` gives an `Option` of what a person typed. Two values that go together without a record are a tuple, `(plate, 2)`. [The reference](reference.md#time-and-the-calendar) has every operator, method, and zone.
+
+## What may fail, and a case for each
+
+A call that may fail for more than one reason gives a `Result`: `ok` of what was asked for, or `err` of why there is none. `?` gives what a `Result` or an `Option` holds, or ends the pure or the effect there with it, and `match` has a case for each value:
+
+```sky
+enum Reason { NoTable, Full }
+
+record Table {
+  id: Id
+  seats: Int
+  taken: Int
+}
+
+shared tables: List[Table] = []
+
+pure seated(table: Table, people: Int) -> Result[Int, Reason] {
+  let_in(table.seats - table.taken, people)
+}
+
+pure let_in(free: Int, people: Int) -> Result[Int, Reason] {
+  match free {
+    0 -> err(Full)
+    n if n < people -> err(Full)
+    n -> ok(n - people)
+  }
+}
+
+effect add_table(seats: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  tables[id] <- Table { id: id, seats: seats, taken: 0 }
+  id
+}
+
+effect sit(id: Id, people: Int) -> Result[Int, Reason] {
+  allow anyone
+  let table = tables[id].or_err(NoTable)?
+  let left = seated(table, people)?
+  tables[id].taken <- table.taken + people
+  ok(left)
+}
+
+effect welcome(id: Id, people: Int) -> Text {
+  allow anyone
+  let left = sit(id, people)
+  match left {
+    ok(0) -> "the last seats are yours"
+    ok(n) -> "{n} seats are left"
+    err(NoTable) -> "there is no such table"
+    err(Full) -> "the table is full"
+  }
+}
+
+test "a table fills" {
+  let table = add_table(4) as operator
+  let first = welcome(table, 3) as anna
+  expect first == "1 seats are left"
+  let second = welcome(table, 2) as marco
+  expect second == "the table is full"
+  expect sum(tables) { t in t.taken } == 3
+}
+```
+
+Leave out `err(Full)` and the program does not compile: `match` says the value it has no case for. Add a tag to `Reason`, and every `match` that must say something of it is a mistake until it does. A refusal the person reads is still a `reject`, which keeps nothing of what the call did; a `Result` is for the caller that goes on. [The reference](reference.md#match) has every shape a case takes.
 
 ## Forms
 

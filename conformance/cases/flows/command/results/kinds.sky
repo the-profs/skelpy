@@ -1,0 +1,45 @@
+enum State { Open, Paid, Late }
+enum Reason { Unknown, SoldOut }
+
+record Order {
+  id: Id
+  state: State
+  total: Int
+}
+
+shared orders: List[Order] = []
+shared stock = 5
+
+pure label(state: State) -> Text {
+  match state {
+    Open -> "to pay"
+    Paid -> "paid"
+  }
+}
+
+pure size(at: (State, Int)) -> Int {
+  match at {
+    (Open, 0) -> 1
+    (Paid | Late, _) -> 2
+  }
+}
+
+pure late(state: State) -> Bool {
+  match state {
+    Late -> true
+    _ -> false
+    Payed -> false
+  }
+}
+
+pure left(qty: Int) -> Result[Int, Reason] {
+  if qty > stock { err(SoldOut) } else { ok(stock - qty) }
+}
+
+pure half(qty: Int) -> Int { left(qty)? / 2 }
+
+pure bare(qty: Int) -> Result[Int, Reason] { left(qty)? / 2 }
+
+pure shown(qty: Int) -> Text { "{left(qty)}" }
+
+pure tested(qty: Int) -> Bool { left(qty) }

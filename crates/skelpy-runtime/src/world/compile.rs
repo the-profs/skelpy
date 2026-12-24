@@ -495,7 +495,9 @@ impl Compiled {
                 | StmtKind::Local { .. }
                 | StmtKind::Presence { .. }
                 | StmtKind::Own { .. }
-                | StmtKind::Derived { .. } => continue,
+                | StmtKind::Derived { .. }
+                // The `if`s after it are what is run of a `match`.
+                | StmtKind::Cases { .. } => continue,
                 StmtKind::Let { name, expr } => match &expr.kind {
                     ExprKind::Call { name: called, args, as_, in_ } if prog.effects.contains(called) => {
                         let call = self.invoke(called, args, as_.as_ref(), in_.as_deref(), scope);
@@ -545,6 +547,11 @@ impl Compiled {
                     };
                     let value = self.ex(expr, scope);
                     Sk::Write(Box::new(Write { root: self.root(path), shape, value }))
+                }
+                // Only what a `forget` cleared is of none of the shapes of its kind.
+                StmtKind::Unmatched => {
+                    let said = ExprKind::Text("what is asked about was forgotten".into());
+                    Sk::Reject(self.ex(&Expr { span: stmt.span.clone(), kind: said, level: 0, id: 0 }, scope))
                 }
                 StmtKind::Reject(expr) => Sk::Reject(self.ex(expr, scope)),
                 StmtKind::Result(expr) => Sk::Result(self.ex(expr, scope)),
@@ -639,7 +646,8 @@ impl Compiled {
     // The rows an expectation reads a field of, each before the ones inside it.
     fn rows(&mut self, expr: &Expr, scope: &Scope, out: &mut Vec<Row>) {
         // One that asks whether a field is there holds or not of a row that is not.
-        if let ExprKind::Is { a, pattern: ast::Pattern::None | ast::Pattern::Some(_) } = &expr.kind
+        if let ExprKind::Is { a, pattern } = &expr.kind
+            && !matches!(pattern, ast::Pattern::Tag(_))
             && matches!(a.kind, ExprKind::Field { .. })
         {
             return;

@@ -250,13 +250,29 @@ pub fn expr_json<S: std::hash::BuildHasher>(
         // A `some` the program does not write is not a part of what its step says.
         ExprKind::Some(value) if e.lifted().is_some() => sub(value),
         ExprKind::Some(value) => node("some", vec![("value", sub(value))]),
+        ExprKind::Ok(value) => node("ok", vec![("value", sub(value))]),
+        ExprKind::Err(value) => node("err", vec![("value", sub(value))]),
+        ExprKind::Try(value) => node("try", vec![("value", sub(value))]),
+        // As the conditions it is run as, which say its cases and hold them in their order.
+        ExprKind::Match(it) => {
+            let mut fields = vec![("of", sub(&it.of))];
+            maybe(&mut fields, "held", it.held.as_deref().map(text));
+            fields.push(("body", sub(&it.body)));
+            node("match", fields)
+        }
+        ExprKind::Unmatched => node("unmatched", Vec::new()),
         ExprKind::Is { a, pattern } => {
-            let pattern = match pattern {
-                Pattern::None => Json::Object(vec![("k".into(), text("none"))]),
-                Pattern::Some(name) => Json::Object(vec![("k".into(), text("some")), ("name".into(), text(name))]),
-                Pattern::Tag(name) => Json::Object(vec![("k".into(), text("tag")), ("name".into(), text(name))]),
+            let (kind, name) = match pattern {
+                Pattern::None => ("none", None),
+                Pattern::Some(name) => ("some", Some(name)),
+                Pattern::Tag(name) => ("tag", Some(name)),
+                Pattern::Ok(name) => ("ok", Some(name)),
+                Pattern::Err(name) => ("err", Some(name)),
+                Pattern::Held(name) => ("held", Some(name)),
             };
-            node("is", vec![("a", sub(a)), ("pattern", pattern)])
+            let mut said = vec![("k".to_string(), text(kind))];
+            said.extend(name.map(|name| ("name".to_string(), text(name))));
+            node("is", vec![("a", sub(a)), ("pattern", Json::Object(said))])
         }
         ExprKind::Fold { list, init, acc, item, body } => node(
             "fold",
@@ -508,6 +524,7 @@ fn kind_said(prog: &Program, kind: &SType) -> Ty {
         "Money" => Ty::of(TyKind::Money(kind.args.first().map(|cur| cur.name.clone()))),
         "List" => Ty::list(arg(0)),
         "Option" => Ty::opt(arg(0)),
+        "Result" => Ty::result(arg(0), arg(1)),
         "Set" => Ty::set(arg(0)),
         "Map" => Ty::map(arg(0), arg(1)),
         TUPLE => Ty::of(TyKind::Tuple((0..kind.args.len()).map(arg).collect())),

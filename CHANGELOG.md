@@ -6,6 +6,9 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Added
 
+- `match` ([reference](docs/reference.md#match), [design](docs/design/results.md)), an expression, and in an effect or a test a statement: `match order.state { Paid -> 1, Open | Late -> 2 }` holds a value against tags, options, results, tuples, records, and values, one in another, with names and conditions. One that leaves out a value does not compile, and the mistake names it, so a tag added to an enum is a mistake wherever nothing is said of it; so does a case nothing reaches ([missing-case](docs/errors.md#missing-case)).
+- `Result[T, E]`, `ok(value)` or `err(why)`, for what may fail for a reason ([reference](docs/reference.md#what-may-be-missing-and-what-may-fail)): a field, a parameter, a result, a value of an answer in JSON, `{"ok": 3}`, and a word of `skelpy call`. `is ok(paid)` and `is err(why)` ask which it is.
+- `x?` gives what an `Option` or a `Result` holds, or ends the pure or the effect with its `none` or its `err` ([question-mark](docs/errors.md#question-mark)); `x.default(v)` gives `v` in place of what is missing, and `x.or_err(why)` makes a `Result` of an `Option`.
 - An entry of a map of the state is written, `prices[product] <- price`, and taken away, `drop prices[product]`, as is what a set holds, `drop open[product]` ([reference](docs/reference.md#tuples-maps-and-sets)). A map and a set are kept in the log, and sent to a window, as the entries that change, where each commit wrote both the map before and the map after and sent it whole: a table of 50,000 entries costs what one of 500 does, 0.27 ms with 300 windows, and is no longer refused once it is longer than what an effect commits.
 - An `s-for` walks what a module's map holds, `app.prices.entries()`, and what a pure gives, `app.days(3)`, which did not compile.
 - `after (booking.start - 1.day) remind(id)` sends a message at a time that is worked out, in parentheses: a `Time`, a `Zoned`, or a `Duration` after the call ([forms](docs/reference.md#forms), [due.sky](conformance/cases/flows/command/due/due.sky)).
@@ -38,6 +41,10 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- `match` is a word of the language, and no longer a name of a program's. `Result` is a kind, and a record, an enum, a view, or a message no longer takes its name; `record Outcome was Result` keeps the rows of a log under the old one.
+- The key of a message may be the same in both branches of an `if`, since only one of them runs, where it was refused as sent twice.
+- A whole row found by `is some(row)` does not cross to another effect without a `message` that says which of its fields go, as one read by `orders[id]` did not; its fields go as before.
+- Two tags are compared about twice as fast: a chain of `if s == A { } else if s == B { }` takes 53 ns a row where it took 95.
 - An `Option` is one everywhere ([reference](docs/reference.md#what-the-compiler-checks), [option-not-tested](docs/errors.md#option-not-tested)):
   - A condition is a `Bool`. `allow admins[caller]`, `if found`, `not found`, and `where row.done` of an `Option` do not compile, where they asked whether there was one: `some(false)`, a person kept out by a `Bool` that says so, was let in. The mistake says the two tests that say which is meant.
   - A value written where an `Option` of it is asked for is kept as `some(value)`, in a field, an argument, a result, a branch of an `if`, and an item of a list. It was kept as it was, and `is some` and `is none` were then both false of it.

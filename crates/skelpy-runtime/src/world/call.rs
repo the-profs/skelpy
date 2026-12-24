@@ -1087,7 +1087,7 @@ impl World {
         self.file_params(at, args, caller);
         self.writes = Some(Vec::new());
         self.st.draft = Some(vec![None; c.shared.len()]);
-        match self.run_stmts(&code.body, frame, as_, caller, Mode::Effect).and_then(|()| self.put_back()) {
+        match self.run_effect(&code.body, frame, as_, caller).and_then(|()| self.put_back()) {
             Ok(()) => {}
             Err(Thrown::Reject(text)) => return Ok(self.remember(Outcome::Rejected(text))),
             Err(Thrown::Halt { failure, detail }) => {
@@ -1102,6 +1102,7 @@ impl World {
             }
             // What it asked is done off the world, and the call is run again with the answer.
             Err(Thrown::Wait) => return Ok(Outcome::Waiting),
+            Err(Thrown::Gave(_)) => unreachable!("`run_effect` ends an effect with what a `?` gives"),
         }
         let result = self.sealed_result();
         let written = self.writes.clone().unwrap_or_default();
@@ -1685,8 +1686,7 @@ impl World {
             }
         }
         let ran = if self.charge(&caller, arg_bytes) {
-            self.run_stmts(&code.body, &mut frame, as_, &caller, Mode::Effect)
-                .map(|()| std::mem::take(&mut self.turn.result))
+            self.run_effect(&code.body, &mut frame, as_, &caller).map(|()| std::mem::take(&mut self.turn.result))
         } else {
             Err(Thrown::halt("quota"))
         };

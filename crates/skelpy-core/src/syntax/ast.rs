@@ -207,6 +207,16 @@ pub enum ExprKind {
     None,
     /// `some(a)`.
     Some(Box<Expr>),
+    /// `ok(a)`, what a `Result` holds when what it is of was done.
+    Ok(Box<Expr>),
+    /// `err(a)`, what a `Result` holds when it was not.
+    Err(Box<Expr>),
+    /// `a?`: what an Option or a Result holds, or the end of the pure or the effect, which gives what is missing.
+    Try(Box<Expr>),
+    /// `match a { ... }`.
+    Match(Box<Match>),
+    /// Where a `match` goes when no case holds, which the checker refuses but for a forgotten value: it is forgotten.
+    Unmatched,
     /// `a is some(found)`.
     Is {
         /// What is asked of.
@@ -326,8 +336,131 @@ pub enum Pattern {
     None,
     /// `is some`, or `is some(name)`.
     Some(String),
+    /// `is ok`, or `is ok(name)`.
+    Ok(String),
+    /// `is err`, or `is err(name)`.
+    Err(String),
     /// `is Paid`.
     Tag(String),
+    /// A name of a case that takes whatever is there: the parser makes it of `some((id, total))`, and it always holds.
+    Held(String),
+}
+
+impl Pattern {
+    /// The name it gives to what it finds; none of one that names nothing.
+    #[must_use]
+    pub fn named(&self) -> Option<&String> {
+        match self {
+            Pattern::Some(name) | Pattern::Ok(name) | Pattern::Err(name) | Pattern::Held(name) => {
+                Some(name).filter(|name| !name.is_empty())
+            }
+            Pattern::None | Pattern::Tag(_) => None,
+        }
+    }
+
+    /// The name it gives to what it finds, to change.
+    pub fn named_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Pattern::Some(name) | Pattern::Ok(name) | Pattern::Err(name) | Pattern::Held(name) => {
+                Some(name).filter(|name| !name.is_empty())
+            }
+            Pattern::None | Pattern::Tag(_) => None,
+        }
+    }
+}
+
+/// `match of { case -> value ... }` as an expression. The parser writes its cases as the `if`s they are, so each rule of
+/// a condition and of the names it gives holds of a case with no rule of its own: `some(n) if n > 3 -> n` is
+/// `if of is some(n) and n > 3 { n } else ...`, and the last `else` is `Unmatched`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Match {
+    /// What it matches.
+    pub of: Expr,
+    /// The name `body` reads `of` by, worked out once; none when `of` is a name, which `body` reads itself.
+    pub held: Option<String>,
+    /// The cases as the program writes them, for the checker to find one that is missing.
+    pub cases: Vec<Case>,
+    /// The cases as `if`s.
+    pub body: Expr,
+}
+
+/// A case of a `match`: what it takes, and whether an `if` after it may not take it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Case {
+    /// What it takes.
+    pub shape: Shape,
+    /// Whether it says `if`.
+    pub guarded: bool,
+}
+
+/// What a case takes, and where it is written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shape {
+    /// Where it is.
+    pub span: Span,
+    /// What it takes.
+    pub kind: ShapeKind,
+}
+
+/// The kinds of what a case takes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShapeKind {
+    /// `_`, anything.
+    Any,
+    /// A name, which takes anything and names it.
+    Name(String),
+    /// `none`.
+    None,
+    /// `some(a)`.
+    Some(Box<Shape>),
+    /// `ok(a)`.
+    Ok(Box<Shape>),
+    /// `err(a)`.
+    Err(Box<Shape>),
+    /// `Paid`.
+    Tag(String),
+    /// `3`, `"tea"`, `true`, `250 eur`: a value written.
+    Value(Expr),
+    /// `(a, b)`.
+    Tuple(Vec<Shape>),
+    /// `Order { state: Paid, total }`, with the fields it says.
+    Record(String, Vec<(String, Shape)>),
+    /// `Paid | Shipped`.
+    Either(Vec<Shape>),
+}
+
+impl Shape {
+    /// The shapes it holds, in the order they are written.
+    #[must_use]
+    pub fn parts(&self) -> Vec<&Shape> {
+        match &self.kind {
+            ShapeKind::Some(of) | ShapeKind::Ok(of) | ShapeKind::Err(of) => vec![of],
+            ShapeKind::Tuple(all) | ShapeKind::Either(all) => all.iter().collect(),
+            ShapeKind::Record(_, fields) => fields.iter().map(|(_, shape)| shape).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The shapes it holds, to change.
+    pub fn parts_mut(&mut self) -> Vec<&mut Shape> {
+        match &mut self.kind {
+            ShapeKind::Some(of) | ShapeKind::Ok(of) | ShapeKind::Err(of) => vec![of],
+            ShapeKind::Tuple(all) | ShapeKind::Either(all) => all.iter_mut().collect(),
+            ShapeKind::Record(_, fields) => fields.iter_mut().map(|(_, shape)| shape).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether it asks nothing of a value: it takes any, and names no part of it.
+    #[must_use]
+    pub fn asks_nothing(&self) -> bool {
+        match &self.kind {
+            ShapeKind::Any => true,
+            ShapeKind::Tuple(_) | ShapeKind::Record(..) => self.parts().into_iter().all(Shape::asks_nothing),
+            ShapeKind::Either(all) => all.iter().any(Shape::asks_nothing),
+            _ => false,
+        }
+    }
 }
 
 /// An aggregate.
@@ -465,6 +598,16 @@ pub enum StmtKind {
         /// When it does not.
         els: Vec<Stmt>,
     },
+    /// The cases of a `match` of an effect or a test, before the `if`s the parser writes them as: for the checker to
+    /// find one that is missing.
+    Cases {
+        /// What it matches, or the name it is held by.
+        of: Expr,
+        /// The cases.
+        cases: Vec<Case>,
+    },
+    /// Where a `match` of an effect goes when no case holds, as `ExprKind::Unmatched`: nothing is done.
+    Unmatched,
     /// `for item in list limit 20 { }`.
     For {
         /// The name of each.

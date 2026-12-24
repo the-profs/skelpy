@@ -7,7 +7,7 @@ use super::program::Program;
 use super::walk::{children, children_mut, each_ui, inner_uis, inner_uis_mut, renew, renew_ui, ui_exprs, ui_exprs_mut};
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
-    self, Action, Arg, Attr, Expr, ExprKind, Given, Part, Pattern, Stmt, StmtKind, Ui, UiKind, WidgetOn, WidgetUse,
+    self, Action, Arg, Attr, Expr, ExprKind, Given, Part, Stmt, StmtKind, Ui, UiKind, WidgetOn, WidgetUse,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -608,9 +608,13 @@ impl Checker<'_> {
                 }
                 return Ok(());
             }
-            ExprKind::Is { pattern: Pattern::Some(name), .. } => {
-                inner.insert(name.clone());
+            ExprKind::Match(one) => {
+                self.check(&one.of, inner)?;
+                let mut bound = inner.clone();
+                bound.extend(one.held.clone());
+                return self.check(&one.body, &mut bound);
             }
+            ExprKind::Is { pattern, .. } => inner.extend(pattern.named().cloned()),
             _ => {}
         }
         for child in children(e) {

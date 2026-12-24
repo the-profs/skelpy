@@ -362,7 +362,7 @@ effect visit() {
 
 ## option-not-tested
 
-A row read by its id may not be there, `orders[id]`, and so may a field of it: the value is an `Option`. It is tested with `is some` before it is used, and `is some(found)` names what is there.
+A row read by its id may not be there, `orders[id]`, and so may a field of it: the value is an `Option`. It is tested with `is some` before it is used, and `is some(found)` names what is there. `orders[id].total.default(0)` gives another value in its place, `match` says what to do in each case, and `?` ends a pure that gives an `Option` too ([question-mark](#question-mark)).
 
 A condition does not take an `Option` either, `allow admins[caller]` of a `Map[Id, Bool]`: `some(false)` is there, and would let in whom the program keeps out. `admins[caller] is some(held) and held` asks for what it holds, and `admins[caller] is some` whether there is one.
 
@@ -395,6 +395,80 @@ effect note(id: Id) {
   if orders[id] is some(found) {
     biggest <- found.total
   }
+}
+```
+
+## missing-case
+
+A `match` has a case for each value of what it matches, so a tag added to an enum is a mistake at each `match` that says nothing of it, and not a program that goes on without it. The mistake names the values left out, and `_ -> ...` takes all of them. A case with an `if` does not count, since it may not hold; a number, a text, and an amount have more values than cases, so the last case of theirs is a name or `_`.
+
+A case no value reaches is a mistake too: the cases before it take what it would. So is a case that takes a shape its value never has, `some(n)` of a tag.
+
+```sky wrong
+enum State {
+  Open
+  Paid
+  Shipped
+}
+
+pure label(state: State) -> Text {
+  match state {
+    Open -> "to pay"
+    Paid -> "to send"
+  }
+}
+```
+
+```sky
+enum State {
+  Open
+  Paid
+  Shipped
+}
+
+pure label(state: State) -> Text {
+  match state {
+    Open -> "to pay"
+    Paid -> "to send"
+    Shipped -> "on its way"
+  }
+}
+```
+
+## question-mark
+
+`value?` gives what an `Option` or a `Result` holds, and ends the pure or the effect it is in with `none` or `err(why)` when it holds nothing. So what it ends gives an `Option`, or a `Result` with a mistake of the same kind. Where there is no pure and no effect to end, a screen, an `allow`, or a test, `value.default(other)` and `match` say what to do instead.
+
+In an effect it stands before the first change. What an effect changed before it ends is kept, so a `?` after a change would keep half of what the effect does; `reject` keeps nothing, and may stand anywhere.
+
+```sky wrong
+shared stock = 5
+
+pure taken(qty: Int, left: Int) -> Result[Int, Text] {
+  if qty > left { err("sold out") } else { ok(left - qty) }
+}
+
+pure left_after(qty: Int, left: Int) -> Int {
+  taken(qty, left)?
+}
+```
+
+```sky
+shared stock = 5
+
+pure taken(qty: Int, left: Int) -> Result[Int, Text] {
+  if qty > left { err("sold out") } else { ok(left - qty) }
+}
+
+pure left_after(qty: Int, left: Int) -> Result[Int, Text] {
+  ok(taken(qty, left)?)
+}
+
+effect buy(qty: Int) -> Result[Int, Text] {
+  allow anyone
+  let left = taken(qty, stock)?
+  stock <- left
+  ok(left)
 }
 ```
 

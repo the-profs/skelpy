@@ -10,7 +10,7 @@ use super::program::Program;
 use super::walk::children;
 use super::whose::shown;
 use crate::errors::{Result, Span, fail_help};
-use crate::syntax::ast::{self, Expr, ExprKind, Path, Pattern, Step, Stmt, StmtKind};
+use crate::syntax::ast::{self, Expr, ExprKind, Path, Step, Stmt, StmtKind};
 use crate::syntax::show::{show_expr, show_type};
 use std::collections::{BTreeSet, HashMap};
 
@@ -119,11 +119,13 @@ pub(super) struct Sent<'a> {
     pures: HashMap<String, Made>,
     // The effects and the pures now read, so one that calls itself takes what it is given to reach everywhere.
     reading: Vec<String>,
+    // What each `?` of the body being read ends it with.
+    ends: Vec<Made>,
 }
 
 impl<'a> Sent<'a> {
     pub(super) fn new(prog: &'a Program) -> Sent<'a> {
-        Sent { prog, effects: HashMap::new(), pures: HashMap::new(), reading: Vec::new() }
+        Sent { prog, effects: HashMap::new(), pures: HashMap::new(), reading: Vec::new(), ends: Vec::new() }
     }
 
     /// Checks that no value an effect writes as a person's goes in a message as anything else, is the key of one, or
@@ -238,7 +240,26 @@ impl<'a> Sent<'a> {
         }
     }
 
+    // What a value gives beside itself: what each `?` in it ends the pure or the effect with.
+    fn ended(&mut self, e: &Expr, names: &Names) -> Vec<Made> {
+        let mut asks = false;
+        super::walk::walk_expr(e, &mut |e| asks |= matches!(e.kind, ExprKind::Try(_)));
+        if !asks {
+            return Vec::new();
+        }
+        let before = std::mem::take(&mut self.ends);
+        self.made(e, names);
+        std::mem::replace(&mut self.ends, before)
+    }
+
     fn stmt(&mut self, stmt: &Stmt, names: &mut Names, does: &mut Does) {
+        for e in super::walk::stmt_exprs(stmt) {
+            let ends = self.ended(e, names);
+            if !ends.is_empty() {
+                let before = std::mem::take(&mut does.gives);
+                does.gives = Made::of(std::iter::once(before).chain(ends));
+            }
+        }
         match &stmt.kind {
             StmtKind::Let { name, expr } => {
                 let made = match &expr.kind {
@@ -349,9 +370,11 @@ impl<'a> Sent<'a> {
     // The names a condition finds, `name is some(n)`, for what it guards.
     fn found_by(&mut self, cond: &Expr, names: &mut Names) {
         match &cond.kind {
-            ExprKind::Is { a, pattern: Pattern::Some(name) } if !name.is_empty() => {
-                let made = self.made(a, names);
-                names.insert(name.clone(), made);
+            ExprKind::Is { a, pattern } => {
+                if let Some(name) = pattern.named() {
+                    let made = self.made(a, names);
+                    names.insert(name.clone(), made);
+                }
             }
             ExprKind::Binop { op, a, b } if op == "and" => {
                 self.found_by(a, names);
@@ -369,7 +392,18 @@ impl<'a> Sent<'a> {
         }
         match &e.kind {
             ExprKind::Name(n) => names.get(n).cloned().unwrap_or_default(),
-            ExprKind::Some(a) => self.made(a, names),
+            ExprKind::Some(a) | ExprKind::Ok(a) | ExprKind::Err(a) => self.made(a, names),
+            ExprKind::Try(a) => {
+                let made = self.made(a, names);
+                self.ends.push(made.clone());
+                made
+            }
+            ExprKind::Match(one) => {
+                let of = self.made(&one.of, names);
+                let mut inner = names.clone();
+                inner.extend(one.held.clone().map(|held| (held, of)));
+                self.made(&one.body, &inner)
+            }
             ExprKind::Field { a, name, .. } => self.made(a, names).part(name),
             ExprKind::Index { a, i } => {
                 let (of, at) = (self.made(a, names).part(ITEM), self.made(i, names));
@@ -449,7 +483,12 @@ impl<'a> Sent<'a> {
         }
         self.reading.push(name.to_string());
         let names: Names = pure.params.iter().map(|param| (param.name.clone(), param_of(param))).collect();
-        let made = self.made(&pure.body, &names);
+        let ends = std::mem::take(&mut self.ends);
+        let mut made = self.made(&pure.body, &names);
+        let ends = std::mem::replace(&mut self.ends, ends);
+        if !ends.is_empty() {
+            made = Made::of(std::iter::once(made).chain(ends));
+        }
         self.reading.pop();
         self.pures.insert(name.to_string(), made.clone());
         made

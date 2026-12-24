@@ -267,7 +267,7 @@ fn walk(value: &Value, visit: &mut impl FnMut(&Value)) {
         Value::Rec(rec) => rec.iter().for_each(|(_, item)| walk(item, visit)),
         Value::Tuple(items) => items.iter().for_each(|item| walk(item, visit)),
         Value::Map(map) => map.iter().for_each(|(_, item)| walk(item, visit)),
-        Value::Some(inner) => walk(inner, visit),
+        Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => walk(inner, visit),
         Value::Personal(personal) => walk(&personal.value, visit),
         _ => {}
     }

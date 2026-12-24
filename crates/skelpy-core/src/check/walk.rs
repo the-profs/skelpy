@@ -2,9 +2,7 @@
 //! expressions, and which hold blocks or nodes of their own: each walk of the checker reads the program through these.
 
 use crate::syntax::ast;
-use crate::syntax::ast::{
-    Action, Expr, ExprKind, Item, ItemKind, Part, Pattern, Step, Stmt, StmtKind, Ui, UiKind, Wait,
-};
+use crate::syntax::ast::{Action, Expr, ExprKind, Item, ItemKind, Part, Step, Stmt, StmtKind, Ui, UiKind, Wait};
 use std::collections::BTreeSet;
 
 /// The expressions an expression holds, in the order they are written.
@@ -18,7 +16,12 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
         | ExprKind::Currency { a, .. }
         | ExprKind::Declassify { expr: a, .. }
         | ExprKind::Forgotten(a)
-        | ExprKind::Some(a) => out.push(a),
+        | ExprKind::Some(a)
+        | ExprKind::Ok(a)
+        | ExprKind::Err(a)
+        | ExprKind::Try(a) => out.push(a),
+        // The value of each literal of a case is in the body, which asks for it.
+        ExprKind::Match(one) => out.extend([&one.of, &one.body]),
         ExprKind::Binop { a, b, .. } => out.extend([&**a, &**b]),
         ExprKind::Index { a, i } => out.extend([&**a, &**i]),
         ExprKind::Call { args, in_, .. } => {
@@ -65,7 +68,14 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
         | ExprKind::Currency { a, .. }
         | ExprKind::Declassify { expr: a, .. }
         | ExprKind::Forgotten(a)
-        | ExprKind::Some(a) => out.push(a),
+        | ExprKind::Some(a)
+        | ExprKind::Ok(a)
+        | ExprKind::Err(a)
+        | ExprKind::Try(a) => out.push(a),
+        ExprKind::Match(one) => {
+            let one = &mut **one;
+            out.extend([&mut one.of, &mut one.body]);
+        }
         ExprKind::Binop { a, b, .. } => out.extend([&mut **a, &mut **b]),
         ExprKind::Index { a, i } => out.extend([&mut **a, &mut **i]),
         ExprKind::Call { args, in_, .. } => {
@@ -175,6 +185,13 @@ pub fn free_names(expr: &Expr, bound: &BTreeSet<String>) -> Vec<String> {
             }
             out
         }
+        ExprKind::Match(one) => {
+            let mut inner = bound.clone();
+            inner.extend(one.held.clone());
+            let mut out = free_names(&one.of, bound);
+            out.extend(free_names(&one.body, &inner));
+            out
+        }
         // `x is some(found)` names what x holds for the branch it guards, and for the rest of an `and`.
         ExprKind::If { cond, then, els } => {
             let mut inner = bound.clone();
@@ -198,9 +215,7 @@ pub fn free_names(expr: &Expr, bound: &BTreeSet<String>) -> Vec<String> {
 // The names a condition binds: `found` of `x is some(found)`, and of each side of an `and`.
 fn bound_by(cond: &Expr, bound: &mut BTreeSet<String>) {
     match &cond.kind {
-        ExprKind::Is { pattern: Pattern::Some(name), .. } if !name.is_empty() => {
-            bound.insert(name.clone());
-        }
+        ExprKind::Is { pattern, .. } => bound.extend(pattern.named().cloned()),
         ExprKind::Binop { op, a, b } if op == "and" => {
             bound_by(a, bound);
             bound_by(b, bound);
@@ -230,7 +245,8 @@ pub fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
         | StmtKind::Derived { expr, .. }
         | StmtKind::Result(expr)
         | StmtKind::Forget(expr)
-        | StmtKind::Reject(expr) => out.push(expr),
+        | StmtKind::Reject(expr)
+        | StmtKind::Cases { of: expr, .. } => out.push(expr),
         StmtKind::If { cond, .. } => out.push(cond),
         StmtKind::For { list, .. } => out.push(list),
         StmtKind::Write { path, expr, .. } => {
@@ -278,7 +294,8 @@ pub fn stmt_exprs_mut(stmt: &mut Stmt) -> Vec<&mut Expr> {
         | StmtKind::Derived { expr, .. }
         | StmtKind::Result(expr)
         | StmtKind::Forget(expr)
-        | StmtKind::Reject(expr) => out.push(expr),
+        | StmtKind::Reject(expr)
+        | StmtKind::Cases { of: expr, .. } => out.push(expr),
         StmtKind::If { cond, .. } => out.push(cond),
         StmtKind::For { list, .. } => out.push(list),
         StmtKind::Write { path, expr, .. } => {

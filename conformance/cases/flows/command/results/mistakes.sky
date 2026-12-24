@@ -1,0 +1,18 @@
+enum State { Open, Paid, Late }
+enum Reason { Unknown, SoldOut }
+
+record Order {
+  id: Id
+  state: State
+  total: Int
+}
+
+shared orders: List[Order] = []
+shared stock = 5
+
+pure label(state: State) -> Text {
+  match state {
+    Open -> "to pay"
+    Paid => "paid"
+  }
+}

@@ -1,0 +1,42 @@
+about = "a Result, a ? that ends a pure or an effect, a match as an expression and as a statement, over a tag, a tuple, a record, a Result, and a person's value, a message whose key two cases have, words of a call that are ok and err, and what the compiler says of each mistake"
+
+[[step]]
+run = ["test", "results.sky"]
+stdout = "results.sky: ok\n4 tests in 1 program\n"
+
+[[step]]
+run = ["test", "results.sky", "--simulate", "--runs", "20"]
+stdout = "results.sky: \"a slot is taken while it has room\" holds in 20 runs\nresults.sky: \"a season is of a month\" holds in 20 runs\nresults.sky: \"what a match reads of a person's is gone with them\" holds in 20 runs\nresults.sky: \"a message is sent by the case that runs\" holds in 20 runs\n4 tests in 1 program\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: a case is written with ->\n  --> mistakes.sky:16:10\n   |\n16 |     Paid => \"paid\"\n   |          ^\n   = help: Paid -> 1\n   = fix: `=>` to `->`; skelpy check --fix makes it\n   = see: skelpy explain syntax\n"
+
+[[step]]
+run = ["check", "kinds.sky"]
+exit = 1
+stderr = "error: this match has no case for Late\n  --> kinds.sky:14:3\n   |\n14 |   match state {\n   |   ^^^^^\n   = help: Late -> ..., or _ -> ... for all that is left\n   = see: skelpy explain missing-case\n\nerror: this match has no case for (Open, _)\n  --> kinds.sky:21:3\n   |\n21 |   match at {\n   |   ^^^^^\n   = help: (Open, _) -> ..., or _ -> ... for all that is left\n   = see: skelpy explain missing-case\n\nerror: unknown tag Payed\n  --> kinds.sky:31:5\n   |\n31 |     Payed -> false\n   |     ^^^^^\n   = help: did you mean `Paid`?\n   = see: skelpy explain unknown-name\n\nerror: ? ends half with an err of Reason, and half gives Int\n  --> kinds.sky:39:39\n   |\n39 | pure half(qty: Int) -> Int { left(qty)? / 2 }\n   |                                       ^\n   = help: match left(qty) { ok(held) -> ..., err(why) -> ... }, or a Result as what half gives\n   = see: skelpy explain question-mark\n\nerror: bare returns Result[Int, Reason], found Int\n  --> kinds.sky:41:57\n   |\n41 | pure bare(qty: Int) -> Result[Int, Reason] { left(qty)? / 2 }\n   |                                                         ^\n   = see: skelpy explain wrong-kind\n\nerror: Result[Int, Reason] is one of two, and a text shows a value\n  --> kinds.sky:43:34\n   |\n43 | pure shown(qty: Int) -> Text { \"{left(qty)}\" }\n   |                                  ^^^^\n   = help: match it, and show what each holds\n   = see: skelpy explain wrong-kind\n\nerror: tested returns Bool, found Result[Int, Reason]\n  --> kinds.sky:45:33\n   |\n45 | pure tested(qty: Int) -> Bool { left(qty) }\n   |                                 ^^^^\n   = see: skelpy explain wrong-kind\n\n7 errors\n"
+
+[[step]]
+run = ["check", "kept.sky"]
+exit = 1
+stderr = "error: this ? may end the effect after it has changed something, which would be kept\n  --> kept.sky:13:41\n   |\n13 |   let order = orders[id].or_err(Unknown)?\n   |                                         ^\n   = help: ask it before the first change, or match it, and reject what cannot be done, which keeps nothing\n   = see: skelpy explain question-mark\n"
+
+[[step]]
+run = ["call", "give", "results.sky", "ok(3)"]
+stdout = "ok\nok(4)\n"
+
+[[step]]
+run = ["call", "give", "results.sky", "err(SoldOut)"]
+stdout = "ok\nerr(SoldOut)\n"
+
+[[step]]
+run = ["call", "give", "results.sky", "3"]
+exit = 2
+stderr = "skelpy: state is Result[Int, Reason]: \"3\" is not ok(...) or err(...). usage: skelpy call give <file.sky> <state: Result[Int, Reason]>\n"
+
+[[step]]
+run = ["call", "give", "results.sky", "err(Lost)"]
+exit = 2
+stderr = "skelpy: state is Reason: \"Lost\" is not one of Unknown, SoldOut. usage: skelpy call give <file.sky> <state: Result[Int, Reason]>\n"

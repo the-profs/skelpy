@@ -5,9 +5,9 @@ use crate::value::number::Number;
 use std::collections::BTreeSet;
 
 /// The kinds of the language besides the numbers, as a program names them.
-pub const KINDS: [&str; 15] = [
+pub const KINDS: [&str; 16] = [
     "Text", "Bool", "Id", "Time", "Duration", "Date", "Zoned", "Bytes", "Money", "List", "Map", "Set", "Option",
-    "Replica", "Personal",
+    "Result", "Replica", "Personal",
 ];
 
 /// Whether a name is a kind of the language, which no record, enum, view, or message takes.
@@ -82,6 +82,8 @@ pub enum TyKind {
     List(Box<Ty>),
     /// `Option[T]`.
     Opt(Box<Ty>),
+    /// `Result[T, E]`.
+    Result(Box<Ty>, Box<Ty>),
     /// `(A, B)`.
     Tuple(Vec<Ty>),
     /// `Map[K, V]`.
@@ -128,6 +130,12 @@ impl Ty {
         Ty::of(TyKind::Opt(Box::new(of)))
     }
 
+    /// A `Result` of what it holds when it was done, and when it was not.
+    #[must_use]
+    pub fn result(ok: Ty, err: Ty) -> Ty {
+        Ty::of(TyKind::Result(Box::new(ok), Box::new(err)))
+    }
+
     /// A `List` of a kind.
     #[must_use]
     pub fn list(of: Ty) -> Ty {
@@ -151,7 +159,7 @@ impl Ty {
     pub fn holds(&self) -> Vec<&Ty> {
         match &self.kind {
             TyKind::List(of) | TyKind::Opt(of) | TyKind::Set(of) => vec![of],
-            TyKind::Map(key, value) => vec![key, value],
+            TyKind::Map(a, b) | TyKind::Result(a, b) => vec![a, b],
             TyKind::Tuple(all) => all.iter().collect(),
             _ => Vec::new(),
         }
@@ -165,6 +173,7 @@ impl Ty {
             TyKind::Opt(_) => TyKind::Opt(next()?),
             TyKind::Set(_) => TyKind::Set(next()?),
             TyKind::Map(..) => TyKind::Map(next()?, next()?),
+            TyKind::Result(..) => TyKind::Result(next()?, next()?),
             TyKind::Tuple(all) => {
                 let len = all.len();
                 TyKind::Tuple(with.take(len).collect())
@@ -233,6 +242,8 @@ pub fn show(t: &Ty) -> String {
         TyKind::Tuple(all) => format!("({})", all.iter().map(show).collect::<Vec<_>>().join(", ")),
         TyKind::Map(key, value) if key.is_any() && value.is_any() => "Map".into(),
         TyKind::Map(key, value) => format!("Map[{}, {}]", show(key), show(value)),
+        TyKind::Result(ok, err) if ok.is_any() && err.is_any() => "a Result".into(),
+        TyKind::Result(ok, err) => format!("Result[{}, {}]", show(ok), show(err)),
         TyKind::Set(of) if of.is_any() => "Set".into(),
         TyKind::Set(of) => format!("Set[{}]", show(of)),
         TyKind::Money(cur) => {
@@ -292,7 +303,7 @@ pub fn fits(got: &Ty, want: &Ty) -> bool {
         (K::Rec(a), K::Rec(b)) => a == b,
         (K::Number(a), K::Number(b)) => a == b,
         (K::List(a), K::List(b)) | (K::Set(a), K::Set(b)) | (K::Opt(a), K::Opt(b)) => fits(a, b),
-        (K::Map(a, x), K::Map(b, y)) => fits(a, b) && fits(x, y),
+        (K::Map(a, x), K::Map(b, y)) | (K::Result(a, x), K::Result(b, y)) => fits(a, b) && fits(x, y),
         (K::Tuple(a), K::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b)),
         (
             K::Number(_)
@@ -303,6 +314,7 @@ pub fn fits(got: &Ty, want: &Ty) -> bool {
             | K::Set(_)
             | K::Map(..)
             | K::Tuple(_)
+            | K::Result(..)
             | K::Opt(_),
             _,
         ) => false,
@@ -324,10 +336,11 @@ pub fn join(a: &Ty, b: &Ty) -> Option<Ty> {
         (TyKind::Opt(x), TyKind::Opt(y)) => return join(x, y).map(Ty::opt),
         (TyKind::Opt(x), _) => return join(x, b).map(Ty::opt),
         (_, TyKind::Opt(y)) => return join(a, y).map(Ty::opt),
-        // Two lists, two tuples, two maps, and two sets share the kinds each place of them shares.
+        // Two lists, two tuples, two maps, two sets, and two results share the kinds each place of them shares.
         (TyKind::List(_), TyKind::List(_))
         | (TyKind::Tuple(_), TyKind::Tuple(_))
         | (TyKind::Map(..), TyKind::Map(..))
+        | (TyKind::Result(..), TyKind::Result(..))
         | (TyKind::Set(_), TyKind::Set(_)) => return each(a, b, join),
         _ => {}
     }

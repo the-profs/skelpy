@@ -286,6 +286,30 @@
 {"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":3,"seed":1,"broken":null,"steps":7,"trace":"f74d58e806cec9529e1fcc94"}
 {"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":3,"seed":2,"broken":null,"steps":7,"trace":"549d0d7b387e5701b0d3d59a"}
 {"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":3,"seed":3,"broken":null,"steps":7,"trace":"d38a5901959090e5f9a99049"}
+{"file":"flows/command/results/results.sky","test":"a slot is taken while it has room","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"59515570e2cd3f42b593004f"}
+{"file":"flows/command/results/results.sky","test":"a slot is taken while it has room","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"a4f49a65e706a83c11a95b61"}
+{"file":"flows/command/results/results.sky","test":"a slot is taken while it has room","nodes":2,"seed":3,"broken":null,"steps":20,"trace":"f5626172f098bf9e64347dc2"}
+{"file":"flows/command/results/results.sky","test":"a slot is taken while it has room","nodes":3,"seed":1,"broken":null,"steps":35,"trace":"ce1ae0337e0c78d51f334c11"}
+{"file":"flows/command/results/results.sky","test":"a slot is taken while it has room","nodes":3,"seed":2,"broken":null,"steps":31,"trace":"f6636ad0efd07551e2013bf6"}
+{"file":"flows/command/results/results.sky","test":"a slot is taken while it has room","nodes":3,"seed":3,"broken":null,"steps":26,"trace":"102a9f1c49e70b1dad856d08"}
+{"file":"flows/command/results/results.sky","test":"a season is of a month","nodes":2,"seed":1,"broken":null,"steps":4,"trace":"7249ccfdf5374649d59eb924"}
+{"file":"flows/command/results/results.sky","test":"a season is of a month","nodes":2,"seed":2,"broken":null,"steps":4,"trace":"8a4558e8ee9191ed6ae8d0e9"}
+{"file":"flows/command/results/results.sky","test":"a season is of a month","nodes":2,"seed":3,"broken":null,"steps":4,"trace":"8a4558e8ee9191ed6ae8d0e9"}
+{"file":"flows/command/results/results.sky","test":"a season is of a month","nodes":3,"seed":1,"broken":null,"steps":8,"trace":"79036a11386966c752fcd09d"}
+{"file":"flows/command/results/results.sky","test":"a season is of a month","nodes":3,"seed":2,"broken":null,"steps":8,"trace":"93022df873b284730036d187"}
+{"file":"flows/command/results/results.sky","test":"a season is of a month","nodes":3,"seed":3,"broken":null,"steps":8,"trace":"442fcbb6261a7f6619896843"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":2,"seed":1,"broken":"expected false at seq 0","steps":15,"trace":"34098fbc858102d14cb1a089"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"7fddefec68d4e24e6a471b2b"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"aac670784ca7edfe1cad0f08"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":3,"seed":1,"broken":"expected false at seq 0","steps":16,"trace":"22ea0b98d6fe1a8bdbdff973"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":3,"seed":2,"broken":"expected false at seq 0","steps":15,"trace":"e275bf68fb33bd7c57680a86"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":3,"seed":3,"broken":"expected false at seq 0","steps":14,"trace":"bb771b8bb5ed46c8a5fa8d2d"}
+{"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"d9199b0e022fd2d512b788f0"}
+{"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":2,"seed":2,"broken":null,"steps":16,"trace":"74b5e2f4759120142f5cfdf5"}
+{"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"6e8b928178070fa938f87f2e"}
+{"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"fcfa10082ce88fe8e38e9df8"}
+{"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":2,"broken":null,"steps":22,"trace":"9e42722b7d5e5c74594dfd4e"}
+{"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":3,"broken":null,"steps":23,"trace":"0f11f837fc50d0d9c34a5fc4"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":1,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":22,"trace":"ba077e601499786fc5a6c718"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":2,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":16,"trace":"d0522c4591c79bf8df56d842"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":3,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":19,"trace":"9ca008e67317fb75778da847"}

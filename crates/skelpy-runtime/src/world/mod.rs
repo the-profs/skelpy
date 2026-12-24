@@ -83,7 +83,7 @@ pub enum Ids {
 }
 
 /// Why the statements of a call or a test stopped, or what a window reads.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Thrown {
     /// The call ends with an outcome, and what the server's log says of it.
     Halt {
@@ -98,6 +98,8 @@ pub enum Thrown {
     Error(String),
     /// The call asked another system, and waits for its answer off the world: it is run again once it is there.
     Wait,
+    /// A `?` ended the effect with what it gives back, and what the effect did stands.
+    Gave(Value),
 }
 
 impl Thrown {
@@ -112,6 +114,7 @@ impl Thrown {
             Thrown::Halt { failure, .. } => failure,
             Thrown::Reject(text) | Thrown::Error(text) => text,
             Thrown::Wait => "waiting",
+            Thrown::Gave(_) => "ended by a ?",
         }
     }
 }
@@ -122,6 +125,7 @@ impl From<Stop> for Thrown {
             Stop::Said(text) => Thrown::Error(text),
             Stop::Halt { failure, detail } => Thrown::Halt { failure, detail },
             Stop::Wait => Thrown::Wait,
+            Stop::Gave(value) => Thrown::Gave(value),
         }
     }
 }
@@ -804,7 +808,7 @@ fn collect_subjects(values: &[Value], visit: &mut impl FnMut(String)) {
             Value::Rec(rec) => rec.iter().for_each(|(_, item)| walk(item, visit)),
             Value::Tuple(items) => items.iter().for_each(|item| walk(item, visit)),
             Value::Map(map) => map.iter().for_each(|(_, item)| walk(item, visit)),
-            Value::Some(inner) => walk(inner, visit),
+            Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => walk(inner, visit),
             _ => {}
         }
     }

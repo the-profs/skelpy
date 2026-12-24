@@ -1,0 +1,15 @@
+enum Reason { Unknown, SoldOut }
+
+record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+
+effect take(id: Id, qty: Int) -> Result[Int, Reason] {
+  allow anyone
+  orders[id].total <- qty
+  let order = orders[id].or_err(Unknown)?
+  ok(order.total)
+}

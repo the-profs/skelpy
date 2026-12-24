@@ -93,6 +93,22 @@
       "hex": "09030100000078"
     },
     {
+      "text": "ok(3)",
+      "hex": "1c020300000000000000"
+    },
+    {
+      "text": "ok(none)",
+      "hex": "1c00"
+    },
+    {
+      "text": "err(\"x\")",
+      "hex": "1d030100000078"
+    },
+    {
+      "text": "some(err(ok(true)))",
+      "hex": "091d1c0101"
+    },
+    {
       "text": "personal(#0123456789abcdef0123456789abcdef, \"anna's note\")",
       "hex": "0a040123456789abcdef0123456789abcdef030b000000616e6e612773206e6f7465"
     },
@@ -467,8 +483,12 @@
   ],
   "refused": [
     {
+      "why": "a Result as a key",
+      "hex": "1b010000001c0101"
+    },
+    {
       "why": "a kind byte no kind has",
-      "hex": "1c"
+      "hex": "1e"
     },
     {
       "why": "nothing",

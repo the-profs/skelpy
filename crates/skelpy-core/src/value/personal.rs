@@ -116,9 +116,13 @@ pub fn seal_value(value: Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<
 #[must_use]
 pub fn sealed(value: &Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<i64>) -> Option<Value> {
     match value {
-        Value::List(_) | Value::Some(_) | Value::Personal(_) | Value::Tuple(_) | Value::Map(_) => {
-            value.map_changed(&mut |child| sealed(child, mark, now))
-        }
+        Value::List(_)
+        | Value::Some(_)
+        | Value::Ok(_)
+        | Value::Err(_)
+        | Value::Personal(_)
+        | Value::Tuple(_)
+        | Value::Map(_) => value.map_changed(&mut |child| sealed(child, mark, now)),
         Value::Rec(rec) => {
             let Some((name, _)) = rec.ty() else {
                 return value.map_changed(&mut |child| sealed(child, mark, now));
@@ -197,7 +201,7 @@ pub fn note_filed(value: &Value, mark: &impl Fn(&str, &str) -> Mark, now: i64, f
         Value::List(items) => items.iter().for_each(|item| note_filed(item, mark, now, filed)),
         Value::Tuple(items) => items.iter().for_each(|item| note_filed(item, mark, now, filed)),
         Value::Map(map) => map.iter().for_each(|(_, item)| note_filed(item, mark, now, filed)),
-        Value::Some(inner) => note_filed(inner, mark, now, filed),
+        Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => note_filed(inner, mark, now, filed),
         Value::Personal(personal) => note_filed(&personal.value, mark, now, filed),
         _ => {}
     }
@@ -252,7 +256,7 @@ pub fn subjects(value: &Value) -> Vec<Value> {
             Value::Rec(rec) => rec.iter().for_each(|(_, item)| walk(item, out)),
             Value::Tuple(items) => items.iter().for_each(|item| walk(item, out)),
             Value::Map(map) => map.iter().for_each(|(_, item)| walk(item, out)),
-            Value::Some(inner) => walk(inner, out),
+            Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => walk(inner, out),
             _ => {}
         }
     }
@@ -340,7 +344,7 @@ fn walk_marks<'a>(value: &'a Value, rows: &mut Vec<&'a Value>, domain: &str, vis
         Value::Rec(rec) => rec.iter().for_each(|(_, item)| walk_marks(item, rows, domain, visit)),
         Value::Tuple(items) => items.iter().for_each(|item| walk_marks(item, rows, domain, visit)),
         Value::Map(map) => map.iter().for_each(|(_, item)| walk_marks(item, rows, domain, visit)),
-        Value::Some(inner) => walk_marks(inner, rows, domain, visit),
+        Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => walk_marks(inner, rows, domain, visit),
         _ => {}
     }
 }

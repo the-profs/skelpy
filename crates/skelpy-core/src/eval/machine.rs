@@ -220,6 +220,10 @@ impl Machine {
                     let (x, y) = (get!(a), get!(b));
                     let held = match (x, y) {
                         (Value::Int(x), Value::Int(y)) => holds(op, *x, *y),
+                        // Whether a row is in a state, which most conditions ask.
+                        (Value::Tag(x), Value::Tag(y)) if matches!(op, Bin::Eq | Bin::Ne) => {
+                            (x == y) == (op == Bin::Eq)
+                        }
                         _ => bin(op, x, y)?.is_truthy(),
                     };
                     if !held {
@@ -278,7 +282,18 @@ impl Machine {
                     }
                 }
                 Op::BindSome { dst, src, to } => {
-                    if let Value::Some(inner) = get!(src) {
+                    if !matches!(get!(src), Value::Some(_) | Value::Ok(_)) {
+                        pc = to as usize;
+                        continue;
+                    }
+                    // What nothing else holds is moved out, and changed where it is after.
+                    let (Value::Some(inner) | Value::Ok(inner)) = self.own(code, at, src)? else {
+                        unreachable!("held")
+                    };
+                    put!(dst, Arc::unwrap_or_clone(inner));
+                }
+                Op::BindErr { dst, src, to } => {
+                    if let Value::Err(inner) = get!(src) {
                         put!(dst, Value::clone(inner));
                     } else {
                         pc = to as usize;
@@ -350,6 +365,11 @@ impl Machine {
                     pc = back.pc;
                     self.frames.truncate(at.base + f.slots);
                     put!(back.dst, value);
+                }
+                Op::Gave(src) => return Err(Stop::Gave(self.own(code, at, src)?)),
+                Op::Leave { walks, gathers } => {
+                    self.walks.truncate(self.walks.len() - usize::from(walks));
+                    self.gathered.truncate(self.gathered.len() - usize::from(gathers));
                 }
                 Op::Walk { src, text } => {
                     let Value::List(rows) = get!(src) else { return Err(Stop::said(&*code.strs[text as usize])) };
@@ -500,6 +520,8 @@ impl Machine {
                     put!(dst, Value::Bool(related(&code.relations[relation as usize], rows, who, row)));
                 }
                 Op::Some { dst, src } => put!(dst, Value::Some(Arc::new(self.own(code, at, src)?))),
+                Op::Ok { dst, src } => put!(dst, Value::Ok(Arc::new(self.own(code, at, src)?))),
+                Op::Err { dst, src } => put!(dst, Value::Err(Arc::new(self.own(code, at, src)?))),
                 Op::One { dst, op, src } => put!(dst, one(op, get!(src))?),
                 Op::Server(text) => {
                     if !run.hooks.server() {
@@ -708,8 +730,6 @@ fn read<'v>(
     }
 }
 
-// The row a loop is at.
-#[inline]
 // The rows a loop comes to next, each asked of the memory before the first is read: the processor waits for them
 // together, and not for one after another, which is most of what a loop over more rows than its caches hold costs.
 fn ask_for(rows: &[Value]) {
@@ -717,6 +737,8 @@ fn ask_for(rows: &[Value]) {
     std::hint::black_box(rows.iter().filter(held).count());
 }
 
+// The row a loop is at.
+#[inline]
 fn row(walks: &[Cursor<u64, Value>], at: At, depth: u16) -> &Value {
     walks[at.walk + usize::from(depth)].current().expect("a loop is at a row")
 }
@@ -726,6 +748,8 @@ fn is(code: &Code, value: &Value, shape: Asked) -> bool {
     match shape {
         Asked::None => matches!(value, Value::None | Value::Sealed | Value::Forgotten),
         Asked::Some => matches!(value, Value::Some(_)),
+        Asked::Ok => matches!(value, Value::Ok(_)),
+        Asked::Err => matches!(value, Value::Err(_)),
         Asked::Tag(name) => {
             // What may be missing is the tag when it is there and is it.
             let value = if let Value::Some(held) = value { held } else { value };

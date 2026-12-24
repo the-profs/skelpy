@@ -29,6 +29,23 @@ impl World {
         Ok(())
     }
 
+    /// The statements of an effect, to their end or to a `?` that ends them with what the effect gives back.
+    pub(crate) fn run_effect(
+        &mut self,
+        body: &[St],
+        frame: &mut Vec<Value>,
+        session: &str,
+        caller: &Value,
+    ) -> Result<(), Thrown> {
+        match self.run_stmts(body, frame, session, caller, Mode::Effect) {
+            Err(Thrown::Gave(value)) => {
+                self.turn.result = value;
+                Ok(())
+            }
+            ran => ran,
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn run_stmt(
         &mut self,

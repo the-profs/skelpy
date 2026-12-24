@@ -55,6 +55,10 @@ impl Last {
                 [list, item] => self.together(list, &[item], name, after),
                 _ => self.in_turn(&args.iter().collect::<Vec<_>>(), name, after),
             },
+            // What `default` and `or_err` are given is worked out after what they are asked of, when that holds nothing.
+            ExprKind::Method { recv, name: called, args, .. } if matches!(called.as_str(), "default" | "or_err") => {
+                self.in_turn(&std::iter::once(&**recv).chain(args).collect::<Vec<_>>(), name, after)
+            }
             ExprKind::Method { recv, args, .. } => self.together(recv, &args.iter().collect::<Vec<_>>(), name, after),
             ExprKind::If { cond, then, els } => {
                 let (then, els) = (self.find(then, name, after), self.find(els, name, after));

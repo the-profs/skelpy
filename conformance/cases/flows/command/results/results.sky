@@ -1,0 +1,161 @@
+enum Size { Small, Large }
+enum Reason { Unknown, SoldOut }
+
+record Slot {
+  id: Id
+  size: Size
+  left: Int
+}
+
+shared slots: List[Slot] = []
+shared taken = 0
+
+pure seats_of(text: Text) -> Option[Int] {
+  match Int.parse(text)? {
+    0 -> none
+    n if n < 0 -> none
+    n -> n
+  }
+}
+
+pure room(slot: Slot, seats: Int) -> Result[Int, Reason] {
+  match slot {
+    Slot { left: 0 } -> err(SoldOut)
+    Slot { left } if left < seats -> err(SoldOut)
+    _ -> ok(slot.left - seats)
+  }
+}
+
+pure price(size: Size, seats: Int) -> Money[eur] {
+  match (size, seats) {
+    (Small, _) -> 900 eur
+    (Large, 1 | 2) -> 1500 eur
+    (Large, _) -> 1200 eur
+  }
+}
+
+effect open(size: Size, left: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  slots[id] <- Slot { id: id, size: size, left: left }
+  id
+}
+
+effect take(slot: Id, seats: Int) -> Result[Money[eur], Reason] {
+  allow anyone
+  let found = slots[slot].or_err(Unknown)?
+  let left = room(found, seats)?
+  slots[slot].left <- left
+  ok(price(found.size, seats))
+}
+
+effect take_two(slot: Id) {
+  allow anyone
+  let paid = take(slot, 2)
+  match paid {
+    ok(_) -> taken <- taken + 2
+    err(SoldOut) -> reject "sold out"
+    err(why) -> reject "not taken: {why}"
+  }
+}
+
+test "a slot is taken while it has room" {
+  session anna
+  let slot = open(Large, 3) as operator
+  take_two(slot) as operator
+  expect taken == 2
+  take_two(slot) as operator
+  expect reject "sold out"
+  let paid = take(slot, 1) as anna
+  expect paid is ok(sum_paid) and sum_paid == 1500 eur
+  expect seats_of("4") is some(n) and n == 4
+  expect seats_of("x").default(1) == 1
+}
+
+record Person {
+  id: Id
+  personal born of id: Date
+}
+
+record Paid {
+  id: Id
+  state: Text
+}
+
+shared people: List[Person] = []
+shared told = ""
+shared done: List[Paid] = []
+
+effect join(born: Date) {
+  allow anyone
+  people[caller] <- Person { id: caller, born: born }
+}
+
+effect leave() {
+  allow anyone
+  forget caller
+}
+
+pure season(born: Date) -> Text {
+  match born.month() {
+    12 | 1 | 2 -> "winter"
+    3 | 4 | 5 -> "spring"
+    n if n < 9 -> "summer"
+    _ -> "autumn"
+  }
+}
+
+test "a season is of a month" {
+  expect season(Date.of(2020, 1, 31)) == "winter" and season(Date.of(2020, 8, 1)) == "summer"
+  expect season(Date.of(2020, 11, 1)) == "autumn"
+}
+
+test "what a match reads of a person's is gone with them" {
+  session anna
+  join(Date.of(1990, 4, 2)) as anna
+  match people[anna] {
+    some(Person { born }) -> expect season(born) == "spring"
+    none -> expect false
+  }
+  leave() as anna
+  expect sum(people) { p in match p.born { day if day < Date.of(2000, 1, 1) -> 1, _ -> 0 } } == 0
+}
+
+// One case runs and not the other, so the key of the message is one in both.
+effect settle(id: Id, state: Result[Int, Reason]) {
+  allow anyone
+  match state {
+    ok(n) if n > 0 -> after 0.ms note(id, "paid {n}") key id else lost(id)
+    ok(_) -> after 0.ms note(id, "nothing to pay") key id else lost(id)
+    err(why) -> {
+      let said = "not paid: {why}"
+      after 0.ms note(id, said) key id else lost(id)
+    }
+  }
+}
+
+effect note(id: Id, state: Text) {
+  allow anyone
+  done[id] <- Paid { id: id, state: state }
+}
+
+effect lost(id: Id) {
+  allow anyone
+  told <- "lost"
+}
+
+effect give(state: Result[Int, Reason]) -> Result[Int, Reason] {
+  allow anyone
+  match state {
+    ok(n) -> ok(n + 1)
+    err(why) -> err(why)
+  }
+}
+
+test "a message is sent by the case that runs" {
+  session anna
+  session marco
+  settle(anna, ok(3)) as anna
+  settle(marco, err(SoldOut)) as marco
+  expect done[anna].state == "paid 3" and done[marco].state == "not paid: SoldOut"
+}

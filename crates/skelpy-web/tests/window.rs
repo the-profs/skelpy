@@ -462,3 +462,49 @@ fn a_button_does_not_send_the_value_an_input_held_before_what_is_wrong_in_it() {
     browser.fire(set, "click");
     assert!(browser.html().contains("<p>7</p>"), "{}", browser.html());
 }
+
+// A `match`, a `?` of a pure, and what takes the place of nothing are worked out by the window from what it was sent,
+// each expression read back as it was sent.
+#[test]
+fn a_window_works_out_a_match_and_a_question_mark_as_the_server_does() {
+    use skelpy_core::wire::{expr_of, expr_value};
+    let prog = written(
+        "match",
+        &[
+            (
+                "app.sky",
+                "export enum State {\n  Open\n  Paid\n  Late\n}\nexport shared state: State = Open\nexport shared last: Result[Int, State] = err(Late)\nexport shared limit: Option[Int] = none\npure room(n: Int, most: Option[Int]) -> Option[Int] {\n  some(most? - n)\n}\nexport pure left(n: Int, most: Option[Int]) -> Text {\n  match room(n, most) {\n    some(0) -> \"full\"\n    some(k) if k < 0 -> \"over\"\n    some(k) -> \"{k} left\"\n    none -> \"no limit\"\n  }\n}\nexport effect turn(to: State, most: Int) {\n  allow anyone\n  state <- to\n  last <- if to is Paid { ok(most) } else { err(to) }\n  limit <- some(most)\n}\n",
+            ),
+            (
+                "Page.skyview",
+                "<skelpy setup screen home>\n  import app { State, last, left, limit, state }\n  local n = 3\n</skelpy>\n\n<template>\n  <main>\n    <p>{match state { Open -> \"open\", Paid | Late -> \"closed\" }}</p>\n    <b>{match (state, last) { (Paid, ok(k)) -> \"paid {k}\", (_, err(Late)) -> \"late\", (s, _) -> \"other\" }}</b>\n    <i>{preview left(n, limit)}</i>\n    <u>{limit.default(n)}</u>\n    <em s-if=\"last is ok(k)\">{k}</em>\n  </main>\n</template>\n",
+            ),
+        ],
+    );
+    let mut browser = Browser::open(prog);
+    let mut found = Vec::new();
+    expressions(&browser.world.screen_payload("Page"), &mut found);
+    assert!(found.len() >= 5, "{}", found.len());
+    for sent in found {
+        assert_eq!(expr_value(&expr_of(&sent)), sent);
+    }
+    let html = browser.html();
+    for part in ["<p>open</p>", "<b>late</b>", "<i>no limit</i>", "<u>3</u>"] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    assert!(!html.contains("<em>"), "{html}");
+    for (to, most, parts) in [
+        ("Paid", 3, ["<p>closed</p>", "<b>paid 3</b>", "<i>full</i>", "<u>3</u>", "<em>3</em>"]),
+        ("Paid", 5, ["<p>closed</p>", "<b>paid 5</b>", "<i>2 left</i>", "<u>5</u>", "<em>5</em>"]),
+        ("Open", 1, ["<p>open</p>", "<b>other</b>", "<i>over</i>", "<u>1</u>", "</main>"]),
+    ] {
+        let tag = Value::Tag(to.into());
+        assert!(browser.world.call("turn", "w", vec![tag, Value::Int(most)], None).ok());
+        let patch = browser.world.snapshot("w", false).expect("a patch");
+        browser.receive(&patch);
+        let html = browser.html();
+        for part in parts {
+            assert!(html.contains(part), "{part}: {html}");
+        }
+    }
+}

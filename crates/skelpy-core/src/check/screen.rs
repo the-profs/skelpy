@@ -13,7 +13,7 @@ use super::walk::{children_mut, each_ui, free_names, inner_uis_mut, ui_exprs_mut
 use crate::bounds::FLOW_ROWS_MOST;
 use crate::errors::{Result, fail, fail_help};
 use crate::ordered::Ordered;
-use crate::syntax::ast::{self, Aggregate, Expr, ExprKind, ItemKind, Pattern, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{self, Aggregate, Expr, ExprKind, ItemKind, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::show::show_expr;
 use std::collections::{BTreeSet, HashSet};
 
@@ -459,10 +459,10 @@ fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, windo
     for part in &parts {
         let mut found = Ok(());
         walk_expr(part, &mut |node| {
-            if let ExprKind::Is { pattern: Pattern::Some(name), .. } = &node.kind
-                && !name.is_empty()
-            {
-                bound.insert(name.clone());
+            match &node.kind {
+                ExprKind::Is { pattern, .. } => bound.extend(pattern.named().cloned()),
+                ExprKind::Match(one) => bound.extend(one.held.clone()),
+                _ => {}
             }
             let ExprKind::Field { a, name, .. } = &node.kind else { return };
             if !matches!(&a.kind, ExprKind::Name(n) if n == item) {

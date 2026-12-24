@@ -32,6 +32,7 @@ fn written(result: Result<Value, Stop>) -> String {
         Err(Stop::Said(text)) => format!("error {text}"),
         Err(Stop::Halt { failure, .. }) => format!("error {failure}"),
         Err(Stop::Wait) => "error waiting".to_string(),
+        Err(Stop::Gave(value)) => format!("gave {}", value.show()),
     }
 }
 

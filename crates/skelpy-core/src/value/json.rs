@@ -76,6 +76,9 @@ pub fn json_of(value: &Value, personal: &mut impl FnMut(&Value) -> Json) -> Json
         }
         Value::None => Json::Null,
         Value::Some(inner) => json_of(inner, personal),
+        // Which of the two it is said by the name, as the program writes it: `{"ok":3}`, `{"err":"SoldOut"}`.
+        Value::Ok(inner) => Json::Object(vec![("ok".to_string(), json_of(inner, personal))]),
+        Value::Err(inner) => Json::Object(vec![("err".to_string(), json_of(inner, personal))]),
         Value::Personal(_) | Value::Sealed | Value::Locked(_) => personal(value),
         Value::Forgotten => Json::Text("forgotten".to_string()),
         Value::Tag(name) => Json::Text(name.to_string()),

@@ -66,6 +66,17 @@ fn word_value(prog: &Program, effect: &str, name: &str, ty: &SType, word: &str) 
             let held = word.strip_prefix("some(").and_then(|rest| rest.strip_suffix(')')).unwrap_or(word);
             Ok(Value::Some(Arc::new(word_value(prog, effect, name, inner, held)?)))
         }
+        "Result" => {
+            let within = |name: &str| word.strip_prefix(name)?.strip_prefix('(')?.strip_suffix(')');
+            let (Some(done), Some(mistake)) = (ty.args.first(), ty.args.get(1)) else {
+                return bad("it is of no kind".into());
+            };
+            match (within("ok"), within("err")) {
+                (Some(held), _) => Ok(Value::Ok(Arc::new(word_value(prog, effect, name, done, held)?))),
+                (_, Some(held)) => Ok(Value::Err(Arc::new(word_value(prog, effect, name, mistake, held)?))),
+                _ => bad(format!("\"{word}\" is not ok(...) or err(...)")),
+            }
+        }
         "Money" => match word.parse::<i64>() {
             Ok(amount) if is_digits(word) => {
                 let code = ty.args.first().map_or_else(|| "EUR".to_string(), |arg| arg.name.to_uppercase());

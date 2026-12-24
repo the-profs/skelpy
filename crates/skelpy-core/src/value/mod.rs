@@ -80,6 +80,10 @@ pub enum Value {
     Tag(Arc<str>),
     /// An `Option` that holds a value.
     Some(Arc<Value>),
+    /// A `Result` that went well, with what it gives.
+    Ok(Arc<Value>),
+    /// A `Result` that did not, with its mistake.
+    Err(Arc<Value>),
     /// A person's value: whose it is, and the value itself.
     Personal(Arc<Personal>),
     /// A person's value that `forget` cleared.
@@ -201,7 +205,7 @@ impl PartialEq for Value {
             (Value::Money { amount: a, currency: x }, Value::Money { amount: b, currency: y }) => a == b && x == y,
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Rec(a), Value::Rec(b)) => a == b,
-            (Value::Some(a), Value::Some(b)) => a == b,
+            (Value::Some(a), Value::Some(b)) | (Value::Ok(a), Value::Ok(b)) | (Value::Err(a), Value::Err(b)) => a == b,
             (Value::Personal(a), Value::Personal(b)) => {
                 a.subject == b.subject && a.value == b.value && a.until == b.until
             }
@@ -254,7 +258,7 @@ impl Value {
         !matches!(self, Value::Bool(false) | Value::None | Value::Forgotten)
     }
 
-    /// Whether the value nests deeper than `limit` levels, each list, record, `some`, and person's value one, found
+    /// Whether the value nests deeper than `limit` levels, each list, record, `some`, `ok`, `err`, and person's value one, found
     /// without walking deeper than the limit.
     #[must_use]
     pub fn deeper_than(&self, limit: usize) -> bool {
@@ -265,7 +269,7 @@ impl Value {
             Value::Tuple(items) => items.iter().any(|item| item.deeper_than(below)),
             Value::Map(map) => map.iter().any(|(key, item)| key.value().deeper_than(below) || item.deeper_than(below)),
             Value::Set(set) => set.iter().any(|(key, ())| key.value().deeper_than(below)),
-            Value::Some(inner) => inner.deeper_than(below),
+            Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => inner.deeper_than(below),
             Value::Personal(personal) => personal.subject.deeper_than(below) || personal.value.deeper_than(below),
             Value::Locked(locked) => locked.subject.deeper_than(below),
             _ => false,
@@ -279,7 +283,7 @@ impl Value {
         matches!(self, Value::Map(_) | Value::Set(_))
     }
 
-    /// The value with each value it holds in a list, a record, `some`, or a person's value given to `change`, in one
+    /// The value with each value it holds in a list, a record, `some`, `ok`, `err`, or a person's value given to `change`, in one
     /// walk; a value that holds none is itself.
     #[must_use]
     pub fn map_children(self, change: &mut impl FnMut(Value) -> Value) -> Value {
@@ -305,6 +309,8 @@ impl Value {
                     .collect(),
             )),
             Value::Some(inner) => Value::Some(Arc::new(change(Arc::unwrap_or_clone(inner)))),
+            Value::Ok(inner) => Value::Ok(Arc::new(change(Arc::unwrap_or_clone(inner)))),
+            Value::Err(inner) => Value::Err(Arc::new(change(Arc::unwrap_or_clone(inner)))),
             Value::Personal(personal) => {
                 let personal = Arc::unwrap_or_clone(personal);
                 Value::Personal(Arc::new(Personal { value: change(personal.value), ..personal }))
@@ -313,7 +319,7 @@ impl Value {
         }
     }
 
-    /// The value with each value it holds in a list, a record, `some`, or a person's value changed as `change` says,
+    /// The value with each value it holds in a list, a record, `some`, `ok`, `err`, or a person's value changed as `change` says,
     /// or none when `change` changes none of them: what it did not change is shared with this value, and a list is
     /// changed at the rows that change, at the cost of their paths.
     #[must_use]
@@ -387,6 +393,8 @@ impl Value {
                 keys.map(|keys| Value::Set(set_of(keys)))
             }
             Value::Some(inner) => change(inner).map(|next| Value::Some(Arc::new(next))),
+            Value::Ok(inner) => change(inner).map(|next| Value::Ok(Arc::new(next))),
+            Value::Err(inner) => change(inner).map(|next| Value::Err(Arc::new(next))),
             Value::Personal(personal) => change(&personal.value).map(|next| {
                 Value::Personal(Arc::new(Personal {
                     subject: personal.subject.clone(),
@@ -399,7 +407,7 @@ impl Value {
         }
     }
 
-    /// Whether the value, or a value it holds in a list, a record, `some`, or a person's value, is one `test` holds of.
+    /// Whether the value, or a value it holds in a list, a record, `some`, `ok`, `err`, or a person's value, is one `test` holds of.
     #[must_use]
     pub fn any(&self, test: &impl Fn(&Value) -> bool) -> bool {
         if test(self) {
@@ -411,7 +419,7 @@ impl Value {
             Value::Tuple(items) => items.iter().any(|child| child.any(test)),
             Value::Map(map) => map.iter().any(|(key, child)| key.value().any(test) || child.any(test)),
             Value::Set(set) => set.iter().any(|(key, ())| key.value().any(test)),
-            Value::Some(inner) => inner.any(test),
+            Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => inner.any(test),
             Value::Personal(personal) => personal.value.any(test),
             _ => false,
         }
@@ -461,6 +469,8 @@ impl Value {
             Value::Tag(name) => name.to_string(),
             Value::None => "none".to_string(),
             Value::Some(_) => "some".to_string(),
+            Value::Ok(_) => "ok".to_string(),
+            Value::Err(_) => "err".to_string(),
             Value::Personal(personal) => format!("personal {}", personal.value.kind_name()),
             Value::Forgotten => "forgotten".to_string(),
             Value::Sealed => "sealed".to_string(),
@@ -523,6 +533,8 @@ impl Value {
             }
             Value::None => "none".to_string(),
             Value::Some(inner) => format!("some({})", inner.show()),
+            Value::Ok(inner) => format!("ok({})", inner.show()),
+            Value::Err(inner) => format!("err({})", inner.show()),
             Value::Personal(personal) => personal.value.show(),
             Value::Forgotten => "forgotten".to_string(),
             Value::Sealed | Value::Locked(_) => String::new(),

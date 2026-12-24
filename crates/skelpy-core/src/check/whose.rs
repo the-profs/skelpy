@@ -6,7 +6,7 @@
 use super::personal::personal_of;
 use super::program::Program;
 use super::walk::children;
-use crate::syntax::ast::{Expr, ExprKind, Path, Pattern, Step, Stmt, StmtKind};
+use crate::syntax::ast::{Expr, ExprKind, Path, Step, Stmt, StmtKind};
 use crate::syntax::show::show_expr;
 use std::collections::{BTreeSet, HashMap};
 
@@ -171,7 +171,7 @@ impl<'a> Known<'a> {
             }
             ExprKind::Field { a, name, .. } => Some(self.place(a)?.field(name)),
             ExprKind::Index { a, i } => Some(self.indexed(&self.place(a)?, i)?),
-            ExprKind::Some(a) => self.place(a),
+            ExprKind::Some(a) | ExprKind::Ok(a) | ExprKind::Err(a) | ExprKind::Try(a) => self.place(a),
             ExprKind::Int(_) | ExprKind::Text(_) | ExprKind::Bool(_) => Some(Place::of(show_expr(e))),
             _ => None,
         }
@@ -236,6 +236,13 @@ impl<'a> Known<'a> {
                 let mut inner = self.clone();
                 inner.assume(cond);
                 both(self.people(cond), both(inner.people(then), self.people(els)))
+            }
+            ExprKind::Match(one) => {
+                let mut inner = self.clone();
+                if let Some(held) = &one.held {
+                    inner.given(held, &one.of);
+                }
+                both(self.people(&one.of), inner.people(&one.body))
             }
             ExprKind::Binop { op, a, b } if op == "and" => {
                 let mut inner = self.clone();
@@ -322,7 +329,11 @@ impl<'a> Known<'a> {
     /// What holds where a condition does: the names it finds, and the people it says are one.
     pub(super) fn assume(&mut self, cond: &Expr) {
         match &cond.kind {
-            ExprKind::Is { a, pattern: Pattern::Some(name) } if !name.is_empty() => self.given(name, a),
+            ExprKind::Is { a, pattern } => {
+                if let Some(name) = pattern.named() {
+                    self.given(name, a);
+                }
+            }
             ExprKind::Binop { op, a, b } if op == "and" => {
                 self.assume(a);
                 self.assume(b);
@@ -367,6 +378,14 @@ impl<'a> Known<'a> {
                 inner.assume_not(cond);
                 inner.each(els, visit);
             }
+            ExprKind::Match(one) => {
+                self.each(&one.of, visit);
+                let mut inner = self.clone();
+                if let Some(held) = &one.held {
+                    inner.given(held, &one.of);
+                }
+                inner.each(&one.body, visit);
+            }
             ExprKind::Binop { op, a, b } if op == "and" => {
                 self.each(a, visit);
                 let mut inner = self.clone();
@@ -403,7 +422,8 @@ impl<'a> Known<'a> {
 /// Whether statements never go past their end: the last refuses, on each way through it.
 pub(super) fn ends(stmts: &[Stmt]) -> bool {
     match stmts.last().map(|stmt| &stmt.kind) {
-        Some(StmtKind::Reject(_)) => true,
+        // A `match` no case of which holds refuses.
+        Some(StmtKind::Reject(_) | StmtKind::Unmatched) => true,
         Some(StmtKind::If { then, els, .. }) => ends(then) && ends(els),
         _ => false,
     }

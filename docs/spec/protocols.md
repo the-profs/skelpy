@@ -207,13 +207,16 @@ a record whose `k` is its kind, as the parser reads it:
 | `preview` | `name`, `args` |
 | `field` | `a`, `name`: a field of a record, or, in digits, the place of a tuple, `0` |
 | `index` | `a`, `i` |
-| `some` | `value` |
-| `is` | `a`, `pat`, `name` |
+| `some`, `ok`, `err` | `value` |
+| `try` | `value`: a `?` after it |
+| `is` | `a`, `pat`, `name`: `pat` is `none`, `some`, `ok`, `err`, or `tag`, whose `name` is the tag's, or `held`, which holds of anything and names it |
 | `fold` | `list`, `init`, `acc`, `item`, `body` |
 | `map` | `list`, `item`, `body`, `agg`, `init`, `by`, `where` |
 | `call` | `name`, `args` |
 | `method` | `recv`, `name`, `args` |
 | `if` | `cond`, `then`, `else` |
+| `match` | `of`, what is matched; `held`, the name it has in `body`, or none when it is a name itself; `body`, its cases, each an `if` in the `else` of the one before |
+| `unmatched` | The end of the `body` of a `match`: what a forgotten value no case takes gives, forgotten |
 | `currency` | `a`, `cur` |
 
 ## The person of a device

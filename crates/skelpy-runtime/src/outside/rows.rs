@@ -104,6 +104,8 @@ pub(crate) fn value_kind(value: &Value) -> &'static str {
         Value::Rec(_) => "rec",
         Value::Tag(_) => "tag",
         Value::Some(_) => "some",
+        Value::Ok(_) => "ok",
+        Value::Err(_) => "err",
         Value::Personal(_) => "personal",
         Value::Forgotten => "forgotten",
         Value::Sealed => "sealed",
@@ -411,8 +413,8 @@ pub fn answer_value(prog: &Program, kind: &SType, text: &str, at: &str) -> Resul
 
 // A JSON value read as a kind, as `json_of` writes one: a record from an object, field by field, with no key that is not
 // a field; a list and a set from an array of at most 1000 items, a tuple from one of as many as it holds, and a map from
-// an object of at most 1000, whose names are each the JSON of a key; an Option from null or what it holds; and a value of
-// one field as a row's column.
+// an object of at most 1000, whose names are each the JSON of a key; an Option from null or what it holds; a Result from
+// an object of one name, `ok` or `err`; and a value of one field as a row's column.
 #[allow(clippy::too_many_lines)]
 fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Value, String> {
     if type_.name == "Option" {
@@ -482,6 +484,23 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
             read.push((found, json_value(prog, value, item, &at)?));
         }
         return Ok(Value::Map(map_of(read)));
+    }
+    if type_.name == "Result" {
+        let of = match data {
+            Json::Object(entries) => match entries.as_slice() {
+                [(name, item)] if name == "ok" => {
+                    Some(Value::Ok(Arc::new(json_value(prog, held(0)?, item, &format!("ok of {at}"))?)))
+                }
+                [(name, item)] if name == "err" => {
+                    Some(Value::Err(Arc::new(json_value(prog, held(1)?, item, &format!("err of {at}"))?)))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        return of.ok_or_else(|| {
+            format!("{at} is not an object of ok or of err alone, which {} is read from", show_type(type_))
+        });
     }
     if type_.name == "Zoned" {
         let read = if let Json::Text(text) = data { Zoned::parse(text) } else { None };

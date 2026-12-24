@@ -2,7 +2,7 @@
 //! `expect`, for `skelpy map`, and for the move of a screen to a view. Parentheses are put where an operand is itself an
 //! operation, so what is shown reads as it is evaluated.
 
-use super::ast::{Expr, ExprKind, Param, Part, Path, Pattern, SType, Step, TUPLE, Unop};
+use super::ast::{Case, Expr, ExprKind, Param, Part, Path, Pattern, SType, Shape, ShapeKind, Step, TUPLE, Unop};
 use super::lexer::prec;
 use crate::value::Value;
 use crate::value::time::write_duration;
@@ -57,6 +57,19 @@ pub fn written_name(name: &str) -> &str {
     name.split_once(AGAIN).map_or(name, |(written, _)| written)
 }
 
+/// A name that stands for a value a program writes, as a mistake says it: the text of the value, marked as a local bound
+/// again is, so it is no name a program gives. `times` tells two of one text apart.
+#[must_use]
+pub fn held_name(shown: &str, times: usize) -> String {
+    format!("{shown}{AGAIN}0{times}")
+}
+
+/// Whether a name is one `held_name` made: the count of a local bound again never starts with 0.
+#[must_use]
+pub fn is_held(name: &str) -> bool {
+    name.split_once(AGAIN).is_some_and(|(_, count)| count.starts_with('0'))
+}
+
 /// A text with each name a local was bound again under said as the program wrote it, the marker and the number after
 /// it taken away. A text a program wrote is shown with the marker escaped (`quoted`), so it is said as it is.
 #[must_use]
@@ -98,6 +111,9 @@ fn show(expr: &Expr, written: bool) -> String {
     let show_expr = |expr: &Expr| show(expr, written);
     let operand = |expr: &Expr, around: Option<u8>, right: bool| operand(expr, around, right, written);
     let all = |exprs: &[Expr]| all(exprs, written);
+    let named = |word: &str, held: &str| {
+        if held.is_empty() { word.to_string() } else { format!("{word}({})", name(held)) }
+    };
     match &expr.kind {
         ExprKind::Name(n) => name(n),
         ExprKind::Int(n) => n.to_string(),
@@ -158,8 +174,10 @@ fn show(expr: &Expr, written: bool) -> String {
         ),
         ExprKind::Is { a, pattern } => {
             let asked = match pattern {
-                Pattern::Some(name) if name.is_empty() => "some".to_string(),
-                Pattern::Some(held) => format!("some({})", name(held)),
+                Pattern::Some(held) => named("some", held),
+                Pattern::Ok(held) => named("ok", held),
+                Pattern::Err(held) => named("err", held),
+                Pattern::Held(held) => name(held),
                 Pattern::Tag(name) => name.clone(),
                 Pattern::None => "none".to_string(),
             };
@@ -179,6 +197,18 @@ fn show(expr: &Expr, written: bool) -> String {
         ExprKind::None => "none".to_string(),
         ExprKind::Some(value) if expr.lifted().is_some() => show_expr(value),
         ExprKind::Some(value) => format!("some({})", show_expr(value)),
+        ExprKind::Ok(value) => format!("ok({})", show_expr(value)),
+        ExprKind::Err(value) => format!("err({})", show_expr(value)),
+        ExprKind::Try(value) => format!("{}?", operand(value, None, false)),
+        ExprKind::Match(one) => {
+            let cases = cases_of(&one.cases, &one.body).into_iter().map(|(shape, guard, value)| {
+                let guard = guard.map_or_else(String::new, |guard| format!(" if {}", show_expr(guard)));
+                format!("{}{guard} -> {}", shown_shape(shape, written), show_expr(value))
+            });
+            format!("match {} {{ {} }}", show_expr(&one.of), cases.collect::<Vec<_>>().join(", "))
+        }
+        // Only a `match` holds one, and shows its cases.
+        ExprKind::Unmatched => "unmatched".to_string(),
         ExprKind::Record { name, fields } => format!(
             "{name} {{ {} }}",
             fields
@@ -236,6 +266,63 @@ fn show(expr: &Expr, written: bool) -> String {
             } else {
                 format!("t.{key}({})", all(args))
             }
+        }
+    }
+}
+
+// The cases of a `match`, each with its `if` and its value, read back of the `if`s the parser wrote them as.
+fn cases_of<'e>(cases: &'e [Case], body: &'e Expr) -> Vec<(&'e Shape, Option<&'e Expr>, &'e Expr)> {
+    let mut out = Vec::new();
+    let mut rest = body.lifted().unwrap_or(body);
+    for case in cases {
+        let free = case.shape.asks_nothing();
+        match &rest.kind {
+            _ if free && !case.guarded => {
+                out.push((&case.shape, None, rest));
+                break;
+            }
+            ExprKind::If { cond, then, els } => {
+                let guard = match &cond.kind {
+                    _ if !case.guarded => None,
+                    ExprKind::Binop { b, .. } if !free => Some(&**b),
+                    _ => Some(&**cond),
+                };
+                out.push((&case.shape, guard, &**then));
+                rest = els.lifted().unwrap_or(els);
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
+/// What a case takes, as a program writes it.
+#[must_use]
+pub fn show_shape(shape: &Shape) -> String {
+    shown_shape(shape, false)
+}
+
+fn shown_shape(shape: &Shape, written: bool) -> String {
+    let all = |shapes: &[Shape], between: &str| {
+        shapes.iter().map(|shape| shown_shape(shape, written)).collect::<Vec<_>>().join(between)
+    };
+    match &shape.kind {
+        ShapeKind::Any => "_".to_string(),
+        ShapeKind::Name(name) if written => written_name(name).to_string(),
+        ShapeKind::Name(name) | ShapeKind::Tag(name) => name.clone(),
+        ShapeKind::None => "none".to_string(),
+        ShapeKind::Some(of) => format!("some({})", shown_shape(of, written)),
+        ShapeKind::Ok(of) => format!("ok({})", shown_shape(of, written)),
+        ShapeKind::Err(of) => format!("err({})", shown_shape(of, written)),
+        ShapeKind::Value(value) => show(value, written),
+        ShapeKind::Tuple(shapes) => format!("({})", all(shapes, ", ")),
+        ShapeKind::Either(shapes) => all(shapes, " | "),
+        ShapeKind::Record(name, fields) => {
+            let fields = fields.iter().map(|(field, shape)| match &shape.kind {
+                ShapeKind::Name(name) if written_name(name) == field => field.clone(),
+                _ => format!("{field}: {}", shown_shape(shape, written)),
+            });
+            format!("{name} {{ {} }}", fields.collect::<Vec<_>>().join(", "))
         }
     }
 }

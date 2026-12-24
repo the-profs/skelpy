@@ -4,6 +4,7 @@
 // unless the checker is wrong: a panic there is a bug of the checker, and a program is never the cause.
 #![allow(clippy::missing_panics_doc)]
 
+mod cases;
 pub mod compile;
 mod control;
 pub mod decided;

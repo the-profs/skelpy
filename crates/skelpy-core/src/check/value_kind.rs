@@ -77,6 +77,14 @@ pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
                 _ => Some(mismatch(ty, value)),
             };
         }
+        "Result" => {
+            let (held, arg) = match value {
+                Value::Ok(held) => (held, ty.args.first()?),
+                Value::Err(held) => (held, ty.args.get(1)?),
+                _ => return Some(mismatch(ty, value)),
+            };
+            return kind_error(prog, held, arg);
+        }
         "secret" => return None,
         _ => {}
     }
@@ -169,12 +177,13 @@ pub fn type_of(ty: &Ty, span: &crate::errors::Span) -> Option<SType> {
         }),
         TyKind::Tag(of) => plain(of.as_deref().unwrap_or("a tag")),
         TyKind::Rec(name) => plain(name),
-        TyKind::List(_) | TyKind::Opt(_) | TyKind::Set(_) | TyKind::Map(..) | TyKind::Tuple(_) => {
+        TyKind::List(_) | TyKind::Opt(_) | TyKind::Set(_) | TyKind::Map(..) | TyKind::Tuple(_) | TyKind::Result(..) => {
             let name = match &ty.kind {
                 TyKind::List(_) => "List",
                 TyKind::Opt(_) => "Option",
                 TyKind::Set(_) => "Set",
                 TyKind::Map(..) => "Map",
+                TyKind::Result(..) => "Result",
                 _ => TUPLE,
             };
             // A place of any kind is held to none: a name that is no kind of the program is.

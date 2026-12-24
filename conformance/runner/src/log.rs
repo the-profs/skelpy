@@ -232,6 +232,8 @@ impl Events<'_> {
                     .collect::<Result<_, String>>()?,
             ),
             Value::Some(inner) => Value::Some(Box::new(self.opened(inner, at)?)),
+            Value::Ok(inner) => Value::Ok(Box::new(self.opened(inner, at)?)),
+            Value::Err(inner) => Value::Err(Box::new(self.opened(inner, at)?)),
             // A log of format 4 seals each person's value with their key, and keeps none as it is but one written
             // before its subject was known, which has no key.
             Value::Personal(owner, ..) if matches!(**owner, Value::Id(_)) => {

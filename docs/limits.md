@@ -51,7 +51,7 @@ Measured by the bench of the world, `cargo bench -p skelpy-runtime --bench world
 
 ## The language
 
-- A widget gives an event a number, a `Text`, a `Bool`, an `Id`, a `Time`, a `Duration`, a `Date`, or `Bytes`, and not a record, a list, a tuple, a map, or a set. Its frame is as high as what it draws, which a widget that fills what it is given, as a map does, says by its own height. The contrast that `skelpy dev` checks is the page's, and not what a widget draws in its frame.
+- A widget gives an event a number, a `Text`, a `Bool`, an `Id`, a `Time`, a `Duration`, a `Date`, or `Bytes`, and not a record, a list, a tuple, a map, a set, or a `Result`. Its frame is as high as what it draws, which a widget that fills what it is given, as a map does, says by its own height. The contrast that `skelpy dev` checks is the page's, and not what a widget draws in its frame.
 
 - The contrast of a page is checked under `skelpy dev`, in the window a person opens, and only of the screens it opens: a screen nobody opens there is not checked, and an agent that only compiles does not see it. Text is checked, and not the edges of a control or a picture; a text over a picture or a gradient is not. A focus that shows nothing is found when the keyboard gives it.
 
@@ -71,6 +71,7 @@ Measured by the bench of the world, `cargo bench -p skelpy-runtime --bench world
 - A window draws a view whole at each paint and changes only what differs on the page: a screen of 100 rows of a component is drawn again in about 1 ms in Chrome on a laptop, measured by hand with `scripts/fixtures/views` and 100 notes. A flow may hold up to 1000 rows, `limit 1000`, which is not measured. A `for` over a list has no window as a flow has, so a long list is drawn whole.
 - A view imports modules, other views, files, stylesheets, fonts, icons, and the texts of each language of its program; a component of a package is a `.skyview` of the package, whose look is the package's one stylesheet, so a package's view imports no file, font, or texts of its own, and a package gives no icons yet. A file a view imports is at most 8 MiB, and a built server carries every one in its binary.
 - `skelpy dev` looks at the files of its program five times a second and is not told of a change by the system, and does not run a node of a cluster as its files are written: it is stopped and started. A program that changes opens its log anew, in the time a server that starts takes, and nothing else runs meanwhile.
+- A `match` has at most as many cases as an expression has levels, 200, since each is an `if` in the `else` of the one before; `a | b` in a case is one for both.
 - An `s-model` binds a control to one value. A person's choice of many in a `<select multiple>`, and a file, are not values a window holds, and an `Option` is not bound: a group of radios with none chosen yet is bound to a `Text`, `""`.
 - The kinds of a program are checked when it loads, and every kind is known, from what the program writes and declares. The kinds the first step of a `migrate` says it reads are held to the log when it opens: to the fields its header keeps, and, in a log written before the header kept them, row by row.
 
