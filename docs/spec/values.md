@@ -31,7 +31,8 @@ are `int` and `money` here.
 | `map` | A value for each of its keys, in [the order of the keys](#the-order-of-keys) |
 | `set` | Keys, each once, in the same order |
 | `rec` | Fields in order, each a name and a value; with a type's name and its version, or without |
-| `tag` | A tag of an enum, by its name |
+| `tag` | A tag of an enum that holds nothing, by its name |
+| `held` | A tag of an enum with the values it holds, one or more, in order |
 | `some` | An `Option` that holds a value |
 | `ok` | A `Result` that holds what was asked for |
 | `err` | A `Result` that holds why there is none |
@@ -45,8 +46,8 @@ or `=` of each line, with its capitals, `Europe/Rome`; or an offset from UTC, a 
 and two digits of minutes below 60, `+01:00`. One zone has one form: UTC as an offset is `+00:00`, and never `-00:00`.
 
 A key is a value that is equal to another or not as a whole: a `bool`, an `int`, a `fixed`, a `decimal`, a `float`, a
-`text`, an `id`, a `money`, a `tag`, a `time`, a `duration`, a `date`, `bytes`, or a `tuple` of these. A person's value
-is no key, alone or in a tuple.
+`text`, an `id`, a `money`, a `tag`, a `time`, a `duration`, a `date`, `bytes`, or a `tuple` or a `held` of these. A
+person's value is no key, alone or in one of these two.
 
 ## Its bytes
 
@@ -86,20 +87,21 @@ at its start is part of it.
 | 27 | `set` | a `u32`, how many, then each key, in the order of the keys |
 | 28 | `ok` | a value |
 | 29 | `err` | a value |
+| 30 | `held` | a text, its name, a `u32`, how many it holds, one or more, then each value |
 
-Bytes 17 to 29 are of the log's format 6 ([the formats](log.md#the-formats)); a store holds none before its root says it.
+Bytes 17 to 30 are of the log's format 6 ([the formats](log.md#the-formats)); a store holds none before its root says it.
 
 A `bool` written with a byte other than 0 or 1 reads as false. Bytes are read as one value or as values one after
-another, a frame of the log or a message, and what is read must end where the bytes end. A reader refuses, and does
-not guess at, a kind byte it does not know, a length longer than the bytes left, a text that is not UTF-8, a
-currency that is not three capital letters, a width of a `fixed` that is none of those above, a `decimal` that is not in
-its one form, a `float` that is not finite or a zero with a sign, a `date` outside the years 1 to 9999, a zone that is
-not known or not in its one form, a `tuple` of fewer than two values, a key that is none of the kinds of one, keys that
-are not each after the one before it, so one given twice too, and a value nested more than 512 deep, each value one level
-and each value inside a `list`, a `rec`, a `some`, an `ok`, an `err`, a `tuple`, a `map`, its keys among them, a `set`, a `personal`, or a
-`locked` one more, so bytes from a window or a file cannot run a reader out of its stack; a value nested deeper has no
-bytes. A program's value is held to 448 levels, when a call commits it and when a call is given it, so what carries one,
-an event, a frame to a window, or a checkpoint, is read.
+another, a frame of the log or a message, and what is read must end where the bytes end. A reader refuses, and does not
+guess at, a kind byte it does not know, a length longer than the bytes left, a text that is not UTF-8, a currency that
+is not three capital letters, a width of a `fixed` that is none of those above, a `decimal` that is not in its one
+form, a `float` that is not finite or a zero with a sign, a `date` outside the years 1 to 9999, a zone that is not
+known or not in its one form, a `tuple` of fewer than two values, a `held` of none, a key that is none of the kinds of
+one, keys that are not each after the one before it, so one given twice too, and a value nested more than 512 deep,
+each value one level and each value inside a `list`, a `rec`, a `some`, an `ok`, an `err`, a `tuple`, a `held`, a
+`map`, its keys among them, a `set`, a `personal`, or a `locked` one more, so bytes from a window or a file cannot run
+a reader out of its stack; a value nested deeper has no bytes. A program's value is held to 448 levels, when a call
+commits it and when a call is given it, so what carries one, an event, a frame to a window, or a checkpoint, is read.
 
 ## The order of keys
 
@@ -117,7 +119,7 @@ one this says; a map of a program holds keys of one kind.
 | `text` | As below |
 | `id` | By their bytes |
 | `money` | By the letters of their currency, then by their amount |
-| `tag` | By their names, as two texts |
+| `tag`, `held` | By their names, as two texts, then as two tuples of what they hold, a `tag` as one that holds nothing |
 | `time` | By their milliseconds |
 | `duration` | By their milliseconds |
 | `date` | By their days |
@@ -159,6 +161,7 @@ expects in words and with placeholders. This is that text, the same for every bu
 | `set` | `set(` its keys, as the values of a list `)`: `set(1, 2)` |
 | `rec` | `{` each field as its name `: ` its value, after `, ` but the first `}`; with a type, its name, `@`, and its version before the brace |
 | `tag` | `.` and its name |
+| `held` | `.`, its name, `(`, its values, as those of a list, and `)`: `.Rect(1, 2)` |
 | `some` | `some(` its value `)` |
 | `ok` | `ok(` its value `)` |
 | `err` | `err(` its value `)` |

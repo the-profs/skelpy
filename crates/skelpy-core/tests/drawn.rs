@@ -11,8 +11,8 @@ use skelpy_core::eval::{NoHooks, NoNames, Stop};
 use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::syntax::parser::parse;
 use skelpy_core::syntax::show::show_expr;
-use skelpy_core::value::Value;
 use skelpy_core::value::key::{Key, map_of};
+use skelpy_core::value::{Held, Value};
 use skelpy_core::wire::{expr_of, expr_value};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
@@ -26,8 +26,12 @@ enum Kind {
     List,
     Map,
     Opt,
+    Held,
     Func,
 }
+
+// An enum some of whose tags hold values, as `Option` holds one, and a list among them.
+const HELD: [(&str, &[Kind]); 3] = [("Empty", &[]), ("One", &[Kind::Int]), ("Two", &[Kind::Int, Kind::List])];
 
 impl Kind {
     fn written(self) -> &'static str {
@@ -37,6 +41,7 @@ impl Kind {
             Kind::List => "List[Int]",
             Kind::Map => "Map[Int, Int]",
             Kind::Opt => "Option[Int]",
+            Kind::Held => "Held",
             Kind::Func => "pure(Int) -> Int",
         }
     }
@@ -50,6 +55,10 @@ enum E {
     Name(String),
     None,
     Some(Box<E>),
+    // A tag of `HELD` by its place there, and what it holds.
+    Tag(usize, Vec<E>),
+    // A case for each tag of `HELD`, with the names of what it holds.
+    Match(Box<E>, Vec<(Vec<String>, Block)>),
     // `(a op b) % 997`.
     Math(&'static str, Box<E>, Box<E>),
     Compare(&'static str, Box<E>, Box<E>),
@@ -79,7 +88,8 @@ enum E {
 #[derive(Debug)]
 enum Cond {
     Holds(E),
-    Is(E, String),
+    // The tag it is, `some` or one of `HELD`, and the names of what that holds.
+    Is(E, &'static str, Vec<String>),
 }
 
 #[derive(Debug)]
@@ -101,6 +111,8 @@ enum S {
     Var(String, Kind, E),
     Assign(String, E),
     If(Cond, Vec<S>, Vec<S>),
+    // A case for each tag of `HELD`.
+    Match(E, Vec<(Vec<String>, Vec<S>)>),
     For(String, E, Vec<S>),
     // A `while` of a name of its own, which each turn begins by adding one to.
     While(String, i64, E, Vec<S>),
@@ -137,6 +149,14 @@ struct Drawing {
     // How much is left to draw.
     left: usize,
     counters: usize,
+}
+
+fn names_of(bound: &[(String, Kind)]) -> Vec<String> {
+    bound.iter().map(|(name, _)| name.clone()).collect()
+}
+
+fn leaves(lines: &[S]) -> bool {
+    matches!(lines.last(), Some(S::Return(_) | S::Break | S::Continue))
 }
 
 const NAMES: [&str; 7] = ["a", "b", "c", "d", "e", "f", "g"];
@@ -229,12 +249,30 @@ impl Drawing {
     }
 
     fn cond(&mut self) -> (Cond, Vec<(String, Kind)>) {
-        if self.below(3) == 0 {
-            let of = self.value(Kind::Opt);
-            let name = self.fresh(false);
-            return (Cond::Is(of, name.clone()), vec![(name, Kind::Int)]);
+        match self.below(6) {
+            0 => {
+                let of = self.value(Kind::Opt);
+                let bound = self.bound(&[Kind::Int]);
+                (Cond::Is(of, "some", names_of(&bound)), bound)
+            }
+            1 => {
+                let of = self.value(Kind::Held);
+                let (tag, holds) = HELD[self.below(HELD.len())];
+                let bound = self.bound(holds);
+                (Cond::Is(of, tag, names_of(&bound)), bound)
+            }
+            _ => (Cond::Holds(self.value(Kind::Bool)), Vec::new()),
         }
-        (Cond::Holds(self.value(Kind::Bool)), Vec::new())
+    }
+
+    // A name for each value a tag holds.
+    fn bound(&mut self, holds: &[Kind]) -> Vec<(String, Kind)> {
+        let mut bound: Vec<(String, Kind)> = Vec::new();
+        for kind in holds {
+            let name = self.with(bound.clone(), |it| it.fresh(false));
+            bound.push((name, *kind));
+        }
+        bound
     }
 
     // The lines of a branch, the last of which may leave.
@@ -277,12 +315,13 @@ impl Drawing {
     }
 
     fn kind(&mut self) -> Kind {
-        [Kind::Int, Kind::Int, Kind::Bool, Kind::List, Kind::List, Kind::Map, Kind::Opt, Kind::Func][self.below(8)]
+        let twice = [Kind::Int, Kind::List, Kind::Held][self.below(3)];
+        [twice, twice, twice, Kind::Bool, Kind::Map, Kind::Opt, Kind::Func][self.below(7)]
     }
 
     fn line(&mut self) -> S {
         self.left = self.left.saturating_sub(1);
-        match self.below(if self.left > 8 { 9 } else { 5 }) {
+        match self.below(if self.left > 8 { 10 } else { 5 }) {
             0 => {
                 let kind = self.kind();
                 let value = self.value(kind);
@@ -307,13 +346,26 @@ impl Drawing {
                 let then = self.branch(held);
                 let mut els = if self.below(2) == 0 { self.branch(Vec::new()) } else { Vec::new() };
                 // One of the two goes on, or no line after it is reached.
-                let leaves = |lines: &[S]| matches!(lines.last(), Some(S::Return(_) | S::Break | S::Continue));
                 if leaves(&then) && leaves(&els) {
                     els.clear();
                 }
                 S::If(cond, then, els)
             }
             7 => {
+                let of = self.value(Kind::Held);
+                let mut arms: Vec<(Vec<String>, Vec<S>)> = HELD
+                    .iter()
+                    .map(|(_, holds)| {
+                        let bound = self.bound(holds);
+                        (names_of(&bound), if self.below(3) == 0 { Vec::new() } else { self.branch(bound) })
+                    })
+                    .collect();
+                if arms.iter().all(|(_, lines)| leaves(lines)) {
+                    arms[0].1.clear();
+                }
+                S::Match(of, arms)
+            }
+            8 => {
                 let list = self.value(Kind::List);
                 let item = self.fresh(false);
                 let body = self.with(vec![(item.clone(), Kind::Int)], Drawing::turns);
@@ -350,7 +402,15 @@ impl Drawing {
         }
         self.left -= 1;
         // What any kind may be.
-        match self.below(14) {
+        match self.below(15) {
+            3 => {
+                let of = Box::new(self.value(Kind::Held));
+                let arm = |holds: &[Kind]| {
+                    let bound = self.bound(holds);
+                    (names_of(&bound), self.part(kind, bound))
+                };
+                return E::Match(of, HELD.iter().map(|(_, holds)| *holds).map(arm).collect());
+            }
             0 => {
                 let (cond, held) = self.cond();
                 let then = self.part(kind, held);
@@ -405,7 +465,7 @@ impl Drawing {
                 ),
                 1 => E::Not(Box::new(self.value(Kind::Bool))),
                 2 => {
-                    let of = [Kind::List, Kind::Map][self.below(2)];
+                    let of = [Kind::List, Kind::Map, Kind::Held][self.below(3)];
                     E::Compare("==", Box::new(self.value(of)), Box::new(self.value(of)))
                 }
                 _ => {
@@ -452,6 +512,10 @@ impl Drawing {
                 2 => E::Some(Box::new(self.value(Kind::Int))),
                 _ => E::None,
             },
+            Kind::Held => {
+                let tag = self.below(HELD.len() + 1).min(HELD.len() - 1);
+                E::Tag(tag, HELD[tag].1.iter().map(|kind| self.value(*kind)).collect())
+            }
             Kind::Func => {
                 let param = self.fresh(false);
                 let outer = (self.gives, self.tries, self.again);
@@ -471,6 +535,7 @@ impl Drawing {
             Kind::List => E::List(vec![E::Int(self.small())]),
             Kind::Map => E::Pairs(Box::new(E::Int(1)), Box::new(E::Int(2))),
             Kind::Opt => E::None,
+            Kind::Held => E::Tag(1, vec![E::Int(self.small())]),
             Kind::Func => {
                 let param = self.fresh(false);
                 E::Function(param.clone(), Block { lines: Vec::new(), gives: Gives::Value(Box::new(E::Name(param))) })
@@ -540,11 +605,34 @@ impl Text {
     fn cond(&mut self, cond: &Cond) {
         match cond {
             Cond::Holds(e) => self.value(e),
-            Cond::Is(e, name) => {
+            Cond::Is(e, tag, names) => {
                 self.value(e);
-                let _ = write!(self.0, " is some({name})");
+                self.put(" is ");
+                self.case(tag, names);
             }
         }
+    }
+
+    fn case(&mut self, tag: &str, names: &[String]) {
+        self.put(tag);
+        if !names.is_empty() {
+            let _ = write!(self.0, "({})", names.join(", "));
+        }
+    }
+
+    // A case for each tag, one on each line, and what each does.
+    fn cases<T>(&mut self, of: &E, arms: &[(Vec<String>, T)], mut put: impl FnMut(&mut Self, &T)) {
+        self.put("match ");
+        self.value(of);
+        self.put(" ");
+        self.within("", |it| {
+            for ((tag, _), (names, does)) in HELD.iter().zip(arms) {
+                it.line();
+                it.case(tag, names);
+                it.put(" -> ");
+                put(it, does);
+            }
+        });
     }
 
     fn lines(&mut self, lines: &[S]) {
@@ -573,6 +661,7 @@ impl Text {
                         self.within("", |it| it.lines(els));
                     }
                 }
+                S::Match(of, arms) => self.cases(of, arms, |it, lines| it.within("", |it| it.lines(lines))),
                 S::For(item, list, body) => {
                     let _ = write!(self.0, "for {item} in ");
                     self.value(list);
@@ -604,13 +693,17 @@ impl Text {
     fn call(&mut self, name: &str, args: &[&E]) {
         self.put(name);
         self.put("(");
-        for (n, arg) in args.iter().enumerate() {
+        self.each(args.iter().copied());
+        self.put(")");
+    }
+
+    fn each<'e>(&mut self, items: impl Iterator<Item = &'e E>) {
+        for (n, item) in items.enumerate() {
             if n > 0 {
                 self.put(", ");
             }
-            self.value(arg);
+            self.value(item);
         }
-        self.put(")");
     }
 
     fn two(&mut self, a: &E, op: &str, b: &E) {
@@ -642,6 +735,13 @@ impl Text {
             E::Name(name) => self.put(name),
             E::None => self.put("none"),
             E::Some(e) => self.call("some", &[e]),
+            E::Tag(tag, holds) if holds.is_empty() => self.put(HELD[*tag].0),
+            E::Tag(tag, holds) => self.call(HELD[*tag].0, &holds.iter().collect::<Vec<_>>()),
+            E::Match(of, arms) => {
+                self.put("(");
+                self.cases(of, arms, |it, block| it.block("", block));
+                self.put(")");
+            }
             E::Math(op, a, b) => {
                 self.put("(");
                 self.two(a, op, b);
@@ -664,12 +764,7 @@ impl Text {
             }
             E::List(items) => {
                 self.put("[");
-                for (n, item) in items.iter().enumerate() {
-                    if n > 0 {
-                        self.put(", ");
-                    }
-                    self.value(item);
-                }
+                self.each(items.iter());
                 self.put("]");
             }
             E::Range(a, b) => self.two(a, "..", b),
@@ -727,7 +822,11 @@ impl Text {
 }
 
 fn written(pures: &[Pure], bodies: Option<&[String]>) -> String {
-    let mut out = Text(String::new(), 0);
+    let tag = |(tag, holds): &(&str, &[Kind])| match holds {
+        [] => (*tag).to_string(),
+        holds => format!("{tag}({})", holds.iter().map(|kind| kind.written()).collect::<Vec<_>>().join(", ")),
+    };
+    let mut out = Text(format!("enum Held {{ {} }}\n", HELD.iter().map(tag).collect::<Vec<_>>().join(", ")), 0);
     for (at, pure) in pures.iter().enumerate() {
         let params: Vec<String> =
             pure.params.iter().map(|(name, kind)| format!("{name}: {}", kind.written())).collect();
@@ -752,6 +851,7 @@ enum V<'p> {
     List(Vec<i64>),
     Map(BTreeMap<i64, i64>),
     Opt(Option<i64>),
+    Held(usize, Vec<V<'p>>),
     Func(Rc<(&'p str, &'p Block, Names<'p>)>),
 }
 
@@ -782,6 +882,8 @@ impl V<'_> {
             )),
             V::Opt(None) => Value::None,
             V::Opt(Some(n)) => Value::Some(Arc::new(Value::Int(*n))),
+            V::Held(tag, holds) if holds.is_empty() => Value::Tag(HELD[*tag].0.into()),
+            V::Held(tag, holds) => Value::Held(Held::new(HELD[*tag].0.into(), holds.iter().map(V::value))),
             V::Func(_) => panic!("a function is no value of a pure here"),
         }
     }
@@ -832,11 +934,21 @@ impl<'p> Reading<'p> {
     fn cond(&mut self, cond: &'p Cond) -> Result<Option<Names<'p>>, Leave<'p>> {
         Ok(match cond {
             Cond::Holds(e) => self.value(e)?.holds().then(Vec::new),
-            Cond::Is(e, name) => match self.value(e)? {
-                V::Opt(found) => found.map(|n| vec![(name.as_str(), V::Int(n))]),
-                _ => panic!("an option"),
+            Cond::Is(e, tag, names) => match self.value(e)? {
+                V::Opt(found) => found.map(|n| vec![(names[0].as_str(), V::Int(n))]),
+                V::Held(is, holds) => {
+                    (HELD[is].0 == *tag).then(|| names.iter().map(String::as_str).zip(holds).collect())
+                }
+                _ => panic!("one of many"),
             },
         })
+    }
+
+    // The case of a `match` that takes what it is of, with the names of what that holds.
+    fn case<T>(&mut self, of: &'p E, arms: &'p [(Vec<String>, T)]) -> Result<(Names<'p>, &'p T), Leave<'p>> {
+        let V::Held(tag, holds) = self.value(of)? else { panic!("a tag") };
+        let (names, does) = &arms[tag];
+        Ok((names.iter().map(String::as_str).zip(holds).collect(), does))
     }
 
     // A turn of a loop, and whether the loop goes on.
@@ -864,6 +976,10 @@ impl<'p> Reading<'p> {
                     Some(names) => self.within(names, |it| it.lines(then))?,
                     None => self.within(Vec::new(), |it| it.lines(els))?,
                 },
+                S::Match(of, arms) => {
+                    let (names, lines) = self.case(of, arms)?;
+                    self.within(names, |it| it.lines(lines))?;
+                }
                 S::For(item, list, body) => {
                     for n in self.value(list)?.list() {
                         if !self.turn(vec![(item.as_str(), V::Int(n))], body)? {
@@ -922,6 +1038,11 @@ impl<'p> Reading<'p> {
             E::Name(name) => self.names.iter().rev().find(|(held, _)| *held == name).expect("a name").1.clone(),
             E::None => V::Opt(None),
             E::Some(e) => V::Opt(Some(self.value(e)?.int())),
+            E::Tag(tag, holds) => V::Held(*tag, holds.iter().map(|e| self.value(e)).collect::<Result<_, Leave<'p>>>()?),
+            E::Match(of, arms) => {
+                let (names, block) = self.case(of, arms)?;
+                self.within(names, |it| it.block(block))?
+            }
             E::Math(op, a, b) => {
                 let (a, b) = (self.value(a)?.int(), self.value(b)?.int());
                 small(match *op {
@@ -941,6 +1062,7 @@ impl<'p> Reading<'p> {
                     },
                     (V::List(a), V::List(b)) => a == b,
                     (V::Map(a), V::Map(b)) => a == b,
+                    (a @ V::Held(..), b @ V::Held(..)) => a.value() == b.value(),
                     _ => panic!("two of a kind"),
                 })
             }
@@ -1065,22 +1187,28 @@ fn drawn(seed: u64) -> Vec<Pure> {
         left: 0,
         counters: 0,
     };
+    let given = [("n", Kind::Int), ("m", Kind::List), ("k", Kind::Map), ("s", Kind::Held)];
     vec![
         it.pure(&[("m", Kind::List)], Kind::Opt, false, 14),
         it.pure(&[("n", Kind::Int), ("m", Kind::List)], Kind::List, true, 18),
         it.pure(&[("h", Kind::Func), ("n", Kind::Int)], Kind::Int, false, 14),
-        it.pure(&[("n", Kind::Int), ("m", Kind::List), ("k", Kind::Map)], Kind::Int, false, 40),
-        it.pure(&[("n", Kind::Int), ("m", Kind::List), ("k", Kind::Map)], Kind::Map, false, 40),
-        it.pure(&[("n", Kind::Int), ("m", Kind::List), ("k", Kind::Map)], Kind::Opt, false, 40),
+        it.pure(&given, Kind::Int, false, 40),
+        it.pure(&given, Kind::Map, false, 40),
+        it.pure(&given, Kind::Opt, false, 40),
+        it.pure(&given, Kind::Held, false, 40),
     ]
 }
 
 // The values the pures drawn last are given.
-fn given() -> [[V<'static>; 3]; 3] {
-    let of = |n: i64, list: &[i64], map: &[(i64, i64)]| {
-        [V::Int(n), V::List(list.to_vec()), V::Map(map.iter().copied().collect())]
+fn given() -> [[V<'static>; 4]; 3] {
+    let of = |n: i64, list: &[i64], map: &[(i64, i64)], held: V<'static>| {
+        [V::Int(n), V::List(list.to_vec()), V::Map(map.iter().copied().collect()), held]
     };
-    [of(3, &[4, -1, 7], &[(1, 5), (4, 0)]), of(0, &[], &[]), of(6, &[2, 2, 9, 0, 1], &[(2, 2), (0, 9), (9, 1)])]
+    [
+        of(3, &[4, -1, 7], &[(1, 5), (4, 0)], V::Held(2, vec![V::Int(5), V::List(vec![3, 8])])),
+        of(0, &[], &[], V::Held(0, Vec::new())),
+        of(6, &[2, 2, 9, 0, 1], &[(2, 2), (0, 9), (9, 1)], V::Held(1, vec![V::Int(4)])),
+    ]
 }
 
 // Holds the program of a seed to its reading, and says how many of its pures were read to their end.
@@ -1137,5 +1265,5 @@ fn a_program_drawn_at_random_gives_what_a_reading_that_copies_every_value_gives(
         .expect("a thread")
         .join()
         .expect("they give the same");
-    assert!(read > usize::try_from(programs).expect("small") * 6, "only {read} were read to their end");
+    assert!(read > usize::try_from(programs).expect("small") * 8, "only {read} were read to their end");
 }

@@ -143,10 +143,9 @@ impl<'u> Draws<'u> {
                 }
                 UiKind::If { cond, then, els } => {
                     for part in conjuncts(cond) {
-                        if let ExprKind::Is { pattern, .. } = &part.kind
-                            && let Some(name) = pattern.named()
-                        {
-                            inside.push(Binder::Around(Around::Found { name, cond: part }));
+                        if let ExprKind::Is { pattern, .. } = &part.kind {
+                            let found = pattern.named().map(|name| Around::Found { name, cond: part });
+                            inside.extend(found.map(Binder::Around));
                         }
                     }
                     self.walk(then, inside);
@@ -344,10 +343,8 @@ fn check_scrolls(ui: &[Ui], draws: &Draws) -> Result<()> {
                 UiKind::For { head, .. } => inside.push(&head.item),
                 UiKind::If { cond, then, els } => {
                     for part in conjuncts(cond) {
-                        if let ExprKind::Is { pattern, .. } = &part.kind
-                            && let Some(name) = pattern.named()
-                        {
-                            inside.push(name);
+                        if let ExprKind::Is { pattern, .. } = &part.kind {
+                            inside.extend(pattern.named().map(String::as_str));
                         }
                     }
                     walk(then, draws, inside)?;

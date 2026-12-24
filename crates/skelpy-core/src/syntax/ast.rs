@@ -211,6 +211,13 @@ pub enum ExprKind {
     Ok(Box<Expr>),
     /// `err(a)`, what a `Result` holds when it was not.
     Err(Box<Expr>),
+    /// `Circle(2.0)`, a tag of an enum with what it holds; made by the linker of a call of its name.
+    Tag {
+        /// The tag.
+        name: String,
+        /// What it holds, in order.
+        args: Vec<Expr>,
+    },
     /// `a?`: what an Option or a Result holds, or the end of the pure or the effect, which gives what is missing.
     Try(Box<Expr>),
     /// `match a { ... }`.
@@ -379,32 +386,36 @@ pub enum Pattern {
     Ok(String),
     /// `is err`, or `is err(name)`.
     Err(String),
-    /// `is Paid`.
-    Tag(String),
+    /// `is Paid`, and `is Rect(width, height)`, with a name for each value the tag holds, empty for one that is given
+    /// none; of a tag that holds values and is asked by its name alone, no names.
+    Tag(String, Vec<String>),
     /// A name of a case that takes whatever is there: the parser makes it of `some((id, total))`, and it always holds.
     Held(String),
 }
 
 impl Pattern {
-    /// The name it gives to what it finds; none of one that names nothing.
-    #[must_use]
-    pub fn named(&self) -> Option<&String> {
-        match self {
+    /// The names it gives to what it finds, in order.
+    pub fn named(&self) -> impl Iterator<Item = &String> {
+        let names = match self {
             Pattern::Some(name) | Pattern::Ok(name) | Pattern::Err(name) | Pattern::Held(name) => {
-                Some(name).filter(|name| !name.is_empty())
+                std::slice::from_ref(name)
             }
-            Pattern::None | Pattern::Tag(_) => None,
-        }
+            Pattern::Tag(_, names) => names,
+            Pattern::None => &[],
+        };
+        names.iter().filter(|name| !name.is_empty())
     }
 
-    /// The name it gives to what it finds, to change.
-    pub fn named_mut(&mut self) -> Option<&mut String> {
-        match self {
+    /// The names it gives to what it finds, to change.
+    pub fn named_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let names = match self {
             Pattern::Some(name) | Pattern::Ok(name) | Pattern::Err(name) | Pattern::Held(name) => {
-                Some(name).filter(|name| !name.is_empty())
+                std::slice::from_mut(name)
             }
-            Pattern::None | Pattern::Tag(_) => None,
-        }
+            Pattern::Tag(_, names) => names,
+            Pattern::None => &mut [],
+        };
+        names.iter_mut().filter(|name| !name.is_empty())
     }
 }
 
@@ -456,8 +467,8 @@ pub enum ShapeKind {
     Ok(Box<Shape>),
     /// `err(a)`.
     Err(Box<Shape>),
-    /// `Paid`.
-    Tag(String),
+    /// `Paid`, and `Rect(width, height)`, with the shape of each value it holds.
+    Tag(String, Vec<Shape>),
     /// `3`, `"tea"`, `true`, `250 eur`: a value written.
     Value(Expr),
     /// `(a, b)`.
@@ -474,7 +485,7 @@ impl Shape {
     pub fn parts(&self) -> Vec<&Shape> {
         match &self.kind {
             ShapeKind::Some(of) | ShapeKind::Ok(of) | ShapeKind::Err(of) => vec![of],
-            ShapeKind::Tuple(all) | ShapeKind::Either(all) => all.iter().collect(),
+            ShapeKind::Tag(_, all) | ShapeKind::Tuple(all) | ShapeKind::Either(all) => all.iter().collect(),
             ShapeKind::Record(_, fields) => fields.iter().map(|(_, shape)| shape).collect(),
             _ => Vec::new(),
         }
@@ -484,7 +495,7 @@ impl Shape {
     pub fn parts_mut(&mut self) -> Vec<&mut Shape> {
         match &mut self.kind {
             ShapeKind::Some(of) | ShapeKind::Ok(of) | ShapeKind::Err(of) => vec![of],
-            ShapeKind::Tuple(all) | ShapeKind::Either(all) => all.iter_mut().collect(),
+            ShapeKind::Tag(_, all) | ShapeKind::Tuple(all) | ShapeKind::Either(all) => all.iter_mut().collect(),
             ShapeKind::Record(_, fields) => fields.iter_mut().map(|(_, shape)| shape).collect(),
             _ => Vec::new(),
         }
@@ -1367,9 +1378,45 @@ pub struct Enum {
     /// Its name.
     pub name: String,
     /// Its tags.
-    pub tags: Vec<String>,
+    pub tags: Vec<Tag>,
     /// The names the log knew.
     pub was: Option<Vec<WasName>>,
+}
+
+/// A tag of an enum, `Paid`, or one that holds values, `Rect(Float, Float)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tag {
+    /// Its name.
+    pub name: String,
+    /// The kind of each value it holds, in order.
+    pub holds: Vec<SType>,
+    /// Where it is.
+    pub span: Span,
+}
+
+impl Enum {
+    /// The names of its tags, in order.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.tags.iter().map(|tag| tag.name.as_str())
+    }
+
+    /// A tag by its name.
+    #[must_use]
+    pub fn tag(&self, name: &str) -> Option<&Tag> {
+        self.tags.iter().find(|tag| tag.name == name)
+    }
+
+    /// A tag by its own name, without the module it is of, as another system, a column, and an address name one.
+    #[must_use]
+    pub fn own_tag(&self, name: &str) -> Option<&Tag> {
+        self.tags.iter().find(|tag| crate::text::own_name(&tag.name) == name)
+    }
+
+    /// Whether each of its tags is a name and holds nothing, so that a value of it is a word.
+    #[must_use]
+    pub fn plain(&self) -> bool {
+        self.tags.iter().all(|tag| tag.holds.is_empty())
+    }
 }
 
 /// A component of a view or an icon.

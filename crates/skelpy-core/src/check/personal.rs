@@ -12,6 +12,7 @@ use super::whose::Known;
 use crate::errors::{Result, Span, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, ItemKind, Owned, Step, Stmt, StmtKind};
 use crate::syntax::show::show_type;
+use crate::text::own_name;
 use std::collections::{BTreeSet, HashMap};
 
 /// Whether the field `name` of the record `rec` is personal. Where the checker could not know the record (a value of
@@ -141,7 +142,7 @@ pub fn shortest_keep(prog: &Program, effect: &str) -> Option<i64> {
 #[must_use]
 pub fn show_owned(owned: &Owned) -> String {
     match &owned.relation {
-        Some(relation) => format!("{}.{}", owned.to, relation.rsplit('.').next().unwrap_or(relation)),
+        Some(relation) => format!("{}.{}", owned.to, own_name(relation)),
         None => owned.to.clone(),
     }
 }

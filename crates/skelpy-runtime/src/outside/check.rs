@@ -8,6 +8,7 @@ use skelpy_core::check::types::TyKind;
 use skelpy_core::check::walk::{inner_blocks, walk_stmts};
 use skelpy_core::errors::Span;
 use skelpy_core::syntax::ast::{ExprKind, ItemKind, SType, Source, Stmt, StmtKind};
+use skelpy_core::text::own_name;
 use skelpy_core::value::Currency;
 use skelpy_core::value::number::{Number, Width, an};
 
@@ -306,7 +307,7 @@ fn reads_as(prog: &Program, type_: &SType, column: &Column, dialect: Dialect) ->
         }
         other => {
             let found = prog.enum_of(other)?;
-            let tags: Vec<&str> = found.tags.iter().map(|tag| tag.rsplit('.').next().unwrap_or(tag)).collect();
+            let tags: Vec<&str> = found.names().map(own_name).collect();
             if let Some(labels) = &column.labels {
                 let strange: Vec<&String> = labels.iter().filter(|label| !tags.contains(&label.as_str())).collect();
                 if strange.is_empty() {

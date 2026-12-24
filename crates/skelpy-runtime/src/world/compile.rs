@@ -657,7 +657,7 @@ impl Compiled {
     fn rows(&mut self, expr: &Expr, scope: &Scope, out: &mut Vec<Row>) {
         // One that asks whether a field is there holds or not of a row that is not.
         if let ExprKind::Is { a, pattern } = &expr.kind
-            && !matches!(pattern, ast::Pattern::Tag(_))
+            && !matches!(pattern, ast::Pattern::Tag(..))
             && matches!(a.kind, ExprKind::Field { .. })
         {
             return;

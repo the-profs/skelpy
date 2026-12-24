@@ -13,15 +13,12 @@ use super::walk::{
 use crate::errors::{Found, Result, Span};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Action, Expr, ExprKind, Field, FieldValue, ItemKind, Place, SType, Step, StmtKind};
+use crate::text::own_name;
 use std::collections::{BTreeSet, HashSet};
 
 fn lower(name: &str) -> String {
     let mut chars = name.chars();
     chars.next().map_or_else(String::new, |first| first.to_lowercase().chain(chars).collect())
-}
-
-fn last(name: &str) -> &str {
-    name.rsplit('.').next().unwrap_or(name)
 }
 
 fn place_words(place: Option<Place>) -> &'static str {
@@ -109,7 +106,7 @@ pub fn settle_tenant(prog: &mut Program) -> Result<()> {
     }
     found.settle()?;
 
-    let field = lower(last(&record));
+    let field = lower(own_name(&record));
     let mut scoped: Ordered<String> = Ordered::default();
     for name in prog.shared.keys() {
         let shared = prog.shared_of(name).expect("a shared");

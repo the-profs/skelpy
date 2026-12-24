@@ -1,0 +1,130 @@
+enum Shape { Circle(Float), Rect(Float, Float), Dot }
+
+enum Payment { Cash, ByCard(Card), Voucher(Text, Money[eur]) }
+
+record Card {
+  id: Id
+  personal number of id: Text
+}
+
+enum Tree { Leaf, Node(Tree, Int, Tree) }
+
+record Order {
+  id: Id
+  total: Money[eur]
+  paid: Payment
+}
+
+shared orders: List[Order] = []
+shared drawn: Map[Shape, Int] = [:]
+
+secret crm = http("memory://crm") keeps nothing
+
+pure area(shape: Shape) -> Float {
+  match shape {
+    Circle(r) -> 3.0 * r * r
+    Rect(w, h) -> w * h
+    Dot -> 0
+  }
+}
+
+test "a case names what a tag holds" {
+  expect area(Circle(2)) == 12
+  expect area(Rect(2, 4.5)) == 9
+  expect area(Dot) == 0
+}
+
+pure with(tree: Tree, n: Int) -> Tree {
+  match tree {
+    Leaf -> Node(Leaf, n, Leaf)
+    Node(left, at, right) if n < at -> Node(with(left, n), at, right)
+    Node(left, at, right) if n > at -> Node(left, at, with(right, n))
+    _ -> tree
+  }
+}
+
+pure listed(tree: Tree) -> List[Int] {
+  match tree {
+    Leaf -> []
+    Node(left, n, right) -> listed(left) + [n] + listed(right)
+  }
+}
+
+test "a tag holds others of its enum" {
+  expect listed(fold([5, 2, 8, 2, 9], Leaf) { tree, n in with(tree, n) }) == [2, 5, 8, 9]
+}
+
+effect draw(shape: Shape) -> Int {
+  allow anyone
+  let times = drawn[shape].default(0) + 1
+  drawn[shape] <- times
+  times
+}
+
+test "a tag is a key by what it holds" {
+  session anna
+  draw(Rect(1, 2)) as anna
+  draw(Rect(2, 1)) as anna
+  draw(Rect(1, 2)) as anna
+  draw(Dot) as anna
+  expect drawn[Rect(1, 2)].default(0) == 2
+  expect drawn.length() == 3
+}
+
+pure change(order: Order) -> Option[Money[eur]] {
+  if order.paid is Voucher(_, worth) and worth > order.total { worth - order.total } else { none }
+}
+
+effect place(total: Money[eur], paid: Payment) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total, paid: paid }
+  id
+}
+
+effect pay(total: Money[eur], personal number of caller: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total, paid: ByCard(Card { id: caller, number: number }) }
+  id
+}
+
+effect leave() {
+  allow anyone
+  forget caller
+}
+
+test "an order keeps how it was paid" {
+  session anna
+  place(8 eur, Voucher("spring", 10 eur)) as anna
+  expect map(orders) { o in change(o).default(0 eur) } == [2 eur]
+  expect count(orders) { o in o.paid is Voucher } == 1
+  expect count(orders) { o in o.paid is Voucher(code, _) and code == "autumn" } == 0
+}
+
+test "what a tag holds of a person's is gone with them" {
+  session anna
+  pay(8 eur, "4242") as anna
+  expect count(orders) { o in match o.paid { ByCard(card) -> card.number == "4242", _ -> false } } == 1
+  leave() as anna
+  expect count(orders) { o in match o.paid { ByCard(card) -> card.number == "4242", _ -> false } } == 0
+  expect count(orders) { o in o.paid is ByCard } == 1
+}
+
+effect send(shape: Shape) -> Shape {
+  allow anyone
+  crm.post[Shape]("/shapes", shape)
+}
+
+test "a service is sent a tag and answers one" {
+  session anna
+  let rect = send(Rect(1, 2.5)) as anna
+  let dot = send(Dot) as anna
+  expect rect == Rect(1, 2.5)
+  expect dot == Dot
+}
+
+effect sizes(tree: Tree) -> List[Int] {
+  allow anyone
+  listed(tree)
+}

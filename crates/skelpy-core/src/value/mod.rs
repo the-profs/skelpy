@@ -5,6 +5,7 @@
 pub mod codec;
 pub mod delta;
 pub mod func;
+pub mod held;
 pub mod json;
 pub mod key;
 pub mod list;
@@ -17,6 +18,7 @@ pub mod time;
 pub mod tree;
 
 use func::Func;
+pub use held::Held;
 use key::{Key, map_of, set_of};
 use list::List;
 use number::{Decimal, Fixed, Float, Number};
@@ -25,6 +27,7 @@ pub use text::Text;
 use time::{Date, Zoned};
 use tree::Tree;
 
+use crate::text::own_name;
 use crate::zones::{iso_instant, read_time};
 use std::fmt::Write;
 use std::sync::Arc;
@@ -83,6 +86,8 @@ pub enum Value {
     Rec(Rec),
     /// A tag of an enum, by its name, `Paid` or `orders.Paid`.
     Tag(Arc<str>),
+    /// A tag of an enum with the values it holds, `Circle(2.0)` (`held`).
+    Held(Held),
     /// An `Option` that holds a value.
     Some(Arc<Value>),
     /// A `Result` that went well, with what it gives.
@@ -257,6 +262,9 @@ impl Value {
             (Value::Float(a), Value::Float(b)) => a == b,
             (Value::Text(a), Value::Text(b)) => same_bytes(a.as_bytes(), b.as_bytes(), left)?,
             (Value::Tag(a), Value::Tag(b)) => a == b,
+            (Value::Held(a), Value::Held(b)) => {
+                Held::ptr_eq(a, b) || (a.tag() == b.tag() && all_same(a.values().iter(), b.values().iter(), left)?)
+            }
             (Value::Id(a), Value::Id(b)) => a == b,
             (Value::Money { amount: a, currency: x }, Value::Money { amount: b, currency: y }) => a == b && x == y,
             (Value::Tuple(a), Value::Tuple(b)) => Arc::ptr_eq(a, b) || all_same(a.iter(), b.iter(), left)?,
@@ -308,6 +316,16 @@ impl Value {
         }
     }
 
+    /// The name of a tag, and the values it holds, none of one that is a name alone; none of a value that is no tag.
+    #[must_use]
+    pub fn tag(&self) -> Option<(&Arc<str>, &[Value])> {
+        match self {
+            Value::Tag(name) => Some((name, &[])),
+            Value::Held(held) => Some((held.tag(), held.values())),
+            _ => None,
+        }
+    }
+
     /// The value a person's value holds, and any other value as it is.
     #[must_use]
     pub fn reveal(&self) -> &Value {
@@ -323,21 +341,22 @@ impl Value {
         !matches!(self, Value::Bool(false) | Value::None | Value::Forgotten)
     }
 
-    /// How many levels the value nests: each list, record, tuple, map, set, `some`, `ok`, `err`, function, and person's
-    /// value is one, and so is what holds nothing.
+    /// How many levels the value nests: each list, record, tuple, map, set, `some`, `ok`, `err`, tag that holds values,
+    /// function, and person's value is one, and so is what holds nothing.
     #[must_use]
     pub fn depth(&self) -> usize {
         self.depth_within(&mut { usize::MAX }).unwrap_or(usize::MAX)
     }
 
     /// How many levels the value nests, each value it reads to find it taken from `left`; none when there are more of
-    /// them than that. A record keeps its own, so this reads no further than the first records it meets that were asked
-    /// before.
+    /// them than that. A record keeps its own, and so does a tag that holds values, so this reads no further than the
+    /// first of them it meets that were asked before.
     pub fn depth_within(&self, left: &mut usize) -> Option<usize> {
         *left = left.checked_sub(1)?;
         Some(
             1 + match self {
                 Value::Rec(rec) => return rec.depth_within(left),
+                Value::Held(held) => return held.depth_within(left),
                 Value::List(items) => deepest(items.iter(), left)?,
                 Value::Tuple(items) => deepest(items.iter(), left)?,
                 Value::Map(map) => deepest(map.iter().flat_map(|(key, item)| [key.value(), item]), left)?,
@@ -358,8 +377,8 @@ impl Value {
         matches!(self, Value::Map(_) | Value::Set(_))
     }
 
-    /// The value with each value it holds in a list, a record, `some`, `ok`, `err`, or a person's value given to `change`, in one
-    /// walk; a value that holds none is itself.
+    /// The value with each value it holds, in a list, a record, a tag, `some`, `ok`, `err`, or a person's value, given to
+    /// `change`, in one walk; a value that holds none is itself.
     #[must_use]
     pub fn map_children(self, change: &mut impl FnMut(Value) -> Value) -> Value {
         match self {
@@ -367,6 +386,10 @@ impl Value {
             Value::Rec(rec) => {
                 let values: Vec<Value> = rec.values().iter().cloned().map(&mut *change).collect();
                 Value::Rec(rec.with_values(values.into_iter()))
+            }
+            Value::Held(held) => {
+                let values: Vec<Value> = held.values().iter().cloned().map(&mut *change).collect();
+                Value::Held(held.with_values(values.into_iter()))
             }
             Value::Tuple(items) => Value::Tuple(items.iter().cloned().map(&mut *change).collect()),
             // A key stays one: what `change` makes of it that is none is not taken.
@@ -394,11 +417,21 @@ impl Value {
         }
     }
 
-    /// The value with each value it holds in a list, a record, `some`, `ok`, `err`, or a person's value changed as `change` says,
-    /// or none when `change` changes none of them: what it did not change is shared with this value, and a list is
-    /// changed at the rows that change, at the cost of their paths.
+    /// The value with each value it holds, in a list, a record, a tag, `some`, `ok`, `err`, or a person's value, changed as
+    /// `change` says, or none when `change` changes none of them: what it did not change is shared with this value, and a
+    /// list is changed at the rows that change, at the cost of their paths.
     #[must_use]
     pub fn map_changed(&self, change: &mut impl FnMut(&Value) -> Option<Value>) -> Option<Value> {
+        // The values of what holds a few in order, with those that change, or none when none does.
+        fn few(values: &[Value], change: &mut impl FnMut(&Value) -> Option<Value>) -> Option<Vec<Value>> {
+            let mut out: Option<Vec<Value>> = None;
+            for (at, child) in values.iter().enumerate() {
+                if let Some(next) = change(child) {
+                    out.get_or_insert_with(|| values.to_vec())[at] = next;
+                }
+            }
+            out
+        }
         match self {
             Value::List(items) => {
                 let mut changed: Vec<(usize, Value)> = Vec::new();
@@ -417,24 +450,11 @@ impl Value {
                 }
                 Some(Value::List(next))
             }
-            Value::Rec(rec) => {
-                let mut values: Option<Vec<Value>> = None;
-                for (at, child) in rec.values().iter().enumerate() {
-                    if let Some(next) = change(child) {
-                        values.get_or_insert_with(|| rec.values().to_vec())[at] = next;
-                    }
-                }
-                values.map(|values| Value::Rec(rec.with_values(values.into_iter())))
+            Value::Rec(rec) => few(rec.values(), change).map(|values| Value::Rec(rec.with_values(values.into_iter()))),
+            Value::Held(held) => {
+                few(held.values(), change).map(|values| Value::Held(held.with_values(values.into_iter())))
             }
-            Value::Tuple(items) => {
-                let mut values: Option<Vec<Value>> = None;
-                for (at, child) in items.iter().enumerate() {
-                    if let Some(next) = change(child) {
-                        values.get_or_insert_with(|| items.to_vec())[at] = next;
-                    }
-                }
-                values.map(|values| Value::Tuple(values.into()))
-            }
+            Value::Tuple(items) => few(items, change).map(|values| Value::Tuple(values.into())),
             Value::Map(map) => {
                 let (mut next, mut keys) = (map.clone(), Vec::new());
                 let mut any = false;
@@ -482,7 +502,8 @@ impl Value {
         }
     }
 
-    /// Whether the value, or a value it holds in a list, a record, `some`, `ok`, `err`, or a person's value, is one `test` holds of.
+    /// Whether the value, or a value it holds, in a list, a record, a tag, `some`, `ok`, `err`, or a person's value, is one
+    /// `test` holds of.
     #[must_use]
     pub fn any(&self, test: &impl Fn(&Value) -> bool) -> bool {
         if test(self) {
@@ -491,12 +512,31 @@ impl Value {
         match self {
             Value::List(items) => items.iter().any(|child| child.any(test)),
             Value::Rec(rec) => rec.values().iter().any(|child| child.any(test)),
+            Value::Held(held) => held.values().iter().any(|child| child.any(test)),
             Value::Tuple(items) => items.iter().any(|child| child.any(test)),
             Value::Map(map) => map.iter().any(|(key, child)| key.value().any(test) || child.any(test)),
             Value::Set(set) => set.iter().any(|(key, ())| key.value().any(test)),
             Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => inner.any(test),
             Value::Personal(personal) => personal.value.any(test),
             _ => false,
+        }
+    }
+
+    /// Goes through the value and what it holds, each before what is in it, which is gone through where `visit` says so.
+    /// What a map and a set are found by holds nothing, and is no one's.
+    pub fn each(&self, visit: &mut impl FnMut(&Value) -> bool) {
+        if !visit(self) {
+            return;
+        }
+        match self {
+            Value::List(items) => items.iter().for_each(|child| child.each(visit)),
+            Value::Rec(rec) => rec.values().iter().for_each(|child| child.each(visit)),
+            Value::Held(held) => held.values().iter().for_each(|child| child.each(visit)),
+            Value::Tuple(items) => items.iter().for_each(|child| child.each(visit)),
+            Value::Map(map) => map.iter().for_each(|(_, child)| child.each(visit)),
+            Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => inner.each(visit),
+            Value::Personal(personal) => personal.value.each(visit),
+            _ => {}
         }
     }
 
@@ -542,6 +582,7 @@ impl Value {
             Value::List(_) => "List".to_string(),
             Value::Rec(rec) => rec.ty().as_ref().map_or_else(|| "a record".to_string(), |(name, _)| name.to_string()),
             Value::Tag(name) => name.to_string(),
+            Value::Held(held) => held.tag().to_string(),
             Value::None => "none".to_string(),
             Value::Some(_) => "some".to_string(),
             Value::Ok(_) => "ok".to_string(),
@@ -630,7 +671,11 @@ impl Value {
             Value::Forgotten => out.push_str("forgotten"),
             Value::Sealed | Value::Locked(_) => {}
             // A tag of a module, `orders.Paid`, is shown as its own name.
-            Value::Tag(name) => out.push_str(name.rsplit('.').next().unwrap_or(name)),
+            Value::Tag(name) => out.push_str(own_name(name)),
+            Value::Held(held) => {
+                out.push_str(own_name(held.tag()));
+                return within(("(", ")"), held.values().iter().map(|item| (None, item)), out, most);
+            }
             Value::Personal(personal) => return personal.value.show_to(out, most),
             Value::Some(inner) => return within(("some(", ")"), std::iter::once((None, &**inner)), out, most),
             Value::Ok(inner) => return within(("ok(", ")"), std::iter::once((None, &**inner)), out, most),
@@ -689,7 +734,7 @@ impl Value {
     /// The tag of an enum that a text names, by the name it is shown with: `Open` for `orders.Open`.
     #[must_use]
     pub fn tag_of<'t>(tags: impl IntoIterator<Item = &'t str>, text: &str) -> Option<Value> {
-        let found = tags.into_iter().find(|tag| tag.rsplit('.').next() == Some(text))?;
+        let found = tags.into_iter().find(|tag| own_name(tag) == text)?;
         Some(Value::Tag(found.into()))
     }
 

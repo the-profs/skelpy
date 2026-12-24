@@ -271,6 +271,7 @@ pub fn expr_value(e: &Expr) -> Value {
         ExprKind::Some(value) => node("some", vec![("value", expr_value(value))]),
         ExprKind::Ok(value) => node("ok", vec![("value", expr_value(value))]),
         ExprKind::Err(value) => node("err", vec![("value", expr_value(value))]),
+        ExprKind::Tag { name, args } => node("tag", vec![("name", text(name)), ("args", exprs(args))]),
         ExprKind::Try(value) => node("try", vec![("value", expr_value(value))]),
         ExprKind::Match(it) => {
             let mut fields = vec![("of", expr_value(&it.of)), ("body", expr_value(&it.body))];
@@ -284,12 +285,18 @@ pub fn expr_value(e: &Expr) -> Value {
             let (pat, name) = match pattern {
                 Pattern::None => ("none", ""),
                 Pattern::Some(name) => ("some", name.as_str()),
-                Pattern::Tag(name) => ("tag", name.as_str()),
+                Pattern::Tag(name, _) => ("tag", name.as_str()),
                 Pattern::Ok(name) => ("ok", name.as_str()),
                 Pattern::Err(name) => ("err", name.as_str()),
                 Pattern::Held(name) => ("held", name.as_str()),
             };
-            node("is", vec![("a", expr_value(a)), ("pat", text(pat)), ("name", text(name))])
+            let mut fields = vec![("a", expr_value(a)), ("pat", text(pat)), ("name", text(name))];
+            if let Pattern::Tag(_, names) = pattern
+                && !names.is_empty()
+            {
+                fields.push(("names", list(names.iter().map(|name| text(name)))));
+            }
+            node("is", fields)
         }
         ExprKind::Fold { list, init, acc, item, body } => node(
             "fold",
@@ -434,6 +441,7 @@ pub fn expr_of(v: &Value) -> Expr {
         "some" => ExprKind::Some(boxed("value")),
         "ok" => ExprKind::Ok(boxed("value")),
         "err" => ExprKind::Err(boxed("value")),
+        "tag" => ExprKind::Tag { name: text_at("name", ""), args: args("args") },
         "try" => ExprKind::Try(boxed("value")),
         // Its cases are for the checker alone.
         "match" => ExprKind::Match(Box::new(Match {
@@ -450,7 +458,13 @@ pub fn expr_of(v: &Value) -> Expr {
             let name = text_at("name", "");
             let pattern = match text_at("pat", "none").as_str() {
                 "some" => Pattern::Some(name),
-                "tag" => Pattern::Tag(name),
+                "tag" => {
+                    let names = match v.field("names") {
+                        Some(Value::List(names)) => names.iter().map(name_of).collect(),
+                        _ => Vec::new(),
+                    };
+                    Pattern::Tag(name, names)
+                }
                 "ok" => Pattern::Ok(name),
                 "err" => Pattern::Err(name),
                 "held" => Pattern::Held(name),
@@ -509,9 +523,12 @@ pub fn expr_of(v: &Value) -> Expr {
     make(kind)
 }
 
+fn name_of(name: &Value) -> String {
+    if let Value::Text(name) = name { name.to_string() } else { String::new() }
+}
+
 fn param_of(name: &Value) -> LambdaParam {
-    let name = if let Value::Text(name) = name { name.to_string() } else { String::new() };
-    LambdaParam { name, ty: None, span: Span::at(1, 1, None) }
+    LambdaParam { name: name_of(name), ty: None, span: Span::at(1, 1, None) }
 }
 
 // The lines of a block: one it does not know does nothing.

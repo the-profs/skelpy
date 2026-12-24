@@ -7,7 +7,7 @@
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::value::json::{Json, parse_json};
-use skelpy_core::value::{Currency, Personal, Rec, Value};
+use skelpy_core::value::{Currency, Held, Personal, Rec, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -241,7 +241,13 @@ pub fn value_of(
     if let Some(kind) = prog.enum_of(&ty.name)
         && !kind.tags.is_empty()
     {
-        return Some(Value::Tag(Arc::from(kind.tags[at(draw(count(kind.tags.len())))].as_str())));
+        let tag = &kind.tags[at(draw(count(kind.tags.len())))];
+        let held: Option<Vec<Value>> =
+            tag.holds.iter().map(|held| value_of(prog, held, draw, depth + 1, ids)).collect();
+        let name: Arc<str> = tag.name.as_str().into();
+        return held.map(|held| {
+            if held.is_empty() { Value::Tag(name) } else { Value::Held(Held::new(name, held.into_iter())) }
+        });
     }
     None
 }

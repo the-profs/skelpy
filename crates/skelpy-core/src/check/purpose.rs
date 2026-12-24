@@ -13,7 +13,7 @@ use super::program::{Program, Send};
 use super::pure::{pure_fields, read_of_a_person};
 use super::through::{cutting, guards};
 use super::typecheck::carries_personal;
-use super::types::{Ty, TyKind};
+use super::types::Ty;
 use super::walk::{children, each_stmt, expr_names, inner_blocks, line_names, stmt_exprs, walk_expr, walk_stmts};
 use crate::errors::{Found, Result, Span};
 use crate::syntax::ast::{self, Expr, ExprKind, SType, Source, Step, Stmt, StmtKind};
@@ -547,28 +547,10 @@ impl<'a> MadeFrom<'a> {
 // The personal fields a value of a kind holds whole: a row sent is all of its person's fields, and those of the
 // records inside it.
 fn carried(prog: &Program, ty: &Ty) -> Vec<String> {
-    fn held(prog: &Program, record: &str, seen: &mut HashSet<String>) -> Vec<String> {
-        fn inner(prog: &Program, ty: &SType, seen: &mut HashSet<String>) -> Vec<String> {
-            let mut out = if prog.records.contains(&ty.name) { held(prog, &ty.name, seen) } else { Vec::new() };
-            for arg in &ty.args {
-                out.extend(inner(prog, arg, seen));
-            }
-            out
-        }
-        if !seen.insert(record.to_string()) {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        for item in prog.record(record).map(|record| record.fields.as_slice()).unwrap_or_default() {
-            if item.personal.is_some() {
-                out.push(format!("{record}.{}", item.name));
-            }
-            out.extend(inner(prog, &item.ty, seen));
-        }
-        out
-    }
-    match &ty.kind {
-        TyKind::Rec(name) => held(prog, name, &mut HashSet::new()),
-        _ => ty.holds().into_iter().flat_map(|of| carried(prog, of)).collect(),
-    }
+    let records = prog.reached_by(ty).into_iter().filter_map(|name| prog.record(name));
+    let personal = records.flat_map(|record| {
+        let fields = record.fields.iter().filter(|field| field.personal.is_some());
+        fields.map(|field| format!("{}.{}", record.name, field.name))
+    });
+    personal.collect()
 }

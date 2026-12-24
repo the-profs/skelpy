@@ -18,6 +18,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         r"^this match has no case for |^a match of .+ says what to do with any other value$|^no value (is left for|reaches) |^the cases of (a|this) match are | is not a case of |^a match has a case for each value$| in a case$|^\S+ is named in a part of a case |^a case takes a |, and a case takes a shape$| takes a tuple of \d+, and this is ",
         None,
     ),
+    (
+        "tag-values",
+        r"^\S+ holds (nothing|one value|\d+ values), and (is written alone$|this says )|^\S+ is a record, and is made with its fields$",
+        None,
+    ),
     ("question-mark", r"^\? (ends|asks) |^this \? may end |^or_err makes a Result of |^default is ", None),
     (
         "domain",
@@ -175,10 +180,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         r"^a function (is not a value to keep|is not kept, |reads no secret$|publishes nothing$|makes no id$|is given one value or more$)",
         None,
     ),
+    ("endless", r" cannot contain itself$|^\S+ contains itself: ", None),
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
         "wrong-kind",
-        r", found |^\S+ starts as .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, | is one value, and is written whole$| is a set, whose values have none of their own$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^money cannot be divided$|^the branches of an if are | gives no result$",
+        r", found |^\S+ starts as .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|, which has no order to sort by$|^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, | is one value, and is written whole$| is a set, whose values have none of their own$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^money cannot be divided$|^the branches of an if are | gives no result$",
         None,
     ),
 ];

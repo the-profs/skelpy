@@ -8,9 +8,9 @@ use skelpy_core::eval::code::Code;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{NoHooks, NoNames};
 use skelpy_core::syntax::parser::parse;
-use skelpy_core::value::Value;
 use skelpy_core::value::codec::{decode, encode};
 use skelpy_core::value::json::json_of;
+use skelpy_core::value::{Held, Value};
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -47,6 +47,8 @@ enum Kind {
     Opt(Box<Kind>),
     Res(Box<Kind>, Box<Kind>),
     Two(Box<Kind>, Box<Kind>),
+    /// An enum of its own, some of whose tags hold values.
+    Held(Vec<(String, Vec<Kind>)>),
 }
 
 // What a case takes, as the test reads it.
@@ -57,6 +59,7 @@ enum Shape {
     Ok(Box<Shape>),
     Err(Box<Shape>),
     Two(Box<Shape>, Box<Shape>),
+    Held(String, Vec<Shape>),
     Either(Box<Shape>, Box<Shape>),
 }
 
@@ -65,12 +68,21 @@ const TAGS: [&str; 3] = ["Open", "Paid", "Shipped"];
 impl Kind {
     fn drawn(draw: &mut Draw, deep: usize) -> Kind {
         let inner = |draw: &mut Draw| Box::new(Kind::drawn(draw, deep - 1));
-        match draw.below(if deep == 0 { 2 } else { 6 }) {
+        match draw.below(if deep == 0 { 2 } else { 8 }) {
             0 => Kind::Bool,
             1 => Kind::Tags,
             2 => Kind::Opt(inner(draw)),
             3 => Kind::Res(inner(draw), inner(draw)),
-            _ => Kind::Two(inner(draw), inner(draw)),
+            4 | 5 => Kind::Two(inner(draw), inner(draw)),
+            _ => {
+                // A tag is of one enum, so each is named for a number of its own.
+                let of = draw.below(1_000_000);
+                let tags = (0..=draw.below(3)).map(|at| {
+                    let holds = (0..draw.below(3)).map(|_| *inner(draw)).collect();
+                    (format!("T{of}x{at}"), holds)
+                });
+                Kind::Held(tags.collect())
+            }
         }
     }
 
@@ -81,6 +93,25 @@ impl Kind {
             Kind::Opt(of) => format!("Option[{}]", of.written()),
             Kind::Res(ok, err) => format!("Result[{}, {}]", ok.written(), err.written()),
             Kind::Two(a, b) => format!("({}, {})", a.written(), b.written()),
+            Kind::Held(tags) => format!("Of{}", tags[0].0),
+        }
+    }
+
+    // The enums it is written with.
+    fn declared(&self, out: &mut String) {
+        match self {
+            Kind::Bool | Kind::Tags => {}
+            Kind::Opt(of) => of.declared(out),
+            Kind::Res(a, b) | Kind::Two(a, b) => [a, b].iter().for_each(|of| of.declared(out)),
+            Kind::Held(tags) => {
+                let tag = |(name, holds): &(String, Vec<Kind>)| match holds.as_slice() {
+                    [] => name.clone(),
+                    holds => format!("{name}({})", holds.iter().map(Kind::written).collect::<Vec<_>>().join(", ")),
+                };
+                let all = tags.iter().map(tag).collect::<Vec<_>>().join(", ");
+                let _ = writeln!(out, "enum {} {{ {all} }}", self.written());
+                tags.iter().flat_map(|(_, holds)| holds).for_each(|of| of.declared(out));
+            }
         }
     }
 
@@ -103,6 +134,24 @@ impl Kind {
                     .flat_map(|a| second.iter().map(|b| Value::Tuple([a.clone(), b.clone()].into())))
                     .collect()
             }
+            Kind::Held(tags) => {
+                let of = |(name, holds): &(String, Vec<Kind>)| -> Vec<Value> {
+                    let each = holds.iter().fold(vec![Vec::new()], |all: Vec<Vec<Value>>, of| {
+                        let values = of.values();
+                        all.iter()
+                            .flat_map(|one| values.iter().map(|v| [&one[..], std::slice::from_ref(v)].concat()))
+                            .collect()
+                    });
+                    let tag: Arc<str> = name.as_str().into();
+                    each.into_iter()
+                        .map(|values| match values.as_slice() {
+                            [] => Value::Tag(tag.clone()),
+                            _ => Value::Held(Held::new(tag.clone(), values.into_iter())),
+                        })
+                        .collect()
+                };
+                tags.iter().flat_map(of).collect()
+            }
         }
     }
 
@@ -120,6 +169,10 @@ impl Kind {
             Kind::Res(ok, _) if draw.below(2) == 0 => Shape::Ok(Box::new(ok.shape(draw))),
             Kind::Res(_, err) => Shape::Err(Box::new(err.shape(draw))),
             Kind::Two(a, b) => Shape::Two(Box::new(a.shape(draw)), Box::new(b.shape(draw))),
+            Kind::Held(tags) => {
+                let (name, holds) = &tags[draw.below(tags.len())];
+                Shape::Held(name.clone(), holds.iter().map(|of| of.shape(draw)).collect())
+            }
         }
     }
 }
@@ -133,6 +186,10 @@ impl Shape {
             Shape::Ok(of) => format!("ok({})", of.written()),
             Shape::Err(of) => format!("err({})", of.written()),
             Shape::Two(a, b) => format!("({}, {})", a.written(), b.written()),
+            Shape::Held(name, holds) if holds.is_empty() => name.clone(),
+            Shape::Held(name, holds) => {
+                format!("{name}({})", holds.iter().map(Shape::written).collect::<Vec<_>>().join(", "))
+            }
             Shape::Either(a, b) => format!("{} | {}", a.written(), b.written()),
         }
     }
@@ -153,6 +210,10 @@ impl Shape {
             | (Shape::Ok(of), Value::Ok(held))
             | (Shape::Err(of), Value::Err(held)) => of.takes(held),
             (Shape::Two(a, b), Value::Tuple(held)) => a.takes(&held[0]) && b.takes(&held[1]),
+            (Shape::Held(name, _), Value::Tag(tag)) => **tag == **name,
+            (Shape::Held(name, holds), Value::Held(held)) => {
+                **held.tag() == **name && holds.iter().zip(held.values()).all(|(shape, value)| shape.takes(value))
+            }
             (Shape::Either(a, b), value) => a.takes(value) || b.takes(value),
             _ => false,
         }
@@ -166,9 +227,14 @@ fn a_match_compiles_when_each_value_has_a_case_and_each_case_a_value_and_gives_t
     for _ in 0..1500 {
         let kind = Kind::drawn(&mut draw, 2);
         let values = kind.values();
+        // Two tags of two places each may hold hundreds of thousands: the rule is the same of fewer.
+        if values.len() > 2000 {
+            continue;
+        }
         let shapes: Vec<Shape> = (0..=draw.below(6)).map(|_| kind.shape(&mut draw)).collect();
-        let mut text =
-            format!("enum State {{ {} }}\npure f(v: {}) -> Int {{\n  match v {{\n", TAGS.join(", "), kind.written());
+        let mut text = format!("enum State {{ {} }}\n", TAGS.join(", "));
+        kind.declared(&mut text);
+        let _ = write!(text, "pure f(v: {}) -> Int {{\n  match v {{\n", kind.written());
         for (at, shape) in shapes.iter().enumerate() {
             let _ = writeln!(text, "    {} -> {at}", shape.written());
         }

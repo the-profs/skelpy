@@ -1,7 +1,7 @@
 //! An effect's arguments given as words, one for each: what `skelpy call` is given on its command line, and another
 //! system sends a gate.
 
-use super::rows::answer_value;
+use super::rows::{answer_value, json_form};
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::{Param, SType};
 use skelpy_core::syntax::show::show_type;
@@ -19,7 +19,8 @@ fn big(word: &str) -> String {
 /// Words read as an effect's arguments by the kind of each parameter: a `Text` as it is, a number as a program writes
 /// one, `Money` as a whole number of its smallest units, an `Id` as 32 hex digits, `true` and `false`, a tag by its
 /// name, and a time, a day, and bytes as `Value::typed` reads them. An `Option` is `none`, or what it holds, which
-/// `some(none)` says of the word `none`; a list, a tuple, a map, a set, and a record are JSON, as a service answers them.
+/// `some(none)` says of the word `none`; a list, a tuple, a map, a set, a record, and a tag that holds values are JSON, as
+/// a service answers them.
 ///
 /// # Errors
 ///
@@ -101,11 +102,14 @@ fn word_value(prog: &Program, effect: &str, name: &str, ty: &SType, word: &str) 
             Ok,
         ),
         kind => match prog.enum_of(kind) {
+            // A tag that holds values is JSON, as a service answers one.
+            Some(_) if word.starts_with('{') => answer_value(prog, ty, word, name),
             // A tag of another module is named without it, as an answer and a column name one.
-            Some(of) => of.tags.iter().find(|tag| tag.rsplit('.').next() == Some(word)).map_or_else(
-                || bad(format!("\"{word}\" is not one of {}", of.tags.join(", "))),
-                |tag| Ok(Value::Tag(tag.as_str().into())),
-            ),
+            Some(of) => match of.own_tag(word) {
+                Some(tag) if tag.holds.is_empty() => Ok(Value::Tag(tag.name.as_str().into())),
+                Some(tag) => bad(format!("{word} {}", json_form(tag))),
+                None => bad(format!("\"{word}\" is not one of {}", of.names().collect::<Vec<_>>().join(", "))),
+            },
             None => answer_value(prog, ty, word, name),
         },
     }

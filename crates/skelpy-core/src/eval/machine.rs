@@ -18,7 +18,7 @@ use crate::value::key::map_of;
 use crate::value::list::List;
 use crate::value::number::{Fixed, Float};
 use crate::value::tree::Cursor;
-use crate::value::{Rec, Shape, Value};
+use crate::value::{Held, Rec, Shape, Value};
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -373,6 +373,33 @@ impl Machine {
                     };
                     put!(dst, Arc::unwrap_or_clone(inner));
                 }
+                Op::BindHeld { src, at: bound, first, to } => {
+                    let bound = &code.helds[bound as usize];
+                    let value = match get!(src) {
+                        // What may be missing is of the tag when it is there and is of it, as `is` asks.
+                        Value::Some(held) => &**held,
+                        value => value,
+                    };
+                    let Value::Held(held) = value else {
+                        pc = to as usize;
+                        continue;
+                    };
+                    if *held.tag() != code.strs[bound.tag as usize] {
+                        pc = to as usize;
+                        continue;
+                    }
+                    step!(u64::from(bound.n));
+                    let held = match self.own(code, at, src)? {
+                        Value::Held(held) => held,
+                        Value::Some(inner) => match Arc::unwrap_or_clone(inner) {
+                            Value::Held(held) => held,
+                            _ => unreachable!("held"),
+                        },
+                        _ => unreachable!("held"),
+                    };
+                    let first = at.base + usize::from(first);
+                    held.each(|n, value| self.frames[first + n] = value);
+                }
                 Op::BindErr { dst, src, to } => {
                     if let Value::Err(inner) = get!(src) {
                         put!(dst, Value::clone(inner));
@@ -521,17 +548,28 @@ impl Machine {
                     let first = at.base + usize::from(first);
                     let given = &mut self.frames[first..first + usize::from(made.given)];
                     let values = made.fields.iter().map(|(_, at)| std::mem::take(&mut given[*at]));
-                    let row = Rec::of(shape, values);
+                    let row = Value::Rec(Rec::of(shape, values));
                     // Of a kind that holds its own, how deep it nests is found from what it holds, each of which says
                     // its own depth.
                     if made.nests && depth(&row, &mut self.left)? > VALUE_DEPTH {
                         return Err(Stop::said(format!("{} nests deeper than {VALUE_DEPTH}", made.name)));
                     }
-                    put!(dst, Value::Rec(row));
+                    put!(dst, row);
                 }
                 Op::List { dst, first, n } => {
                     step!(u64::from(n));
                     put!(dst, Value::List(self.take_all(at, first, n).into()));
+                }
+                Op::Held { dst, tag, first, n, nests } => {
+                    step!(u64::from(n));
+                    let tag = &code.strs[tag as usize];
+                    let first = at.base + usize::from(first);
+                    let given = &mut self.frames[first..first + usize::from(n)];
+                    let held = Value::Held(Held::new(tag.clone(), given.iter_mut().map(std::mem::take)));
+                    if nests && depth(&held, &mut self.left)? > VALUE_DEPTH {
+                        return Err(Stop::said(format!("{tag} nests deeper than {VALUE_DEPTH}")));
+                    }
+                    put!(dst, held);
                 }
                 Op::Tuple { dst, first, n } => {
                     step!(u64::from(n));
@@ -895,7 +933,7 @@ fn is(code: &Code, value: &Value, shape: Asked) -> bool {
         Asked::Tag(name) => {
             // What may be missing is the tag when it is there and is it.
             let value = if let Value::Some(held) = value { held } else { value };
-            matches!(value, Value::Tag(tag) if *tag == code.strs[name as usize])
+            value.tag().is_some_and(|(tag, _)| *tag == code.strs[name as usize])
         }
     }
 }

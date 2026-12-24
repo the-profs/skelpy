@@ -663,7 +663,7 @@ case-hole-text-name-value-case-inline ::= shape-hole-text-name-inline (inline-sp
 # shape(hole_text, name), inline
 shape-hole-text-name-inline ::= one-shape-hole-text-name-inline (inline-space? "|" inline-space? one-shape-hole-text-name-inline)*
 # one_shape(hole_text, name), inline
-one-shape-hole-text-name-inline ::= "none" | "some" inline-space? "(" inline-space? shape-hole-text-name-inline inline-space? ")" | ("ok" | "err") inline-space? "(" inline-space? shape-hole-text-name-inline inline-space? ")" | name | name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name | capital-name | record-name-inline inline-space? "{" (inline-space? shape-field-hole-text-inline (inline-space? "," inline-space? shape-field-hole-text-inline)* (inline-space? ",")?)? inline-space? "}" | "(" inline-space? shape-hole-text-name-inline (inline-space? "," inline-space? shape-hole-text-name-inline)* inline-space? ")" | "true" | "false" | hole-text | signed-int (line-space currency)? | signed-duration | signed-fraction
+one-shape-hole-text-name-inline ::= "none" | "some" inline-space? "(" inline-space? shape-hole-text-name-inline inline-space? ")" | ("ok" | "err") inline-space? "(" inline-space? shape-hole-text-name-inline inline-space? ")" | name | name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (line-space? "(" inline-space? shape-hole-text-name-inline (inline-space? "," inline-space? shape-hole-text-name-inline)* inline-space? ")")? | capital-name (line-space? "(" inline-space? shape-hole-text-name-inline (inline-space? "," inline-space? shape-hole-text-name-inline)* inline-space? ")")? | record-name-inline inline-space? "{" (inline-space? shape-field-hole-text-inline (inline-space? "," inline-space? shape-field-hole-text-inline)* (inline-space? ",")?)? inline-space? "}" | "(" inline-space? shape-hole-text-name-inline (inline-space? "," inline-space? shape-hole-text-name-inline)* inline-space? ")" | "true" | "false" | hole-text | signed-int (line-space currency)? | signed-duration | signed-fraction
 # record_name, inline
 record-name-inline ::= name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name | capital-name
 # shape_field(hole_text), inline
@@ -715,7 +715,7 @@ spaced-bar ::= "|" [\t-\n\r ]
 # bits_or(hole_text, record(hole_text), bare_aggregate(hole_text), unary(hole_text, record(hole_text), bare_aggregate(hole_text))), inline
 bits-or-hole-text-record-bare-aggregate-unary-inline ::= bits-xor-hole-text-record-bare-aggregate-unary-inline (line-space? "|" inline-space? bits-xor-hole-text-record-bare-aggregate-unary-inline | inline-new-line spaced-bar inline-space? bits-xor-hole-text-record-bare-aggregate-unary-inline)*
 # pattern, inline
-pattern-inline ::= "none" | "some" (line-space? "(" inline-space? name inline-space? ")")? | ("ok" | "err") line-space? "(" inline-space? name inline-space? ")" | qname-inline
+pattern-inline ::= "none" | "some" (line-space? "(" inline-space? name inline-space? ")")? | ("ok" | "err") line-space? "(" inline-space? name inline-space? ")" | qname-inline (line-space? "(" inline-space? name (inline-space? "," inline-space? name)* inline-space? ")")?
 # member(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 member-hole-text-record-bare-aggregate-inline ::= (name | "history" | "presence") (inline-space? "." inline-space? name | line-space? "[" inline-space? expr-hole-text-record-bare-aggregate-inline inline-space? "]")* inline-space? "." inline-space? name | "(" inline-space? member-hole-text-record-bare-aggregate-inline inline-space? ")"
 # compare(hole_text, record(hole_text), bare_aggregate(hole_text), unary(hole_text, record(hole_text), bare_aggregate(hole_text))), inline
@@ -1151,7 +1151,7 @@ case-text-name-value-case ::= shape-text-name (space "if" space full-text)? spac
 # shape(text, name)
 shape-text-name ::= one-shape-text-name (space? "|" space? one-shape-text-name)*
 # one_shape(text, name)
-one-shape-text-name ::= "none" | "some" space? "(" space? shape-text-name space? ")" | ("ok" | "err") space? "(" space? shape-text-name space? ")" | name | name space? "." (space? name space? ".")* space? capital-name | capital-name | record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}" | "(" space? shape-text-name (space? "," space? shape-text-name)* space? ")" | "true" | "false" | text | signed-int (line-space currency)? | signed-duration | signed-fraction
+one-shape-text-name ::= "none" | "some" space? "(" space? shape-text-name space? ")" | ("ok" | "err") space? "(" space? shape-text-name space? ")" | name | name space? "." (space? name space? ".")* space? capital-name (line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* space? ")")? | capital-name (line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* space? ")")? | record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}" | "(" space? shape-text-name (space? "," space? shape-text-name)* space? ")" | "true" | "false" | text | signed-int (line-space currency)? | signed-duration | signed-fraction
 record-name ::= name space? "." (space? name space? ".")* space? capital-name | capital-name
 # shape_field(text)
 shape-field-text ::= name (space? ":" space? shape-text-name)?
@@ -1197,7 +1197,7 @@ bits-and-text-record-bare-aggregate-unary ::= shift-text-record-bare-aggregate-u
 bits-xor-text-record-bare-aggregate-unary ::= bits-and-text-record-bare-aggregate-unary (space? "^" space? bits-and-text-record-bare-aggregate-unary)*
 # bits_or(text, record(text), bare_aggregate(text), unary(text, record(text), bare_aggregate(text)))
 bits-or-text-record-bare-aggregate-unary ::= bits-xor-text-record-bare-aggregate-unary (line-space? "|" space? bits-xor-text-record-bare-aggregate-unary | new-line spaced-bar space? bits-xor-text-record-bare-aggregate-unary)*
-pattern ::= "none" | "some" (line-space? "(" space? name space? ")")? | ("ok" | "err") line-space? "(" space? name space? ")" | qname
+pattern ::= "none" | "some" (line-space? "(" space? name space? ")")? | ("ok" | "err") line-space? "(" space? name space? ")" | qname (line-space? "(" space? name (space? "," space? name)* space? ")")?
 # member(text, record(text), bare_aggregate(text))
 member-text-record-bare-aggregate ::= (name | "history" | "presence") (space? "." space? name | line-space? "[" space? expr-text-record-bare-aggregate space? "]")* space? "." space? name | "(" space? member-text-record-bare-aggregate space? ")"
 # compare(text, record(text), bare_aggregate(text), unary(text, record(text), bare_aggregate(text)))
@@ -1467,7 +1467,8 @@ unkept-21 ::= ([0-9A-Z_b-hj-z] unkept-1 | [a] unkept-15 | [i] unkept-61)?
 unkept-22 ::= ([0-9A-Z_a-gi-z] unkept-1 | [h] unkept-62)?
 unkept-62 ::= ([0-9A-Z_a-hj-z] unkept-1 | [i] unkept-95)?
 unkept-95 ::= ([0-9A-Z_a-km-z] unkept-1 | [l] unkept-60)?
-enum ::= "enum" space name (space was)? space? "{" (space? name (space? "," space? name | space name)* (space? ",")?)? space? "}"
+enum ::= "enum" space name (space was)? space? "{" (space? tag (space? "," space? tag | space tag)* (space? ",")?)? space? "}"
+tag ::= name (line-space? "(" space? type (space? "," space? type)* space? ")")?
 view-declaration ::= "view" space name space? "(" space? qname space? ")" (space? purposes)? space? "{" (space? view-body)? space? "}"
 view-body ::= allow-line (new-line view-fields-name | space? "," space? view-fields-name | space view-fields-after-value)? | view-fields-name
 allow-line ::= "allow" space value
@@ -1980,7 +1981,7 @@ case-text-statement-name-statement-case ::= shape-text-statement-name (space "if
 # shape(text, statement_name)
 shape-text-statement-name ::= one-shape-text-statement-name (space? "|" space? one-shape-text-name)*
 # one_shape(text, statement_name)
-one-shape-text-statement-name ::= "none" | "some" space? "(" space? shape-text-name space? ")" | ("ok" | "err") space? "(" space? shape-text-name space? ")" | statement-name | name space? "." (space? name space? ".")* space? capital-name | capital-name | record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}" | "(" space? shape-text-name (space? "," space? shape-text-name)* space? ")" | "true" | "false" | text | signed-int (line-space currency)? | signed-duration | signed-fraction
+one-shape-text-statement-name ::= "none" | "some" space? "(" space? shape-text-name space? ")" | ("ok" | "err") space? "(" space? shape-text-name space? ")" | statement-name | name space? "." (space? name space? ".")* space? capital-name (line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* space? ")")? | capital-name (line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* space? ")")? | record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}" | "(" space? shape-text-name (space? "," space? shape-text-name)* space? ")" | "true" | "false" | text | signed-int (line-space currency)? | signed-duration | signed-fraction
 # statement_case(text)
 statement-case-text ::= statements | statement
 tell ::= "tell" space "go" space qname (space? arguments-text)? (space "in" space postfix-text-record-bare-aggregate)? | "tell" space ("back" | name) (line-space? plain)? (line-space? arguments-text)?

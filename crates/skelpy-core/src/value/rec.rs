@@ -97,11 +97,28 @@ impl Shape {
 #[derive(Clone)]
 pub struct Rec(ThinArc<Head, Value>);
 
-// What a record keeps before its values: its shape, and how deep it nests, worked out the first time it is asked, and 0
-// before: a value made of records is then as deep as the deepest of them, without a walk of what they hold.
+// What a record keeps before its values: its shape, and how deep it nests.
 struct Head {
     shape: Arc<Shape>,
-    depth: AtomicUsize,
+    depth: Depth,
+}
+
+/// How deep what holds values nests, worked out the first time it is asked, and 0 before: a value made of others that
+/// know their own is then as deep as the deepest of them, without a walk of what they hold.
+#[derive(Default)]
+pub(super) struct Depth(AtomicUsize);
+
+impl Depth {
+    /// How many levels what holds these nests, itself one (`Value::depth_within`).
+    pub(super) fn within(&self, values: &[Value], left: &mut usize) -> Option<usize> {
+        let depth = self.0.load(Ordering::Relaxed);
+        if depth > 0 {
+            return Some(depth);
+        }
+        let depth = 1 + deepest(values, left)?;
+        self.0.store(depth, Ordering::Relaxed);
+        Some(depth)
+    }
 }
 
 impl Rec {
@@ -135,7 +152,7 @@ impl Rec {
     #[must_use]
     pub fn of(shape: Arc<Shape>, values: impl ExactSizeIterator<Item = Value>) -> Rec {
         assert_eq!(shape.names.len(), values.len(), "a value for each name of a record");
-        Rec(ThinArc::from_header_and_iter(Head { shape, depth: AtomicUsize::new(0) }, values))
+        Rec(ThinArc::from_header_and_iter(Head { shape, depth: Depth::default() }, values))
     }
 
     /// A record with no field and no type.
@@ -152,14 +169,7 @@ impl Rec {
 
     /// How many levels it nests, itself one (`Value::depth_within`).
     pub fn depth_within(&self, left: &mut usize) -> Option<usize> {
-        let known = &self.0.header.header.depth;
-        let depth = known.load(Ordering::Relaxed);
-        if depth > 0 {
-            return Some(depth);
-        }
-        let depth = 1 + deepest(self.values(), left)?;
-        known.store(depth, Ordering::Relaxed);
-        Some(depth)
+        self.0.header.header.depth.within(self.values(), left)
     }
 
     /// The type and its version, `Order@2`, or none.

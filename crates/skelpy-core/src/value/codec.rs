@@ -1,5 +1,6 @@
 //! The bytes of a value (docs/spec/values.md): a byte that says its kind, then what the kind holds, little-endian.
 
+use super::held::Held;
 use super::key::Key;
 use super::number::{Decimal, Fixed, Float, Width};
 use super::time::{Date, Zoned};
@@ -38,10 +39,11 @@ const MAP: u8 = 26;
 const SET: u8 = 27;
 const OK: u8 = 28;
 const ERR: u8 = 29;
+const HELD: u8 = 30;
 
-/// How deep the bytes of a value may nest, each list, record, tuple, map, set, `some`, and person's value one level: deeper bytes are
-/// not a value, and a value deeper has no bytes. It bounds what a window, a node, or a file can make a reader walk, so
-/// no bytes run a reader out of its stack.
+/// How deep the bytes of a value may nest, each list, record, tuple, map, set, `some`, tag that holds values, and
+/// person's value one level: deeper bytes are not a value, and a value deeper has no bytes. It bounds what a window, a
+/// node, or a file can make a reader walk, so no bytes run a reader out of its stack.
 pub const MAX_DEPTH: usize = 512;
 
 /// How deep a value of a program may be, which a commit and a call's arguments are held to: what carries one, an
@@ -337,6 +339,14 @@ fn written(value: &Value, out: &mut impl Sink, depth: usize) -> Result<(), TooLo
             out.byte(TAG);
             text(name, out)?;
         }
+        Value::Held(held) => {
+            out.byte(HELD);
+            text(held.tag(), out)?;
+            length(held.values().len(), out)?;
+            for item in held.values() {
+                written(item, out, depth + 1)?;
+            }
+        }
         Value::Some(inner) => {
             out.byte(SOME);
             written(inner, out, depth + 1)?;
@@ -534,7 +544,11 @@ impl<'a> Reader<'a> {
                 let n = self.u32()?;
                 self.take(n)?;
             }
-            LIST | TUPLE | SET => {
+            LIST | TUPLE | SET | HELD => {
+                if kind == HELD {
+                    let n = self.u32()?;
+                    self.take(n)?;
+                }
                 for _ in 0..self.count()? {
                     self.skip()?;
                 }
@@ -685,6 +699,15 @@ impl<'a> Reader<'a> {
                 Value::Rec(Rec::new(self.fields()?, Some((name, version))))
             }
             TAG => Value::Tag(self.name()?),
+            HELD => {
+                let tag = self.name()?;
+                let n = self.count()?;
+                if n == 0 {
+                    return Err(NotAValue(format!("a tag {tag} that holds none")));
+                }
+                let values = (0..n).map(|_| self.value()).collect::<Result<Vec<_>, _>>()?;
+                Value::Held(Held::new(tag, values.into_iter()))
+            }
             SOME => Value::Some(Arc::new(self.value()?)),
             OK => Value::Ok(Arc::new(self.value()?)),
             ERR => Value::Err(Arc::new(self.value()?)),

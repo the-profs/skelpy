@@ -279,6 +279,11 @@ fn what_holds_more_at_one_time_than_a_frame_does_is_refused_wherever_it_is_writt
         format!("shared a = 0\neffect e(x: Int) {{\n  allow anyone\n  let t = ({tuple})\n  a <- t.0\n}}"),
         format!("test \"a\" {{\n  let x = 1\n  let t = ({tuple})\n  expect t.0 == 1\n}}"),
         format!("pure p(x: Int) -> Text {{ \"{}\" }}", "{x}".repeat(30_001)),
+        format!(
+            "enum Many {{ Of({}), None }}\npure p(x: Many) -> Int {{ if x is Of(a{}) {{ a }} else {{ 0 }} }}",
+            vec!["Int"; 30_001].join(", "),
+            ", _".repeat(30_000)
+        ),
     ] {
         let said = program(&text).err().unwrap_or_default();
         assert!(said.contains("this holds more than 30_000 values at one time"), "{}: {said:.200}", &text[..60]);

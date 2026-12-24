@@ -75,10 +75,13 @@ impl<'a> Upgrade<'a> {
         let mut filed = Filed::default();
         let mut gone = false;
         let mut note = |value: &Value| {
-            walk(value, &mut |held| match held {
-                Value::Personal(personal) => filed.add(&personal.subject, personal.until),
-                Value::Forgotten => gone = true,
-                _ => {}
+            value.each(&mut |held| {
+                match held {
+                    Value::Personal(personal) => filed.add(&personal.subject, personal.until),
+                    Value::Forgotten => gone = true,
+                    _ => {}
+                }
+                true
             });
         };
         note(&event.writes);
@@ -172,15 +175,17 @@ impl<'a> Upgrade<'a> {
             if let Value::Text(held) = held {
                 theirs |= !held.is_empty() && (held.contains(text) || text.contains(&**held));
             }
+            true
         };
         if gone {
-            walk(&event.args, &mut compare);
+            event.args.each(&mut compare);
         } else {
             for value in [&event.writes, &event.args] {
-                walk(value, &mut |held| {
+                value.each(&mut |held| {
                     if let Value::Personal(personal) = held {
-                        walk(&personal.value, &mut compare);
+                        personal.value.each(&mut compare);
                     }
+                    true
                 });
             }
         }
@@ -256,20 +261,6 @@ impl<'a> Upgrade<'a> {
         }
         out.extend(ran);
         out
-    }
-}
-
-// Each value inside one, and the value itself, a person's among them.
-fn walk(value: &Value, visit: &mut impl FnMut(&Value)) {
-    visit(value);
-    match value {
-        Value::List(items) => items.iter().for_each(|item| walk(item, visit)),
-        Value::Rec(rec) => rec.iter().for_each(|(_, item)| walk(item, visit)),
-        Value::Tuple(items) => items.iter().for_each(|item| walk(item, visit)),
-        Value::Map(map) => map.iter().for_each(|(_, item)| walk(item, visit)),
-        Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => walk(inner, visit),
-        Value::Personal(personal) => walk(&personal.value, visit),
-        _ => {}
     }
 }
 

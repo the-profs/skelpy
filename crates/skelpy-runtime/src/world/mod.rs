@@ -818,19 +818,14 @@ pub(crate) fn hash_args(keys: &mut Keys, args: &[Value], at: i64) -> String {
 }
 
 fn collect_subjects(values: &[Value], visit: &mut impl FnMut(String)) {
-    fn walk(value: &Value, visit: &mut impl FnMut(String)) {
-        match value {
-            Value::Personal(personal) => people_of(&personal.subject).iter().for_each(|one| visit(one.key())),
-            Value::List(items) => items.iter().for_each(|item| walk(item, visit)),
-            Value::Rec(rec) => rec.iter().for_each(|(_, item)| walk(item, visit)),
-            Value::Tuple(items) => items.iter().for_each(|item| walk(item, visit)),
-            Value::Map(map) => map.iter().for_each(|(_, item)| walk(item, visit)),
-            Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => walk(inner, visit),
-            _ => {}
-        }
-    }
     for value in values {
-        walk(value, visit);
+        value.each(&mut |item| {
+            let Value::Personal(personal) = item else { return true };
+            for one in people_of(&personal.subject) {
+                visit(one.key());
+            }
+            false
+        });
     }
 }
 

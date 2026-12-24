@@ -8,6 +8,7 @@ use skelpy_core::package::Failure;
 use skelpy_core::package::read::read_units;
 use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::syntax::lexer::read_source;
+use skelpy_core::text::own_name;
 use skelpy_runtime::disk::DiskTree;
 use std::path::Path;
 
@@ -47,7 +48,7 @@ pub fn run(args: &Parsed) -> End {
                 ItemKind::Use { package, .. } => println!("  use {package} (package)"),
                 ItemKind::Import { module, as_, names, .. } => {
                     let module = if module.is_empty() { entry_name.as_str() } else { module.as_str() };
-                    let last = module.rsplit('.').next().unwrap_or(module);
+                    let last = own_name(module);
                     let as_ =
                         as_.as_deref().filter(|as_| *as_ != last).map(|as_| format!(" as {as_}")).unwrap_or_default();
                     let names = names.as_ref().map(|names| {

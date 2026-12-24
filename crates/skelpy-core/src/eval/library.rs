@@ -10,7 +10,7 @@ use crate::value::number::{
     BitsOp, DIGITS, Decimal, Float, FloatOp, Number, OneOp, Rounding, Whole, WholeOp, bits_of, bits_op, one_op,
     whole_op,
 };
-use crate::value::{Currency, Rec, Text, Value};
+use crate::value::{Currency, Text, Value};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -199,7 +199,7 @@ pub(crate) fn kind(value: &Value) -> &'static str {
         Value::Tuple(_) => "tuple",
         Value::Map(_) => "map",
         Value::Set(_) => "set",
-        Value::Tag(_) => "tag",
+        Value::Tag(_) | Value::Held(_) => "tag",
         Value::List(_) => "list",
         Value::Rec(_) => "rec",
         Value::Func(_) => "function",
@@ -381,6 +381,7 @@ pub(crate) fn whole(value: &Value) -> u64 {
         Value::Text(text) => steps_of(text.len()),
         Value::Bytes(bytes) => steps_of(bytes.len()),
         Value::Tuple(items) => items.iter().map(|item| 1 + whole(item)).sum(),
+        Value::Held(held) => held.values().iter().map(|item| 1 + whole(item)).sum(),
         _ => 0,
     }
 }
@@ -448,9 +449,9 @@ fn read<T>(left: &mut u64, walk: impl FnOnce(&mut usize) -> Option<T>) -> Result
     found.ok_or(Stop::Spent)
 }
 
-/// How many levels a record nests.
-pub(crate) fn depth(row: &Rec, left: &mut u64) -> Result<usize, Stop> {
-    read(left, |values| row.depth_within(values))
+/// How many levels a value nests.
+pub(crate) fn depth(value: &Value, left: &mut u64) -> Result<usize, Stop> {
+    read(left, |values| value.depth_within(values))
 }
 
 // Whether two values are the same.
@@ -460,6 +461,7 @@ fn same(a: &Value, b: &Value, left: &mut u64) -> Result<bool, Stop> {
         Value::List(_)
             | Value::Rec(_)
             | Value::Tuple(_)
+            | Value::Held(_)
             | Value::Map(_)
             | Value::Set(_)
             | Value::Ok(_)
@@ -482,7 +484,7 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
                     "cannot compare an Option: a row that may be missing is tested with `is some` or `is none`, or named with `is some(found)`",
                 ));
             }
-            if !unknown(&[a, b]) && matches!(a, Value::Tag(_)) != matches!(b, Value::Tag(_)) {
+            if !unknown(&[a, b]) && a.tag().is_some() != b.tag().is_some() {
                 return Err(Stop::said("cannot compare a tag with another type"));
             }
             return Ok(Value::Bool(same(a, b, left)? == (op == Bin::Eq)));

@@ -253,6 +253,7 @@ pub fn expr_json<S: std::hash::BuildHasher>(
         ExprKind::Some(value) => node("some", vec![("value", sub(value))]),
         ExprKind::Ok(value) => node("ok", vec![("value", sub(value))]),
         ExprKind::Err(value) => node("err", vec![("value", sub(value))]),
+        ExprKind::Tag { name, args } => node("tag", vec![("name", text(name)), ("args", all(args))]),
         ExprKind::Try(value) => node("try", vec![("value", sub(value))]),
         // As the conditions it is run as, which say its cases and hold them in their order.
         ExprKind::Match(it) => {
@@ -266,13 +267,19 @@ pub fn expr_json<S: std::hash::BuildHasher>(
             let (kind, name) = match pattern {
                 Pattern::None => ("none", None),
                 Pattern::Some(name) => ("some", Some(name)),
-                Pattern::Tag(name) => ("tag", Some(name)),
+                Pattern::Tag(name, _) => ("tag", Some(name)),
                 Pattern::Ok(name) => ("ok", Some(name)),
                 Pattern::Err(name) => ("err", Some(name)),
                 Pattern::Held(name) => ("held", Some(name)),
             };
             let mut said = vec![("k".to_string(), text(kind))];
             said.extend(name.map(|name| ("name".to_string(), text(before_again(name)))));
+            if let Pattern::Tag(_, names) = pattern
+                && !names.is_empty()
+            {
+                let names = names.iter().map(|name| text(before_again(name))).collect();
+                said.push(("names".to_string(), Json::List(names)));
+            }
             node("is", vec![("a", sub(a)), ("pattern", Json::Object(said))])
         }
         ExprKind::Fold { list, init, acc, item, body } => node(

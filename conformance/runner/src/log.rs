@@ -217,6 +217,7 @@ impl Events<'_> {
         Ok(match value {
             Value::List(items) => Value::List(self.each_opened(items, at)?),
             Value::Tuple(items) => Value::Tuple(self.each_opened(items, at)?),
+            Value::Held(name, held) => Value::Held(name.clone(), self.each_opened(held, at)?),
             // A person's value is no key, so those of a map are as they are, and a set holds nothing to open.
             Value::Map(entries) => Value::Map(
                 entries

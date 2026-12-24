@@ -491,7 +491,7 @@ impl<'a> Sent<'a> {
             ExprKind::Is { a, pattern } => {
                 let made = self.made(a, names);
                 let mut inner = names.clone();
-                if let Some(name) = pattern.named() {
+                for name in pattern.named() {
                     inner.put(name.clone(), made.clone());
                 }
                 (Made::of([made]), inner)

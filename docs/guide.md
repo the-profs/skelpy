@@ -252,7 +252,7 @@ test "an hour begun is paid" {
 A call that may fail for more than one reason gives a `Result`: `ok` of what was asked for, or `err` of why there is none. `?` gives what a `Result` or an `Option` holds, or ends the pure or the effect there with it, and `match` has a case for each value:
 
 ```sky
-enum Reason { NoTable, Full }
+enum Reason { NoTable, Full(Int) }
 
 record Table {
   id: Id
@@ -268,8 +268,7 @@ pure seated(table: Table, people: Int) -> Result[Int, Reason] {
 
 pure let_in(free: Int, people: Int) -> Result[Int, Reason] {
   match free {
-    0 -> err(Full)
-    n if n < people -> err(Full)
+    n if n < people -> err(Full(n))
     n -> ok(n - people)
   }
 }
@@ -296,7 +295,8 @@ effect welcome(id: Id, people: Int) -> Text {
     ok(0) -> "the last seats are yours"
     ok(n) -> "{n} seats are left"
     err(NoTable) -> "there is no such table"
-    err(Full) -> "the table is full"
+    err(Full(0)) -> "the table is full"
+    err(Full(free)) -> "only {free} are free"
   }
 }
 
@@ -305,12 +305,12 @@ test "a table fills" {
   let first = welcome(table, 3) as anna
   expect first == "1 seats are left"
   let second = welcome(table, 2) as marco
-  expect second == "the table is full"
+  expect second == "only 1 are free"
   expect sum(tables) { t in t.taken } == 3
 }
 ```
 
-Leave out `err(Full)` and the program does not compile: `match` says the value it has no case for. Add a tag to `Reason`, and every `match` that must say something of it is a mistake until it does. A refusal the person reads is still a `reject`, which keeps nothing of what the call did; a `Result` is for the caller that goes on. [The reference](reference.md#match) has every shape a case takes.
+A tag may hold values, as `Full(Int)` holds how many seats were free, and a case reads them by a name or another shape. Leave out `err(Full(free))` and the program does not compile: `match` says the value it has no case for. Add a tag to `Reason`, and every `match` that must say something of it is a mistake until it does. A refusal the person reads is still a `reject`, which keeps nothing of what the call did; a `Result` is for the caller that goes on. [The reference](reference.md#match) has every shape a case takes.
 
 ## What a pure works out
 

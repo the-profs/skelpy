@@ -23,7 +23,7 @@ use skelpy_core::package::{FILE_BYTES, Failure, MANIFEST_BYTES, Tree};
 use skelpy_core::syntax::ast::{Item, ItemKind};
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::syntax::parser::item_kind;
-use skelpy_core::syntax::show::{show_param, show_type};
+use skelpy_core::syntax::show::{show_param, show_tag, show_type};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::disk::{DiskTree, replace_file};
 use skelpy_runtime::outside::http::get;
@@ -736,7 +736,9 @@ fn signature_of(item: &Item) -> Out<String> {
                 .collect();
             format!("record {} {{ {} }}", record.name, fields.join(", "))
         }
-        ItemKind::Enum(found) => format!("enum {} {{ {} }}", found.name, found.tags.join(", ")),
+        ItemKind::Enum(found) => {
+            format!("enum {} {{ {} }}", found.name, found.tags.iter().map(show_tag).collect::<Vec<_>>().join(", "))
+        }
         ItemKind::View(view) => format!("view {}({}) {{ {} }}", view.name, view.of, view.fields.join(", ")),
         ItemKind::Message(message) => {
             format!("message {}({}) {{ {} }}", message.name, message.of, message.fields.join(", "))

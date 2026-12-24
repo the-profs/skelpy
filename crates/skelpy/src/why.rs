@@ -11,6 +11,7 @@ use skelpy_core::check::program::{Program, Relation};
 use skelpy_core::check::walk::{each_ui, walk_expr};
 use skelpy_core::syntax::ast::{Expr, ExprKind, ForHead, UiKind};
 use skelpy_core::syntax::show::show_written;
+use skelpy_core::text::own_name;
 use skelpy_runtime::world::World;
 use std::path::Path;
 
@@ -101,7 +102,7 @@ fn row_reaches(prog: &Program, row: &ForHead, fields: &[&str], open: String) -> 
     }
     out.push(format!("view {} shows {name}, and is open {to}", view.name));
     for relation in relations_of(prog, view.allow.as_ref()) {
-        let short = relation.name.rsplit('.').next().unwrap_or(&relation.name);
+        let short = own_name(&relation.name);
         out.push(format!(
             "{short} is a relation: a row of {} ties the person to the {} its {} names, and the window receives the row again when such a row comes or goes",
             relation.collection, relation.record, relation.by

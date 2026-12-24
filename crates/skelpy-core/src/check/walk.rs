@@ -35,7 +35,7 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
             out.extend(args);
             out.extend(in_.as_deref());
         }
-        ExprKind::List(xs) | ExprKind::Tuple(xs) => out.extend(xs),
+        ExprKind::List(xs) | ExprKind::Tuple(xs) | ExprKind::Tag { args: xs, .. } => out.extend(xs),
         ExprKind::Entries(entries) => out.extend(entries.iter().flat_map(|(key, value)| [key, value])),
         ExprKind::Fold { list, init, body, .. } => out.extend([&**list, &**init, &**body]),
         ExprKind::Map { list, init, body, where_, .. } => {
@@ -96,7 +96,7 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
             out.extend(args.iter_mut());
             out.extend(in_.as_deref_mut());
         }
-        ExprKind::List(xs) | ExprKind::Tuple(xs) => out.extend(xs.iter_mut()),
+        ExprKind::List(xs) | ExprKind::Tuple(xs) | ExprKind::Tag { args: xs, .. } => out.extend(xs.iter_mut()),
         ExprKind::Entries(entries) => out.extend(entries.iter_mut().flat_map(|(key, value)| [key, value])),
         ExprKind::Fold { list, init, body, .. } => out.extend([&mut **list, &mut **init, &mut **body]),
         ExprKind::Map { list, init, body, where_, .. } => {
@@ -674,7 +674,7 @@ pub fn line_names(line: &Stmt) -> Vec<(&str, &Expr)> {
 #[must_use]
 pub fn expr_names(e: &Expr) -> Vec<(&str, &Expr)> {
     match &e.kind {
-        ExprKind::Is { a, pattern } => pattern.named().map(|found| (found.as_str(), &**a)).into_iter().collect(),
+        ExprKind::Is { a, pattern } => pattern.named().map(|found| (found.as_str(), &**a)).collect(),
         ExprKind::Match(one) => one.held.iter().map(|held| (held.as_str(), &one.of)).collect(),
         ExprKind::Map { list, item, .. } => vec![(item, list)],
         ExprKind::Fold { list, init, acc, item, body } => vec![(item, list), (acc, list), (acc, init), (acc, body)],

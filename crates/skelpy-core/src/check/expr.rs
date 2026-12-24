@@ -97,11 +97,22 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
             if prog.messages.contains(name) && args.len() != 1 {
                 return fail(format!("message {name} takes the record"));
             }
+            if prog.records.contains(name) {
+                let first = prog.record(name).and_then(|record| record.fields.first()).map(|field| field.name.as_str());
+                return Err(CompileError::new(
+                    e.span.clone(),
+                    format!("{name} is a record, and is made with its fields"),
+                )
+                .help(format!("{name} {{ {}: ... }}", first.unwrap_or("id"))));
+            }
+            if starts_upper(name) && !prog.messages.contains(name) {
+                return Err(unknown_tag(prog, &e.span, name));
+            }
         }
         ExprKind::Name(n) if starts_upper(n) && !is_held(n) && !is_asked(n) && !prog.tags.contains(n) => {
             return Err(unknown_tag(prog, &e.span, n));
         }
-        ExprKind::Is { pattern: Pattern::Tag(name), .. } if !prog.tags.contains(name) => {
+        ExprKind::Is { pattern: Pattern::Tag(name, _), .. } if !prog.tags.contains(name) => {
             return Err(unknown_tag(prog, &e.span, name));
         }
         ExprKind::Method { recv, name, args, kind, .. }

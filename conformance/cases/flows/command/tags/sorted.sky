@@ -1,0 +1,16 @@
+enum Shape { Circle(Float), Dot }
+
+record Plan {
+  id: Id
+  shape: Shape
+}
+
+shared plans: List[Plan] = []
+
+view PlanRow(Plan) {
+  allow anyone
+  id
+  shape
+}
+
+export flow all(plans) as PlanRow limit 10 sort shape

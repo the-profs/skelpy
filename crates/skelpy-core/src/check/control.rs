@@ -37,9 +37,11 @@ pub fn control_kind(prog: &Program, el: &El, name: &str, kept: &Ty, shown: &str)
         TyKind::Duration => ModelKind::Of("Duration"),
         TyKind::Bool => ModelKind::Of("Bool"),
         TyKind::Text | TyKind::Any => ModelKind::Of("Text"),
-        TyKind::Tag(Some(of)) if let Some(found) = prog.enum_of(of) => ModelKind::Tags(found.tags.clone()),
+        TyKind::Tag(Some(of)) if let Some(found) = prog.enum_of(of).filter(|found| found.plain()) => {
+            ModelKind::Tags(found.names().map(str::to_string).collect())
+        }
         _ => {
-            let what = "a control holds a Text, a number, a Date, a Duration, a Bool, or a tag of an enum";
+            let what = "a control holds a Text, a number, a Date, a Duration, a Bool, or a tag that holds nothing";
             return Err((format!("{name} is {shown}, and {what}"), None));
         }
     };

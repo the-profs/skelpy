@@ -1,8 +1,9 @@
 //! What a map is read by and a set holds: a value equal or not to another whole, a number, a text, a truth, an
-//! identity, a time, a length of time, a day, an amount, bytes, a tag, or a tuple of these. Keys are in one order, the
+//! identity, a time, a length of time, a day, an amount, bytes, or a tuple or a tag of these. Keys are in one order, the
 //! same on every machine, so a map and a set have one form whatever the order they were made in: by their kind, then a
-//! number, a time, and a day by its value, an amount by its currency and then its value, a tag by its name, a text by
-//! its units (`text::order`), and bytes and a tuple by the first that differs, the shorter first when none does.
+//! number, a time, and a day by its value, an amount by its currency and then its value, a tag by its name and then by
+//! what it holds, a text by its units (`text::order`), and bytes, a tuple, and what a tag holds by the first that
+//! differs, the shorter first when none does.
 
 use super::Value;
 use super::tree::Tree;
@@ -24,7 +25,7 @@ fn rank(value: &Value) -> Option<u8> {
         Value::Text(_) => 5,
         Value::Id(_) => 6,
         Value::Money { .. } => 7,
-        Value::Tag(_) => 8,
+        Value::Tag(_) | Value::Held(_) => 8,
         Value::Time(_) => 9,
         Value::Duration(_) => 10,
         Value::Date(_) => 11,
@@ -39,19 +40,14 @@ impl Key {
     #[must_use]
     pub fn of(value: Value) -> Option<Key> {
         let value = if let Value::Personal(personal) = value { personal.value.clone() } else { value };
-        rank(&value)?;
-        if let Value::Tuple(items) = &value
-            && !items.iter().all(Key::is)
-        {
-            return None;
-        }
-        Some(Key(value))
+        Key::is(&value).then_some(Key(value))
     }
 
-    // Whether a value inside a tuple is one a key holds.
+    // Whether a value is one a key is, or holds.
     fn is(value: &Value) -> bool {
         match value {
             Value::Tuple(items) => items.iter().all(Key::is),
+            Value::Held(held) => held.values().iter().all(Key::is),
             other => rank(other).is_some(),
         }
     }
@@ -64,9 +60,17 @@ impl Key {
 }
 
 fn compare(a: &Value, b: &Value) -> Ordering {
+    let each = |x: &[Value], y: &[Value]| {
+        let differs = x.iter().zip(y).map(|(x, y)| compare(x, y)).find(|ordering| ordering.is_ne());
+        differs.unwrap_or_else(|| x.len().cmp(&y.len()))
+    };
     match (a, b) {
         (Value::Text(x), Value::Text(y)) => text::order(x, y),
         (Value::Tag(x), Value::Tag(y)) => text::order(x, y),
+        (Value::Tag(_) | Value::Held(_), Value::Tag(_) | Value::Held(_)) => {
+            let ((x, held), (y, other)) = (a.tag().expect("a tag"), b.tag().expect("a tag"));
+            text::order(x, y).then_with(|| each(held, other))
+        }
         (Value::Int(x), Value::Int(y))
         | (Value::Time(x), Value::Time(y))
         | (Value::Duration(x), Value::Duration(y)) => x.cmp(y),
@@ -81,12 +85,7 @@ fn compare(a: &Value, b: &Value) -> Ordering {
             cx.cmp(cy).then(x.cmp(y))
         }
         (Value::Bytes(x), Value::Bytes(y)) => x.cmp(y),
-        (Value::Tuple(x), Value::Tuple(y)) => x
-            .iter()
-            .zip(y.iter())
-            .map(|(x, y)| compare(x, y))
-            .find(|ordering| ordering.is_ne())
-            .unwrap_or_else(|| x.len().cmp(&y.len())),
+        (Value::Tuple(x), Value::Tuple(y)) => each(x, y),
         _ => rank(a).cmp(&rank(b)),
     }
 }

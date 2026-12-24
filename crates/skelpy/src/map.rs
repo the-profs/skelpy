@@ -15,6 +15,7 @@ use skelpy_core::check::walk::{each_ui, inner_blocks, ui_actions, walk_expr, wal
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, ItemKind, Place, Source, Stmt, StmtKind, UiKind};
 use skelpy_core::syntax::show::{show_duration, show_type, show_written, written_name};
+use skelpy_core::text::own_name;
 use skelpy_core::value::json::{Json, js_number};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -355,7 +356,7 @@ fn messages(prog: &Program) -> impl Iterator<Item = &ast::Message> {
 #[must_use]
 pub fn one_of(prog: &Program) -> String {
     let record = prog.tenant.as_ref().map_or("", |tenant| tenant.record.as_str());
-    let last = record.rsplit('.').next().unwrap_or(record);
+    let last = own_name(record);
     let mut chars = last.chars();
     chars.next().map_or_else(String::new, |first| first.to_lowercase().chain(chars).collect())
 }
@@ -763,7 +764,7 @@ fn screen_map(prog: &Program, screen: &ast::Screen) -> ScreenMap {
     let mut runs: BTreeSet<String> = BTreeSet::new();
     each_ui(&screen.ui, &mut |node| {
         if let UiKind::Widget(widget) = &node.kind {
-            let short = widget.name.rsplit('.').next().unwrap_or(&widget.name);
+            let short = own_name(&widget.name);
             let path = prog.widget(&widget.name).map_or(widget.address.as_str(), |found| found.path.as_str());
             runs.insert(format!("{short}, {path}"));
         }
@@ -1266,7 +1267,7 @@ pub fn tied_readers(prog: &Program, view: &ast::View, item: &ast::Field) -> Opti
         return item.personal.as_ref().map(|_| format!("the person {} names", owned.to));
     };
     let record = prog.relations.get(relation).map_or("row", |found| found.record.as_str());
-    let short = relation.rsplit('.').next().unwrap_or(relation);
+    let short = own_name(relation);
     Some(format!("the people {short} ties to the {record} {} names", owned.to))
 }
 

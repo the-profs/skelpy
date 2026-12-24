@@ -10,6 +10,7 @@ use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
     self, Action, Arg, Attr, Expr, ExprKind, Given, Part, Stmt, StmtKind, Ui, UiKind, WidgetOn, WidgetUse,
 };
+use crate::text::own_name;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -165,7 +166,7 @@ fn component_node(node: Ui, prog: &Program, made: &Made, depth: usize, chain: &[
 fn widget_node(widget: &ast::Widget, node: Ui) -> Result<Ui> {
     let span = node.span;
     let UiKind::Component { args, attrs, slots, .. } = node.kind else { unreachable!() };
-    let short = widget.name.rsplit('.').next().unwrap_or(&widget.name);
+    let short = own_name(&widget.name);
     if !slots.is_empty() {
         return fail_help(
             &span,

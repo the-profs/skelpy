@@ -272,9 +272,9 @@ impl Program {
         fn found(ty: &Ty) -> bool {
             ty.kind == TyKind::Zoned || ty.holds().into_iter().any(found)
         }
-        let kept = self.records.keys().filter_map(|name| self.record(name)).flat_map(|record| &record.fields);
+        let kept = self.records.keys().chain(self.enums.keys()).flat_map(|name| self.parts_of(name));
         let taken = self.effects().flat_map(|effect| &effect.params);
-        if kept.map(|field| &field.ty).chain(taken.map(|param| &param.ty)).chain(self.kept.values()).any(written) {
+        if kept.chain(taken.map(|param| &param.ty)).chain(self.kept.values()).any(written) {
             return true;
         }
         let server = |item: &Item| {
@@ -292,6 +292,54 @@ impl Program {
             super::walk::walk_item(item, &mut |e| any |= self.types.get(&e.id).is_some_and(found));
         }
         any
+    }
+
+    /// The kinds that a value of a declared kind is made of: those of the fields of a record, and those that the tags of
+    /// an enum hold.
+    pub fn parts_of(&self, name: &str) -> impl Iterator<Item = &SType> {
+        let fields = self.record(name).into_iter().flat_map(|record| record.fields.iter().map(|field| &field.ty));
+        let held = self.enum_of(name).into_iter().flat_map(|one| one.tags.iter().flat_map(|tag| &tag.holds));
+        fields.chain(held)
+    }
+
+    /// The name of every kind that a value of these kinds has in it, theirs among them, however far in, each once.
+    #[must_use]
+    pub fn reached<'p>(&'p self, kinds: impl IntoIterator<Item = &'p SType>) -> Vec<&'p str> {
+        let mut out = Vec::new();
+        let mut met = HashSet::new();
+        let mut left: Vec<&SType> = kinds.into_iter().collect();
+        left.reverse();
+        while let Some(kind) = left.pop() {
+            left.extend(kind.args.iter().rev());
+            if met.insert(kind.name.as_str()) {
+                out.push(kind.name.as_str());
+                let at = left.len();
+                left.extend(self.parts_of(&kind.name));
+                left[at..].reverse();
+            }
+        }
+        out
+    }
+
+    /// As `reached`, of a kind the checker found: the records and the enums in it, and what they are made of.
+    #[must_use]
+    pub fn reached_by<'p>(&'p self, ty: &'p Ty) -> Vec<&'p str> {
+        match &ty.kind {
+            TyKind::Rec(name) | TyKind::Tag(Some(name)) => {
+                let mut out = self.reached(self.parts_of(name));
+                if !out.contains(&name.as_str()) {
+                    out.insert(0, name);
+                }
+                out
+            }
+            _ => ty.holds().into_iter().flat_map(|of| self.reached_by(of)).collect(),
+        }
+    }
+
+    /// Whether a name is an enum whose tags hold nothing, each of which is then a name and no more.
+    #[must_use]
+    pub fn is_plain(&self, name: &str) -> bool {
+        self.enum_of(name).is_some_and(ast::Enum::plain)
     }
 
     by_name!(shared_of, shared_of_mut, shared, Shared, ast::Shared, "A shared value by its name.");

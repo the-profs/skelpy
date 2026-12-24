@@ -16,6 +16,7 @@ use skelpy_core::syntax::ast::{
 };
 use skelpy_core::syntax::show::{show_expr, show_param};
 use skelpy_core::text::order;
+use skelpy_core::text::own_name;
 use skelpy_core::value::json::{Json, js_number};
 use std::collections::{HashMap, HashSet};
 
@@ -253,7 +254,7 @@ fn left_import(item: &Item, items: &[Item], lines: &[String], cut: &[(usize, usi
         }
     }
     let Some(names) = names else {
-        let short = alias.clone().unwrap_or_else(|| from.rsplit('.').next().unwrap_or(from).to_string());
+        let short = alias.clone().unwrap_or_else(|| own_name(from).to_string());
         return if words.contains(&short) { Left::Stays } else { Left::Goes };
     };
     let tags = |name: &str| -> Vec<String> {
@@ -262,7 +263,7 @@ fn left_import(item: &Item, items: &[Item], lines: &[String], cut: &[(usize, usi
             .find(|unit| unit.path == *from)
             .and_then(|unit| {
                 unit.items.iter().find_map(|one| match &one.kind {
-                    ItemKind::Enum(e) if e.name == name => Some(e.tags.clone()),
+                    ItemKind::Enum(e) if e.name == name => Some(e.names().map(str::to_string).collect()),
                     _ => None,
                 })
             })
@@ -620,7 +621,8 @@ impl<'a> Writer<'a> {
             | ExprKind::Record { name, .. }
             | ExprKind::Pending(name)
             | ExprKind::Refusal(name)
-            | ExprKind::Is { pattern: Pattern::Tag(name), .. } => self.uses(name),
+            | ExprKind::Tag { name, .. }
+            | ExprKind::Is { pattern: Pattern::Tag(name, _), .. } => self.uses(name),
             _ => {}
         }
         for child in children(e) {
@@ -678,7 +680,7 @@ impl<'a> Writer<'a> {
             match &item.kind {
                 // A package used by its name, `shop.base()`, is used by the view as the module used it.
                 ItemKind::Use { package, names: None, as_ }
-                    if as_.as_deref().unwrap_or_else(|| package.rsplit('.').next().unwrap_or(package)) == alias =>
+                    if as_.as_deref().unwrap_or_else(|| own_name(package)) == alias =>
                 {
                     let line =
                         format!("use {package}{}", as_.as_ref().map(|as_| format!(" as {as_}")).unwrap_or_default());
@@ -687,9 +689,9 @@ impl<'a> Writer<'a> {
                     }
                 }
                 ItemKind::Import { module, names: None, as_, .. }
-                    if as_.as_deref().unwrap_or_else(|| module.rsplit('.').next().unwrap_or(module)) == alias =>
+                    if as_.as_deref().unwrap_or_else(|| own_name(module)) == alias =>
                 {
-                    let last = module.rsplit('.').next().unwrap_or(module);
+                    let last = own_name(module);
                     let key = match as_ {
                         Some(as_) if as_ != last => format!("{module} as {as_}"),
                         _ => module.clone(),
@@ -717,7 +719,7 @@ impl<'a> Writer<'a> {
                 .iter()
                 .find_map(|item| match &item.kind {
                     ItemKind::Import { module, names: None, as_, .. }
-                        if as_.as_deref().unwrap_or_else(|| module.rsplit('.').next().unwrap_or(module)) == alias =>
+                        if as_.as_deref().unwrap_or_else(|| own_name(module)) == alias =>
                     {
                         Some(module.clone())
                     }
@@ -793,7 +795,7 @@ impl<'a> Writer<'a> {
             .iter()
             .find_map(|item| match &item.kind {
                 ItemKind::Import { module, names: None, as_, .. }
-                    if as_.as_deref().unwrap_or_else(|| module.rsplit('.').next().unwrap_or(module)) == alias =>
+                    if as_.as_deref().unwrap_or_else(|| own_name(module)) == alias =>
                 {
                     Some(module.clone())
                 }

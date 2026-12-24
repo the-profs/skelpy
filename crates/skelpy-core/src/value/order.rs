@@ -7,6 +7,7 @@
 use super::number::{Decimal, Fixed, Float};
 use super::time::{Date, Zoned};
 use super::{Text, Value};
+use crate::text::own_name;
 use std::cmp::Ordering;
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
@@ -49,11 +50,6 @@ fn rank(value: &Value) -> u8 {
         Value::Id(_) => 6,
         _ => 7,
     }
-}
-
-// A tag as its kind declares it: `orders.Paid` is its kind's `Paid`.
-fn own_name(tag: &str) -> &str {
-    tag.rsplit_once('.').map_or(tag, |(_, name)| name)
 }
 
 /// Two values of a field in the order; `tags` are the tags of the field's kind, in the order it declares them, when it

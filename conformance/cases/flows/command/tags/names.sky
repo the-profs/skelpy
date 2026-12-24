@@ -1,0 +1,7 @@
+enum Shape { Circle(Float), Rect(Float, Float), Dot }
+
+record Pair { a: Int, b: Int }
+
+pure slip() -> Shape { Circel(1.0) }
+
+pure made() -> Pair { Pair(1, 2) }

@@ -4,8 +4,8 @@
 
 use super::program::Program;
 use super::types::{Ty, TyKind};
-use crate::syntax::ast::{Param, SType, TUPLE};
-use crate::syntax::show::show_type;
+use crate::syntax::ast::{Param, Record, SType, TUPLE, Tag};
+use crate::syntax::show::{show_many, show_type};
 use crate::value::Value;
 use crate::value::number::Number;
 
@@ -16,6 +16,49 @@ fn mismatch(ty: &SType, value: &Value) -> String {
         _ => show_type(ty),
     };
     format!("{} where {want} is asked for", value.kind_name())
+}
+
+// What is wrong with what a tag holds: as many values as the tag says, each of its kind.
+fn held_error(prog: &Program, tag: &Tag, held: &[Value]) -> Option<String> {
+    if held.len() != tag.holds.len() {
+        let (holds, has) = (show_many(tag.holds.len()), show_many(held.len()));
+        return Some(format!("{} with {has}, where it holds {holds}", tag.name));
+    }
+    let wrong = held.iter().zip(&tag.holds).find_map(|(value, ty)| kind_error(prog, value, ty));
+    wrong.map(|wrong| format!("{wrong} in {}", tag.name))
+}
+
+// What is wrong with a value against a record, or a message of one: it has every field that the kind is made of, each of
+// its kind, and no other. One that a window left out would be a row that the program reads and finds without it.
+fn fields_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
+    let (source, wanted): (&Record, Vec<&str>) = if let Some(record) = prog.record(&ty.name) {
+        (record, record.fields.iter().map(|field| field.name.as_str()).collect())
+    } else {
+        let message = prog.message(&ty.name)?;
+        (prog.record(&message.of)?, message.fields.iter().map(String::as_str).collect())
+    };
+    let Value::Rec(rec) = value else { return Some(mismatch(ty, value)) };
+    // A record names its record when it says one.
+    if let Some((said, _)) = rec.ty()
+        && **said != *source.name
+    {
+        return Some(format!("{said} where {} is asked for", ty.name));
+    }
+    for name in &wanted {
+        if !rec.iter().any(|(key, _)| **key == **name) {
+            return Some(format!("{} has no {name}", ty.name));
+        }
+    }
+    for (key, item) in rec.iter() {
+        let declared = source.fields.iter().find(|field| *field.name == **key);
+        let Some(declared) = declared.filter(|_| wanted.contains(&&**key)) else {
+            return Some(format!("{key} is not a field of {}", ty.name));
+        };
+        if let Some(wrong) = kind_error(prog, item, &declared.ty) {
+            return Some(format!("{key} of {}: {wrong}", ty.name));
+        }
+    }
+    None
 }
 
 /// What is wrong with a value against a type, none when it is of the type.
@@ -88,43 +131,13 @@ pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
         "secret" => return None,
         _ => {}
     }
-    if let Some(tags) = prog.enum_of(&ty.name) {
-        return fits(matches!(value, Value::Tag(name) if tags.tags.iter().any(|tag| **tag == **name)));
-    }
-    let record = prog.record(&ty.name);
-    let message = prog.message(&ty.name);
-    if record.is_none() && message.is_none() {
-        return None;
-    }
-    let Value::Rec(rec) = value else { return Some(mismatch(ty, value)) };
-    let source = record.or_else(|| prog.record(&message.expect("a message").of));
-    // A record names its record when it says one, and it has every field it is made of: one that a window left out would
-    // be a row that the program reads and finds without it.
-    let named = if record.is_some() { ty.name.as_str() } else { message.expect("a message").of.as_str() };
-    if let Some((said, _)) = rec.ty()
-        && **said != *named
-    {
-        return Some(format!("{said} where {} is asked for", ty.name));
-    }
-    let wanted: Vec<&str> = match record {
-        Some(record) => record.fields.iter().map(|field| field.name.as_str()).collect(),
-        None => message.expect("a message").fields.iter().map(String::as_str).collect(),
-    };
-    for name in &wanted {
-        if !rec.iter().any(|(key, _)| **key == **name) {
-            return Some(format!("{} has no {name}", ty.name));
-        }
-    }
-    for (key, item) in rec.iter() {
-        let declared = source.and_then(|source| source.fields.iter().find(|field| *field.name == **key));
-        let Some(declared) = declared.filter(|_| wanted.contains(&&**key)) else {
-            return Some(format!("{key} is not a field of {}", ty.name));
+    if let Some(one) = prog.enum_of(&ty.name) {
+        let Some((tag, held)) = value.tag().and_then(|(name, held)| Some((one.tag(name)?, held))) else {
+            return Some(mismatch(ty, value));
         };
-        if let Some(wrong) = kind_error(prog, item, &declared.ty) {
-            return Some(format!("{key} of {}: {wrong}", ty.name));
-        }
+        return held_error(prog, tag, held);
     }
-    None
+    fields_error(prog, value, ty)
 }
 
 /// What is wrong with the arguments of a call against the parameters of the effect: how many, and each one's kind. A

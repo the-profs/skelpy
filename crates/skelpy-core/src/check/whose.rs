@@ -21,7 +21,7 @@ use super::pure::{comes_back, pure_fields, pure_reads, rounds};
 use super::through::{Adds, Reads, Through, leaving, picks, read};
 use super::types::{Ty, TyKind};
 use super::walk::{children, each_stmt, walk_expr};
-use crate::syntax::ast::{Expr, ExprKind, Path, Step, Stmt, StmtKind, Unop};
+use crate::syntax::ast::{Expr, ExprKind, Path, Pattern, Step, Stmt, StmtKind, Unop};
 use crate::syntax::show::show_expr;
 use crate::value::tree::Tree;
 use std::cell::RefCell;
@@ -196,10 +196,13 @@ fn newest(place: &str) -> usize {
 }
 
 // Whether a value of a kind may be a person's `Id`, or hold one.
-fn may_say_who(ty: &Ty) -> bool {
+fn may_say_who(prog: &Program, ty: &Ty) -> bool {
     match &ty.kind {
         TyKind::Id | TyKind::Rec(_) | TyKind::Any => true,
-        _ => ty.holds().into_iter().any(may_say_who),
+        TyKind::Tag(Some(name)) => {
+            prog.reached(prog.parts_of(name)).into_iter().any(|kind| kind == "Id" || prog.records.contains(kind))
+        }
+        _ => ty.holds().into_iter().any(|of| may_say_who(prog, of)),
     }
 }
 
@@ -320,7 +323,7 @@ impl<'a> Known<'a> {
 
     // Whether a value is a person, or holds a row that may say one.
     fn names_people(&self, e: &Expr) -> bool {
-        self.prog.types.get(&e.id).is_none_or(may_say_who)
+        self.prog.types.get(&e.id).is_none_or(|ty| may_say_who(self.prog, ty))
     }
 
     /// What is known here, as far as it tells one reading of the effect that begins here from another.
@@ -808,8 +811,16 @@ impl<'a> Known<'a> {
         let people = match &cond.kind {
             ExprKind::Is { a, pattern } => {
                 let people = self.people(a);
-                if let Some(name) = pattern.named() {
-                    yes.given(name, a, people.clone());
+                match pattern {
+                    // What a tag holds is in a place of its own.
+                    Pattern::Tag(_, names) => {
+                        let place = self.place(a);
+                        for (at, name) in names.iter().enumerate().filter(|(_, name)| !name.is_empty()) {
+                            let place = place.as_ref().map(|place| place.field(&at.to_string()));
+                            yes.give(name, place, people.clone());
+                        }
+                    }
+                    _ => pattern.named().for_each(|name| yes.given(name, a, people.clone())),
                 }
                 people
             }

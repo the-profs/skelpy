@@ -8,6 +8,7 @@ use super::Written;
 use super::rows::Cell;
 use super::tls::{Mode, NOT_OFFERED, Stream, Tls, seal};
 use super::wire::{Address, Reader, dial};
+use skelpy_core::text::own_name;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
 use skelpy_core::value::time::Date;
@@ -342,7 +343,7 @@ pub fn param(value: &Value) -> Result<Option<String>, String> {
             let h = hex(bytes);
             Some(format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
         }
-        Value::Tag(name) => Some(name.rsplit('.').next().unwrap_or(name).to_string()),
+        Value::Tag(name) => Some(own_name(name).to_string()),
         Value::None => None,
         Value::Some(inner) => param(inner)?,
         other => return Err(format!("a {} is not a parameter of a query", super::rows::value_kind(other))),

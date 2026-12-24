@@ -4,7 +4,7 @@
 
 use super::event::{CROSS, Event, text_of};
 use crate::ordered::Ordered;
-use crate::value::{Rec, Value};
+use crate::value::{Held, Rec, Value};
 use std::sync::Arc;
 
 /// The new name of each old one.
@@ -58,6 +58,10 @@ pub fn rename_value(renames: &Renames, value: &Value) -> Value {
             Some(new) => Value::Tag(new.as_str().into()),
             None => value.clone(),
         },
+        Value::Held(held) => {
+            let values = held.values().iter().map(|item| rename_value(renames, item));
+            Value::Held(Held::new(renamed(renames, held.tag()).into(), values))
+        }
         Value::Rec(rec) => {
             let fields = rec.iter().map(|(key, item)| (key.clone(), rename_value(renames, item))).collect();
             let ty = rec.ty().as_ref().map(|(name, version)| (renamed(renames, name).into(), *version));

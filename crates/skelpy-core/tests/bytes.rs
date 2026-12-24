@@ -51,6 +51,7 @@ fn text(value: &Value) -> String {
             }
         }
         Value::Tag(name) => format!(".{name}"),
+        Value::Held(held) => format!(".{}({})", held.tag(), list(&mut held.values().iter().map(text))),
         Value::Some(inner) => format!("some({})", text(inner)),
         Value::Ok(inner) => format!("ok({})", text(inner)),
         Value::Err(inner) => format!("err({})", text(inner)),

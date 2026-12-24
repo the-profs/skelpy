@@ -6,15 +6,17 @@ mod files;
 
 use files::on_disk;
 use skelpy_core::check::program::Program;
+use skelpy_core::package::MapTree;
+use skelpy_core::package::read::resolve_program;
 use skelpy_core::value::Value;
-use skelpy_runtime::world::{Ids, World};
+use skelpy_runtime::world::{Ids, Outcome, World};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 fn compiled(text: &str) -> Arc<Program> {
     let source = skelpy_core::syntax::lexer::read_source(text);
     let tree = skelpy_runtime::disk::DiskTree::new(std::env::temp_dir());
-    Arc::new(skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles"))
+    Arc::new(resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles"))
 }
 
 const FIRST: &str = "record Order {\n  id: Id\n  price: Int\n}\n\nshared orders: List[Order] = []\n\neffect place(price: Int) {\n  allow anyone\n  orders[caller] <- Order { id: caller, price: price }\n}\n";
@@ -92,14 +94,17 @@ record Order {
   lines: List[Line]
   best: Option[Line]
   named: Map[Text, (Int, Line)]
+  paid: Paid
 }
+
+enum Paid { Cash, Card(Line, Int) }
 
 shared orders: List[Order] = []
 
 effect place(price: Int) {
   allow anyone
   let line = Line { id: caller, price: price }
-  orders[caller] <- Order { id: caller, lines: [line, line], best: some(line), named: ["a": (1, line)] }
+  orders[caller] <- Order { id: caller, lines: [line, line], best: some(line), named: ["a": (1, line)], paid: Card(line, 7) }
 }
 "#;
 
@@ -115,7 +120,10 @@ record Order {
   lines: List[Line]
   best: Option[Line]
   named: Map[Text, (Int, Line)]
+  paid: Paid
 }
+
+enum Paid { Cash, Card(Line, Int) }
 
 migrate Line 1 -> 2 (id: Id, price: Int) {
   Line { id: id, cents: price * 100 }
@@ -125,8 +133,8 @@ migrate Line 2 -> 3 {
   Line { id: id, total: cents eur, count: 1 }
 }
 
-migrate Order 1 -> 2 (id: Id, lines: List[Line], best: Option[Line], named: Map[Text, (Int, Line)]) {
-  Order { id: id, lines: append(lines, Line { id: id, total: sum(lines, 0 eur) { l in l.total }, count: 2 }), best: best, named: named }
+migrate Order 1 -> 2 (id: Id, lines: List[Line], best: Option[Line], named: Map[Text, (Int, Line)], paid: Paid) {
+  Order { id: id, lines: append(lines, Line { id: id, total: sum(lines, 0 eur) { l in l.total }, count: 2 }), best: best, named: named, paid: paid }
 }
 
 shared orders: List[Order] = []
@@ -155,7 +163,9 @@ fn a_record_inside_a_row_goes_through_its_steps_before_the_row_goes_through_its_
     };
     let line = "{ count: 1, id: me, total: EUR 5.00 }";
     let lines = format!("[{line}, {line}, {{ count: 2, id: me, total: EUR 10.00 }}]");
-    let whole = |best: &str| format!("{{ best: {best}, id: me, lines: {lines}, named: [a: (1, {line})] }}");
+    let whole = |best: &str| {
+        format!("{{ best: {best}, id: me, lines: {lines}, named: [a: (1, {line})], paid: Card({line}, 7) }}")
+    };
     let mut world = opened(NESTED_NEXT, &path).expect("the log opens");
     world.logs.echo = false;
     assert_eq!(said(&world), whole(&format!("some({line})")));
@@ -293,4 +303,47 @@ fn what_the_log_holds_does_not_change_with_the_start_a_program_gives_a_name() {
     let next = "shared prices: Int = 0\nshared open: Set[Text] = Set.of([\"mon\"])\nshared count: Int = 0\n";
     let why = opened(next, &path).err().expect("refused").join("\n");
     assert!(why.contains("the log holds prices as it was before its kind changed"), "{why}");
+}
+
+// The program whose entry says these lines, with the enum and the row it is kept in in a file of their own.
+fn of_modules(entry: &str, module: &str, text: &str) -> Arc<Program> {
+    let manifest = ("sky.json".to_string(), r#"{ "name": "s", "version": "0.1.0", "main": "app.sky" }"#.to_string());
+    let files = [manifest, (format!("{module}.sky"), text.to_string())].into_iter().collect();
+    let tree = MapTree { files, ..MapTree::default() };
+    Arc::new(resolve_program(entry, &tree, "app.sky", false).0.unwrap_or_else(|why| panic!("{why:?}")))
+}
+
+#[test]
+fn a_tag_that_holds_values_is_read_under_the_name_its_enum_has_now() {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("migrate-tags");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let plan = |module: &str| {
+        format!(
+            "record Plan {{ id: Id, shapes: List[{module}.Shape], by: Map[{module}.Shape, Int] }}\nshared plans: List[Plan] = []\n"
+        )
+    };
+    let first = format!(
+        "import draw\n{}effect add(n: Int) {{\n  allow anyone\n  plans[caller] <- Plan {{ id: caller, shapes: [draw.Dot, draw.Rect(n, draw.Dot), draw.Rect(n, draw.Rect(1, draw.Dot))], by: [draw.Rect(n, draw.Dot): 1] }}\n}}\n",
+        plan("draw")
+    );
+    let first = of_modules(&first, "draw", "export enum Shape { Dot, Rect(Int, Shape) }\n");
+    let mut world = World::open(&first, &path, Ids::Seeded(3)).expect("made");
+    world.logs.echo = false;
+    world.session("anna", None);
+    assert!(world.call("add", "anna", vec![Value::Int(5)], None).ok());
+    drop(world);
+    let next = format!(
+        "import art\n{}effect found(id: Id, n: Int) -> (Int, Bool) {{\n  allow anyone\n  if plans[id] is some(plan) {{ (plan.by[art.Rect(n, art.Dot)].default(0), plan.shapes[2].default(art.Dot) == art.Rect(n, art.Rect(1, art.Dot))) }} else {{ (0, false) }}\n}}\n",
+        plan("art")
+    );
+    let next = of_modules(&next, "art", "export enum Shape was draw.Shape { Dot, Rect(Int, Shape) }\n");
+    let mut world = World::open(&next, &path, Ids::Seeded(3)).expect("the log opens");
+    world.logs.echo = false;
+    world.session("anna", None);
+    let plans = world.read("plans").expect("the plans");
+    let id = plans.items()[0].field("id").cloned().expect("an id");
+    let Outcome::Done(found) = world.call("found", "anna", vec![id, Value::Int(5)], None) else { panic!("it is done") };
+    assert_eq!(found.show(), "(1, true)");
 }

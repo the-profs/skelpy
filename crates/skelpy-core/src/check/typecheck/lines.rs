@@ -141,12 +141,6 @@ impl<'a> Checker<'a> {
         self.lines.reading == Reading::Open
     }
 
-    /// Whether what a `fold` goes on with is asked, and nothing else: a number written beside what it carries says no
-    /// kind yet, as what it carries is of a kind that is still to be known.
-    pub(super) fn asks_what_goes_on(&self) -> bool {
-        self.probing && !self.lines.are_settling()
-    }
-
     // The lines of a block, read once.
     fn read(&mut self, lines: &'a [Stmt], scope: &Scope) -> Ty {
         self.lines_of(lines, &mut scope.inner());

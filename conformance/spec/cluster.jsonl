@@ -358,6 +358,42 @@
 {"file":"flows/command/table/table.sky","test":"each of a list","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"1703b9a632c76399034ddb46"}
 {"file":"flows/command/table/table.sky","test":"each of a list","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"06ac892a3c3df503b7e28558"}
 {"file":"flows/command/table/table.sky","test":"each of a list","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"996bb3c82b1bc13543424f66"}
+{"file":"flows/command/tags/tags.sky","test":"a case names what a tag holds","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"6354875e973cc312bb3c4bfc"}
+{"file":"flows/command/tags/tags.sky","test":"a case names what a tag holds","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"b52351cf61ccbb0b4fb52bcb"}
+{"file":"flows/command/tags/tags.sky","test":"a case names what a tag holds","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"b52351cf61ccbb0b4fb52bcb"}
+{"file":"flows/command/tags/tags.sky","test":"a case names what a tag holds","nodes":3,"seed":1,"broken":null,"steps":9,"trace":"761b745db4154e89429ebd6a"}
+{"file":"flows/command/tags/tags.sky","test":"a case names what a tag holds","nodes":3,"seed":2,"broken":null,"steps":9,"trace":"fcf5b9f155804105b1750d9b"}
+{"file":"flows/command/tags/tags.sky","test":"a case names what a tag holds","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"850c6108fe6ed07c6732d050"}
+{"file":"flows/command/tags/tags.sky","test":"a tag holds others of its enum","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"85f9f2a6c61bb7b82b2a7214"}
+{"file":"flows/command/tags/tags.sky","test":"a tag holds others of its enum","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"64378cff89d7fd8bacd88c88"}
+{"file":"flows/command/tags/tags.sky","test":"a tag holds others of its enum","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"64378cff89d7fd8bacd88c88"}
+{"file":"flows/command/tags/tags.sky","test":"a tag holds others of its enum","nodes":3,"seed":1,"broken":null,"steps":7,"trace":"dacb47846d068ef9f72cca0a"}
+{"file":"flows/command/tags/tags.sky","test":"a tag holds others of its enum","nodes":3,"seed":2,"broken":null,"steps":7,"trace":"0840e48acd1990b0e5296e17"}
+{"file":"flows/command/tags/tags.sky","test":"a tag holds others of its enum","nodes":3,"seed":3,"broken":null,"steps":7,"trace":"196d94a817f016591575b653"}
+{"file":"flows/command/tags/tags.sky","test":"a tag is a key by what it holds","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"7f7ae6703f250187c2239b07"}
+{"file":"flows/command/tags/tags.sky","test":"a tag is a key by what it holds","nodes":2,"seed":2,"broken":null,"steps":21,"trace":"c15052e7899049270865f2c6"}
+{"file":"flows/command/tags/tags.sky","test":"a tag is a key by what it holds","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"9e73ff3ac112f80d41d9e758"}
+{"file":"flows/command/tags/tags.sky","test":"a tag is a key by what it holds","nodes":3,"seed":1,"broken":null,"steps":29,"trace":"a0f2f63bc86ee62f5988e4c8"}
+{"file":"flows/command/tags/tags.sky","test":"a tag is a key by what it holds","nodes":3,"seed":2,"broken":null,"steps":31,"trace":"12098a95fb532d5115fb40d6"}
+{"file":"flows/command/tags/tags.sky","test":"a tag is a key by what it holds","nodes":3,"seed":3,"broken":null,"steps":26,"trace":"46bb20dcef2957b3cb50fbdc"}
+{"file":"flows/command/tags/tags.sky","test":"an order keeps how it was paid","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"13d6fbcd529b3d741c2d06d2"}
+{"file":"flows/command/tags/tags.sky","test":"an order keeps how it was paid","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"7c7c360c8378e7c32cc8a583"}
+{"file":"flows/command/tags/tags.sky","test":"an order keeps how it was paid","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"8be46c2ebcc93c2f35c70897"}
+{"file":"flows/command/tags/tags.sky","test":"an order keeps how it was paid","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"e75b287246b3db6b79148e26"}
+{"file":"flows/command/tags/tags.sky","test":"an order keeps how it was paid","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"1f4353764b0c2d7cf6162301"}
+{"file":"flows/command/tags/tags.sky","test":"an order keeps how it was paid","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"36360202794f00338b3b6db3"}
+{"file":"flows/command/tags/tags.sky","test":"what a tag holds of a person's is gone with them","nodes":2,"seed":1,"broken":null,"steps":16,"trace":"c52e4f0e21d6753cc55a9319"}
+{"file":"flows/command/tags/tags.sky","test":"what a tag holds of a person's is gone with them","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"9914b24c32be3d8ec5c60019"}
+{"file":"flows/command/tags/tags.sky","test":"what a tag holds of a person's is gone with them","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"91695d380567995e34a97b3b"}
+{"file":"flows/command/tags/tags.sky","test":"what a tag holds of a person's is gone with them","nodes":3,"seed":1,"broken":null,"steps":25,"trace":"5805b9fa02e578fc60cb6bf6"}
+{"file":"flows/command/tags/tags.sky","test":"what a tag holds of a person's is gone with them","nodes":3,"seed":2,"broken":null,"steps":24,"trace":"00a638e56b06064b4afdec76"}
+{"file":"flows/command/tags/tags.sky","test":"what a tag holds of a person's is gone with them","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"70b6fcc2f3d0168c5a336715"}
+{"file":"flows/command/tags/tags.sky","test":"a service is sent a tag and answers one","nodes":2,"seed":1,"broken":null,"steps":16,"trace":"5505d334e3ad5cffbdced187"}
+{"file":"flows/command/tags/tags.sky","test":"a service is sent a tag and answers one","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"744dd8d1b4559e44a0a0a48c"}
+{"file":"flows/command/tags/tags.sky","test":"a service is sent a tag and answers one","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"06a749514598e23e74e50cb2"}
+{"file":"flows/command/tags/tags.sky","test":"a service is sent a tag and answers one","nodes":3,"seed":1,"broken":null,"steps":20,"trace":"18947ef64691475aba8bfc87"}
+{"file":"flows/command/tags/tags.sky","test":"a service is sent a tag and answers one","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"35828b62a72baf5395e25c80"}
+{"file":"flows/command/tags/tags.sky","test":"a service is sent a tag and answers one","nodes":3,"seed":3,"broken":null,"steps":12,"trace":"0e3d3913f6c400813add710e"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":1,"broken":null,"steps":24,"trace":"da8585cab8c3c7afa2af3035"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"5242a8a865d08004c8da14c6"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":3,"broken":null,"steps":19,"trace":"8362d6a384e1850f260874db"}

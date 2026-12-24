@@ -203,26 +203,6 @@ impl Ty {
         Some(Ty { kind, marks: self.marks.clone() })
     }
 
-    /// Whether it may be a key of a map and in a set (`value::key`).
-    #[must_use]
-    pub fn is_key(&self) -> bool {
-        match &self.kind {
-            TyKind::Any
-            | TyKind::Number(_)
-            | TyKind::Text
-            | TyKind::Bool
-            | TyKind::Id
-            | TyKind::Time
-            | TyKind::Duration
-            | TyKind::Date
-            | TyKind::Money(_)
-            | TyKind::Bytes
-            | TyKind::Tag(_) => true,
-            TyKind::Tuple(all) => all.iter().all(Ty::is_key),
-            _ => false,
-        }
-    }
-
     /// Whether it is any kind.
     #[must_use]
     pub fn is_any(&self) -> bool {

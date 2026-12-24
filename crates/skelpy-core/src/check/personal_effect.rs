@@ -681,9 +681,9 @@ fn allows_only(effect: &ast::Effect, who: &str) -> bool {
 // A personal value written where it is no one's, said at the value itself when it is inside a literal.
 fn needs_field(prog: &Program, e: &Expr, span: &Span) -> Result<()> {
     let within: Vec<&Expr> = match &e.kind {
-        ExprKind::List(items) | ExprKind::Tuple(items) => items.iter().collect(),
+        ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::Tag { args: items, .. } => items.iter().collect(),
         ExprKind::Entries(entries) => entries.iter().flat_map(|(key, value)| [key, value]).collect(),
-        ExprKind::Some(inner) => vec![inner],
+        ExprKind::Some(inner) | ExprKind::Ok(inner) | ExprKind::Err(inner) => vec![inner],
         ExprKind::Record { name, fields } => fields
             .iter()
             .filter(|field| personal_of(prog, Some(name), &field.name) != Some(true))

@@ -1,8 +1,8 @@
 //! The compiler of an expression to the operations of a function (`code`).
 
 use super::code::{
-    Code, FieldCode, Func, NO_FIELD, Op, OutsideCode, PhraseCode, Piece, QueryCode, RecordCode, RelationCode, Shape,
-    Src, place,
+    Code, FieldCode, Func, HeldCode, NO_FIELD, Op, OutsideCode, PhraseCode, Piece, QueryCode, RecordCode, RelationCode,
+    Shape, Src, place,
 };
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
@@ -12,6 +12,7 @@ use crate::bounds::TEXT_BYTES_MOST;
 use crate::check::walk::{children, free_names, inner_blocks, stmt_exprs, walk_own};
 use crate::syntax::ast::{Aggregate, Expr, ExprKind, Lambda, Part, Pattern, SType, Stmt, StmtKind, Unop};
 use crate::syntax::show::show_expr;
+use crate::text::own_name;
 use crate::value::func;
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
@@ -148,6 +149,8 @@ pub(crate) fn places(e: &Expr) -> usize {
         ExprKind::Lambda(it) => it.params.len() + places(&it.body),
         ExprKind::List(items) => 2 + items.len().min(PART) + inner(),
         ExprKind::Entries(entries) => 2 + 2 * entries.len().min(PART) + inner(),
+        // Each value a tag holds has a place, one that is given no name too.
+        ExprKind::Is { pattern: Pattern::Tag(_, names), .. } => 5 + names.len() + inner(),
         _ => 4 + children(e).len() + inner(),
     }
 }
@@ -213,7 +216,7 @@ fn name_of(list: &Expr) -> String {
 
 // Whether a name may be a tag: a name in capitals, `Paid`, or a module's, `orders.Paid`.
 fn tag_like(name: &str) -> bool {
-    let last = name.rsplit('.').next().unwrap_or(name);
+    let last = own_name(name);
     last.starts_with(|c: char| c.is_ascii_uppercase()) && last.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
@@ -301,6 +304,7 @@ impl Builder<'_> {
             | Op::UnlessIs { to, .. }
             | Op::BindSome { to, .. }
             | Op::BindErr { to, .. }
+            | Op::BindHeld { to, .. }
             | Op::BindAt { to, .. }
             | Op::FieldOr { to, .. }
             | Op::IfMessage { other: to, .. } => *to = here,
@@ -485,12 +489,17 @@ impl Builder<'_> {
                 };
                 self.scope.push((name.clone(), Held::At(held)));
             }
-            ExprKind::Is { a, pattern: Pattern::Tag(tag) } if missing(a) || self.maybe(a).is_some() => {
+            ExprKind::Is { a, pattern: pattern @ Pattern::Tag(..) } if missing(a) || self.maybe(a).is_some() => {
                 let held = self.slot();
                 self.found(a, held, unless);
                 self.next = held;
-                let shape = Shape::Tag(self.code.str(tag.clone()));
-                unless.push(self.op(Op::UnlessIs { src: Src::Slot(held), shape, to: 0 }));
+                self.tagged(Src::Slot(held), pattern, unless);
+            }
+            ExprKind::Is { a, pattern: pattern @ Pattern::Tag(..) } => {
+                let before = self.next;
+                let src = self.src(a);
+                self.next = before;
+                self.tagged(src, pattern, unless);
             }
             ExprKind::Is { a, pattern } => {
                 let before = self.next;
@@ -535,6 +544,26 @@ impl Builder<'_> {
                 unless.push(self.op(Op::Unless { src, to: 0 }));
             }
         }
+    }
+
+    // On when a value is of a tag, whose values the names of the pattern are given.
+    fn tagged(&mut self, src: Src, pattern: &Pattern, unless: &mut Vec<usize>) {
+        let Pattern::Tag(tag, names) = pattern else { unreachable!("a tag") };
+        if pattern.named().next().is_none() {
+            let shape = self.shape(pattern);
+            unless.push(self.op(Op::UnlessIs { src, shape, to: 0 }));
+            return;
+        }
+        let (first, n) = (self.next, u16::try_from(names.len()).expect("as many as a tag holds"));
+        for name in names {
+            let slot = self.slot();
+            if !name.is_empty() {
+                self.scope.push((name.clone(), Held::At(Src::Slot(slot))));
+            }
+        }
+        let tag = self.code.str(tag.clone());
+        self.code.helds.push(HeldCode { tag, n });
+        unless.push(self.op(Op::BindHeld { src, at: place(self.code.helds.len() - 1), first, to: 0 }));
     }
 
     // What an expression that is an Option holds, to a place, and elsewhere, at a place the caller patches, when it
@@ -584,7 +613,7 @@ impl Builder<'_> {
         match pattern {
             Pattern::None => Shape::None,
             Pattern::Some(_) => Shape::Some,
-            Pattern::Tag(name) => Shape::Tag(self.code.str(name.clone())),
+            Pattern::Tag(name, _) => Shape::Tag(self.code.str(name.clone())),
             Pattern::Ok(_) => Shape::Ok,
             Pattern::Err(_) => Shape::Err,
             Pattern::Held(_) => unreachable!("every value is of the shape of a name"),
@@ -1121,6 +1150,11 @@ impl Builder<'_> {
                 let nests = self.code.nests(&name);
                 self.code.records.push(RecordCode { name, fields: order, given, nests });
                 self.op(Op::Record { dst, at: place(self.code.records.len() - 1), first });
+            }
+            ExprKind::Tag { name, args } => {
+                let (first, n) = self.all(args);
+                let (tag, nests) = (self.code.str(name.clone()), self.code.nests(name));
+                self.op(Op::Held { dst, tag, first, n, nests });
             }
             ExprKind::Call { name, args, .. } => self.call(name, args, dst),
             ExprKind::Preview { name, args } => {
@@ -1672,7 +1706,7 @@ impl Builder<'_> {
 // Whether a condition names what it finds, for the block it guards.
 fn binding(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Is { pattern, .. } => pattern.named().is_some_and(|name| !name.is_empty()),
+        ExprKind::Is { pattern, .. } => pattern.named().next().is_some(),
         ExprKind::Binop { op, .. } => op == "and",
         _ => false,
     }

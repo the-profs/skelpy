@@ -200,11 +200,33 @@ pure opens(day: Date) -> Zoned { day.at("09:30", "Europe/Rome") }
 
 One that is worked out is known only when the program runs. `Date.parse(text)`, `Time.parse(text)`, and `Duration.parse(text)` give an `Option` of what a person typed. A zone or a time of day held in a `Text`, and `Date.of(y, m, d)` of three values, stop the effect when they are none, and nothing is written.
 
+## endless
+
+A record that holds one of itself, by a field or through another record, can never be made: the first would need a second, and the second a third. So can no value of an enum whose every tag holds one of it. A `List`, a `Map`, a `Set`, and an `Option` may be empty, which ends it, and so does a tag that holds none.
+
+```sky wrong
+record Person {
+  id: Id
+  boss: Person
+}
+
+enum Tree { Node(Tree, Int, Tree) }
+```
+
+```sky
+record Person {
+  id: Id
+  boss: Option[Id]
+}
+
+enum Tree { Leaf, Node(Tree, Int, Tree) }
+```
+
 ## map-key
 
-A key of a map, or what a set holds, that cannot be one, or that is not of the kind of the others. A key is found by being equal to another whole, so it is a number, a `Text`, a `Bool`, an `Id`, a `Time`, a `Duration`, a `Date`, an amount, `Bytes`, a tag, or a tuple of these.
+A key of a map, or what a set holds, that cannot be one, or that is not of the kind of the others. A key is found by being equal to another whole, so it is a number, a `Text`, a `Bool`, an `Id`, a `Time`, a `Duration`, a `Date`, an amount, `Bytes`, or a tuple or a tag of these.
 
-- **`List[Text] is not a key`.** A record, a list, an `Option`, a map, a set, and a `Zoned` are not keys. A row is known by its `id`, and a key of two parts is a tuple, `Map[(Id, Date), Int]`.
+- **`List[Text] is not a key`.** A record, a list, an `Option`, a map, a set, and a `Zoned` are not keys, and neither is a tag of an enum that holds one of them. A row is known by its `id`, and a key of two parts is a tuple, `Map[(Id, Date), Int]`.
 - **`"tea" is a key twice`.** A map has one value for a key, so one of the two written would be lost. `Map.of(pairs)` takes a list whose keys may repeat, and keeps the last.
 - **`the keys of this map are Text, and this is Int`.** A map is read by a key of its kind.
 
@@ -433,6 +455,38 @@ pure label(state: State) -> Text {
     Open -> "to pay"
     Paid -> "to send"
     Shipped -> "on its way"
+  }
+}
+```
+
+## tag-values
+
+A tag that holds values is written with one for each place its enum says, and one that holds nothing is written alone. A case of a `match`, and an `is` that names what a tag holds, say each place too: a name, a shape, or `_` for one that is not wanted. So a value added to a tag is a mistake at each place that makes it or reads it, and none goes on with the places moved.
+
+- **`Rect holds 2 values, and this says 1`.** The help writes the tag with its places, `Rect(_, _)` where it is read, and with the kinds of what goes there where it is made. `shape is Rect` alone asks which tag it is, whatever it holds.
+- **`Dot holds nothing, and is written alone`.** `Dot`, and not `Dot()`.
+- **`Pair is a record, and is made with its fields`.** A record names what it holds, `Pair { left: 1, right: 2 }`.
+
+```sky wrong
+enum Shape { Circle(Float), Rect(Float, Float), Dot }
+
+pure area(shape: Shape) -> Float {
+  match shape {
+    Circle(radius) -> 3.14 * radius * radius
+    Rect(side) -> side * side
+    Dot -> 0
+  }
+}
+```
+
+```sky
+enum Shape { Circle(Float), Rect(Float, Float), Dot }
+
+pure area(shape: Shape) -> Float {
+  match shape {
+    Circle(radius) -> 3.14 * radius * radius
+    Rect(width, height) -> width * height
+    Dot -> 0
   }
 }
 ```

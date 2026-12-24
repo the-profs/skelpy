@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Added
 
+- A tag of an enum holds values ([reference](docs/reference.md#tags-that-hold-values), [design](docs/design/generics.md)): `enum Shape { Circle(Float), Rect(Float, Float), Dot }`, made by `Rect(3, 4.5)` and read by a case, `Rect(width, height) -> width * height`, or by `is Rect(width, _)`. An enum may hold itself, as a tree does. It is a value of the state, of a field, of a parameter, of the answer of a service, `{"Rect": [3, 4.5]}` in JSON, and a key of a map when what it holds are keys. A person's value stays theirs inside one ([tag-values](docs/errors.md#tag-values), [endless](docs/errors.md#endless)).
 - A `pure` holds lines, and computes ([reference](docs/reference.md#pures-that-compute), [design](docs/design/computing.md)): `let`, a `var` that its lines change, `for item in items`, `while`, `break`, `continue`, and `return`, and the last line is its value. So do a function, a branch of an `if`, a case of a `match`, and the block of a `map` or a `fold`, wherever they give a value. A line that does nothing, or that nothing reaches, does not compile ([pure-lines](docs/errors.md#pure-lines)). A pure may call itself.
 - `_` stands where a name goes and none is wanted, as many times as that is: `|_, count| count`, `for (_, price) in prices.entries()`. It names nothing, and a program that read it, `|_| _ + 1`, does not compile.
 - Functions, of the kind `pure(Int) -> Bool` ([reference](docs/reference.md#functions), [function-value](docs/errors.md#function-value)): `|item| item.price > 5`, or a pure by its name, given to a pure, given back by one, and named by a `let`. A `List` has `filter`, `find`, `any`, and `all`, which take one. A function is in no state, no message, and no record.
@@ -46,6 +47,9 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- A flow sorted by a field that has no order, a list, a map, a set, a `Result`, a tuple, a record, or an enum whose tags hold values, does not compile. Its rows came in an order that nothing said.
+- The tags of an enum are written with one comma between two, or none: `enum State { , Open,, Paid }` was read.
+- An effect that must lock a collection is told how, `effect recount(...) locks seats`, and a record written as a call, `Pair(1, 2)`, is told that it is made with its fields.
 - A text that a program works out, or writes between quotes, and a value of `Bytes`, is at most 16 MiB ([reference](docs/reference.md#steps)); a text over 4096 bytes stopped the call, and `Bytes` had no bound but what is kept or sent. A long text that nothing else holds grows where it is, so one built in a loop costs its pieces.
 - A list with two rows of one key, and one that another is put after, finds a row through its index, where each question read the rows one by one.
 - `var`, `while`, `break`, `continue`, and `return` are words of the language, and no longer names of a program's.

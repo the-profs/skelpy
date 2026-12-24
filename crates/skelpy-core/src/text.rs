@@ -34,6 +34,12 @@ pub fn trim(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
+/// A name of a program without the module that declares it: `orders.Paid` is the `Paid` of `orders`.
+#[must_use]
+pub fn own_name(name: &str) -> &str {
+    name.rfind('.').map_or(name, |dot| &name[dot + 1..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::{order, trim};

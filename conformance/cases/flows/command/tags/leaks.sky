@@ -1,0 +1,13 @@
+enum Payment { Cash, ByCard(Card) }
+
+record Card {
+  id: Id
+  personal number of id: Text
+}
+
+shared last = ""
+
+effect keep(payment: Payment) locks last {
+  allow anyone
+  if payment is ByCard(card) { last <- card.number }
+}

@@ -152,7 +152,8 @@ fields = field(name) (/ field(name) | "," field(name) | field(unkept))* ","?
 field(n) = (n | "personal" name "of" name) ":" type (~ field_clause)*
 unkept := name - "keep"
 field_clause = "keep" duration | purposes
-enum = "enum" name was? "{" (name (","? name)* ","?)? "}"
+enum = "enum" name was? "{" (tag (","? tag)* ","?)? "}"
+tag = name (~ "(" type ("," type)* ")")?
 view_declaration = "view" name "(" qname ")" purposes? "{" view_body? "}"
 view_body = allow_line (/ view_fields(name) | "," view_fields(name) | view_fields(after_value))? | view_fields(name)
 allow_line = "allow" value
@@ -341,7 +342,7 @@ prefixed(t, r, a) = "forgotten" unary(t, r, a)
   | "refusal" ~ qname
   | "pending" qname
   | "declassify" "(" expr(t, r, a) ("," int)? ")"
-pattern = "none" | "some" (~ "(" name ")")? | ("ok" | "err") ~ "(" name ")" | qname
+pattern = "none" | "some" (~ "(" name ")")? | ("ok" | "err") ~ "(" name ")" | qname (~ "(" name ("," name)* ")")?
 member(t, r, a) = (name | "history" | "presence") ("." name | ~ "[" expr(t, r, a) "]")* "." name
   | "(" member(t, record(t), bare_aggregate(t)) ")"
 function(t, r, a) = "|" item_name after_given(t, r, a)
@@ -388,7 +389,8 @@ cases(t, n, c) = "{" case(t, n, c) (/ case(t, n, c) | "," case(t, n, c))* ","? "
 case(t, n, c) = shape(t, n) ("if" full(t))? "->" c(t)
 shape(t, n) = one_shape(t, n) ("|" one_shape(t, name))*
 one_shape(t, n) = "none" | "some" "(" shape(t, name) ")" | ("ok" | "err") "(" shape(t, name) ")"
-  | n | (name ".")* capital_name | record_name "{" (shape_field(t) ("," shape_field(t))* ","?)? "}"
+  | n | (name ".")* capital_name (~ "(" shape(t, name) ("," shape(t, name))* ")")?
+  | record_name "{" (shape_field(t) ("," shape_field(t))* ","?)? "}"
   | "(" shape(t, name) ("," shape(t, name))* ")"
   | "true" | "false" | t | signed_int (~ currency)? | signed_duration | signed_fraction
 signed_int := "-"? int
@@ -557,7 +559,7 @@ refused, with the mistake that says which.
 | `int` | A whole number is at most 340282366920938463463374607431768211455, the largest a `u128` holds, and where the form of the language asks for one at most 9223372036854775807, the largest an `Int` holds |
 | `order` | No character changes the order a line is shown in, U+202A to U+202E and U+2066 to U+2069 |
 | `tuple-name` | A name between the parentheses of what a tuple holds is said once there, and so is one between the bars of a function, but for `_`, which names nothing; no `is some(name)` inside names another as a part of the tuple is named, and no line there changes the part |
-| `case` | A name is said once in the shape of a case, and not in one of the shapes that `\|` parts; so is a field of a record in it, and a text there has no hole |
+| `case` | A name is said once in the shape of a case, and in what `is` names of a tag, and not in one of the shapes that `\|` parts; so is a field of a record in it, and a text there has no hole |
 | `after-question` | What follows a `?` on its line is not the start of a value, `a ? b`: a statement after it starts a line of its own |
 | `two-minuses` | A line does not end with `--`: what the second turns the sign of is on its line |
 | `depth` | An expression, or a block, is nested at most 200 deep |

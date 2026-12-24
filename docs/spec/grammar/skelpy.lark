@@ -330,12 +330,13 @@ _case_hole_text_name_value_case_inline_1: (INLINE_SPACE "if" INLINE_SPACE full_h
 shape_hole_text_name_inline: one_shape_hole_text_name_inline _shape_hole_text_name_inline_1
 _shape_hole_text_name_inline_1: (_hole_1 "|" _hole_1 one_shape_hole_text_name_inline)*
 # one_shape(hole_text, name), inline
-one_shape_hole_text_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_hole_text_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_hole_text_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME | CAPITAL_NAME | record_name_inline _hole_1 "{" _one_shape_hole_text_name_inline_3 _hole_1 "}" | "(" _hole_1 shape_hole_text_name_inline _one_shape_hole_text_name_inline_4 _hole_1 ")" | "true" | "false" | HOLE_TEXT | SIGNED_INT _one_shape_hole_text_name_inline_5 | SIGNED_DURATION | SIGNED_FRACTION
+one_shape_hole_text_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_hole_text_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_hole_text_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _one_shape_hole_text_name_inline_3 | CAPITAL_NAME _one_shape_hole_text_name_inline_3 | record_name_inline _hole_1 "{" _one_shape_hole_text_name_inline_5 _hole_1 "}" | "(" _hole_1 shape_hole_text_name_inline _one_shape_hole_text_name_inline_2 _hole_1 ")" | "true" | "false" | HOLE_TEXT | SIGNED_INT _one_shape_hole_text_name_inline_6 | SIGNED_DURATION | SIGNED_FRACTION
 _one_shape_hole_text_name_inline_1: "ok" | "err"
-_one_shape_hole_text_name_inline_2: (_hole_1 "," _hole_1 shape_field_hole_text_inline)*
-_one_shape_hole_text_name_inline_3: (_hole_1 shape_field_hole_text_inline _one_shape_hole_text_name_inline_2 _cases_hole_text_name_value_case_inline_2)?
-_one_shape_hole_text_name_inline_4: (_hole_1 "," _hole_1 shape_hole_text_name_inline)*
-_one_shape_hole_text_name_inline_5: (LINE_SPACE CURRENCY)?
+_one_shape_hole_text_name_inline_2: (_hole_1 "," _hole_1 shape_hole_text_name_inline)*
+_one_shape_hole_text_name_inline_3: (_range_text_record_bare_aggregate_operand_1 "(" _hole_1 shape_hole_text_name_inline _one_shape_hole_text_name_inline_2 _hole_1 ")")?
+_one_shape_hole_text_name_inline_4: (_hole_1 "," _hole_1 shape_field_hole_text_inline)*
+_one_shape_hole_text_name_inline_5: (_hole_1 shape_field_hole_text_inline _one_shape_hole_text_name_inline_4 _cases_hole_text_name_value_case_inline_2)?
+_one_shape_hole_text_name_inline_6: (LINE_SPACE CURRENCY)?
 # record_name, inline
 record_name_inline: NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME | CAPITAL_NAME
 # shape_field(hole_text), inline
@@ -384,8 +385,9 @@ bits_xor_hole_text_record_bare_aggregate_unary_inline: bits_and_hole_text_record
 # bits_or(hole_text, record(hole_text), bare_aggregate(hole_text), unary(hole_text, record(hole_text), bare_aggregate(hole_text))), inline
 bits_or_hole_text_record_bare_aggregate_unary_inline: bits_xor_hole_text_record_bare_aggregate_unary_inline _bits_or_hole_text_record_bare_aggregate_operand_inline_1
 # pattern, inline
-pattern_inline: "none" | "some" _pattern_inline_1 | _one_shape_hole_text_name_inline_1 _range_text_record_bare_aggregate_operand_1 "(" _hole_1 NAME _hole_1 ")" | qname_inline
+pattern_inline: "none" | "some" _pattern_inline_1 | _one_shape_hole_text_name_inline_1 _range_text_record_bare_aggregate_operand_1 "(" _hole_1 NAME _hole_1 ")" | qname_inline _pattern_inline_2
 _pattern_inline_1: (_range_text_record_bare_aggregate_operand_1 "(" _hole_1 NAME _hole_1 ")")?
+_pattern_inline_2: (_range_text_record_bare_aggregate_operand_1 "(" _hole_1 NAME _item_name_inline_1 _hole_1 ")")?
 # member(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
 member_hole_text_record_bare_aggregate_inline: _compare_text_record_bare_aggregate_operand_2 _compare_hole_text_record_bare_aggregate_operand_inline_2 _hole_1 "." _hole_1 NAME | "(" _hole_1 member_hole_text_record_bare_aggregate_inline _hole_1 ")"
 # compare(hole_text, record(hole_text), bare_aggregate(hole_text), unary(hole_text, record(hole_text), bare_aggregate(hole_text))), inline
@@ -549,10 +551,11 @@ _case_text_name_value_case_1: (SPACE "if" SPACE full_text)?
 shape_text_name: one_shape_text_name _shape_text_name_1
 _shape_text_name_1: (_module_2 "|" _module_2 one_shape_text_name)*
 # one_shape(text, name)
-one_shape_text_name: "none" | "some" _module_2 "(" _module_2 shape_text_name _module_2 ")" | _one_shape_hole_text_name_inline_1 _module_2 "(" _module_2 shape_text_name _module_2 ")" | NAME | NAME _module_2 "." _postfix_text_nothing_nothing_3 _module_2 CAPITAL_NAME | CAPITAL_NAME | record_name _module_2 "{" _one_shape_text_name_2 _module_2 "}" | "(" _module_2 shape_text_name _one_shape_text_name_3 _module_2 ")" | "true" | "false" | text | SIGNED_INT _one_shape_hole_text_name_inline_5 | SIGNED_DURATION | SIGNED_FRACTION
-_one_shape_text_name_1: (_module_2 "," _module_2 shape_field_text)*
-_one_shape_text_name_2: (_module_2 shape_field_text _one_shape_text_name_1 _cases_text_name_value_case_2)?
-_one_shape_text_name_3: (_module_2 "," _module_2 shape_text_name)*
+one_shape_text_name: "none" | "some" _module_2 "(" _module_2 shape_text_name _module_2 ")" | _one_shape_hole_text_name_inline_1 _module_2 "(" _module_2 shape_text_name _module_2 ")" | NAME | NAME _module_2 "." _postfix_text_nothing_nothing_3 _module_2 CAPITAL_NAME _one_shape_text_name_2 | CAPITAL_NAME _one_shape_text_name_2 | record_name _module_2 "{" _one_shape_text_name_4 _module_2 "}" | "(" _module_2 shape_text_name _one_shape_text_name_1 _module_2 ")" | "true" | "false" | text | SIGNED_INT _one_shape_hole_text_name_inline_6 | SIGNED_DURATION | SIGNED_FRACTION
+_one_shape_text_name_1: (_module_2 "," _module_2 shape_text_name)*
+_one_shape_text_name_2: (_range_text_record_bare_aggregate_operand_1 "(" _module_2 shape_text_name _one_shape_text_name_1 _module_2 ")")?
+_one_shape_text_name_3: (_module_2 "," _module_2 shape_field_text)*
+_one_shape_text_name_4: (_module_2 shape_field_text _one_shape_text_name_3 _cases_text_name_value_case_2)?
 record_name: NAME _module_2 "." _postfix_text_nothing_nothing_3 _module_2 CAPITAL_NAME | CAPITAL_NAME
 # shape_field(text)
 shape_field_text: NAME _shape_field_text_1
@@ -599,8 +602,9 @@ bits_and_text_record_bare_aggregate_unary: shift_text_record_bare_aggregate_unar
 bits_xor_text_record_bare_aggregate_unary: bits_and_text_record_bare_aggregate_unary _bits_xor_text_record_bare_aggregate_operand_1
 # bits_or(text, record(text), bare_aggregate(text), unary(text, record(text), bare_aggregate(text)))
 bits_or_text_record_bare_aggregate_unary: bits_xor_text_record_bare_aggregate_unary _bits_or_text_record_bare_aggregate_operand_1
-pattern: "none" | "some" _pattern_1 | _one_shape_hole_text_name_inline_1 _range_text_record_bare_aggregate_operand_1 "(" _module_2 NAME _module_2 ")" | qname
+pattern: "none" | "some" _pattern_1 | _one_shape_hole_text_name_inline_1 _range_text_record_bare_aggregate_operand_1 "(" _module_2 NAME _module_2 ")" | qname _pattern_2
 _pattern_1: (_range_text_record_bare_aggregate_operand_1 "(" _module_2 NAME _module_2 ")")?
+_pattern_2: (_range_text_record_bare_aggregate_operand_1 "(" _module_2 NAME _item_name_1 _module_2 ")")?
 # member(text, record(text), bare_aggregate(text))
 member_text_record_bare_aggregate: _compare_text_record_bare_aggregate_operand_2 _compare_text_record_bare_aggregate_operand_3 _module_2 "." _module_2 NAME | "(" _module_2 member_text_record_bare_aggregate _module_2 ")"
 # compare(text, record(text), bare_aggregate(text), unary(text, record(text), bare_aggregate(text)))
@@ -752,8 +756,10 @@ purposes: "for" SPACE qname _was_1
 field_unkept: _field_unkept_1 _module_2 ":" _module_2 type _field_name_2
 _field_unkept_1: UNKEPT | "personal" SPACE NAME SPACE "of" SPACE NAME
 enum: "enum" SPACE NAME _shared_2 _module_2 "{" _enum_2 _module_2 "}"
-_enum_1: (_module_2 "," _module_2 NAME | SPACE NAME)*
-_enum_2: (_module_2 NAME _enum_1 _cases_text_name_value_case_2)?
+_enum_1: (_module_2 "," _module_2 tag | SPACE tag)*
+_enum_2: (_module_2 tag _enum_1 _cases_text_name_value_case_2)?
+tag: NAME _tag_1
+_tag_1: (_range_text_record_bare_aggregate_operand_1 "(" _module_2 type _type_1 _module_2 ")")?
 view_declaration: "view" SPACE NAME _module_2 "(" _module_2 qname _module_2 ")" _view_declaration_1 _module_2 "{" _view_declaration_2 _module_2 "}"
 _view_declaration_1: (_module_2 purposes)?
 _view_declaration_2: (_module_2 view_body)?
@@ -777,9 +783,10 @@ _message_1: (_module_2 message_body)?
 message_body: allow_line _message_body_1 | message_fields_name
 _message_body_1: (NEW_LINE message_fields_name | _module_2 "," _module_2 message_fields_name | SPACE message_fields_after_value)?
 # message_fields(name)
-message_fields_name: NAME _enum_1 _cases_text_name_value_case_2
+message_fields_name: NAME _message_fields_name_1 _cases_text_name_value_case_2
+_message_fields_name_1: (_module_2 "," _module_2 NAME | SPACE NAME)*
 # message_fields(after_value)
-message_fields_after_value: AFTER_VALUE _enum_1 _cases_text_name_value_case_2
+message_fields_after_value: AFTER_VALUE _message_fields_name_1 _cases_text_name_value_case_2
 pure: "pure" SPACE NAME _module_2 parameters _module_2 "->" _module_2 type _pure_1 _module_2 block_text
 _pure_1: (SPACE purposes)?
 parameters: "(" _parameters_2 _module_2 ")"
@@ -854,7 +861,7 @@ case_text_statement_name_statement_case: shape_text_statement_name _case_text_na
 # shape(text, statement_name)
 shape_text_statement_name: one_shape_text_statement_name _shape_text_name_1
 # one_shape(text, statement_name)
-one_shape_text_statement_name: "none" | "some" _module_2 "(" _module_2 shape_text_name _module_2 ")" | _one_shape_hole_text_name_inline_1 _module_2 "(" _module_2 shape_text_name _module_2 ")" | STATEMENT_NAME | NAME _module_2 "." _postfix_text_nothing_nothing_3 _module_2 CAPITAL_NAME | CAPITAL_NAME | record_name _module_2 "{" _one_shape_text_name_2 _module_2 "}" | "(" _module_2 shape_text_name _one_shape_text_name_3 _module_2 ")" | "true" | "false" | text | SIGNED_INT _one_shape_hole_text_name_inline_5 | SIGNED_DURATION | SIGNED_FRACTION
+one_shape_text_statement_name: "none" | "some" _module_2 "(" _module_2 shape_text_name _module_2 ")" | _one_shape_hole_text_name_inline_1 _module_2 "(" _module_2 shape_text_name _module_2 ")" | STATEMENT_NAME | NAME _module_2 "." _postfix_text_nothing_nothing_3 _module_2 CAPITAL_NAME _one_shape_text_name_2 | CAPITAL_NAME _one_shape_text_name_2 | record_name _module_2 "{" _one_shape_text_name_4 _module_2 "}" | "(" _module_2 shape_text_name _one_shape_text_name_1 _module_2 ")" | "true" | "false" | text | SIGNED_INT _one_shape_hole_text_name_inline_6 | SIGNED_DURATION | SIGNED_FRACTION
 # statement_case(text)
 statement_case_text: statements | statement
 tell: "tell" SPACE "go" SPACE qname _prefixed_text_nothing_nothing_1 _acting_name_1 | "tell" SPACE _tell_1 _tell_2 _tell_3
@@ -1284,10 +1291,11 @@ _case_single_quoted_name_value_case_inline_1: (INLINE_SPACE "if" INLINE_SPACE fu
 shape_single_quoted_name_inline: one_shape_single_quoted_name_inline _shape_single_quoted_name_inline_1
 _shape_single_quoted_name_inline_1: (_hole_1 "|" _hole_1 one_shape_single_quoted_name_inline)*
 # one_shape(single_quoted, name), inline
-one_shape_single_quoted_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_single_quoted_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_single_quoted_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME | CAPITAL_NAME | record_name_inline _hole_1 "{" _one_shape_single_quoted_name_inline_2 _hole_1 "}" | "(" _hole_1 shape_single_quoted_name_inline _one_shape_single_quoted_name_inline_3 _hole_1 ")" | "true" | "false" | single_quoted | SIGNED_INT _one_shape_hole_text_name_inline_5 | SIGNED_DURATION | SIGNED_FRACTION
-_one_shape_single_quoted_name_inline_1: (_hole_1 "," _hole_1 shape_field_single_quoted_inline)*
-_one_shape_single_quoted_name_inline_2: (_hole_1 shape_field_single_quoted_inline _one_shape_single_quoted_name_inline_1 _cases_hole_text_name_value_case_inline_2)?
-_one_shape_single_quoted_name_inline_3: (_hole_1 "," _hole_1 shape_single_quoted_name_inline)*
+one_shape_single_quoted_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_single_quoted_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_single_quoted_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _one_shape_single_quoted_name_inline_2 | CAPITAL_NAME _one_shape_single_quoted_name_inline_2 | record_name_inline _hole_1 "{" _one_shape_single_quoted_name_inline_4 _hole_1 "}" | "(" _hole_1 shape_single_quoted_name_inline _one_shape_single_quoted_name_inline_1 _hole_1 ")" | "true" | "false" | single_quoted | SIGNED_INT _one_shape_hole_text_name_inline_6 | SIGNED_DURATION | SIGNED_FRACTION
+_one_shape_single_quoted_name_inline_1: (_hole_1 "," _hole_1 shape_single_quoted_name_inline)*
+_one_shape_single_quoted_name_inline_2: (_range_text_record_bare_aggregate_operand_1 "(" _hole_1 shape_single_quoted_name_inline _one_shape_single_quoted_name_inline_1 _hole_1 ")")?
+_one_shape_single_quoted_name_inline_3: (_hole_1 "," _hole_1 shape_field_single_quoted_inline)*
+_one_shape_single_quoted_name_inline_4: (_hole_1 shape_field_single_quoted_inline _one_shape_single_quoted_name_inline_3 _cases_hole_text_name_value_case_inline_2)?
 # shape_field(single_quoted), inline
 shape_field_single_quoted_inline: NAME _shape_field_single_quoted_inline_1
 _shape_field_single_quoted_inline_1: (_hole_1 ":" _hole_1 shape_single_quoted_name_inline)?
@@ -1437,10 +1445,11 @@ _case_nothing_name_value_case_inline_1: (INLINE_SPACE "if" INLINE_SPACE full_not
 shape_nothing_name_inline: one_shape_nothing_name_inline _shape_nothing_name_inline_1
 _shape_nothing_name_inline_1: (_hole_1 "|" _hole_1 one_shape_nothing_name_inline)*
 # one_shape(NOTHING, name), inline
-one_shape_nothing_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_nothing_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_nothing_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME | CAPITAL_NAME | record_name_inline _hole_1 "{" _one_shape_nothing_name_inline_2 _hole_1 "}" | "(" _hole_1 shape_nothing_name_inline _one_shape_nothing_name_inline_3 _hole_1 ")" | "true" | "false" | SIGNED_INT _one_shape_hole_text_name_inline_5 | SIGNED_DURATION | SIGNED_FRACTION
-_one_shape_nothing_name_inline_1: (_hole_1 "," _hole_1 shape_field_nothing_inline)*
-_one_shape_nothing_name_inline_2: (_hole_1 shape_field_nothing_inline _one_shape_nothing_name_inline_1 _cases_hole_text_name_value_case_inline_2)?
-_one_shape_nothing_name_inline_3: (_hole_1 "," _hole_1 shape_nothing_name_inline)*
+one_shape_nothing_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_nothing_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_nothing_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _one_shape_nothing_name_inline_2 | CAPITAL_NAME _one_shape_nothing_name_inline_2 | record_name_inline _hole_1 "{" _one_shape_nothing_name_inline_4 _hole_1 "}" | "(" _hole_1 shape_nothing_name_inline _one_shape_nothing_name_inline_1 _hole_1 ")" | "true" | "false" | SIGNED_INT _one_shape_hole_text_name_inline_6 | SIGNED_DURATION | SIGNED_FRACTION
+_one_shape_nothing_name_inline_1: (_hole_1 "," _hole_1 shape_nothing_name_inline)*
+_one_shape_nothing_name_inline_2: (_range_text_record_bare_aggregate_operand_1 "(" _hole_1 shape_nothing_name_inline _one_shape_nothing_name_inline_1 _hole_1 ")")?
+_one_shape_nothing_name_inline_3: (_hole_1 "," _hole_1 shape_field_nothing_inline)*
+_one_shape_nothing_name_inline_4: (_hole_1 shape_field_nothing_inline _one_shape_nothing_name_inline_3 _cases_hole_text_name_value_case_inline_2)?
 # shape_field(NOTHING), inline
 shape_field_nothing_inline: NAME _shape_field_nothing_inline_1
 _shape_field_nothing_inline_1: (_hole_1 ":" _hole_1 shape_nothing_name_inline)?
@@ -1965,10 +1974,11 @@ _case_double_quoted_name_value_case_inline_1: (INLINE_SPACE "if" INLINE_SPACE fu
 shape_double_quoted_name_inline: one_shape_double_quoted_name_inline _shape_double_quoted_name_inline_1
 _shape_double_quoted_name_inline_1: (_hole_1 "|" _hole_1 one_shape_double_quoted_name_inline)*
 # one_shape(double_quoted, name), inline
-one_shape_double_quoted_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_double_quoted_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_double_quoted_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME | CAPITAL_NAME | record_name_inline _hole_1 "{" _one_shape_double_quoted_name_inline_2 _hole_1 "}" | "(" _hole_1 shape_double_quoted_name_inline _one_shape_double_quoted_name_inline_3 _hole_1 ")" | "true" | "false" | double_quoted | SIGNED_INT _one_shape_hole_text_name_inline_5 | SIGNED_DURATION | SIGNED_FRACTION
-_one_shape_double_quoted_name_inline_1: (_hole_1 "," _hole_1 shape_field_double_quoted_inline)*
-_one_shape_double_quoted_name_inline_2: (_hole_1 shape_field_double_quoted_inline _one_shape_double_quoted_name_inline_1 _cases_hole_text_name_value_case_inline_2)?
-_one_shape_double_quoted_name_inline_3: (_hole_1 "," _hole_1 shape_double_quoted_name_inline)*
+one_shape_double_quoted_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_double_quoted_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_double_quoted_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _one_shape_double_quoted_name_inline_2 | CAPITAL_NAME _one_shape_double_quoted_name_inline_2 | record_name_inline _hole_1 "{" _one_shape_double_quoted_name_inline_4 _hole_1 "}" | "(" _hole_1 shape_double_quoted_name_inline _one_shape_double_quoted_name_inline_1 _hole_1 ")" | "true" | "false" | double_quoted | SIGNED_INT _one_shape_hole_text_name_inline_6 | SIGNED_DURATION | SIGNED_FRACTION
+_one_shape_double_quoted_name_inline_1: (_hole_1 "," _hole_1 shape_double_quoted_name_inline)*
+_one_shape_double_quoted_name_inline_2: (_range_text_record_bare_aggregate_operand_1 "(" _hole_1 shape_double_quoted_name_inline _one_shape_double_quoted_name_inline_1 _hole_1 ")")?
+_one_shape_double_quoted_name_inline_3: (_hole_1 "," _hole_1 shape_field_double_quoted_inline)*
+_one_shape_double_quoted_name_inline_4: (_hole_1 shape_field_double_quoted_inline _one_shape_double_quoted_name_inline_3 _cases_hole_text_name_value_case_inline_2)?
 # shape_field(double_quoted), inline
 shape_field_double_quoted_inline: NAME _shape_field_double_quoted_inline_1
 _shape_field_double_quoted_inline_1: (_hole_1 ":" _hole_1 shape_double_quoted_name_inline)?
@@ -2118,10 +2128,11 @@ _case_quoted_in_hole_name_value_case_inline_1: (INLINE_SPACE "if" INLINE_SPACE f
 shape_quoted_in_hole_name_inline: one_shape_quoted_in_hole_name_inline _shape_quoted_in_hole_name_inline_1
 _shape_quoted_in_hole_name_inline_1: (_hole_1 "|" _hole_1 one_shape_quoted_in_hole_name_inline)*
 # one_shape(quoted_in_hole, name), inline
-one_shape_quoted_in_hole_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_quoted_in_hole_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_quoted_in_hole_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME | CAPITAL_NAME | record_name_inline _hole_1 "{" _one_shape_quoted_in_hole_name_inline_2 _hole_1 "}" | "(" _hole_1 shape_quoted_in_hole_name_inline _one_shape_quoted_in_hole_name_inline_3 _hole_1 ")" | "true" | "false" | QUOTED_IN_HOLE | SIGNED_INT _one_shape_hole_text_name_inline_5 | SIGNED_DURATION | SIGNED_FRACTION
-_one_shape_quoted_in_hole_name_inline_1: (_hole_1 "," _hole_1 shape_field_quoted_in_hole_inline)*
-_one_shape_quoted_in_hole_name_inline_2: (_hole_1 shape_field_quoted_in_hole_inline _one_shape_quoted_in_hole_name_inline_1 _cases_hole_text_name_value_case_inline_2)?
-_one_shape_quoted_in_hole_name_inline_3: (_hole_1 "," _hole_1 shape_quoted_in_hole_name_inline)*
+one_shape_quoted_in_hole_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_quoted_in_hole_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_quoted_in_hole_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _one_shape_quoted_in_hole_name_inline_2 | CAPITAL_NAME _one_shape_quoted_in_hole_name_inline_2 | record_name_inline _hole_1 "{" _one_shape_quoted_in_hole_name_inline_4 _hole_1 "}" | "(" _hole_1 shape_quoted_in_hole_name_inline _one_shape_quoted_in_hole_name_inline_1 _hole_1 ")" | "true" | "false" | QUOTED_IN_HOLE | SIGNED_INT _one_shape_hole_text_name_inline_6 | SIGNED_DURATION | SIGNED_FRACTION
+_one_shape_quoted_in_hole_name_inline_1: (_hole_1 "," _hole_1 shape_quoted_in_hole_name_inline)*
+_one_shape_quoted_in_hole_name_inline_2: (_range_text_record_bare_aggregate_operand_1 "(" _hole_1 shape_quoted_in_hole_name_inline _one_shape_quoted_in_hole_name_inline_1 _hole_1 ")")?
+_one_shape_quoted_in_hole_name_inline_3: (_hole_1 "," _hole_1 shape_field_quoted_in_hole_inline)*
+_one_shape_quoted_in_hole_name_inline_4: (_hole_1 shape_field_quoted_in_hole_inline _one_shape_quoted_in_hole_name_inline_3 _cases_hole_text_name_value_case_inline_2)?
 # shape_field(quoted_in_hole), inline
 shape_field_quoted_in_hole_inline: NAME _shape_field_quoted_in_hole_inline_1
 _shape_field_quoted_in_hole_inline_1: (_hole_1 ":" _hole_1 shape_quoted_in_hole_name_inline)?
@@ -2752,10 +2763,11 @@ _case_view_text_name_value_case_inline_1: (INLINE_SPACE "if" INLINE_SPACE full_v
 shape_view_text_name_inline: one_shape_view_text_name_inline _shape_view_text_name_inline_1
 _shape_view_text_name_inline_1: (_hole_1 "|" _hole_1 one_shape_view_text_name_inline)*
 # one_shape(view_text, name), inline
-one_shape_view_text_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_view_text_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_view_text_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME | CAPITAL_NAME | record_name_inline _hole_1 "{" _one_shape_view_text_name_inline_2 _hole_1 "}" | "(" _hole_1 shape_view_text_name_inline _one_shape_view_text_name_inline_3 _hole_1 ")" | "true" | "false" | view_text | SIGNED_INT _one_shape_hole_text_name_inline_5 | SIGNED_DURATION | SIGNED_FRACTION
-_one_shape_view_text_name_inline_1: (_hole_1 "," _hole_1 shape_field_view_text_inline)*
-_one_shape_view_text_name_inline_2: (_hole_1 shape_field_view_text_inline _one_shape_view_text_name_inline_1 _cases_hole_text_name_value_case_inline_2)?
-_one_shape_view_text_name_inline_3: (_hole_1 "," _hole_1 shape_view_text_name_inline)*
+one_shape_view_text_name_inline: "none" | "some" _hole_1 "(" _hole_1 shape_view_text_name_inline _hole_1 ")" | _one_shape_hole_text_name_inline_1 _hole_1 "(" _hole_1 shape_view_text_name_inline _hole_1 ")" | NAME | NAME _hole_1 "." _postfix_hole_text_nothing_nothing_inline_2 _hole_1 CAPITAL_NAME _one_shape_view_text_name_inline_2 | CAPITAL_NAME _one_shape_view_text_name_inline_2 | record_name_inline _hole_1 "{" _one_shape_view_text_name_inline_4 _hole_1 "}" | "(" _hole_1 shape_view_text_name_inline _one_shape_view_text_name_inline_1 _hole_1 ")" | "true" | "false" | view_text | SIGNED_INT _one_shape_hole_text_name_inline_6 | SIGNED_DURATION | SIGNED_FRACTION
+_one_shape_view_text_name_inline_1: (_hole_1 "," _hole_1 shape_view_text_name_inline)*
+_one_shape_view_text_name_inline_2: (_range_text_record_bare_aggregate_operand_1 "(" _hole_1 shape_view_text_name_inline _one_shape_view_text_name_inline_1 _hole_1 ")")?
+_one_shape_view_text_name_inline_3: (_hole_1 "," _hole_1 shape_field_view_text_inline)*
+_one_shape_view_text_name_inline_4: (_hole_1 shape_field_view_text_inline _one_shape_view_text_name_inline_3 _cases_hole_text_name_value_case_inline_2)?
 # shape_field(view_text), inline
 shape_field_view_text_inline: NAME _shape_field_view_text_inline_1
 _shape_field_view_text_inline_1: (_hole_1 ":" _hole_1 shape_view_text_name_inline)?

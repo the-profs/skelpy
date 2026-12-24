@@ -9,7 +9,7 @@ use super::program::Program;
 use super::types::{Ty, TyKind, show};
 use crate::errors::Span;
 use crate::syntax::ast::{Case, ExprKind, Shape, ShapeKind, Unop};
-use crate::syntax::show::show_expr;
+use crate::syntax::show::{show_expr, show_many};
 
 /// What is wrong with the cases of a `match`: where, what, and the help. None where the `match` itself is.
 pub(super) type Wrong = (Option<Span>, String, Option<String>);
@@ -28,7 +28,8 @@ enum Built {
     Ok,
     Err,
     Bool(bool),
-    Tag(String),
+    // A tag, and how many values it holds.
+    Tag(String, usize),
     Tuple(usize),
     // A record, and the fields some case of the match says of it, in one order.
     Record(String, Vec<String>),
@@ -48,7 +49,7 @@ impl Built {
     fn parts(&self) -> usize {
         match self {
             Built::Some | Built::Ok | Built::Err => 1,
-            Built::Tuple(n) => *n,
+            Built::Tag(_, n) | Built::Tuple(n) => *n,
             Built::Record(_, fields) => fields.len(),
             _ => 0,
         }
@@ -60,8 +61,9 @@ impl Built {
             Built::None | Built::Some => vec![Built::Some, Built::None],
             Built::Ok | Built::Err => vec![Built::Ok, Built::Err],
             Built::Bool(_) => vec![Built::Bool(true), Built::Bool(false)],
-            Built::Tag(tag) => {
-                prog.enum_of(prog.tags.get(tag)?)?.tags.iter().map(|tag| Built::Tag(tag.clone())).collect()
+            Built::Tag(tag, _) => {
+                let tags = &prog.enum_of(prog.tags.get(tag)?)?.tags;
+                tags.iter().map(|tag| Built::Tag(tag.name.clone(), tag.holds.len())).collect()
             }
             Built::Tuple(_) | Built::Record(..) => vec![self.clone()],
             Built::Value(_) => return None,
@@ -96,7 +98,7 @@ fn takes(shape: &Shape, said: &[(String, Vec<String>)]) -> Takes {
         ShapeKind::Some(one) => built(Built::Some, vec![of(one)]),
         ShapeKind::Ok(one) => built(Built::Ok, vec![of(one)]),
         ShapeKind::Err(one) => built(Built::Err, vec![of(one)]),
-        ShapeKind::Tag(tag) => built(Built::Tag(tag.clone()), Vec::new()),
+        ShapeKind::Tag(tag, held) => built(Built::Tag(tag.clone(), held.len()), held.iter().map(of).collect()),
         ShapeKind::Value(value) => match &value.kind {
             ExprKind::Bool(held) => built(Built::Bool(*held), Vec::new()),
             _ => built(Built::Value(value_said(value)), Vec::new()),
@@ -232,7 +234,8 @@ fn shown(takes: &Takes) -> String {
         Built::Ok => format!("ok({})", parts[0]),
         Built::Err => format!("err({})", parts[0]),
         Built::Bool(held) => held.to_string(),
-        Built::Tag(tag) => tag.clone(),
+        Built::Tag(tag, 0) => tag.clone(),
+        Built::Tag(tag, _) => format!("{tag}({})", parts.join(", ")),
         Built::Tuple(_) => format!("({})", parts.join(", ")),
         Built::Record(name, fields) => {
             let said: Vec<String> = fields
@@ -247,9 +250,31 @@ fn shown(takes: &Takes) -> String {
     }
 }
 
-/// What a shape asks of a value of a kind that is not of its kind; `field` gives the kind of a field of a record, or none
-/// when it has no such field.
-pub(super) fn unfit(shape: &Shape, of: &Ty, field: &mut dyn FnMut(&str, &str) -> Option<Ty>) -> Option<Wrong> {
+/// What the kinds of a program are made of, as the checker reads them.
+pub(super) trait Kinds {
+    /// The kind of a field of a record; none when it has no such field.
+    fn field(&mut self, record: &str, name: &str) -> Option<Ty>;
+    /// The kinds a tag holds; none when no enum has it.
+    fn held(&mut self, tag: &str) -> Option<Vec<Ty>>;
+}
+
+/// What is wrong with a tag written with so many values, or shapes of them, when it holds so many: the reason, and the
+/// tag as it is written.
+pub(super) fn miscounted(tag: &str, said: usize, holds: usize) -> Option<(String, String)> {
+    if said == holds {
+        return None;
+    }
+    let many = show_many(holds);
+    if holds == 0 {
+        return Some((format!("{tag} holds {many}, and is written alone"), tag.to_string()));
+    }
+    let said = if said == 0 { "none".to_string() } else { said.to_string() };
+    let places = vec!["_"; holds].join(", ");
+    Some((format!("{tag} holds {many}, and this says {said}"), format!("{tag}({places})")))
+}
+
+/// What a shape asks of a value of a kind that is not of its kind.
+pub(super) fn unfit(shape: &Shape, of: &Ty, kinds: &mut dyn Kinds) -> Option<Wrong> {
     let wrong = |reason: String, help: Option<String>| Some((Some(shape.span.clone()), reason, help));
     let written = crate::syntax::show::show_shape(shape);
     // What is there of an Option is inside `some`, and of a Result inside `ok`.
@@ -261,14 +286,20 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, field: &mut dyn FnMut(&str, &str) ->
     let other = || wrong(format!("{written} is not a case of {}", show(of)), inside());
     match (&shape.kind, &of.kind) {
         // The condition the case is written as says a tag of another enum.
-        (ShapeKind::Any | ShapeKind::Name(_), _)
-        | (ShapeKind::None, TyKind::Opt(_))
-        | (ShapeKind::Tag(_), TyKind::Tag(_)) => None,
-        (ShapeKind::Either(all), _) => all.iter().find_map(|one| unfit(one, of, field)),
-        (_, TyKind::Any) => shape.parts().into_iter().find_map(|part| unfit(part, &Ty::any(), field)),
+        (ShapeKind::Any | ShapeKind::Name(_), _) | (ShapeKind::None, TyKind::Opt(_)) => None,
+        (ShapeKind::Either(all), _) => all.iter().find_map(|one| unfit(one, of, kinds)),
+        (ShapeKind::Tag(tag, parts), TyKind::Tag(_) | TyKind::Any) => {
+            // One that no enum has is said by the cases of the whole `match`.
+            let held = kinds.held(tag)?;
+            if let Some((reason, help)) = miscounted(tag, parts.len(), held.len()) {
+                return wrong(reason, Some(help));
+            }
+            parts.iter().zip(&held).find_map(|(one, kind)| unfit(one, kind, kinds))
+        }
+        (_, TyKind::Any) => shape.parts().into_iter().find_map(|part| unfit(part, &Ty::any(), kinds)),
         (ShapeKind::Some(one), TyKind::Opt(held))
         | (ShapeKind::Ok(one), TyKind::Result(held, _))
-        | (ShapeKind::Err(one), TyKind::Result(_, held)) => unfit(one, held, field),
+        | (ShapeKind::Err(one), TyKind::Result(_, held)) => unfit(one, held, kinds),
         // And a value of another kind.
         (ShapeKind::Value(value), _) => {
             let yes_or_no = matches!(value.kind, ExprKind::Bool(_));
@@ -282,18 +313,18 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, field: &mut dyn FnMut(&str, &str) ->
                 None
             }
         }
-        (ShapeKind::Tuple(all), TyKind::Tuple(kinds)) => {
-            if all.len() != kinds.len() {
+        (ShapeKind::Tuple(all), TyKind::Tuple(places)) => {
+            if all.len() != places.len() {
                 return wrong(
                     format!("{written} takes a tuple of {}, and this is {}", all.len(), show(of)),
-                    Some(format!("({})", vec!["_"; kinds.len()].join(", "))),
+                    Some(format!("({})", vec!["_"; places.len()].join(", "))),
                 );
             }
-            all.iter().zip(kinds).find_map(|(one, kind)| unfit(one, kind, field))
+            all.iter().zip(places).find_map(|(one, kind)| unfit(one, kind, kinds))
         }
         (ShapeKind::Record(name, fields), TyKind::Rec(rec)) if name == rec => {
-            fields.iter().find_map(|(said, one)| match field(name, said) {
-                Some(kind) => unfit(one, &kind, field),
+            fields.iter().find_map(|(said, one)| match kinds.field(name, said) {
+                Some(kind) => unfit(one, &kind, kinds),
                 None => Some((Some(one.span.clone()), format!("{name} has no field {said}"), None)),
             })
         }
@@ -304,7 +335,7 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, field: &mut dyn FnMut(&str, &str) ->
 // The first tag of a shape that no enum has.
 fn no_tag<'a>(prog: &Program, shape: &'a Shape) -> Option<(&'a Span, &'a str)> {
     match &shape.kind {
-        ShapeKind::Tag(tag) if !prog.tags.contains(tag) => Some((&shape.span, tag)),
+        ShapeKind::Tag(tag, _) if !prog.tags.contains(tag) => Some((&shape.span, tag)),
         _ => shape.parts().into_iter().find_map(|part| no_tag(prog, part)),
     }
 }

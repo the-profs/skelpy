@@ -15,6 +15,7 @@ use crate::syntax::ast::{
     TUPLE, TextsRead, Ui, UiKind,
 };
 use crate::syntax::parser::item_kind;
+use crate::text::own_name;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A file of the program. `path` is its module name, `orders` or `billing.invoices`, and `""` for the entry; `file` is
@@ -70,10 +71,6 @@ fn full(decl: &Decl) -> String {
     canonical(&decl.module, &decl.name)
 }
 
-fn last_part(path: &str) -> &str {
-    path.rsplit('.').next().unwrap_or(path)
-}
-
 fn folder(path: &str) -> &str {
     path.rfind('.').map_or("", |at| &path[..at])
 }
@@ -106,17 +103,17 @@ fn declared(unit: &Unit) -> Ordered<Decl> {
         };
         set(key, decl);
         if let ItemKind::Enum(e) = &item.kind {
-            for tag in &e.tags {
+            for tag in e.names() {
                 let decl = Decl {
                     module: unit.path.clone(),
-                    name: tag.clone(),
+                    name: tag.to_string(),
                     kind: "tag".into(),
                     exported: item.exported,
                     tag: true,
                     of: Some(e.name.clone()),
                     span: None,
                 };
-                set(tag.clone(), decl);
+                set(tag.to_string(), decl);
             }
         }
     }
@@ -240,7 +237,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
         }
         let twin = view_units
             .iter()
-            .find(|other| !std::ptr::eq(**other, *unit) && other.pkg.is_none() && last_part(&other.path) == name);
+            .find(|other| !std::ptr::eq(**other, *unit) && other.pkg.is_none() && own_name(&other.path) == name);
         match twin {
             Some(twin) if twin.path < unit.path => {
                 let file = linker.file_of(&twin.path);
@@ -361,7 +358,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
                             linker.err(
                                 &item_span,
                                 format!("the tag {tag} of {local} is already a name of this file"),
-                                Some(format!("import {} and write {}.{tag}", decl.module, last_part(&decl.module))),
+                                Some(format!("import {} and write {}.{tag}", decl.module, own_name(&decl.module))),
                                 Vec::new(),
                             );
                             continue;
@@ -429,7 +426,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
                     }
                 }
             } else {
-                let alias = as_.clone().unwrap_or_else(|| last_part(&module).to_string());
+                let alias = as_.clone().unwrap_or_else(|| own_name(&module).to_string());
                 if names.has(&alias) || aliases.iter().any(|(name, _, _)| *name == alias) {
                     linker.err(
                         &item_span,
@@ -582,7 +579,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
                     );
                 }
             } else {
-                let alias = as_.clone().unwrap_or_else(|| last_part(module).to_string());
+                let alias = as_.clone().unwrap_or_else(|| own_name(module).to_string());
                 if !used_alias.contains(&alias) {
                     linker.err(
                         &import.span,
@@ -876,7 +873,10 @@ impl Resolver<'_> {
             ItemKind::Enum(e) => {
                 e.name = canonical(&module, &e.name);
                 for tag in &mut e.tags {
-                    *tag = canonical(&module, tag);
+                    tag.name = canonical(&module, &tag.name);
+                    for ty in &mut tag.holds {
+                        self.ty(ty);
+                    }
                 }
             }
             ItemKind::Test(test) => self.stmts(&mut test.body),
@@ -969,7 +969,7 @@ impl Resolver<'_> {
     // The tags and the records the cases of a `match` name.
     fn cases(&mut self, cases: &mut [ast::Case]) {
         fn shape(resolver: &mut Resolver, one: &mut ast::Shape) {
-            if let ast::ShapeKind::Tag(name) | ast::ShapeKind::Record(name, _) = &mut one.kind {
+            if let ast::ShapeKind::Tag(name, _) | ast::ShapeKind::Record(name, _) = &mut one.kind {
                 *name = resolver.reference(&name.clone(), &one.span);
             }
             for part in one.parts_mut() {
@@ -991,9 +991,9 @@ impl Resolver<'_> {
                 path.root = self.plain(&root);
             }
             StmtKind::Cases { cases, .. } => self.cases(cases),
-            // `ok(id)` on a line is a value, the result of the effect.
+            // `ok(id)` on a line is a value, the result of the effect, and so is a tag with what it holds.
             StmtKind::Call { name, args, as_: None, in_: None }
-                if matches!(name.as_str(), "ok" | "err") && !self.names.has(name) =>
+                if matches!(name.as_str(), "ok" | "err") && !self.names.has(name) || self.is_tag(name) =>
             {
                 let call =
                     ExprKind::Call { name: std::mem::take(name), args: std::mem::take(args), as_: None, in_: None };
@@ -1072,6 +1072,17 @@ impl Resolver<'_> {
         }
     }
 
+    // Whether a name, or one of a module this file imports, `shapes.Circle`, is a tag.
+    fn is_tag(&self, name: &str) -> bool {
+        let decl = match name.split_once('.') {
+            Some((alias, member)) if self.is_module(alias) => {
+                self.alias(alias).and_then(|target| self.exports.get(target)).and_then(|theirs| get(theirs, member))
+            }
+            _ => self.names.get(name),
+        };
+        decl.is_some_and(|decl| decl.tag)
+    }
+
     // `t.key(...)`: a text of the files `texts` names, with an argument for each of its holes.
     fn phrase(&mut self, key: &str, args: Vec<Expr>, span: &Span) -> ExprKind {
         let (paths, read) = self.texts.expect("texts");
@@ -1136,6 +1147,17 @@ impl Resolver<'_> {
         if pure { named_pure(found, span) } else { ExprKind::Name(found) }
     }
 
+    // What `ok(id)` or `err(why)` makes.
+    fn result(&mut self, word: &str, mut args: Vec<Expr>, span: &Span) -> ExprKind {
+        if args.len() != 1 {
+            let reason = format!("{word} takes 1 argument, found {}", args.len());
+            self.linker.err(span, reason, Some(format!("{word}(id), {word}((id, total))")), Vec::new());
+            return ExprKind::None;
+        }
+        let of = Box::new(args.remove(0));
+        if word == "ok" { ExprKind::Ok(of) } else { ExprKind::Err(of) }
+    }
+
     // An expression, with each name resolved: the names it holds here, and then its children.
     fn expr(&mut self, e: &mut Expr) {
         let span = e.span.clone();
@@ -1149,16 +1171,12 @@ impl Resolver<'_> {
             ExprKind::Call { name, args, as_: None, in_: None }
                 if matches!(name.as_str(), "ok" | "err") && !self.names.has(name) =>
             {
-                let word = std::mem::take(name);
-                let mut args = std::mem::take(args);
-                if args.len() != 1 {
-                    let reason = format!("{word} takes 1 argument, found {}", args.len());
-                    self.linker.err(&span, reason, Some(format!("{word}(id), {word}((id, total))")), Vec::new());
-                    e.kind = ExprKind::None;
-                    return;
-                }
-                let of = Box::new(args.remove(0));
-                e.kind = if word == "ok" { ExprKind::Ok(of) } else { ExprKind::Err(of) };
+                let (word, args) = (std::mem::take(name), std::mem::take(args));
+                e.kind = self.result(&word, args, &span);
+            }
+            ExprKind::Call { name, args, as_: None, in_: None } if self.is_tag(name) => {
+                let (name, args) = (std::mem::take(name), std::mem::take(args));
+                e.kind = ExprKind::Tag { name: self.reference(&name, &span), args };
             }
             ExprKind::Call { name, .. }
             | ExprKind::Preview { name, .. }
@@ -1193,6 +1211,7 @@ impl Resolver<'_> {
                     // `orders.place(3)` is a call of the exported effect `place` of the module `orders`.
                     if self.is_module(root) {
                         let (root, member) = (root.clone(), name.clone());
+                        let tag = as_.is_none() && in_.is_none() && self.is_tag(&format!("{root}.{member}"));
                         let found = self.through(&root, &member, &span).unwrap_or(member);
                         let mut args = std::mem::take(args);
                         for arg in &mut args {
@@ -1202,7 +1221,11 @@ impl Resolver<'_> {
                         if let Some(place) = &mut place {
                             self.expr(place);
                         }
-                        e.kind = ExprKind::Call { name: found, args, as_: as_.take(), in_: place };
+                        e.kind = if tag {
+                            ExprKind::Tag { name: found, args }
+                        } else {
+                            ExprKind::Call { name: found, args, as_: as_.take(), in_: place }
+                        };
                         return;
                     }
                 }
@@ -1213,7 +1236,7 @@ impl Resolver<'_> {
                     purpose.name = self.purpose_ref(&purpose.name.clone(), &purpose.span.clone());
                 }
             }
-            ExprKind::Is { pattern: Pattern::Tag(name), .. } => *name = self.reference(&name.clone(), &span),
+            ExprKind::Is { pattern: Pattern::Tag(name, _), .. } => *name = self.reference(&name.clone(), &span),
             ExprKind::Match(one) => self.cases(&mut one.cases),
             ExprKind::Lambda(it) => {
                 for ty in it.params.iter_mut().filter_map(|param| param.ty.as_mut()) {

@@ -6,8 +6,7 @@
 use crate::check::program::Program;
 use crate::hash::sha256_hex;
 use crate::syntax::ast::SType;
-use crate::syntax::show::show_type;
-use std::collections::BTreeMap;
+use crate::syntax::show::{show_tag, show_type};
 use std::fmt::Write as _;
 
 /// Each shared name whose kind is known, in the order of the names, with the hash of its kind.
@@ -18,34 +17,27 @@ pub fn kind_hashes(prog: &Program) -> Vec<(String, String)> {
     names
         .into_iter()
         .map(|(name, kind)| {
-            let mut reached = BTreeMap::new();
-            reach(prog, kind, &mut reached);
+            let mut reached = prog.reached([kind]);
+            reached.sort_unstable();
             let mut text = show_type(kind);
-            for (name, said) in reached {
-                let _ = write!(text, "\n{name}: {said}");
+            for name in reached {
+                if let Some(said) = said(prog, name) {
+                    let _ = write!(text, "\n{name}: {said}");
+                }
             }
             (name.clone(), sha256_hex(text.as_bytes())[..32].to_string())
         })
         .collect()
 }
 
-// Each record and enum a kind reaches, with its version and its fields, or its tags, as the program says them.
-fn reach<'p>(prog: &'p Program, kind: &'p SType, reached: &mut BTreeMap<&'p str, String>) {
-    for arg in &kind.args {
-        reach(prog, arg, reached);
+// A record as the program declares it, its version and its fields, or an enum, its tags; none for a kind of the language.
+fn said(prog: &Program, name: &str) -> Option<String> {
+    if let Some(one) = prog.enum_of(name) {
+        return Some(one.tags.iter().map(show_tag).collect::<Vec<_>>().join(" | "));
     }
-    if reached.contains_key(kind.name.as_str()) {
-        return;
-    }
-    if let Some(held) = prog.enum_of(&kind.name) {
-        reached.insert(&kind.name, held.tags.join(" | "));
-    } else if let Some(record) = prog.record(&kind.name) {
-        let version = prog.version.get(&kind.name).copied().unwrap_or(1);
-        let fields: Vec<String> =
-            record.fields.iter().map(|field| format!("{} {}", field.name, show_type(&field.ty))).collect();
-        reached.insert(&kind.name, format!("{version} {}", fields.join(", ")));
-        for field in &record.fields {
-            reach(prog, &field.ty, reached);
-        }
-    }
+    let record = prog.record(name)?;
+    let version = prog.version.get(name).copied().unwrap_or(1);
+    let fields: Vec<String> =
+        record.fields.iter().map(|field| format!("{} {}", field.name, show_type(&field.ty))).collect();
+    Some(format!("{version} {}", fields.join(", ")))
 }

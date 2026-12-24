@@ -1,0 +1,28 @@
+enum Shape { Circle(Float), Rect(Float, Float), Dot }
+
+shared lists: Map[Bag, Int] = [:]
+
+enum Bag { Of(List[Int]) }
+
+pure area(shape: Shape) -> Float {
+  match shape {
+    Circle(r) -> 3.0 * r * r
+    Rect(side) -> side * side
+  }
+}
+
+pure left(shape: Shape) -> Float {
+  match shape { Circle(r) -> r, Dot -> 0 }
+}
+
+pure bare() -> Shape { Circle }
+
+pure many() -> Shape { Rect(1.0, 2.0, 3.0) }
+
+pure empty() -> Shape { Dot() }
+
+pure kinds() -> Shape { Circle("wide") }
+
+pure shown(shape: Shape) -> Text { "it is {shape}" }
+
+pure tested(shape: Shape) -> Bool { shape is Rect(w) }

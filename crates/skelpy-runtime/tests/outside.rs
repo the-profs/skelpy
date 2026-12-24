@@ -566,6 +566,56 @@ fn a_service_gives_back_each_kind_of_data_it_was_sent() {
 }
 
 #[test]
+fn a_tag_that_holds_values_is_an_object_of_its_name() {
+    let prog = program(
+        "enum Shape { Circle(Float), Rect(Int, Int), Of(List[Shape]), Named(Option[Text]), Dot }
+enum Seat { Row(Int, Int), Standing }
+record Held {
+  shape: Shape
+  by: Map[Seat, Int]
+}
+",
+    );
+    let shape = kind_of(&prog, "shape");
+    let read = |json: &str| answer_value(&prog, &shape, json, "x");
+    for (json, shown) in [
+        (r#"{"Circle":1.5}"#, "Circle(1.5)"),
+        (r#"{"Rect":[3,4]}"#, "Rect(3, 4)"),
+        (r#""Dot""#, "Dot"),
+        (r#"{"Named":null}"#, "Named(none)"),
+        (r#"{"Named":"a"}"#, "Named(some(a))"),
+        // One value is what is there, so one that is a list is that list.
+        (r#"{"Of":["Dot",{"Of":[]},{"Rect":[1,2]}]}"#, "Of([Dot, Of([]), Rect(1, 2)])"),
+    ] {
+        let value = read(json).unwrap_or_else(|why| panic!("{json}: {why}"));
+        assert_eq!(value.show(), shown, "{json}");
+        assert_eq!(json_of(&value, &mut |_| Json::Null).line(), json, "it goes as it came");
+    }
+    for (json, said) in [
+        (
+            r#""Circle""#,
+            "x is \"Circle\", which holds one value, and is written {\"Circle\": ...}, where Shape is asked for",
+        ),
+        (r#"{"Rect":[3]}"#, "x is Rect, which holds 2 values, and is written {\"Rect\": [..., ...]}"),
+        (r#"{"Rect":3}"#, "x is Rect, which holds 2 values, and is written {\"Rect\": [..., ...]}"),
+        (r#"{"Rect":[3,"a"]}"#, "item 2 of Rect of x is a string, where Int is asked for"),
+        (r#"{"Circle":[1]}"#, "Circle of x is a list, which no field of a row holds"),
+        (r#"{"Dot":null}"#, "x is Dot, which holds nothing, and is written \"Dot\""),
+        (r#"{"Disc":1}"#, "x is Disc, which is not a tag of Shape"),
+        (r#"{"Circle":1,"Dot":null}"#, "x is not an object of one tag alone, which Shape is read from"),
+        ("{}", "x is not an object of one tag alone, which Shape is read from"),
+    ] {
+        assert_eq!(read(json), Err(said.to_string()), "{json}");
+    }
+    // A key of a map is a text, which is the JSON of what the key is.
+    let by = kind_of(&prog, "by");
+    let json = r#"{"{\"Row\":[1,2]}":3,"Standing":4}"#;
+    let map = answer_value(&prog, &by, json, "x").expect("a map");
+    assert_eq!(map.show(), "[Row(1, 2): 3, Standing: 4]");
+    assert_eq!(answer_value(&prog, &by, &json_of(&map, &mut |_| Json::Null).line(), "x"), Ok(map));
+}
+
+#[test]
 fn each_database_is_given_a_kind_of_data_as_it_keeps_it() {
     use rusqlite::types::Value as Sql;
     let noel = day("2026-12-25");

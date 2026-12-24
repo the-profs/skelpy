@@ -187,9 +187,7 @@ impl<'g> Locals<'g> {
             // A test that guards nothing holds its name for nothing, and binds it all the same.
             ExprKind::Is { a, pattern } => {
                 self.expr(a);
-                if let Some(name) = pattern.named_mut() {
-                    self.inner(|locals| locals.bind(name));
-                }
+                self.inner(|locals| pattern.named_mut().for_each(|name| locals.bind(name)));
             }
             ExprKind::Match(one) => {
                 let one = &mut **one;
@@ -247,9 +245,9 @@ impl<'g> Locals<'g> {
                 self.cond(a);
                 self.cond(b);
             }
-            ExprKind::Is { a, pattern } if pattern.named().is_some() => {
+            ExprKind::Is { a, pattern } => {
                 self.expr(a);
-                self.bind(pattern.named_mut().expect("a name"));
+                pattern.named_mut().for_each(|name| self.bind(name));
             }
             _ => self.expr(e),
         }

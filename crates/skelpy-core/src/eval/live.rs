@@ -13,8 +13,8 @@ struct Does<'o> {
     all: (u16, u16),
     // A place it reads and writes.
     counts: Option<u16>,
-    // The place it writes, and on which of the ways on.
-    writes: Option<(u16, On)>,
+    // The first of the places one after another it writes and how many, and on which of the ways on.
+    writes: Option<((u16, u16), On)>,
     // Whether it goes on with the next operation, and with another.
     next: bool,
     to: Option<u32>,
@@ -37,7 +37,11 @@ impl<'o> Does<'o> {
     }
 
     fn to(self, dst: u16) -> Does<'o> {
-        Does { writes: Some((dst, On::Both)), ..self }
+        self.writing(dst, 1)
+    }
+
+    fn writing(self, first: u16, n: u16) -> Does<'o> {
+        Does { writes: Some(((first, n), On::Both)), ..self }
     }
 
     // Elsewhere too, writing its place on one of the ways alone.
@@ -95,6 +99,7 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         Op::Related { dst, first, .. } => none().all(*first, 3).to(*dst),
         Op::List { dst, first, n }
         | Op::Tuple { dst, first, n }
+        | Op::Held { dst, first, n, .. }
         | Op::Entries { dst, first, n }
         | Op::Message { dst, first, n, .. }
         | Op::Call { dst, first, n, .. }
@@ -121,6 +126,9 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         Op::BindSome { dst, src, to } | Op::BindErr { dst, src, to } => {
             Does::of([Some(src), None]).to(*dst).or(*to, On::Next)
         }
+        Op::BindHeld { src, at, first, to } => {
+            Does::of([Some(src), None]).writing(*first, code.helds[*at as usize].n).or(*to, On::Next)
+        }
         Op::BindAt { dst, held, key, to } => Does::of([Some(held), Some(key)]).to(*dst).or(*to, On::Next),
         Op::FieldOr { dst, src, to, .. } => Does::of([Some(src), None]).to(*dst).or(*to, On::Jump),
         Op::IfMessage { other, .. } => none().or(*other, On::Both),
@@ -145,8 +153,11 @@ impl Places {
         self.0[usize::from(slot / 64)] |= 1 << (slot % 64);
     }
 
-    fn take(&mut self, slot: u16) {
-        self.0[usize::from(slot / 64)] &= !(1 << (slot % 64));
+    // All of so many places one after another.
+    fn take(&mut self, (first, n): (u16, u16)) {
+        for slot in first..first + n {
+            self.0[usize::from(slot / 64)] &= !(1 << (slot % 64));
+        }
     }
 
     fn has(&self, slot: u16) -> bool {

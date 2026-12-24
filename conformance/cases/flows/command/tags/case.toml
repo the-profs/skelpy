@@ -1,0 +1,90 @@
+about = "tags that hold values: made, matched, tested, kept, a key, inside each other, with a person's value, sent to a service and answered, read as the words of a call, kept by the log, and what the compiler says of each mistake"
+
+[[step]]
+run = ["test", "tags.sky"]
+stdout = "tags.sky: ok\n6 tests in 1 program\n"
+
+[[step]]
+run = ["test", "tags.sky", "--simulate", "--runs", "20"]
+stdout = "tags.sky: \"a case names what a tag holds\" holds in 20 runs\ntags.sky: \"a tag holds others of its enum\" holds in 20 runs\ntags.sky: \"a tag is a key by what it holds\" holds in 20 runs\ntags.sky: \"an order keeps how it was paid\" holds in 20 runs\ntags.sky: \"what a tag holds of a person's is gone with them\" holds in 20 runs\ntags.sky: \"a service is sent a tag and answers one\" holds in 20 runs\n6 tests in 1 program\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: Bag is not a key\n --> mistakes.sky:3:15\n  |\n3 | shared lists: Map[Bag, Int] = [:]\n  |               ^^^\n  = help: a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, an amount, Bytes, or a tuple or a tag of these\n  = see: skelpy explain map-key\n\nerror: Rect holds 2 values, and this says 1\n  --> mistakes.sky:10:5\n   |\n10 |     Rect(side) -> side * side\n   |     ^^^^\n   = help: Rect(_, _)\n   = see: skelpy explain tag-values\n\nerror: this match has no case for Rect(_, _)\n  --> mistakes.sky:15:3\n   |\n15 |   match shape { Circle(r) -> r, Dot -> 0 }\n   |   ^^^^^\n   = help: Rect(_, _) -> ..., or _ -> ... for all that is left\n   = see: skelpy explain missing-case\n\nerror: Circle holds one value, and this says none\n  --> mistakes.sky:18:24\n   |\n18 | pure bare() -> Shape { Circle }\n   |                        ^^^^^^\n   = help: Circle(Float)\n   = see: skelpy explain tag-values\n\nerror: Rect holds 2 values, and this says 3\n  --> mistakes.sky:20:24\n   |\n20 | pure many() -> Shape { Rect(1.0, 2.0, 3.0) }\n   |                        ^^^^\n   = help: Rect(Float, Float)\n   = see: skelpy explain tag-values\n\nerror: Dot holds nothing, and is written alone\n  --> mistakes.sky:22:25\n   |\n22 | pure empty() -> Shape { Dot() }\n   |                         ^^^\n   = help: Dot\n   = see: skelpy explain tag-values\n\nerror: Circle holds Float, found Text\n  --> mistakes.sky:24:32\n   |\n24 | pure kinds() -> Shape { Circle(\"wide\") }\n   |                                ^\n   = see: skelpy explain wrong-kind\n\nerror: Shape may hold others, and a text shows a value\n  --> mistakes.sky:26:44\n   |\n26 | pure shown(shape: Shape) -> Text { \"it is {shape}\" }\n   |                                            ^^^^^\n   = help: match it, and show what each holds\n   = see: skelpy explain wrong-kind\n\nerror: Rect holds 2 values, and this says 1\n  --> mistakes.sky:28:43\n   |\n28 | pure tested(shape: Shape) -> Bool { shape is Rect(w) }\n   |                                           ^^\n   = help: is Rect(_, _)\n   = see: skelpy explain tag-values\n\n9 errors\n"
+
+[[step]]
+run = ["check", "names.sky"]
+exit = 1
+stderr = "error: unknown tag Circel\n --> names.sky:5:24\n  |\n5 | pure slip() -> Shape { Circel(1.0) }\n  |                        ^^^^^^\n  = help: did you mean `Circle`?\n  = fix: `Circel` to `Circle`; skelpy check --fix makes it\n  = see: skelpy explain unknown-name\n\nerror: Pair is a record, and is made with its fields\n --> names.sky:7:23\n  |\n7 | pure made() -> Pair { Pair(1, 2) }\n  |                       ^^^^\n  = help: Pair { a: ... }\n  = see: skelpy explain tag-values\n\n2 errors\n"
+
+[[step]]
+run = ["check", "endless.sky"]
+exit = 1
+stderr = "error: Two contains itself: Two -> One -> Two\n --> endless.sky:5:19\n  |\n5 | record Two { one: One }\n  |                   ^^^\n  = help: make one of the fields an Option or a List, or keep the Id of the other row\n  = see: skelpy explain endless\n"
+
+[[step]]
+run = ["check", "sorted.sky"]
+exit = 1
+stderr = "error: shape is Shape, which has no order to sort by\n  --> sorted.sky:16:13\n   |\n16 | export flow all(plans) as PlanRow limit 10 sort shape\n   |             ^^^\n   = help: sort by a number, a time, an amount, a Text, a Bool, an Id, or a tag that holds nothing\n   = see: skelpy explain wrong-kind\n"
+
+[[step]]
+run = ["check", "leaks.sky"]
+exit = 1
+stderr = "error: a personal value needs a personal field\n  --> leaks.sky:12:37\n   |\n12 |   if payment is ByCard(card) { last <- card.number }\n   |                                     ^\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["call", "sizes", "tags.sky", '{"Node": [{"Node": ["Leaf", 1, "Leaf"]}, 2, "Leaf"]}']
+stdout = "ok\n[1, 2]\n"
+
+[[step]]
+run = ["call", "sizes", "tags.sky", "Leaf"]
+stdout = "ok\n[]\n"
+
+[[step]]
+run = ["call", "sizes", "tags.sky", "Node"]
+exit = 2
+stderr = "skelpy: tree is Tree: Node holds 3 values, and is written {\"Node\": [..., ..., ...]}. usage: skelpy call sizes <file.sky> <tree: Tree>\n"
+
+[[step]]
+run = ["call", "sizes", "tags.sky", '{"Node": ["Leaf", 1]}']
+exit = 2
+stderr = "skelpy: tree is Node, which holds 3 values, and is written {\"Node\": [..., ..., ...]}. usage: skelpy call sizes <file.sky> <tree: Tree>\n"
+
+[[step]]
+run = ["call", "draw", "tags.sky", '{"Rect": [1, 2.5]}']
+stdout = "ok\n1\n"
+
+[[step]]
+run = ["call", "draw", "tags.sky", '{"Rect": [1, 2.5]}']
+stdout = "ok\n2\n"
+
+[[step]]
+run = ["call", "draw", "tags.sky", "Dot"]
+stdout = "ok\n1\n"
+
+[[step]]
+run = ["call", "draw", "tags.sky", '{"Circle": "wide"}']
+exit = 2
+stderr = "skelpy: Circle of shape is \"wide\", where Float is asked for. usage: skelpy call draw <file.sky> <shape: Shape>\n"
+
+[[step]]
+run = ["call", "draw", "tags.sky", '{"Dot": 1}']
+exit = 2
+stderr = "skelpy: shape is Dot, which holds nothing, and is written \"Dot\". usage: skelpy call draw <file.sky> <shape: Shape>\n"
+
+[[step]]
+run = ["call", "place", "tags.sky", "800", '{"Voucher": ["spring", {"amount": "10.00", "currency": "EUR"}]}']
+stdout = "ok\n{{id:order}}\n"
+
+[[step]]
+run = ["why", "tags.sky", "drawn"]
+stdout = "#1 {{time}} draw, called by the operator: drawn[Rect(1, 2.5)] nothing -> 1\n#2 {{time}} draw, called by the operator: drawn[Rect(1, 2.5)] 1 -> 2\n#3 {{time}} draw, called by the operator: drawn[Dot] nothing -> 1\n"
+
+[[step]]
+log = "tags.sky.log"
+stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"personal number: Text\"], hash: \"\", name: \"Card\", version: 1}, {fields: [\"id: Id\", \"total: Money[eur]\", \"paid: Payment\"], hash: \"\", name: \"Order\", version: 1}], k: \"skelpy-log\", kinds: {drawn: \"c55d82147540298c8cbafe761415ea5a\", orders: \"d26d6b970c7a22251fd5c1302723969e\"}, next: 1, node: none, salt: \"{{id}}\", seq: 0, time: 1700000000000}\n#1 {args: [.Rect(float(1), float(2.5))], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"draw\", next: 1, reads: [{name: \"drawn\", seq: 0}], result: 1, schedule: [], schema: {Card: 1, Order: 1}, seq: 1, time: {{int}}, writes: {drawn: {after: [some(1)], before: [none], from: map(), k: \"entries\", keys: [.Rect(float(1), float(2.5))]}}}\n#2 {args: [.Rect(float(1), float(2.5))], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"draw\", next: 1, reads: [{name: \"drawn\", seq: 1}], result: 2, schedule: [], schema: {Card: 1, Order: 1}, seq: 2, time: {{int}}, writes: {drawn: {after: [some(2)], before: [some(1)], k: \"entries\", keys: [.Rect(float(1), float(2.5))]}}}\n#3 {args: [.Dot], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"draw\", next: 1, reads: [{name: \"drawn\", seq: 2}], result: 1, schedule: [], schema: {Card: 1, Order: 1}, seq: 3, time: {{int}}, writes: {drawn: {after: [some(1)], before: [none], k: \"entries\", keys: [.Dot]}}}\n#4 {args: [money(800, \"EUR\"), .Voucher(\"spring\", money(1000, \"EUR\"))], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"place\", next: 2, reads: [], result: #{{id:order}}, schedule: [], schema: {Card: 1, Order: 1}, seq: 4, time: {{int}}, writes: {orders: {from: [], k: \"rows\", rows: [{after: Order@1{id: #{{id:order}}, paid: .Voucher(\"spring\", money(1000, \"EUR\")), total: money(800, \"EUR\")}, before: none, id: #{{id:order}}}]}}}\n"
+
+[[step]]
+run = ["map", "tags.sky"]
+stdout = "Effects\n- draw(shape: Shape) -> Int\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: drawn\n- place(total: Money[eur], paid: Payment) -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n- pay(total: Money[eur], personal number of caller: Text) -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n- leave()\n  allowed when: anyone\n  run by: a window or skelpy call\n  forgets a person\n- send(shape: Shape) -> Shape\n  allowed when: anyone\n  run by: a window or skelpy call\n  sends to another system: crm, a service at memory://crm, which keeps nothing of it, as the program says: post, nothing of a person's\n  changes nothing\n- sizes(tree: Tree) -> List[Int]\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes nothing\n\nState\n- orders: List[Order]\n  changed by: place, pay\n  shown on: no screen\n- drawn: Map[Shape, Int]\n  changed by: draw\n  shown on: no screen\n\nPersonal data\n- Card: number of id\n\nWho sees each field\n- Card.id: no window sees it\n- Card.number: personal data of id; no window sees it\n- Order.id: no window sees it\n- Order.total: no window sees it\n- Order.paid: no window sees it\n\nScreens\n\nDatabases\n- crm: http at memory://crm, waited for 10.s at most\n\nGuarantees\n- Card.id reaches no window and no other effect\n- Card.number is personal data of id, which forget clears; it reaches no window and no other effect\n- Order.id reaches no window and no other effect\n- Order.total reaches no window and no other effect\n- Order.paid reaches no window and no other effect\n- drawn reaches no window\n- secret crm reaches no window and no log\n"

@@ -1,0 +1,23 @@
+<skelpy setup screen home>
+  import app { Shape, all, area, draw, last, times, turn, turned }
+  local name = ""
+  local width = Float.of(2)
+  local height = Float.of(3)
+</skelpy>
+
+<template>
+  <main>
+    <label>Name <input s-model="name" /></label>
+    <label>Width <input type="number" s-model="width" /></label>
+    <label>Height <input type="number" s-model="height" /></label>
+    <button type="button" @click="draw(name, Rect(width, height))">Rect</button>
+    <button type="button" @click="draw(name, Circle(width))">Circle</button>
+    <button type="button" @click="draw(name, Dot)">Dot</button>
+    <p id="last"><span s-if="last is Rect(w, h)">{w} by {h}</span><span s-else-if="last is Circle(r)">{r} around</span><span s-else>a dot</span></p>
+    <p id="area">{area(last)}</p>
+    <p id="twice"><span s-if="times[Rect(2, 3)] is some(n)">{n}</span></p>
+    <ul id="all">
+      <li s-for="one in all key one.id"><span class="name">{one.name}</span> <span class="area">{area(one.shape)}</span> <span s-if="one.shape is Rect(w, _)" class="width">{w}</span> <span s-if="turned(one.shape) is Rect(w, _)" class="turned">{w}</span> <button type="button" @click="turn(one.id)">Turn {one.name}</button></li>
+    </ul>
+  </main>
+</template>

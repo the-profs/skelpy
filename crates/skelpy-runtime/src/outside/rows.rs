@@ -3,13 +3,14 @@
 //! each checked field by field before the program sees it.
 
 use skelpy_core::check::program::Program;
-use skelpy_core::syntax::ast::{SType, TUPLE};
-use skelpy_core::syntax::show::show_type;
+use skelpy_core::syntax::ast::{Enum, SType, TUPLE, Tag};
+use skelpy_core::syntax::show::{show_many, show_type};
+use skelpy_core::text::own_name;
 use skelpy_core::value::json::{Json, js_number, parse_json};
 use skelpy_core::value::key::{Key, map_of, set_of};
 use skelpy_core::value::number::{Float, Number, written_out};
 use skelpy_core::value::time::{Date, Zoned};
-use skelpy_core::value::{Currency, Rec, Value, unbase64};
+use skelpy_core::value::{Currency, Held, Rec, Value, unbase64};
 use skelpy_core::zones::read_time;
 use std::sync::Arc;
 
@@ -102,7 +103,7 @@ pub(crate) fn value_kind(value: &Value) -> &'static str {
         Value::Money { .. } => "money",
         Value::List(_) => "list",
         Value::Rec(_) => "rec",
-        Value::Tag(_) => "tag",
+        Value::Tag(_) | Value::Held(_) => "tag",
         Value::Some(_) => "some",
         Value::Ok(_) => "ok",
         Value::Err(_) => "err",
@@ -272,7 +273,7 @@ pub fn cell_value(
             "Bool" => Some("bool"),
             "Money" => Some("money"),
             "Id" => Some("id"),
-            name if prog.enum_of(name).is_some() => Some("tag"),
+            name if prog.enums.contains(name) => Some("tag"),
             name => Number::of(name).map(|number| value_kind(&number.zero())),
         };
         let kind = value_kind(value);
@@ -343,12 +344,11 @@ pub fn cell_value(
         },
         name if let Some(kind) = Number::of(name) => number_of(kind, cell, &wrong),
         name => match (prog.enum_of(name), cell) {
-            (Some(found), Cell::Text(text)) => found
-                .tags
-                .iter()
-                .find(|tag| tag.rsplit('.').next() == Some(text.as_str()))
-                .map(|tag| Value::Tag(tag.as_str().into()))
-                .ok_or_else(|| wrong(format!("\"{text}\", which is not a tag of {name}"))),
+            (Some(found), Cell::Text(text)) => match found.own_tag(text) {
+                Some(tag) if tag.holds.is_empty() => Ok(Value::Tag(tag.name.as_str().into())),
+                Some(tag) => Err(wrong(format!("\"{text}\", which {}", json_form(tag)))),
+                None => Err(wrong(format!("\"{text}\", which is not a tag of {name}"))),
+            },
             (_, other) => Err(wrong(other.said())),
         },
     }
@@ -415,7 +415,8 @@ pub fn answer_value(prog: &Program, kind: &SType, text: &str, at: &str) -> Resul
 // A JSON value read as a kind, as `json_of` writes one: a record from an object, field by field, with no key that is not
 // a field; a list and a set from an array of at most 1000 items, a tuple from one of as many as it holds, and a map from
 // an object of at most 1000, whose names are each the JSON of a key; an Option from null or what it holds; a Result from
-// an object of one name, `ok` or `err`; and a value of one field as a row's column.
+// an object of one name, `ok` or `err`, and a tag that holds values from one of its name; and a value of one field as a
+// row's column.
 #[allow(clippy::too_many_lines)]
 fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Value, String> {
     if type_.name == "Option" {
@@ -475,7 +476,7 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
         let (key, value) = (held(0)?, held(1)?);
         // A kind whose JSON is a text is its own name there, and any other is read from the JSON the name writes.
         let plain = ["Text", "Id", "Date", "Zoned", "Decimal", "Bytes"].contains(&key.name.as_str())
-            || prog.enum_of(&key.name).is_some();
+            || prog.is_plain(&key.name);
         let mut read = Vec::with_capacity(entries.len());
         for (name, item) in entries {
             let at = format!("\"{name}\" of {at}");
@@ -502,6 +503,9 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
         return of.ok_or_else(|| {
             format!("{at} is not an object of ok or of err alone, which {} is read from", show_type(type_))
         });
+    }
+    if let (Some(found), Json::Object(entries)) = (prog.enum_of(&type_.name), data) {
+        return tag_of(prog, found, entries, at);
     }
     if type_.name == "Zoned" {
         let read = if let Json::Text(text) = data { Zoned::parse(text) } else { None };
@@ -534,6 +538,34 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
         return Err(format!("{at} is null, and is not an Option"));
     }
     cell_value(prog, type_, &cell_of(type_, data, at)?, &|| at.to_string(), Cells::default())
+}
+
+// A tag that holds values from an object of its name alone: with what it holds, `{"Circle": 2}`, or a list of them when
+// they are more, `{"Rect": [3, 4]}`.
+fn tag_of(prog: &Program, found: &Enum, entries: &[(String, Json)], at: &str) -> Result<Value, String> {
+    let [(name, data)] = entries else {
+        return Err(format!("{at} is not an object of one tag alone, which {} is read from", found.name));
+    };
+    let tag = found.own_tag(name).ok_or_else(|| format!("{at} is {name}, which is not a tag of {}", found.name))?;
+    let place = |n: usize| {
+        if tag.holds.len() == 1 { format!("{name} of {at}") } else { format!("item {} of {name} of {at}", n + 1) }
+    };
+    let given = match (tag.holds.as_slice(), data) {
+        ([], _) => return Err(format!("{at} is {name}, which holds nothing, and is written \"{name}\"")),
+        ([_], one) => std::slice::from_ref(one),
+        (all, Json::List(items)) if items.len() == all.len() => items,
+        _ => return Err(format!("{at} is {name}, which {}", json_form(tag))),
+    };
+    let held = given.iter().zip(&tag.holds).enumerate();
+    let held = held.map(|(n, (data, kind))| json_value(prog, kind, data, &place(n))).collect::<Result<Vec<_>, _>>()?;
+    Ok(Value::Held(Held::new(tag.name.as_str().into(), held.into_iter())))
+}
+
+// What a mistake says of a tag that was given without what it holds.
+pub(super) fn json_form(tag: &Tag) -> String {
+    let places = vec!["..."; tag.holds.len()].join(", ");
+    let held = if tag.holds.len() == 1 { places } else { format!("[{places}]") };
+    format!("holds {}, and is written {{\"{}\": {held}}}", show_many(tag.holds.len()), own_name(&tag.name))
 }
 
 // What the program sends of an amount, an Id, and bytes, made what a row's column holds.

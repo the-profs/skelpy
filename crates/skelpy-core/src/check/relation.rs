@@ -9,11 +9,8 @@ use super::program::{Program, Relation};
 use super::walk::{each_stmt, walk_expr, walk_item_mut};
 use crate::errors::{Found, Result, Span};
 use crate::syntax::ast::{self, Expr, ExprKind, ItemKind, StmtKind};
+use crate::text::own_name;
 use std::collections::BTreeSet;
-
-fn last(name: &str) -> &str {
-    name.rsplit('.').next().unwrap_or(name)
-}
 
 /// The record a collection keeps, when it is a collection of records and not a replica.
 fn rows_of<'a>(prog: &'a Program, collection: &str) -> Option<&'a ast::Record> {
@@ -41,7 +38,7 @@ pub fn settle_relations(prog: &mut Program) -> Result<()> {
             found.err(
                 span,
                 format!("{record} is not a record, and a relation ties people to the rows of one"),
-                Some(format!("relation {} of Project in memberships by project", last(name))),
+                Some(format!("relation {} of Project in memberships by project", own_name(name))),
             );
             continue;
         }
@@ -65,19 +62,23 @@ pub fn settle_relations(prog: &mut Program) -> Result<()> {
         if field_of(by).is_none_or(|field| field.ty.name != "Id") {
             found.err(
                 span,
-                format!("{} names the {} a row ties to by {by}: Id, which it does not have", rows.name, last(record)),
+                format!(
+                    "{} names the {} a row ties to by {by}: Id, which it does not have",
+                    rows.name,
+                    own_name(record)
+                ),
                 Some(format!("add {by}: Id to record {}", rows.name)),
             );
         }
         let role = field_of("role");
         if let Some(role) = role
-            && prog.enum_of(&role.ty.name).is_none()
+            && !prog.is_plain(&role.ty.name)
         {
             let at = role.span.clone().unwrap_or_else(|| span.clone());
             found.err(
                 &at,
                 format!(
-                    "role is what a row of {collection} lets its person do, and it is one of an enum, not {}",
+                    "role is what a row of {collection} lets its person do, and it is one of an enum whose tags hold nothing, not {}",
                     role.ty.name
                 ),
                 Some("enum Role { Owner Editor Reader }".into()),
@@ -127,19 +128,20 @@ pub fn settle_relations(prog: &mut Program) -> Result<()> {
         if let Some(own) = relations.get(name) {
             return Some(own.clone());
         }
-        let named: Vec<&Relation> = relations.values().filter(|relation| last(&relation.name) == last(name)).collect();
+        let named: Vec<&Relation> =
+            relations.values().filter(|relation| own_name(&relation.name) == own_name(name)).collect();
         match named.len() {
             1 => return Some(named[0].clone()),
             0 => found.err(
                 span,
-                format!("{} is not a relation", last(name)),
-                Some(format!("relation {} of Project in memberships by project", last(name))),
+                format!("{} is not a relation", own_name(name)),
+                Some(format!("relation {} of Project in memberships by project", own_name(name))),
             ),
             _ => found.err(
                 span,
                 format!(
                     "{} is a relation of {}",
-                    last(name),
+                    own_name(name),
                     named.iter().map(|relation| relation.record.as_str()).collect::<Vec<_>>().join(" and of ")
                 ),
                 Some("declare the relation in this file, or give each a name of its own".into()),

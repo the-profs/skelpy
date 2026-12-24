@@ -1,0 +1,5 @@
+enum Tree { Node(Tree, Int, Tree) }
+
+enum One { Of(Two), Both(Two, Two) }
+
+record Two { one: One }

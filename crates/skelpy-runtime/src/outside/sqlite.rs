@@ -10,6 +10,7 @@ use super::rows::{Cell, exact};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use skelpy_core::bounds::STATEMENT_MS;
+use skelpy_core::text::own_name;
 use skelpy_core::value::Value;
 use skelpy_core::value::number::Number;
 use std::fmt::Write as _;
@@ -244,7 +245,7 @@ pub fn param(value: &Value) -> Result<rusqlite::types::Value, String> {
         Value::Id(bytes) => Sql::Blob(bytes.to_vec()),
         Value::Bytes(bytes) => Sql::Blob(bytes.to_vec()),
         Value::Date(day) => Sql::Text(day.show()),
-        Value::Tag(name) => Sql::Text(name.rsplit('.').next().unwrap_or(name).to_string()),
+        Value::Tag(name) => Sql::Text(own_name(name).to_string()),
         Value::None => Sql::Null,
         Value::Some(inner) => param(inner)?,
         other => return Err(format!("a {} is not a parameter of a query", super::rows::value_kind(other))),

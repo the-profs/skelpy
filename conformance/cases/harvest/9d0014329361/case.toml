@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":11,\"col\":17,\"reason\":\"effect recount must lock seats\",\"kind\":\"must-lock\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":11,\"col\":17,\"reason\":\"effect recount must lock seats\",\"help\":\"effect recount(...) locks seats\",\"kind\":\"must-lock\"}]}\n"

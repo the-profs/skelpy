@@ -75,7 +75,7 @@ today's.
 | `salt` | The salt, as 32 small hex digits; empty in a log of format 2 |
 | `format` | The log's format, an `int`. A build that reads a log of a format newer than it knows stops and says which version to open it with, and does not read it as a damaged one |
 | `header` | The records of the program that wrote the last event, or the first of a new log, each `{name, version, hash, fields}`: its name, its version, the hash of its migrations, `2:` and the hex of the hash of what each says, empty for a record with none, and its fields, each `name: Kind`, after `personal ` for a person's |
-| `kinds` | The kind of each name the program shares, by the name, in a log of format 6: the first 32 small hex digits of the SHA-256 of the kind as it is written, then, for each record and enum it reaches, in the order of their names, a line feed, the name, `: `, and, of a record, its version, a space, and its fields, each its name, a space, and its kind, `, ` between them; of an enum, its tags, ` \| ` between them |
+| `kinds` | The kind of each name the program shares, by the name, in a log of format 6: the first 32 small hex digits of the SHA-256 of the kind as it is written, then, for each record and enum it reaches, in the order of their names, a line feed, the name, `: `, and, of a record, its version, a space, and its fields, each its name, a space, and its kind, `, ` between them; of an enum, its tags, ` \| ` between them, each that holds values with their kinds after it, `(` and `)` around them and `, ` between them |
 | `next` | The next identity to hand out, an `int` |
 | `seq` | The number of the last event as the log was last written whole |
 | `time` | The time of that event, in milliseconds since 1970 |

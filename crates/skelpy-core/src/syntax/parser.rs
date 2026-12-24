@@ -12,6 +12,7 @@ use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read
 use super::show::{held_name, quoted, show_expr, show_shape, show_type};
 use crate::check::walk::{children, children_mut, inner_blocks, inner_blocks_mut, stmt_exprs, stmt_exprs_mut};
 use crate::errors::{CompileError, Replace, Result, Span, foreign};
+use crate::text::own_name;
 use crate::value::Value;
 use crate::value::number::Number;
 use crate::value::time::{UNITS, unit_ms};
@@ -309,13 +310,14 @@ fn unpack(e: &mut Expr, whole: &str, names: &[PartName]) -> Result<()> {
             return unpack(&mut it.body, whole, &left);
         }
         ExprKind::Block(lines) => return unpack_lines(lines, whole, names.to_vec()),
-        ExprKind::Is { pattern, .. } if pattern.named().is_some_and(|name| place(name).is_some()) => {
-            let name = pattern.named().expect("a name");
-            return fail_help(
-                &e.span,
-                format!("{name} is a part of {whole} here"),
-                format!("is some(other), with a name that is not between the parentheses of {whole}"),
-            );
+        ExprKind::Is { pattern, .. } => {
+            if let Some(name) = pattern.named().find(|name| place(name).is_some()) {
+                return fail_help(
+                    &e.span,
+                    format!("{name} is a part of {whole} here"),
+                    format!("is some(other), with a name that is not between the parentheses of {whole}"),
+                );
+            }
         }
         _ => {}
     }
@@ -361,28 +363,32 @@ fn asked(shape: &ast::Shape, at: &Expr, made: &mut usize, out: &mut Vec<Expr>) -
         crate::check::walk::renew(&mut at);
         Box::new(at)
     };
-    let mut inside = |of: &ast::Shape, pattern: fn(String) -> Pattern| -> Result<()> {
-        let is = |name: String| place(ExprKind::Is { a: whole(), pattern: pattern(name) });
-        match &of.kind {
-            S::Name(name) => out.push(is(name.clone())?),
-            _ if of.asks_nothing() => out.push(is(String::new())?),
+    // What holds values: the name of each, given by the case or made here, and then what is asked of those.
+    let mut inside = |held: &[&ast::Shape], pattern: &dyn Fn(Vec<String>) -> Pattern| -> Result<()> {
+        let mut asks = Vec::new();
+        let names = held.iter().map(|of| match &of.kind {
+            S::Name(name) => name.clone(),
+            _ if of.asks_nothing() => String::new(),
             _ => {
                 let name = held_name(&show_shape(of), *made);
                 *made += 1;
-                out.push(is(name.clone())?);
-                asked(of, &plain(of.span.clone(), ExprKind::Name(name)), made, out)?;
+                asks.push((*of, plain(of.span.clone(), ExprKind::Name(name.clone()))));
+                name
             }
-        }
-        Ok(())
+        });
+        let pattern = pattern(names.collect());
+        out.push(place(ExprKind::Is { a: whole(), pattern })?);
+        asks.into_iter().try_for_each(|(of, at)| asked(of, &at, made, out))
     };
+    let one = |pattern: fn(String) -> Pattern| move |mut names: Vec<String>| pattern(names.remove(0));
     match &shape.kind {
         S::Any => {}
         S::Name(name) => out.push(place(ExprKind::Is { a: whole(), pattern: Pattern::Held(name.clone()) })?),
         S::None => out.push(place(ExprKind::Is { a: whole(), pattern: Pattern::None })?),
-        S::Tag(tag) => out.push(place(ExprKind::Is { a: whole(), pattern: Pattern::Tag(tag.clone()) })?),
-        S::Some(of) => inside(of, Pattern::Some)?,
-        S::Ok(of) => inside(of, Pattern::Ok)?,
-        S::Err(of) => inside(of, Pattern::Err)?,
+        S::Tag(tag, held) => inside(&held.iter().collect::<Vec<_>>(), &|names| Pattern::Tag(tag.clone(), names))?,
+        S::Some(of) => inside(&[of], &one(Pattern::Some))?,
+        S::Ok(of) => inside(&[of], &one(Pattern::Ok))?,
+        S::Err(of) => inside(&[of], &one(Pattern::Err))?,
         S::Value(value) => {
             let mut value = value.clone();
             crate::check::walk::renew(&mut value);
@@ -1228,7 +1234,7 @@ impl Parser {
         }
         self.eat_sym("[")?;
         let kind = self.type_in()?;
-        let own = kind.name.rsplit('.').next().unwrap_or(&kind.name);
+        let own = own_name(&kind.name);
         let named = starts_upper(own) || Number::of(own).is_some();
         if !named || !self.is_sym("]") || !self.sym_at(1, "(") {
             self.i = start;
@@ -1313,11 +1319,19 @@ impl Parser {
         self.eat_sym("{")?;
         let mut tags = Vec::new();
         while !self.is_sym("}") {
-            if self.is_sym(",") {
-                self.i += 1;
-                continue;
-            }
-            tags.push(self.eat_id()?);
+            let span = self.peek().span.clone();
+            let name = self.eat_id()?;
+            // `Rect(Float, Float)`, a tag that holds a value of each kind.
+            let holds = if self.is_sym("(") && self.on_line() {
+                if self.sym_at(1, ")") {
+                    return fail_help(&span, format!("{name} holds nothing, and is written without parentheses"), name);
+                }
+                self.kinds("(", ")")?
+            } else {
+                Vec::new()
+            };
+            tags.push(ast::Tag { name, holds, span });
+            self.i += usize::from(self.is_sym(","));
         }
         self.eat_sym("}")?;
         Ok(item(span, ItemKind::Enum(ast::Enum { name, tags, was })))
@@ -3545,7 +3559,7 @@ impl Parser {
             }
             TokKind::Id(_) => {
                 let name = self.qname()?;
-                if !name.rsplit('.').next().is_some_and(starts_upper) {
+                if !starts_upper(own_name(&name)) {
                     if name.contains('.') {
                         return fail_help(
                             &t.span,
@@ -3556,7 +3570,8 @@ impl Parser {
                     return Ok(make(S::Name(name)));
                 }
                 if !self.is_sym("{") {
-                    return Ok(make(S::Tag(name)));
+                    let held = if self.is_sym("(") && self.on_line() { self.shapes()? } else { Vec::new() };
+                    return Ok(make(S::Tag(name, held)));
                 }
                 self.eat_sym("{")?;
                 let mut fields: Vec<(String, ast::Shape)> = Vec::new();
@@ -3582,19 +3597,8 @@ impl Parser {
                 Ok(make(S::Record(name, fields)))
             }
             TokKind::Sym(s) if s == "(" => {
-                self.eat_sym("(")?;
-                let first = self.shape()?;
-                if !self.is_sym(",") {
-                    self.eat_sym(")")?;
-                    return Ok(first);
-                }
-                let mut all = vec![first];
-                while self.is_sym(",") {
-                    self.eat_sym(",")?;
-                    all.push(self.shape()?);
-                }
-                self.eat_sym(")")?;
-                Ok(make(S::Tuple(all)))
+                let mut all = self.shapes()?;
+                Ok(if all.len() == 1 { all.remove(0) } else { make(S::Tuple(all)) })
             }
             // A value written: a number, a text, `true`, an amount, `1.5`, `-3`, `10.min`.
             _ => {
@@ -3627,6 +3631,18 @@ impl Parser {
                 Ok(make(S::Value(value)))
             }
         }
+    }
+
+    // One shape or more between parentheses.
+    fn shapes(&mut self) -> Result<Vec<ast::Shape>> {
+        self.eat_sym("(")?;
+        let mut all = vec![self.shape()?];
+        while self.is_sym(",") {
+            self.eat_sym(",")?;
+            all.push(self.shape()?);
+        }
+        self.eat_sym(")")?;
+        Ok(all)
     }
 
     // What `some`, `ok`, and `err` hold, between parentheses.
@@ -4258,8 +4274,27 @@ impl Parser {
             self.eat_sym(")")?;
             return Ok(held(name));
         }
-        // A tag of another module is named with it: `is orders.Paid`.
-        Ok(Pattern::Tag(self.qname()?))
+        // A tag of another module is named with it: `is orders.Paid`. `is Rect(width, height)` names what it holds.
+        let tag = self.qname()?;
+        let mut names = Vec::new();
+        if self.is_sym("(") && self.on_line() {
+            self.eat_sym("(")?;
+            loop {
+                let at = self.peek().span.clone();
+                let name = if self.is_id(NO_NAME) { String::new() } else { self.eat_binder()? };
+                self.i += usize::from(name.is_empty());
+                if !name.is_empty() && names.contains(&name) {
+                    return fail(&at, format!("{name} is named twice"));
+                }
+                names.push(name);
+                if !self.is_sym(",") {
+                    break;
+                }
+                self.eat_sym(",")?;
+            }
+            self.eat_sym(")")?;
+        }
+        Ok(Pattern::Tag(tag, names))
     }
 
     // The block of a `fold`, a `map`, or an aggregate, whose braces hold a record as any others do.

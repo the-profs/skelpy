@@ -3,10 +3,11 @@
 //! operation, so what is shown reads as it is evaluated.
 
 use super::ast::{
-    Case, Expr, ExprKind, FUNCTION, Param, Part, Path, Pattern, SType, Shape, ShapeKind, Step, Stmt, StmtKind, TUPLE,
-    Unop,
+    Case, Expr, ExprKind, FUNCTION, NO_NAME, Param, Part, Path, Pattern, SType, Shape, ShapeKind, Step, Stmt, StmtKind,
+    TUPLE, Tag, Unop,
 };
 use super::lexer::prec;
+use crate::text::own_name;
 use crate::value::Value;
 use crate::value::time::write_duration;
 use std::fmt::Write as _;
@@ -234,7 +235,12 @@ fn show(expr: &Expr, written: bool) -> String {
                 Pattern::Ok(held) => named("ok", held),
                 Pattern::Err(held) => named("err", held),
                 Pattern::Held(held) => name(held),
-                Pattern::Tag(name) => name.clone(),
+                Pattern::Tag(name, held) if held.is_empty() => name.clone(),
+                Pattern::Tag(name, held) => {
+                    let held: Vec<&str> =
+                        held.iter().map(|held| if held.is_empty() { NO_NAME } else { held }).collect();
+                    format!("{name}({})", held.join(", "))
+                }
                 Pattern::None => "none".to_string(),
             };
             format!("{} is {asked}", operand(a, 3))
@@ -254,6 +260,7 @@ fn show(expr: &Expr, written: bool) -> String {
         ExprKind::Some(value) if expr.lifted().is_some() => show_expr(value),
         ExprKind::Some(value) => format!("some({})", show_expr(value)),
         ExprKind::Ok(value) => format!("ok({})", show_expr(value)),
+        ExprKind::Tag { name, args } => format!("{name}({})", all(args)),
         ExprKind::Err(value) => format!("err({})", show_expr(value)),
         ExprKind::Try(value) => format!("{}?", operand(value, VALUE)),
         ExprKind::Match(one) => {
@@ -299,7 +306,7 @@ fn show(expr: &Expr, written: bool) -> String {
             let roles = roles.as_ref().map_or_else(String::new, |roles| {
                 if roles.len() == 1 { format!(" as {}", roles[0]) } else { format!(" as ({})", roles.join(", ")) }
             });
-            let relation = relation.rsplit('.').next().unwrap_or(relation);
+            let relation = own_name(relation);
             format!("{} in {}.{relation}{roles}", operand(who, 3), operand(row, VALUE))
         }
         ExprKind::Currency { a, cur } => format!("{} {}", operand(a, VALUE), cur.to_lowercase()),
@@ -495,7 +502,9 @@ fn shown_shape(shape: &Shape, written: bool) -> String {
     match &shape.kind {
         ShapeKind::Any => "_".to_string(),
         ShapeKind::Name(name) if written => written_name(name).to_string(),
-        ShapeKind::Name(name) | ShapeKind::Tag(name) => name.clone(),
+        ShapeKind::Name(name) => name.clone(),
+        ShapeKind::Tag(name, held) if held.is_empty() => name.clone(),
+        ShapeKind::Tag(name, held) => format!("{name}({})", all(held, ", ")),
         ShapeKind::None => "none".to_string(),
         ShapeKind::Some(of) => format!("some({})", shown_shape(of, written)),
         ShapeKind::Ok(of) => format!("ok({})", shown_shape(of, written)),
@@ -546,6 +555,25 @@ pub fn show_type(ty: &SType) -> String {
     }
     let args = ty.args.iter().map(show_type).collect::<Vec<_>>().join(", ");
     if ty.name == TUPLE { format!("({args})") } else { format!("{}[{args}]", ty.name) }
+}
+
+/// How many values a tag holds, as a mistake says it: `nothing`, `one value`, `2 values`.
+#[must_use]
+pub fn show_many(holds: usize) -> String {
+    match holds {
+        0 => "nothing".into(),
+        1 => "one value".into(),
+        _ => format!("{holds} values"),
+    }
+}
+
+/// A tag as its enum writes it, `Rect(Float, Float)`, and `Dot` of one that holds nothing.
+#[must_use]
+pub fn show_tag(tag: &Tag) -> String {
+    if tag.holds.is_empty() {
+        return tag.name.clone();
+    }
+    format!("{}({})", tag.name, tag.holds.iter().map(show_type).collect::<Vec<_>>().join(", "))
 }
 
 /// A parameter as it is written: `secret db: Secret`, `personal name of who: Text`.

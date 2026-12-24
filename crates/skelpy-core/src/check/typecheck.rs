@@ -9,6 +9,7 @@
 //! each screen keeps for its window. A step of a path and an element, which have no id, are named by where they are
 //! while the checker reads, which nothing moves until what it found is written.
 
+use super::cases::miscounted;
 use super::control::control_kind;
 use super::expr::{is_database, second_statement};
 use super::library::{Method, Takes, asked, gives, is_asked, kinds_with, library};
@@ -33,7 +34,8 @@ use crate::syntax::ast::{
     self, Action, Aggregate, El, Expr, ExprKind, FUNCTION, Form, ItemKind, ModelKind, Param, Part, Path, Pattern,
     SType, Source, Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
 };
-use crate::syntax::show::{is_held, show_expr, show_type, show_written};
+use crate::syntax::show::{is_held, show_expr, show_tag, show_type, show_written};
+use crate::text::own_name;
 use crate::value::Value;
 use crate::value::number::{DIGITS, NUMBERS, Number, ROUNDINGS, Width, an};
 use crate::value::time::{Date, UNITS};
@@ -822,6 +824,13 @@ impl<'a> Checker<'a> {
                 self.unmarked(&field.ty, &format!("{} of {}", field.name, record.name));
             }
         }
+        for name in prog.enums.keys() {
+            for tag in &prog.enum_of(name).expect("an enum").tags {
+                for ty in &tag.holds {
+                    self.unmarked(ty, &format!("what {} holds", tag.name));
+                }
+            }
+        }
     }
 
     // A row and a shared value hold what was written into them, which is their own: `Replica[T]` is the kind of what an
@@ -995,11 +1004,11 @@ impl<'a> Checker<'a> {
 
     // A key of a map, and what a set holds, is a value equal or not to another whole.
     fn key_kind(&mut self, of: &Ty, span: &Span) {
-        if !of.is_key() {
+        if !self.is_key(of, &mut HashSet::new()) {
             self.err(
                 span,
                 format!("{} is not a key", show(of)),
-                Some("a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, an amount, Bytes, a tag, or a tuple of these".into()),
+                Some("a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, an amount, Bytes, or a tuple or a tag of these".into()),
             );
         }
     }
@@ -1116,6 +1125,40 @@ impl<'a> Checker<'a> {
         let of = message.map_or(record, |message| message.of.as_str());
         let found = prog.record(of)?.fields.iter().find(|field| field.name == name)?;
         Some(self.declared(&found.ty))
+    }
+
+    // The kinds a tag holds; none when no enum has it.
+    fn held_by(&mut self, tag: &str) -> Option<Vec<Ty>> {
+        let prog = self.prog;
+        let holds = &prog.enum_of(prog.tags.get(tag)?)?.tag(tag)?.holds;
+        Some(holds.iter().map(|ty| self.declared(ty)).collect())
+    }
+
+    // Whether a value of a kind may be a key of a map and in a set (`value::key`): what a tag holds is to be one too.
+    fn is_key(&mut self, of: &Ty, met: &mut HashSet<String>) -> bool {
+        match &of.kind {
+            TyKind::Any
+            | TyKind::Number(_)
+            | TyKind::Text
+            | TyKind::Bool
+            | TyKind::Id
+            | TyKind::Time
+            | TyKind::Duration
+            | TyKind::Date
+            | TyKind::Money(_)
+            | TyKind::Bytes
+            | TyKind::Tag(None) => true,
+            TyKind::Tuple(all) => all.iter().all(|of| self.is_key(of, met)),
+            TyKind::Tag(Some(name)) => {
+                let prog = self.prog;
+                let held = prog.enum_of(name).filter(|_| met.insert(name.clone()));
+                held.into_iter().flat_map(|one| &one.tags).flat_map(|tag| &tag.holds).all(|ty| {
+                    let of = self.declared(ty);
+                    self.is_key(&of, met)
+                })
+            }
+            _ => false,
+        }
     }
 
     // The rows a collection holds are what the program shows of it and writes into it. A collection whose rows nothing
@@ -2096,10 +2139,24 @@ impl<'a> Checker<'a> {
     }
 
     // `x is some(found)` names what x holds, for the rest of an `and` and for the block the condition guards.
-    fn bind_pattern(&self, cond: &'a Expr, scope: &mut Scope) {
+    fn bind_pattern(&mut self, cond: &'a Expr, scope: &mut Scope) {
         match &cond.kind {
+            ExprKind::Is { a, pattern: Pattern::Tag(tag, names) } => {
+                if names.is_empty() {
+                    return;
+                }
+                let Some(of) = self.types.get(&a.id) else { return };
+                let marks = all_marks(of);
+                // What is no tag of the enum holds nothing known, which was said where it is asked.
+                let is = matches!(&of.kind, TyKind::Opt(of) if matches!(of.kind, TyKind::Tag(_)))
+                    || matches!(of.kind, TyKind::Tag(_));
+                let held = if is { self.held_by(tag).unwrap_or_default() } else { Vec::new() };
+                for (at, name) in names.iter().enumerate().filter(|(_, name)| !name.is_empty()) {
+                    scope.set(name.clone(), held.get(at).map_or_else(Ty::any, |of| of.with_marks([&marks])));
+                }
+            }
             ExprKind::Is { a, pattern } => {
-                let Some(name) = pattern.named() else { return };
+                let Some(name) = pattern.named().next() else { return };
                 // The condition was read just before, and what it asks of with it.
                 let held = match (pattern, self.types.get(&a.id)) {
                     (Pattern::Held(_), Some(t)) => t.clone(),
@@ -2358,7 +2415,7 @@ impl<'a> Checker<'a> {
     // What a statement of a database takes as a parameter: a number, a text, a truth, an amount, an Id, a Time, a tag, or
     // an Option of one, which is NULL when it is none.
     fn sql_params(&mut self, params: &'a [Expr], scope: &mut Scope) {
-        fn takes(t: &Ty) -> bool {
+        fn takes(prog: &Program, t: &Ty) -> bool {
             match &t.kind {
                 TyKind::Any
                 | TyKind::Number(_)
@@ -2370,14 +2427,16 @@ impl<'a> Checker<'a> {
                 | TyKind::Duration
                 | TyKind::Date
                 | TyKind::Bytes
-                | TyKind::Tag(_) => true,
-                TyKind::Opt(of) => takes(of),
+                | TyKind::Tag(None) => true,
+                // One that holds values is no one value.
+                TyKind::Tag(Some(name)) => prog.is_plain(name),
+                TyKind::Opt(of) => takes(prog, of),
                 _ => false,
             }
         }
         for param in params {
             let t = self.expr(param, scope);
-            if !takes(&t) {
+            if !takes(self.prog, &t) {
                 self.err(
                     &param.span,
                     format!("a {} is not a parameter of a statement", show(&t)),
@@ -2531,7 +2590,7 @@ impl<'a> Checker<'a> {
     // shown field by field.
     fn shown(&mut self, e: &'a Expr, scope: &mut Scope) {
         let t = self.expr(e, scope);
-        match t.kind {
+        match &t.kind {
             TyKind::Opt(_) => self.err(
                 &e.span,
                 format!("{} may be missing, and a text shows a value", show(&t)),
@@ -2540,6 +2599,11 @@ impl<'a> Checker<'a> {
             TyKind::Result(..) => self.err(
                 &e.span,
                 format!("{} is one of two, and a text shows a value", show(&t)),
+                Some("match it, and show what each holds".into()),
+            ),
+            TyKind::Tag(Some(name)) if !self.prog.is_plain(name) => self.err(
+                &e.span,
+                format!("{name} may hold others, and a text shows a value"),
                 Some("match it, and show what each holds".into()),
             ),
             TyKind::List(_) | TyKind::Rec(_) | TyKind::Map(..) | TyKind::Set(_) | TyKind::Tuple(_) => {
@@ -2597,6 +2661,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::None => Ty::opt(Ty::any()),
             ExprKind::Some(value) => Ty::opt(self.expr(value, scope)),
+            ExprKind::Tag { name, args } => self.tag(e, name, args, scope),
             ExprKind::Ok(value) => Ty::result(self.expr(value, scope), Ty::any()),
             ExprKind::Err(value) => Ty::result(Ty::any(), self.expr(value, scope)),
             ExprKind::Try(value) => {
@@ -3044,8 +3109,12 @@ impl<'a> Checker<'a> {
                 return Ty::of(TyKind::Secret);
             }
         }
-        if let Some(tag) = prog.tags.get(n) {
-            return Ty::of(TyKind::Tag(Some(tag.clone())));
+        if let Some(of) = prog.tags.get(n) {
+            if let Some(tag) = prog.enum_of(of).and_then(|one| one.tag(n)).filter(|tag| !tag.holds.is_empty()) {
+                let (reason, _) = miscounted(n, 0, tag.holds.len()).expect("a tag that holds values");
+                self.err(&e.span, reason, Some(show_tag(tag)));
+            }
+            return Ty::of(TyKind::Tag(Some(of.clone())));
         }
         if n == "Id" {
             return Ty::any();
@@ -3314,10 +3383,8 @@ impl<'a> Checker<'a> {
             }
             return match &known.kind {
                 TyKind::Number(_) if (op == "<<" || op == ">>") && a.is_any() => Ty::any(),
-                // A number written beside what a fold carries, whose kind is not known yet, is of it.
-                TyKind::Number(_) if self.asks_what_goes_on() && is_literal(if a.is_any() { right } else { left }) => {
-                    Ty::any()
-                }
+                // A number written beside a value of a kind that is not known is of that kind.
+                TyKind::Number(_) if is_literal(if a.is_any() { right } else { left }) => Ty::any(),
                 TyKind::Number(_) | TyKind::Text | TyKind::Money(_) => known.clone(),
                 _ => Ty::any(),
             };
@@ -3676,11 +3743,11 @@ impl<'a> Checker<'a> {
         }
         let t = self.expr(row, scope);
         let Some(found) = found else { return boolean() };
-        let of = found.record.rsplit('.').next().unwrap_or(&found.record);
+        let of = own_name(&found.record);
         if !fits(&t, &id()) && t.kind != TyKind::Rec(found.record.clone()) {
             let mut lower = of.chars();
             let lower: String = lower.next().map(|c| c.to_lowercase().chain(lower).collect()).unwrap_or_default();
-            let short = relation.rsplit('.').next().unwrap_or(relation);
+            let short = own_name(relation);
             self.err(&row.span, format!("{lower}.{short} reads a {of} or its Id, and this is {}", show(&t)), None);
         }
         let Some(roles) = roles else { return boolean() };
@@ -3703,12 +3770,12 @@ impl<'a> Checker<'a> {
         };
         for name in roles {
             if prog.tags.get(name) != Some(&role.ty.name) {
-                let tags: Vec<String> = prog.enum_of(&role.ty.name).map(|one| one.tags.clone()).unwrap_or_default();
+                let tags = prog.enum_of(&role.ty.name).into_iter().flat_map(ast::Enum::names);
                 self.err_name(
                     &e.span,
                     format!("{name} is not a role of {}, which are the tags of {}", found.collection, role.ty.name),
                     name,
-                    tags.iter().map(String::as_str),
+                    tags,
                 );
             }
         }
@@ -3717,13 +3784,18 @@ impl<'a> Checker<'a> {
 
     fn is_test(&mut self, e: &'a Expr, a: &'a Expr, pattern: &Pattern, scope: &mut Scope) -> Ty {
         // Whether a field is there is asked of the row as it may be, in an `expect` too.
-        let asks = !matches!(pattern, Pattern::Tag(_)) && matches!(a.kind, ExprKind::Field { .. });
+        let asks = !matches!(pattern, Pattern::Tag(..)) && matches!(a.kind, ExprKind::Field { .. });
         let asserting = self.asserting;
         self.asserting = asserting && !asks;
         let subject = self.expr(a, scope);
         self.asserting = asserting;
-        if let Pattern::Tag(name) = pattern {
+        if let Pattern::Tag(name, names) = pattern {
             let of = self.prog.tags.get(name);
+            // A tag alone asks which it is, whatever it holds.
+            let holds = if names.is_empty() { None } else { self.held_by(name) };
+            if let Some((reason, help)) = holds.and_then(|holds| miscounted(name, names.len(), holds.len())) {
+                self.err(&e.span, reason, Some(format!("is {help}")));
+            }
             let inner = match &subject.kind {
                 TyKind::Opt(of) => of,
                 _ => &subject,
@@ -3742,7 +3814,7 @@ impl<'a> Checker<'a> {
             Pattern::Some(_) => ("some", "an Option", matches!(subject.kind, TyKind::Opt(_))),
             Pattern::Ok(_) => ("ok", "a Result", matches!(subject.kind, TyKind::Result(..))),
             Pattern::Err(_) => ("err", "a Result", matches!(subject.kind, TyKind::Result(..))),
-            Pattern::Tag(_) | Pattern::Held(_) => return boolean(),
+            Pattern::Tag(..) | Pattern::Held(_) => return boolean(),
         };
         if !fit && !subject.is_any() {
             self.err(&e.span, format!("`is {word}` asks of {holder}, found {}", show(&subject)), None);
@@ -3753,12 +3825,7 @@ impl<'a> Checker<'a> {
     // What is wrong with the cases of a `match` over a value of a kind, said. Whether they are its cases.
     fn cases(&mut self, of: &Ty, cases: &[ast::Case], span: &Span) -> bool {
         let prog = self.prog;
-        let unfit = cases.iter().find_map(|case| {
-            super::cases::unfit(&case.shape, of, &mut |record, field| {
-                let known = prog.record(record)?.fields.iter().any(|one| one.name == field);
-                known.then(|| self.field_type(record, field).unwrap_or_else(Ty::any))
-            })
-        });
+        let unfit = cases.iter().find_map(|case| super::cases::unfit(&case.shape, of, self));
         let fit = unfit.is_none();
         let wrong = match unfit {
             Some(one) => vec![one],
@@ -3768,6 +3835,32 @@ impl<'a> Checker<'a> {
             self.err(at.as_ref().unwrap_or(span), reason, help);
         }
         fit
+    }
+
+    // `Rect(3.0, 4.0)`: a tag with a value of each kind it holds. It holds what they came from, so it is a person's, or a
+    // copy, when one of them is.
+    fn tag(&mut self, e: &'a Expr, name: &str, args: &'a [Expr], scope: &mut Scope) -> Ty {
+        let prog = self.prog;
+        let of = prog.tags.get(name).expect("a tag, as the linker found it");
+        let holds = self.held_by(name).unwrap_or_default();
+        let mut marks = Marks::default();
+        for (at, arg) in args.iter().enumerate() {
+            let got = self.expr(arg, scope);
+            let Some(want) = holds.get(at) else { continue };
+            let got = self.settle(arg, got, want);
+            if !fits(&got, want) {
+                let message = format!("{name} holds {}, found {}", show(want), show(&got));
+                self.err(&arg.span, message, turned(&got, want));
+            }
+            marks.add(&all_marks(&got));
+        }
+        // One that holds nothing is a name, and is not called.
+        let said = if holds.is_empty() { 1 } else { args.len() };
+        if let Some((reason, _)) = miscounted(name, said, holds.len()) {
+            let tag = prog.enum_of(of).and_then(|one| one.tag(name)).expect("a tag of its enum");
+            self.err(&e.span, reason, Some(show_tag(tag)));
+        }
+        Ty { kind: TyKind::Tag(Some(of.clone())), marks }
     }
 
     // What `value?` gives: what an Option or a Result holds. When it holds none, the pure or the effect it is in ends
@@ -3995,23 +4088,8 @@ impl<'a> Checker<'a> {
 /// Whether a value of this kind holds a personal field somewhere inside it.
 #[must_use]
 pub fn carries_personal(prog: &Program, ty: &Ty) -> bool {
-    fn record_carries(prog: &Program, name: &str, seen: &mut HashSet<String>) -> bool {
-        if !seen.insert(name.to_string()) {
-            return false;
-        }
-        let Some(record) = prog.record(name) else { return false };
-        record.fields.iter().any(|field| field.personal.is_some() || type_carries(prog, &field.ty, seen))
-    }
-    fn type_carries(prog: &Program, ty: &SType, seen: &mut HashSet<String>) -> bool {
-        if prog.records.contains(&ty.name) && record_carries(prog, &ty.name, seen) {
-            return true;
-        }
-        ty.args.iter().any(|arg| type_carries(prog, arg, seen))
-    }
-    match &ty.kind {
-        TyKind::Rec(name) => record_carries(prog, name, &mut HashSet::new()),
-        _ => ty.holds().into_iter().any(|of| carries_personal(prog, of)),
-    }
+    let personal = |name| prog.record(name).is_some_and(|one| one.fields.iter().any(|field| field.personal.is_some()));
+    prog.reached_by(ty).into_iter().any(personal)
 }
 
 // ---- methods, and what is outside the program
@@ -4091,11 +4169,13 @@ impl<'a> Checker<'a> {
             return;
         }
         let prog = self.prog;
-        if Number::of(&kind.name).is_some()
-            || COLUMN_KINDS.contains(&kind.name.as_str())
-            || kind.name == "Zoned"
-            || prog.enums.contains(&kind.name)
-        {
+        if Number::of(&kind.name).is_some() || COLUMN_KINDS.contains(&kind.name.as_str()) || kind.name == "Zoned" {
+            return;
+        }
+        if prog.enums.contains(&kind.name) {
+            if seen.insert(kind.name.clone()) {
+                prog.parts_of(&kind.name).for_each(|held| self.answer_kind(held, seen));
+            }
             return;
         }
         let Some(record) = prog.record(&kind.name) else {
@@ -4121,7 +4201,7 @@ impl<'a> Checker<'a> {
             if ty.name == "Option" {
                 return ty.args.first().is_some_and(|arg| arg.name != "Option" && column(prog, arg));
             }
-            Number::of(&ty.name).is_some() || COLUMN_KINDS.contains(&ty.name.as_str()) || prog.enums.contains(&ty.name)
+            Number::of(&ty.name).is_some() || COLUMN_KINDS.contains(&ty.name.as_str()) || prog.is_plain(&ty.name)
         }
         let prog = self.prog;
         let Some(record) = prog.record(&kind.name) else {
@@ -4607,7 +4687,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let name = &param.ty.name;
-            if Number::of(name).is_some() || ADDRESS_KINDS.contains(&name.as_str()) || self.prog.enums.contains(name) {
+            if Number::of(name).is_some() || ADDRESS_KINDS.contains(&name.as_str()) || self.prog.is_plain(name) {
                 continue;
             }
             self.err(
@@ -5037,6 +5117,25 @@ enum Before {
     First,
     Made(Ordered<Ty>),
     Mistaken,
+}
+
+// What the program's kinds are made of, for the cases of a `match`.
+impl super::cases::Kinds for Checker<'_> {
+    fn field(&mut self, record: &str, name: &str) -> Option<Ty> {
+        let known = self.prog.record(record)?.fields.iter().any(|one| one.name == name);
+        known.then(|| self.field_type(record, name).unwrap_or_else(Ty::any))
+    }
+
+    fn held(&mut self, tag: &str) -> Option<Vec<Ty>> {
+        self.held_by(tag)
+    }
+}
+
+// What a value of a kind came from, with what each it holds came from.
+fn all_marks(t: &Ty) -> Marks {
+    let mut out = t.marks.clone();
+    t.holds().into_iter().for_each(|of| out.add(&all_marks(of)));
+    out
 }
 
 // Whether a kind is open anywhere in it: itself, or what a list or an Option holds.

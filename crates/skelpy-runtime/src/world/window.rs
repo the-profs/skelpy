@@ -49,9 +49,8 @@ fn read_part(prog: &Program, ty: &SType, part: &str) -> Option<Value> {
         name if let Some(kind) = Number::of(name) => kind.parse(part),
         name => {
             // A tag of the enum, by the name it is shown with.
-            let kind = prog.enum_of(name)?;
-            let tag = kind.tags.iter().find(|tag| tag.rsplit_once('.').map_or(tag.as_str(), |(_, own)| own) == part)?;
-            Some(Value::Tag(tag.as_str().into()))
+            let tag = prog.enum_of(name)?.own_tag(part)?;
+            tag.holds.is_empty().then(|| Value::Tag(tag.name.as_str().into()))
         }
     }
 }

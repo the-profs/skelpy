@@ -177,7 +177,7 @@ pub(crate) enum AroundCode {
     /// Each item of a list.
     Items { item: Arc<str>, list: usize },
     /// What a condition found.
-    Found { name: Arc<str>, cond: usize },
+    Found { name: Arc<str>, cond: usize, at: usize },
 }
 
 /// Whether something holds of a draw, or of one whose rows its arguments read.
@@ -348,7 +348,7 @@ fn flow_code(prog: &Program, code: &mut Code, decl: &ast::Flow) -> FlowCode {
             {
                 ty = arg;
             }
-            prog.enum_of(&ty.name).map(|kind| kind.tags.clone())
+            prog.enum_of(&ty.name).map(|kind| kind.names().map(str::to_string).collect())
         })
         .unwrap_or_default();
     FlowCode {
@@ -393,7 +393,9 @@ fn draw_code(
             Around::Found { name, cond } => {
                 names.extend(free_names(cond, &none));
                 by_pures.extend(read_by_pures(prog, cond));
-                AroundCode::Found { name: (*name).into(), cond: code.add_bound(cond, &[]) }
+                let cond = code.add_bound(cond, &[]);
+                let at = code.binds(cond).iter().position(|bound| bound == name).expect("a name the condition binds");
+                AroundCode::Found { name: (*name).into(), cond, at }
             }
         })
         .collect();
@@ -546,12 +548,12 @@ pub(crate) fn given(r: &mut Reader, draws: &[DrawCode], at: usize, env: &Env) ->
                 AroundCode::Items { item, list } => {
                     (item, r.run(*list, Vec::new(), &Scope { c, env, over: &place })?.items().clone())
                 }
-                AroundCode::Found { name, cond } => {
+                AroundCode::Found { name, cond, at } => {
                     let mut binds = Vec::new();
                     let names = Scope { c, env, over: &place };
                     let mut hooks = WindowHooks { prog: r.prog, left: &mut r.left };
                     r.machine.run_bound(&c.window.code, *cond, [], &mut hooks, &names, &mut binds)?;
-                    (name, binds.into_iter().take(1).collect())
+                    (name, binds.into_iter().skip(*at).take(1).collect())
                 }
             };
             for row in rows.iter() {

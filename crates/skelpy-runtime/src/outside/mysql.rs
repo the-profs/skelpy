@@ -8,6 +8,7 @@ use super::Written;
 use super::rows::Cell;
 use super::tls::{Mode, NOT_OFFERED, Stream, Tls, seal};
 use super::wire::{Address, Reader, dial};
+use skelpy_core::text::own_name;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
 use skelpy_core::value::number::Number;
@@ -184,7 +185,7 @@ pub fn param(value: &Value) -> Result<Param, String> {
         Value::Id(bytes) => Param::Bytes(bytes.to_vec()),
         Value::Bytes(bytes) => Param::Bytes(bytes.to_vec()),
         Value::Date(day) => Param::Date(*day),
-        Value::Tag(name) => Param::Text(name.rsplit('.').next().unwrap_or(name).to_string()),
+        Value::Tag(name) => Param::Text(own_name(name).to_string()),
         Value::None => Param::Null,
         Value::Some(inner) => param(inner)?,
         other => return Err(format!("a {} is not a parameter of a query", super::rows::value_kind(other))),

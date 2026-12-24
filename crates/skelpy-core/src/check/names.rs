@@ -234,7 +234,7 @@ fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
         match &item.kind {
             ItemKind::Enum(e) => {
                 for tag in &e.tags {
-                    add(names, tag, "tag", &item.span)?;
+                    add(names, &tag.name, "tag", &tag.span)?;
                 }
             }
             ItemKind::Record(record) => {
@@ -474,10 +474,7 @@ impl Scoped<'_, '_> {
                 self.expr(a)?;
                 // What a pattern names lasts for the rest of the `and` or the block it guards, so it is checked
                 // against what can be seen and is not kept: two tests in a row may name the same thing.
-                if let Some(name) = pattern.named() {
-                    self.make(name, &e.span, "name", false, false)?;
-                }
-                Ok(())
+                pattern.named().try_for_each(|name| self.make(name, &e.span, "name", false, false))
             }
             ExprKind::Name(name) if written_name(name) == NO_NAME => fail_help(
                 &e.span,

@@ -31,6 +31,7 @@ use crate::eval::{NoHooks, NoNames, Stop, places, places_of};
 use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SType, SheetRole, Stmt, StmtKind, TUPLE, Ui, UiKind};
 use crate::syntax::parser::parse;
 use crate::syntax::show::{held_name, show_expr};
+use crate::text::own_name;
 use crate::value::time::write_duration;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -304,7 +305,7 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
             Err(err) => found.push(err),
         }
     }
-    found.attempt(check_records(&prog));
+    found.attempt(check_made(&prog));
     found.attempt(check_shapes(&prog));
     found.attempt(check_secrets(&prog));
     found.settle()?;
@@ -385,11 +386,11 @@ fn check_was(prog: &mut Program) -> Result<()> {
             .or_else(|| prog.renames.get(name).cloned())
     };
     for item in &prog.items {
-        let (name, was, tags) = match &item.kind {
+        let (name, was, held) = match &item.kind {
             ItemKind::Shared(one) => (&one.name, &one.was, None),
             ItemKind::Effect(one) => (&one.name, &one.was, None),
             ItemKind::Record(one) => (&one.name, &one.was, None),
-            ItemKind::Enum(one) => (&one.name, &one.was, Some(&one.tags)),
+            ItemKind::Enum(one) => (&one.name, &one.was, Some(one)),
             ItemKind::Secret(one) => (&one.name, &one.was, None),
             ItemKind::Gate(one) => (&one.name, &one.was, None),
             ItemKind::Screen(one) => (&one.name, &one.was, None),
@@ -421,13 +422,12 @@ fn check_was(prog: &mut Program) -> Result<()> {
             renames.push((old.name.clone(), name.clone()));
             // An enum's tags were named by the module the enum was in: `Status was shop.Status` read `shop.Open` as its
             // `Open`.
-            if let Some(tags) = tags {
+            if let Some(held) = held {
                 let before = old.name.rfind('.').map_or("", |at| &old.name[..=at]);
-                for tag in tags {
-                    let own = tag.rsplit('.').next().unwrap_or(tag);
-                    let was_tag = format!("{before}{own}");
-                    if was_tag != *tag && !current.contains(&was_tag) && known(&renames, prog, &was_tag).is_none() {
-                        renames.push((was_tag, tag.clone()));
+                for tag in held.names() {
+                    let was_tag = format!("{before}{}", own_name(tag));
+                    if was_tag != tag && !current.contains(&was_tag) && known(&renames, prog, &was_tag).is_none() {
+                        renames.push((was_tag, tag.to_string()));
                     }
                 }
             }
@@ -657,15 +657,15 @@ fn index_items(items: Vec<Item>) -> Result<Program> {
             ItemKind::Flow(one) => prog.flows.insert(one.name.clone(), at),
             ItemKind::Enum(one) => {
                 prog.enums.insert(one.name.clone(), at);
-                for tag in &one.tags {
-                    let own = tag.rsplit('.').next().unwrap_or(tag);
+                for ast::Tag { name: tag, span, .. } in &one.tags {
+                    let own = own_name(tag);
                     let capital = own.chars().next().is_some_and(|c| c.is_ascii_uppercase())
                         && own.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
                     if !capital {
-                        return fail(&item.span, format!("tag {tag} must be CapitalCase"));
+                        return fail(span, format!("tag {tag} must be CapitalCase"));
                     }
                     if prog.tags.contains(tag) {
-                        return fail(&item.span, format!("tag {tag} is already declared"));
+                        return fail(span, format!("tag {tag} is already declared"));
                     }
                     prog.tags.insert(tag.clone(), one.name.clone());
                 }
@@ -684,16 +684,36 @@ fn index_items(items: Vec<Item>) -> Result<Program> {
     Ok(prog)
 }
 
-// A record holds each record its fields name directly, and a value of it has to hold one of each. So a record that
-// holds itself, by itself or through others, can never be made. A tuple holds one of each of its kinds too; a `List`,
-// a `Map`, or an `Option` may be empty, and ends the chain.
-fn check_records(prog: &Program) -> Result<()> {
-    fn held<'p>(ty: &'p SType, out: &mut Vec<&'p SType>) {
-        if ty.name == TUPLE {
-            ty.args.iter().for_each(|ty| held(ty, out));
-        } else {
-            out.push(ty);
+// A value of a record has one of each of its fields in it, and a value of an enum all that one of its tags holds. So a
+// record that holds itself, by itself or through others, can never be made, and neither can an enum whose every tag
+// holds one of it. A tuple has one of each of its kinds too, and a `Result` one of its two; a `List`, a `Map`, or an
+// `Option` may be empty, and ends the chain.
+fn check_made(prog: &Program) -> Result<()> {
+    // The declared kinds a value of a kind needs one of, and none of which can be made as far as is known.
+    fn needs<'p>(prog: &Program, ty: &'p SType, made: &HashSet<&str>, out: &mut Vec<&'p SType>) {
+        match ty.name.as_str() {
+            TUPLE => ty.args.iter().for_each(|ty| needs(prog, ty, made, out)),
+            "Result" => {
+                let mut each = ty.args.iter().map(|ty| {
+                    let mut held = Vec::new();
+                    needs(prog, ty, made, &mut held);
+                    held
+                });
+                let (done, not) = (each.next().unwrap_or_default(), each.next().unwrap_or_default());
+                if !done.is_empty() && !not.is_empty() {
+                    out.extend(done);
+                    out.extend(not);
+                }
+            }
+            name if made.contains(name) => {}
+            name if prog.records.contains(name) || prog.enums.contains(name) => out.push(ty),
+            _ => {}
         }
+    }
+    fn of<'p>(prog: &'p Program, name: &str, made: &HashSet<&str>) -> Vec<&'p SType> {
+        let mut out = Vec::new();
+        prog.parts_of(name).for_each(|ty| needs(prog, ty, made, &mut out));
+        out
     }
     fn walk(
         prog: &Program,
@@ -702,12 +722,9 @@ fn check_records(prog: &Program) -> Result<()> {
         at: &Span,
         path: &mut Vec<String>,
         seen: &mut HashSet<String>,
+        made: &HashSet<&str>,
     ) -> Result<()> {
-        let mut holds: Vec<&SType> = Vec::new();
-        for field in prog.record(name).iter().flat_map(|record| &record.fields) {
-            held(&field.ty, &mut holds);
-        }
-        for ty in holds.into_iter().filter(|ty| prog.records.contains(&ty.name)) {
+        for ty in of(prog, name, made) {
             let next = &ty.name;
             if next == top {
                 let mut chain = path.clone();
@@ -717,24 +734,47 @@ fn check_records(prog: &Program) -> Result<()> {
                 } else {
                     (at, format!("{top} contains itself: {}", chain.join(" -> ")))
                 };
-                return fail_help(
-                    span,
-                    reason,
-                    "make one of the fields an Option or a List, or keep the Id of the other row",
-                );
+                let help = if prog.enums.contains(top) {
+                    "give it a tag that holds none of it, or hold an Option or a List of it"
+                } else {
+                    "make one of the fields an Option or a List, or keep the Id of the other row"
+                };
+                return fail_help(span, reason, help);
             }
             if !seen.insert(next.clone()) {
                 continue;
             }
             path.push(next.clone());
             let inner = if path.len() == 2 { &ty.span } else { at };
-            walk(prog, top, next, inner, path, seen)?;
+            walk(prog, top, next, inner, path, seen, made)?;
             path.pop();
         }
         Ok(())
     }
-    for (name, at) in prog.records.iter() {
-        walk(prog, name, name, prog.span(*at), &mut vec![name.to_string()], &mut HashSet::new())?;
+    let all: Vec<(&str, usize)> = prog.records.iter().chain(prog.enums.iter()).map(|(name, at)| (name, *at)).collect();
+    let mut made: HashSet<&str> = HashSet::new();
+    loop {
+        let known = made.len();
+        for (name, _) in &all {
+            let one = prog.enum_of(name);
+            let can = one.is_none() && of(prog, name, &made).is_empty()
+                || one.is_some_and(|one| {
+                    one.tags.iter().any(|tag| {
+                        let mut held = Vec::new();
+                        tag.holds.iter().for_each(|ty| needs(prog, ty, &made, &mut held));
+                        held.is_empty()
+                    })
+                });
+            if can {
+                made.insert(name);
+            }
+        }
+        if made.len() == known {
+            break;
+        }
+    }
+    for (name, at) in all.into_iter().filter(|(name, _)| !made.contains(name)) {
+        walk(prog, name, name, prog.span(at), &mut vec![name.to_string()], &mut HashSet::new(), &made)?;
     }
     Ok(())
 }
@@ -923,15 +963,14 @@ fn check_effects(prog: &Program) -> Result<()> {
             return fail(span, format!("effect {name} touches {}", shown.join(" and ")));
         }
         if let Some((missing, at)) = found.missing.first() {
-            let err = CompileError::new(at.clone(), format!("effect {name} must lock {missing}"));
-            let relation = prog.relations.values().any(|one| one.collection == *missing);
-            return Err(if relation {
-                err.help(format!(
-                    "a relation's rows are read whole, as a count reads them: effect {name}(...) locks {missing}"
-                ))
+            let locks: Vec<&str> = effect.locks.iter().map(String::as_str).chain([missing.as_str()]).collect();
+            let write = format!("effect {name}(...) locks {}", locks.join(", "));
+            let help = if prog.relations.values().any(|one| one.collection == *missing) {
+                format!("a relation's rows are read whole, as a count reads them: {write}")
             } else {
-                err
-            });
+                write
+            };
+            return fail_help(at, format!("effect {name} must lock {missing}"), help);
         }
         check_crossings(effect, prog)?;
     }

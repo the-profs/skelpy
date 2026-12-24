@@ -7,7 +7,7 @@ use super::through::picks;
 use super::types::{Ty, TyKind};
 use super::walk::{children, each_stmt, free_names, mentions_field, walk_expr, walk_stmts};
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
-use crate::syntax::ast::{self, Aggregate, Bound, Expr, ExprKind, SType, Stmt, StmtKind};
+use crate::syntax::ast::{self, Aggregate, Bound, Expr, ExprKind, Stmt, StmtKind};
 use crate::syntax::show::show_expr;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -175,7 +175,8 @@ fn of_many(prog: &Program, item: &str, parts: &[&Expr]) -> Result<()> {
 fn tests_no_one<'a>(prog: &'a Program, parts: &[&'a Expr], read: &mut BTreeSet<String>) -> Result<()> {
     let kind = |e: &Expr| prog.types.get(&e.id);
     let is_id = |e: &Expr| kind(e).is_some_and(holds_id);
-    let names_one = |e: &Expr| kind(e).is_some_and(|ty| holds_id(ty) || holds_row(prog, ty));
+    // A row, or a tag, that has one in it.
+    let names_one = |e: &Expr| kind(e).is_some_and(|ty| holds_id(ty) || prog.reached_by(ty).contains(&"Id"));
     let mut found: Option<(&Expr, &Expr)> = None;
     let mut called = Vec::new();
     let looked_up = LookedUp::new(prog, parts, &Rc::default());
@@ -227,21 +228,6 @@ fn tests_no_one<'a>(prog: &'a Program, parts: &[&'a Expr], read: &mut BTreeSet<S
 
 fn holds_id(ty: &Ty) -> bool {
     ty.kind == TyKind::Id || ty.holds().into_iter().any(holds_id)
-}
-
-// Whether a value of a kind holds a record with an `Id` in it.
-fn holds_row(prog: &Program, ty: &Ty) -> bool {
-    fn record_holds(prog: &Program, name: &str, seen: &mut BTreeSet<String>) -> bool {
-        let Some(record) = prog.record(name).filter(|_| seen.insert(name.to_string())) else { return false };
-        record.fields.iter().any(|field| type_holds(prog, &field.ty, seen))
-    }
-    fn type_holds(prog: &Program, ty: &SType, seen: &mut BTreeSet<String>) -> bool {
-        ty.name == "Id" || record_holds(prog, &ty.name, seen) || ty.args.iter().any(|arg| type_holds(prog, arg, seen))
-    }
-    match &ty.kind {
-        TyKind::Rec(name) => record_holds(prog, name, &mut BTreeSet::new()),
-        _ => ty.holds().into_iter().any(|of| holds_row(prog, of)),
-    }
 }
 
 // The rows that a body finds by an `Id`, `bosses[p.id]`.
@@ -300,7 +286,7 @@ impl<'a> LookedUp<'a> {
                 }
                 ExprKind::Field { a, .. } | ExprKind::Index { a, .. } => a,
                 ExprKind::Method { recv, .. } => recv,
-                ExprKind::Is { a, pattern } if pattern.named().is_some_and(|name| names.contains(name.as_str())) => a,
+                ExprKind::Is { a, pattern } if pattern.named().any(|name| names.contains(name.as_str())) => a,
                 _ => return,
             };
             if out.by(row).is_some() {

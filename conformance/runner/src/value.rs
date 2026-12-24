@@ -62,6 +62,8 @@ pub enum Value {
     Rec(Option<(String, i64)>, Vec<(String, Value)>),
     /// A tag.
     Tag(String),
+    /// A tag with the values it holds.
+    Held(String, Vec<Value>),
     /// `some` of a value.
     Some(Box<Value>),
     /// `ok` of a value.
@@ -87,7 +89,7 @@ impl Value {
         }
     }
 
-    /// Whether the value is of a kind that only a log of format 6 holds, bytes 17 to 29, or holds one.
+    /// Whether the value is of a kind that only a log of format 6 holds, bytes 17 to 30, or holds one.
     pub fn has_newer_kinds(&self) -> bool {
         match self {
             Value::Fixed(..)
@@ -101,6 +103,7 @@ impl Value {
             | Value::Tuple(_)
             | Value::Map(_)
             | Value::Set(_)
+            | Value::Held(..)
             | Value::Ok(_)
             | Value::Err(_) => true,
             Value::List(items) => items.iter().any(Value::has_newer_kinds),
@@ -131,6 +134,7 @@ impl Value {
             Value::Id(_) => 6,
             Value::Money(..) => 7,
             Value::Tag(_) => 8,
+            Value::Held(_, held) if held.iter().all(|item| item.rank().is_some()) => 8,
             Value::Time(_) => 9,
             Value::Duration(_) => 10,
             Value::Date(_) => 11,
@@ -160,12 +164,11 @@ impl Value {
             (Value::Money(a, currency), Value::Money(b, other)) => currency.cmp(other).then(a.cmp(b)),
             (Value::Date(a), Value::Date(b)) => a.cmp(b),
             (Value::Bytes(a), Value::Bytes(b)) => a.cmp(b),
-            (Value::Tuple(a), Value::Tuple(b)) => a
-                .iter()
-                .zip(b)
-                .map(|(a, b)| a.key_order(b))
-                .find(|order| order.is_ne())
-                .unwrap_or_else(|| a.len().cmp(&b.len())),
+            (Value::Tuple(a), Value::Tuple(b)) => each_order(a, b),
+            // A tag by its name, and then by what it holds, which is less than any of it when it holds nothing.
+            (Value::Tag(name), Value::Held(other, _)) => units(name, other).then(Ordering::Less),
+            (Value::Held(name, _), Value::Tag(other)) => units(name, other).then(Ordering::Greater),
+            (Value::Held(name, a), Value::Held(other, b)) => units(name, other).then_with(|| each_order(a, b)),
             _ => self.rank().cmp(&other.rank()),
         }
     }
@@ -248,6 +251,7 @@ impl Value {
             Value::Tag(name) => {
                 let _ = write!(out, ".{name}");
             }
+            Value::Held(name, held) => many(out, &format!(".{name}("), held, ')', Value::write),
             Value::Some(value) | Value::Ok(value) | Value::Err(value) => {
                 out.push_str(match self {
                     Value::Some(_) => "some(",
@@ -280,6 +284,12 @@ impl Value {
             }
         }
     }
+}
+
+// The order of two lists of keys: of the first that differ, and else the shorter first.
+fn each_order(a: &[Value], b: &[Value]) -> Ordering {
+    let differ = a.iter().zip(b).map(|(a, b)| a.key_order(b)).find(|order| order.is_ne());
+    differ.unwrap_or_else(|| a.len().cmp(&b.len()))
 }
 
 // What is held between two brackets, each written by `item`, after `, ` but the first.
@@ -510,6 +520,14 @@ impl Reader<'_> {
             9 => Value::Some(Box::new(self.value()?)),
             28 => Value::Ok(Box::new(self.value()?)),
             29 => Value::Err(Box::new(self.value()?)),
+            30 => {
+                let name = self.text()?;
+                let n = self.count()?;
+                if n == 0 {
+                    return Err(NotAValue(format!("the tag {name} with nothing it holds, which is a tag alone")));
+                }
+                Value::Held(name, (0..n).map(|_| self.value()).collect::<Result<_, _>>()?)
+            }
             10 | 15 => {
                 let until = if kind == 15 { Some(self.i64()?) } else { None };
                 let owner = self.value()?;
@@ -798,9 +816,20 @@ impl Writer<'_> {
             }
             '.' => {
                 self.at += 1;
-                let name = self.name()?;
-                self.out.push(8);
+                // A tag of a module is named with it, `.shapes.Circle`.
+                let mut name = self.name()?;
+                while self.rest().starts_with('.') {
+                    self.at += 1;
+                    name = format!("{name}.{}", self.name()?);
+                }
+                // What it holds is written against its name, `.Circle(2)`.
+                let holds = self.rest().starts_with('(');
+                self.out.push(if holds { 30 } else { 8 });
                 self.put_text(&name);
+                if holds {
+                    self.at += 1;
+                    self.items(')', Self::value)?;
+                }
             }
             _ => self.word()?,
         }

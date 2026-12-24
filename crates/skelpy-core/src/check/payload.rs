@@ -3,7 +3,7 @@
 
 use super::expr::makes_id;
 use super::program::Program;
-use super::types::{Ty, TyKind};
+use super::types::Ty;
 use super::walk::{any_stmt, children, each_stmt, inner_blocks, values_of};
 use crate::errors::{Result, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, Stmt, StmtKind};
@@ -30,11 +30,8 @@ pub fn check_payload(prog: &Program, effect: &ast::Effect) -> Result<()> {
 
 // What an expression gives holds no record; what is said is the part of it that does.
 fn carries_none(prog: &Program, e: &Expr) -> Result<()> {
-    fn holds(prog: &Program, ty: &Ty) -> bool {
-        matches!(&ty.kind, TyKind::Rec(name) if prog.records.contains(name))
-            || ty.holds().into_iter().any(|of| holds(prog, of))
-    }
-    if !prog.types.get(&e.id).is_some_and(|ty| holds(prog, ty)) {
+    let holds = |ty: &Ty| prog.reached_by(ty).into_iter().any(|name| prog.records.contains(name));
+    if !prog.types.get(&e.id).is_some_and(holds) {
         return Ok(());
     }
     let parts: Vec<&Expr> = match &e.kind {
@@ -42,7 +39,13 @@ fn carries_none(prog: &Program, e: &Expr) -> Result<()> {
         ExprKind::Block(lines) => values_of(lines),
         ExprKind::If { then, els, .. } => vec![then, els],
         ExprKind::Match(one) => vec![&one.body],
-        ExprKind::List(_) | ExprKind::Tuple(_) | ExprKind::Entries(_) | ExprKind::Some(_) => children(e),
+        ExprKind::List(_)
+        | ExprKind::Tuple(_)
+        | ExprKind::Entries(_)
+        | ExprKind::Some(_)
+        | ExprKind::Ok(_)
+        | ExprKind::Err(_)
+        | ExprKind::Tag { .. } => children(e),
         _ => Vec::new(),
     };
     parts.into_iter().try_for_each(|part| carries_none(prog, part))?;

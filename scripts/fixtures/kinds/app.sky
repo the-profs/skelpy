@@ -1,0 +1,52 @@
+// The program of scripts/kinds.ts: kinds of the program's own that the window works with as the server does, an enum
+// whose tags hold values, made in the window, sent to an effect, kept in a row, matched on a screen, and a key of a map.
+export enum Shape { Circle(Float), Rect(Float, Float), Dot }
+
+record Drawn {
+  id: Id
+  name: Text
+  shape: Shape
+}
+
+export view Row(Drawn) {
+  allow anyone
+  id
+  name
+  shape
+}
+
+shared drawings: List[Drawn] = []
+export shared last: Shape = Dot
+export shared times: Map[Shape, Int] = [:]
+
+export flow all(drawings) as Row limit 40 sort name
+
+export pure area(shape: Shape) -> Float {
+  match shape {
+    Circle(r) -> r * r * 3
+    Rect(width, height) -> width * height
+    Dot -> 0
+  }
+}
+
+export pure turned(shape: Shape) -> Shape {
+  match shape {
+    Rect(width, height) -> Rect(height, width)
+    _ -> shape
+  }
+}
+
+export effect draw(name: Text, shape: Shape) {
+  allow anyone
+  let id = Id.new()
+  drawings[id] <- Drawn { id: id, name: name, shape: shape }
+  last <- shape
+  times[shape] <- (if times[shape] is some(n) { n } else { 0 }) + 1
+}
+
+export effect turn(id: Id) {
+  allow anyone
+  if drawings[id] is some(one) {
+    drawings[id].shape <- turned(one.shape)
+  }
+}

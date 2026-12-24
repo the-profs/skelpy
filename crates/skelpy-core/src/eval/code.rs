@@ -70,6 +70,9 @@ pub(crate) enum Op {
     Related { dst: u16, at: u32, first: u16 },
     /// `some(value)`.
     Some { dst: u16, src: Src },
+    /// A tag with the values in places one after another, which it holds; `nests` when one of them may hold another of
+    /// its enum, however far in, so that how deep it nests is the program's to say as it runs.
+    Held { dst: u16, tag: u32, first: u16, n: u16, nests: bool },
     /// `ok(value)`.
     Ok { dst: u16, src: Src },
     /// `err(value)`.
@@ -82,6 +85,9 @@ pub(crate) enum Op {
     BindSome { dst: u16, src: Src, to: u32 },
     /// The mistake a value that is err holds, to a place; on at `to` when it is not.
     BindErr { dst: u16, src: Src, to: u32 },
+    /// What a value of a tag holds, to places one after another; on at `to` when it is of another, with the value where
+    /// it was.
+    BindHeld { src: Src, at: u32, first: u16, to: u32 },
     /// What a list or a map has at a key, to a place; on at `to` when it has nothing there: `rows[id] is some(row)`,
     /// which makes no `Option`.
     BindAt { dst: u16, held: Src, key: Src, to: u32 },
@@ -269,6 +275,12 @@ pub(crate) struct RecordCode {
     pub(crate) nests: bool,
 }
 
+/// A tag whose values a condition names: its name, and how many it holds.
+pub(crate) struct HeldCode {
+    pub(crate) tag: u32,
+    pub(crate) n: u16,
+}
+
 /// A query: its SQL, and what its rows are read as.
 pub(crate) struct QueryCode {
     pub(crate) sql: u32,
@@ -307,13 +319,15 @@ pub struct Code {
     pub(super) messages: HashSet<String>,
     // The tags of the program, which are read as the constants they are; none when they are not known.
     pub(super) tags: HashSet<String>,
-    // The kinds of record whose rows may hold others of their kind; none when they are not known, and any may.
+    // The kinds of record whose rows may hold others of their kind, and the tags that may hold others of their enum;
+    // none when they are not known, and any may.
     nests: Option<HashSet<String>>,
     pub(crate) fields: Vec<FieldCode>,
     pub(crate) interps: Vec<Vec<Piece>>,
     pub(crate) phrases: Vec<PhraseCode>,
     pub(crate) relations: Vec<RelationCode>,
     pub(crate) records: Vec<RecordCode>,
+    pub(crate) helds: Vec<HeldCode>,
     pub(crate) sites: Vec<Site>,
     pub(crate) totals: Vec<Totalled>,
     pub(crate) queries: Vec<QueryCode>,
@@ -336,7 +350,7 @@ impl Code {
                 .map(|pure| (pure.name.as_str(), pure.params.iter().map(|p| p.name.as_str()).collect(), &pure.body)),
             prog.messages.keys().map(str::to_string).collect(),
             prog.tags.keys().map(str::to_string).collect(),
-            Some(prog.records.keys().filter(|name| holds_its_kind(prog, name)).map(str::to_string).collect()),
+            Some(nesting(prog)),
         )
     }
 
@@ -375,6 +389,7 @@ impl Code {
             phrases: Vec::new(),
             relations: Vec::new(),
             records: Vec::new(),
+            helds: Vec::new(),
             sites: Vec::new(),
             totals: Vec::new(),
             queries: Vec::new(),
@@ -439,9 +454,9 @@ impl Code {
         self.funcs.len() - 1
     }
 
-    // Whether a record of a kind may hold another of it.
-    pub(super) fn nests(&self, record: &str) -> bool {
-        self.nests.as_ref().is_none_or(|kinds| kinds.contains(record))
+    // Whether a record of a kind may hold another of it, or a tag another of its enum.
+    pub(super) fn nests(&self, name: &str) -> bool {
+        self.nests.as_ref().is_none_or(|names| names.contains(name))
     }
 
     pub(super) fn str(&mut self, text: impl Into<String>) -> u32 {
@@ -492,23 +507,14 @@ impl Code {
     }
 }
 
-// Whether a record of a kind may hold another of it, in a field, or in what a field holds, however far in.
-fn holds_its_kind(prog: &Program, name: &str) -> bool {
-    fn kinds<'p>(ty: &'p SType, out: &mut Vec<&'p str>) {
-        out.push(&ty.name);
-        ty.args.iter().for_each(|ty| kinds(ty, out));
-    }
-    let mut left = vec![name];
-    let mut met = HashSet::new();
-    while let Some(kind) = left.pop() {
-        let mut held = Vec::new();
-        prog.record(kind).into_iter().flat_map(|record| &record.fields).for_each(|field| kinds(&field.ty, &mut held));
-        if held.contains(&name) {
-            return true;
-        }
-        left.extend(held.into_iter().filter(|kind| met.insert(*kind)));
-    }
-    false
+// The records that may hold another of their kind, in a field or in what a field holds, however far in, and the tags of
+// the enums that may.
+fn nesting(prog: &Program) -> HashSet<String> {
+    let nests = |name: &str| prog.reached(prog.parts_of(name)).contains(&name);
+    let records = prog.records.keys().filter(|name| nests(name)).map(str::to_string);
+    let enums = prog.enums.keys().filter(|name| nests(name)).filter_map(|name| prog.enum_of(name));
+    let tags = enums.flat_map(|one| one.tags.iter().filter(|tag| !tag.holds.is_empty()));
+    records.chain(tags.map(|tag| tag.name.clone())).collect()
 }
 
 /// A place in a table, which a program never makes too many of to count in 32 bits.

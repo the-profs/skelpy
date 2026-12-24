@@ -82,6 +82,14 @@ pub fn json_of(value: &Value, personal: &mut impl FnMut(&Value) -> Json) -> Json
         Value::Personal(_) | Value::Sealed | Value::Locked(_) => personal(value),
         Value::Forgotten => Json::Text("forgotten".to_string()),
         Value::Tag(name) => Json::Text(name.to_string()),
+        // By its name too, with what it holds: `{"Circle":2}`, `{"Rect":[3,4]}`.
+        Value::Held(held) => {
+            let held_json = match held.values() {
+                [one] => json_of(one, personal),
+                many => Json::List(many.iter().map(|item| json_of(item, personal)).collect()),
+            };
+            Json::Object(vec![(held.tag().to_string(), held_json)])
+        }
     }
 }
 

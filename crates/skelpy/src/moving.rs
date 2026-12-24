@@ -16,6 +16,7 @@ use skelpy_core::syntax::ast::{Alias, Item, ItemKind};
 use skelpy_core::syntax::lexer::{StrPart, Tok, TokKind, lex};
 use skelpy_core::syntax::parser::{item_kind, parse};
 use skelpy_core::syntax::view::{parse_view, view_code};
+use skelpy_core::text::own_name;
 use skelpy_runtime::disk::DiskTree;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -76,10 +77,6 @@ fn split(name: &str) -> (String, String) {
 
 fn is_view(file: &str) -> bool {
     file.ends_with(".skyview")
-}
-
-fn last_part(path: &str) -> &str {
-    path.rsplit('.').next().unwrap_or(path)
 }
 
 // The declarations of a file: a module's, or a view's setup.
@@ -525,7 +522,7 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
     let mut rest = tidy(&keep.join("\n"));
 
     // Which files name them, and how: through an import of their names, or through their module.
-    let new_alias = last_part(&now_module).to_string();
+    let new_alias = own_name(&now_module).to_string();
     let mut changed = Texts::default();
     let mut said_lines: Vec<String> = Vec::new();
     let mut needed_by: Vec<String> = Vec::new();
@@ -568,7 +565,7 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
                     }
                 }
             } else {
-                let alias = import.as_.unwrap_or_else(|| last_part(import.module)).to_string();
+                let alias = import.as_.unwrap_or_else(|| own_name(import.module)).to_string();
                 let (mut uses, mut others) = (0, 0);
                 for i in 0..toks.len().saturating_sub(2) {
                     let (a, b) = (&toks[i], &toks[i + 2]);
@@ -710,7 +707,7 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
     for one in &own {
         if let ItemKind::Enum(found) = &one.kind
             && !from_old.contains(&found.name)
-            && found.tags.iter().any(|tag| words.contains(tag.as_str()))
+            && found.names().any(|tag| words.contains(tag))
         {
             from_old.push(found.name.clone());
         }
@@ -747,13 +744,13 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
             if !taken.is_empty() {
                 brought.push(by_names(imp.module, &taken));
             }
-        } else if qualified.contains(imp.as_.unwrap_or_else(|| last_part(imp.module))) {
+        } else if qualified.contains(imp.as_.unwrap_or_else(|| own_name(imp.module))) {
             brought.push(import_text(&Import { module: imp.module, as_: imp.as_, names: None, exported: false }));
         }
     }
     for one in &old_items {
         if let ItemKind::Use { package, names: listed, as_ } = &one.kind {
-            let alias = as_.as_deref().unwrap_or_else(|| last_part(package));
+            let alias = as_.as_deref().unwrap_or_else(|| own_name(package));
             let by_name = listed.as_ref().is_some_and(|listed| listed.iter().any(|n| words.contains(n.as_.as_str())));
             if by_name || qualified.contains(alias) {
                 said_lines.push(format!("{new_file}: write the use of {package} it needs, as {old_file} has it"));
@@ -783,7 +780,7 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
                 .iter()
                 .filter_map(import_of)
                 .find(|one| one.module == old_module && one.names.is_none())
-                .map(|one| one.as_.unwrap_or_else(|| last_part(&old_module)).to_string());
+                .map(|one| one.as_.unwrap_or_else(|| own_name(&old_module)).to_string());
             if let Some(alias) = whole.filter(|_| !old_module.is_empty()) {
                 let edits: Vec<Edit> = qualified_uses(&there, &new_file, &alias, &names)?
                     .into_iter()
