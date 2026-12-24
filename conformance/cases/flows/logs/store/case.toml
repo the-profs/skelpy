@@ -31,7 +31,12 @@ drain = true
 
 [[step]]
 send = { window = "anna", frame = "{k: \"call\", name: \"forget_me\", args: [], id: \"c2\"}" }
-drain = true
+# The answer comes once what the forget cleared is written over, so the log is read after it.
+frames = [
+  "{{any}}k: \"patch\"{{any}}seq: 2, slow: false}",
+  "{{any}}forgotten: true, k: \"patch\"{{any}}seq: 3, slow: false}",
+  "{failure: \"\", id: \"c2\", k: \"ok\"}",
+]
 
 [[step]]
 log = "notes.sky.log"
