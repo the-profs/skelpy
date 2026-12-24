@@ -1,6 +1,10 @@
 //! A log written by one version of a program, opened by the next: each row brought through the steps of `migrate`, the
 //! first held to the fields it says it reads, and a log that a step cannot read refused, with why.
 
+#[path = "common/files.rs"]
+mod files;
+
+use files::on_disk;
 use skelpy_core::check::program::Program;
 use skelpy_core::value::Value;
 use skelpy_runtime::world::{Ids, World};
@@ -188,19 +192,6 @@ fn joined(name: &str) -> PathBuf {
     world.session("anna", None);
     assert!(world.call("join", "anna", vec![Value::text("starling")], None).ok());
     path
-}
-
-// Whether the bytes of a text are anywhere in the files of a folder.
-fn on_disk(dir: &Path, text: &str) -> bool {
-    std::fs::read_dir(dir).expect("a folder").flatten().any(|entry| {
-        let path = entry.path();
-        if path.is_dir() {
-            on_disk(&path, text)
-        } else {
-            let bytes = std::fs::read(&path).unwrap_or_default();
-            bytes.windows(text.len()).any(|window| window == text.as_bytes())
-        }
-    })
 }
 
 #[test]

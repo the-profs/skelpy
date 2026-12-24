@@ -3,6 +3,10 @@
 //! forgotten; what a `declassify` lets out; who is seen in a presence; and a log an earlier build wrote, written again
 //! whatever step a stop cut.
 
+#[path = "common/files.rs"]
+mod files;
+
+use files::on_disk;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::event_value;
 use skelpy_core::value::Value;
@@ -60,17 +64,6 @@ fn line(who: &str, text: &str) -> Value {
 // The events of a world that say a text.
 fn saying(world: &World, text: &str) -> usize {
     world.log().iter().filter(|event| event_value(event).show().contains(text)).count()
-}
-
-// Whether any file under a folder holds a text.
-fn on_disk(dir: &Path, text: &str) -> bool {
-    std::fs::read_dir(dir).expect("a folder").flatten().any(|entry| {
-        let path = entry.path();
-        if path.is_dir() {
-            return on_disk(&path, text);
-        }
-        std::fs::read(&path).expect("a file").windows(text.len()).any(|window| window == text.as_bytes())
-    })
 }
 
 const COMPANIES: &str = "record Company {
