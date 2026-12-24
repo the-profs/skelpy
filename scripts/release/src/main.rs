@@ -11,14 +11,18 @@
 //! - `skelpy-release gather <folder>` builds the stock server for each system whose command is in the folder, with the
 //!   command of this one, as a release publishes them, and writes the sums of every file, `SHA256SUMS`.
 
+#[path = "../../../conformance/runner/src/port.rs"]
+mod port;
+
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use port::free_port;
 use sha2::{Digest as _, Sha256};
 use skelpy_core::value::Value;
 use skelpy_core::value::codec::{decode, encode};
@@ -203,12 +207,6 @@ fn host_server(dist: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("no server in {}", dist.display()))
 }
 
-// A port of this machine that no one listens on.
-fn free_port() -> Result<u16, String> {
-    let listener = TcpListener::bind("127.0.0.1:0").map_err(|err| err.to_string())?;
-    listener.local_addr().map(|address| address.port()).map_err(|err| err.to_string())
-}
-
 // An answer to a request of HTTP/1.1 on this machine: its status, its headers, and its body.
 struct Answer {
     status: u16,
@@ -294,7 +292,7 @@ fn start(command: &mut Command, port: u16) -> Result<Server, String> {
 
 // A server is started and asked for its page and its client, the way a person who downloaded it would.
 fn serves(what: &str, command: &mut Command) -> Result<(), String> {
-    let port = free_port()?;
+    let port = free_port();
     let _server = start(command, port).map_err(|why| format!("{what} did not serve its page: {why}"))?;
     let runtime = get(port, "/runtime.js")?;
     if runtime.status != 200 || runtime.body.len() < 1000 {
@@ -308,12 +306,12 @@ fn serves(what: &str, command: &mut Command) -> Result<(), String> {
 // as a crash stops it, and started again, the stock is still one less.
 fn keeps(server: &Path, dir: &Path) -> Result<(), String> {
     let before = {
-        let port = free_port()?;
+        let port = free_port();
         let _running = start(Command::new(server).current_dir(dir), port)?;
         stock(port, true)?
     };
     let after = {
-        let port = free_port()?;
+        let port = free_port();
         let _running = start(Command::new(server).current_dir(dir), port)?;
         stock(port, false)?
     };

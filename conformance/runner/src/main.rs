@@ -23,6 +23,7 @@ mod http;
 mod json;
 mod log;
 mod pattern;
+mod port;
 mod run;
 #[cfg(test)]
 mod seed;
@@ -250,7 +251,7 @@ impl Held {
         while let Some(start) = out.find("{{free:") {
             let Some(end) = out[start..].find("}}").map(|end| start + end) else { break };
             let name = format!("free:{}", &out[start + 7..end]);
-            let port = self.kept.entry(name.clone()).or_insert_with(free_port).clone();
+            let port = self.kept.entry(name.clone()).or_insert_with(|| port::free_port().to_string()).clone();
             out.replace_range(start..end + 2, &port);
         }
         for (name, server) in &self.servers {
@@ -277,21 +278,6 @@ impl Held {
 
 // The server a step names when it names none.
 const MAIN: &str = "main";
-
-// A port of this machine that nothing listens on now, for a server the case starts later. It is below the ports the
-// systems hand out to whoever asks for any (from 32768 on Linux, 49152 on Windows and macOS), so a server started in
-// between, which asks for any, is not given it. The cases run at once, so each looks from its own place.
-fn free_port() -> String {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let start = std::process::id() as usize * 7919;
-    for _ in 0..10_000 {
-        let port = 20_000 + (start + NEXT.fetch_add(1, Ordering::Relaxed)) % 10_000;
-        if std::net::TcpListener::bind(("127.0.0.1", u16::try_from(port).unwrap_or(0))).is_ok() {
-            return port.to_string();
-        }
-    }
-    String::new()
-}
 
 // How long a window that drains what it is sent waits for one more frame before it stops.
 const DRAIN_QUIET: Duration = Duration::from_millis(500);

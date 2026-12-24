@@ -2,6 +2,10 @@
 //! cluster with a message between them, one server stopped and started again, and one that gives its log to a new
 //! version, alone and as a node.
 
+#[path = "../../../conformance/runner/src/port.rs"]
+mod port;
+
+use port::free_port;
 use skelpy_runtime::log::lock::{Lock, holder};
 use skelpy_server::hand::OldServer;
 use std::io::{Read as _, Write as _};
@@ -102,13 +106,6 @@ impl Drop for Server {
     }
 }
 
-// Ports nothing listens on, for now, each another.
-fn free_ports<const N: usize>() -> [u16; N] {
-    let held: Vec<std::net::TcpListener> =
-        (0..N).map(|_| std::net::TcpListener::bind("127.0.0.1:0").expect("a port")).collect();
-    std::array::from_fn(|at| held[at].local_addr().expect("its address").port())
-}
-
 // Waits until what a node says of a value is what it should be, a moment after a message crosses.
 fn until_says(node: &Program, effect: &str, arg: &str, want: &str) {
     let until = Instant::now() + Duration::from_secs(20);
@@ -181,7 +178,7 @@ const KEY: &str = "a key of the cluster, at least 32 characters";
 #[test]
 fn a_message_between_two_processes_runs_on_the_node_of_its_effect_and_not_its_else() {
     let (a, b) = (Program::new(TRANSFERS), Program::new(TRANSFERS));
-    let [at_a, at_b] = free_ports();
+    let (at_a, at_b) = (free_port(), free_port());
     let nodes = format!("a=http://127.0.0.1:{at_a},b=http://127.0.0.1:{at_b}");
     let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
     let _a = a.serve(at_a, &env("a"));
@@ -222,7 +219,7 @@ effect enter(personal name of caller: Text) {
 }
 ",
     );
-    let [port] = free_ports();
+    let port = free_port();
     let first = shop.serve(port, &[]);
     assert_eq!(shop.call("set_stock", &["5"]), "5");
     shop.call("enter", &["Anna"]);
@@ -283,7 +280,7 @@ effect total() -> Int {{
 }}
 "
     ));
-    let [port] = free_ports();
+    let port = free_port();
     let env = [("BANK_KEY", "k")];
     let old = shop.serve(port, &env);
     std::thread::scope(|scope| {
@@ -304,7 +301,7 @@ effect total() -> Int {{
 #[test]
 fn a_server_takes_its_log_back_from_a_new_version_that_ended() {
     let shop = Program::new(STOCK);
-    let [port] = free_ports();
+    let port = free_port();
     let _server = shop.serve(port, &[]);
     assert_eq!(shop.call("set_stock", &["5"]), "5");
     let log = shop.0.join("app.sky.log");
@@ -348,7 +345,7 @@ effect pay(cents: Int) -> Int {{
 "
     );
     let shop = Program::new(&source);
-    let [port] = free_ports();
+    let port = free_port();
     let env = [("BANK_KEY", "k")];
     let old = shop.serve(port, &env);
     std::thread::scope(|scope| {
@@ -378,7 +375,7 @@ effect pay(cents: Int) -> Int {{
 #[test]
 fn a_new_version_started_with_a_mistake_leaves_the_old_one_running() {
     let shop = Program::new(STOCK);
-    let [port] = free_ports();
+    let port = free_port();
     let mut old = shop.serve(port, &[]);
     std::fs::write(shop.0.join("sky.operator.json"), "{ \"keys\"").expect("written");
     let missing = [("SKELPY_TLS_CERT", "missing.pem"), ("SKELPY_TLS_KEY", "missing.pem")];
@@ -397,7 +394,7 @@ fn a_new_version_started_with_a_mistake_leaves_the_old_one_running() {
 #[test]
 fn a_command_reaches_a_server_whatever_it_listens_on() {
     let shop = Program::new(STOCK);
-    let [port] = free_ports();
+    let port = free_port();
     let _server = shop.start(port, &[], &["--host", "127.0.0.2"]);
     let until = Instant::now() + Duration::from_secs(20);
     while holder(&shop.0.join("app.sky.log")).is_none_or(|held| held.port.is_none()) {
@@ -413,7 +410,7 @@ fn a_server_waits_for_a_command_that_writes_to_the_log() {
     let shop = Program::new(STOCK);
     assert_eq!(shop.call("set_stock", &["5"]), "5");
     let lock = Lock::take(&shop.0.join("app.sky.log"), Duration::ZERO).expect("the lock");
-    let [port] = free_ports();
+    let port = free_port();
     let mut server = shop.start(port, &[], &[]);
     std::thread::sleep(Duration::from_millis(400));
     assert!(server.0.try_wait().expect("its end").is_none(), "it waits");
@@ -441,7 +438,7 @@ fn a_command_waits_for_the_one_that_opens_the_log() {
 #[test]
 fn a_node_of_a_cluster_gives_its_log_to_a_new_version() {
     let (a, b) = (Program::new(TRANSFERS), Program::new(TRANSFERS));
-    let [at_a, at_b] = free_ports();
+    let (at_a, at_b) = (free_port(), free_port());
     let nodes = format!("a=http://127.0.0.1:{at_a},b=http://127.0.0.1:{at_b}");
     let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
     let _a = a.serve(at_a, &env("a"));
@@ -495,7 +492,7 @@ fn account(port: u16, step: &str, token: &str, body: &str) -> (u16, Option<Strin
 #[test]
 fn a_device_signed_out_is_signed_out_on_a_node_that_was_down_though_the_other_stopped_meanwhile() {
     let (a, b) = (Program::new(TRANSFERS), Program::new(TRANSFERS));
-    let [at_a, at_b] = free_ports();
+    let (at_a, at_b) = (free_port(), free_port());
     let nodes = format!("a=http://127.0.0.1:{at_a},b=http://127.0.0.1:{at_b}");
     let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
     let first_a = a.serve(at_a, &env("a"));
@@ -540,7 +537,7 @@ effect enter(personal name of caller: Text) {
 }
 ";
     let (a, b) = (Program::new(source), Program::new(source));
-    let [at_a, at_b] = free_ports();
+    let (at_a, at_b) = (free_port(), free_port());
     let nodes = format!("a=http://127.0.0.1:{at_a},b=http://127.0.0.1:{at_b}");
     let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
     let _a = a.serve(at_a, &env("a"));
@@ -578,7 +575,7 @@ effect enter(personal name of caller: Text) {
 }
 ";
     let (a, b) = (Program::new(source), Program::new(source));
-    let [at_a, at_b] = free_ports();
+    let (at_a, at_b) = (free_port(), free_port());
     let nodes = format!("a=http://127.0.0.1:{at_a},b=http://127.0.0.1:{at_b}");
     let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
     let first_a = a.serve(at_a, &env("a"));
@@ -623,7 +620,7 @@ effect enter(crm: secret, personal name of caller: Text) for support {{
 }}
 "
     ));
-    let [port] = free_ports();
+    let port = free_port();
     let _server = shop.serve(port, &[("CRM_KEY", "k")]);
     for round in 1..=2 {
         shop.call("enter", &["Anna"]);
@@ -642,7 +639,7 @@ effect enter(crm: secret, personal name of caller: Text) for support {{
 #[test]
 fn a_node_whose_log_was_put_back_from_a_copy_gives_the_others_what_it_holds() {
     let (a, b) = (Program::new(TRANSFERS), Program::new(TRANSFERS));
-    let [at_a, at_b] = free_ports();
+    let (at_a, at_b) = (free_port(), free_port());
     let nodes = format!("a=http://127.0.0.1:{at_a},b=http://127.0.0.1:{at_b}");
     let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
     let _a = a.serve(at_a, &env("a"));

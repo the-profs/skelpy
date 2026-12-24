@@ -2,6 +2,9 @@
 //! test says and keeps what it was sent: the request each client makes, what it reads of the answer, which failures it
 //! asks again, and the bounds of a path and an answer.
 
+#[path = "../../../conformance/runner/src/port.rs"]
+mod port;
+
 use skelpy_core::syntax::ast::{Secret, Source};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::outside::http::{Client, path_of};
@@ -163,8 +166,7 @@ fn an_answer_over_the_bound_fails_the_call() {
 
 #[test]
 fn a_system_that_cannot_be_reached_is_asked_again_and_then_fails() {
-    // A port that was free a moment ago, where nothing listens.
-    let address = format!("http://{}", TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap());
+    let address = format!("http://127.0.0.1:{}", port::free_port());
     let crm = Client::new(&secret(Source::Http, &address), "token").unwrap();
     let failed = crm.answer(&Asked::Delete("/people/7".into())).unwrap_err();
     assert!(!failed.answered && failed.retry && failed.again());

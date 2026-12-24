@@ -4,9 +4,12 @@
 //! address gives are counted for the cluster, and a cookie that holds no token of a server is no device.
 
 mod common;
+#[path = "../../../conformance/runner/src/port.rs"]
+mod port;
 
 use common::{Authority, folder, program};
 use futures_util::StreamExt;
+use port::free_port;
 use skelpy_core::log::event::record;
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::cluster::node_of;
@@ -20,11 +23,6 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 const KEY: &str = "a key of the cluster, at least 32 characters";
 const PROGRAM: &str = "shared opened = 0\n\neffect count_open() {\n  allow anyone\n  opened <- opened + 1\n}\n";
-
-// A port nothing listens on, for now.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address").port()
-}
 
 // How the nodes of a test reach each other: in clear, or over TLS with the certificates an authority of the test's
 // own signed.
