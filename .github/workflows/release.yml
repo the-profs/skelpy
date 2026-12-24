@@ -39,8 +39,9 @@ jobs:
 
   # The command, built on each system for itself, with the commit it is built at written in, and the suite run against
   # it there: the tests of the workspace, every case of the conformance suite, and what a person who downloaded it
-  # would do. The Linux commands are built against glibc 2.28, so they run on every distribution since 2018, as fast
-  # as one built on the newest; the Windows one carries its C runtime, so it needs nothing installed.
+  # would do, the tests of every program among it. macOS is linted here, since CI runs on Linux and Windows alone. The
+  # Linux commands are built against glibc 2.28, so they run on every distribution since 2018, as fast as one built on
+  # the newest; the Windows one carries its C runtime, so it needs nothing installed.
   build:
     name: build (${{ matrix.system }})
     needs: check
@@ -92,6 +93,9 @@ jobs:
             cargo build --locked --release -p skelpy
             cp "target/release/skelpy${{ matrix.exe }}" "$COMMAND"
           fi
+      - name: Lints
+        if: runner.os == 'macOS'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: The tests of the workspace
         run: cargo test --locked --workspace
       - name: Every case of the conformance suite, against the command
@@ -132,7 +136,8 @@ jobs:
           retention-days: 3
 
   # What was gathered is started on each system before anything is published: the command, and the stock server that
-  # the command of Linux built for that system.
+  # the command of Linux built for that system. The installer runs on macOS here, from the latest release, as CI runs
+  # it on the other systems.
   run:
     name: run what is published (${{ matrix.system }})
     needs: gather
@@ -168,6 +173,11 @@ jobs:
           export SKELPY_COMMIT="${GITHUB_SHA::12}"
           chmod +x release/skelpy-* release/stock-* || true
           cargo run --locked --release -p skelpy-release -- run "release/skelpy-${{ matrix.system }}${{ matrix.exe }}" "release/stock-${{ matrix.system }}${{ matrix.exe }}"
+      - name: install.sh
+        if: runner.os == 'macOS'
+        run: |
+          SKELPY_INSTALL="$RUNNER_TEMP/skelpy" sh install.sh
+          "$RUNNER_TEMP/skelpy/skelpy" --version
 
   publish:
     name: publish
