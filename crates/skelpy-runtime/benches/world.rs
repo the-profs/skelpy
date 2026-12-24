@@ -50,10 +50,29 @@ fn samples() -> usize {
     std::env::var("SKELPY_BENCH_SAMPLE").ok().and_then(|n| n.parse().ok()).unwrap_or(2000)
 }
 
+// The median of what an effect takes, asked by twenty-one people once each: one alone would go over the arguments a
+// person may send in an hour.
+fn asked_by_many(world: &mut World, effect: &str, args: &[Value]) -> f64 {
+    let people = (0..21).map(|n| format!("user{n}"));
+    median(people.map(|who| timed(|| call(world, effect, &who, args.to_vec()))).collect())
+}
+
 // The median of a sample, in milliseconds.
 fn median(mut times: Vec<f64>) -> f64 {
     times.sort_by(f64::total_cmp);
     times[times.len() / 2]
+}
+
+// What each of some that are set beside one another costs, the least of a few rounds in which they take turns: a machine
+// that slows down for a while slows one round of them all, and not one of them alone.
+fn in_turns(of: usize, mut cost: impl FnMut(usize) -> f64) -> Vec<f64> {
+    let mut least = vec![f64::INFINITY; of];
+    for _ in 0..5 {
+        for (at, least) in least.iter_mut().enumerate() {
+            *least = least.min(cost(at));
+        }
+    }
+    least
 }
 
 fn timed(body: impl FnOnce()) -> f64 {
@@ -690,14 +709,14 @@ export shared seen = 0
     for k in 0..10_000 {
         call(&mut world, "add", "anna", vec![Value::Int(k)]);
     }
-    let mut cost =
-        |effect: &str| median((0..21).map(|_| timed(|| call(&mut world, effect, "anna", Vec::new()))).collect());
-    let whole = cost("whole");
+    let kinds = [("floats", "Float", 3.0), ("bits", "u32", 3.0), ("decimals", "Decimal", 7.0), ("sines", "sines", 3.0)];
+    let costs = in_turns(kinds.len() + 1, |at| {
+        let effect = if at == 0 { "whole" } else { kinds[at - 1].0 };
+        asked_by_many(&mut world, effect, &[])
+    });
+    let whole = costs[0];
     println!("  a fold of Int over 10000 rows: {whole:.2} ms");
-    for (effect, kind, limit) in
-        [("floats", "Float", 3.0), ("bits", "u32", 3.0), ("decimals", "Decimal", 7.0), ("sines", "sines", 3.0)]
-    {
-        let ms = cost(effect);
+    for ((_, kind, limit), ms) in kinds.into_iter().zip(&costs[1..]) {
         println!("  a fold of {kind} over 10000 rows: {ms:.2} ms");
         bench.ratio(&format!("a fold of {kind} got dearer beside one of Int"), ms / whole.max(0.05), limit);
     }
@@ -738,28 +757,30 @@ export shared seen = 0
     for k in 0..10_000 {
         call(&mut world, "add", "anna", vec![Value::Int(k)]);
     }
-    let cost = |world: &mut World, effect: &str, args: &[Value]| {
-        median((0..21).map(|_| timed(|| call(world, effect, "anna", args.to_vec()))).collect())
-    };
-    let whole = cost(&mut world, "whole", &[]);
-    println!("  a fold of Int over 10000 rows: {whole:.2} ms");
-    for (effect, what, limit) in [
+    let kinds = [
         ("old", "how old each is", 5.0),
         ("hours", "its hour in Rome", 9.0),
         ("by_day", "a map by its day", 12.0),
         ("grouped", "a map of 10000 keys", 20.0),
-    ] {
-        let ms = cost(&mut world, effect, &[]);
+    ];
+    let costs = in_turns(kinds.len() + 1, |at| {
+        let effect = if at == 0 { "whole" } else { kinds[at - 1].0 };
+        asked_by_many(&mut world, effect, &[])
+    });
+    let whole = costs[0];
+    println!("  a fold of Int over 10000 rows: {whole:.2} ms");
+    for ((_, what, limit), ms) in kinds.into_iter().zip(&costs[1..]) {
         println!("  a fold of {what}: {ms:.2} ms");
         bench.ratio(&format!("a fold of {what} got dearer beside one of Int"), ms / whole.max(0.05), limit);
     }
     let keys = Value::List((0..10_000).map(|k| Value::Int(k * 7919 % 100)).collect());
-    let mut asked = |size: i64| {
-        let pairs = (0..size).map(|k| Value::Tuple([Value::Int(k), Value::Int(k)].into()));
+    let sizes = [100, 3_000];
+    let costs = in_turns(sizes.len(), |at| {
+        let pairs = (0..sizes[at]).map(|k| Value::Tuple([Value::Int(k), Value::Int(k)].into()));
         call(&mut world, "fill", "anna", vec![Value::List(pairs.collect())]);
-        cost(&mut world, "asked", std::slice::from_ref(&keys))
-    };
-    let (small, large) = (asked(100), asked(3_000));
+        asked_by_many(&mut world, "asked", std::slice::from_ref(&keys))
+    });
+    let (small, large) = (costs[0], costs[1]);
     println!("  10000 questions of a map of 100 keys: {small:.2} ms\n  of one of 3000 keys: {large:.2} ms");
     bench.ratio("a question of a map got dearer with its keys", large / small.max(0.05), 3.0);
 }
@@ -789,12 +810,10 @@ effect made(xs: List[Int]) -> Int { allow anyone  map(xs) { x in Item { id: call
 effect chosen(xs: List[Int]) -> Int { allow anyone  count(xs) { x in kind(x) == \"five\" } }
 ";
     let mut world = world(with_page("work", source, "<p>{app.seen}</p>"));
-    let mut cost = |effect: &str, size: i64| {
-        let list = Value::List((0..size).map(Value::Int).collect());
-        median((0..21).map(|_| timed(|| call(&mut world, effect, "anna", vec![list.clone()]))).collect())
-    };
     for effect in ["appended", "joined", "counted", "called", "made", "chosen"] {
-        let (few, many) = (cost(effect, 1_000), cost(effect, 8_000));
+        let lists = [1_000, 8_000].map(|size| Value::List((0..size).map(Value::Int).collect()));
+        let costs = in_turns(lists.len(), |at| asked_by_many(&mut world, effect, &lists[at..=at]));
+        let (few, many) = (costs[0], costs[1]);
         println!("  {effect}: 1000 in {few:.3} ms, 8000 in {many:.3} ms, {:.0} ns each", many / 8_000.0 * 1e6);
         bench.ratio(&format!("{effect} got dearer for each as the list grew"), many / few.max(0.005) / 8.0, 2.0);
     }
