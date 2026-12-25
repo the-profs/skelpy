@@ -7,7 +7,7 @@ use super::code::{Code, FieldCode, Func, NO_FIELD, Op, Piece, Shape as Asked, Sr
 use super::data::{self, Ask};
 use super::library::{
     Bin, Lib, bin, checked, chosen, compared, depth, held_bytes, joined, library, mean, of_kind, one, order, sought,
-    step, steps_of, unknown, walked, whole,
+    step, steps_of, unknown, walked, whole, written,
 };
 use super::{Global, Hooks, Names, Stop};
 use crate::bounds::{CALLS_DEEP, TEXT_BYTES_MOST, VALUES_HELD};
@@ -114,7 +114,8 @@ impl Machine {
         self.given = hooks.steps();
         self.left = self.given;
         let mut run = Run { code, hooks, names };
-        let ran = self.exec(&mut run, At { func, base: 0, walk: 0 }, 0);
+        let ran = step(&mut self.left, u64::from(f.enters))
+            .and_then(|()| self.exec(&mut run, At { func, base: 0, walk: 0 }, 0));
         run.hooks.spent(self.given - self.left);
         ran
     }
@@ -201,7 +202,7 @@ impl Machine {
         macro_rules! enter {
             ($dst:expr, $func:expr, $first:expr, $n:expr, $held:expr) => {{
                 let callee = &code.funcs[$func];
-                step!(callee.enters);
+                step!(u64::from(callee.enters));
                 if self.calls.len() >= CALLS_DEEP {
                     return Err(Stop::said(format!("calls went deeper than {CALLS_DEEP}, one inside another")));
                 }
@@ -312,27 +313,27 @@ impl Machine {
                         *n += 1;
                     }
                 }
-                Op::Next(top) => {
+                Op::Next { top, steps } => {
                     if self.walks.last_mut().expect("a walk").advance(ask_for) {
-                        step!(1);
+                        step!(u64::from(steps));
                         pc = top as usize;
                     } else {
                         self.walks.pop();
                     }
                 }
-                Op::UpTo { item, to, top } => {
+                Op::UpTo { item, to, top, steps } => {
                     let Value::Int(to) = *get!(to) else { unreachable!("a loop over whole numbers") };
                     if let Value::Int(n) = &mut self.frames[at.base + usize::from(item)] {
                         // One less than another whole number at most, so the one after it is one too.
                         *n += 1;
                         if *n < to {
-                            step!(1);
+                            step!(u64::from(steps));
                             pc = top as usize;
                         }
                     }
                 }
-                Op::Loop(top) => {
-                    step!(1);
+                Op::Loop { top, steps } => {
+                    step!(u64::from(steps));
                     pc = top as usize;
                 }
                 Op::Range { dst, from, to } => {
@@ -589,24 +590,24 @@ impl Machine {
                 }
                 Op::Interp { dst, onto, at: text } => {
                     // A text it begins with that nothing reads after it grows where it is.
-                    let mut held = 0;
+                    let (mut held, mut shown) = (0, 0);
                     let mut out = if matches!((onto, get!(onto)), (Src::Take(_), Value::Text(_))) {
                         let Value::Text(text) = self.own(code, at, onto)? else { unreachable!("a text") };
                         held = if text.grows() { text.len() } else { 0 };
                         text.into_string(0)
                     } else {
                         let mut out = String::new();
-                        show_after(&mut out, get!(onto))?;
+                        shown += show_after(&mut out, get!(onto))?;
                         out
                     };
                     for piece in &code.interps[text as usize] {
                         match piece {
                             Piece::Lit(lit) => out.push_str(&code.strs[*lit as usize]),
-                            Piece::Hole(src) => show_after(&mut out, get!(*src))?,
+                            Piece::Hole(src) => shown += show_after(&mut out, get!(*src))?,
                         }
                     }
                     held_bytes(out.len())?;
-                    step!(steps_of(out.len() - held));
+                    step!(steps_of(out.len() - held) + shown);
                     put!(dst, Value::text(out));
                 }
                 Op::Name { dst, global, tag } => {
@@ -632,7 +633,7 @@ impl Machine {
                 Op::Offline { dst } => put!(dst, Value::Bool(run.hooks.offline())),
                 Op::Phrase { dst, at: phrase } => {
                     let phrase = &code.phrases[phrase as usize];
-                    let mut out = String::new();
+                    let (mut out, mut shown) = (String::new(), 0);
                     let key = Global { at: phrase.key, name: &code.globals()[phrase.key as usize] };
                     let text = match run.names.value(key).cloned() {
                         // Of a text counted by an argument, the one of the form its number is counted in.
@@ -644,9 +645,9 @@ impl Machine {
                             let mut form = "other";
                             if let (Some(start), Some(Value::Text(language))) = (by, counted.get("language")) {
                                 self.exec(run, at, *start)?;
-                                let mut shown = String::new();
-                                show_after(&mut shown, &self.frames[at.base + usize::from(phrase.arg)])?;
-                                form = crate::plural::form(language, &shown);
+                                let mut number = String::new();
+                                shown += show_after(&mut number, &self.frames[at.base + usize::from(phrase.arg)])?;
+                                form = crate::plural::form(language, &number);
                             }
                             counted.get("forms").and_then(|forms| forms.field(form).or(forms.field("other"))).cloned()
                         }
@@ -659,7 +660,7 @@ impl Machine {
                                 Value::Int(n) => {
                                     if let Some(start) = usize::try_from(*n).ok().and_then(|n| phrase.args.get(n)) {
                                         self.exec(run, at, *start)?;
-                                        show_after(&mut out, &self.frames[at.base + usize::from(phrase.arg)])?;
+                                        shown += show_after(&mut out, &self.frames[at.base + usize::from(phrase.arg)])?;
                                     }
                                 }
                                 Value::Text(text) => out.push_str(text),
@@ -667,7 +668,7 @@ impl Machine {
                             }
                         }
                     }
-                    step!(steps_of(out.len()));
+                    step!(steps_of(out.len()) + shown);
                     put!(dst, Value::text(out));
                     pc = phrase.after as usize;
                 }
@@ -957,8 +958,12 @@ fn at_key(held: &Value, key: &Value, left: &mut u64) -> Result<Value, Stop> {
     data::at(held, key).unwrap_or(Ok(Value::None))
 }
 
-// A value shown after the text a hole of one is in, as far as a text may go: what was forgotten shows nothing.
-fn show_after(out: &mut String, value: &Value) -> Result<(), Stop> {
+// A value shown after the text a hole of one is in, as far as a text may go: what was forgotten shows nothing. It gives
+// the steps it takes besides those of the bytes it adds: a number or a date is written out digit by digit, and a text
+// is copied.
+fn show_after(out: &mut String, value: &Value) -> Result<u64, Stop> {
+    let before = out.len();
+    let mut steps = 0;
     match value {
         Value::Text(text) => out.push_str(text),
         Value::Int(n) => {
@@ -967,9 +972,11 @@ fn show_after(out: &mut String, value: &Value) -> Result<(), Stop> {
         Value::Forgotten => {}
         other => {
             other.show_to(out, TEXT_BYTES_MOST);
+            steps = written(out.len() - before);
         }
     }
-    held_bytes(out.len())
+    held_bytes(out.len())?;
+    Ok(steps)
 }
 
 // A count of the rows whose field holds, or the sum of their field from a start.

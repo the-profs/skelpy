@@ -372,6 +372,12 @@ pub(crate) fn steps_of(bytes: usize) -> u64 {
     bytes as u64 / 64
 }
 
+/// How many steps so many bytes of a text are that are worked out one by one, a number or a date written out, and not
+/// copied.
+pub(crate) fn written(bytes: usize) -> u64 {
+    bytes as u64 / 16
+}
+
 /// How many steps an operation that reads a value whole takes for what is in it, besides its own.
 pub(crate) fn whole(value: &Value) -> u64 {
     match value {
@@ -414,12 +420,17 @@ pub(crate) fn walked(recv: &Value, lib: Lib, args: &[Value]) -> u64 {
         (Value::Bytes(bytes), Lib::Data(Ask::Slice), [Value::Int(from), Value::Int(to)]) => {
             steps_of(data::slice(bytes, *from, *to).len())
         }
-        // Each digit of a number past what the digits of a `Float` tell is worked out of all of them.
-        (Value::Float(n), Lib::Fixed, _) => {
-            let digits = n.get().abs().log10();
+        // Past the digits that tell one `Float` from another, each is worked out of all the number is written with.
+        (Value::Float(n), Lib::Fixed, [Value::Int(places), ..]) if *n != Float::ZERO => {
+            const TELLING: u64 = 17;
+            let size = n.get().abs().log10();
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            if digits > 17.0 { digits as u64 } else { 0 }
+            let whole = size.max(0.0) as u64;
+            let digits = whole + u64::try_from(*places).unwrap_or(0).min(u64::from(DIGITS));
+            if digits > TELLING { digits * (32 + whole) / 256 } else { 0 }
         }
+        // Letters that are not of ASCII are looked for one by one.
+        (Value::Text(text), Lib::Lower | Lib::Upper, _) if !text.is_ascii() => written(text.len()),
         (_, Lib::Split, [Value::Int(n), ..]) if *n <= MOST_PARTS => u64::try_from(*n).unwrap_or(0),
         _ => whole(recv),
     }
@@ -430,10 +441,11 @@ pub(crate) fn held_bytes(bytes: usize) -> Result<(), Stop> {
     if bytes > TEXT_BYTES_MOST { Err(Stop::said(Stop::too_long())) } else { Ok(()) }
 }
 
-/// A text and then another. One that nothing else holds grows where it is, and takes the steps of what is added alone.
+/// A text and then another. One that nothing else holds grows where it is, and takes the steps of what is added alone;
+/// any other is copied, for a step and those of all of it.
 pub(crate) fn joined(text: Text, more: &str, left: &mut u64) -> Result<Value, Stop> {
     held_bytes(text.len() + more.len())?;
-    step(left, steps_of(more.len() + if text.grows() { 0 } else { text.len() }))?;
+    step(left, if text.grows() { steps_of(more.len()) } else { 1 + steps_of(text.len() + more.len()) })?;
     let mut all = text.into_string(more.len());
     all.push_str(more);
     Ok(Value::text(all))
@@ -488,6 +500,10 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
         Bin::And => return Ok(Value::Bool(a.is_truthy() && b.is_truthy())),
         Bin::Or => return Ok(Value::Bool(a.is_truthy() || b.is_truthy())),
         _ => {}
+    }
+    // The digits of two decimals are brought to one point, or taken apart to be multiplied.
+    if let (Value::Decimal(_), Value::Decimal(_)) = (a, b) {
+        step(left, 1)?;
     }
     if let Some(result) = numbers(op, a, b) {
         return result;

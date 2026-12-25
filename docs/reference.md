@@ -822,9 +822,17 @@ pure evens(prices: List[Int]) -> List[Int] { prices.filter(even) }
 
 ### Steps
 
-The runtime counts the steps of what it works out, so that a loop that does not end stops, and holds no other call for longer than a bound. A step is a turn of a loop, a call of a pure or of a function, or something that an operation reads or makes: an item of a list, a tuple, a record, a map, or a set, or 64 bytes of a text or of bytes; of two values compared, eight of what they hold are one. A key looked for among a thousand, `prices["tea"]`, is ten, the times they are halved. A call of a pure with more than 16 names and values on the way is one more for each 16 of them. Arithmetic, a field read, and a small pure the compiler writes in the place of its call count nothing.
+The runtime counts the steps of what it works out, so that a loop that does not end stops, and holds no other call for longer than a bound. A step is about a tenth of a microsecond of work:
 
-- **A call of an effect** takes at most 10,000,000 steps, or as many as its header says, `effect close_month() steps 50_000_000 { ... }`, from 1_000 to 100_000_000. In them no other call runs: 10,000,000 take a tenth of a second when each is a turn that adds, and up to two when each makes a text or reads a clock in a zone, and 100,000,000 ten times that. Its `allow`, its lines, and the effects it calls take them from the same count.
+| What | Steps |
+| --- | --- |
+| A turn of a loop, a call of a pure or of a function | One, and one more for each 16 small operations of its lines after the first 16, on the longest way through them. A name or a test is one of them, an operator or a field two, `some(x)` or `rows[0]` four, a record or a list eight |
+| A text with holes; a method of a text, an amount, a `Decimal`, a day or an instant, a map, a set, or bytes; an operator between two `Decimal`s | One, besides what it reads and makes |
+| What an operation reads or makes | One for each item of a list, a tuple, a record, a map, or a set, for each 64 bytes of a text or of bytes, and for each 16 of a number or a day written out. Of two values compared, eight of what they hold are one. A key looked for among a thousand, `prices["tea"]`, is ten, the times they are halved |
+
+The lines of a loop inside another are counted at its own turns, and a small pure, which the compiler writes in the place of its call, counts as the operations it is.
+
+- **A call of an effect** takes at most 10,000,000 steps, or as many as its header says, `effect close_month() steps 50_000_000 { ... }`, from 1_000 to 100_000_000. In them no other call runs: 10,000,000 take a tenth of a second when each is a turn that adds, about one as most programs are written, and up to three when each writes out a `Float`, and 100,000,000 ten times that. Its `allow`, its lines, and the effects it calls take them from the same count.
 - **What a window reads** has as many as a call: each flow with all its rows, each total, each paint and each gesture of the window. So has what a `shared` starts as, which the compiler works out, and an invariant.
 - **One that takes more** stops, `failure unavailable`, with nothing written, and the server's log says which effect it is and how many it had. A slower machine counts the same, where a clock would not. A value that two names share may count less than one that the server has read back from its log, as two lists that are one are equal without a look inside.
 

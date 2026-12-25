@@ -389,7 +389,7 @@ test "a bill is worked out" {
 
 A `var` changes and a `let` does not, and neither is a place in the state: `all = all + [day]` makes a list, and since nothing else holds the one before, it costs one item and not a copy. `for` goes over a list, and `0..times` is the list of the numbers from 0 up to `times`; `while left > 0 { ... }` goes on as long as its condition holds. `|course| course.hours > 40` is a function, given to `total` as its `discount`: it is asked of each course, and `total` does not know the rule. A function lives while a call runs, and is not kept in a row: what is kept is the reason, `Monthly`, and a `match` makes of it what to do.
 
-A loop that never ends does not stop the server. A call may take ten million steps, each a turn of a loop or a call of a pure, and one that takes more fails as `unavailable`, with nothing written and a line in the server's log. An effect that has more to do says so in its header, `steps 50_000_000`, up to a hundred million ([the reference](reference.md#steps)).
+A loop that never ends does not stop the server. A call may take ten million steps, each about a turn of a loop or a call of a pure, and one that takes more fails as `unavailable`, with nothing written and a line in the server's log. An effect that has more to do says so in its header, `steps 50_000_000`, up to a hundred million ([the reference](reference.md#steps)).
 
 ## One pure for every kind
 

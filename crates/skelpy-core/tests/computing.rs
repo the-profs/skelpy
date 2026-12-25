@@ -224,7 +224,8 @@ pure turns(n: Int) -> Int { var i = 0  for j in 0..n { i = i + j }  i }",
     };
     assert_eq!(run("forever", 0, 10_000), (Err(Stop::Spent), 0));
     assert_eq!(run("turns", 100, 1000).0, Ok(Value::Int(4950)));
-    assert_eq!(run("turns", 100, 1000).1, 901);
+    // The call, and each turn after the first.
+    assert_eq!(run("turns", 100, 1000).1, 900);
     assert_eq!(run("deep", 50_000, 1_000_000).0, Ok(Value::Int(50_000)));
     assert!(matches!(run("deep", 10_000_000, 100_000_000).0, Err(Stop::Said(why)) if why.contains("calls went")));
 }
@@ -315,10 +316,11 @@ fn a_text_that_grows_takes_the_steps_of_what_is_added_and_one_kept_those_of_all_
         format!("pure p(n: Int) -> Int {{ var t = \"\"  for i in 0..n {{ {grow} }}  t.length() }}")
             .replace("PIECE", &piece)
     };
-    // A turn, the 64 bytes it adds, and as many read at the end to count them.
-    for grow in ["t = t + \"PIECE\"", "t = \"{t}PIECE\""] {
+    // A turn, one more when the text is written with holes, the 64 bytes it adds, and as many read at the end to count
+    // them.
+    for (grow, turn) in [("t = t + \"PIECE\"", 1), ("t = \"{t}PIECE\"", 2)] {
         assert_eq!(takes(&built(grow), 2_000).0, "128000");
-        assert_eq!(more(&built(grow), 1_000, 2_000), 3_000, "{grow}");
+        assert_eq!(more(&built(grow), 1_000, 2_000), (turn + 1 + 1) * 1_000, "{grow}");
     }
     // One that another name keeps is copied at each turn: a thousand turns of 1001 to 2000 pieces.
     let kept = built("let before = t  t = t + \"PIECE\"  if before.length() < 0 { return 0 }");
@@ -365,16 +367,17 @@ pure p(n: Int) -> Int {{
 
     // A value for each byte of what is listed, and one for each item written.
     let listed = "pure p(n: Int) -> Int { let b = \"0123456789abcdef\".bytes()  var c = 0  for i in 0..n { c = c + b.list().length() }  c }";
-    assert_eq!(more(listed, 100, 200), 100 * (1 + 16));
+    assert_eq!(more(listed, 100, 200), 100 * (2 + 16));
     let written = |what: &str| {
         format!(
             "record Two {{ a: Int, b: Int }}
 pure p(n: Int) -> Int {{ var c = 0  for i in 0..n {{ let made = {what}  c = c + 1 }}  c }}"
         )
     };
-    for (what, items) in [("[i, i, i, i]", 4), ("(i, i, i)", 3), ("[i: i, 0 - 1 - i: i]", 4), ("Two { a: i, b: i }", 2)]
+    for (what, turn, items) in
+        [("[i, i, i, i]", 1, 4), ("(i, i, i)", 1, 3), ("[i: i, 0 - 1 - i: i]", 2, 4), ("Two { a: i, b: i }", 1, 2)]
     {
-        assert_eq!(more(&written(what), 100, 200), 100 * (1 + items), "{what}");
+        assert_eq!(more(&written(what), 100, 200), 100 * (turn + items), "{what}");
     }
 }
 
@@ -416,17 +419,71 @@ pure p(n: Int) -> Int {{
     }
 }
 
+// A turn of a loop, and a call, are a step for the first 16 of the smallest operations on the longest way through their
+// lines, and one more for each 16 after them, an operator being two.
 #[test]
-fn a_call_takes_a_step_for_each_16_places_of_what_it_calls_after_the_first() {
-    let many = (0..160).map(|n| format!("  let a{n} = x + {n}")).collect::<Vec<_>>().join("\n");
-    let all = (0..160).map(|n| format!("a{n}")).collect::<Vec<_>>().join(", ");
-    let text = format!(
-        "pure wide(x: Int) -> Int {{\n  if x >= 0 {{ return 0 }}\n{many}\n  [{all}].length()\n}}
+fn a_turn_and_a_call_take_a_step_for_each_16_operations_of_their_lines() {
+    let turn = |lines: &str| {
+        let text = format!("pure p(n: Int) -> Int {{\n  var c = 0\n  for i in 0..n {{\n{lines}\n  }}\n  c\n}}");
+        more(&text, 100, 200) / 100
+    };
+    let adds = |many: usize| "    c = c + i\n".repeat(many);
+    assert_eq!((turn(&adds(1)), turn(&adds(7)), turn(&adds(80))), (1, 1, 11));
+    // The longest way, and not all there are.
+    let ways = format!("if i < 0 {{\n{} }} else if i < 1 {{\n{} }} else {{ c = c + 1 }}", adds(80), adds(80));
+    assert_eq!(turn(&ways), 11);
+    // A loop inside a turn is a step for each of its own turns, and its lines one time of the turn around it.
+    let inner = format!("    for j in 0..10 {{\n{} }}", adds(80));
+    assert_eq!(turn(&inner), 9 * 11 + 11);
+    let leaves = format!("    if c < 0 {{ break }}\n    if i > 0 {{ c = c + 1  continue }}\n{}", adds(80));
+    assert_eq!(turn(&leaves), 11);
+
+    // The lines of a function are of its calls, wherever the call leaves them.
+    let called = |lines: &str| {
+        let text = format!(
+            "pure wide(x: Int) -> Int {{\n  var c = 0\n  let i = x\n  if x >= 0 {{ return 0 }}\n{lines}  c\n}}
 pure p(n: Int) -> Int {{ var c = 0  for i in 0..n {{ c = c + wide(i) }}  c }}"
-    );
-    let each = more(&text, 100, 200) / 100;
-    // The names, and the items of the list, of a call that reads none of them.
-    assert_eq!(each, 1 + 1 + (160 + 160) / 16);
+        );
+        more(&text, 100, 200) / 100
+    };
+    // A small one is written where it is called.
+    assert_eq!((called(&adds(1)), called(&adds(80))), (1, 1 + 11));
+    let given = format!("pure p(n: Int) -> Int {{ (0..n).filter(|i| {{ var c = 0\n{}  c > 0 }}).length() }}", adds(80));
+    assert!((11..=13).contains(&(more(&given, 100, 200) / 100)), "{}", more(&given, 100, 200));
+}
+
+// What takes as long as many additions do is a step of its own, wherever the lines are.
+#[test]
+fn an_operation_that_takes_as_long_as_16_is_a_step() {
+    let turn = |names: &str, line: &str| {
+        let lines = |many: usize| {
+            let made = (0..many).fold(String::new(), |all, n| all + &format!("    let x{n} = {line}\n"));
+            let text = format!(
+                "pure p(n: Int) -> Int {{\n{names}\n  var c = 0\n  for i in 0..n {{\n{made}    c = c + 1\n  }}\n  c\n}}"
+            );
+            more(&text, 100, 200)
+        };
+        (lines(33) - lines(1)) / 32 / 100
+    };
+    let decimals = "  var a = 0.5\n  var b = 1.25\n  if n < 0 { a = b }";
+    for (names, line, steps) in [
+        (decimals, "a + b", 1),
+        (decimals, "a < b", 1),
+        (decimals, "a.divide(b, 10, \"half_even\")", 1),
+        (decimals, "a.fixed(4)", 1),
+        (decimals, "\"{a}\"", 1),
+        ("  let a = 1.5e3", "a.sin() > 2.0", 0),
+        ("  let a = 1.5e3", "Decimal.of(a)", 1),
+        ("  let a = \"tea\"", "a.upper()", 1),
+        ("  let a = \"tea\"", "a + a", 1),
+        ("  let a = \"tea\"", "Int.parse(a)", 1),
+        ("  let a = Date.of(2026, 12, 25)", "a.weekday()", 1),
+        ("  let a = 1250 eur", "a.split(3)", 1 + 3),
+        ("  let a = 1250 eur", "a + a", 0),
+        ("  let a = 5", "a * a", 0),
+    ] {
+        assert_eq!(turn(names, line), steps, "{line}");
+    }
 }
 
 #[test]

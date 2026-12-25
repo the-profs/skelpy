@@ -237,6 +237,20 @@ fn a_division_keeps_a_result_whose_digits_end_in_zeros() {
 }
 
 #[test]
+fn a_decimal_gives_the_float_its_digits_read_as() {
+    let mut draw = Draw(13);
+    for _ in 0..20_000 {
+        let whole = i128::from(draw.next() >> (1 + draw.below(60)));
+        let scale = u8::try_from(draw.below(39)).expect("few");
+        for n in [Some(draw.decimal()), Decimal::of_parts(whole, scale), Decimal::of_parts(-whole, scale)] {
+            let Some(n) = n else { continue };
+            let near: f64 = n.show().parse().expect("a number");
+            assert_eq!(n.to_float().map(Float::get), Some(near), "{}", n.show());
+        }
+    }
+}
+
+#[test]
 fn a_decimal_has_one_form() {
     for (written, shown) in [("1.50", "1.5"), ("-0.0", "0"), ("007", "7"), ("100", "100"), ("0.10", "0.1")] {
         assert_eq!(Decimal::parse(written).map(|n| n.show()), Some(shown.to_string()));

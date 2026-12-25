@@ -700,7 +700,21 @@ impl Rounding {
 pub const DIGITS: u32 = 38;
 
 // One more than the largest size of a `Decimal`'s digits.
-const LIMIT: u128 = 10u128.pow(DIGITS);
+const LIMIT: u128 = ten_to(DIGITS);
+
+// Ten to each power up to the digits of a `Decimal`.
+const fn ten_to(zeros: u32) -> u128 {
+    const TENS: [u128; DIGITS as usize + 1] = {
+        let mut tens = [1; DIGITS as usize + 1];
+        let mut at = 1;
+        while at < tens.len() {
+            tens[at] = tens[at - 1] * 10;
+            at += 1;
+        }
+        tens
+    };
+    TENS[zeros as usize]
+}
 
 /// An exact decimal: a whole number of units, each a power of ten below one. It has one form, without zeros at its
 /// end after the point, so two equal numbers are the same bytes.
@@ -730,14 +744,11 @@ impl Decimal {
     }
 
     // The decimal of a size and a scale in its one form, when it holds it.
-    fn made(minus: bool, mut size: u128, mut scale: u32) -> Option<Decimal> {
+    fn made(minus: bool, size: u128, scale: u32) -> Option<Decimal> {
         if size == 0 {
             return Some(Decimal::ZERO);
         }
-        while scale > 0 && size.is_multiple_of(10) {
-            size /= 10;
-            scale -= 1;
-        }
+        let (size, scale) = without_zeros(size, scale);
         if size >= LIMIT || scale > DIGITS {
             return None;
         }
@@ -803,7 +814,17 @@ impl Decimal {
     /// The `Float` nearest to it.
     #[must_use]
     pub fn to_float(&self) -> Option<Float> {
-        Float::parse(&self.show())
+        // The powers of ten a `Float` holds to the last digit, and the largest whole number below which it holds them all.
+        const HELD: u8 = 22;
+        const WHOLE: u128 = 1 << 53;
+        let (minus, size) = self.sign();
+        if size > WHOLE || self.scale > HELD {
+            return Float::parse(&self.show());
+        }
+        // Two numbers it holds divided are the nearest to what they give.
+        #[allow(clippy::cast_precision_loss)]
+        let n = size as f64 / ten_to(u32::from(self.scale)) as f64;
+        Float::of(if minus { -n } else { n })
     }
 
     /// Two decimals added.
@@ -813,7 +834,7 @@ impl Decimal {
         let ((x_minus, x), (y_minus, y)) = (a.sign(), b.sign());
         // A number with fewer digits after its point that does not fit when it is given as many has more digits than a
         // result holds, whose last one is not a zero.
-        let y = y.checked_mul(10u128.pow(u32::from(a.scale - b.scale)))?;
+        let y = y.checked_mul(ten_to(u32::from(a.scale - b.scale)))?;
         let (minus, size) = match (x_minus == y_minus, x.cmp(&y)) {
             (true, _) => (x_minus, x.checked_add(y)?),
             (false, Ordering::Less) => (y_minus, y - x),
@@ -855,22 +876,19 @@ impl Decimal {
         // The units of the result are x / y with the powers of ten of the three points.
         let up = places + u32::from(by.scale);
         let down = u32::from(self.scale);
-        let (mut n, mut d) = (Wide::of(x), Wide::of(y));
-        // A divisor does not go past 256 bits: 38 digits and 38 zeros.
-        for _ in up..down {
-            d = d.tenfold()?;
+        // 38 digits and 38 zeros do not go past 256 bits.
+        let (d, zeros) = (Wide::product(y, ten_to(down.saturating_sub(up))), up.saturating_sub(down));
+        let first = zeros.min(DIGITS);
+        let n = Wide::product(x, ten_to(first));
+        if let Some(n) = n.with_zeros(zeros - first) {
+            return Decimal::made_wide(x_minus != y_minus, rounded(n, d, rounding)?, places);
         }
-        for given in down..up {
-            let Some(next) = n.tenfold() else {
-                // What is left of 256 bits over at most 38 digits has more digits than a decimal holds, so the result
-                // is held only when it is exact here and they end in zeros.
-                let (size, left) = n.div_rem(d);
-                let places = places.checked_sub(up - given)?;
-                return if left == Wide::ZERO { Decimal::made_wide(x_minus != y_minus, size, places) } else { None };
-            };
-            n = next;
-        }
-        Decimal::made_wide(x_minus != y_minus, rounded(n, d, rounding)?, places)
+        // What fills 256 bits over at most 38 digits has more digits than a decimal holds, so the result is held only when
+        // it is exact with as many zeros as they hold, and its digits end in zeros.
+        let (n, more) = (1..zeros - first).rev().find_map(|more| Some((n.with_zeros(more)?, more))).unwrap_or((n, 0));
+        let (size, left) = n.div_rem(d);
+        let places = places.checked_sub(zeros - first - more)?;
+        if left == Wide::ZERO { Decimal::made_wide(x_minus != y_minus, size, places) } else { None }
     }
 
     /// The number with this many digits after the point.
@@ -890,7 +908,7 @@ impl Decimal {
         let (minus, size) = self.sign();
         let size = rounded(
             Wide::product(u128::from(amount.unsigned_abs()), size),
-            Wide::product(10u128.pow(u32::from(self.scale)), u128::from(over)),
+            Wide::product(ten_to(u32::from(self.scale)), u128::from(over)),
             rounding,
         )
         .filter(|size| size.high == 0)?
@@ -932,7 +950,7 @@ impl Ord for Decimal {
             return y_minus.cmp(&x_minus);
         }
         let most = self.scale.max(other.scale);
-        let sized = |size: u128, scale: u8| Wide::product(size, 10u128.pow(u32::from(most - scale)));
+        let sized = |size: u128, scale: u8| Wide::product(size, ten_to(u32::from(most - scale)));
         let held = sized(x, self.scale).cmp(&sized(y, other.scale));
         if x_minus { held.reverse() } else { held }
     }
@@ -942,6 +960,23 @@ impl PartialOrd for Decimal {
     fn partial_cmp(&self, other: &Decimal) -> Option<Ordering> {
         Some(self.cmp(other))
     }
+}
+
+// A size, above zero, and its digits after the point, without the zeros at their end.
+fn without_zeros(mut size: u128, mut scale: u32) -> (u128, u32) {
+    // Ten to a power has as many zeros at its end in bits.
+    let mut most = scale.min(size.trailing_zeros());
+    let mut many = 16;
+    while many > 0 {
+        if many <= most && size.is_multiple_of(ten_to(many)) {
+            size /= ten_to(many);
+            most -= many;
+            scale -= many;
+        } else {
+            many /= 2;
+        }
+    }
+    (size, scale)
 }
 
 // A size divided by another, rounded as it says, when 256 bits hold the result.
@@ -985,9 +1020,11 @@ impl Wide {
         Wide { high: a_high * b_high + (first >> 64) + (second >> 64), low: (second << 64) | (low & HALF) }
     }
 
-    fn tenfold(self) -> Option<Wide> {
-        let low = Wide::product(self.low, 10);
-        Some(Wide { high: self.high.checked_mul(10)?.checked_add(low.high)?, low: low.low })
+    // This size with so many zeros after it, at most `DIGITS`, when 256 bits hold it.
+    fn with_zeros(self, zeros: u32) -> Option<Wide> {
+        let ten = ten_to(zeros);
+        let low = Wide::product(self.low, ten);
+        Some(Wide { high: self.high.checked_mul(ten)?.checked_add(low.high)?, low: low.low })
     }
 
     // This size less another that is no larger.
@@ -996,8 +1033,14 @@ impl Wide {
         Wide { high: self.high - other.high - u128::from(borrowed), low }
     }
 
-    fn doubled(self, bit: u128) -> Wide {
-        Wide { high: (self.high << 1) | (self.low >> 127), low: (self.low << 1) | bit }
+    // Its 64 bits after another, from the lowest.
+    fn words(self) -> [u64; 4] {
+        [self.low as u64, (self.low >> 64) as u64, self.high as u64, (self.high >> 64) as u64]
+    }
+
+    fn of_words([a, b, c, d]: [u64; 4]) -> Wide {
+        let two = |low: u64, high: u64| u128::from(low) | u128::from(high) << 64;
+        Wide { high: two(c, d), low: two(a, b) }
     }
 
     fn div_rem(self, by: Wide) -> (Wide, Wide) {
@@ -1023,20 +1066,59 @@ impl Wide {
             let low = (part(self.low >> 64) << 64) | part(self.low & HALF);
             return (Wide { high, low }, Wide::of(left));
         }
-        // One bit after another, from the highest. What is left is below the divisor, which has fewer than 255 bits,
-        // so its double is held.
-        let (mut size, mut left) = (Wide::ZERO, Wide::ZERO);
-        let first = if self.high == 0 { 128 } else { 256 - self.high.leading_zeros() };
-        for at in (0..first).rev() {
-            let bit = if at >= 128 { self.high >> (at - 128) } else { self.low >> at } & 1;
-            left = left.doubled(bit);
-            let fits = left >= by;
-            if fits {
-                left = left.less(by);
-            }
-            size = size.doubled(u128::from(fits));
+        self.div_rem_words(by.words())
+    }
+
+    // The division of a size by one of more than 64 bits, 64 bits of the result after another, as by hand (Knuth, "The
+    // Art of Computer Programming", 4.3.1, algorithm D): the first words of the two tell each to within two of it.
+    fn div_rem_words(self, by: [u64; 4]) -> (Wide, Wide) {
+        const HALF: u128 = (1 << 64) - 1;
+        let many = by.iter().rposition(|word| *word != 0).map_or(0, |last| last + 1);
+        // Both moved up until the highest bit of the divisor is set, which leaves the result as it is.
+        let up = by[many - 1].leading_zeros();
+        let moved = |low: u64, word: u64| if up == 0 { word } else { word << up | low >> (64 - up) };
+        let (words, mut left) = (self.words(), [0; 5]);
+        let mut divisor = [0; 4];
+        for at in 0..4 {
+            let before = |words: &[u64; 4]| if at == 0 { 0 } else { words[at - 1] };
+            divisor[at] = moved(before(&by), by[at]);
+            left[at] = moved(before(&words), words[at]);
         }
-        (size, left)
+        left[4] = moved(words[3], 0);
+        let (first, second) = (u128::from(divisor[many - 1]), u128::from(divisor[many - 2]));
+        let mut size = [0; 4];
+        for at in (0..=4 - many).rev() {
+            let top = u128::from(left[at + many]) << 64 | u128::from(left[at + many - 1]);
+            let (mut whole, mut rest) = (top / first, top % first);
+            while whole > HALF || whole * second > (rest << 64 | u128::from(left[at + many - 2])) {
+                whole -= 1;
+                rest += first;
+                if rest > HALF {
+                    break;
+                }
+            }
+            // So many times the divisor taken away, and once given back when that was one too many.
+            let (mut carried, mut borrowed) = (0, false);
+            for n in 0..=many {
+                let taken = whole * u128::from(if n < many { divisor[n] } else { 0 }) + carried;
+                carried = taken >> 64;
+                let (word, under) = left[at + n].overflowing_sub(taken as u64);
+                let (word, again) = word.overflowing_sub(u64::from(borrowed));
+                (left[at + n], borrowed) = (word, under || again);
+            }
+            if borrowed {
+                whole -= 1;
+                let mut carried = 0;
+                for n in 0..=many {
+                    let given = u128::from(left[at + n]) + u128::from(if n < many { divisor[n] } else { 0 }) + carried;
+                    left[at + n] = given as u64;
+                    carried = given >> 64;
+                }
+            }
+            size[at] = whole as u64;
+        }
+        let back = |at: usize| if up == 0 { left[at] } else { left[at] >> up | left[at + 1] << (64 - up) };
+        (Wide::of_words(size), Wide::of_words(std::array::from_fn(back)))
     }
 }
 
@@ -1184,4 +1266,42 @@ float_ops! {
     Cosh "cosh" |x, _| libm::cosh(x);
     Tanh "tanh" |x, _| libm::tanh(x);
     Hypot "hypot" libm::hypot;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Wide;
+
+    // The words of a product and of what is left, put back together; none past 256 bits.
+    fn put_back(size: Wide, by: Wide, left: Wide) -> Option<Wide> {
+        let (size, by, mut words) = (size.words(), by.words(), [0u64; 8]);
+        words[..4].copy_from_slice(&left.words());
+        for (at, one) in size.iter().enumerate() {
+            let mut carried = 0;
+            for n in 0..8 - at {
+                let other = by.get(n).copied().unwrap_or(0);
+                let sum = u128::from(*one) * u128::from(other) + u128::from(words[at + n]) + carried;
+                words[at + n] = sum as u64;
+                carried = sum >> 64;
+            }
+        }
+        let (held, past) = words.split_at(4);
+        past.iter().all(|word| *word == 0).then(|| Wide::of_words(held.try_into().expect("four words")))
+    }
+
+    // The words where the first estimate of a word of the result is one or two too many are few, and are among these.
+    #[test]
+    fn a_division_of_256_bits_gives_back_what_was_divided() {
+        const WORDS: [u64; 5] = [0, 1, 1 << 63, u64::MAX - 1, u64::MAX];
+        let all: Vec<Wide> = (0..625usize)
+            .map(|n| Wide::of_words([WORDS[n % 5], WORDS[n / 5 % 5], WORDS[n / 25 % 5], WORDS[n / 125]]))
+            .collect();
+        for by in all.iter().filter(|by| **by != Wide::ZERO) {
+            for n in &all {
+                let (size, left) = n.div_rem(*by);
+                assert!(left < *by, "{n:?} by {by:?} leaves {left:?}");
+                assert_eq!(put_back(size, *by, left), Some(*n), "{n:?} by {by:?}");
+            }
+        }
+    }
 }

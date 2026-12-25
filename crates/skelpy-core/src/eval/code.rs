@@ -181,13 +181,14 @@ pub(crate) enum Op {
     Of { dst: u16, names: Src, name: Src },
     /// A walk of a list begun, the innermost; stops with the text when it is not one.
     Walk { src: Src, text: u32 },
-    /// On to the next row of the innermost walk, and on at the place, or, when there is none, the walk ended.
-    Next(u32),
-    /// The next number of a loop over numbers, to the place of the one it is at, and on at `top`, or, when it is `to`, the
-    /// loop ended.
-    UpTo { item: u16, to: Src, top: u32 },
-    /// Back to the start of a loop that a condition ends.
-    Loop(u32),
+    /// On to the next row of the innermost walk, and on at `top` for as many steps (`cost`), or, when there is none, the
+    /// walk ended.
+    Next { top: u32, steps: u32 },
+    /// The next number of a loop over numbers, to the place of the one it is at, and on at `top` for as many steps, or,
+    /// when it is `to`, the loop ended.
+    UpTo { item: u16, to: Src, top: u32, steps: u32 },
+    /// Back to the start of a loop that a condition ends, for as many steps.
+    Loop { top: u32, steps: u32 },
     /// The whole numbers from one to the one before another, as a list.
     Range { dst: u16, from: Src, to: Src },
     /// The rows and values of a map begin.
@@ -236,9 +237,8 @@ pub(crate) struct Func {
     pub(crate) ops: Vec<Op>,
     pub(crate) params: usize,
     pub(crate) slots: usize,
-    /// How many steps a call of it takes, for its frame: one, and one more for each 16 places after the first 16, so
-    /// one of many names that ends at its first line is not free.
-    pub(crate) enters: u64,
+    /// How many steps a call of it takes for what its lines do (`cost`).
+    pub(crate) enters: u32,
     /// The names a condition binds, for what it guards.
     pub(crate) binds: Vec<(String, u16)>,
 }

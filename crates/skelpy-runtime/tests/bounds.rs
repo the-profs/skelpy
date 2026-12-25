@@ -694,7 +694,7 @@ export flow again(items) as Card where work(n) >= 0 and tags.any(|tag| tag > 2) 
 effect add(n: Int) steps 1_000 {{
   allow anyone
   let id = Id.new()
-  items[id] <- Item {{ id: id, n: n + work(990) - 990, tags: [1, 2, n] }}
+  items[id] <- Item {{ id: id, n: n + work(950) - 950, tags: [1, 2, n] }}
 }}
 "
         ),

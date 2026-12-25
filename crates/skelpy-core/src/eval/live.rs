@@ -132,12 +132,18 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         Op::BindAt { dst, held, key, to } => Does::of([Some(held), Some(key)]).to(*dst).or(*to, On::Next),
         Op::FieldOr { dst, src, to, .. } => Does::of([Some(src), None]).to(*dst).or(*to, On::Jump),
         Op::IfMessage { other, .. } => none().or(*other, On::Both),
-        Op::Next(to) => none().or(*to, On::Both),
-        Op::UpTo { item, to, top } => Does { counts: Some(*item), ..Does::of([Some(to), None]) }.or(*top, On::Both),
-        Op::Jump(to) | Op::Loop(to) => none().or(*to, On::Both).ends(),
+        Op::Next { top, .. } => none().or(*top, On::Both),
+        Op::UpTo { item, to, top, .. } => Does { counts: Some(*item), ..Does::of([Some(to), None]) }.or(*top, On::Both),
+        Op::Jump(to) | Op::Loop { top: to, .. } => none().or(*to, On::Both).ends(),
         Op::Return(src) | Op::Gave(src) => Does::of([Some(src), None]).ends(),
         Op::Fail(_) | Op::End => none().ends(),
     }
+}
+
+/// Whether an operation goes on with the next one, and the other it goes on with. A text goes on where its table says.
+pub(super) fn ways(mut op: Op, code: &Code) -> (bool, Option<u32>) {
+    let does = does(&mut op, code);
+    (does.next, does.to)
 }
 
 // A set of the places of a frame.

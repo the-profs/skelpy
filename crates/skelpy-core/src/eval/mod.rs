@@ -6,6 +6,7 @@
 
 mod build;
 pub mod code;
+mod cost;
 mod data;
 mod library;
 mod live;

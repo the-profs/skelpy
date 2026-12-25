@@ -30,13 +30,13 @@ pub const GIVEN_BYTES_MOST: usize = 16 << 20;
 pub const TEXT_BYTES_MOST: usize = GIVEN_BYTES_MOST;
 
 /// The steps the pures and the expressions of one call of an effect take, when it says no `steps`: a turn of a loop, a
-/// call of a pure or of a function, or an item or 64 bytes that an operation reads or makes is one. A server runs one
-/// call at a time, so a loop that does not end, or one over what a caller sent, would hold every other. They take from a
-/// tenth of a second to two.
+/// call of a pure or of a function, an operation that takes as long as sixteen additions, or an item or 64 bytes that
+/// one reads or makes is one. A server runs one call at a time, so a loop that does not end, or one over what a caller
+/// sent, would hold every other. They take from a tenth of a second to three.
 pub const STEPS: i64 = 10_000_000;
 /// The fewest an effect may say.
 pub const STEPS_LEAST: i64 = 1_000;
-/// The most an effect may say: from one second to some twenty, in which no other call runs.
+/// The most an effect may say: from one second to some thirty, in which no other call runs.
 pub const STEPS_MOST: i64 = 100_000_000;
 /// The steps of an evaluation that no effect makes, and so no header bounds: a flow, a view, an invariant, a shared's
 /// start, and what a window draws at one time.

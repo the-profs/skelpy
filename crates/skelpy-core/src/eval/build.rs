@@ -6,8 +6,8 @@ use super::code::{
 };
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
-use super::live;
 use super::{Read, Site, Stop, Totalled};
+use super::{cost, live};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::check::walk::{children, free_names, inner_blocks, stmt_exprs, walk_own};
 use crate::syntax::ast::{Aggregate, Base, Expr, ExprKind, Lambda, Part, Pattern, SType, Stmt, StmtKind, Unop};
@@ -281,8 +281,8 @@ impl Builder<'_> {
         let Builder { mut ops, slots, .. } = builder;
         let read: Vec<u16> = binds.iter().map(|(_, slot)| *slot).collect();
         live::settle(code, &mut ops, slots, &read);
-        let slots = usize::from(slots);
-        Func { ops, params: params.len(), slots, enters: 1 + slots.saturating_sub(1) as u64 / 16, binds }
+        let enters = cost::settle(code, &mut ops);
+        Func { ops, params: params.len(), slots: usize::from(slots), enters, binds }
     }
 
     fn op(&mut self, op: Op) -> usize {
@@ -743,7 +743,7 @@ impl Builder<'_> {
                 self.lines(body, None);
                 let turn = self.turns.pop().expect("the loop begun");
                 self.patch_all(turn.nexts);
-                self.op(Op::Loop(top));
+                self.op(Op::Loop { top, steps: 0 });
                 self.patch_all(unless);
                 self.patch_all(turn.breaks);
                 self.scope.truncate(names);
@@ -1303,10 +1303,10 @@ impl Builder<'_> {
         match over {
             Over::Walk => {
                 self.patch(first);
-                self.op(Op::Next(top));
+                self.op(Op::Next { top, steps: 0 });
             }
             Over::Numbers { at, to } => {
-                self.op(Op::UpTo { item: at, to, top });
+                self.op(Op::UpTo { item: at, to, top, steps: 0 });
                 self.patch(first);
             }
         }
