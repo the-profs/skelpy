@@ -20,7 +20,7 @@ stdout = "{\n  \"person\": \"00000000000000000000000000000001\",\n  \"forgotten\
 run = ["forget", "00000000000000000000000000000002", "app.sky"]
 env = { MAIL_KEY = "k" }
 stdout = "nothing personal of theirs was here; mail has not yet said it deleted the person, and the server asks again until it does\n"
-stderr = "mail: nothing answers at its address\nmail.forget was not delivered, and is tried again in 2 s\nmail: nothing answers at its address\nmail.forget was not delivered, and is tried again in 2 s\n"
+stderr = "mail: nothing answers at its address\nmail.forget was not delivered, and is tried again in 2 s\n"
 
 [[step]]
 run = ["person", "00000000000000000000000000000002", "app.sky"]

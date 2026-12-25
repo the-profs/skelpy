@@ -48,4 +48,4 @@ stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [
 run = ["check", "before.sky", "--log", "after.sky.log"]
 exit = 1
 stdout = "before.sky: ok (0 screens, 1 effect)\n"
-stderr = "after.sky.log: schema header does not match: missing Reading version 2: the program has Reading at version 1\nafter.sky.log: after.sky.log/before is the log as this version of the program left it, up to event 1: the command restore puts it back\n"
+stderr = "after.sky.log: schema header does not match: missing Reading version 2: the program has Reading at version 1\nafter.sky.log: after.sky.log/before, the log as it was before another version of the program wrote in it, up to event 1, is one this version reads: the command restore puts it back\n"

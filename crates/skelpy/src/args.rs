@@ -406,6 +406,23 @@ pub const COMMANDS: &[Command<'static>] = &[
         ],
     },
     Command {
+        name: "status",
+        args: "<file.sky | folder>",
+        min: 1,
+        max: 1,
+        help: "say how the server of a program goes: since when it runs, the windows open, what waits to run and why it did not, and the last lines of its log",
+        flags: &[
+            Flag { name: "--json", kind: Kind::Switch, value: None, help: "print it as JSON" },
+            Flag {
+                name: "--remote",
+                kind: Kind::Url,
+                value: Some("<url>"),
+                help: "ask the server at that address, signed with SKELPY_OPERATOR_KEY",
+            },
+            DATA,
+        ],
+    },
+    Command {
         name: "operator",
         args: "<link | unlink> <file.sky | folder>",
         min: 2,

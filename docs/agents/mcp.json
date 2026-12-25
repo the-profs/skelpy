@@ -402,9 +402,9 @@
       }
     },
     {
-      "name": "server_windows",
-      "title": "The windows of the running server",
-      "description": "How many windows are open on each screen of the running server, here and on the other nodes of its cluster.",
+      "name": "server_status",
+      "title": "How the running server goes",
+      "description": "Since when the server runs, the last event, the windows open on each screen, here and on the other nodes of its cluster, the calls that ask another system now, the jobs and messages that wait to run, each with when it is due, how many times it did not run, and why, the jobs of every, and the variables of the environment that are not set.",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -172,8 +172,7 @@ effect touch(a: Int) {
     pass(1000);
     world.tick().expect("the mistake is said, and the clock goes on");
     assert_eq!((int(&world, "seen"), int(&world, "other")), (0, 1));
-    let said =
-        |world: &World| world.logs.lines.iter().filter(|line| line.starts_with("every tick every 1000:")).count();
+    let said = |world: &World| world.logs.lines.iter().filter(|line| line.starts_with("tick every 1.s:")).count();
     assert_eq!(said(&world), 1, "{:?}", world.logs.lines);
     assert!(world.next_due().is_some_and(|due| due > wall()), "nothing is due at once again");
     world.tick().expect("the clock moves");

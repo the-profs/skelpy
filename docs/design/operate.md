@@ -16,7 +16,7 @@ The agent names a program, as for the other tools. When a server holds that prog
 - `server_events`: the last events, or those after a number: each its number, its time, the effect, who called it by the short form of their `Id`, and the names it changed.
 - `why`, which answers from the running server when there is one, and else from the log on disk, as today.
 - `server_log`: the last lines of the server's log, as a refused call or a system that does not answer.
-- `server_windows`: how many windows are open on each screen, and how many on another node.
+- `server_status`: how the server goes, as `skelpy status` says it: since when it runs, how many windows are open on each screen, and how many on another node, what waits to run and why it did not, and what is not set.
 
 A person's value is never sent to the agent in clear: in a value, a row, or an event it is said as `a person's value`, as `skelpy why` says it, and a value the program declassifies is shown as it is published. `skelpy person` stays a command the operator runs.
 
@@ -32,6 +32,6 @@ A client that does not say it can ask the person for input, in form mode, is ref
 
 ## What is built, in order
 
-1. The reads: the route of the server that answers them, on this machine and signed from another; `server_state`, `server_events`, `server_log`, `server_windows`, and `why` from the running server; a person's value never in clear. Built: a read is asked on `/operator` as `{ "read", "args" }`, and a stamp signs `read:<name>` and its arguments, a name no effect can have.
+1. The reads: the route of the server that answers them, on this machine and signed from another; `server_state`, `server_events`, `server_log`, `server_status`, and `why` from the running server; a person's value never in clear. Built: a read is asked on `/operator` as `{ "read", "args" }`, and a stamp signs `read:<name>` and its arguments, a name no effect can have.
 2. The changes: `server_call` and `server_forget`, confirmed through the request for input, with the state signed, short-lived, and used once; no change for a client that cannot ask. Built: `crates/skelpy/src/confirm.rs` signs and takes the state; `skelpy call`, `skelpy forget`, and the agent send the call through one request to the operator's route (`askOperator`), and read its arguments the same way (`operatorCall`).
 3. The skill and `AGENTS.md` that `skelpy agents` writes, saying how to work on a running program; and a client in the tests that answers the requests for input, yes and no. Built: the rules of `AGENTS.md` and the skill say it, with a part of the skill of its own, and the server's instructions a step of their own; a test drives a `skelpy mcp` process as a client does, with a no and then a yes.

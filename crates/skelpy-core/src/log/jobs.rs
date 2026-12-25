@@ -65,6 +65,11 @@ impl Jobs {
         self.held.iter().map(|(id, held)| (*id, &held.job))
     }
 
+    /// The jobs, each with when it is to run and how many times it could not, in the order they were sent.
+    pub fn waits(&self) -> impl Iterator<Item = (&PendingJob, i64, u32)> {
+        self.held.values().map(|held| (&held.job, held.due, held.tries))
+    }
+
     /// A job by its number.
     #[must_use]
     pub fn get(&self, id: JobId) -> Option<&PendingJob> {

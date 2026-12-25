@@ -201,11 +201,32 @@ impl World {
     /// devices and their sockets, which stay open, the calls that wait, and the server's log.
     pub fn carry_over(&mut self, before: &mut World) {
         self.devices = std::mem::take(&mut before.devices);
-        self.logs.lines = std::mem::take(&mut before.logs.lines);
-        self.logs.echo = before.logs.echo;
+        let unset = self.unset();
+        self.logs.go_on(&mut before.logs);
+        if unset != before.unset() {
+            self.say_unset();
+        }
         self.audited = std::mem::take(&mut before.audited);
         self.carry_calls(before);
         self.goes_on_refused(before);
+    }
+
+    // The variables of the environment that hold a key or an address of the program and are not set, each with what
+    // asks for it.
+    pub(crate) fn unset(&self) -> Vec<(String, String)> {
+        let secrets = self.prog.secrets().zip(&self.st.material);
+        let empty = secrets.filter(|(secret, held)| held.is_empty() && !secret.env.is_empty());
+        empty.map(|(secret, _)| (secret.env.clone(), secret.name.clone())).collect()
+    }
+
+    /// The keys and the addresses that the program takes from the environment and that are not there, said in the
+    /// server's log as it starts, and not at the first call that needs one.
+    pub fn say_unset(&mut self) {
+        for (env, name) in self.unset() {
+            self.server_log(format!(
+                "{env} is not set, so what needs {name} is refused until the server starts with it"
+            ));
+        }
     }
 
     pub(crate) fn wall(&self) -> Option<i64> {
@@ -358,14 +379,17 @@ impl World {
     /// server is one of the new people its address may bring in this hour.
     pub fn admit(&mut self, address: &str, token: &str) -> bool {
         let (from, person) = (format!("a:{address}"), format!("t:{}", token_key(token)));
-        let open = |key: &str| self.devices.sockets.get(key).copied().unwrap_or(0);
-        if open(&from) >= SOCKETS_PER_ADDRESS || open(&person) >= SOCKETS_PER_PERSON {
-            return false;
+        for (held, most, whose) in [(&from, SOCKETS_PER_ADDRESS, "address"), (&person, SOCKETS_PER_PERSON, "person")] {
+            if self.devices.sockets.get(held).copied().unwrap_or(0) >= most {
+                self.server_log(format!("refused a window: its {whose} holds {most} open"));
+                return false;
+            }
         }
         let now = self.wall().unwrap_or(self.st.time);
         if self.person_of(token).is_none()
             && !queue::take(&mut self.devices.addresses, &Quota::address(address), 1.0, ADDRESS_QUOTA, now)
         {
+            self.server_log("refused a window: its address brought in as many new people as it may in an hour");
             return false;
         }
         *self.devices.sockets.entry(from).or_default() += 1;
@@ -446,6 +470,9 @@ impl World {
             *failed = (0, now);
         }
         if failed.0 >= JOIN_FAILURES {
+            self.server_log(
+                "refused a code for a device: its address gave as many that are not there as it may in a while",
+            );
             return false;
         }
         failed.0 += 1;
@@ -603,22 +630,28 @@ impl World {
         let at = self.st.secrets.iter().position(|(held, _)| **held == *found.secret);
         let material = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
         if material.is_empty() {
-            self.server_log(format!("gate {}: missing secret {}", found.name, found.secret));
+            self.server_log(format!("gate {gate} is closed: its secret {} is not set", found.secret));
             return refused("closed", Some("the gate is closed".into()));
         }
         let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, material.as_bytes());
         let given = (signature.len() == 64).then(|| skelpy_core::value::unhex(signature)).flatten();
         if given.is_none_or(|given| ring::hmac::verify(&key, body.as_bytes(), &given).is_err()) {
+            self.server_log(format!("gate {gate} refused a message that {} does not sign", found.secret));
             return refused("forbidden", None);
         }
+        let mut wrong = |what: &str, why: String| {
+            self.server_log(format!("gate {gate} refused a message: {what}"));
+            refused("unavailable", Some(why))
+        };
         let Some(Json::Object(message)) = parse_json(body) else {
-            return refused("unavailable", Some("the body is not JSON".into()));
+            return wrong("its body is not JSON", "the body is not JSON".into());
         };
         let field = |name: &str| message.iter().find(|(held, _)| held == name).map(|(_, value)| value);
         let Some(Json::Text(token)) = field("key")
             .filter(|key| matches!(key, Json::Text(key) if !key.is_empty() && key.chars().count() <= GATE_KEY_MAX))
         else {
-            return refused("unavailable", Some(format!("key is a text of 1 to {GATE_KEY_MAX} characters")));
+            let why = format!("key is a text of 1 to {GATE_KEY_MAX} characters");
+            return wrong(&why, why.clone());
         };
         let call = match field("call") {
             Some(Json::Text(call)) => found.calls.iter().find(|one| one.name == *call),
@@ -626,7 +659,8 @@ impl World {
         };
         let Some(listed) = call else {
             let names: Vec<&str> = found.calls.iter().map(|one| one.name.as_str()).collect();
-            return refused("unavailable", Some(format!("call is one of {}", names.join(", "))));
+            let why = format!("call is one of {}", names.join(", "));
+            return wrong(&why, why.clone());
         };
         let words: Option<Vec<String>> = match field("args") {
             Some(Json::List(args)) => {
@@ -635,11 +669,13 @@ impl World {
             _ => None,
         };
         let Some(words) = words else {
-            return refused("unavailable", Some("args is a list of texts, one for each argument".into()));
+            let why = "args is a list of texts, one for each argument";
+            return wrong(why, why.into());
         };
         let args = match words_args(&prog, &listed.name, &listed.params, &words) {
             Ok(args) => args,
-            Err(why) => return refused("unavailable", Some(why)),
+            // What is wrong with an argument quotes it, and it may be a person's.
+            Err(why) => return wrong(&format!("its args are not what {} takes", listed.name), why),
         };
         let token = format!("{gate}\0{token}");
         // On a node of a cluster, a message whose effect's domain another node holds is not run here: it says the node,

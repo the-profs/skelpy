@@ -212,7 +212,7 @@ pub fn launch(prog: &Arc<Program>, mut opts: Options, started: Started) -> End {
     let begun = if started.take_over {
         take_over(prog, &log, &mut opts, cluster.as_ref())
     } else {
-        opened(prog, &log, cluster.as_ref(), Taking::Free).map(|world| (world, None))
+        opened(prog, &log, cluster.as_ref(), Taking::Free, Some(wall_clock)).map(|world| (world, None))
     };
     let (world, old) = match begun {
         Ok(begun) => begun,
@@ -230,14 +230,15 @@ pub fn launch(prog: &Arc<Program>, mut opts: Options, started: Started) -> End {
             world
         }
     };
-    let world = ready(world, keys);
+    let mut world = ready(world, keys);
+    world.say_unset();
     // Opened again with the program as it changes, and with the one that runs once the disk refused a write.
     let open = Open(Arc::new({
         let (log, cluster) = (log.clone(), cluster.clone());
         move |prog, lock| {
             let keys = operator_keys(&started.keys)?;
             let taking = lock.map_or(Taking::Free, Taking::Held);
-            Ok(ready(opened(prog, &log, cluster.as_ref(), taking)?, keys))
+            Ok(ready(opened(prog, &log, cluster.as_ref(), taking, Some(wall_clock))?, keys))
         }
     }));
     opts.open = Some(open.clone());
@@ -320,17 +321,20 @@ pub(crate) enum Taking {
 }
 
 /// A program opened on its log, as a node of a cluster when it is one, whose rows are checked against the list of nodes:
-/// a node does not move rows.
+/// a node does not move rows. A server gives its clock.
 pub(crate) fn opened(
     prog: &Arc<Program>,
     log: &str,
     cluster: Option<&Cluster>,
     taking: Taking,
+    clock: Option<fn() -> i64>,
 ) -> Result<World, String> {
-    let made = match cluster {
+    let mut made = match cluster {
         Some(cluster) => World::on_node(prog.clone(), Ids::Random, Arc::new(cluster.placed(prog)?), None, None),
         None => World::new(prog.clone(), Ids::Random),
     };
+    // What a server says of its log as it opens it has its time.
+    made.logs.clock = clock;
     let path = Path::new(log);
     let world = match taking {
         Taking::Free => made.on_log(path, OPENS),
@@ -359,7 +363,7 @@ fn take_over(
     cluster: Option<&Cluster>,
 ) -> Result<(World, Option<OldServer>), String> {
     let Some(held) = serving(Path::new(log), OPENS) else {
-        return opened(prog, log, cluster, Taking::Free).map(|world| (world, None));
+        return opened(prog, log, cluster, Taking::Free, Some(wall_clock)).map(|world| (world, None));
     };
     let Some(port) = held.port else {
         return Err(format!("{log} is open in process {}; try again when it is done", held.pid));
@@ -371,8 +375,13 @@ fn take_over(
     World::reading(prog, Path::new(log)).map_err(|why| refused(prog, log, why).join("\n"))?;
     let mut old = OldServer::reach(&held, log)?;
     old.let_go()?;
-    match opened(prog, log, cluster, Taking::Given) {
-        Ok(world) => {
+    match opened(prog, log, cluster, Taking::Given, Some(wall_clock)) {
+        Ok(mut world) => {
+            world.server_log(format!(
+                "this server took the log over from process {}, at event {}",
+                held.pid,
+                world.seq()
+            ));
             opts.operator_token = held.token.unwrap_or_default();
             Ok((world, Some(old)))
         }

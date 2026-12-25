@@ -269,7 +269,7 @@ impl World {
         };
         match sent {
             Err(Fault { why, again: Again::Helps }) => {
-                self.server_log(format!("{db}: {why}"));
+                self.say_why(&job.name, db, why);
                 Ok(self.retry_later(job))
             }
             Ok(Written::Done) => {
@@ -577,7 +577,7 @@ impl World {
             Ok(None) => return Ok(Ran::Later),
             Err(thrown) if self.devices.clock.is_none() => return Err(thrown),
             Err(thrown) => {
-                self.server_log(thrown.said().to_string());
+                self.said_of(name, thrown.said());
                 Outcome::Failed("unavailable".into())
             }
         };

@@ -1,6 +1,6 @@
 //! What the operator's route asks of a world (docs/spec/protocols.md, "The operator"): a call of an effect, signed with
 //! an operator key when it comes from another machine, and the reads of an agent, `state`, `events`, `logs`,
-//! `windows`, and `why`, each answered as JSON.
+//! `status`, and `why`, each answered as JSON.
 
 use super::tenant::Given;
 use super::{Outcome, World};
@@ -10,13 +10,23 @@ use skelpy_core::value::json::{Json, json_of};
 use skelpy_core::value::{Value, codec, hex};
 use skelpy_core::zones::iso_instant;
 
-/// The reads an agent asks of a running server.
-pub const READS: [&str; 5] = ["state", "events", "logs", "windows", "why"];
+/// The reads of the operator, and of an agent, of a running server.
+pub const READS: [&str; 5] = ["state", "events", "logs", "status", "why"];
 /// The most a read gives back: events and lines of the log.
 const READ_MAX: i64 = 100;
 /// How far from this server's clock a stamp's time may be, and how long its nonce is kept.
 const STAMP_WINDOW_MS: i64 = 300_000;
 const PERSON: &str = "a person's value";
+
+// What waits to run: its effect, the event that sent it, when it is due, how many times it did not run, and the node of a
+// cluster it is for.
+struct Waits<'w> {
+    name: &'w str,
+    sent: Option<i64>,
+    due: i64,
+    tries: u32,
+    node: Option<&'w str>,
+}
 
 /// An operator key, as `sky.operator.json` holds it: `skelpy call --remote` signs with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +100,16 @@ impl World {
     /// Whether a stamp signs a call or a read with an active key, within the window of this server's clock, with a
     /// nonce not taken before; a stamp that holds is taken, and does not hold again.
     pub fn verify_stamp(&mut self, name: &str, args: &[Value], stamp: &Stamp, tenant: Option<&Value>) -> bool {
+        let signed = self.signs(name, args, stamp, tenant);
+        if !signed {
+            self.server_log(
+                "refused a request of an operator: its signature is of no active key, or of something else, or it is late, or was sent before",
+            );
+        }
+        signed
+    }
+
+    fn signs(&mut self, name: &str, args: &[Value], stamp: &Stamp, tenant: Option<&Value>) -> bool {
         let Some(key) = self.operator.keys.iter().find(|key| key.id == stamp.key) else { return false };
         if !key.active || key.secret.is_empty() {
             return false;
@@ -228,7 +248,7 @@ impl World {
                         .collect(),
                 ))
             }
-            "windows" => Ok(self.read_windows()),
+            "status" => Ok(self.read_status()),
             "why" => {
                 let lines = self.why(args.first().map_or("", String::as_str))?;
                 Ok(Json::List(lines.into_iter().map(Json::Text).collect()))
@@ -291,6 +311,65 @@ impl World {
         ))
     }
 
+    /// How it goes: since when this server runs, the last event, whether the disk takes the log, the windows open, the
+    /// calls that ask another system now, what waits, a job of `after` or a message, what is due first first, each with
+    /// how many times it did not run and why, the jobs of `every`, and the variables of the environment that are not
+    /// set.
+    #[must_use]
+    pub fn read_status(&self) -> Json {
+        let time = |at: i64| Json::Text(iso_instant(at));
+        let int = |n: usize| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
+        let jobs = self.st.pending.waits().map(|(job, due, tries)| {
+            let sent = job.sent.map(|(seq, _)| seq);
+            Waits { name: &job.name, sent, due, tries, node: None }
+        });
+        let messages = self.st.outbox.iter().map(|(_, job)| {
+            let tries = self.retries.get(&(job.key.clone(), job.intent)).copied().unwrap_or(0);
+            Waits { name: &job.name, sent: Some(job.intent), due: job.at, tries, node: job.node.as_deref() }
+        });
+        let mut waiting: Vec<Waits<'_>> = jobs.chain(messages).collect();
+        let many = waiting.len();
+        waiting.sort_by_key(|one| one.due);
+        waiting.truncate(usize::try_from(READ_MAX).unwrap_or(usize::MAX));
+        let tried = |name: &str, tries: u32| {
+            let why = self.logs.why(name).filter(|_| tries > 0).map(|why| ("why".to_string(), Json::Text(why.into())));
+            (tries > 0).then(|| ("tries".to_string(), Json::Int(i64::from(tries)))).into_iter().chain(why)
+        };
+        let first = waiting.iter().map(|one| {
+            let mut said = vec![("effect".to_string(), Json::Text(one.name.to_string()))];
+            said.extend(one.sent.map(|seq| ("sent_by".to_string(), Json::Int(seq))));
+            said.push(("due".into(), time(one.due)));
+            said.extend(one.node.map(|node| ("node".to_string(), Json::Text(node.to_string()))));
+            said.extend(tried(one.name, one.tries));
+            Json::Object(said)
+        });
+        let first = Json::List(first.collect());
+        let mut out: Vec<(String, Json)> = Vec::new();
+        if self.devices.clock.is_some() {
+            out.push(("since".into(), time(self.operator.started)));
+        }
+        out.push(("event".into(), Json::Int(self.st.seq)));
+        if self.st.seq > 0 {
+            out.push(("at".into(), time(self.st.time)));
+        }
+        out.extend(self.unwritten().map(|why| ("unwritten".to_string(), Json::Text(why.to_string()))));
+        out.push(("windows".into(), self.read_windows()));
+        out.push(("asking".into(), Json::Object(self.asking().into_iter().map(|(on, n)| (on, int(n))).collect())));
+        out.push(("waiting".into(), int(many)));
+        out.push(("first".into(), first));
+        // What only a server has: the next runs of the clock, and the environment it was started in.
+        if self.devices.clock.is_some() {
+            let every = self.every_next().map(|(name, job, at, tries)| {
+                let job = [("job".to_string(), Json::Text(job)), ("next".to_string(), time(at))];
+                Json::Object(job.into_iter().chain(tried(name, tries)).collect())
+            });
+            let unset = self.unset().into_iter().map(|(env, _)| Json::Text(env));
+            out.push(("every".into(), Json::List(every.collect())));
+            out.push(("unset".into(), Json::List(unset.collect())));
+        }
+        Json::Object(out)
+    }
+
     // How many windows are on each screen, here and on the other nodes.
     fn read_windows(&self) -> Json {
         let mut screens: Vec<(String, (i64, i64))> = Vec::new();
@@ -307,7 +386,8 @@ impl World {
         };
         if let Value::List(windows) = self.presence_summary() {
             for window in windows.iter() {
-                if let Some(Value::Text(screen)) = window.field("screen") {
+                // One that has not said its screen yet is on none.
+                if let Some(Value::Text(screen)) = window.field("screen").filter(|screen| **screen != Value::text("")) {
                     add(screen, true);
                 }
             }

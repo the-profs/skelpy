@@ -7,6 +7,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 ### Added
 
 - A built server has the operator's commands, `call`, `person`, `forget`, `operator`, `copy`, `restore`, `why`, and `check`, on its own log, `./notes-linux-x64 call write 1 "first"`, so the machine it runs on needs neither skelpy nor the source, and `skelpy` runs them on that log with `--data <folder>` ([reference](docs/reference.md#commands)). They took the program's source and the log beside it, so a `call` meant for a built server wrote to a new log and said `ok`.
+- `skelpy status` says how a server goes: since when it runs, the windows open, the calls that wait for another system, each job and message that waits, with how many times it did not run and why, the next runs of `every`, the variables that are not set, and the last lines of its log; `--json` for what watches it, `--remote` for another machine, and `server_status` for an agent, in place of `server_windows` ([reference](docs/reference.md#commands)). There was no way to see what waited but to read the log's file.
+- A server says as it starts each key and address the program reads from the environment that is not set. It said so at the first call that needed one.
 - The log is kept as it was, in `<log>/before`, before a version that says other records or kinds writes in it, so the version before can go back to it with `restore`, which it says when it refuses the log ([An update](docs/reference.md#an-update)). There was no way back but a copy made by hand.
 - A test says what a model or a service answers, `bank.post("/charges", _) -> "taken"`, `-> status 402`, or `-> nothing`, gives a database of PostgreSQL or MySQL its tables as it did one of SQLite, and says what a secret of `env` holds, `pin = "1234"` ([Tests](docs/reference.md#tests), [test-line](docs/errors.md#test-line)).
 - `skelpy test --json`, one document with each failure's test, place, reason, and what was found.
@@ -65,6 +67,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- Each line of a server's log begins with its time, and one said again within a minute is counted and said once with how many more there were. It says too a message that a gate's secret does not sign, a request of the operator's route or of a node that is not signed, a window or a code refused to an address over its share, and a log that a new version takes over, which it did not say.
 - `skelpy copy` keeps the copy it takes the place of, as `<dest>.replaced`, when that holds an event the new one does not, and puts the new one in its place once it is whole. A log begun again took the place of the only backup of the one before.
 - A built server's `--version` and its first line say the program's version, `notes 0.1.0 on skelpy 0.6.0`.
 - `skelpy call` says when the log is new, and the commands that read or change what a log holds, `why`, `person`, `forget`, `copy`, and `operator unlink`, stop when there is none, where each made one or answered as of an empty one.

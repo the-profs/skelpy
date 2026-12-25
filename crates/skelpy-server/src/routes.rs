@@ -344,6 +344,10 @@ async fn operator(shared: &Arc<Shared>, req: &Request<Bytes>, peer: SocketAddr) 
         && shared.opts.log.is_some()
         && given.is_some_and(|given| given == shared.opts.operator_token);
     if stamp.is_none() && !local {
+        shared.handle.tell(|host| {
+            host.world
+                .server_log("refused a request of an operator, with neither a signature nor this machine's token");
+        });
         return text(StatusCode::FORBIDDEN, "forbidden");
     }
     // A read of an agent: on this machine with the token, and from another with a stamp that signs the read and its
@@ -538,7 +542,14 @@ async fn operator_read(shared: &Arc<Shared>, asked: &Value, read: &Value, stamp:
             {
                 return None;
             }
-            Some(host.world.operator_read(&which, &words))
+            let mut read = host.world.operator_read(&which, &words);
+            // The world does not know what it is served as.
+            if which == "status"
+                && let Ok(Json::Object(fields)) = &mut read
+            {
+                fields.insert(0, ("serves".into(), Json::Text(host.opts.named.clone())));
+            }
+            Some(read)
         })
         .await;
     match answered {
@@ -760,10 +771,11 @@ fn secure<B>(shared: &Shared, req: &Request<B>) -> bool {
         || (shared.opts.trust_proxy && forwarded.is_some_and(|proto| proto.eq_ignore_ascii_case("https")));
     let host = header(req, "host");
     if !secure && !page::loopback(host) && !shared.warned_plain.swap(true, Ordering::Relaxed) {
-        skelpy_runtime::said::err(format_args!(
-            "{} is served over plain http, so its session cookie is not Secure. Serve it over https, or behind a proxy that does with SKELPY_TRUST_PROXY=1.\n",
+        let line = format!(
+            "{} is served over plain http, so its session cookie is not Secure. Serve it over https, or behind a proxy that does with SKELPY_TRUST_PROXY=1.",
             host.unwrap_or("")
-        ));
+        );
+        shared.handle.tell(move |host| host.world.server_log(line));
     }
     secure
 }

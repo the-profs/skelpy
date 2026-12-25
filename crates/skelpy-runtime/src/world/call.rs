@@ -18,7 +18,6 @@ use skelpy_core::log::jobs::JobId;
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::syntax::ast::{ItemKind, Source};
-use skelpy_core::text::counted;
 use skelpy_core::value::list::List;
 use skelpy_core::value::personal::{Filed, Mark, is_of, redact, seal_value, sealed};
 use skelpy_core::value::{Rec, Value, codec, hex};
@@ -573,6 +572,15 @@ impl World {
             && of_clock().filter(|held| held.on.as_ref() == Some(on)).count() < most
     }
 
+    /// How many calls wait now for each system they ask, by its name.
+    pub(crate) fn asking(&self) -> Vec<(String, usize)> {
+        let mut asked: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for on in self.suspended.values().filter_map(|held| held.on.as_ref()) {
+            *asked.entry(on.to_string()).or_default() += 1;
+        }
+        asked.into_iter().collect()
+    }
+
     /// The calls of windows that waited behind another and have run since, each to be answered.
     pub fn take_woken(&mut self) -> Vec<Woken> {
         std::mem::take(&mut self.woken)
@@ -601,8 +609,7 @@ impl World {
         let answer = match self.call_with(effect, as_, args, caller, asked) {
             Ok(answer) => answer,
             Err(thrown) => {
-                let said = thrown.said().to_string();
-                self.server_log(said);
+                self.said_of(effect, thrown.said());
                 (Outcome::Failed("unavailable".into()), Kept::default())
             }
         };
@@ -836,7 +843,7 @@ impl World {
     }
 
     // What the server's log says of a call that stopped: why, and at which line of the program.
-    fn said_of(&mut self, effect: &str, why: &str) {
+    pub(crate) fn said_of(&mut self, effect: &str, why: &str) {
         let place = match self.turn.stopped_at.take() {
             Some(span) => match span.file() {
                 Some(file) => format!(" ({file}:{})", span.line),
@@ -844,13 +851,7 @@ impl World {
             },
             None => String::new(),
         };
-        // What it says of the effect by its name does not name it twice.
-        let of = if why.strip_prefix(effect).is_some_and(|rest| rest.starts_with(' ')) {
-            String::new()
-        } else {
-            format!("{effect}: ")
-        };
-        self.server_log(format!("{of}{why}{place}"));
+        self.say_why(effect, effect, format!("{why}{place}"));
     }
 
     // The answer a call was given, kept for its id as its event keeps it, `filed`; the outcomes that a call sent again
@@ -1452,7 +1453,7 @@ impl World {
         let written = Value::Rec(Rec::sorted(written));
         if too_deep {
             self.tells.truncate(tells_before);
-            self.server_log(format!("a value written nests deeper than {}", codec::VALUE_DEPTH));
+            self.server_log(format!("{}: a value written nests deeper than {}", code.name, codec::VALUE_DEPTH));
             return Outcome::Failed("unavailable".into());
         }
         // The cap is on what one commit writes: the changed rows of a collection, not the collection, as its effect says.
@@ -1887,42 +1888,10 @@ struct Commit<'a> {
     declassify: Value,
 }
 
-/// The refusals of an effect in the minute since the server's log said the first of them.
-#[derive(Default)]
-pub(crate) struct Refusals {
-    since: i64,
-    count: usize,
-    callers: std::collections::HashSet<String>,
-}
-
 impl World {
-    // A call its `allow` refused: a server whose clock runs says so in its log, once a minute for each effect, with how
-    // many more there were; a test does not.
+    // A call its `allow` refused, said in the server's log. A caller the program names, the operator, the clock, or a
+    // gate, is said by its name, and a person by the short form of their Id.
     fn refused_call(&mut self, effect: &str, caller: &Value) {
-        if self.devices.clock.is_none() {
-            return;
-        }
-        let now = super::serve::wall_clock();
-        if let Some(kept) = self.refusals.get_mut(effect)
-            && now - kept.since < 60_000
-        {
-            kept.count += 1;
-            kept.callers.insert(caller.key());
-            return;
-        }
-        if let Some(kept) = self.refusals.get(effect)
-            && kept.count > 0
-        {
-            let (count, callers) = (kept.count, kept.callers.len());
-            self.server_log(format!(
-                "refused {effect} {} in the minute after, by {}",
-                counted(count, "more time"),
-                counted(callers, "caller")
-            ));
-        }
-        self.refusals.insert(effect.to_string(), Refusals { since: now, count: 0, ..Refusals::default() });
-        // A caller the program names, the operator, the clock, or a gate, is said by its name, and a person by the short
-        // form of their Id.
         let named = if self.is_clock(caller) {
             Some("clock".to_string())
         } else if *caller == self.st.operator_id {
@@ -1935,6 +1904,6 @@ impl World {
             (None, Some(short)) => short,
             (None, None) => "the caller".into(),
         };
-        self.server_log(format!("refused {effect}: its allow does not hold for {who}"));
+        self.say_refused(effect, &caller.key(), &who);
     }
 }

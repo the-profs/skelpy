@@ -341,7 +341,7 @@ fn an_agent_changes_a_running_server_only_on_a_persons_yes_and_once() {
     assert!(events.contains("write, called by the operator: notes"), "{events}");
     let why = agent.call("why", r#"{"path": ".", "name": "notes"}"#, "");
     assert!(why.contains("write"), "{why}");
-    let windows = agent.call("server_windows", r#"{"path": "."}"#, "");
+    let windows = agent.call("server_status", r#"{"path": "."}"#, "");
     assert!(windows.contains("no window is open"), "{windows}");
     drop(agent);
     let _ = std::fs::remove_dir_all(&dir);
@@ -433,7 +433,9 @@ fn a_built_server_has_the_commands_of_its_operator() {
         said
     };
     let help = run(&["--help"]).1;
-    for name in ["check", "call <effect>", "copy <dest>", "forget <id-hex | lost-keys>", "person <id-hex>", "why"] {
+    for name in
+        ["check", "call <effect>", "copy <dest>", "forget <id-hex | lost-keys>", "person <id-hex>", "status", "why"]
+    {
         assert!(help.lines().any(|line| line.trim_start().starts_with(name)), "{name} in {help}");
     }
     let (code, _, why) = run(&["cal", "write"]);
@@ -448,8 +450,15 @@ fn a_built_server_has_the_commands_of_its_operator() {
     let (mut server, ..) = started(&built, &dir.join("data"));
     assert_eq!(done(&["call", "write", "2", "second"]), "ok\n");
     let why = done(&["why", "notes"]);
+    let status = done(&["status"]);
     let _ = server.kill();
     let _ = server.wait();
+    assert!(status.starts_with("notes 0.1.0 runs since "), "{status}");
+    assert!(
+        status.contains("\n2 events, the last at ") && status.contains("\nno window is open\nnothing waits to run\n")
+    );
+    let rest = done(&["status"]);
+    assert!(rest.starts_with("no server runs on ") && rest.contains("\n2 events, the last at "), "{rest}");
     assert_eq!(why.lines().filter(|line| line.contains("write")).count(), 2, "{why}");
     assert!(done(&["check"]).contains("(2 events)"));
     let said = done(&["restore", "kept"]);

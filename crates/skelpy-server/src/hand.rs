@@ -188,7 +188,8 @@ async fn step(shared: &Arc<Shared>, did: &Arc<AtomicU8>, req: &Request<Incoming>
             match tokio::time::timeout(LET_GO, gone).await {
                 Ok(Ok(Ok(()))) => text(StatusCode::OK, "ok"),
                 Ok(Ok(Err(why))) => {
-                    skelpy_runtime::said::err(format_args!("the log could not be let go of: {why}\n"));
+                    let line = format!("the log could not be let go of: {why}");
+                    shared.handle.tell_always(move |host| host.world.server_log(line));
                     text(StatusCode::INTERNAL_SERVER_ERROR, "its disk refused; it goes on")
                 }
                 Ok(Err(_)) => text(StatusCode::SERVICE_UNAVAILABLE, "the server stops"),

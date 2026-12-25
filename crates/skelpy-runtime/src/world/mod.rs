@@ -20,6 +20,7 @@ mod network;
 mod node;
 pub mod operator;
 mod queue;
+mod said;
 mod scope;
 pub mod serve;
 mod session;
@@ -35,6 +36,7 @@ pub use call::{Kept, Outcome, Woken};
 pub use disk::Copied;
 pub use journal::{Root, SealedAway};
 pub use node::{Elsewhere, UpTo};
+pub use said::ServerLog;
 pub use simulate::{Broken, ClusterRun, Random, Simulated};
 pub use test::{Failed, Stopped};
 
@@ -72,9 +74,6 @@ const START: i64 = 1_700_000_000_000;
 
 /// The quotas of a caller: the jobs of `after` waiting, the calls an hour, and the bytes of arguments an hour.
 use skelpy_core::bounds::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA};
-
-/// The most lines of the server's log a world keeps.
-const LOGS_KEPT: usize = 1000;
 
 /// Where a world's new identities come from: the system's randomness, or a seed's, the same on every machine.
 #[derive(Clone, Copy, Debug)]
@@ -400,14 +399,6 @@ impl State {
     }
 }
 
-/// The lines of the server's log, the last thousand, each also said on standard error when `echo` is on.
-pub struct ServerLog {
-    /// The lines.
-    pub lines: Vec<String>,
-    /// Whether each goes to standard error.
-    pub echo: bool,
-}
-
 /// How the messages a commit sends are delivered: at once, as a server delivers them, or one by one, in an order of
 /// its own, as a simulation does; and whether they are being delivered now, which a commit inside a delivery does not
 /// start again.
@@ -513,8 +504,6 @@ pub struct World {
     opened: i64,
     // The messages of other logs this one took, by their keys, with the people in them.
     deliveries: Vec<skelpy_core::log::event::Delivery>,
-    // What `allow`s refused, said in the server's log when a clock runs the world, as a server's does.
-    refusals: HashMap<String, call::Refusals>,
     /// The server's log.
     pub logs: ServerLog,
     screen: Arc<str>,
@@ -650,8 +639,7 @@ impl World {
             origin,
             opened: opening(ids),
             deliveries: Vec::new(),
-            refusals: HashMap::new(),
-            logs: ServerLog { lines: Vec::new(), echo: true },
+            logs: ServerLog::default(),
             screen,
             effect_texts,
             screen_args: Vec::new(),
@@ -774,19 +762,6 @@ impl World {
             Some(due) if due > self.st.time => due,
             Some(_) => self.st.time + 1,
             None => self.st.time + 1000,
-        }
-    }
-
-    /// A line of the server's log.
-    pub fn server_log(&mut self, detail: impl Into<String>) {
-        let detail = detail.into();
-        if self.logs.echo {
-            crate::said::err(format_args!("{detail}\n"));
-        }
-        self.logs.lines.push(detail);
-        if self.logs.lines.len() > LOGS_KEPT {
-            let cut = self.logs.lines.len() - LOGS_KEPT;
-            self.logs.lines.drain(..cut);
         }
     }
 

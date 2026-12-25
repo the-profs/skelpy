@@ -278,6 +278,7 @@ cargo run --release -p skelpy -- dev examples/bistro/bistro.sky
 | `skelpy place <file.sky>` | Print where each domain runs on many nodes, and why |
 | `skelpy explain <kind>` | Print the page of a kind of mistake, with the program fixed |
 | `skelpy build <file.sky>` | Write a standalone server for each system under `dist/` |
+| `skelpy status <file.sky>` | Say how the running server goes, what waits, and why |
 | `skelpy person <id> <file.sky>` | Print as JSON everything held about one person |
 | `skelpy processing <file.sky>` | Print the record of processing (GDPR article 30) |
 | `skelpy security <file.sky>` | Write the security report the Cyber Resilience Act asks for, and the software bill of materials |

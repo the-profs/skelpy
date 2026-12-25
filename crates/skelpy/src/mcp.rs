@@ -20,6 +20,7 @@ use crate::operate::{
 use crate::paths::{leaves, relative, resolve};
 use crate::processing::{processing_of, processing_text};
 use crate::security::program_report;
+use crate::status::status_lines;
 use crate::surface::{Surface, surfaces_of, surfaces_text};
 use crate::why::why_reaches;
 use skelpy_core::check::program::Program;
@@ -785,30 +786,10 @@ impl McpServer {
                 };
                 Ok((said, Some(obj(vec![("lines", lines)]))))
             }
-            "server_windows" => {
+            "server_status" => {
                 let file = self.inside(get(args, "path"), false)?;
-                let screens = self.read_server(&file, "windows", &[])?;
-                let lines: Vec<String> = match &screens {
-                    Json::Object(fields) => fields
-                        .iter()
-                        .map(|(screen, counts)| {
-                            let count = |key: &str| match counts {
-                                Json::Object(counts) => match get(counts, key) {
-                                    Some(Json::Int(n)) => *n,
-                                    _ => 0,
-                                },
-                                _ => 0,
-                            };
-                            let elsewhere = count("elsewhere");
-                            let others =
-                                if elsewhere == 0 { String::new() } else { format!(", {elsewhere} on other nodes") };
-                            format!("{screen}: {} here{others}", count("here"))
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                let said = if lines.is_empty() { "no window is open".to_string() } else { lines.join("\n") };
-                Ok((said, Some(obj(vec![("screens", screens)]))))
+                let status = self.read_server(&file, "status", &[])?;
+                Ok((status_lines(&status).join("\n"), Some(status)))
             }
             "why" => {
                 let file = self.inside(get(args, "path"), false)?;

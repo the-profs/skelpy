@@ -1150,6 +1150,7 @@ impl Host {
         if self.leaving.is_some() || self.held.is_some() {
             return false;
         }
+        self.world.server_log("a new version asks for the log: it is given once the calls that ask other systems end");
         self.leaving = Some(given);
         self.world.prepare_to_leave(true);
         true
@@ -1158,6 +1159,7 @@ impl Host {
     /// The server prepares no more to let go of its log, as the one that asked for it went away.
     pub(crate) fn stay(&mut self) {
         if self.leaving.take().is_some() {
+            self.world.server_log("the new version went away before it had the log, and this server goes on");
             self.world.prepare_to_leave(false);
         }
     }

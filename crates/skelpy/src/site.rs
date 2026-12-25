@@ -4,7 +4,7 @@
 
 use crate::args::Parsed;
 use crate::check::{compiled, entry_of, folder_of};
-use crate::{End, operate, person, why};
+use crate::{End, operate, person, status, why};
 use skelpy_core::check::program::Program;
 use skelpy_runtime::log::before::before_of;
 use skelpy_runtime::world::World;
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The commands of the operator, which `run` runs.
-pub const OPERATED: [&str; 7] = ["call", "copy", "forget", "operator", "person", "restore", "why"];
+pub const OPERATED: [&str; 8] = ["call", "copy", "forget", "operator", "person", "restore", "status", "why"];
 
 /// A program, and where its data is.
 pub struct Site {
@@ -102,6 +102,7 @@ pub fn run(name: &str, site: &Site, args: &Parsed) -> End {
         "operator" => operate::operator(site, args),
         "person" => person::run(site, args),
         "restore" => operate::restore(site, args),
+        "status" => status::run(site, args),
         "why" => why::run(site, args),
         _ => unreachable!("{name} is no command of the operator"),
     };

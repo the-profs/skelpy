@@ -679,7 +679,16 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
     let path = req.uri().path().to_string();
     let (from, value) = match link.read_signed(req).await {
         Ok(got) => got,
-        Err(refused) => return refused,
+        Err(refused) => {
+            if refused.status() == StatusCode::FORBIDDEN {
+                shared.handle.tell(|host| {
+                    host.world.server_log(
+                        "refused a request as of a node: the key of the cluster does not sign it, or its clock is far from this one's, or it was sent before",
+                    );
+                });
+            }
+            return refused;
+        }
     };
     link.heard(&from);
     let handle = &shared.handle;

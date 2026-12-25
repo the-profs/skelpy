@@ -6,6 +6,7 @@
 use skelpy_core::bounds::JOBS_ASKING_A_SERVICE;
 use skelpy_core::check::program::Program;
 use skelpy_core::value::Value;
+use skelpy_core::value::json::Json;
 use skelpy_runtime::outside::{Again, Answer, Ask, Asked, Fault};
 use skelpy_runtime::world::{Ids, Outcome, World};
 use std::cell::Cell;
@@ -148,6 +149,28 @@ fn a_job_whose_service_does_not_answer_runs_again_later_each_time_until_it_does(
 }
 
 #[test]
+fn what_waits_is_told_with_when_it_is_due_how_many_times_it_did_not_run_and_why() {
+    let folder = Folder::new("told");
+    let every = "every 1.day at \"03:00\" in \"Europe/Rome\" { read() }\n";
+    let mut world = served(&format!("{READS}{every}"), &folder.log());
+    let read = |world: &World, name: &str| {
+        let Ok(Json::Object(fields)) = world.operator_read("status", &[]) else { panic!("a status") };
+        fields.into_iter().find(|(field, _)| field == name).map(|(_, value)| value.line()).unwrap_or_default()
+    };
+    assert_eq!((read(&world, "waiting"), read(&world, "event")), ("0".into(), "0".into()));
+    call(&mut world, "ask_later", Vec::new());
+    let (ticket, _) = one(pass(&mut world, 1));
+    assert_eq!(read(&world, "asking"), r#"{"plain":1}"#);
+    world.answered(ticket, Err(Fault::for_now("the service answered 503")));
+    assert_eq!((read(&world, "asking"), read(&world, "waiting")), ("{}".into(), "1".into()));
+    assert_eq!(
+        read(&world, "first"),
+        r#"[{"effect":"read","sent_by":1,"due":"2025-12-23T11:12:02.001Z","tries":1,"why":"plain: the service answered 503 (line 15)"}]"#
+    );
+    assert_eq!(read(&world, "every"), r#"[{"job":"read at 03:00 in Europe/Rome","next":"2025-12-24T02:00:00.000Z"}]"#);
+}
+
+#[test]
 fn a_job_a_service_refuses_for_good_is_written_refused_and_done() {
     let folder = Folder::new("good");
     let mut world = served(READS, &folder.log());
@@ -191,6 +214,7 @@ fn a_post_that_may_have_been_done_is_not_sent_again_without_a_key() {
     let said = world.logs.lines.last().cloned().unwrap_or_default();
     let twice = "pay_plain could not run (unavailable), and is not run again, since what it posted may be posted twice";
     assert_eq!(said, twice);
+    assert!(pass(&mut world, 60_000).is_empty());
     call(&mut world, "pay_later", vec![Value::text("plain")]);
     let (ticket, _) = one(pass(&mut world, 1));
     world.answered(ticket, Ok(text("paid")));
@@ -303,6 +327,12 @@ every 1.day at "09:00" in "Europe/Rome" { read() }
     let (ticket, _) = one(pass(&mut world, due - wall()));
     world.answered(ticket, Err(Fault::for_now("the service answered 503")));
     assert_eq!(refusals(&world), Vec::<String>::new());
+    let status = world.read_status().line();
+    let said = r#""tries":1,"why":"plain: the service answered 503 (line 11)"}]"#;
+    assert!(
+        status.contains(r#""every":[{"job":"read at 09:00 in Europe/Rome","next":"#) && status.contains(said),
+        "{status}"
+    );
     // A server started again does the day's run, which the log does not say was made.
     drop(world);
     let mut world = served(more, &folder.log());

@@ -10,6 +10,7 @@ use skelpy_core::log::event::{Event, PendingJob, logged_write, ran_mark, record}
 use skelpy_core::log::jobs::JobId;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::value::personal::{clear_ended, redact};
+use skelpy_core::value::time::write_duration;
 use skelpy_core::value::{Rec, Value};
 use skelpy_core::zones::{Zone, next_at};
 use std::sync::Arc;
@@ -324,7 +325,13 @@ impl World {
     pub(crate) fn said_again(&mut self, name: &str, failure: &str, wait: i64) {
         #[allow(clippy::cast_precision_loss)]
         let seconds = wait as f64 / 1000.0;
-        self.server_log(format!("{name} could not run ({failure}), and runs again in {seconds} s"));
+        let line = format!("{name} could not run ({failure}), and runs again in {seconds} s");
+        // One that did not run for a system that did not answer has said so already.
+        if self.outside.asking.unanswered {
+            self.server_log(line);
+        } else {
+            self.say_why(name, name, line);
+        }
     }
 
     /// The same of what is not run again. A `reject` is the program's own answer, and nothing is said of it.
@@ -357,7 +364,8 @@ impl World {
                     if self.devices.clock.is_none() {
                         return Err(thrown);
                     }
-                    self.server_log(format!("every {key}: {}", thrown.said()));
+                    let said = self.every_said(&self.every[place]);
+                    self.say_why(&job.name, &said, thrown.said().to_string());
                     return Ok(());
                 }
             }
@@ -382,10 +390,32 @@ impl World {
             Err(thrown) if self.devices.clock.is_none() => return Err(thrown),
             Err(thrown) => {
                 self.every[place].again = None;
-                self.server_log(format!("every {}: {}", run.key, thrown.said()));
+                let said = self.every_said(&self.every[place]);
+                self.say_why(&job.name, &said, thrown.said().to_string());
             }
         }
         Ok(())
+    }
+
+    /// The jobs of `every`, each by its effect and as it is said, with when it runs next, and how many times the run it is
+    /// to make did not run.
+    pub(crate) fn every_next(&self) -> impl Iterator<Item = (&str, String, i64, u32)> {
+        self.every.iter().map(|job| {
+            let next = job.again.and_then(|again| again.at).unwrap_or(job.at);
+            let tries = job.again.map_or(0, |again| again.tries);
+            (self.c.everies[job.at_job].name.as_ref(), self.every_said(job), next, tries)
+        })
+    }
+
+    // A job of `every` as it is said: `tick every 1.s`, or `close at 09:00 in Europe/Rome`.
+    fn every_said(&self, job: &EveryJob) -> String {
+        let job = &self.c.everies[job.at_job];
+        match &job.daily {
+            Some(daily) => {
+                format!("{} at {:02}:{:02} in {}", job.name, daily.minute / 60, daily.minute % 60, daily.zone)
+            }
+            None => format!("{} every {}", job.name, write_duration(job.ms)),
+        }
     }
 
     /// What becomes of a run of a job of `every` that ended: one that could not be made now is made again later, when

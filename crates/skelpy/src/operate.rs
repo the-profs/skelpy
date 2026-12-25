@@ -275,7 +275,7 @@ fn reached(site: &Site, asked: &Value) -> Result<Reached, End> {
         }
         // The log of a node is written as its server writes it: what it says to the others waits until that server runs.
         let cluster = Cluster::of_env(|name| std::env::var(name).ok()).map_err(End::Failed)?;
-        match opened(&site.prog, &site.log, cluster.as_ref(), Taking::Free) {
+        match opened(&site.prog, &site.log, cluster.as_ref(), Taking::Free, None) {
             Ok(mut world) => {
                 world.outside.data_dir.clone_from(&site.data);
                 return Ok(Reached::Log(Box::new(world)));
@@ -330,6 +330,19 @@ pub fn id_from_hex(text: &str) -> Result<Value, String> {
     Err(format!("{text} is not an Id, which is 32 hex digits"))
 }
 
+/// The server at an address, that a command asks with the operator's key.
+///
+/// # Errors
+/// No key to sign with.
+pub fn remote_of(command: &str, address: &str) -> Result<Running, End> {
+    let key = std::env::var("SKELPY_OPERATOR_KEY").unwrap_or_default();
+    if key.is_empty() {
+        return Err(End::Usage(Usage(format!("{command} --remote signs with SKELPY_OPERATOR_KEY, and it is not set"))));
+    }
+    let key_id = std::env::var("SKELPY_OPERATOR_KEY_ID").unwrap_or_else(|_| "operator".into());
+    Ok(Running::Remote { address: address.to_string(), key, key_id })
+}
+
 /// Runs `skelpy call`: an effect, and its arguments.
 pub fn call(site: &Site, args: &Parsed) -> Result<End, End> {
     let (effect, words) = (&args.pos[0], &args.pos[1..]);
@@ -351,14 +364,8 @@ pub fn call(site: &Site, args: &Parsed) -> Result<End, End> {
         }
     };
     // `--remote <url>` sends the call, signed with the operator's key, to a server that may be on another machine.
-    if let Some(remote) = args.value("--remote") {
-        let secret = std::env::var("SKELPY_OPERATOR_KEY").unwrap_or_default();
-        if secret.is_empty() {
-            let why = "call --remote signs with SKELPY_OPERATOR_KEY, and it is not set";
-            return Err(End::Usage(Usage(why.into())));
-        }
-        let key_id = std::env::var("SKELPY_OPERATOR_KEY_ID").unwrap_or_else(|_| "operator".into());
-        let running = Running::Remote { address: remote.to_string(), key: secret, key_id };
+    if let Some(address) = args.value("--remote") {
+        let running = remote_of("call", address)?;
         let signs = Signed { name: effect, args: &called.args, tenant: called.tenant.as_ref() };
         return match ask_operator(&running, &called.asked, &signs, ASK) {
             Ok(Some(answer)) => Ok(said_answer(&answer, "ok")),

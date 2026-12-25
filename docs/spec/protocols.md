@@ -254,7 +254,7 @@ JSON:
 | Value | What | Answer |
 | --- | --- | --- |
 | `{effect, args, in, stamp}` | A call of an effect as the operator, in an organisation when `in` says one | `{ok, failure, reject, result, held, erasing}`: `result` as text; after a `forget`, `held`, whether this log held anything personal of the person or a key of theirs, and `erasing`, the services, and the nodes of a cluster, `node b`, that did not say within five seconds that they deleted the person |
-| `{read, args, stamp}` | A read of an agent: `state`, `events`, `logs`, `windows`, or `why`, with texts for its arguments | `{ok, value}` |
+| `{read, args, stamp}` | A read of an agent: `state`, `events`, `logs`, `status`, or `why`, with texts for its arguments | `{ok, value}` |
 | `{op: "operator-link"}` | A code that makes a window the operator, from this machine only | `{ok, code, minutes}` |
 | `{op: "operator-unlink"}` | Every window that is the operator made a stranger, from this machine only | `{ok, gone}`, and `waiting` as above |
 | `{op: "copy", dest}` | The log copied to `dest`, from this machine only | `{ok, bytes, path}`, and, when the copy that was there holds what this one does not, `kept`, where it is now, and `kept_to`, its last event |
@@ -348,7 +348,7 @@ documentation, `skelpy://docs/<section>`, and the prompt is `write_program`. The
 | --- | --- |
 | `list_sections`, `get_documentation` | The documentation, by section |
 | `check`, `test`, `map`, `surface`, `processing`, `security`, `why` | The commands of the same names, on a program under the folder |
-| `server_state`, `server_events`, `server_log`, `server_windows` | What a running server holds, read through its operator's route |
+| `server_state`, `server_events`, `server_log`, `server_status` | What a running server holds, read through its operator's route |
 | `server_call`, `server_forget` | A call as the operator and a forget, each run once a person says yes through the protocol's request for input |
 
 ## Limits
