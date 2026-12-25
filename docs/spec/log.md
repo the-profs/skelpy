@@ -270,6 +270,7 @@ unless said otherwise.
 | `lock`, `holder`, `handing` | The lock of its one writer, who that is, and the lock a server holds while it gives the log to a new version ([the lock](#the-lock)) |
 | `forgets` | `SKF1`, `53 4B 46 31`, then one frame summed with no salt, whose value is a list and not a record: `{subject, seq}`, the forgets begun and not ended, each subject with the event its forget is to be, written whole as `root` is |
 | `keys` | Slots of 128 bytes. A slot that holds a key: a byte 1, the subject's bytes and zeros after them to 79 bytes, the key's 32 bytes, the `seq` of the first event it seals a value of, an `i64`, 4 bytes of zeros, and the CRC-32 of the 124 bytes before it. A slot whose subject is `log `, with the space, and the log's salt as its root says it, says that the file is that of the log's keys, its key being zeros and its `seq` the first event whose keys it holds; a file may be that of several logs. A slot that holds none is zeros. A key is written into a slot that holds none, or after the last, and deleted by writing its slot over with zeros, then made durable. A slot lies in one sector of the disk, so it holds a key whole or not at all; one cut short at the end holds none |
+| `before/` | The log as it was before a changed program wrote in it ([the log before a change](#the-log-before-a-change)); not there when none did, or thirty days after |
 | `restored/` | A copy put back in place of the log, whole, which a stop left there ([a copy put back](#a-copy-put-back)); not there in any other log |
 
 A commit appends its frames to the last segment in one write and makes it durable; the commits of one turn share it.
@@ -296,6 +297,21 @@ holds and whose links a reader checks. A copy made while a server writes lists a
 then the chain and the archive's files, each held to the length and hash the chain's last record of it says; the archive
 it copied must end where the first segment it copied begins, a segment moved before its record copied into its archive.
 A copy that a write cut across is made again.
+
+It is made whole beside its place, to its name and `.copy`. A copy that is there is then renamed to its name and `.old`,
+or, when it holds an event the new one does not, is of another log, or does not read, to its name and `.replaced`, or
+`.replaced-2` and so on when that is there; the new one is renamed to its place, and `.old` is deleted.
+
+### The log before a change
+
+A program whose root would say another `format`, other `records`, or other kinds of the names the log holds than the
+root there says writes frames that the program before does not read. Before the first of them, and before the root is
+written again, the folder `before` is made: `root`, and each file of `segments`, `checkpoints`, and `archive`, as they
+are. A file never written again where it is, every one but the last segment, `chain`, and `kept`, is a second name of
+the log's own where the system gives one, and a copy where it does not. It is made whole as `before.tmp`, made durable,
+and renamed over the `before` that was there. It holds no `keys`, no `forgets`, and no `lock`, so it is a copy as any
+other, which [a copy put back](#a-copy-put-back) takes. A log opened to be written thirty days after it was made
+deletes it.
 
 ### A copy put back
 

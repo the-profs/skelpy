@@ -368,7 +368,7 @@ fn a_log_whose_events_were_removed_opens_from_the_archive_s_checkpoint_and_witho
         std::fs::remove_file(file).expect("removed");
     }
     let why = World::open(&prog, &path, Ids::Seeded(5)).err().expect("refused").join("\n");
-    assert!(why.contains("put back a copy with skelpy restore"), "{why}");
+    assert!(why.contains("put back a copy with the command restore"), "{why}");
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -395,6 +395,37 @@ fn a_copy_holds_the_archive_and_a_restore_puts_it_back() {
     let world = World::open(&prog, &path, Ids::Seeded(5)).expect("it opens");
     assert_eq!(count(&world), Some(Value::Int(200)));
     drop(world);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A copy made each night to one place: each takes the place of the one before, which it holds whole. One of a log that
+// was begun again does not: the copy that was there is all there is of the other.
+#[test]
+fn a_copy_takes_the_place_of_one_it_holds_whole_and_keeps_any_other_beside_it() {
+    let base = folder("copies");
+    let path = base.join("app.sky.log");
+    let copy = base.join("night");
+    let prog = compiled(PROGRAM);
+    let mut world = opened(&prog, &path);
+    for _ in 0..2 {
+        bump(&mut world, 3);
+        assert_eq!(world.copy_log(copy.to_str().expect("a path")).expect("copied").replaced, None);
+    }
+    drop(world);
+    std::fs::remove_dir_all(&path).expect("the log is gone");
+    let mut world = opened(&prog, &path);
+    bump(&mut world, 1);
+    let copied = world.copy_log(copy.to_str().expect("a path")).expect("copied");
+    let kept = copied.replaced.expect("the copy that was there is kept");
+    assert_eq!((kept.path.clone(), kept.last), (base.join("night.replaced"), Some(6)));
+    let read = |at: &std::path::Path| seqs(&World::reading(&prog, at).expect("it reads"));
+    assert_eq!((read(&kept.path), read(&copy)), ((1..=6).collect(), vec![1]));
+    let mut there: Vec<String> = std::fs::read_dir(&base)
+        .expect("the folder")
+        .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    there.sort();
+    assert_eq!(there, ["app.sky.log", "night", "night.replaced"]);
     let _ = std::fs::remove_dir_all(&base);
 }
 

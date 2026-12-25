@@ -11,6 +11,7 @@ stdout = "computing.sky: \"a pure works out what a loop, a call of itself, and a
 [[step]]
 run = ["call", "walk", "computing.sky", "9780657630"]
 stdout = "ok\n1132\n"
+stderr = "skelpy: computing.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "spin", "computing.sky", "9780657630"]

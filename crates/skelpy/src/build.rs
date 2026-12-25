@@ -6,10 +6,12 @@
 //! that says a program is there. The command reads its own end when it starts, and serves what it finds.
 
 use crate::End;
-use crate::args::{Command, Flag, Kind, Parsed, Usage, parse_args, usage_of};
-use crate::check::{entry_of, lines_of};
+use crate::args::{COMMANDS, Command, Flag, Kind, Parsed, Usage, command, parse_args, usage_of};
+use crate::check::{self, entry_of, lines_of};
 use crate::dev::{Started, launch, port_of};
+use crate::site::{self, OPERATED, Site, log_in};
 use skelpy_core::errors::render::{COMMAND, render_errors};
+use skelpy_core::errors::suggest::nearest;
 use skelpy_core::hash::Sha256;
 use skelpy_core::package::manifest::Require;
 use skelpy_core::package::read::{Reading, manifest_in, read_units, resolve_program};
@@ -263,7 +265,7 @@ pub fn run(args: &Parsed) -> End {
             return End::Code(1);
         }
     };
-    let prog = match crate::check::compiled(&file, false) {
+    let prog = match check::compiled(&file, false) {
         Ok(prog) => Arc::new(prog),
         Err(end) => return end,
     };
@@ -357,12 +359,7 @@ pub fn run(args: &Parsed) -> End {
 
 // The flags of a built server.
 const SERVER_FLAGS: &[Flag] = &[
-    Flag {
-        name: "--data",
-        kind: Kind::Text,
-        value: Some("<folder>"),
-        help: "where the log is; SKELPY_DATA, or beside the server",
-    },
+    DATA,
     Flag { name: "--port", kind: Kind::Port, value: Some("<port>"), help: "the port to listen on; PORT, or 4173" },
     Flag {
         name: "--host",
@@ -380,57 +377,131 @@ const SERVER_FLAGS: &[Flag] = &[
     Flag { name: "--help", kind: Kind::Switch, value: None, help: "say this" },
 ];
 
-/// A built server: this command with a program after it. It serves that program, and is not a command.
-pub fn serve_carried(program: Carried, words: &[String]) -> End {
-    // The name is the program's, for as long as the process lives.
-    let name: &'static str = Box::leak(program.name.clone().into_boxed_str());
-    let command =
-        Command { name, args: "", min: 0, max: 0, help: "serve the program this server carries", flags: SERVER_FLAGS };
-    // A mistake in how it was started is said with its own usage.
-    let usage = usage_of(&command).replace(&format!("skelpy {name}"), name);
-    let wrong = |Usage(why): Usage| {
-        eprintln!("skelpy: {why}");
-        eprintln!("\n{usage}");
-        End::Code(2)
+// Where the log of a built server is, as each of its commands is told.
+const DATA: Flag = Flag {
+    name: "--data",
+    kind: Kind::Text,
+    value: Some("<folder>"),
+    help: "where the log is; SKELPY_DATA, or beside the server",
+};
+
+// What `check` is of a built server, whose program was checked when it was built: its log is what is left to check.
+const CHECK: Command<'static> = Command {
+    name: "check",
+    args: "",
+    min: 0,
+    max: 0,
+    help: "read the log as this server opens it, also while another holds it, and say what of it the program would lose, as before it takes over",
+    flags: &[Flag { name: "--json", kind: Kind::Switch, value: None, help: "print what was found as JSON" }, DATA],
+};
+
+/// A built server: this command with a program after it. It serves that program, or runs a command of the operator on
+/// its log. `bin` is how it was called.
+pub fn run_carried(program: Carried, bin: &str, words: &[String]) -> End {
+    let Some(name) = words.first().filter(|word| !word.starts_with("--")) else {
+        let command = Command {
+            name: "",
+            args: "",
+            min: 0,
+            max: 0,
+            help: "serve the program this server carries",
+            flags: SERVER_FLAGS,
+        };
+        return asked_of(program, (bin, &command), words, serve_carried);
     };
-    let args = match parse_args(&command, words) {
-        Ok(args) => args,
-        Err(usage) => return wrong(usage),
+    if name == CHECK.name {
+        return asked_of(program, (bin, &CHECK), &words[1..], |program, args| {
+            check::of_log(&carried_site(program, bin, args)?.0, args.has("--json"))
+        });
+    }
+    let Some(found) = OPERATED.iter().find(|one| *one == name).and_then(|name| command(name)) else {
+        let near = nearest(name, OPERATED.into_iter().chain([CHECK.name]));
+        let near = near.map(|near| format!("Did you mean {near}? ")).unwrap_or_default();
+        eprintln!("skelpy: {name} is not a command. {near}{bin} --help lists them");
+        return End::Code(2);
     };
-    if args.has("--help") {
-        println!("{usage}");
+    let args = found.args_of_its_program();
+    let flags: Vec<Flag> = found.flags.iter().map(|flag| if flag.name == DATA.name { DATA } else { *flag }).collect();
+    let command = Command { args: &args, min: found.min - 1, max: found.max - 1, flags: &flags, ..*found };
+    asked_of(program, (bin, &command), &words[1..], |program, args| {
+        Ok(site::run(found.name, &carried_site(program, bin, args)?.0, args))
+    })
+}
+
+// A command of a built server read from its words and run; a mistake in how it was called is said with its own usage.
+fn asked_of(
+    program: Carried,
+    (bin, command): (&str, &Command),
+    words: &[String],
+    run: impl FnOnce(Carried, &Parsed) -> Result<End, End>,
+) -> End {
+    let before = words.iter().position(|word| word == "--").map_or(words, |at| &words[..at]);
+    let help = || match command.name {
+        "" => format!("{}\n\n{}", usage_of(bin, command), operated_text(bin)),
+        _ => usage_of(bin, command),
+    };
+    if before.iter().any(|word| word == "--help" || word == "-h") {
+        println!("{}", help());
         return End::Code(0);
     }
-    if args.has("--version") {
-        println!("{name} on skelpy {}", program.version);
-        return End::Code(0);
-    }
-    let port = match port_of(&args) {
-        Ok(port) => port,
-        Err(usage) => return wrong(usage),
+    let end = match parse_args(bin, command, words) {
+        Ok(args) => run(program, &args).unwrap_or_else(|end| end),
+        Err(usage) => End::Usage(usage),
     };
+    let End::Usage(Usage(why)) = end else { return end };
+    eprintln!("skelpy: {why}\n\n{}", help());
+    End::Code(2)
+}
+
+// The commands of a built server, as its `--help` lists them.
+fn operated_text(bin: &str) -> String {
+    let mut lines = vec!["  It runs the operator's commands too, on its log:".to_string(), String::new()];
+    let commands = COMMANDS.iter().filter(|one| OPERATED.contains(&one.name));
+    let listed: Vec<(String, &str)> = std::iter::once((CHECK.name.to_string(), CHECK.help))
+        .chain(commands.map(|one| (format!("{} {}", one.name, one.args_of_its_program()), one.help)))
+        .collect();
+    let width = listed.iter().map(|(written, _)| written.chars().count()).max().unwrap_or(0);
+    lines.extend(listed.iter().map(|(written, help)| format!("  {written:<width$}   {help}")));
+    lines.extend([String::new(), format!("{bin} <command> --help says more of one command.")]);
+    lines.join("\n")
+}
+
+// The program a built server carries, as it runs, with the files it serves, and where its data is.
+fn carried_site(program: Carried, bin: &str, args: &Parsed) -> Result<(Site, MapTree), End> {
     let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
-    let data: PathBuf = match args.value("--data").map(str::to_string).or_else(|| std::env::var("SKELPY_DATA").ok()) {
-        Some(data) => data.into(),
-        None => beside.unwrap_or_else(|| ".".into()),
-    };
-    if let Err(err) = std::fs::create_dir_all(&data) {
-        return End::Failed(format!("{}: {err}", data.display()));
-    }
+    let at = args.value(DATA.name).map(str::to_string);
+    let said = at.clone().or_else(|| std::env::var("SKELPY_DATA").ok());
+    let data = said.map(PathBuf::from).or(beside).unwrap_or_else(|| ".".into());
     let tree = MapTree { files: program.files, blobs: program.blobs };
     let source = tree.files.get(ENTRY).cloned().unwrap_or_default();
     let prog = match resolve_program(&source, &tree, ENTRY, false) {
         (Ok(prog), _) => Arc::new(prog),
-        (Err(Failure::Said(why)), _) => return End::Failed(why),
+        (Err(Failure::Said(why)), _) => return Err(End::Failed(why)),
         (Err(Failure::Mistake(err)), reading) => {
             eprintln!("{}", render_errors(&err, ENTRY, &lines_of(&source, &reading), &COMMAND));
-            return End::Code(1);
+            return Err(End::Code(1));
         }
     };
-    let log = data.join(format!("{name}.sky.log"));
+    let log = log_in(&data, &format!("{}.sky", program.name));
+    Ok((Site { prog, name: bin.to_string(), log, data, built: true, at }, tree))
+}
+
+fn serve_carried(program: Carried, args: &Parsed) -> Result<End, End> {
+    let named = match manifest_in(&MapTree { files: program.files.clone(), ..MapTree::default() }) {
+        Ok(Some(manifest)) => format!("{} {}", program.name, manifest.version),
+        _ => program.name.clone(),
+    };
+    if args.has("--version") {
+        println!("{named} on skelpy {}", program.version);
+        return Ok(End::Code(0));
+    }
+    let port = port_of(args).map_err(End::Usage)?;
+    let (site, tree) = carried_site(program, "", args)?;
+    std::fs::create_dir_all(&site.data).map_err(|err| End::Failed(format!("{}: {err}", site.data.display())))?;
     let opts = Options {
+        named,
         files: Files(Arc::new(tree)),
-        log: Some(log),
+        log: Some(site.log.into()),
         port,
         hostname: args.value("--host").map(str::to_string),
         embedded: true,
@@ -438,9 +509,13 @@ pub fn serve_carried(program: Carried, words: &[String]) -> End {
         ..Options::default()
     };
     // A path of the program's data, an SQLite file, is read beside its log, and so are the operator's keys.
-    let started =
-        Started { keys: data.join("sky.operator.json"), data, take_over: args.has("--take-over"), watched: None };
-    launch(&prog, opts, started)
+    let started = Started {
+        keys: site.data.join("sky.operator.json"),
+        data: site.data,
+        take_over: args.has("--take-over"),
+        watched: None,
+    };
+    Ok(launch(&site.prog, opts, started))
 }
 
 #[cfg(test)]

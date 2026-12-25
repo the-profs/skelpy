@@ -25,6 +25,7 @@ stdout = "written.sky: ok (0 screens, 1 effect)\n"
 [[step]]
 run = ["call", "pair", "lines.sky", "3"]
 stdout = "ok\n(3, a)\n"
+stderr = "skelpy: lines.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "list", "lines.sky", "3"]
@@ -41,6 +42,7 @@ stdout = "ok\n4\n"
 [[step]]
 run = ["call", "opens", "data.sky", "2026-03-29", "02:30", "europe/rome"]
 stdout = "ok\n2026-03-29T03:00:00+02:00 Europe/Rome 2026-03-28T23:00:00.000Z\n"
+stderr = "skelpy: data.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "opens", "data.sky", "2026-03-29", "02:30", "Mars/Olympus"]
@@ -55,7 +57,7 @@ stderr = "opens: 2:30 is not a time of day (line 55)\nunavailable\n"
 [[step]]
 run = ["call", "opens", "data.sky", "2026-02-30", "02:30", "UTC"]
 exit = 2
-stderr = "skelpy: day is Date: \"2026-02-30\" is not a day of the calendar, 2026-12-25. usage: skelpy call opens <file.sky> <day: Date> <hour: Text> <zone: Text>\n"
+stderr = "skelpy: day is Date: \"2026-02-30\" is not a day of the calendar, 2026-12-25. usage: skelpy call opens data.sky <day: Date> <hour: Text> <zone: Text>\n"
 
 [[step]]
 run = ["call", "later", "data.sky", "2026-01-31", "1"]
@@ -78,7 +80,7 @@ stderr = "wait_for: * gives a time outside 64 bits of milliseconds (line 65)\nun
 [[step]]
 run = ["call", "wait_for", "data.sky", "90 min", "1"]
 exit = 2
-stderr = "skelpy: long is Duration: \"90 min\" is not a length of time by its units, 1h 30min. usage: skelpy call wait_for <file.sky> <long: Duration> <times: Int>\n"
+stderr = "skelpy: long is Duration: \"90 min\" is not a length of time by its units, 1h 30min. usage: skelpy call wait_for data.sky <long: Duration> <times: Int>\n"
 
 [[step]]
 run = ["call", "instant", "data.sky", "2026-12-25T09:30:00+01:00", "1d"]
@@ -87,7 +89,7 @@ stdout = "ok\n2026-12-26T08:30:00.000Z 1798187400000\n"
 [[step]]
 run = ["call", "instant", "data.sky", "2026-12-25T09:30:00", "1d"]
 exit = 2
-stderr = "skelpy: at is Time: \"2026-12-25T09:30:00\" is not a time with its zone, 2026-12-25T09:30:00Z. usage: skelpy call instant <file.sky> <at: Time> <by: Duration>\n"
+stderr = "skelpy: at is Time: \"2026-12-25T09:30:00\" is not a time with its zone, 2026-12-25T09:30:00Z. usage: skelpy call instant data.sky <at: Time> <by: Duration>\n"
 
 [[step]]
 run = ["call", "instant", "data.sky", "2026-12-25T09:30:00Z", "106751991167d"]
@@ -105,7 +107,7 @@ stdout = "ok\n1 /w== no text\n"
 [[step]]
 run = ["call", "digest", "data.sky", "xy"]
 exit = 2
-stderr = "skelpy: raw is Bytes: \"xy\" is not bytes in hex. usage: skelpy call digest <file.sky> <raw: Bytes>\n"
+stderr = "skelpy: raw is Bytes: \"xy\" is not bytes in hex. usage: skelpy call digest data.sky <raw: Bytes>\n"
 
 [[step]]
 run = ["call", "many", "data.sky"]

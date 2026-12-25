@@ -7,13 +7,15 @@
 use super::checkpoint::renamed;
 use super::journal::{events_of, readable};
 use super::{Ids, Outcome, World};
+use crate::disk;
 use crate::log::archive::Archive;
+use crate::log::before;
 use crate::log::find;
 use crate::log::keyfile::{KeyFile, read_forgets, write_forgets};
 use crate::log::keys::{Keys, Sealed, lock_value, open_value, opens_personal};
 use crate::log::lock::{Held, Lock};
 use crate::log::lost;
-use crate::log::restore;
+use crate::log::restore::{self, Replaced};
 use crate::log::store::{Checkpoint, Opened, Reading, SEGMENT_BYTES, Store, Trouble, checkpoint_spacing, new_salt};
 use crate::log::takeover::{key_bytes, take_over};
 use skelpy_core::check::program::Program;
@@ -33,6 +35,17 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// A copy of a log that was made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copied {
+    /// What it holds, in bytes.
+    pub bytes: u64,
+    /// Where it is.
+    pub path: String,
+    /// The copy that was there, when it holds what this one does not.
+    pub replaced: Option<Replaced>,
+}
 
 /// Where a world keeps its log, and how much of it is there.
 pub(crate) struct Disk {
@@ -56,6 +69,9 @@ pub(crate) struct Disk {
     says: Says,
     program: Says,
     root_behind: bool,
+    // Whether the log is one that the version of the program before reads, and not once this one wrote in it: it is kept
+    // as it is before that, and this is why, as the server's log says it.
+    unlike: Option<&'static str>,
     // What each checkpoint this world wrote stands for, the oldest first: the world lets go of the events before the
     // last of them that is at least `kept_events` events old, so a server that runs long holds in memory the events
     // since about then and not every event since it started, and a window that comes back after a moment, or a call
@@ -156,8 +172,14 @@ impl World {
     /// As `open`.
     pub fn on_log(self, path: &Path, within: Duration) -> Result<World, Vec<String>> {
         let taken = take_over(path).map_err(|why| vec![why])?;
-        crate::disk::make_dir(path).map_err(|err| vec![io_trouble(path)(err)])?;
+        disk::make_dir(path).map_err(|err| vec![io_trouble(path)(err)])?;
         let mut world = self.on_locked(path, locked(path, Lock::take(path, within))?)?;
+        // The log in the form of the build that wrote it is kept beside the store as it was.
+        if taken.is_some()
+            && let Some(disk) = &mut world.disk
+        {
+            disk.unlike = None;
+        }
         if let Some(lost) = taken.map(|taken| taken.lost).filter(|lost| *lost > 0) {
             world.server_log(format!("log: lost {}", counted(lost, "event")));
         }
@@ -245,7 +267,7 @@ impl World {
                     }
                     None if removed => {
                         return Err(vec![format!(
-                            "{}: no checkpoint of the log reads, and its archive no longer holds every event, as the program keeps them for a time: put back a copy with skelpy restore",
+                            "{}: no checkpoint of the log reads, and its archive no longer holds every event, as the program keeps them for a time: put back a copy with the command restore",
                             path.display()
                         )]);
                     }
@@ -353,14 +375,26 @@ impl World {
         ])
     }
 
-    // The root written again for the first event this program writes: it says its records and its kinds from now on.
+    // The root written again for the first event this program writes: it says its records and its kinds from now on. A
+    // log with events of a program that said others is kept as it is first.
     fn renew_root(&mut self) -> Result<(), String> {
+        let mut kept = None;
         if let Some(disk) = &mut self.disk {
+            if let Some(why) = disk.unlike.filter(|_| disk.last.0 > 0) {
+                before::keep(&disk.path).map_err(io_trouble(&disk.path))?;
+                kept = Some((why, before::before_of(&disk.path), disk.last.0));
+            }
             disk.says = disk.program.clone();
         }
         self.seal_root()?;
         if let Some(disk) = &mut self.disk {
-            disk.root_behind = false;
+            (disk.root_behind, disk.unlike) = (false, None);
+        }
+        if let Some((why, kept, last)) = kept {
+            self.server_log(format!(
+                "{why}: the log as that one left it, up to event {last}, is kept in {}, which restore puts back for it",
+                kept.display()
+            ));
         }
         Ok(())
     }
@@ -467,22 +501,23 @@ impl World {
         disk.lock.announce(json).map_err(|err| io_trouble(&disk.path)(err))
     }
 
-    /// A copy of the log, as it is at its last commit, at a path: in a folder that is there, under the log's own name;
-    /// a log that is there is replaced, and anything else that is there is not. What it holds, in bytes, and where.
+    /// A copy of the log, as it is at its last commit, at a path: in a folder that is there, under the log's own name.
+    /// A copy that is there gives up its place once the new one is whole, and is kept beside it when it holds what the
+    /// new one does not, as what a restore takes the place of is; anything else that is there stays.
     ///
     /// # Errors
     /// When the world keeps no log, the path is the log itself or what another process writes, holds something that
     /// is not a log, or the disk refuses.
-    pub fn copy_log(&self, dest: &str) -> Result<(u64, String), String> {
-        let Some(disk) = &self.disk else { return Err("no log is kept".into()) };
+    pub fn copy_log(&self, dest: &str) -> Result<Copied, String> {
+        let Some(own) = &self.disk else { return Err("no log is kept".into()) };
         let given = Path::new(dest);
-        let to = match (given.is_dir() && !given.join("root").is_file(), disk.path.file_name()) {
+        let to = match (given.is_dir() && !given.join("root").is_file(), own.path.file_name()) {
             (true, Some(name)) => given.join(name),
             _ => given.to_path_buf(),
         };
         let shown = to.display().to_string();
         let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
-        if same(&to, &disk.path) {
+        if same(&to, &own.path) {
             return Err(format!("{shown} is the log itself"));
         }
         if to.exists() {
@@ -501,17 +536,23 @@ impl World {
                 Err(Held::Io(err)) => return Err(io_trouble(&to)(err)),
             }
         }
-        let made = to
-            .with_file_name(format!("{}.copy", to.file_name().map(|name| name.to_string_lossy()).unwrap_or_default()));
-        if made.exists() {
-            std::fs::remove_dir_all(&made).map_err(io_trouble(&made))?;
-        }
-        disk.store.copy_to(&made).map_err(trouble(&made))?;
+        let named = to.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let (made, old) = (to.with_file_name(format!("{named}.copy")), to.with_file_name(format!("{named}.old")));
+        disk::remove_all(&made).map_err(io_trouble(&made))?;
+        own.store.copy_to(&made).map_err(trouble(&made))?;
+        let mut replaced = None;
         if to.exists() {
-            std::fs::remove_dir_all(&to).map_err(io_trouble(&to))?;
+            replaced = restore::replaced(&to, &made);
+            disk::remove_all(&old).map_err(io_trouble(&old))?;
+            let aside = replaced.as_ref().map_or(&old, |replaced| &replaced.path);
+            disk::rename(&to, aside).map_err(io_trouble(&to))?;
         }
-        std::fs::rename(&made, &to).map_err(io_trouble(&to))?;
-        Ok((bytes_under(&to), shown))
+        disk::rename(&made, &to).map_err(io_trouble(&to))?;
+        disk::remove_all(&old).map_err(io_trouble(&old))?;
+        if let Some(folder) = to.parent().filter(|folder| !folder.as_os_str().is_empty()) {
+            disk::sync_dir(folder).map_err(io_trouble(&to))?;
+        }
+        Ok(Copied { bytes: bytes_under(&to), path: shown, replaced })
     }
 
     /// The commits of a server's turn held in memory until `write_held` writes them, so they share one wait for the
@@ -843,6 +884,7 @@ impl World {
         let World { disk, keys, .. } = self;
         let Some(disk) = disk else { return Ok(()) };
         let path = disk.path.clone();
+        before::let_go(&path).map_err(io_trouble(&path))?;
         let store = &mut disk.store;
         let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<bool, Trouble> {
             let mut changed = store.archive_segments(keep.map(checkpoint_spacing))?;
@@ -1087,6 +1129,7 @@ impl Disk {
             says: Says::of(prog),
             program: Says::of(prog),
             root_behind: false,
+            unlike: None,
             written: std::collections::VecDeque::new(),
             kept_events: KEPT_EVENTS,
         }
@@ -1108,7 +1151,14 @@ impl Disk {
         self.says = Says { header: said("header"), kinds: said("kinds") };
         // A stop between the first key and the root that says it leaves a root that does not.
         let unsaid = self.keys.held().from(&self.salt()).is_some() && said("sealed") != Value::Bool(true);
-        self.root_behind = more || unsaid || int_of(root, "format") < LOG_FORMAT || self.says != self.program;
+        self.unlike = if int_of(root, "format") < LOG_FORMAT {
+            Some("an earlier version of skelpy wrote the log, and does not read what this one writes")
+        } else if self.says == self.program {
+            None
+        } else {
+            Some("this program says other records or kinds than the one before it")
+        };
+        self.root_behind = more || unsaid || self.unlike.is_some();
     }
 
     // The keys made since the world last wrote, on disk before any event sealed with them, so an event that is durable

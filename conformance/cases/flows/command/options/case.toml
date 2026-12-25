@@ -55,6 +55,7 @@ stderr = "error: U+202E here changes the order the line is shown in, and not the
 [[step]]
 run = ["call", "take", "words.sky", "true", "Closed", "5", "[\"a\", \"b\"]", "{\"[1,true]\": \"0.5\"}", "{\"name\": \"tea\", \"count\": 2}", "2026-12-25T09:30:00+01:00 Europe/Rome"]
 stdout = "ok\ntrue Closed 5 2 2 2026-12-25T09:30:00+01:00 Europe/Rome\n"
+stderr = "skelpy: words.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "take", "words.sky", "false", "Open", "none", "[]", "{}", "{\"name\": \"tea\", \"count\": 2}", "2026-12-25T09:30:00+01:00 Europe/Rome"]
@@ -63,19 +64,19 @@ stdout = "ok\nfalse Open 0 0 2 2026-12-25T09:30:00+01:00 Europe/Rome\n"
 [[step]]
 run = ["call", "take", "words.sky", "yes", "Open", "none", "[]", "{}", "{}", "2026-12-25T09:30:00+01:00 Europe/Rome"]
 exit = 2
-stderr = "skelpy: on is Bool: \"yes\" is not true or false. usage: skelpy call take <file.sky> <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"
+stderr = "skelpy: on is Bool: \"yes\" is not true or false. usage: skelpy call take words.sky <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"
 
 [[step]]
 run = ["call", "take", "words.sky", "true", "Gone", "none", "[]", "{}", "{}", "2026-12-25T09:30:00+01:00 Europe/Rome"]
 exit = 2
-stderr = "skelpy: state is State: \"Gone\" is not one of Open, Closed. usage: skelpy call take <file.sky> <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"
+stderr = "skelpy: state is State: \"Gone\" is not one of Open, Closed. usage: skelpy call take words.sky <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"
 
 [[step]]
 run = ["call", "take", "words.sky", "true", "Open", "none", "[1]", "{}", "{}", "2026-12-25T09:30:00+01:00 Europe/Rome"]
 exit = 2
-stderr = "skelpy: item 1 of names is a number, where Text is asked for. usage: skelpy call take <file.sky> <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"
+stderr = "skelpy: item 1 of names is a number, where Text is asked for. usage: skelpy call take words.sky <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"
 
 [[step]]
 run = ["call", "take", "words.sky", "true", "Open", "none", "[]", "{}", "{}", "2026-12-25T09:30:00+01:00 Europe/Rome"]
 exit = 2
-stderr = "skelpy: line has no name, which Line asks for. usage: skelpy call take <file.sky> <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"
+stderr = "skelpy: line has no name, which Line asks for. usage: skelpy call take words.sky <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"

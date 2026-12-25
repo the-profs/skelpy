@@ -4,6 +4,7 @@ use crate::End;
 use crate::args::{Kind, Parsed, Usage, flag_value};
 use crate::check::{Wrong, compiled_from, entry_of, folder_of};
 use crate::operate::OPENS;
+use crate::site::refused;
 use crate::watch::{Seen, Watched};
 use skelpy_core::check::program::Program;
 use skelpy_core::package::Tree;
@@ -56,7 +57,7 @@ pub fn run(args: &Parsed) -> End {
         };
         // A world shown as it was at an instant runs nothing, so it is no node of a cluster: it sends and takes nothing.
         let opts = Options {
-            file: Some(file.clone()),
+            named: format!("skelpy dev {file}"),
             files: Files(Arc::new(DiskTree::new(folder_of(&file)))),
             slow: args.has("--slow"),
             at: Some(at),
@@ -69,7 +70,7 @@ pub fn run(args: &Parsed) -> End {
     }
     let dir = folder_of(&file);
     let opts = Options {
-        file: Some(file.clone()),
+        named: format!("skelpy dev {file}"),
         files: Files(Arc::new(DiskTree::new(&dir))),
         log: Some(log.into()),
         slow: args.has("--slow"),
@@ -250,7 +251,7 @@ pub fn launch(prog: &Arc<Program>, mut opts: Options, started: Started) -> End {
         seen,
         // What the log holds that the program would lose is said before the one that runs closes the log.
         check: Some(Box::new(move |prog| {
-            World::reading(prog, Path::new(&log)).map(|_| ()).map_err(|why| why.join("\n"))
+            World::reading(prog, Path::new(&log)).map(|_| ()).map_err(|why| refused(prog, &log, why).join("\n"))
         })),
         open,
     });
@@ -330,13 +331,13 @@ pub(crate) fn opened(
         Some(cluster) => World::on_node(prog.clone(), Ids::Random, Arc::new(cluster.placed(prog)?), None, None),
         None => World::new(prog.clone(), Ids::Random),
     };
-    let log = Path::new(log);
+    let path = Path::new(log);
     let world = match taking {
-        Taking::Free => made.on_log(log, OPENS),
-        Taking::Given => made.on_given(log, OPENS),
-        Taking::Held(lock) => made.on_locked(log, lock),
+        Taking::Free => made.on_log(path, OPENS),
+        Taking::Given => made.on_given(path, OPENS),
+        Taking::Held(lock) => made.on_locked(path, lock),
     };
-    let world = world.map_err(|why| why.join("\n"))?;
+    let world = world.map_err(|why| refused(prog, log, why).join("\n"))?;
     match world.misplaced() {
         Some(away) => {
             Err(format!("{away}: a node does not move rows, so give it the list of nodes the log was written with"))
@@ -367,7 +368,7 @@ fn take_over(
         return Err(format!("the server that holds {log} listens on port {port}: take over on that port"));
     }
     // What the log holds that this version would lose, said before anything is asked of the old one.
-    World::reading(prog, Path::new(log)).map_err(|why| why.join("\n"))?;
+    World::reading(prog, Path::new(log)).map_err(|why| refused(prog, log, why).join("\n"))?;
     let mut old = OldServer::reach(&held, log)?;
     old.let_go()?;
     match opened(prog, log, cluster, Taking::Given) {

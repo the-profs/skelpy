@@ -26,6 +26,7 @@ stderr = "error: this ? may end the effect after it has changed something, which
 [[step]]
 run = ["call", "give", "results.sky", "ok(3)"]
 stdout = "ok\nok(4)\n"
+stderr = "skelpy: results.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "give", "results.sky", "err(SoldOut)"]
@@ -34,9 +35,9 @@ stdout = "ok\nerr(SoldOut)\n"
 [[step]]
 run = ["call", "give", "results.sky", "3"]
 exit = 2
-stderr = "skelpy: state is Result[Int, Reason]: \"3\" is not ok(...) or err(...). usage: skelpy call give <file.sky> <state: Result[Int, Reason]>\n"
+stderr = "skelpy: state is Result[Int, Reason]: \"3\" is not ok(...) or err(...). usage: skelpy call give results.sky <state: Result[Int, Reason]>\n"
 
 [[step]]
 run = ["call", "give", "results.sky", "err(Lost)"]
 exit = 2
-stderr = "skelpy: state is Reason: \"Lost\" is not one of Unknown, SoldOut. usage: skelpy call give <file.sky> <state: Result[Int, Reason]>\n"
+stderr = "skelpy: state is Reason: \"Lost\" is not one of Unknown, SoldOut. usage: skelpy call give results.sky <state: Result[Int, Reason]>\n"

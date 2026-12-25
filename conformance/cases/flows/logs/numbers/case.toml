@@ -3,6 +3,7 @@ about = "a store of a program whose numbers are all Int is of format 4; opened b
 [[step]]
 run = ["call", "read", "before.sky", "3"]
 stdout = "ok\n"
+stderr = "skelpy: before.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 log = "before.sky.log"
@@ -15,7 +16,7 @@ stdout = "#1 {{time}} read, called by the operator: readings[{{id}}] nothing -> 
 
 [[step]]
 run = ["copy", "before.sky", "after.sky.log"]
-stdout = "copied {{int}} bytes, 1 events, to after.sky.log\n"
+stdout = "copied {{int}} bytes, 1 event, to after.sky.log\n"
 
 [[step]]
 run = ["check", "after.sky", "--log", "after.sky.log"]
@@ -32,6 +33,7 @@ stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [
 [[step]]
 run = ["call", "read", "after.sky", "0.1"]
 stdout = "ok\n"
+stderr = "this program says other records or kinds than the one before it: the log as that one left it, up to event 1, is kept in after.sky.log/before, which restore puts back for it\n"
 
 [[step]]
 run = ["call", "read", "after.sky", "1e300"]
@@ -46,4 +48,4 @@ stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [
 run = ["check", "before.sky", "--log", "after.sky.log"]
 exit = 1
 stdout = "before.sky: ok (0 screens, 1 effect)\n"
-stderr = "after.sky.log: schema header does not match: missing Reading version 2: the program has Reading at version 1\n"
+stderr = "after.sky.log: schema header does not match: missing Reading version 2: the program has Reading at version 1\nafter.sky.log: after.sky.log/before is the log as this version of the program left it, up to event 1: the command restore puts it back\n"

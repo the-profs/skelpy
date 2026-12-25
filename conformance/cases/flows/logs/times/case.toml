@@ -23,6 +23,7 @@ stdout = "#1 2026-12-23T11:45:29.289Z hold, called by the operator: holds[301a6e
 [[step]]
 run = ["call", "hold", "app.sky"]
 stdout = "ok\n{{time}}\n"
+stderr = "an earlier version of skelpy wrote the log, and does not read what this one writes: the log as that one left it, up to event 2, is kept in app.sky.log/before, which restore puts back for it\n"
 
 [[step]]
 run = ["call", "kept", "app.sky"]

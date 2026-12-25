@@ -929,7 +929,7 @@ impl World {
         }
         let Some(start) = start else {
             return Err(shown(
-                &"no checkpoint of the log reads, and its archive no longer holds every event, as the program keeps them for a time: put back a copy with skelpy restore",
+                &"no checkpoint of the log reads, and its archive no longer holds every event, as the program keeps them for a time: put back a copy with the command restore",
             ));
         };
         let before: Vec<Event> = events.iter().filter(|event| event.seq <= start.seq).cloned().collect();

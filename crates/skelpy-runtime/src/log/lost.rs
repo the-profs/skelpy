@@ -65,7 +65,7 @@ pub fn old_deleted(keys: &mut KeyFile, root: &Value) -> std::io::Result<usize> {
 pub fn lost(log: &Path) -> String {
     let shown = log.display();
     format!(
-        "{shown}: the values of the people in it are sealed with keys that are not in {}, and each would read as forgotten. Put back the file keys that was there, which no copy of the log holds; when it is lost for good, skelpy forget lost-keys <file.sky> goes on without it",
+        "{shown}: the values of the people in it are sealed with keys that are not in {}, and each would read as forgotten. Put back the file keys that was there, which no copy of the log holds; when it is lost for good, the command forget lost-keys goes on without it",
         log.join("keys").display()
     )
 }

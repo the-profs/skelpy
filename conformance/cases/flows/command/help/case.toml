@@ -31,7 +31,7 @@ stderr = "skelpy: skelpy check takes <file.sky | folder>\n\nusage: skelpy check 
 [[step]]
 run = ["call"]
 exit = 2
-stderr = "skelpy: skelpy call takes <effect> <file.sky | folder> [arguments...]\n\nusage: skelpy call <effect> <file.sky | folder> [arguments...]\n\n  call an effect as the operator, on the log or through the server that holds it\n\n  --remote <url>         send the call to a server, signed with SKELPY_OPERATOR_KEY\n  --in <id>              the organisation the call runs in, in a program with a tenant\n"
+stderr = "skelpy: skelpy call takes <effect> <file.sky | folder> [arguments...]\n\nusage: skelpy call <effect> <file.sky | folder> [arguments...]\n\n  call an effect as the operator, on the log or through the server that holds it\n\n  --remote <url>         send the call to a server, signed with SKELPY_OPERATOR_KEY\n  --in <id>              the organisation the call runs in, in a program with a tenant\n  --data <folder>        the folder of a built server's data, where its log is; beside the program's file when not given\n"
 
 [[step]]
 run = ["add","--help"]
@@ -47,7 +47,7 @@ stdout = "usage: skelpy build <file.sky | folder>\n\n  write dist/: the screens,
 
 [[step]]
 run = ["call","--help"]
-stdout = "usage: skelpy call <effect> <file.sky | folder> [arguments...]\n\n  call an effect as the operator, on the log or through the server that holds it\n\n  --remote <url>         send the call to a server, signed with SKELPY_OPERATOR_KEY\n  --in <id>              the organisation the call runs in, in a program with a tenant\n"
+stdout = "usage: skelpy call <effect> <file.sky | folder> [arguments...]\n\n  call an effect as the operator, on the log or through the server that holds it\n\n  --remote <url>         send the call to a server, signed with SKELPY_OPERATOR_KEY\n  --in <id>              the organisation the call runs in, in a program with a tenant\n  --data <folder>        the folder of a built server's data, where its log is; beside the program's file when not given\n"
 
 [[step]]
 run = ["check","--help"]
@@ -55,7 +55,7 @@ stdout = "usage: skelpy check <file.sky | folder>\n\n  compile a program and say
 
 [[step]]
 run = ["copy","--help"]
-stdout = "usage: skelpy copy <file.sky | folder> <dest>\n\n  write the log of a program to another file, or into a folder\n"
+stdout = "usage: skelpy copy <file.sky | folder> <dest>\n\n  write the log of a program to another file, or into a folder\n\n  --data <folder>        the folder of a built server's data, where its log is; beside the program's file when not given\n"
 
 [[step]]
 run = ["dev","--help"]
@@ -67,7 +67,7 @@ stdout = "usage: skelpy explain [name]\n\n  print the page of a kind of mistake,
 
 [[step]]
 run = ["forget","--help"]
-stdout = "usage: skelpy forget <id-hex | lost-keys> <file.sky | folder>\n\n  clear what is personal of one person, named by the 32 hex digits of their Id; with lost-keys, open the log without the people's keys it lost\n"
+stdout = "usage: skelpy forget <id-hex | lost-keys> <file.sky | folder>\n\n  clear what is personal of one person, named by the 32 hex digits of their Id; with lost-keys, open the log without the people's keys it lost\n\n  --data <folder>        the folder of a built server's data, where its log is; beside the program's file when not given\n"
 
 [[step]]
 run = ["graph","--help"]
@@ -91,7 +91,7 @@ stdout = "usage: skelpy move <from> <to> <file.sky | folder>\n\n  move a declara
 
 [[step]]
 run = ["operator","--help"]
-stdout = "usage: skelpy operator <link | unlink> <file.sky | folder>\n\n  link prints a code that makes a window the operator, given at /account; unlink makes every window that is the operator a stranger again\n"
+stdout = "usage: skelpy operator <link | unlink> <file.sky | folder>\n\n  link prints a code that makes a window the operator, given at /account; unlink makes every window that is the operator a stranger again\n\n  --data <folder>        the folder of a built server's data, where its log is; beside the program's file when not given\n"
 
 [[step]]
 run = ["package","--help"]
@@ -99,7 +99,7 @@ stdout = "usage: skelpy package <name>\n\n  make a package in a new folder\n"
 
 [[step]]
 run = ["person","--help"]
-stdout = "usage: skelpy person <id-hex> <file.sky | folder>\n\n  print as JSON everything the program holds about one person: their values, the rows that name them, and the calls they made\n"
+stdout = "usage: skelpy person <id-hex> <file.sky | folder>\n\n  print as JSON everything the program holds about one person: their values, the rows that name them, and the calls they made\n\n  --data <folder>        the folder of a built server's data, where its log is; beside the program's file when not given\n"
 
 [[step]]
 run = ["place","--help"]
@@ -115,7 +115,7 @@ stdout = "usage: skelpy publish [folder]\n\n  check a package, write the signatu
 
 [[step]]
 run = ["restore","--help"]
-stdout = "usage: skelpy restore <copy> <file.sky | folder>\n\n  put a copy back as the log of a program, while nothing holds the log\n"
+stdout = "usage: skelpy restore <copy> <file.sky | folder>\n\n  put a copy back as the log of a program, while nothing holds the log\n\n  --data <folder>        the folder of a built server's data, where its log is; beside the program's file when not given\n"
 
 [[step]]
 run = ["security","--help"]
@@ -131,7 +131,7 @@ stdout = "usage: skelpy test [file.sky | folder]\n\n  run the tests of a program
 
 [[step]]
 run = ["why","--help"]
-stdout = "usage: skelpy why <file.sky | folder> [Screen] <name>\n\n  say why a value is what it is: with a screen, through which flow, view, and allow it reaches the screen; without, which events of the log changed it, who called them, and when\n"
+stdout = "usage: skelpy why <file.sky | folder> [Screen] <name>\n\n  say why a value is what it is: with a screen, through which flow, view, and allow it reaches the screen; without, which events of the log changed it, who called them, and when\n\n  --data <folder>        the folder of a built server's data, where its log is; beside the program's file when not given\n"
 
 [[step]]
 run = ["check","--nope","app.sky"]

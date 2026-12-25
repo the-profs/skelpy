@@ -3,6 +3,7 @@ about = "a log that holds a record that takes kinds, read by later versions of i
 [[step]]
 run = ["call", "add", "app.sky", '["a", "bcd"]']
 stdout = "ok\n"
+stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "said", "app.sky"]

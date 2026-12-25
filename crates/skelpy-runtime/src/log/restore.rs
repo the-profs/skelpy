@@ -153,17 +153,19 @@ fn forgotten_of(log: &Path, keys: &mut KeyFile) -> io::Result<BTreeSet<String>> 
     Ok(forgotten)
 }
 
-/// The log a copy took the place of, kept as it was, without its keys: a copy of it, which can be put back.
+/// A log, or a copy of one, that a copy took the place of, kept as it was, without its keys: a copy, which can be put
+/// back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Replaced {
-    /// The folder it is in, beside the log.
+    /// The folder it is in, beside its place.
     pub path: PathBuf,
     /// The number of its last event; none when it does not read.
     pub last: Option<i64>,
 }
 
-// The log as it is, when the copy that is to take its place does not hold every event of it, or it does not read.
-fn replaced(log: &Path, made: &Path) -> Option<Replaced> {
+/// Where the log at a path is kept when the copy that is to take its place does not hold every event of it, or it does
+/// not read: a copy that lacks nothing of it takes its place, and nothing is kept.
+pub(crate) fn replaced(log: &Path, made: &Path) -> Option<Replaced> {
     let own = read_root(log);
     if own.is_none() && !log.join("segments").exists() {
         return None;

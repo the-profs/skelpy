@@ -36,6 +36,7 @@ stderr = "error: a personal value needs a personal field\n  --> leaks.sky:12:37\
 [[step]]
 run = ["call", "sizes", "tags.sky", '{"Node": [{"Node": ["Leaf", 1, "Leaf"]}, 2, "Leaf"]}']
 stdout = "ok\n[1, 2]\n"
+stderr = "skelpy: tags.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "sizes", "tags.sky", "Leaf"]
@@ -44,12 +45,12 @@ stdout = "ok\n[]\n"
 [[step]]
 run = ["call", "sizes", "tags.sky", "Node"]
 exit = 2
-stderr = "skelpy: tree is Tree: Node holds 3 values, and is written {\"Node\": [..., ..., ...]}. usage: skelpy call sizes <file.sky> <tree: Tree>\n"
+stderr = "skelpy: tree is Tree: Node holds 3 values, and is written {\"Node\": [..., ..., ...]}. usage: skelpy call sizes tags.sky <tree: Tree>\n"
 
 [[step]]
 run = ["call", "sizes", "tags.sky", '{"Node": ["Leaf", 1]}']
 exit = 2
-stderr = "skelpy: tree is Node, which holds 3 values, and is written {\"Node\": [..., ..., ...]}. usage: skelpy call sizes <file.sky> <tree: Tree>\n"
+stderr = "skelpy: tree is Node, which holds 3 values, and is written {\"Node\": [..., ..., ...]}. usage: skelpy call sizes tags.sky <tree: Tree>\n"
 
 [[step]]
 run = ["call", "draw", "tags.sky", '{"Rect": [1, 2.5]}']
@@ -66,12 +67,12 @@ stdout = "ok\n1\n"
 [[step]]
 run = ["call", "draw", "tags.sky", '{"Circle": "wide"}']
 exit = 2
-stderr = "skelpy: Circle of shape is \"wide\", where Float is asked for. usage: skelpy call draw <file.sky> <shape: Shape>\n"
+stderr = "skelpy: Circle of shape is \"wide\", where Float is asked for. usage: skelpy call draw tags.sky <shape: Shape>\n"
 
 [[step]]
 run = ["call", "draw", "tags.sky", '{"Dot": 1}']
 exit = 2
-stderr = "skelpy: shape is Dot, which holds nothing, and is written \"Dot\". usage: skelpy call draw <file.sky> <shape: Shape>\n"
+stderr = "skelpy: shape is Dot, which holds nothing, and is written \"Dot\". usage: skelpy call draw tags.sky <shape: Shape>\n"
 
 [[step]]
 run = ["call", "place", "tags.sky", "800", '{"Voucher": ["spring", {"amount": "10.00", "currency": "EUR"}]}']

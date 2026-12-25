@@ -3,6 +3,7 @@
 use crate::End;
 use crate::args::{Parsed, Usage};
 use crate::fix::fix_program;
+use crate::site::{Site, refused};
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::diagnostics::diagnostics;
 use skelpy_core::errors::render::{COMMAND, render_errors};
@@ -214,6 +215,20 @@ pub fn run(args: &Parsed) -> End {
     }
 }
 
+/// The log of a built server, read as `--log` reads one: its program was checked when it was built.
+///
+/// # Errors
+/// No log is there.
+pub fn of_log(site: &Site, json: bool) -> Result<End, End> {
+    site.has_log()?;
+    let mut report = Report { json, ..Report::default() };
+    check_log(&site.prog, &site.log, &mut report);
+    if json {
+        println!("{}", report.json().line());
+    }
+    Ok(End::Code(u8::from(!report.is_ok())))
+}
+
 // What a check found, each part when it was asked for: said on the terminal as it is found, and as one JSON document at
 // the end when that is asked.
 #[derive(Default)]
@@ -392,6 +407,7 @@ fn check_log(prog: &Arc<Program>, log: &str, report: &mut Report) {
             Ok(events)
         }
         Err(problems) => {
+            let problems = refused(prog, log, problems);
             let lines: Vec<String> = problems.iter().flat_map(|line| line.split('\n')).map(str::to_string).collect();
             for line in &lines {
                 report.warn(&format!("{log}: {line}"));

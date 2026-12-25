@@ -4,9 +4,9 @@
 
 use crate::End;
 use crate::args::Parsed;
-use crate::check::{compiled, entry_of};
 use crate::map::program_map;
 use crate::reaches::{field_owner, tied_readers};
+use crate::site::Site;
 use crate::surface::{open_to, screen_surface};
 use skelpy_core::check::given::Said;
 use skelpy_core::check::program::{Program, Relation};
@@ -219,39 +219,16 @@ fn relations_of<'p>(prog: &'p Program, expr: Option<&Expr>) -> Vec<&'p Relation>
 
 /// Runs `skelpy why`: with a screen, how a name reaches it; without, which events of the log changed a value, who
 /// called them, and when.
-pub fn run(args: &Parsed) -> End {
-    let sky = match entry_of(&args.pos[0]) {
-        Ok(sky) => sky,
-        Err(why) => return End::Failed(why),
-    };
-    let prog = match compiled(&sky, false) {
-        Ok(prog) => std::sync::Arc::new(prog),
-        Err(end) => return end,
-    };
-    if args.pos.len() == 3 {
-        return match why_reaches(&prog, &args.pos[1], &args.pos[2]) {
-            Ok(lines) => {
-                println!("{}", lines.join("\n"));
-                End::Code(0)
-            }
-            Err(why) => End::Failed(why),
-        };
+pub fn run(site: &Site, args: &Parsed) -> Result<End, End> {
+    if let [screen, name] = args.pos.as_slice() {
+        let lines = why_reaches(&site.prog, screen, name).map_err(End::Failed)?;
+        println!("{}", lines.join("\n"));
+        return Ok(End::Code(0));
     }
-    let log = format!("{sky}.log");
-    if !Path::new(&log).exists() {
-        return End::Failed(format!("{log} is not there: the program has no events yet"));
-    }
+    site.has_log()?;
     // Read as a server opens it, from its last checkpoint, without its lock, also while a server holds it: of the events
     // before, only those that wrote the value are read.
-    let world = match World::looking_up(&prog, Path::new(&log)) {
-        Ok(world) => world,
-        Err(why) => return End::Failed(why.join("\n")),
-    };
-    match world.why(&args.pos[1]) {
-        Ok(lines) => {
-            println!("{}", lines.join("\n"));
-            End::Code(0)
-        }
-        Err(why) => End::Failed(why),
-    }
+    let world = World::looking_up(&site.prog, Path::new(&site.log)).map_err(|why| End::Failed(why.join("\n")))?;
+    println!("{}", world.why(&args.pos[0]).map_err(End::Failed)?.join("\n"));
+    Ok(End::Code(0))
 }

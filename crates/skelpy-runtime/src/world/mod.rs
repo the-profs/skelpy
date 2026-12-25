@@ -32,6 +32,7 @@ mod upgrade;
 pub mod window;
 
 pub use call::{Kept, Outcome, Woken};
+pub use disk::Copied;
 pub use journal::{Root, SealedAway};
 pub use node::{Elsewhere, UpTo};
 pub use simulate::{Broken, ClusterRun, Random, Simulated};

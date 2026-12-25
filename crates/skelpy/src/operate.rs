@@ -4,8 +4,8 @@
 
 use crate::End;
 use crate::args::{Parsed, Usage};
-use crate::check::{compiled, entry_of};
 use crate::dev::{Taking, opened};
+use crate::site::Site;
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::log::event::record;
@@ -15,6 +15,7 @@ use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Rec, Value, codec, hex};
 use skelpy_runtime::log::lock::{holder, serving};
 use skelpy_runtime::log::lost;
+use skelpy_runtime::log::restore::{self, Replaced};
 use skelpy_runtime::outside::http::post;
 use skelpy_runtime::outside::words::words_args;
 use skelpy_runtime::world::operator::operator_text;
@@ -22,7 +23,6 @@ use skelpy_runtime::world::serve::wall_clock;
 use skelpy_runtime::world::{Outcome, World};
 use skelpy_server::Cluster;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long a command waits for the server it asks.
@@ -267,23 +267,20 @@ enum Reached {
 
 // The server that holds a log asked, or the log opened when none does; asked again when a server took the log in
 // between.
-fn reached(prog: &Arc<Program>, log: &str, asked: &Value) -> Result<Reached, End> {
-    let path = Path::new(log);
+fn reached(site: &Site, asked: &Value) -> Result<Reached, End> {
     let until = Instant::now() + OPENS;
     loop {
-        if let Some(answer) = ask_local(log, asked).map_err(End::Failed)? {
+        if let Some(answer) = ask_local(&site.log, asked).map_err(End::Failed)? {
             return Ok(Reached::Server(answer));
         }
         // The log of a node is written as its server writes it: what it says to the others waits until that server runs.
         let cluster = Cluster::of_env(|name| std::env::var(name).ok()).map_err(End::Failed)?;
-        match opened(prog, log, cluster.as_ref(), Taking::Free) {
+        match opened(&site.prog, &site.log, cluster.as_ref(), Taking::Free) {
             Ok(mut world) => {
-                if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-                    world.outside.data_dir = dir.to_path_buf();
-                }
+                world.outside.data_dir.clone_from(&site.data);
                 return Ok(Reached::Log(Box::new(world)));
             }
-            Err(_) if holder(path).is_some() && Instant::now() < until => {}
+            Err(_) if holder(Path::new(&site.log)).is_some() && Instant::now() < until => {}
             Err(why) => return Err(End::Failed(why)),
         }
     }
@@ -321,12 +318,6 @@ fn said_answer(answer: &Answered, done: &str) -> End {
     said(answer.ok(), answer.text("failure").or_else(|| answer.text("reject")), answer.text("result"), done)
 }
 
-fn program(given: &str) -> Result<(String, Arc<Program>), End> {
-    let sky = entry_of(given).map_err(End::Failed)?;
-    let prog = compiled(&sky, false)?;
-    Ok((sky, Arc::new(prog)))
-}
-
 /// A person or an organisation, by the 32 hex digits of their Id, and nothing near it: a wrong one would be someone
 /// else.
 pub fn id_from_hex(text: &str) -> Result<Value, String> {
@@ -339,19 +330,15 @@ pub fn id_from_hex(text: &str) -> Result<Value, String> {
     Err(format!("{text} is not an Id, which is 32 hex digits"))
 }
 
-/// Runs `skelpy call`.
-pub fn call(args: &Parsed) -> End {
-    let (effect, given, words) = (&args.pos[0], &args.pos[1], &args.pos[2..]);
-    let (sky, prog) = match program(given) {
-        Ok(found) => found,
-        Err(end) => return end,
-    };
-    let called = match operator_call_of(&prog, &sky, effect, words, args.value("--in")) {
+/// Runs `skelpy call`: an effect, and its arguments.
+pub fn call(site: &Site, args: &Parsed) -> Result<End, End> {
+    let (effect, words) = (&args.pos[0], &args.pos[1..]);
+    let called = match operator_call_of(&site.prog, &site.name, effect, words, args.value("--in")) {
         Ok(called) => called,
-        Err(CallMistake::Usage(why)) => return End::Usage(Usage(why)),
-        Err(CallMistake::Said(why)) => return End::Failed(why),
+        Err(CallMistake::Usage(why)) => return Err(End::Usage(Usage(why))),
+        Err(CallMistake::Said(why)) => return Err(End::Failed(why)),
         Err(CallMistake::Words(why)) => {
-            let Some(decl) = prog.effect(effect) else { return End::Failed(why) };
+            let Some(decl) = site.prog.effect(effect) else { return Err(End::Failed(why)) };
             let params: Vec<String> = decl
                 .params
                 .iter()
@@ -359,81 +346,78 @@ pub fn call(args: &Parsed) -> End {
                 .map(|param| format!(" <{}: {}>", written_name(&param.name), show_type(&param.ty)))
                 .collect();
             // Its own usage, with what this effect takes, in place of the command's.
-            eprintln!("skelpy: {why}. usage: skelpy call {effect} <file.sky>{}", params.concat());
-            return End::Code(2);
+            eprintln!("skelpy: {why}. usage: {}{}", site.command(&format!("call {effect}")), params.concat());
+            return Ok(End::Code(2));
         }
     };
     // `--remote <url>` sends the call, signed with the operator's key, to a server that may be on another machine.
     if let Some(remote) = args.value("--remote") {
         let secret = std::env::var("SKELPY_OPERATOR_KEY").unwrap_or_default();
         if secret.is_empty() {
-            return End::Usage(Usage("skelpy call --remote signs with SKELPY_OPERATOR_KEY, and it is not set".into()));
+            let why = "call --remote signs with SKELPY_OPERATOR_KEY, and it is not set";
+            return Err(End::Usage(Usage(why.into())));
         }
         let key_id = std::env::var("SKELPY_OPERATOR_KEY_ID").unwrap_or_else(|_| "operator".into());
         let running = Running::Remote { address: remote.to_string(), key: secret, key_id };
         let signs = Signed { name: effect, args: &called.args, tenant: called.tenant.as_ref() };
         return match ask_operator(&running, &called.asked, &signs, ASK) {
-            Ok(Some(answer)) => said_answer(&answer, "ok"),
-            Ok(None) => End::Failed("the server did not answer".into()),
-            Err(err) => End::Failed(err.said()),
+            Ok(Some(answer)) => Ok(said_answer(&answer, "ok")),
+            Ok(None) => Err(End::Failed("the server did not answer".into())),
+            Err(err) => Err(End::Failed(err.said())),
         };
     }
-    let log = format!("{sky}.log");
+    let is_new = !Path::new(&site.log).exists();
     // When no server holds the log, the call is made on it, as the operator.
-    let mut world = match reached(&prog, &log, &called.asked) {
-        Ok(Reached::Server(answer)) => return said_answer(&answer, "ok"),
-        Ok(Reached::Log(world)) => world,
-        Err(end) => return end,
+    let mut world = match reached(site, &called.asked)? {
+        Reached::Server(answer) => return Ok(said_answer(&answer, "ok")),
+        Reached::Log(world) => world,
     };
+    if is_new {
+        eprintln!("skelpy: {} is new: this call is the first the program has", site.log);
+    }
     world.start_clock(wall_clock);
-    match world.operator_call(effect, called.args, called.tenant.as_ref(), None, None) {
+    Ok(match world.operator_call(effect, called.args, called.tenant.as_ref(), None, None) {
         Outcome::Done(result) => said(true, None, Some(&result.result_text()), "ok"),
         Outcome::Failed(why) | Outcome::Rejected(why) => said(false, Some(&why), None, "ok"),
         Outcome::Waiting => said(false, Some("busy"), None, "ok"),
-    }
+    })
 }
 
 /// Runs `skelpy operator`: a code lives in the server that runs, so `link` asks it; `unlink` asks it too, or, when no
 /// server runs, signs the operator's windows out of the log itself.
-pub fn operator(args: &Parsed) -> End {
+pub fn operator(site: &Site, args: &Parsed) -> Result<End, End> {
     let what = args.pos[0].as_str();
     if what != "link" && what != "unlink" {
-        return End::Usage(Usage(format!(
+        return Err(End::Usage(Usage(format!(
             "operator takes link or unlink, and {} is neither",
             Json::Text(what.into()).line()
-        )));
+        ))));
     }
-    let (sky, prog) = match program(&args.pos[1]) {
-        Ok(found) => found,
-        Err(end) => return end,
-    };
-    let log = format!("{sky}.log");
     let asked = record(vec![("op", Value::text(format!("operator-{what}").as_str()))]);
     if what == "link" {
-        let served = match ask_local(&log, &asked) {
-            Ok(Some(served)) => served,
-            Ok(None) => {
-                return End::Failed(format!("no server runs {sky}: the code is held by the server, so start it first"));
-            }
-            Err(why) => return End::Failed(why),
+        let Some(served) = ask_local(&site.log, &asked).map_err(End::Failed)? else {
+            return Err(End::Failed(format!(
+                "no server runs {}: the code is held by the server, so start it first",
+                site.name
+            )));
         };
         println!(
             "{}\nGive it at /account in the window that is to be the operator, within {} minutes. It works once.",
             served.text("code").unwrap_or(""),
             served.int("minutes").unwrap_or(5)
         );
-        return End::Code(0);
+        return Ok(End::Code(0));
     }
-    let (gone, waiting) = match reached(&prog, &log, &asked) {
-        Ok(Reached::Server(served)) => (served.int("gone").unwrap_or(0), served.texts("waiting")),
-        Ok(Reached::Log(mut world)) => {
+    site.has_log()?;
+    let (gone, waiting) = match reached(site, &asked)? {
+        Reached::Server(served) => (served.int("gone").unwrap_or(0), served.texts("waiting")),
+        Reached::Log(mut world) => {
             let gone = world.unlink_operator();
             if let Some(why) = world.unwritten() {
-                return End::Failed(format!("the log could not be written: {why}"));
+                return Err(End::Failed(format!("the log could not be written: {why}")));
             }
             (i64::try_from(gone).unwrap_or(i64::MAX), Vec::new())
         }
-        Err(end) => return end,
     };
     match gone {
         0 => println!("no window was the operator"),
@@ -444,7 +428,7 @@ pub fn operator(args: &Parsed) -> End {
     for node in waiting {
         println!("node {node} has not answered yet, and is told until it does");
     }
-    End::Code(0)
+    Ok(End::Code(0))
 }
 
 /// What a forget says: done, or done here while who else deletes the person has not yet said they did; and that nothing
@@ -469,138 +453,119 @@ pub fn forgotten_text(held: bool, waiting: &[String]) -> String {
 }
 
 /// Runs `skelpy forget`: through the server that holds the log, or on the log itself when none does.
-pub fn forget(args: &Parsed) -> End {
+pub fn forget(site: &Site, args: &Parsed) -> Result<End, End> {
     if args.pos[0] == "lost-keys" {
-        return lost_keys(&args.pos[1]);
+        site.has_log()?;
+        return lost_keys(&site.log);
     }
-    let id = match id_from_hex(&args.pos[0]) {
-        Ok(id) => id,
-        Err(why) => return End::Failed(why),
-    };
-    let (sky, prog) = match program(&args.pos[1]) {
-        Ok(found) => found,
-        Err(end) => return end,
-    };
-    let log = format!("{sky}.log");
+    let id = id_from_hex(&args.pos[0]).map_err(End::Failed)?;
+    site.has_log()?;
     let asked = record(vec![("effect", Value::text("forget")), ("args", Value::List(vec![id.clone()].into()))]);
-    let mut world = match reached(&prog, &log, &asked) {
-        Ok(Reached::Server(answer)) => {
-            return said_answer(&answer, &forgotten_text(answer.held(), &answer.texts("erasing")));
+    let mut world = match reached(site, &asked)? {
+        Reached::Server(answer) => {
+            return Ok(said_answer(&answer, &forgotten_text(answer.held(), &answer.texts("erasing"))));
         }
-        Ok(Reached::Log(world)) => world,
-        Err(end) => return end,
+        Reached::Log(world) => world,
     };
     world.start_clock(wall_clock);
     let held = world.holds_data_of(&id);
     // A service that deletes a person is asked as the forget commits; a person is forgotten once each has said it did.
-    match world.operator_call("forget", vec![id.clone()], None, None, None) {
+    Ok(match world.operator_call("forget", vec![id.clone()], None, None, None) {
         Outcome::Done(_) => said(true, None, None, &forgotten_text(held, &world.erasing(&id))),
         Outcome::Failed(why) | Outcome::Rejected(why) => said(false, Some(&why), None, ""),
         Outcome::Waiting => said(false, Some("busy"), None, ""),
-    }
+    })
 }
 
 // `skelpy forget lost-keys`: a log whose people's keys are lost for good, which no server opens, opened without them.
-fn lost_keys(path: &str) -> End {
-    let sky = match entry_of(path) {
-        Ok(sky) => sky,
-        Err(why) => return End::Failed(why),
-    };
-    let log = format!("{sky}.log");
-    match lost::give_up(Path::new(&log), wall_clock()) {
-        Ok(Some(given_up)) => {
-            println!(
-                "{log} opens without the keys it lost: what it holds of {}, up to event {}, reads as forgotten from now on",
-                counted(given_up.people, "person"),
-                given_up.last
-            );
-            End::Code(0)
-        }
-        Ok(None) => {
-            println!("{log} lost no keys: they are in {log}/keys");
-            End::Code(0)
-        }
-        Err(why) => End::Failed(why),
+fn lost_keys(log: &str) -> Result<End, End> {
+    match lost::give_up(Path::new(log), wall_clock()).map_err(End::Failed)? {
+        Some(given_up) => println!(
+            "{log} opens without the keys it lost: what it holds of {}, up to event {}, reads as forgotten from now on",
+            counted(given_up.people, "person"),
+            given_up.last
+        ),
+        None => println!("{log} lost no keys: they are in {log}/keys"),
     }
+    Ok(End::Code(0))
 }
 
 /// Runs `skelpy copy`: the log written to another place, through the server that holds it, or by this process when none
 /// does; then read back with the program, which says how many events it holds.
-pub fn copy(args: &Parsed) -> End {
-    let (sky, prog) = match program(&args.pos[0]) {
-        Ok(found) => found,
-        Err(end) => return end,
-    };
-    let log = format!("{sky}.log");
-    let dest = args.pos[1].clone();
+pub fn copy(site: &Site, args: &Parsed) -> Result<End, End> {
+    let dest = args.pos[0].clone();
+    site.has_log()?;
     let absolute = std::path::absolute(&dest).map_or_else(|_| dest.clone(), |path| path.display().to_string());
     let asked = record(vec![("op", Value::text("copy")), ("dest", Value::text(absolute.as_str()))]);
-    let copied = match reached(&prog, &log, &asked) {
-        Ok(Reached::Server(answer)) if answer.ok() => {
-            (answer.int("bytes").unwrap_or(0), answer.text("path").unwrap_or(&dest).to_string())
+    let (bytes, path, replaced) = match reached(site, &asked)? {
+        Reached::Server(answer) if answer.ok() => {
+            let kept = answer.text("kept").map(|kept| Replaced { path: kept.into(), last: answer.int("kept_to") });
+            (answer.int("bytes").unwrap_or(0), answer.text("path").unwrap_or(&dest).to_string(), kept)
         }
-        Ok(Reached::Server(answer)) => {
-            return End::Failed(answer.text("failure").unwrap_or("the copy failed").to_string());
+        Reached::Server(answer) => {
+            return Err(End::Failed(answer.text("failure").unwrap_or("the copy failed").to_string()));
         }
-        Ok(Reached::Log(world)) => match world.copy_log(&dest) {
-            Ok((bytes, path)) => (i64::try_from(bytes).unwrap_or(i64::MAX), path),
-            Err(why) => return End::Failed(why),
-        },
-        Err(end) => return end,
+        Reached::Log(world) => {
+            let copied = world.copy_log(&dest).map_err(End::Failed)?;
+            (i64::try_from(copied.bytes).unwrap_or(i64::MAX), copied.path, copied.replaced)
+        }
     };
-    let (bytes, path) = copied;
-    let events =
-        match World::reading(&prog, Path::new(&path)).and_then(|world| world.history().map_err(|why| vec![why])) {
-            Ok(events) => events.len(),
-            Err(why) => return End::Failed(why.join("\n")),
-        };
-    println!("copied {bytes} bytes, {events} events, to {path}");
+    println!("copied {bytes} bytes, {}, to {path}", counted(events_of(site, &path)?, "event"));
+    if let Some(replaced) = replaced {
+        println!(
+            "the copy that was there{} holds what this one does not, and is kept in {}",
+            up_to(&replaced),
+            replaced.path.display()
+        );
+    }
     // The copy holds each person's values sealed, when the program keeps any; the keys that open them are not in it.
+    let prog = &site.prog;
     let personal = prog
         .records
         .keys()
         .filter_map(|name| prog.record(name))
         .any(|record| record.fields.iter().any(|field| field.personal.is_some()));
     if personal {
-        println!("the keys of its people stay in {log}/keys, not in the copy: keep a copy of that file apart");
+        println!("the keys of its people stay in {}/keys, not in the copy: keep a copy of that file apart", site.log);
     }
-    End::Code(0)
+    Ok(End::Code(0))
+}
+
+// How far what a copy took the place of goes.
+fn up_to(replaced: &Replaced) -> String {
+    replaced.last.map_or_else(String::new, |last| format!(", up to event {last},"))
+}
+
+// How many events a copy holds, read with the program, which says what is wrong with it otherwise.
+fn events_of(site: &Site, copy: &str) -> Result<usize, End> {
+    World::reading(&site.prog, Path::new(copy))
+        .and_then(|world| world.history().map_err(|why| vec![why]))
+        .map(|events| events.len())
+        .map_err(|why| End::Failed(why.join("\n")))
 }
 
 /// Runs `skelpy restore`: a copy put back in place of the log, while nothing holds it, once it reads as a log of the
 /// program.
-pub fn restore(args: &Parsed) -> End {
-    let copy = args.pos[0].clone();
-    let (sky, prog) = match program(&args.pos[1]) {
-        Ok(found) => found,
-        Err(end) => return end,
-    };
-    let log = format!("{sky}.log");
-    if let Some(held) = holder(Path::new(&log)) {
-        return End::Failed(format!("{log} is open in process {}; stop it first", held.pid));
+pub fn restore(site: &Site, args: &Parsed) -> Result<End, End> {
+    let (copy, log) = (&args.pos[0], Path::new(&site.log));
+    if let Some(held) = holder(log) {
+        return Err(End::Failed(format!("{} is open in process {}; stop it first", site.log, held.pid)));
     }
-    if !Path::new(&copy).exists() {
-        return End::Failed(format!("no file {copy}"));
+    if !Path::new(copy).exists() {
+        return Err(End::Failed(format!("no file {copy}")));
     }
-    let events =
-        match World::reading(&prog, Path::new(&copy)).and_then(|world| world.history().map_err(|why| vec![why])) {
-            Ok(events) => events.len(),
-            Err(why) => return End::Failed(why.join("\n")),
-        };
-    let replaced = match skelpy_runtime::log::restore::restore(Path::new(&log), Path::new(&copy)) {
-        Ok(replaced) => replaced,
-        Err(why) => return End::Failed(why),
-    };
+    let events = events_of(site, copy)?;
+    let replaced = restore::restore(log, Path::new(copy)).map_err(End::Failed)?;
     println!("restored {}", counted(events, "event"));
     if let Some(replaced) = replaced {
         let kept = replaced.path.display();
-        let held = replaced.last.map_or_else(String::new, |last| format!(", up to event {last},"));
-        println!("the log that was there{held} is kept in {kept}: skelpy restore {kept} {sky} puts it back");
+        let back = site.command(&format!("restore {kept}"));
+        println!("the log that was there{} is kept in {kept}: {back} puts it back", up_to(&replaced));
     }
-    if lost::are_lost_of(Path::new(&log)) {
-        println!("{}", lost::lost(Path::new(&log)));
+    if lost::are_lost_of(log) {
+        println!("{}", lost::lost(log));
     }
-    End::Code(0)
+    Ok(End::Code(0))
 }
 
 // The scheme, the host, and the port of an address, under which `/operator` is.

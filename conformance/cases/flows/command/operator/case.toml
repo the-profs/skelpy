@@ -7,9 +7,10 @@ stderr = "skelpy: no server runs app.sky: the code is held by the server, so sta
 
 [[step]]
 run = ["operator","unlink","app.sky"]
-stdout = "no window was the operator\n"
+exit = 1
+stderr = "skelpy: app.sky.log is not there: the program has no events yet, or a built server keeps its own, in the folder --data names\n"
 
 [[step]]
 run = ["operator","nope","app.sky"]
 exit = 2
-stderr = "skelpy: operator takes link or unlink, and \"nope\" is neither\n\nusage: skelpy operator <link | unlink> <file.sky | folder>\n\n  link prints a code that makes a window the operator, given at /account; unlink makes every window that is the operator a stranger again\n"
+stderr = "skelpy: operator takes link or unlink, and \"nope\" is neither\n\nusage: skelpy operator <link | unlink> <file.sky | folder>\n\n  link prints a code that makes a window the operator, given at /account; unlink makes every window that is the operator a stranger again\n\n  --data <folder>        the folder of a built server's data, where its log is; beside the program's file when not given\n"

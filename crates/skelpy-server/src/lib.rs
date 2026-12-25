@@ -27,8 +27,9 @@ pub use tls::TlsFiles;
 /// How a server is started.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
-    /// The program's file, as `dev` names it in the line it says when it starts.
-    pub file: Option<String>,
+    /// What is served, as the line it says when it starts names it: `skelpy dev app.sky`, or a built server's program and
+    /// its version, `notes 0.1.0`.
+    pub named: String,
     /// What the server reads beside the program: its `app.css`, and the files its views import, from its folder, or
     /// from what a built server carries.
     pub files: Files,
@@ -199,11 +200,9 @@ pub fn serve(world: World, opts: Options, old: Option<OldServer>) -> Result<Serv
         control_port.map(|control| format!(",\"control\":{control}")).unwrap_or_default()
     );
     world.announce(&holder)?;
-    // A built server is named by itself, and `skelpy dev` by the program it serves while it is written.
     skelpy_runtime::said::out(format_args!(
-        "{}{}{}{} on {where_}\n",
-        if opts.embedded { "skelpy" } else { "skelpy dev" },
-        opts.file.as_deref().map(|file| format!(" {file}")).unwrap_or_default(),
+        "{}{}{} on {where_}\n",
+        opts.named,
         if opts.slow { " --slow" } else { "" },
         if opts.at.is_some() { " --at" } else { "" },
     ));

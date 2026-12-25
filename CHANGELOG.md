@@ -6,6 +6,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Added
 
+- A built server has the operator's commands, `call`, `person`, `forget`, `operator`, `copy`, `restore`, `why`, and `check`, on its own log, `./notes-linux-x64 call write 1 "first"`, so the machine it runs on needs neither skelpy nor the source, and `skelpy` runs them on that log with `--data <folder>` ([reference](docs/reference.md#commands)). They took the program's source and the log beside it, so a `call` meant for a built server wrote to a new log and said `ok`.
+- The log is kept as it was, in `<log>/before`, before a version that says other records or kinds writes in it, so the version before can go back to it with `restore`, which it says when it refuses the log ([An update](docs/reference.md#an-update)). There was no way back but a copy made by hand.
 - A test says what a model or a service answers, `bank.post("/charges", _) -> "taken"`, `-> status 402`, or `-> nothing`, gives a database of PostgreSQL or MySQL its tables as it did one of SQLite, and says what a secret of `env` holds, `pin = "1234"` ([Tests](docs/reference.md#tests), [test-line](docs/errors.md#test-line)).
 - `skelpy test --json`, one document with each failure's test, place, reason, and what was found.
 - `once by "Idempotency-Key"`, after the address of a service, names the header it knows a post by ([reference](docs/reference.md#models-and-services)): each post carries a key, the same when it is sent again, by the same call, job, or message, also after a restart, so a payment whose answer was lost is asked again and done once.
@@ -63,6 +65,9 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- `skelpy copy` keeps the copy it takes the place of, as `<dest>.replaced`, when that holds an event the new one does not, and puts the new one in its place once it is whole. A log begun again took the place of the only backup of the one before.
+- A built server's `--version` and its first line say the program's version, `notes 0.1.0 on skelpy 0.6.0`.
+- `skelpy call` says when the log is new, and the commands that read or change what a log holds, `why`, `person`, `forget`, `copy`, and `operator unlink`, stop when there is none, where each made one or answered as of an empty one.
 - A division of `Decimal`s of many digits is about seven times as fast, and one that ends in many zeros too.
 - A log whose people's values are sealed with keys that are not beside it, as when the file `keys` was not backed up with it or was lost, is not opened by a server or a command that writes, which say what to do; it opened, every personal value read as forgotten, and each person was given another key ([the keys that are not there](docs/spec/log.md#the-keys-that-are-not-there)). `skelpy forget lost-keys app.sky` goes on without keys that are lost for good, `skelpy restore` and `check --log` say when they are missing, and `check --log` how many people a file kept from before they came lacks.
 - `skelpy restore` keeps the log a copy takes the place of, as `app.sky.log.replaced` beside it, and says so with the command that puts it back, unless the copy holds every event of it; the events after the copy were deleted without a word ([reference](docs/reference.md#commands), [a copy put back](docs/spec/log.md#a-copy-put-back)).

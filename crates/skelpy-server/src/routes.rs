@@ -22,9 +22,10 @@ use skelpy_core::url::decode_component;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::log::lock::Handing;
-use skelpy_runtime::world::Outcome;
+use skelpy_runtime::log::restore::Replaced;
 use skelpy_runtime::world::operator::{READS, Stamp, read_name};
 use skelpy_runtime::world::serve::{Joined, token_key};
+use skelpy_runtime::world::{Copied, Outcome};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -485,11 +486,18 @@ async fn operator_op(shared: &Arc<Shared>, op: &str, asked: &Value) -> Option<An
             let dest = dest.to_string();
             let copied = shared.handle.ask(move |host| host.world.copy_log(&dest)).await;
             let body = match copied {
-                Some(Ok((bytes, path))) => vec![
-                    ("ok".into(), Json::Bool(true)),
-                    ("bytes".into(), Json::Int(i64::try_from(bytes).unwrap_or(i64::MAX))),
-                    ("path".into(), Json::Text(path)),
-                ],
+                Some(Ok(Copied { bytes, path, replaced })) => {
+                    let mut body = vec![
+                        ("ok".into(), Json::Bool(true)),
+                        ("bytes".into(), Json::Int(i64::try_from(bytes).unwrap_or(i64::MAX))),
+                        ("path".into(), Json::Text(path)),
+                    ];
+                    if let Some(Replaced { path, last }) = replaced {
+                        body.push(("kept".into(), Json::Text(path.display().to_string())));
+                        body.extend(last.map(|last| ("kept_to".into(), Json::Int(last))));
+                    }
+                    body
+                }
                 Some(Err(why)) => vec![("ok".into(), Json::Bool(false)), ("failure".into(), Json::Text(why))],
                 None => return Some(stopped()),
             };

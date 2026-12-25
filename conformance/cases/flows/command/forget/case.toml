@@ -4,6 +4,7 @@ about = "forget says whether the log held anything of the person, and which serv
 run = ["call", "write", "app.sky", "00000000000000000000000000000001", "first"]
 env = { MAIL_KEY = "k" }
 stdout = "ok\n"
+stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["forget", "00000000000000000000000000000001", "app.sky"]

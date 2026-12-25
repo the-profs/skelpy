@@ -11,7 +11,7 @@ stdout = "{\n  \"person\": \"cccccccccccccccccccccccccccccccc\",\n  \"forgotten\
 [[step]]
 run = ["call", "plain", "app.sky", "eight"]
 stdout = "ok\n"
-stderr = "log: 7 events an earlier version wrote with what a call was given as it was, sealed now: a copy made before holds them still, so make a new one and delete it\n"
+stderr = "log: 7 events an earlier version wrote with what a call was given as it was, sealed now: a copy made before holds them still, so make a new one and delete it\nthis program says other records or kinds than the one before it: the log as that one left it, up to event 9, is kept in app.sky.log/before, which restore puts back for it\n"
 
 [[step]]
 log = "app.sky.log"

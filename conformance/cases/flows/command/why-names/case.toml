@@ -3,6 +3,7 @@ about = "why finds a name as a file of the program writes it, m for b.m when one
 [[step]]
 run = ["call","up","a.sky"]
 stdout = "ok\n"
+stderr = "skelpy: a.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call","b.up","a.sky"]

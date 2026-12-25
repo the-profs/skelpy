@@ -34,6 +34,7 @@ mod processing;
 mod promise;
 mod reaches;
 mod security;
+mod site;
 mod surface;
 mod test;
 mod views;
@@ -41,6 +42,7 @@ mod watch;
 mod why;
 
 use args::{COMMANDS, Usage, command, parse_args, usage, usage_of};
+use site::Site;
 use skelpy_core::errors::suggest::nearest;
 use std::process::ExitCode;
 
@@ -60,8 +62,10 @@ pub enum End {
 }
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    // A built server is this command with a program after it: it serves that program, and is not a command.
+    let mut words = std::env::args();
+    let bin = words.next().unwrap_or_default();
+    let argv: Vec<String> = words.collect();
+    // A built server is this command with a program after it: it serves that program, and its commands are of it.
     let carried = std::env::current_exe().map_or(Ok(None), |exe| build::carried_by(&exe));
     let name = argv.first().map(String::as_str);
     // A command runs on a thread of the stack a world takes, which the main thread's is not on every system: 1 MiB on
@@ -71,7 +75,7 @@ fn main() -> ExitCode {
             .name("skelpy".into())
             .stack_size(skelpy_runtime::THREAD_STACK)
             .spawn_scoped(scope, || match carried {
-                Ok(Some(carried)) => build::serve_carried(carried, &argv),
+                Ok(Some(carried)) => build::run_carried(carried, &bin, &argv),
                 Ok(None) => run(name, &argv),
                 Err(why) => End::Failed(why),
             })
@@ -86,7 +90,7 @@ fn main() -> ExitCode {
         End::Usage(Usage(why)) => {
             eprintln!("skelpy: {why}");
             if let Some(command) = name.and_then(command) {
-                eprintln!("\n{}", usage_of(command));
+                eprintln!("\n{}", usage_of("skelpy", command));
             }
             ExitCode::from(2)
         }
@@ -120,36 +124,37 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
     let rest = &argv[1..];
     let before = rest.iter().position(|word| word == "--").map_or(rest, |at| &rest[..at]);
     if before.iter().any(|word| word == "--help" || word == "-h") {
-        println!("{}", usage_of(found));
+        println!("{}", usage_of("skelpy", found));
         return End::Code(0);
     }
-    let parsed = match parse_args(found, rest) {
+    let mut parsed = match parse_args("skelpy", found, rest) {
         Ok(parsed) => parsed,
         Err(usage) => return End::Usage(usage),
     };
+    // A command of the operator is of a program and its log, wherever its words name them.
+    if site::OPERATED.contains(&name) {
+        let given = parsed.pos.remove(found.program_at().expect("a command of a program"));
+        return match Site::of(&given, parsed.value("--data")) {
+            Ok(site) => site::run(name, &site, &parsed),
+            Err(end) => end,
+        };
+    }
     match name {
         "add" => return packages::add(&parsed),
         "agents" => return agents::run(&parsed),
         "build" => return build::run(&parsed),
         "check" => return check::run(&parsed),
-        "call" => return operate::call(&parsed),
-        "copy" => return operate::copy(&parsed),
         "dev" => return dev::run(&parsed),
         "explain" => return explain::run(&parsed),
-        "forget" => return operate::forget(&parsed),
         "graph" => return graph::run(&parsed),
         "install" => return packages::install(&parsed),
         "map" => return map::run(&parsed),
         "mcp" => return mcp::run(&parsed),
         "move" => return moving::run(&parsed),
-        "operator" => return operate::operator(&parsed),
         "package" => return packages::package(&parsed),
-        "why" => return why::run(&parsed),
-        "person" => return person::run(&parsed),
         "place" => return place::run(&parsed),
         "processing" => return processing::run(&parsed),
         "publish" => return packages::publish(&parsed),
-        "restore" => return operate::restore(&parsed),
         "security" => return security::run(&parsed),
         "surface" => return surface::run(&parsed),
         "test" => return test::run(&parsed),

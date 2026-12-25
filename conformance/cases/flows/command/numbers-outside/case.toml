@@ -13,6 +13,7 @@ stderr = "app.sky:43:3: shop: SQLite keeps rate, a NUMERIC, as a float; keep a D
 [[step]]
 run = ["call", "good", "app.sky", "1"]
 stdout = "ok\nsome({ hash: none, id: 1, level: 0.1, rate: 12.5, serial: 18446744073709551615, size: 200 })\n"
+stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "good", "app.sky", "3"]

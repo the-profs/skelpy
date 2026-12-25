@@ -5,6 +5,7 @@
 use skelpy_core::check::program::Program;
 use skelpy_core::value::Value;
 use skelpy_runtime::disk::{Refusal, refuse, steps};
+use skelpy_runtime::log::before::before_of;
 use skelpy_runtime::log::keyfile::KeyFile;
 use skelpy_runtime::log::restore::restore;
 use skelpy_runtime::log::store::{Reading, Store, Trouble};
@@ -193,6 +194,34 @@ fn a_log_that_begins_segments_and_archives_them_opens_whatever_step_a_stop_cut()
     );
 }
 
+// Before a program that says other kinds writes, the log is kept as the one before left it.
+#[test]
+fn a_log_kept_for_the_version_before_is_whole_or_not_there_whatever_step_a_stop_cut() {
+    let prog = compiled(PROGRAM);
+    let next = compiled(&PROGRAM.replace("shared count = 0", "shared count = 0\nshared marks: List[Note] = []"));
+    let base = folder("before");
+    fs::create_dir_all(base.join("start")).expect("a folder");
+    let mut world = opened(&prog, &base.join("start").join("app.log")).expect("made");
+    for _ in 0..9 {
+        assert!(world.call("bump", "bruno", Vec::new(), None).ok());
+    }
+    drop(world);
+    assert!(base.join("start/app.log/archive").is_dir(), "the archive is kept too");
+    at_each_step(
+        &base,
+        |at| {
+            let Ok(mut world) = opened(&next, &at.join("app.log")) else { return 9 };
+            9 + i64::from(world.call("bump", "bruno", Vec::new(), None).ok())
+        },
+        |at, answered, what| {
+            let log = at.join("app.log");
+            goes_on(&next, &log, answered, what);
+            let kept = World::reading(&prog, &before_of(&log)).unwrap_or_else(|why| panic!("{what}: {why:?}"));
+            assert_eq!(count(&kept), 9, "{what}");
+        },
+    );
+}
+
 #[test]
 fn a_forget_is_whole_whatever_step_a_stop_cut() {
     let prog = compiled(PROGRAM);
@@ -295,6 +324,43 @@ fn a_restore_leaves_the_log_or_the_copy_whatever_step_a_stop_cut() {
             assert_eq!(body(&world, "carla", "body"), Some(Value::text("carla again")), "{what}");
         },
     );
+}
+
+// A copy made over another: whatever a stop cut, a copy that is whole is there, the new one or the one before.
+#[test]
+fn a_copy_over_another_leaves_one_that_is_whole_whatever_step_a_stop_cut() {
+    let prog = compiled(PROGRAM);
+    let base = folder("copy-over");
+    let start = base.join("start");
+    fs::create_dir_all(&start).expect("a folder");
+    let mut world = opened(&prog, &start.join("app.log")).expect("made");
+    assert!(world.call("bump", "bruno", Vec::new(), None).ok());
+    world.copy_log(&start.join("copy.log").display().to_string()).expect("a copy");
+    for _ in 0..9 {
+        assert!(world.call("bump", "bruno", Vec::new(), None).ok());
+    }
+    drop(world);
+    let made = |at: &Path| {
+        let world = opened(&prog, &at.join("app.log")).ok()?;
+        world.copy_log(&at.join("copy.log").display().to_string()).ok()
+    };
+    at_each_step(&base, made, |at, copied, what| {
+        let whole = |name: &str| World::reading(&prog, &at.join(name)).ok().map(|world| count(&world));
+        match copied {
+            Some(copied) => {
+                assert_eq!(copied.replaced, None, "{what}");
+                assert_eq!(whole("copy.log"), Some(10), "{what}");
+            }
+            None => assert!(
+                ["copy.log", "copy.log.old"].iter().any(|name| matches!(whole(name), Some(1 | 10))),
+                "{what}: no copy is whole"
+            ),
+        }
+        // The next copy is made whatever the one before left.
+        assert!(made(at).is_some(), "{what}");
+        assert_eq!(whole("copy.log"), Some(10), "{what}");
+        assert!(!at.join("copy.log.old").exists() && !at.join("copy.log.copy").exists(), "{what}");
+    });
 }
 
 #[test]

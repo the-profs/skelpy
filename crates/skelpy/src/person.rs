@@ -6,8 +6,8 @@
 
 use crate::End;
 use crate::args::Parsed;
-use crate::check::{compiled, entry_of};
 use crate::operate::id_from_hex;
+use crate::site::Site;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::Event;
 use skelpy_core::syntax::show::written_name;
@@ -17,7 +17,6 @@ use skelpy_core::value::personal::is_of;
 use skelpy_core::zones::iso_instant;
 use skelpy_runtime::world::World;
 use std::path::Path;
-use std::sync::Arc;
 
 /// Everything a program holds about one person, as JSON: `events` are the calls they made, and `held` the events that hold
 /// a value of theirs.
@@ -179,38 +178,14 @@ fn json(value: &Value, id: &Value) -> Json {
 }
 
 /// Runs `skelpy person`.
-pub fn run(args: &Parsed) -> End {
-    let id = match id_from_hex(&args.pos[0]) {
-        Ok(id) => id,
-        Err(why) => return End::Failed(why),
-    };
-    let file = match entry_of(&args.pos[1]) {
-        Ok(file) => file,
-        Err(why) => return End::Failed(why),
-    };
-    let prog = match compiled(&file, false) {
-        Ok(prog) => Arc::new(prog),
-        Err(end) => return end,
-    };
+pub fn run(site: &Site, args: &Parsed) -> Result<End, End> {
+    let id = id_from_hex(&args.pos[0]).map_err(End::Failed)?;
+    site.has_log()?;
     // Read as the server would read it after a restart, with the keys that open the person's values: of the events
     // before its last checkpoint, only those the person called are read.
-    let log = format!("{file}.log");
-    let world = if Path::new(&log).exists() {
-        match World::looking_up(&prog, Path::new(&log)) {
-            Ok(world) => world,
-            Err(why) => return End::Failed(why.join("\n")),
-        }
-    } else {
-        World::new(prog.clone(), skelpy_runtime::world::Ids::Random)
-    };
-    let events = match world.calls_of(&id) {
-        Ok(events) => events,
-        Err(why) => return End::Failed(why),
-    };
-    let held = match world.events_with(&id) {
-        Ok(held) => held,
-        Err(why) => return End::Failed(why),
-    };
-    println!("{}", export_person(&prog, &world, &events, &held, &id).pretty());
-    End::Code(0)
+    let world = World::looking_up(&site.prog, Path::new(&site.log)).map_err(|why| End::Failed(why.join("\n")))?;
+    let events = world.calls_of(&id).map_err(End::Failed)?;
+    let held = world.events_with(&id).map_err(End::Failed)?;
+    println!("{}", export_person(&site.prog, &world, &events, &held, &id).pretty());
+    Ok(End::Code(0))
 }

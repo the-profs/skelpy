@@ -257,7 +257,7 @@ JSON:
 | `{read, args, stamp}` | A read of an agent: `state`, `events`, `logs`, `windows`, or `why`, with texts for its arguments | `{ok, value}` |
 | `{op: "operator-link"}` | A code that makes a window the operator, from this machine only | `{ok, code, minutes}` |
 | `{op: "operator-unlink"}` | Every window that is the operator made a stranger, from this machine only | `{ok, gone}`, and `waiting` as above |
-| `{op: "copy", dest}` | The log copied to `dest`, from this machine only | `{ok, bytes, path}` |
+| `{op: "copy", dest}` | The log copied to `dest`, from this machine only | `{ok, bytes, path}`, and, when the copy that was there holds what this one does not, `kept`, where it is now, and `kept_to`, its last event |
 
 A stamp is `{key, nonce, time, signature}`: the id of an active key of `sky.operator.json`; a word used once; the time
 in milliseconds since 1970, within five minutes of the server's clock and not before it started; and the HMAC-SHA-256,

@@ -308,7 +308,7 @@ fn upgrade(prog: &Program, world: &World, path: &Path) -> Result<usize, String> 
     forgets_finished(path, &mut keys, opened.last_seq()).map_err(&io)?;
     if store.archive().is_some_and(crate::log::archive::Archive::removed_any) {
         return Err(format!(
-            "{}: an earlier build of this version removed events of the log's archive, and it is not written again: start from a copy made before, with skelpy restore",
+            "{}: an earlier build of this version removed events of the log's archive, and it is not written again: start from a copy made before, with the command restore",
             path.display()
         ));
     }

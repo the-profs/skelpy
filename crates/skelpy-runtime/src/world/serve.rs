@@ -190,7 +190,7 @@ impl World {
         let ahead = self.st.time - now;
         if ahead > CLOCK_AHEAD_MS {
             self.server_log(format!(
-                "the last event of the log is of {}, {} after this machine's clock: nothing the clock runs is due before then, so set the clock right, or, if the one that wrote the event was wrong, put back a copy from before it with skelpy restore",
+                "the last event of the log is of {}, {} after this machine's clock: nothing the clock runs is due before then, so set the clock right, or, if the one that wrote the event was wrong, put back a copy from before it with the command restore",
                 Value::Time(self.st.time).show(),
                 Value::Duration(ahead - ahead % 1000).show()
             ));

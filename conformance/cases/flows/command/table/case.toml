@@ -21,6 +21,7 @@ stderr = "error: open is a set, whose values have none of their own\n --> shapes
 [[step]]
 run = ["call", "price", "table.sky", "tea", "300"]
 stdout = "ok\n"
+stderr = "skelpy: table.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "same", "table.sky", "tea"]

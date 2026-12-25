@@ -108,7 +108,7 @@ effect write(personal body of caller: Text) {
     ));
     let lost = |log: &str| {
         format!(
-            "{log}: the values of the people in it are sealed with keys that are not in {log}{}keys, and each would read as forgotten. Put back the file keys that was there, which no copy of the log holds; when it is lost for good, skelpy forget lost-keys <file.sky> goes on without it",
+            "{log}: the values of the people in it are sealed with keys that are not in {log}{}keys, and each would read as forgotten. Put back the file keys that was there, which no copy of the log holds; when it is lost for good, the command forget lost-keys goes on without it",
             std::path::MAIN_SEPARATOR
         )
     };
@@ -347,10 +347,9 @@ fn an_agent_changes_a_running_server_only_on_a_persons_yes_and_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn a_built_server_serves_the_program_it_carries_and_nothing_beside_it() {
-    use std::io::{BufRead as _, Read as _, Write as _};
-    let dir = std::env::temp_dir().join(format!("skelpy-build-{}", std::process::id()));
+// The notes built for this machine, in a folder without them: the server carries what it serves.
+fn built_notes(what: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("skelpy-build-{what}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let program = dir.join("notes");
     std::fs::create_dir_all(&program).expect("a folder");
@@ -372,34 +371,90 @@ fn a_built_server_serves_the_program_it_carries_and_nothing_beside_it() {
         .map(|entry| entry.path())
         .find(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("notes-")))
         .expect("the server");
-    // The program's folder is gone: the server carries what it serves.
     std::fs::remove_dir_all(&program).expect("removed");
-    let out = Command::new(&built).arg("--version").output().expect("it runs");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("notes on skelpy {}\n", env!("CARGO_PKG_VERSION")));
-    let data = dir.join("data");
-    let mut server = Command::new(&built)
+    (dir, built)
+}
+
+// A built server started on the log of a folder, on a port of its own, and the line it says first.
+fn started(built: &std::path::Path, data: &std::path::Path) -> (std::process::Child, u16, String) {
+    use std::io::BufRead as _;
+    let mut server = Command::new(built)
         .args(["--port", "0", "--host", "127.0.0.1", "--data"])
-        .arg(&data)
+        .arg(data)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("the server starts");
     let mut line = String::new();
     std::io::BufReader::new(server.stdout.take().expect("its output")).read_line(&mut line).expect("where it is");
-    let port: u16 = line
+    let port = line
         .rsplit(':')
         .next()
         .and_then(|rest| rest.trim().split(|c: char| !c.is_ascii_digit()).next())
         .and_then(|port| port.parse().ok())
         .expect("a port");
+    (server, port, line)
+}
+
+#[test]
+fn a_built_server_serves_the_program_it_carries_and_nothing_beside_it() {
+    use std::io::{Read as _, Write as _};
+    let (dir, built) = built_notes("serve");
+    let out = Command::new(&built).arg("--version").output().expect("it runs");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("notes 0.1.0 on skelpy {}\n", env!("CARGO_PKG_VERSION")));
+    let data = dir.join("data");
+    let (mut server, port, line) = started(&built, &data);
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connected");
     write!(stream, "GET /runtime.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").expect("asked");
     let mut answer = String::new();
     stream.read_to_string(&mut answer).expect("answered");
     let _ = server.kill();
     let _ = server.wait();
+    assert!(line.starts_with("notes 0.1.0 on http://"), "{line}");
     assert!(answer.starts_with("HTTP/1.1 200"), "{}", &answer[..answer.len().min(200)]);
     assert!(data.join("notes.sky.log").exists(), "the log is in the folder of its data");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The operator's commands of a built server, of its own log, with no source and no skelpy on the machine.
+#[test]
+fn a_built_server_has_the_commands_of_its_operator() {
+    let (dir, built) = built_notes("operate");
+    let bin = built.to_string_lossy().into_owned();
+    let run = |words: &[&str]| {
+        let out = Command::new(&built).args(words).current_dir(&dir).output().expect("it runs");
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    let of_data = |words: &[&str]| run(&[words, &["--data", "data"]].concat());
+    let done = |words: &[&str]| {
+        let (code, said, why) = of_data(words);
+        assert_eq!(code, Some(0), "{words:?}: {why}");
+        said
+    };
+    let help = run(&["--help"]).1;
+    for name in ["check", "call <effect>", "copy <dest>", "forget <id-hex | lost-keys>", "person <id-hex>", "why"] {
+        assert!(help.lines().any(|line| line.trim_start().starts_with(name)), "{name} in {help}");
+    }
+    let (code, _, why) = run(&["cal", "write"]);
+    assert_eq!(code, Some(2));
+    assert_eq!(why, format!("skelpy: cal is not a command. Did you mean call? {bin} --help lists them\n"));
+    let (code, _, why) = of_data(&["why", "notes"]);
+    let none = "is not there: the program has no events yet, or --data <folder>, or SKELPY_DATA, says where it is\n";
+    assert!(code == Some(1) && why.ends_with(none), "{why}");
+    assert_eq!(done(&["call", "write", "1", "first"]), "ok\n");
+    assert!(done(&["copy", "kept"]).ends_with(" bytes, 1 event, to kept\n"));
+    // While it serves, its commands ask it.
+    let (mut server, ..) = started(&built, &dir.join("data"));
+    assert_eq!(done(&["call", "write", "2", "second"]), "ok\n");
+    let why = done(&["why", "notes"]);
+    let _ = server.kill();
+    let _ = server.wait();
+    assert_eq!(why.lines().filter(|line| line.contains("write")).count(), 2, "{why}");
+    assert!(done(&["check"]).contains("(2 events)"));
+    let said = done(&["restore", "kept"]);
+    assert!(said.starts_with("restored 1 event\n"), "{said}");
+    assert!(said.contains(&format!("{bin} restore ")) && said.ends_with(" --data data puts it back\n"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -412,6 +467,8 @@ fn a_command_whose_reader_has_gone_ends_without_a_word() {
     let text = "shared n = 0\n\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\n";
     std::fs::write(dir.join("app.sky"), text).expect("a program");
     let anna = "7def50ab7b8fae62bd4447d063fbf555";
+    // The first call of a log says that it is new.
+    assert!(skelpy_in(&dir, &["call", "bump", "app.sky"]).0);
     let commands: [&[&str]; 4] =
         [&["--help"], &["map", "app.sky"], &["call", "bump", "app.sky"], &["person", anna, "app.sky"]];
     for args in commands {
@@ -434,7 +491,7 @@ fn a_command_whose_reader_has_gone_ends_without_a_word() {
     let (ok, said, why) = skelpy_in(&dir, &["call", "bump", "app.sky"]);
     assert!(ok, "{said}{why}");
     let (_, history, _) = skelpy_in(&dir, &["why", "app.sky", "n"]);
-    assert_eq!(history.lines().count(), 2, "{history}");
+    assert_eq!(history.lines().count(), 3, "{history}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

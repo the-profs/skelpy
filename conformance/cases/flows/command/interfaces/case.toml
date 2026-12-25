@@ -44,6 +44,7 @@ stdout = "Screen Plots, at /, open to anyone\n\nReads\n- wide: rows of plots thr
 [[step]]
 run = ["call", "add", "plots", "yard", "3"]
 stdout = "ok\n"
+stderr = "skelpy: plots/plots.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "draw", "plots", '{"Many": [{"Square": 2}, "Dot"]}']
@@ -74,6 +75,7 @@ stdout = "app/app.sky: ok (0 screens, 1 effect)\n"
 [[step]]
 run = ["call", "show", "app"]
 stdout = "ok\n[1.5, 5, 4, 2.5]\n"
+stderr = "skelpy: app/app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["add", "../geo.shapes"]
