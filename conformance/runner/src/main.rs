@@ -279,7 +279,7 @@ impl Held {
 // The server a step names when it names none.
 const MAIN: &str = "main";
 
-// How long a window that drains what it is sent waits for one more frame before it stops.
+// How long a window that drains what it is sent waits for one more frame before it stops, once what it sent is answered.
 const DRAIN_QUIET: Duration = Duration::from_millis(500);
 
 // How long a window waits for each frame it is sent.
@@ -470,10 +470,15 @@ fn frames_step(step: &Step, held: &mut Held) -> Result<String, String> {
     let frame = step.send.as_ref().map(|send| held.filled(&send.frame));
     let open =
         held.windows.get_mut(&name).ok_or_else(|| format!("no window is named {name}: a window step opens one"))?;
-    if let Some(frame) = frame {
-        open.send(value::bytes_of(&frame).map_err(|why| format!("the frame of the case: {}", why.0))?)?;
+    let sent = frame.map(|frame| value::bytes_of(&frame).map_err(|why| format!("the frame of the case: {}", why.0)));
+    let sent = sent.transpose()?;
+    if let Some(sent) = &sent {
+        open.send(sent.clone())?;
     }
     if step.drain {
+        if let Some(sent) = &sent {
+            answer(open, sent)?;
+        }
         while open.next(DRAIN_QUIET).is_ok() {}
         return Ok(String::new());
     }
@@ -496,6 +501,23 @@ fn frames_step(step: &Step, held: &mut Held) -> Result<String, String> {
         }
     }
     Ok(said)
+}
+
+// Waits for the answer to a frame that has one, so a server that is slow to give it is not taken for one that is done:
+// to a call, the frame with its id, and to a hello, the first frame.
+fn answer(open: &mut window::Window, sent: &[u8]) -> Result<(), String> {
+    let read = |bytes: &[u8]| value::decode(bytes).map_err(|why| format!("a frame that is not a value: {}", why.0));
+    let sent = read(sent)?;
+    let id = sent.field("id");
+    if id.is_none() && sent.field("k") != Some(&value::Value::Text("hello".into())) {
+        return Ok(());
+    }
+    loop {
+        let bytes = open.next(FRAME_WAIT).map_err(|why| format!("the answer to {}: {why}", sent.text()))?;
+        if id.is_none() || read(&bytes)?.field("id") == id {
+            return Ok(());
+        }
+    }
 }
 
 // A request to the server, as a window's person or as no one.

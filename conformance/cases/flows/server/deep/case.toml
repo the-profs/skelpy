@@ -14,8 +14,15 @@ closed = 1003
 window = "bruno"
 
 [[step]]
-send = { window = "bruno", frame = "{k: \"call\", name: \"buy\", args: [], id: \"c1\"}" }
+send = { window = "bruno", frame = "{k: \"hello\", seq: 0, base: false}" }
 drain = true
+
+[[step]]
+send = { window = "bruno", frame = "{k: \"call\", name: \"buy\", args: [], id: \"c1\"}" }
+frames = [
+  "{{any}}k: \"patch\"{{any}}",
+  "{failure: \"\", id: \"c1\", k: \"ok\"}",
+]
 
 [[step]]
 http = { path = "/" }
