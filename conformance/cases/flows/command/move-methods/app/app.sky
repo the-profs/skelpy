@@ -1,0 +1,14 @@
+import prices
+
+shared last: Int = 0
+
+effect set(n: Int) {
+  allow anyone
+  last <- prices.full(n) + prices.round(n)
+}
+
+test "a price" {
+  session anna
+  set(100) as anna
+  expect last == 159
+}

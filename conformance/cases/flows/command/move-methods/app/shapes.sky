@@ -1,0 +1,3 @@
+export interface Shape { pure area(self) -> Int }
+export record Square { side: Int }
+implement Shape for Square { pure area(self) -> Int { self.side * self.side } }

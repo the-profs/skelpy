@@ -6,7 +6,7 @@
 use super::call::Heard;
 use super::crossing::Ran;
 use super::session::Session;
-use super::{Ids, Outcome, World};
+use super::{Ids, Outcome, Tell, World};
 use crate::cluster::{Placed, row_domain};
 use skelpy_core::check::place::Placement;
 use skelpy_core::log::event::{CROSS, Crossing, Event, conflict_mark, record, text_of};
@@ -1100,6 +1100,7 @@ impl World {
 
     /// A call another node sent here, its domain's: run as the person who made it, in the organisation it was made in.
     /// One sent again with the id its window gave it, `id`, runs once; one that waits is answered by its number, `reply`.
+    /// What it tells the window that made it comes with its outcome, for that window's node to tell.
     pub fn call_from(
         &mut self,
         effect: &str,
@@ -1108,7 +1109,7 @@ impl World {
         id: Option<&str>,
         tenant: Option<&Value>,
         reply: Option<u64>,
-    ) -> Outcome {
+    ) -> (Outcome, Vec<Tell>) {
         let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(tenant));
         let as_ = format!("@{}", caller.key());
         let asked = super::call::Asked {
@@ -1117,9 +1118,9 @@ impl World {
             replies: reply.into_iter().collect(),
             ..super::call::Asked::default()
         };
-        let (outcome, _) = self.call_asked(effect, &as_, args, Some(caller), asked);
+        let (outcome, kept) = self.call_asked(effect, &as_, args, Some(caller), asked);
         self.given_tenant = outer;
-        outcome
+        (outcome, kept.told)
     }
 
     /// What of the log this node does not hold, said once: a row of a collection spread by row whose Id falls on

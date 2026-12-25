@@ -9,7 +9,7 @@ use super::walk::children;
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::errors::{CompileError, Replace, Result, Span, foreign};
 use crate::eval::Stop;
-use crate::syntax::ast::{Expr, ExprKind, Pattern, Record, SType, Secret, Source};
+use crate::syntax::ast::{Expr, ExprKind, Record, SType, Secret, Source};
 use crate::syntax::show::{is_held, is_shape};
 use crate::text::starts_upper;
 
@@ -73,10 +73,21 @@ pub fn asks_first<'a>(prog: &'a Program, effect: &str) -> Option<&'a Secret> {
     first
 }
 
-pub(super) fn unknown_tag(prog: &Program, at: &Span, name: &str) -> CompileError {
+/// A tag that no enum has: the one that was probably meant, or else those there are, of the enum it is asked of or of the
+/// only one of the program.
+pub(super) fn unknown_tag(prog: &Program, at: &Span, name: &str, of: Option<&str>) -> CompileError {
     let near = foreign::value(name)
         .map_or_else(|| prog.near(at, name, prog.tags.keys()), |ours| foreign::written(at, name, ours));
-    near.told(at, format!("unknown tag {name}"))
+    let told = near.told(at, format!("unknown tag {name}"));
+    let mut enums = prog.enums.keys();
+    let of = of.or_else(|| enums.next().filter(|_| enums.next().is_none()));
+    match of.and_then(|of| prog.enum_of(of)) {
+        Some(of) if told.help.is_none() => {
+            let tags: Vec<&str> = of.tags.iter().map(|tag| tag.name.as_str()).collect();
+            told.help(format!("{} has {}", of.name, tags.join(", ")))
+        }
+        _ => told,
+    }
 }
 
 /// What an expression may say wherever it stands, and everything inside it.
@@ -105,16 +116,13 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
                 .help(format!("{name} {{ {}: ... }}", first.unwrap_or("id"))));
             }
             if starts_upper(name) && !prog.messages.contains(name) && !prog.pures.contains(name) {
-                return Err(unknown_tag(prog, &e.span, name));
+                return Err(unknown_tag(prog, &e.span, name, None));
             }
         }
         ExprKind::Name(n)
             if starts_upper(n) && !is_held(n) && !is_shape(n) && !is_asked(n) && !prog.tags.contains(n) =>
         {
-            return Err(unknown_tag(prog, &e.span, n));
-        }
-        ExprKind::Is { pattern: Pattern::Tag(name, _), .. } if !prog.tags.contains(name) => {
-            return Err(unknown_tag(prog, &e.span, name));
+            return Err(unknown_tag(prog, &e.span, n, None));
         }
         ExprKind::Method { recv, name, args, kind, .. }
             if (name == "query" || name == "one") && is_connection(prog, recv) =>

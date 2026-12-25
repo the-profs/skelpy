@@ -189,6 +189,12 @@ impl World {
             .map_or_else(String::new, |state| self.path_at(&state.screen, &state.args, state.tenant.as_ref()))
     }
 
+    /// How many screens are behind the one a window is on, which `back` goes to.
+    #[must_use]
+    pub fn behind(&self, session: &str) -> usize {
+        self.st.sessions.get(session).map_or(0, |state| state.stack.len())
+    }
+
     /// What is wrong with a value a window sets: none when it is a `local` or a `presence` of the screen it is on, of
     /// the kind the checker found for it, and of bounded size. Anything else is not from a window of this program.
     #[must_use]

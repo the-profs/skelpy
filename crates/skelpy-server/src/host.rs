@@ -16,7 +16,8 @@ use skelpy_runtime::outside::{Answer, Ask, Fault};
 use skelpy_runtime::world::operator::Stamp;
 use skelpy_runtime::world::serve::{Delivered, GateAway, wall_clock};
 use skelpy_runtime::world::window::Visit;
-use skelpy_runtime::world::{Elsewhere, Outcome, Thrown, UpTo, World};
+use skelpy_runtime::world::{Elsewhere, Outcome, Tell, Thrown, UpTo, World};
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -107,6 +108,8 @@ struct Window {
     missed: bool,
     waiting: VecDeque<Received>,
     greeted: bool,
+    /// Where its browser is: the address of the screen it was last sent whole, and how many were behind it.
+    at: (String, usize),
 }
 
 /// The world, with the windows of the server and what it works out once for each version of the program.
@@ -183,11 +186,12 @@ type Given = Box<dyn FnOnce(Result<Handing, String>) + Send>;
 /// An answer the turn gives once what it committed is on disk.
 type Reply = Box<dyn FnOnce() + Send>;
 
-/// How a call of the operator, of a gate, or of another node ended: its outcome, and how far this server's log was when
-/// it did, which another node waits for its copy to hold.
+/// How a call of the operator, of a gate, or of another node ended: its outcome, how far this server's log was when it
+/// did, which another node waits for its copy to hold, and what it tells the window of that node that made it.
 pub(crate) struct Ended {
     pub(crate) outcome: Outcome,
     pub(crate) up_to: UpTo,
+    pub(crate) told: Vec<Tell>,
 }
 type Answered = tokio::sync::oneshot::Sender<Ended>;
 
@@ -537,7 +541,15 @@ impl Host {
         let name: Arc<str> = format!("window-{}", self.opened).into();
         self.world.bind(&name, &token);
         self.world.seen(&token);
-        let window = Window { line, token, address, missed: false, waiting: VecDeque::new(), greeted: false };
+        let window = Window {
+            line,
+            token,
+            address,
+            missed: false,
+            waiting: VecDeque::new(),
+            greeted: false,
+            at: Default::default(),
+        };
         self.windows.insert(name.clone(), window);
         self.order.push(name.clone());
         name
@@ -633,25 +645,18 @@ impl Host {
                 }
             }
             "go" => {
-                let (from, place) = (self.world.screen_name(name), self.world.place_of(name));
                 // The organisation a screen of one opens in, when the window's go names it; the server checks the
                 // window's person belongs to it.
                 let into = msg.field("in").filter(|into| matches!(into, Value::Id(_))).cloned();
                 let moved = self.world.go(name, text(msg, "name"), list(msg, "args"), true, into)?;
-                let sent = if moved {
-                    navigated(self.world.snapshot(name, true)?, "push")
-                } else {
-                    self.world.own_patch(name)?
-                };
+                let sent = if moved { self.world.snapshot(name, true)? } else { self.world.own_patch(name)? };
                 self.send(name, &sent);
                 if !moved {
                     self.stays(name);
                 }
-                self.moved_from(name, &from, &place);
             }
             "visit" => {
                 // The browser's back or forward, to an address the window was at: checked as a link is.
-                let (from, place) = (self.world.screen_name(name), self.world.place_of(name));
                 let back = flag(msg, "back");
                 let visit = self.world.visit(name, text(msg, "path"), &texts(msg, "trail"), back)?;
                 // Refused, the window stays, and the browser is put back where it was: forward again after a back.
@@ -663,16 +668,14 @@ impl Host {
                 if visit == Visit::Refused {
                     self.stays(name);
                 }
-                self.moved_from(name, &from, &place);
             }
             "back" => {
-                let (from, place) = (self.world.screen_name(name), self.world.place_of(name));
-                self.world.back(name)?;
-                // A back that closed a layer leaves the window where it is; one to the screen before is the browser's.
-                let how = if self.world.place_of(name) == place { "replace" } else { "back" };
+                let went = self.world.back(name)?;
                 let snapshot = self.world.snapshot(name, true)?;
-                self.send(name, &navigated(snapshot, how));
-                self.moved_from(name, &from, &place);
+                self.send(name, &snapshot);
+                if !went {
+                    self.stays(name);
+                }
             }
             "audit" => {
                 let screen = self.world.screen_name(name);
@@ -743,7 +746,6 @@ impl Host {
         let cursor = int(msg, "seq");
         let base = flag(msg, "base");
         let drawn = self.drawn_by(name);
-        let from: Option<Arc<str>> = self.world.is_awake(name).then(|| self.world.screen_name(name).into());
         self.world.arrive(name, flag(msg, "hidden"));
         if let Some(Value::List(languages)) = msg.field("languages") {
             let languages: Vec<String> = languages
@@ -777,14 +779,16 @@ impl Host {
                 .collect();
             self.world.scrolled_to(name, &places);
         }
-        // The others on its screen see it come, and those on one it was on before, go.
-        let here: Arc<str> = self.world.screen_name(name).into();
-        self.world
-            .presence_moved(&from.into_iter().filter(|from| *from != here).chain([here.clone()]).collect::<Vec<_>>());
+        // Its browser is there: where it said, or where it is put right to.
+        if let Some(window) = self.windows.get_mut(name) {
+            window.at = (self.world.place_of(name), self.world.behind(name));
+        }
+        // The others on its screen see it come.
+        self.world.presence_moved(&[self.world.screen_name(name).into()]);
         let first = if base && opened && text(msg, "drawn") == drawn {
             self.world.reconnect(name, cursor)?
         } else {
-            let snapshot = navigated(self.world.snapshot(name, true)?, "replace");
+            let snapshot = self.world.snapshot(name, true)?;
             with(with(snapshot, "page", Value::text(page.as_str())), "drawn", Value::text(drawn.as_str()))
         };
         self.send(name, &first);
@@ -812,14 +816,13 @@ impl Host {
             self.forward(&link, name, forwarded);
             return Ok(());
         }
-        let (screen, place) = (self.world.screen_name(name), self.world.place_of(name));
         let before = self.world.seq();
         let (outcome, kept) = self.world.window_call(effect, name, args, (!id.is_empty()).then_some(id));
         if matches!(outcome, Outcome::Waiting) {
             return Ok(());
         }
         let ok = outcome.ok();
-        self.finish(name, id, &outcome, before, &screen, &place)?;
+        self.finish(name, id, &outcome, before)?;
         if ok {
             // What the call held of its queue is given back once its answer is sent, and the calls that waited run.
             let before = self.world.seq();
@@ -840,9 +843,9 @@ impl Host {
             let (link, handle, name) = (link.clone(), Handle(self.jobs.clone()), name.clone());
             self.net.spawn(async move {
                 while let Some(call) = calls.recv().await {
-                    let outcome = link.forward(&handle, &call.effect, call.away, call.args, &call.id).await;
+                    let (outcome, told) = link.forward(&handle, &call.effect, call.away, call.args, &call.id).await;
                     let (name, id) = (name.clone(), call.id);
-                    handle.tell(move |host| host.forwarded(&name, &id, &outcome));
+                    handle.tell(move |host| host.forwarded(&name, &id, &outcome, told));
                 }
             });
             queue
@@ -850,14 +853,13 @@ impl Host {
         let _ = queue.send(call);
     }
 
-    // What the node of a call's domain answered: the window that made it is told.
-    fn forwarded(&mut self, name: &Arc<str>, id: &str, outcome: &Outcome) {
+    // What the node of a call's domain answered: the window that made it is told, with what the call told it.
+    fn forwarded(&mut self, name: &Arc<str>, id: &str, outcome: &Outcome, told: Vec<Tell>) {
         if !self.windows.contains_key(name) {
             return;
         }
-        let (screen, place) = (self.world.screen_name(name), self.world.place_of(name));
-        let seq = self.world.seq();
-        if let Err(thrown) = self.finish(name, id, outcome, seq, &screen, &place) {
+        self.world.told_from(name, told);
+        if let Err(thrown) = self.finish(name, id, outcome, self.world.seq()) {
             self.thrown(&thrown);
         }
     }
@@ -906,22 +908,13 @@ impl Host {
 
     // A call's answer, after what it committed went to the windows, and after the window that made it is sent where it
     // went.
-    fn finish(
-        &mut self,
-        name: &Arc<str>,
-        id: &str,
-        outcome: &Outcome,
-        before: i64,
-        screen: &str,
-        place: &str,
-    ) -> Result<(), Thrown> {
+    fn finish(&mut self, name: &Arc<str>, id: &str, outcome: &Outcome, before: i64) -> Result<(), Thrown> {
         if self.world.seq() != before {
             self.committed();
         }
-        if self.windows.contains_key(name) && self.world.place_of(name) != place {
-            let snapshot = navigated(self.world.snapshot(name, true)?, "push");
+        if self.windows.get(name).is_some_and(|window| window.at.0 != self.world.place_of(name)) {
+            let snapshot = self.world.snapshot(name, true)?;
             self.send(name, &snapshot);
-            self.moved_from(name, screen, place);
         } else if self.world.has_own(name) && !(self.merging && self.turn_from != Some(self.world.seq())) {
             // What the call set of the window alone, when no commit of the turn is still to tell it.
             let patch = self.world.own_patch(name)?;
@@ -974,7 +967,7 @@ impl Host {
         }
         let up_to = self.world.up_to();
         self.later(move || {
-            let _ = answer.send(Ended { outcome, up_to });
+            let _ = answer.send(Ended { outcome, up_to, told: Vec::new() });
         });
         answered
     }
@@ -992,7 +985,7 @@ impl Host {
         let (answer, answered) = tokio::sync::oneshot::channel();
         let reply = self.next_reply();
         let before = self.world.seq();
-        let outcome = self.world.call_from(effect, caller, args, id, tenant, Some(reply));
+        let (outcome, told) = self.world.call_from(effect, caller, args, id, tenant, Some(reply));
         if self.world.seq() != before {
             self.committed();
         }
@@ -1002,7 +995,7 @@ impl Host {
         }
         let up_to = self.world.up_to();
         self.later(move || {
-            let _ = answer.send(Ended { outcome, up_to });
+            let _ = answer.send(Ended { outcome, up_to, told });
         });
         answered
     }
@@ -1054,7 +1047,7 @@ impl Host {
         }
         let up_to = self.world.up_to();
         self.later(move || {
-            let ended = Ended { outcome: delivered.outcome, up_to };
+            let ended = Ended { outcome: delivered.outcome, up_to, told: Vec::new() };
             let _ = answer.send((ended, delivered.duplicate, delivered.why));
         });
         answered
@@ -1065,34 +1058,18 @@ impl Host {
         for woken in self.world.take_woken() {
             for reply in &woken.replies {
                 let Some(answer) = self.waits.remove(reply) else { continue };
-                let (outcome, up_to) = (woken.outcome.clone(), self.world.up_to());
+                let (outcome, up_to, told) = (woken.outcome.clone(), self.world.up_to(), woken.told.clone());
                 self.later(move || {
-                    let _ = answer.send(Ended { outcome, up_to });
+                    let _ = answer.send(Ended { outcome, up_to, told });
                 });
             }
-            let window = woken.window.clone();
-            if !self.windows.contains_key(&window) {
+            if !self.windows.contains_key(&woken.window) {
                 continue;
             }
-            let (screen, place) = (self.world.screen_name(&window), self.world.place_of(&window));
-            let seq = self.world.seq();
-            if let Err(thrown) = self.finish(&window, &woken.id, &woken.outcome, seq, &screen, &place) {
+            if let Err(thrown) = self.finish(&woken.window, &woken.id, &woken.outcome, self.world.seq()) {
                 self.thrown(&thrown);
             }
         }
-    }
-
-    // A window went from one place to another: the windows it left and the ones it joined see it go and come.
-    fn moved_from(&mut self, name: &str, from: &str, place: &str) {
-        if self.world.place_of(name) == place {
-            return;
-        }
-        let to = self.world.screen_name(name);
-        let mut told: Vec<Arc<str>> = vec![from.into()];
-        if to != from {
-            told.push(to.into());
-        }
-        self.world.presence_moved(&told);
     }
 
     /// What changed, sent to each window that is awake and was not told of it yet, or only to those on a screen.
@@ -1116,14 +1093,17 @@ impl Host {
                 }
                 match world.news(name) {
                     Ok(None) => {}
-                    Ok(Some(sent)) => match framed(world, &sent, slow) {
-                        Some(bytes) => {
-                            window.line.count(bytes.len());
-                            *made += bytes.len();
-                            out.push((window.line.clone(), Out::Frame(bytes)));
+                    Ok(Some(sent)) => {
+                        let sent = window.arrives(world, name, &sent).unwrap_or(sent);
+                        match framed(world, &sent, slow) {
+                            Some(bytes) => {
+                                window.line.count(bytes.len());
+                                *made += bytes.len();
+                                out.push((window.line.clone(), Out::Frame(bytes)));
+                            }
+                            None => too_large.push(name.clone()),
                         }
-                        None => too_large.push(name.clone()),
-                    },
+                    }
                     Err(thrown) => world.server_log(format!("error: {}", thrown.said())),
                 }
             }
@@ -1137,6 +1117,10 @@ impl Host {
     // one person never reaches the next window that happens to be flushed. One whose window is gone is dropped.
     fn flush_tells(&mut self) {
         for tell in self.world.take_tells() {
+            if tell.op == "stays" {
+                self.stays(&tell.who);
+                continue;
+            }
             let told = record(vec![
                 ("k", Value::text("tell")),
                 ("op", Value::text(tell.op.as_str())),
@@ -1272,8 +1256,9 @@ impl Host {
 
     /// A frame to one window. One too large to send closes it.
     pub(crate) fn send(&mut self, name: &str, value: &Value) {
-        let Some(window) = self.windows.get(name) else { return };
-        let Some(bytes) = framed(&self.world, value, self.opts.slow) else {
+        let Some(window) = self.windows.get_mut(name) else { return };
+        let arrives = window.arrives(&self.world, name, value);
+        let Some(bytes) = framed(&self.world, arrives.as_ref().unwrap_or(value), self.opts.slow) else {
             self.close_window(name, 1009, "");
             return;
         };
@@ -1322,10 +1307,28 @@ fn mistaken(said: &str) -> Value {
     record(vec![("k", Value::text("mistake")), ("said", Value::text(said))])
 }
 
-// A snapshot with how the window moved, for its browser's history: `push` an address after the one it is at, `back`
-// to the one before, `restore` the one it left by a back that was refused, or `replace` the one it is at.
+// A screen sent whole with how the window moved, for its browser's history: `push` an address after the one it is at,
+// `back` to the one before, `restore` the one it left by a back that was refused, or `replace` the one it is at.
 fn navigated(snapshot: Value, how: &str) -> Value {
-    if matches!(snapshot.field("k"), Some(Value::Text(_))) { with(snapshot, "nav", Value::text(how)) } else { snapshot }
+    with(snapshot, "nav", Value::text(how))
+}
+
+impl Window {
+    // A screen a window is sent whole, with how its browser goes to it when that is not said: as the program moved the
+    // window since it was last sent one, by how many screens are behind each. None of a patch, which moves nothing.
+    fn arrives(&mut self, world: &World, name: &str, sent: &Value) -> Option<Value> {
+        if text(sent, "k") != "snap" {
+            return None;
+        }
+        let at = (world.place_of(name), world.behind(name));
+        let how = match at.1.cmp(&self.at.1) {
+            Ordering::Greater => "push",
+            Ordering::Less => "back",
+            Ordering::Equal => "replace",
+        };
+        self.at = at;
+        sent.field("nav").is_none().then(|| navigated(sent.clone(), how))
+    }
 }
 
 // A record with a field set.

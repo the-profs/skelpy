@@ -1764,7 +1764,7 @@ test "a buy is refused when nothing is left" {
 
 ## test-line
 
-A line that only a test holds, or that a test does not. `session`, `close session`, `database`, `expect`, `at`, and what another system answers are lines of a test, which says what happens around the program; an effect is given its database and its services by who runs it. A test holds no `for`, no `allow`, and no value on a line of its own, which nothing would read: `expect` checks it.
+A line that only a test holds, or that a test does not. `session`, `close session`, `database`, `expect`, `at`, and what another system answers are lines of a test, which says what happens around the program; an effect is given its database and its services by who runs it. A test holds no `for`, no `allow`, and no value on a line of its own, which nothing would read: `expect` checks it. Nor does it hold what a call does once it commits, `tell`, `after`, `stop`, and `forget`, as a test is no call: it calls the effect that does.
 
 What a model or a service answers a test is said as the program asks it, `helper.ask(_) -> "..."`, `bank.get("/rate") -> 7`, `bank.post("/charges", _) -> "taken"`, each `_` standing for whatever is sent. The answer is a text, a value sent as JSON, `status 402`, from 400 to 599, or `nothing`. A database is given its tables, `database shop "create table ..."`, and a secret of `env` what it holds, `pin = "1234"` ([Tests](reference.md#tests)).
 

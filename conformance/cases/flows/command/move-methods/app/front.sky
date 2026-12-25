@@ -1,0 +1,1 @@
+export import shapes { Shape as Form, Square }

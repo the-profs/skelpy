@@ -575,17 +575,21 @@ impl World {
     /// Who is on these screens changed, so what the windows on them show of `presence` is sent again, each window its
     /// own, seen from where it is. A screen that shows nothing of who is there has nothing to send.
     pub fn presence_moved(&mut self, screens: &[Arc<str>]) {
-        let mut names: Vec<Arc<str>> = Vec::new();
-        for screen in screens.iter().filter(|screen| self.shows_presence(screen)).cloned().collect::<Vec<_>>() {
-            let Some(kept) = self.c.window.screens.get(&screen) else { continue };
-            let of: Vec<Arc<str>> =
-                kept.presence.iter().map(|one| one.name.clone()).chain(["presence".into()]).collect();
-            self.told_presence(&screen, &of);
-            names.extend(of);
-        }
+        let names: Vec<Arc<str>> = screens.iter().flat_map(|screen| self.told_who_is_on(screen)).collect();
         if !names.is_empty() {
             self.note_changed("", &names);
         }
+    }
+
+    // Who is on a screen changed, which its windows are to be told: the names it shows of them, none when it shows
+    // nothing of who is there.
+    pub(crate) fn told_who_is_on(&mut self, screen: &Arc<str>) -> Vec<Arc<str>> {
+        let Some(kept) = self.c.window.screens.get(screen).filter(|_| self.shows_presence(screen)) else {
+            return Vec::new();
+        };
+        let of: Vec<Arc<str>> = kept.presence.iter().map(|one| one.name.clone()).chain(["presence".into()]).collect();
+        self.told_presence(screen, &of);
+        of
     }
 
     // Presences of a screen changed, which its windows are to be told.

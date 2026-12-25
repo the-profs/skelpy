@@ -97,6 +97,14 @@ pub fn read_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool) -> (O
     (result, reading)
 }
 
+/// The same files, and those of the packages they use before them, each `use` an import of a module.
+///
+/// # Errors
+/// A file that does not read, or a package that is not there as `sky.json` and the lock say.
+pub fn read_all_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool) -> Out<Vec<Unit>> {
+    all_units(source, tree, entry, tests, &mut Reading::default())
+}
+
 /// The program whose entry holds `source`, read from its folder: each module it imports, its views, and the packages
 /// it uses, linked and checked. `entry` is the name of the entry file, so that no module imports it; with `tests`, the
 /// test file beside each module is read as part of it.
@@ -126,8 +134,7 @@ pub fn manifest_in(tree: &dyn Tree) -> Out<Option<Manifest>> {
     check_manifest(&json_in(&text, "sky.json")?, true).map(Some).map_err(Failure::Said)
 }
 
-fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mut Reading) -> Out<AsWritten> {
-    check_skelpy_version(tree)?;
+fn all_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mut Reading) -> Out<Vec<Unit>> {
     let mut units = program_units(source, tree, entry, tests, reading)?;
     read_test_databases(&mut units, tree, entry)?;
     // Each package a file uses is read once, as modules of the program, and each `use` is an import of one of them.
@@ -162,8 +169,13 @@ fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mu
         }
         packages = packer.packages;
     }
-    let mut all = packages;
-    all.extend(units);
+    packages.extend(units);
+    Ok(packages)
+}
+
+fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mut Reading) -> Out<AsWritten> {
+    check_skelpy_version(tree)?;
+    let all = all_units(source, tree, entry, tests, reading)?;
     let (mut prog, unused) = compile_as_written(all).map_err(Failure::Mistake)?;
     // The styles of the packages the program uses, as they were when their hash was checked.
     for (name, style) in &reading.styles {

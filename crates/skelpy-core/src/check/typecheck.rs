@@ -11,7 +11,7 @@
 
 use super::cases::miscounted;
 use super::control::control_kind;
-use super::expr::{is_database, second_statement};
+use super::expr::{is_database, second_statement, unknown_tag};
 use super::given::{Given, Said};
 use super::growing::Turns;
 use super::interfaces::{asked_name, asks};
@@ -4144,6 +4144,12 @@ impl<'a> Checker<'a> {
         self.asserting = asserting;
         if let Pattern::Tag(name, names) = pattern {
             let of = self.prog.tags.get(name);
+            if of.is_none() {
+                let asked = if let TyKind::Tag(Some(tag)) = within(&subject) { Some(tag.name.as_str()) } else { None };
+                let said = unknown_tag(self.prog, &e.span, name, asked);
+                self.err_edit(&e.span, said.reason, said.help, said.replace);
+                return boolean();
+            }
             // A tag alone asks which it is, whatever it holds.
             let holds = if names.is_empty() { None } else { self.held_by(name, None) };
             if let Some((reason, help)) = holds.and_then(|holds| miscounted(name, names.len(), holds.len())) {

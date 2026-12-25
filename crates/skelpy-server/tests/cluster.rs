@@ -10,7 +10,7 @@ mod port;
 #[path = "../../../conformance/runner/src/service.rs"]
 mod service;
 
-use common::{Authority, folder, program};
+use common::{Authority, KEY, Over, folder, program, started};
 use futures_util::StreamExt;
 use port::free_port;
 use service::{Answer, service};
@@ -18,36 +18,13 @@ use skelpy_core::log::event::record;
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::cluster::node_of;
 use skelpy_runtime::world::serve::{new_token, token_key};
-use skelpy_runtime::world::{Ids, World};
-use skelpy_server::{Cluster, Options, TlsFiles, serve};
+use skelpy_server::Cluster;
 use std::io::{Read as _, Write as _};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-const KEY: &str = "a key of the cluster, at least 32 characters";
 const PROGRAM: &str = "shared opened = 0\n\neffect count_open() {\n  allow anyone\n  opened <- opened + 1\n}\n";
-
-// How the nodes of a test reach each other: in clear, or over TLS with the certificates an authority of the test's
-// own signed.
-#[derive(Clone)]
-enum Over {
-    Clear,
-    Tls(std::path::PathBuf),
-}
-
-fn cluster(own: &str, a: u16, b: u16, over: &Over) -> Cluster {
-    let scheme = if matches!(over, Over::Clear) { "http" } else { "https" };
-    let nodes = format!("a={scheme}://127.0.0.1:{a},b={scheme}://127.0.0.1:{b}");
-    let var = |name: &str| match (name, over) {
-        ("SKELPY_NODES", _) => Some(nodes.clone()),
-        ("SKELPY_NODE", _) => Some(own.to_string()),
-        ("SKELPY_CLUSTER_KEY", _) => Some(KEY.to_string()),
-        ("SKELPY_CLUSTER_CA", Over::Tls(dir)) => Some(dir.join("authority.pem").display().to_string()),
-        _ => None,
-    };
-    Cluster::of_env(var).expect("a cluster").expect("one is given")
-}
 
 // A node of the cluster, listening on its port.
 fn node(own: &str, a: u16, b: u16) -> u16 {
@@ -55,28 +32,7 @@ fn node(own: &str, a: u16, b: u16) -> u16 {
 }
 
 fn node_over(own: &str, a: u16, b: u16, over: &Over) -> u16 {
-    let prog = program(&folder("cluster"), PROGRAM);
-    let cluster = cluster(own, a, b, over);
-    let placed = Arc::new(cluster.placed(&prog).expect("it can be placed"));
-    let mut world = World::on_node(prog, Ids::Random, placed, None, None);
-    world.logs.echo = false;
-    let port = if own == "a" { a } else { b };
-    let tls = match over {
-        Over::Clear => None,
-        Over::Tls(dir) => Some(TlsFiles { cert: dir.join("cert.pem"), key: dir.join("key.pem") }),
-    };
-    let opts = Options {
-        port,
-        hostname: Some("127.0.0.1".into()),
-        operator_token: "t".into(),
-        cluster: Some(cluster),
-        tls,
-        ..Options::default()
-    };
-    let server = serve(world, opts, None).expect("it listens");
-    let port = server.port;
-    std::thread::spawn(move || server.wait());
-    port
+    started(program(&folder("cluster"), PROGRAM), own, a, b, over)
 }
 
 // A token whose account is on a node.

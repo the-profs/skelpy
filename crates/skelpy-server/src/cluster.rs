@@ -20,7 +20,7 @@ use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::cluster::{Node, Placed, parse_nodes};
 use skelpy_runtime::world::serve::{GateAway, Joined, code_key, is_token, new_token, token_key, wall_clock};
-use skelpy_runtime::world::{Elsewhere, Outcome, UpTo};
+use skelpy_runtime::world::{Elsewhere, Outcome, Tell, UpTo};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -385,7 +385,7 @@ impl Link {
     }
 
     /// A call sent to the node of its domain: the outcome there, once this node's copy holds the commit it made, so the
-    /// window that made it sees what it did.
+    /// window that made it sees what it did, and what the call told that window.
     pub(crate) async fn forward(
         &self,
         handle: &Handle,
@@ -393,7 +393,7 @@ impl Link {
         away: Elsewhere,
         args: Vec<Value>,
         id: &str,
-    ) -> Outcome {
+    ) -> (Outcome, Vec<Tell>) {
         // A call its window gave no id, as one of the operator, is given one here, so it runs once though it is sent again.
         let id = if id.is_empty() { new_token() } else { id.to_string() };
         let asked = record(vec![
@@ -408,7 +408,8 @@ impl Link {
             let effect = effect.to_string();
             handle.ask(move |host| call_wait(host.world.program(), &effect)).await
         };
-        let Some(wait) = wait else { return Outcome::Failed("unavailable".into()) };
+        let unavailable = || (Outcome::Failed("unavailable".into()), Vec::new());
+        let Some(wait) = wait else { return unavailable() };
         let answer = match codec::encode(&asked) {
             Ok(body) => self.call_node(&node, body.into(), wait).await,
             Err(_) => Err(Silent { why: "the call is too large".into(), maybe_done: false }),
@@ -423,7 +424,7 @@ impl Link {
                 let done = if maybe_done { ", and may have run it" } else { ", and did not run it" };
                 let said = format!("node {node}, where {effect} runs, did not answer{done}: {why}");
                 handle.tell(move |host| host.world.server_log(said));
-                return Outcome::Failed("unavailable".into());
+                return unavailable();
             }
         };
         if let (Some(Value::Int(opened)), Some(Value::Int(seq))) = (answer.field("opened"), answer.field("seq")) {
@@ -434,13 +435,15 @@ impl Link {
             _ => None,
         };
         if matches!(answer.field("ok"), Some(Value::Bool(true))) {
-            return Outcome::Done(answer.field("result").cloned().unwrap_or(Value::None));
+            let told = answer.field("told").map(tells_of).unwrap_or_default();
+            return (Outcome::Done(answer.field("result").cloned().unwrap_or(Value::None)), told);
         }
-        match (said("failure"), said("reject")) {
+        let outcome = match (said("failure"), said("reject")) {
             (Some(failure), _) => Outcome::Failed(failure),
             (None, Some(reject)) => Outcome::Rejected(reject),
             (None, None) => Outcome::Failed(String::new()),
-        }
+        };
+        (outcome, Vec::new())
     }
 
     /// A gate's message sent on to the node of its effect's domain: how it ended there, whether it was taken before by
@@ -708,27 +711,7 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
                 return bad();
             };
             let job = crossing_of(job);
-            let result = handle
-                .ask(move |host| {
-                    let before = host.world.seq();
-                    // How many devices a sign-out takes is what this node held of the person's before and does not after.
-                    let signs_out = job.args.first().filter(|_| job.kind == "signout").cloned();
-                    let devices = |host: &Host| signs_out.as_ref().map(|id| host.world.devices_of(id).len());
-                    let held = devices(host);
-                    let result = host.world.accept(&job, &group);
-                    if host.world.seq() != before {
-                        host.committed();
-                    }
-                    host.answer_woken();
-                    match held.zip(devices(host)) {
-                        Some((before, after)) => {
-                            host.close_signed_out();
-                            format!("{result} {}", before.saturating_sub(after))
-                        }
-                        None => result.to_string(),
-                    }
-                })
-                .await;
+            let result = handle.ask(move |host| accepted(host, &job, &group)).await;
             result.map_or_else(stopped, plain)
         }
         COPY => {
@@ -772,11 +755,63 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
             else {
                 return stopped();
             };
-            let Ok(Ended { outcome, up_to, .. }) = answered.await else { return stopped() };
-            ended(&outcome, vec![("opened", Value::Int(up_to.opened)), ("seq", Value::Int(up_to.seq))])
+            let Ok(Ended { outcome, up_to, told }) = answered.await else { return stopped() };
+            let also =
+                vec![("opened", Value::Int(up_to.opened)), ("seq", Value::Int(up_to.seq)), ("told", told_value(told))];
+            ended(&outcome, also)
         }
         _ => text(StatusCode::NOT_FOUND, ""),
     }
+}
+
+// A job another node sent, done here: how it ended, and for a sign-out how many devices it took, which is what this node
+// held of the person's before and does not after.
+fn accepted(host: &mut Host, job: &Crossing, group: &str) -> String {
+    let before = host.world.seq();
+    let signs_out = job.args.first().filter(|_| job.kind == "signout").cloned();
+    let devices = |host: &Host| signs_out.as_ref().map(|id| host.world.devices_of(id).len());
+    let held = devices(host);
+    let result = host.world.accept(job, group);
+    if host.world.seq() != before {
+        host.committed();
+    }
+    host.answer_woken();
+    match held.zip(devices(host)) {
+        Some((before, after)) => {
+            host.close_signed_out();
+            format!("{result} {}", before.saturating_sub(after))
+        }
+        None => result.to_string(),
+    }
+}
+
+// What a call tells the window that made it, for the node that window is on.
+fn told_value(told: Vec<Tell>) -> Value {
+    let one = |tell: Tell| {
+        record(vec![
+            ("op", Value::text(tell.op.as_str())),
+            ("arg", Value::text(tell.arg.as_str())),
+            ("args", Value::List(tell.args.into())),
+            ("tenant", tell.tenant.unwrap_or(Value::None)),
+        ])
+    };
+    Value::List(told.into_iter().map(one).collect::<Vec<_>>().into())
+}
+
+// The same as the other node said it; which window hears it is said where it lands.
+fn tells_of(told: &Value) -> Vec<Tell> {
+    let text = |tell: &Value, name: &str| match tell.field(name) {
+        Some(Value::Text(text)) => text.to_string(),
+        _ => String::new(),
+    };
+    let one = |tell: &Value| Tell {
+        op: text(tell, "op"),
+        arg: text(tell, "arg"),
+        args: tell.field("args").map(|args| args.items().to_vec()).unwrap_or_default(),
+        who: "".into(),
+        tenant: tell.field("tenant").filter(|tenant| !matches!(tenant, Value::None)).cloned(),
+    };
+    told.items().iter().map(one).collect()
 }
 
 // How a call ended, for the node that sent it: whether it was done, its failure or its reject, its result, and what

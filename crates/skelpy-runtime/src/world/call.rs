@@ -85,10 +85,13 @@ impl Asked {
     }
 }
 
-/// What a call a window made still holds of its queue, which the caller gives back to `unlock` once the call's answer
-/// is sent.
+/// What is left of a call that ended to who made it: what it still holds of its queue, when a window made it, which is
+/// given back to `unlock` once its answer is sent; and what it tells a window that is on another node.
 #[derive(Debug, Default)]
-pub struct Kept(Vec<Need>);
+pub struct Kept {
+    needs: Vec<Need>,
+    pub(crate) told: Vec<Tell>,
+}
 
 /// A call that waits behind another, run when the queue lets it.
 #[derive(Clone, Debug)]
@@ -213,6 +216,8 @@ pub struct Woken {
     pub replies: Vec<u64>,
     /// How it ended.
     pub outcome: Outcome,
+    /// What it tells the window, when that is on another node.
+    pub told: Vec<Tell>,
 }
 
 /// A call that waited when a person it was made by, or was given, was forgotten: it ends, and brings nothing of them
@@ -508,7 +513,7 @@ impl World {
         self.made_by = origin.clone();
         self.rerun = Some(answers);
         self.parked = None;
-        let (outcome, _) =
+        let (outcome, kept) =
             self.call_asked(&call.effect, &call.as_, call.args, call.caller, Asked { keep: false, ..call.asked });
         self.rerun = None;
         self.made_by = Origin::Reply;
@@ -522,13 +527,13 @@ impl World {
         if let Some((window, asked)) = reply
             && !matches!(outcome, Outcome::Waiting)
         {
-            self.wake(window, asked, outcome);
+            self.wake(window, asked, outcome, kept.told);
         }
     }
 
     // A call that ended after it waited, to be answered.
-    fn wake(&mut self, window: Arc<str>, asked: Asked, outcome: Outcome) {
-        self.woken.push(Woken { window, id: asked.id.unwrap_or_default(), replies: asked.replies, outcome });
+    fn wake(&mut self, window: Arc<str>, asked: Asked, outcome: Outcome, told: Vec<Tell>) {
+        self.woken.push(Woken { window, id: asked.id.unwrap_or_default(), replies: asked.replies, outcome, told });
     }
 
     // What is done when a call that waited ends, by what made it.
@@ -600,7 +605,7 @@ impl World {
 
     /// What a window's call held is given back once its answer is sent, and what it sent is delivered.
     pub fn unlock(&mut self, kept: Kept) {
-        let Kept(needs) = kept;
+        let Kept { needs, .. } = kept;
         self.release(&needs);
         if self.delivery.auto
             && let Err(thrown) = self.deliver_crossings()
@@ -770,7 +775,7 @@ impl World {
             self.outside.asking.run = self.run_name(self.answers.key.as_deref());
         }
         let waits = std::mem::replace(&mut self.outside.waits, asked.waits);
-        let answer = self.run(at, as_, &args, &caller, &asked);
+        let answer = self.run_body(at, as_, &args, &caller, &asked);
         let answers = std::mem::replace(&mut self.outside.answers, answered);
         self.again = again;
         self.outside.waits = waits;
@@ -958,7 +963,7 @@ impl World {
                 self.ended(resumed.origin.clone(), &outcome);
             }
             if job.asked.awaited() {
-                self.wake(job.as_.clone(), job.asked.clone(), outcome);
+                self.wake(job.as_.clone(), job.asked.clone(), outcome, Vec::new());
             }
         }
     }
@@ -1026,20 +1031,20 @@ impl World {
                 continue;
             }
             let answer = job.asked.awaited().then(|| (job.as_.clone(), job.asked.clone()));
-            let outcome = if ends {
-                Outcome::Failed("busy".into())
+            let (outcome, kept) = if ends {
+                (Outcome::Failed("busy".into()), Kept::default())
             } else {
                 let outer = std::mem::replace(&mut self.given_tenant, job.tenant);
-                let (outcome, _) =
+                let ended =
                     self.call_asked(&job.effect, &job.as_, job.args, job.caller, Asked { keep: false, ..job.asked });
                 self.given_tenant = outer;
-                outcome
+                ended
             };
             // A call that waits again is answered when it runs; one that ran is answered now.
             if let Some((window, asked)) = answer
                 && !matches!(outcome, Outcome::Waiting)
             {
-                self.wake(window, asked, outcome);
+                self.wake(window, asked, outcome, kept.told);
             }
         }
     }
@@ -1061,28 +1066,6 @@ impl World {
                 }
             })
             .collect()
-    }
-
-    // A call run, and what it tells the windows when it commits.
-    fn run(
-        &mut self,
-        at: usize,
-        as_: &str,
-        args: &[Value],
-        caller: &Value,
-        asked: &Asked,
-    ) -> Result<(Outcome, Kept), Thrown> {
-        let tells_at = self.tells.len();
-        let answer = self.run_body(at, as_, args, caller, asked)?;
-        if self.depth > 0 {
-            return Ok(answer);
-        }
-        if answer.0.ok() {
-            self.told(tells_at)?;
-        } else {
-            self.tells.truncate(tells_at);
-        }
-        Ok(answer)
     }
 
     // The frame of a call: its parameters, and a place for each name its statements bind.
@@ -1180,21 +1163,31 @@ impl World {
                 return Ok((Outcome::Failed("busy".into()), Kept::default()));
             }
         }
-        let outcome = self.held_body(at, as_, frame, args, caller, ids_from, arg_bytes);
+        let ran = self.held_body(at, as_, frame, args, caller, ids_from, arg_bytes);
         self.writes = None;
         self.st.draft = None;
         self.touched.iter_mut().for_each(|touched| *touched = None);
         self.depth -= 1;
+        // The window is told before the calls that wait for this one run, and tell it more.
+        let ran = ran.map(|(outcome, tells)| {
+            // The window of a call another node sent is there, and the clock, the operator, and a gate have none.
+            if self.caller_only(as_) {
+                return (outcome, tells);
+            }
+            self.told(tells);
+            (outcome, Vec::new())
+        });
+        let committed = matches!(ran, Ok((Outcome::Done(_), _)));
         // A window's call that committed holds what it took until its answer is sent.
-        if asked.keep && matches!(outcome, Ok(Outcome::Done(_))) {
-            return outcome.map(|outcome| (outcome, Kept(needs)));
+        if asked.keep && committed {
+            return ran.map(|(outcome, told)| (outcome, Kept { needs, told }));
         }
         self.release(&needs);
         // What a call that committed sent is delivered once it is on disk.
-        if matches!(outcome, Ok(Outcome::Done(_))) && self.delivery.auto && !self.delivery.running {
+        if committed && self.delivery.auto && !self.delivery.running {
             self.deliver_crossings()?;
         }
-        outcome.map(|outcome| (outcome, Kept::default()))
+        ran.map(|(outcome, told)| (outcome, Kept { told, ..Kept::default() }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1207,14 +1200,15 @@ impl World {
         caller: &Value,
         ids_from: u32,
         arg_bytes: usize,
-    ) -> Result<Outcome, Thrown> {
+    ) -> Result<(Outcome, Vec<Tell>), Thrown> {
         if !self.again && !self.charge(caller, arg_bytes) {
-            return Ok(Outcome::Failed("quota".into()));
+            return Ok((Outcome::Failed("quota".into()), Vec::new()));
         }
         let (saved, gate_key, then) = self.push_turn(at);
         let outcome = self.turn_body(at, as_, &mut frame, args, caller, ids_from, gate_key, then);
-        self.turn = saved;
-        outcome
+        let turn = std::mem::replace(&mut self.turn, saved);
+        // A call that did not commit tells its window nothing, as it writes nothing.
+        outcome.map(|outcome| if outcome.ok() { (outcome, turn.tells) } else { (outcome, Vec::new()) })
     }
 
     // What a call keeps of its own, begun, and what the call around it kept, given back to be put back after: with the
@@ -1242,7 +1236,6 @@ impl World {
     ) -> Result<Outcome, Thrown> {
         let c = self.c.clone();
         let code = &c.effects[at];
-        let tells_before = self.tells.len();
         if !self.allowed(at, frame, caller)? {
             self.refused_call(&code.name, caller);
             return Ok(self.remember(Outcome::Failed("forbidden".into())));
@@ -1299,7 +1292,7 @@ impl World {
             .collect();
         let declassify = std::mem::take(&mut self.turn.declassify);
         let commit = Commit { at, args, caller, ids_from, result, schedule, forgets, reads, gate_key, declassify };
-        let outcome = self.commit(commit, tells_before);
+        let outcome = self.commit(commit);
         Ok(outcome)
     }
 
@@ -1323,7 +1316,7 @@ impl World {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn commit(&mut self, commit: Commit<'_>, tells_before: usize) -> Outcome {
+    fn commit(&mut self, commit: Commit<'_>) -> Outcome {
         let Commit { at, args, caller, ids_from, result, mut schedule, forgets, reads, gate_key, declassify } = commit;
         let c = self.c.clone();
         let code = &c.effects[at];
@@ -1367,7 +1360,7 @@ impl World {
             }
         }
         if again && !duplicates.is_empty() {
-            self.tells.truncate(tells_before);
+            self.turn.tells.clear();
             return self.remember_filed(Outcome::Done(result), &filed);
         }
         for (place, op) in schedule.iter_mut().enumerate() {
@@ -1464,14 +1457,12 @@ impl World {
         let too_deep = written.iter().zip(deep).any(|((_, value), deep)| value.depth() > deep);
         let written = Value::Rec(Rec::sorted(written));
         if too_deep {
-            self.tells.truncate(tells_before);
             self.server_log(format!("{}: a value written nests deeper than {}", code.name, codec::VALUE_DEPTH));
             return Outcome::Failed("unavailable".into());
         }
         // The cap is on what one commit writes: the changed rows of a collection, not the collection, as its effect says.
         let most = code.commit_bytes;
         let Some(bytes) = codec::size_within(&written, most) else {
-            self.tells.truncate(tells_before);
             self.server_log(match codec::size_within(&written, GIVEN_BYTES_MOST) {
                 Some(bytes) => format!("patch is {bytes} bytes, above {most}, as {} commits", code.name),
                 None => format!("patch is above {GIVEN_BYTES_MOST} bytes, and {} commits {most}", code.name),
@@ -1500,7 +1491,6 @@ impl World {
         // An event keeps what the call writes and what came back to it, within what its effect commits.
         let kept = codec::size(&answers).unwrap_or(usize::MAX);
         if !no_event && kept > most.saturating_sub(bytes) {
-            self.tells.truncate(tells_before);
             self.server_log(format!(
                 "what came back to {} is {kept} bytes, and with the {bytes} it writes above {most}, which an event keeps: ask for less",
                 code.name
@@ -1577,7 +1567,6 @@ impl World {
         self.note_event(Some(if forgets.is_empty() { &rewritten } else { &[] }));
         // A commit the disk refused is not one: its caller is not told it was done, and the log takes no more.
         if self.disk_failed.is_some() {
-            self.tells.truncate(tells_before);
             if let Some(key) = &self.answers.key {
                 self.answers.answered.remove(key);
             }
@@ -1718,7 +1707,7 @@ impl World {
             let outcome = Outcome::Failed("unavailable".into());
             self.ended(origin, &outcome);
             if asked.awaited() {
-                self.wake(window, asked, outcome);
+                self.wake(window, asked, outcome, Vec::new());
             }
         }
     }
@@ -1864,9 +1853,9 @@ impl World {
         ran.map(Outcome::Done)
     }
 
-    /// A window is told to go somewhere or go back when the call that tells it commits.
+    /// The window of the call that runs is told something, once the call commits.
     pub(crate) fn tell(&mut self, told: Tell) {
-        self.tells.push(told);
+        self.turn.tells.push(told);
     }
 }
 

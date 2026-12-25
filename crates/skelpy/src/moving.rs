@@ -9,14 +9,14 @@ use crate::args::Parsed;
 use crate::check::{entry_given, folder_of};
 use crate::form::Form;
 use regex::Regex;
-use skelpy_core::check::modules::{tags_alone, works_unnamed};
+use skelpy_core::check::modules::{Unit, tags_alone, works_unnamed};
 use skelpy_core::check::names::declared_name;
 use skelpy_core::errors::suggest::nearest_in_modules;
 use skelpy_core::errors::{CompileError, Span};
 use skelpy_core::package::manifest::FRONT;
-use skelpy_core::package::read::{manifest_in, read_units, resolve_program};
+use skelpy_core::package::read::{manifest_in, read_all_units, read_units, resolve_program};
 use skelpy_core::package::{Failure, Overlay, Tree};
-use skelpy_core::syntax::ast::{Alias, Item, ItemKind};
+use skelpy_core::syntax::ast::{Alias, Interface, Item, ItemKind};
 use skelpy_core::syntax::lexer::{StrPart, Tok, TokKind, lex};
 use skelpy_core::syntax::parser::{item_kind, parse};
 use skelpy_core::syntax::view::{parse_view, view_code};
@@ -534,18 +534,41 @@ fn moves_by_name(kind: &ItemKind) -> bool {
     declared_name(kind).is_some() && !matches!(kind, ItemKind::Test(_) | ItemKind::Every(_))
 }
 
-// The interfaces among the items of a file whose pures a text calls on a value, `x.area()`, which needs an interface as
-// its name does, and does not write it.
-fn called<'a>(toks: &[Tok], items: impl IntoIterator<Item = &'a Item>) -> Vec<&'a str> {
+// Whether a text calls a pure of an interface on a value, `x.area()`, which needs the interface as its name does, and
+// does not write it.
+fn calls_of(toks: &[Tok], interface: &Interface) -> bool {
     let calls = |pure: &str| {
         toks.windows(3)
             .any(|three| is_sym(three.first(), ".") && is_id(&three[1]) == Some(pure) && is_sym(three.get(2), "("))
     };
+    interface.pures.iter().any(|pure| calls(&pure.name))
+}
+
+// The interfaces among the items of a file that a text calls a pure of.
+fn called<'a>(toks: &[Tok], items: impl IntoIterator<Item = &'a Item>) -> Vec<&'a str> {
     let of = |item: &'a Item| match &item.kind {
-        ItemKind::Interface(one) if one.pures.iter().any(|pure| calls(&pure.name)) => Some(one.name.as_str()),
+        ItemKind::Interface(one) if calls_of(toks, one) => Some(one.name.as_str()),
         _ => None,
     };
     items.into_iter().filter_map(of).collect()
+}
+
+// The interfaces that a module gives to who imports it and that a text calls a pure of, by the names it gives them: its
+// own, and those of another that it gives again.
+fn called_of(toks: &[Tok], units: &[Unit], module: &str) -> Vec<String> {
+    let Some(unit) = units.iter().find(|unit| unit.path == module) else { return Vec::new() };
+    let mut out = Vec::new();
+    for item in unit.items.iter().filter(|item| item.exported) {
+        match &item.kind {
+            ItemKind::Interface(one) if calls_of(toks, one) => out.push(one.name.clone()),
+            ItemKind::Import { module, names: Some(names), .. } => {
+                let theirs = called_of(toks, units, module);
+                out.extend(names.iter().filter(|one| theirs.contains(&one.name)).map(|one| one.as_.clone()));
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// `from` is one declaration or several of one module, `orders.place,orders.Order`, or a module, `orders`, which is all
@@ -561,6 +584,11 @@ fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> Out<M
     if let Err(Failure::Mistake(err)) = &read {
         return said(shown(err, entry));
     }
+    let units = match read_all_units(&source, tree, entry, false) {
+        Ok(units) => units,
+        Err(Failure::Mistake(err)) => return said(shown(&err, entry)),
+        Err(Failure::Said(why)) => return said(why),
+    };
     let mut texts = Texts(vec![(entry.to_string(), source.clone())]);
     for (file, text) in &reading.sources {
         if file != entry {
@@ -958,11 +986,6 @@ fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> Out<M
     if !from_old.is_empty() {
         brought.push(Needed::plain(&old_module, &from_old));
     }
-    let given_by = |module: &str| -> Out<Vec<Item>> {
-        let file = file_of(module, entry);
-        let given = texts.get(&file).map(|text| items_of(text, &file)).transpose()?.unwrap_or_default();
-        Ok(given.into_iter().filter(|one| one.exported).collect())
-    };
     // What works in a module though no one names it is of the program by an import: one that only the file that goes
     // has comes too.
     let only_here = |module: &str| -> Out<bool> {
@@ -980,10 +1003,9 @@ fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> Out<M
         if imp.module == now_module {
             continue;
         }
-        let given = given_by(imp.module)?;
-        let by_method = called(&carried_toks, &given);
+        let by_method = called_of(&carried_toks, &units, imp.module);
         if let Some(listed) = imp.names {
-            let needed = |n: &&Alias| words.contains(n.as_.as_str()) || by_method.contains(&n.name.as_str());
+            let needed = |n: &&Alias| words.contains(n.as_.as_str()) || by_method.contains(&n.name);
             let taken: Vec<Alias> = listed.iter().filter(needed).cloned().collect();
             if !taken.is_empty() {
                 brought.push(Needed::names(imp.module, taken));
@@ -996,13 +1018,14 @@ fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> Out<M
         }
     }
     for one in old_items.iter().filter_map(brought_by).filter(|one| one.of_package) {
+        let by_method = called_of(&carried_toks, &units, one.module);
         let needed = match one.names {
             Some(listed) => {
-                let taken: Vec<Alias> = listed.iter().filter(|n| words.contains(n.as_.as_str())).cloned().collect();
+                let needed = |n: &&Alias| words.contains(n.as_.as_str()) || by_method.contains(&n.name);
+                let taken: Vec<Alias> = listed.iter().filter(needed).cloned().collect();
                 (!taken.is_empty()).then(|| Needed::names(one.module, taken))
             }
-            None => qualified
-                .contains(one.as_.unwrap_or_else(|| own_name(one.module)))
+            None => (!by_method.is_empty() || qualified.contains(one.as_.unwrap_or_else(|| own_name(one.module))))
                 .then(|| Needed::whole(one.module, one.as_)),
         };
         brought.extend(needed.map(|needed| Needed { of_package: true, ..needed }));

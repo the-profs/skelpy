@@ -131,8 +131,8 @@ A value of `keeps` is the window's, and changes there: the server is told it as 
 | `patch` | as below | What changed |
 | `ok` | `id` | The call of that `id` was done |
 | `fail` | `id`, `reject` or `failure` | It was not: what the program said when it refused it, which is for the person, or the word it failed with, one of `forbidden`, `busy`, `quota`, `unavailable`, and `too_few`, for which the window has a sentence |
-| `stays` | | The page it asked for, by a `go`, a `visit`, or the `path` of its `hello`, is not open to this person, and the window is where it was, or at the first screen |
-| `tell` | `op`, `arg`, `args` | A gesture an effect told the window: `focus`, `scroll`, `go`, `back`, or `download` |
+| `stays` | | The page it asked for, by a `go`, a `visit`, a `back`, or the `path` of its `hello`, or that its call sent it to, is not open to this person, and the window is where it was, or at the first screen |
+| `tell` | `op`, `arg`, `args` | A gesture an effect told the window: `focus`, `scroll`, or `download`; where a `go` or a `back` takes it is a `snap`, as is any screen it comes to |
 | `reload` | | Its page is of another version: it loads the page again, keeping what was typed |
 | `again` | | Under `skelpy dev`, the program was swapped: it says `hello` again, as on a new socket, and what it sent before is not read |
 | `mistake` | `said` | Under `skelpy dev`, what is wrong with the program as it is written now, or nothing once it is mended |
@@ -334,11 +334,15 @@ number of one opening says nothing of another, and a copy of another opening is 
 | `/cluster/accept` | `{group, job}`: a message handed to the node of its effect's domain, as a checkpoint keeps it ([the log](log.md)) | `done`, `duplicate`, `held`, or `retry`, the last two when it is to be handed again, after 100 ms and twice as long each time up to 2 s; for a `job` of the kind `signout`, a space and how many devices it signed out too |
 | `/cluster/copy` | `{opened, since, seq, whole, values, rows}`: what the sender holds, from the commit after `since` or whole; `rows`, each `{name, id, row}` | How far the copy now is: `opened`, a space, and `seq` |
 | `/cluster/presence` | The sender's windows that are present, each `{name, id, screen, args, tenant, presence}` | |
-| `/cluster/call` | `{effect, caller, args, callId, tenant}`: a call of a domain this node holds, as the person who made it, once by `callId`, so it is sent again when it was not answered | `{ok, failure, reject, result, opened, seq}` |
+| `/cluster/call` | `{effect, caller, args, callId, tenant}`: a call of a domain this node holds, as the person who made it, once by `callId`, so it is sent again when it was not answered | `{ok, failure, reject, result, opened, seq, told}` |
 | `/cluster/account` | `{key, make}`: the hash of a device's token, and whether a new device is made a person | Some person, or none |
 | `/cluster/join` | `{code, address}`: a code of `/account` and the address that gave it, asked of the node that counts for the address, the one the address falls on; or `{code}`, asked by that node of the one the code is on | Some person, none, or `busy` |
 | `/cluster/devices` | `{id}` | JSON: the person's devices |
 | `/cluster/gate` | `{gate, effect, args, key}`: a gate's message another node took, whose effect's domain this node holds | `{ok, failure, reject, result, duplicate}` |
+
+`told`, of a call that was done, is what it tells the window that made it, in order, each `{op, arg, args, tenant}`: a gesture, `go` and
+`back` among them, or `set`, a value the window keeps, named by `arg`, with its value in `args`. The node of that window does
+them there.
 
 ## MCP
 

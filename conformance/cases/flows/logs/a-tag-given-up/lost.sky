@@ -1,0 +1,19 @@
+enum State { Open, Paid }
+
+record Order {
+  id: Id
+  state: State
+}
+
+shared orders: List[Order] = []
+
+effect add(state: State) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, state: state }
+}
+
+effect said() -> List[State] locks orders {
+  allow anyone
+  map(orders) { order in order.state }
+}

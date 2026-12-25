@@ -208,6 +208,7 @@ fn a_mistake_of_a_shape_says_what_to_write() {
         ("(1, 2) is (a, 1 | a)", "a is named in a part of a shape that may not be the one that holds", ""),
         ("let (a, b, c) = (1, 2)\n a == 1", "(a, b, c) takes a tuple of 3, and this is (Int, Int)", "(_, _)"),
         ("let Pair { left } = o\n true", "Pair { left } is not a shape of Order", ""),
+        ("let Pair { id } = o\n true", "Pair { id } is not a shape of Order", "Order { id }"),
         ("let some(x) = o.note\n true", &format!("some(x) {NAMED}"), "let some(x) = o.note else { ... }"),
         (
             "let Order { state: Paid, id } = o\n id == 1",

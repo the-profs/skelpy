@@ -406,6 +406,12 @@
 {"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":1,"broken":null,"steps":19,"trace":"fd3810a3ec69d82bc20ffb89"}
 {"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"3799b20ef4f8c6686b8cb44d"}
 {"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"652a34185d89b9bb082c8fc0"}
+{"file":"flows/command/move-methods/app/app.sky","test":"a price","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"450b778f16809d1691a2d44b"}
+{"file":"flows/command/move-methods/app/app.sky","test":"a price","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"7c05b292c3d3075a6b53bbc2"}
+{"file":"flows/command/move-methods/app/app.sky","test":"a price","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"08e1e613f0077da46f27fc64"}
+{"file":"flows/command/move-methods/app/app.sky","test":"a price","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"4273ad098f7823b6c0aa0799"}
+{"file":"flows/command/move-methods/app/app.sky","test":"a price","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"8a2c58e800ca5928fdd4ddff"}
+{"file":"flows/command/move-methods/app/app.sky","test":"a price","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"f50e53dbcd6baf6a8fceb8f8"}
 {"file":"flows/command/move-packages/app/app.sky","test":"a price","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"450b778f16809d1691a2d44b"}
 {"file":"flows/command/move-packages/app/app.sky","test":"a price","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"7c05b292c3d3075a6b53bbc2"}
 {"file":"flows/command/move-packages/app/app.sky","test":"a price","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"08e1e613f0077da46f27fc64"}

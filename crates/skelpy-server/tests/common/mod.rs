@@ -7,7 +7,7 @@ use futures_util::{SinkExt, StreamExt};
 use skelpy_core::log::event::record;
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::world::{Ids, World};
-use skelpy_server::{Options, serve};
+use skelpy_server::{Cluster, Options, TlsFiles, serve};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -85,14 +85,21 @@ impl Authority {
     }
 }
 
-/// A server of a program of one view, in a folder of its own, its log beside it: its port and the folder. It serves
-/// until the test ends.
-pub fn served(source: &str, view: &str, opts: Options) -> (u16, PathBuf) {
-    let dir = folder("served");
+/// A program with views, each named without what its file ends in, written in a folder and compiled.
+pub fn viewed(dir: &Path, source: &str, views: &[(&str, &str)]) -> Arc<skelpy_core::check::program::Program> {
     std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#)
         .expect("written");
-    std::fs::write(dir.join("Home.skyview"), view).expect("written");
-    let prog = program(&dir, source);
+    for (name, view) in views {
+        std::fs::write(dir.join(format!("{name}.skyview")), view).expect("written");
+    }
+    program(dir, source)
+}
+
+/// A server of a program with views, in a folder of its own, its log beside it: its port and the folder. It serves
+/// until the test ends.
+pub fn served(source: &str, views: &[(&str, &str)], opts: Options) -> (u16, PathBuf) {
+    let dir = folder("served");
+    let prog = viewed(&dir, source, views);
     let log = dir.join("app.sky.log");
     let mut world = World::open(&prog, &log, Ids::Random).expect("a log");
     world.logs.echo = false;
@@ -102,6 +109,50 @@ pub fn served(source: &str, view: &str, opts: Options) -> (u16, PathBuf) {
     let port = server.port;
     std::thread::spawn(move || server.wait());
     (port, dir)
+}
+
+/// The key the nodes of a test share.
+pub const KEY: &str = "a key of the cluster, at least 32 characters";
+
+/// How the nodes of a test reach each other: in clear, or over TLS with the certificates an authority of the test's
+/// own signed.
+#[derive(Clone)]
+pub enum Over {
+    Clear,
+    Tls(PathBuf),
+}
+
+/// A node, `a` or `b`, of a cluster of two on this machine, each listening on its port: the port of this one.
+pub fn started(prog: Arc<skelpy_core::check::program::Program>, own: &str, a: u16, b: u16, over: &Over) -> u16 {
+    let scheme = if matches!(over, Over::Clear) { "http" } else { "https" };
+    let nodes = format!("a={scheme}://127.0.0.1:{a},b={scheme}://127.0.0.1:{b}");
+    let var = |name: &str| match (name, over) {
+        ("SKELPY_NODES", _) => Some(nodes.clone()),
+        ("SKELPY_NODE", _) => Some(own.to_string()),
+        ("SKELPY_CLUSTER_KEY", _) => Some(KEY.to_string()),
+        ("SKELPY_CLUSTER_CA", Over::Tls(dir)) => Some(dir.join("authority.pem").display().to_string()),
+        _ => None,
+    };
+    let cluster = Cluster::of_env(var).expect("a cluster").expect("one is given");
+    let placed = Arc::new(cluster.placed(&prog).expect("it can be placed"));
+    let mut world = World::on_node(prog, Ids::Random, placed, None, None);
+    world.logs.echo = false;
+    let tls = match over {
+        Over::Clear => None,
+        Over::Tls(dir) => Some(TlsFiles { cert: dir.join("cert.pem"), key: dir.join("key.pem") }),
+    };
+    let opts = Options {
+        port: if own == "a" { a } else { b },
+        hostname: Some("127.0.0.1".into()),
+        operator_token: "t".into(),
+        cluster: Some(cluster),
+        tls,
+        ..Options::default()
+    };
+    let server = serve(world, opts, None).expect("it listens");
+    let port = server.port;
+    std::thread::spawn(move || server.wait());
+    port
 }
 
 /// A request and its answer: its status, its head, and its body.

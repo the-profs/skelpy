@@ -1,0 +1,12 @@
+import front { Form, Square }
+use tax { with_tax, Taxed, Fee }
+
+export record Good { n: Int }
+
+implement Taxed for Good {
+  pure tax(self) -> Int { self.n / 10 }
+}
+
+export pure full(n: Int) -> Int { with_tax(n) + Fee { n: n }.tax() }
+
+export pure round(n: Int) -> Int { Good { n: n }.tax() + Square { side: 3 }.area() }

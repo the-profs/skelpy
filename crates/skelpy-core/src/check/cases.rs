@@ -343,6 +343,14 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, kinds: &mut dyn Kinds) -> Option<Wro
                 Err(help) => Some((Some(one.span.clone()), format!("{name} has no field {said}"), help)),
             })
         }
+        // A row of another record that has the fields it names.
+        (ShapeKind::Record(_, fields), TyKind::Rec(rec))
+            if fields.iter().all(|(said, one)| kinds.field(rec, said, &one.span).is_ok()) =>
+        {
+            let kind = ShapeKind::Record(rec.name.clone(), fields.clone());
+            let ours = Shape { kind, span: shape.span.clone() };
+            wrong(format!("{written} is not a shape of {}", show(of)), Some(crate::syntax::show::show_shape(&ours)))
+        }
         _ => other(),
     }
 }
@@ -362,9 +370,11 @@ pub(super) fn wrong_cases(prog: &Program, of: &Ty, cases: &[Case], goes_on: bool
     for case in cases {
         fields_said(prog, &case.shape, &mut said);
     }
+    let asked = if let TyKind::Tag(Some(of)) = &of.kind { Some(of.name.as_str()) } else { None };
     let mut table = Table { prog, steps: STEPS };
     let mut rows: Vec<Vec<Takes>> = Vec::new();
     let mut out: Vec<Wrong> = Vec::new();
+    let mut unknown = false;
     for case in cases {
         // Each of `Open | Late` is reached or not on its own.
         let each: Vec<&Shape> = match &case.shape.kind {
@@ -375,8 +385,9 @@ pub(super) fn wrong_cases(prog: &Program, of: &Ty, cases: &[Case], goes_on: bool
             let row = vec![takes(prog, shape, &said)];
             if let Some((at, tag)) = no_tag(prog, shape) {
                 // The condition of a case after one that takes anything is not kept, so its tags are read here.
-                let mistake = super::expr::unknown_tag(prog, at, tag);
+                let mistake = super::expr::unknown_tag(prog, at, tag, asked.filter(|_| *at == shape.span));
                 out.push((Some(mistake.span), mistake.reason, mistake.help));
+                unknown = true;
             } else if table.left(&rows, &row).is_none() {
                 let written = crate::syntax::show::show_shape(shape);
                 let (reason, help) = if goes_on {
@@ -398,6 +409,10 @@ pub(super) fn wrong_cases(prog: &Program, of: &Ty, cases: &[Case], goes_on: bool
                 rows.push(row);
             }
         }
+    }
+    // What is left depends on what the tag was to be.
+    if unknown {
+        return out;
     }
     let mut missing: Vec<String> = Vec::new();
     let mut more = false;

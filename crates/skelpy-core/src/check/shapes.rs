@@ -33,6 +33,13 @@ fn not_in_test(kind: &str) -> Option<&'static str> {
         "local" => "a `local` belongs to a screen",
         "presence" => "`presence` belongs to a screen",
         "allow" => "`allow` begins an effect, a view, a message, or a screen",
+        // Each is of a call that commits, and a test is none.
+        "tell" => "an effect tells the window that calls it; a test calls the effect",
+        "after" => {
+            "an effect sends a message when it commits; a test calls the effect, and `at 5.s { ... }` goes on from then"
+        }
+        "stop" => "an effect stops what was sent; a test calls the effect",
+        "forget" => "an effect forgets a person, `forget caller`; a test calls the effect",
         _ => return None,
     })
 }
@@ -124,7 +131,7 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
                         if let Some(why) = not_in_test(kind) {
                             return fail_help(&stmt.span, format!("{kind} cannot be in a test"), why);
                         }
-                        if let StmtKind::Write { path, .. } = &stmt.kind {
+                        if let StmtKind::Write { path, .. } | StmtKind::Drop(path) = &stmt.kind {
                             return fail_help(
                                 &stmt.span,
                                 format!("a test does not write {}: an effect does", path.root),

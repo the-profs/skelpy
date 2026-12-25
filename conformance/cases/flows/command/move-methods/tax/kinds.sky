@@ -1,0 +1,7 @@
+export interface Taxed {
+  pure tax(self) -> Int
+}
+export record Fee { n: Int }
+implement Taxed for Fee {
+  pure tax(self) -> Int { self.n / 5 }
+}

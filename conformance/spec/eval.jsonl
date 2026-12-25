@@ -606,6 +606,67 @@
 {"file":"flows/command/move-kinds/app/app.sky","pure":"reports.paid","args":[],"value":"020000000000000000"}
 {"file":"flows/command/move-kinds/app/app.sky","pure":"reports.paid","args":[],"value":"020000000000000000"}
 {"file":"flows/command/move-kinds/app/app.sky","pure":"reports.paid","args":[],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","shared":"last","value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.with_tax","args":["020000000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.with_tax","args":["020000000000000080"],"error":"+ gives a number outside 64 bits"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.with_tax","args":["0240420f0000000000"],"value":"02804f120000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.with_tax","args":["02ffffffffffffffff"],"value":"02ffffffffffffffff"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.with_tax","args":["020000000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.with_tax","args":["020200000000000000"],"value":"020200000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.with_tax","args":["0240420f0000000000"],"value":"02804f120000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.with_tax","args":["026400000000000000"],"value":"027800000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.with_tax","args":["020700000000000000"],"value":"020800000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.with_tax","args":["02ffffffffffffff7f"],"error":"+ gives a number outside 64 bits"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.full","args":["020000000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.full","args":["020000000000000080"],"error":"+ gives a number outside 64 bits"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.full","args":["029cffffffffffffff"],"value":"0274ffffffffffffff"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.full","args":["026400000000000000"],"value":"028c00000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.full","args":["029cffffffffffffff"],"value":"0274ffffffffffffff"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.full","args":["026400000000000000"],"value":"028c00000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.full","args":["02ffffffffffffff7f"],"error":"+ gives a number outside 64 bits"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.full","args":["02ffffffffffffff7f"],"error":"+ gives a number outside 64 bits"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.full","args":["020100000000000000"],"value":"020100000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.full","args":["022a00000000000000"],"value":"023a00000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.round","args":["020000000000000000"],"value":"020900000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.round","args":["020000000000000080"],"value":"023d333333333333f3"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.round","args":["020700000000000000"],"value":"020900000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.round","args":["02ffffffffffffffff"],"value":"020900000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.round","args":["020700000000000000"],"value":"020900000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.round","args":["026400000000000000"],"value":"021300000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.round","args":["022a00000000000000"],"value":"020d00000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.round","args":["020a00000000000000"],"value":"020a00000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.round","args":["020300000000000000"],"value":"020900000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"prices.round","args":["020200000000000000"],"value":"020900000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax745802932449446318","args":["0c0d0000007461782e6b696e64732e466565010000000000000001000000010000006e020000000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax745802932449446318","args":["0c0d0000007461782e6b696e64732e466565010000000000000001000000010000006e020000000000000080"],"value":"0267666666666666e6"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax745802932449446318","args":["0c0d0000007461782e6b696e64732e466565010000000000000001000000010000006e026400000000000000"],"value":"021400000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax745802932449446318","args":["0c0d0000007461782e6b696e64732e466565010000000000000001000000010000006e029cffffffffffffff"],"value":"02ecffffffffffffff"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax745802932449446318","args":["0c0d0000007461782e6b696e64732e466565010000000000000001000000010000006e020100000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax745802932449446318","args":["0c0d0000007461782e6b696e64732e466565010000000000000001000000010000006e020a00000000000000"],"value":"020200000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax745802932449446318","args":["0c0d0000007461782e6b696e64732e466565010000000000000001000000010000006e02ffffffffffffff7f"],"value":"029999999999999919"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax745802932449446318","args":["0c0d0000007461782e6b696e64732e466565010000000000000001000000010000006e020200000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax745802932449446318","args":["0c0d0000007461782e6b696e64732e466565010000000000000001000000010000006e0240420f0000000000"],"value":"02400d030000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax745802932449446318","args":["0c0d0000007461782e6b696e64732e466565010000000000000001000000010000006e020100000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"shapes.Shape.area537206056319403915","args":["0c0d0000007368617065732e5371756172650100000000000000010000000400000073696465020000000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"shapes.Shape.area537206056319403915","args":["0c0d0000007368617065732e5371756172650100000000000000010000000400000073696465020000000000000080"],"error":"* gives a number outside 64 bits"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"shapes.Shape.area537206056319403915","args":["0c0d0000007368617065732e5371756172650100000000000000010000000400000073696465026400000000000000"],"value":"021027000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"shapes.Shape.area537206056319403915","args":["0c0d0000007368617065732e5371756172650100000000000000010000000400000073696465022a00000000000000"],"value":"02e406000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"shapes.Shape.area537206056319403915","args":["0c0d0000007368617065732e5371756172650100000000000000010000000400000073696465020a00000000000000"],"value":"026400000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"shapes.Shape.area537206056319403915","args":["0c0d0000007368617065732e5371756172650100000000000000010000000400000073696465020300000000000000"],"value":"020900000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"shapes.Shape.area537206056319403915","args":["0c0d0000007368617065732e5371756172650100000000000000010000000400000073696465029cffffffffffffff"],"value":"021027000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"shapes.Shape.area537206056319403915","args":["0c0d0000007368617065732e537175617265010000000000000001000000040000007369646502ffffffffffffff7f"],"error":"* gives a number outside 64 bits"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"shapes.Shape.area537206056319403915","args":["0c0d0000007368617065732e5371756172650100000000000000010000000400000073696465026400000000000000"],"value":"021027000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"shapes.Shape.area537206056319403915","args":["0c0d0000007368617065732e5371756172650100000000000000010000000400000073696465020000000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax272774220474513156","args":["0c0b0000007072696365732e476f6f64010000000000000001000000010000006e020000000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax272774220474513156","args":["0c0b0000007072696365732e476f6f64010000000000000001000000010000006e020000000000000080"],"value":"0234333333333333f3"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax272774220474513156","args":["0c0b0000007072696365732e476f6f64010000000000000001000000010000006e029cffffffffffffff"],"value":"02f6ffffffffffffff"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax272774220474513156","args":["0c0b0000007072696365732e476f6f64010000000000000001000000010000006e020a00000000000000"],"value":"020100000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax272774220474513156","args":["0c0b0000007072696365732e476f6f64010000000000000001000000010000006e020300000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax272774220474513156","args":["0c0b0000007072696365732e476f6f64010000000000000001000000010000006e02ffffffffffffffff"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax272774220474513156","args":["0c0b0000007072696365732e476f6f64010000000000000001000000010000006e020700000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax272774220474513156","args":["0c0b0000007072696365732e476f6f64010000000000000001000000010000006e020700000000000000"],"value":"020000000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax272774220474513156","args":["0c0b0000007072696365732e476f6f64010000000000000001000000010000006e020a00000000000000"],"value":"020100000000000000"}
+{"file":"flows/command/move-methods/app/app.sky","pure":"tax.kinds.Taxed.tax272774220474513156","args":["0c0b0000007072696365732e476f6f64010000000000000001000000010000006e020300000000000000"],"value":"020000000000000000"}
 {"file":"flows/command/move-packages/app/app.sky","shared":"last","value":"020000000000000000"}
 {"file":"flows/command/move-packages/app/app.sky","pure":"tax.with_tax","args":["020000000000000000"],"value":"020000000000000000"}
 {"file":"flows/command/move-packages/app/app.sky","pure":"tax.with_tax","args":["020000000000000080"],"error":"+ gives a number outside 64 bits"}
@@ -1673,6 +1734,9 @@
 {"file":"flows/examples/stock/stock.sky","pure":"after_buy","args":[],"value":"020400000000000000"}
 {"file":"flows/examples/stock/stock.sky","pure":"after_buy","args":[],"value":"020400000000000000"}
 {"file":"flows/examples/stock/stock.sky","pure":"after_buy","args":[],"value":"020400000000000000"}
+{"file":"flows/logs/a-tag-given-up/app.sky","shared":"orders","value":"0600000000"}
+{"file":"flows/logs/a-tag-given-up/lost.sky","shared":"orders","value":"0600000000"}
+{"file":"flows/logs/a-tag-given-up/moved.sky","shared":"orders","value":"0600000000"}
 {"file":"flows/logs/archive-found/app.sky","shared":"notes","value":"0600000000"}
 {"file":"flows/logs/archive-found/app.sky","shared":"count","value":"020000000000000000"}
 {"file":"flows/logs/archive/app.sky","shared":"notes","value":"0600000000"}

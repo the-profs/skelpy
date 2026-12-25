@@ -1,0 +1,25 @@
+about = "what moves takes the interfaces whose methods it calls, those of a package and those a file gives again under another name among them"
+
+[[step]]
+run = ["test", "app"]
+stdout = "app/app.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["move", "app", "prices.full", "costs"]
+files = { "app/costs.sky" = "use tax { with_tax, Taxed, Fee }\n\nexport pure full(n: Int) -> Int { with_tax(n) + Fee { n: n }.tax() }\n", "app/app.sky" = "import prices\nimport costs\n\nshared last: Int = 0\n\neffect set(n: Int) {\n  allow anyone\n  last <- costs.full(n) + prices.round(n)\n}\n\ntest \"a price\" {\n  session anna\n  set(100) as anna\n  expect last == 159\n}\n", "app/prices.sky" = "import front { Form, Square }\nuse tax { Taxed }\n\nexport record Good { n: Int }\n\nimplement Taxed for Good {\n  pure tax(self) -> Int { self.n / 10 }\n}\n\nexport pure round(n: Int) -> Int { Good { n: n }.tax() + Square { side: 3 }.area() }\n" }
+stdout = "full moved to costs.sky\napp.sky: names them in costs.sky\n"
+
+[[step]]
+run = ["move", "app", "prices.Good", "goods"]
+files = { "app/goods.sky" = "use tax { Taxed }\n\nexport record Good was prices.Good { n: Int }\n\nimplement Taxed for Good {\n  pure tax(self) -> Int { self.n / 10 }\n}\n", "app/prices.sky" = "import front { Form, Square }\nuse tax { Taxed }\nimport goods { Good }\n\nexport pure round(n: Int) -> Int { Good { n: n }.tax() + Square { side: 3 }.area() }\n" }
+stdout = "Good moved to goods.sky, with was prices.Good\n"
+
+[[step]]
+run = ["move", "app", "prices.round", "costs"]
+files = { "app/costs.sky" = "use tax { with_tax, Taxed, Fee }\nimport front { Form, Square }\nimport goods { Good }\n\nexport pure full(n: Int) -> Int { with_tax(n) + Fee { n: n }.tax() }\n\nexport pure round(n: Int) -> Int { Good { n: n }.tax() + Square { side: 3 }.area() }\n", "app/app.sky" = "import costs\n\nshared last: Int = 0\n\neffect set(n: Int) {\n  allow anyone\n  last <- costs.full(n) + costs.round(n)\n}\n\ntest \"a price\" {\n  session anna\n  set(100) as anna\n  expect last == 159\n}\n" }
+absent = ["app/prices.sky"]
+stdout = "round moved to costs.sky\napp.sky: names them in costs.sky\nprices.sky: nothing is left in it, so it is taken away\n"
+
+[[step]]
+run = ["test", "app"]
+stdout = "app/app.sky: ok\n1 test in 1 program\n"

@@ -158,6 +158,8 @@ pub(crate) struct Turn {
     gate_key: String,
     forced_gate_key: String,
     forced_then: Option<Value>,
+    // What it tells the window that made it, which hears it once the call commits.
+    tells: Vec<Tell>,
     // While its effect computes. What is read outside a call, and to tell the windows of one, has steps of its own.
     steps: Option<Steps>,
 }
@@ -179,11 +181,12 @@ impl Steps {
 /// A thing a window is told when the call that tells it commits.
 #[derive(Clone, Debug)]
 pub struct Tell {
-    /// What it says: `go`, `back`, `scroll`, `focus`, or `download`.
+    /// What it says: `go`, `back`, `scroll`, `focus`, or `download`; `set`, a value the window keeps changed by `=`; or
+    /// `stays`, of a `go` to a screen its person may not open.
     pub op: String,
     /// The screen, the word, or the name it is about.
     pub arg: String,
-    /// What it gives with it.
+    /// What it gives with it, a value set its one.
     pub args: Vec<Value>,
     /// The window it is said to.
     pub who: Arc<str>,

@@ -388,7 +388,7 @@ async fn operator(shared: &Arc<Shared>, req: &Request<Bytes>, peer: SocketAddr) 
                     &Json::Object(vec![("ok".into(), Json::Bool(false)), ("failure".into(), Json::Text(failure))]),
                 );
             }
-            let outcome = link.forward(&shared.handle, &effect, away, args, "").await;
+            let (outcome, _) = link.forward(&shared.handle, &effect, away, args, "").await;
             return operator_answer(&outcome, None);
         }
     }

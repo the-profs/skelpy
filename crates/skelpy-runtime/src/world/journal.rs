@@ -1047,8 +1047,19 @@ impl World {
             }
             let kind = &prog.kept[&name];
             if let Some(why) = unlike_kind(prog, &self.st.shared[at], kind) {
+                let one = kind.args.first().filter(|_| kind.name == "List").unwrap_or(kind);
+                // What changed of a record whose fields are of the kinds the log says is an enum that one of them is of.
+                let way = match prog.record(&one.name).filter(|record| record.kinds.is_empty()) {
+                    Some(record) => format!(
+                        "keep the tags its enum had, or give the enum of now another name, and say in a migrate of {} what each tag becomes",
+                        record.name
+                    ),
+                    None => {
+                        format!("keep its kind, or give the new one another name and this one up with retired {name}")
+                    }
+                };
                 lost.push(format!(
-                    "the log holds {name} as it was before its kind changed, and the program says it is {}: {why}; keep its kind, or give the new one another name and this one up with retired {name}",
+                    "the log holds {name} as it was before its kind changed, and the program says it is {}: {why}; {way}",
                     show_type(kind)
                 ));
             }

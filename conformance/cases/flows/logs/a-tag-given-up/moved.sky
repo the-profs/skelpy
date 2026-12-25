@@ -1,0 +1,27 @@
+enum State { Open, Paid, Sent }
+enum Stage { Open, Done }
+
+record Order {
+  id: Id
+  state: Stage
+}
+
+migrate Order 1 -> 2 (state: State) {
+  state: match state {
+    State.Open -> Stage.Open
+    Paid | Sent -> Done
+  }
+}
+
+shared orders: List[Order] = []
+
+effect add(state: Stage) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, state: state }
+}
+
+effect said() -> List[Stage] locks orders {
+  allow anyone
+  map(orders) { order in order.state }
+}

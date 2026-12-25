@@ -194,7 +194,7 @@ impl World {
     }
 
     // A name a call is made as that is no window: the clock, the operator, a gate, or a call another node sent.
-    fn caller_only(&self, name: &str) -> bool {
+    pub(crate) fn caller_only(&self, name: &str) -> bool {
         name == "clock"
             || name == "operator"
             || name.starts_with('@')
@@ -323,6 +323,7 @@ impl World {
         let Some(state) = self.st.sessions.get_mut(session) else { return Ok(false) };
         // The same screen with other arguments is another place, which `back` comes back to.
         let same = *state.screen == *screen && state.args == args && state.tenant == into;
+        let from = state.screen.clone();
         if push && !same {
             state.stack.push(Place {
                 screen: state.screen.clone(),
@@ -337,6 +338,12 @@ impl World {
         self.st.sessions.moved(session, screen);
         self.starts_again(session);
         self.screen = screen.into();
+        // The windows it leaves and the ones it joins see it go and come.
+        if !same {
+            for screen in [from, screen.into()] {
+                self.told_who_is_on(&screen);
+            }
+        }
         Ok(true)
     }
 
@@ -348,7 +355,8 @@ impl World {
         layers.iter().rev().find(|flag| open(flag)).cloned()
     }
 
-    /// A window goes back: a layer that is open closes first, and then it returns to the screen it came from.
+    /// A window goes back: a layer that is open closes first, and then it returns to the screen it came from, when there
+    /// is one. False when that is not open to its person, and it stays.
     ///
     /// # Errors
     /// When the screen's `allow` stops.
@@ -358,8 +366,8 @@ impl World {
             self.set_local(session, &flag, Value::Bool(false));
             return Ok(true);
         }
-        let Some(state) = self.st.sessions.get(session) else { return Ok(false) };
-        let Some(prev) = state.stack.last().cloned() else { return Ok(false) };
+        let Some(state) = self.st.sessions.get(session) else { return Ok(true) };
+        let Some(prev) = state.stack.last().cloned() else { return Ok(true) };
         if !self.screen_allowed(session, &prev.screen, &prev.args, prev.tenant.clone())? {
             return Ok(false);
         }
@@ -369,22 +377,45 @@ impl World {
         self.go(session, &prev.screen, prev.args, false, prev.tenant)
     }
 
-    // What the windows were told by a call that committed, from the first it told: each goes, or goes back.
-    pub(crate) fn told(&mut self, from: usize) -> Result<(), Thrown> {
-        let tells: Vec<Tell> = self.tells[from..].to_vec();
-        for told in tells {
-            match told.op.as_str() {
-                "go" => {
-                    self.go(&told.who, &told.arg, told.args, true, told.tenant)?;
+    // What a call that committed told the window that made it, in the order it said it: the values the window keeps are
+    // set, it goes, or goes back, and the rest is the window's to do. One whose person may not open the screen stays,
+    // and is told that and not what the screen was given.
+    pub(crate) fn told(&mut self, tells: Vec<Tell>) {
+        // Whether a screen opens is asked of every row, and not of those of the domain the call worked in.
+        let domain = self.st.set_domain(None);
+        for mut tell in tells {
+            let who = tell.who.clone();
+            let done = match tell.op.as_str() {
+                "set" => {
+                    if let Some(value) = tell.args.pop() {
+                        self.set_local(&who, &tell.arg, value);
+                    }
+                    Ok(true)
                 }
-                "back" => {
-                    self.back(&told.who)?;
+                "go" => self.go(&who, &tell.arg, std::mem::take(&mut tell.args), true, tell.tenant.take()),
+                "back" => self.back(&who),
+                _ => {
+                    if tell.op == "scroll" {
+                        self.scroll_word(&who, &tell.arg);
+                    }
+                    self.tells.push(tell);
+                    continue;
                 }
-                "scroll" => self.scroll_word(&told.who, &told.arg),
-                _ => {}
+            };
+            // The call committed, whatever a screen it names stops on.
+            if let Err(thrown) = &done {
+                self.server_log(format!("{} {}: {}", tell.op, tell.arg, thrown.said()));
+            }
+            if !matches!(done, Ok(true)) {
+                self.tells.push(Tell { op: "stays".into(), arg: String::new(), args: Vec::new(), who, tenant: None });
             }
         }
-        Ok(())
+        self.st.set_domain(domain);
+    }
+
+    /// What a call that ran on the node of its domain told the window of this node that made it.
+    pub fn told_from(&mut self, window: &Arc<str>, tells: Vec<Tell>) {
+        self.told(tells.into_iter().map(|tell| Tell { who: window.clone(), ..tell }).collect());
     }
 }
 

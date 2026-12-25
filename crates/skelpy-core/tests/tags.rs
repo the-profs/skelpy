@@ -191,6 +191,18 @@ fn a_mistake_of_a_tag_that_holds_says_what_to_write() {
         ("enum Of { All(List[Int]), None }\nshared by: Map[Of, Int] = [:]", "Of is not a key", ""),
         ("enum Of { All(Foo) }", "unknown type Foo", ""),
         ("pure f() -> Shape { Circel(1) }", "unknown tag Circel", "did you mean `Circle`?"),
+        (
+            "enum Way { In, Out }\nenum Size { Small }\npure f(way: Way) -> Int { match way { Up -> 1, _ -> 2 } }",
+            "unknown tag Up",
+            "Way has In, Out",
+        ),
+        ("enum Way { In, Out }\npure f(way: Way) -> Bool { way is Up }", "unknown tag Up", "Way has In, Out"),
+        (
+            "enum Paid { Now(Way), Later }\nenum Way { Card }\n\
+             pure f(paid: Paid) -> Int { match paid { Now(Coin) -> 1, Later -> 2 } }",
+            "unknown tag Coin",
+            "",
+        ),
         ("record Pair { a: Int }\npure f() -> Pair { Pair(1) }", "Pair is a record, and is made with its fields", ""),
     ] {
         let all = said(text);

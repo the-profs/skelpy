@@ -51,7 +51,7 @@ fn count_of(frame: &Value) -> Option<i64> {
 // Every patch waited in the server's memory for a window that read none of them.
 #[test]
 fn a_window_that_does_not_read_is_kept_no_more_than_a_bound_and_is_sent_its_screen_whole_once_it_reads() {
-    let (port, dir) = served(NOTES, VIEW, Options::default());
+    let (port, dir) = served(NOTES, &[("Home", VIEW)], Options::default());
     let calls = 1000;
     let text = "x".repeat(50_000);
     runtime().block_on(async {
@@ -83,7 +83,7 @@ fn a_window_that_does_not_read_is_kept_no_more_than_a_bound_and_is_sent_its_scre
 // The jobs of one window were run without end before the turn wrote, sent, or answered anything.
 #[test]
 fn a_window_that_sends_without_end_holds_up_no_one() {
-    let (port, dir) = served(NOTES, VIEW, Options::default());
+    let (port, dir) = served(NOTES, &[("Home", VIEW)], Options::default());
     runtime().block_on(async {
         let flood = Window::open(port, None, None).await;
         let mut other = Window::open(port, None, None).await;
@@ -132,7 +132,7 @@ async fn is_cut(window: &mut Window) {
 // The server asked the window to close, and went on running what it sent until it did.
 #[test]
 fn a_device_signed_out_does_nothing_more_whatever_its_client_does() {
-    let (port, dir) = served(NOTES, VIEW, Options::default());
+    let (port, dir) = served(NOTES, &[("Home", VIEW)], Options::default());
     let origin = format!("http://127.0.0.1:{port}");
     runtime().block_on(async {
         let mut mine = Window::open(port, None, None).await;
@@ -190,7 +190,7 @@ export effect write(text: Text) {
 }
 ";
     let view = "<skelpy setup screen home>\n  import app { mine }\n</skelpy>\n\n<template>\n  <p s-for=\"note in mine key note.id\">{note.text}</p>\n</template>\n";
-    let (port, dir) = served(source, view, Options::default());
+    let (port, dir) = served(source, &[("Home", view)], Options::default());
     runtime().block_on(async {
         let (mut mine, mut theirs) = (Window::open(port, None, None).await, Window::open(port, None, None).await);
         for _ in 0..3 {
@@ -207,7 +207,7 @@ export effect write(text: Text) {
 
 #[test]
 fn a_window_that_sent_what_no_window_sends_does_nothing_more() {
-    let (port, dir) = served(NOTES, VIEW, Options::default());
+    let (port, dir) = served(NOTES, &[("Home", VIEW)], Options::default());
     runtime().block_on(async {
         let mut window = Window::open(port, None, None).await;
         window.socket().send(Message::Binary(vec![0xff, 0xff].into())).await.expect("sent");
@@ -222,14 +222,14 @@ fn a_window_that_sent_what_no_window_sends_does_nothing_more() {
 // and the host it asked being the same name.
 #[test]
 fn a_name_of_another_site_that_leads_to_this_machine_is_no_way_in() {
-    let (port, dir) = served(NOTES, VIEW, Options::default());
+    let (port, dir) = served(NOTES, &[("Home", VIEW)], Options::default());
     let asked = |port: u16, host: &str| request(port, "GET", "/", &[("host", host)], b"").0;
     assert_eq!(asked(port, &format!("evil.example:{port}")), 403);
     assert_eq!(asked(port, &format!("localhost:{port}")), 200);
     // A built server is reached by the name its owner gives it, and a proxy that is trusted says which it takes.
-    let (built, other) = served(NOTES, VIEW, Options { embedded: true, ..Options::default() });
+    let (built, other) = served(NOTES, &[("Home", VIEW)], Options { embedded: true, ..Options::default() });
     assert_eq!(asked(built, "app.example"), 200);
-    let (behind, third) = served(NOTES, VIEW, Options { trust_proxy: true, ..Options::default() });
+    let (behind, third) = served(NOTES, &[("Home", VIEW)], Options { trust_proxy: true, ..Options::default() });
     assert_eq!(asked(behind, "app.example"), 200);
     for dir in [dir, other, third] {
         let _ = std::fs::remove_dir_all(dir);
@@ -239,7 +239,7 @@ fn a_name_of_another_site_that_leads_to_this_machine_is_no_way_in() {
 // A body too large was read as one that held no code, and answered so.
 #[test]
 fn a_post_too_large_is_said_to_be() {
-    let (port, dir) = served(NOTES, VIEW, Options::default());
+    let (port, dir) = served(NOTES, &[("Home", VIEW)], Options::default());
     let origin = format!("http://127.0.0.1:{port}");
     let (status, _, _) = request(port, "POST", "/account/join", &[("origin", &origin)], &vec![b' '; 5000]);
     assert_eq!(status, 413);

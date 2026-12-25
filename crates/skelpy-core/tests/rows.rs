@@ -221,7 +221,11 @@ export flow places(rooms) as Place limit 20";
         refused(page(pairs, "local count = 0", &each(head, "{count}")), says, help);
     };
     wrong("app.Order { id, note } in app.short key id", SHORT, ADD);
-    wrong("app.Room { id, total } in app.short key id", "Room { id, total } is not a shape of Short", "");
+    wrong(
+        "app.Room { id, total } in app.short key id",
+        "Room { id, total } is not a shape of Short",
+        "Short { id, total }",
+    );
     wrong(
         "app.Order { id, total: count } in app.short key id",
         "count is already made here, and a loop variable of that name would hide it",

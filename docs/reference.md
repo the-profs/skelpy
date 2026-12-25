@@ -140,7 +140,7 @@ The grammar of the language is written in [its specification](spec/grammar.md), 
 
 A comma may stand after the last of a list between brackets, `place(total, note,)`, of parameters, arguments, kinds, items, or names, so that each may have a line of its own and a new one changes no other line.
 
-After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`, and no others. `go` takes a screen: `tell go Detail(id)`. `scroll` takes `"top"` or `"bottom"`, `focus` the name of an input, `back` nothing, and `download` the name of the file and the text that it holds: `tell download "report.csv"(text)`. What a gesture is given is on its line: a text or a call on the next line is a line of its own.
+After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`, and no others. `go` takes a screen: `tell go Detail(id)`. `scroll` takes `"top"` or `"bottom"`, `focus` the name of an input, `back` nothing, and `download` the name of the file and the text that it holds: `tell download "report.csv"(text)`. The window hears it once the call commits, wherever the call ran, and whether a screen opens is asked of what the call wrote: a call that refuses tells its window nothing, and one whose person may not open the screen stays where it is and says so. What a gesture is given is on its line: a text or a call on the next line is a line of its own.
 
 ## Names
 
@@ -1016,6 +1016,8 @@ A `Job` had an `id`, a `title`, and its `hours`. Version 2 gave it `urgent`, and
 - **A step may say the whole record,** `migrate Order 1 -> 2 (id: Id, price: Int) { Order { id: id, total: price eur } }`, and the first then says each field it reads. The two are one, whatever order the fields are in: a log written by a program with one is opened by a program with the other. The last step may be any value of the record, as an `if` between two.
 - **What a step says stays.** The rows of a log were made by it, so a program whose steps up to that version say something else does not open it, and says which step is to be put back.
 
+An enum that gives a tag up, while rows hold it, is given another name, and the one of before stays for the step that reads it, `migrate Order 1 -> 2 (state: State) { state: match state { State.Open -> Stage.Open, ... } }`, which says what each tag becomes. One that is only given more tags needs no step.
+
 A field of the rows as they were that is a person's is read as one, `migrate Note 1 -> 2 (id: Id, author: Id, personal body of author: Text)`, and what a step makes from it is written into a personal field of the same person, as in an effect. It stays theirs, is kept until the day it was kept until, and is cleared by their `forget`. One that a step leaves as it was needs no word.
 
 A log that holds rows of another version is refused when it is opened, by `skelpy dev`, by a built server, and by `skelpy check --log`, with the `migrate` to write, and its file. A record that no shared value is made of and no effect takes, as the parts a `pure` works a price out from, is in no log: its fields change, and it goes, without a step.
@@ -1156,7 +1158,7 @@ Every line has a form that the program can carry out, and the compiler refuses t
 - The loop of an effect is its `for`, at most 100 items; what an effect has to work out, a pure does, with `var`, `while`, and as many turns as its steps allow, and the effect calls it. A pure writes nothing: `<-`, `reject`, and `after` are not lines of it.
 - A pure reads its arguments and the shared state, wherever it is called, in an effect or in a screen, and so does a function written in one. `caller`, `operator`, `clock`, `tenant`, `anyone`, a gate, and a secret are not read in it: what it needs of them is given to it as an argument, `pure mine(who: Id)` called as `mine(caller)`.
 - An effect is called on a line of its own, `buy(id)`, or as `let x = effect(...)`, which gives its result. Inside an expression, and in a `pure`, it does not compile. `let x = pure(...)` is a value like any other.
-- `=` changes a `local` or a `presence` of a screen, and in an effect it changes the one of the caller's window. `<-` is the only write of shared state, so `n = 5` on a shared `n` does not compile. In a pure it changes a `var`. A name that an effect made, a parameter or a `let`, is not changed, and a name that no screen has is an error with the nearest one offered.
+- `=` changes a `local` or a `presence` of a screen, and in an effect it changes the one of the caller's window, once the call commits: a call that refuses leaves what the person typed. `<-` is the only write of shared state, so `n = 5` on a shared `n` does not compile. In a pure it changes a `var`. A name that an effect made, a parameter or a `let`, is not changed, and a name that no screen has is an error with the nearest one offered.
 - `drop rows[id]` drops a row of a collection.
 - `allow` reads. It may call a `pure` and may not call an effect.
 - An effect that calls an effect runs it in the same commit, so the calls cannot make a loop: `a` calling `b` calling `a` does not compile. `after 5.ms a()` runs it later and is not a call.

@@ -326,3 +326,49 @@ fn a_derived_value_of_a_view_that_is_a_function_is_called_as_a_local_is() {
     let err = refused(&[("s.sky", entry), ("Home.skyview", &view("ovr(4)")), ("Tag.skyview", tag)]);
     assert_eq!(err.reason, "unknown pure ovr");
 }
+
+#[test]
+fn a_test_has_no_line_of_a_call_that_commits() {
+    let with = |line: &str| {
+        format!(
+            "record Row {{ id: Id }}
+shared rows: List[Row] = []
+effect add() {{
+  allow anyone
+  let id = Id.new()
+  rows[id] <- Row {{ id: id }}
+}}
+test \"t\" {{
+  add()
+  {line}
+  expect rows.length() == 1
+}}"
+        )
+    };
+    assert_eq!(mistakes(&with("at 5.s { add() }")), []);
+    for (line, says, help) in [
+        (
+            "tell scroll \"top\"",
+            "tell cannot be in a test",
+            "an effect tells the window that calls it; a test calls the effect",
+        ),
+        (
+            "after 5.s add()",
+            "after cannot be in a test",
+            "an effect sends a message when it commits; a test calls the effect, and `at 5.s { ... }` goes on from then",
+        ),
+        ("stop add()", "stop cannot be in a test", "an effect stops what was sent; a test calls the effect"),
+        (
+            "forget caller",
+            "forget cannot be in a test",
+            "an effect forgets a person, `forget caller`; a test calls the effect",
+        ),
+        (
+            "drop rows[rows[0].id]",
+            "a test does not write rows: an effect does",
+            "say what the test starts from on its first lines, rows = value, or call an effect that writes it",
+        ),
+    ] {
+        assert_eq!(mistakes(&with(line)), [(format!("10:3: {says}"), help.to_string())], "{line}");
+    }
+}

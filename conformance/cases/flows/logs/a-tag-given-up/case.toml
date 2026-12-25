@@ -1,0 +1,20 @@
+about = "a log whose rows hold a tag that the program's enum gave up: the program that only takes the tag away is refused, with how the rows are moved, and one that gives the enum of now another name, and says in a migrate what each tag becomes, reads them"
+
+[[step]]
+run = ["call", "app.sky", "add", "Open"]
+stdout = "ok\n"
+stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["call", "app.sky", "add", "Sent"]
+stdout = "ok\n"
+
+[[step]]
+run = ["check", "lost.sky", "--log", "app.sky.log"]
+exit = 1
+stdout = "lost.sky: ok (0 screens, 2 effects)\n"
+stderr = "app.sky.log: the log holds orders as it was before its kind changed, and the program says it is List[Order]: its state is Sent where State is asked for; keep the tags its enum had, or give the enum of now another name, and say in a migrate of Order what each tag becomes\n"
+
+[[step]]
+run = ["check", "moved.sky", "--log", "app.sky.log"]
+stdout = "moved.sky: ok (0 screens, 2 effects)\napp.sky.log: the program reads it whole (2 events)\n"

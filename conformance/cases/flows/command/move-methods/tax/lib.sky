@@ -1,0 +1,2 @@
+export import kinds { Taxed, Fee }
+export pure with_tax(n: Int) -> Int { n + n / 5 }

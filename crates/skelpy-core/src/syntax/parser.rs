@@ -2764,10 +2764,20 @@ impl Parser {
 
     // ---- statements ----
 
+    // The brace before the lines of an `if`, an `else`, a loop, or a body.
+    fn open_lines(&mut self) -> Result<()> {
+        let here = self.peek();
+        if self.is_sym("{") || matches!(here.kind, TokKind::Eof) {
+            return self.eat_sym("{").map(|_| ());
+        }
+        let said = format!("expected {{, found {}", Parser::desc(here));
+        fail_help(&here.span, said, "lines stand between braces, and one line does too: { ... }")
+    }
+
     fn stmts(&mut self) -> Result<Vec<Stmt>> {
         self.enter(|p| {
             p.bracketed(|p| {
-                p.eat_sym("{")?;
+                p.open_lines()?;
                 let body = p.stmts_to_end()?;
                 p.eat_sym("}")?;
                 Ok(body)
@@ -2947,7 +2957,7 @@ impl Parser {
     fn lines_between(&mut self, is_value: bool) -> Result<Vec<Stmt>> {
         self.enter(|p| {
             p.bracketed(|p| {
-                p.eat_sym("{")?;
+                p.open_lines()?;
                 let lines = if is_value || !p.is_sym("}") { p.lines_to_end()? } else { Vec::new() };
                 if p.is_id("where") {
                     return fail_help(

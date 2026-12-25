@@ -162,7 +162,14 @@ impl World {
                 let value = self.eval(value, frame, mode, caller)?;
                 // `=` changes what the window of the caller keeps. In a test, it sets what the state starts from.
                 if session != "test" {
-                    self.set_local(session, name, value.clone());
+                    let args = vec![value.clone()];
+                    self.tell(Tell {
+                        op: "set".into(),
+                        arg: name.to_string(),
+                        args,
+                        who: session.into(),
+                        tenant: None,
+                    });
                 } else if let Some(at) = shared {
                     // In a test, `stock = 5` before its first call: the state the test starts from, on a cluster
                     // on the node that holds it.
@@ -257,23 +264,12 @@ impl World {
             }
             Sk::Tell { op, arg, args, in_ } => {
                 let told = self.eval_all(args, frame, mode, caller)?;
-                let who: Arc<str> = if session == "test" {
-                    self.st.sessions.last().cloned().unwrap_or_else(|| Arc::from("test"))
-                } else {
-                    session.into()
-                };
                 let tenant = match in_ {
                     Some(place) => Some(self.eval(place, frame, mode, caller)?),
                     None => None,
                 };
-                // A go into an organisation the call names is checked when the call commits.
-                if op == "go"
-                    && (!self.c.screen_at.contains_key(arg.as_str())
-                        || (tenant.is_none() && !self.screen_allowed(&who, arg, &told, self.tenant_of_window(&who))?))
-                {
-                    return Ok(());
-                }
-                self.tell(Tell { op: op.clone(), arg: arg.clone(), args: told, who, tenant });
+                // Whether the person may open the screen of a `go` is asked once the call commits, of what it wrote.
+                self.tell(Tell { op: op.clone(), arg: arg.clone(), args: told, who: session.into(), tenant });
             }
             Sk::For { item, name, list, limit, shown, body } => {
                 let list = self.eval(list, frame, mode, caller)?;
