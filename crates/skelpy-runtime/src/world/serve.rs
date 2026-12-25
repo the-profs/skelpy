@@ -205,6 +205,7 @@ impl World {
         self.logs.echo = before.logs.echo;
         self.audited = std::mem::take(&mut before.audited);
         self.carry_calls(before);
+        self.goes_on_refused(before);
     }
 
     pub(crate) fn wall(&self) -> Option<i64> {

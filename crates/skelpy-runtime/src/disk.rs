@@ -91,6 +91,8 @@ pub enum Refusal {
     From(u64),
     /// The change of this number alone, as when the disk is full for a moment.
     Only(u64),
+    /// Each write of bytes, and nothing that takes no room, as when the disk is full.
+    Room,
 }
 
 thread_local! {
@@ -110,21 +112,22 @@ pub fn steps() -> u64 {
     STEPS.get()
 }
 
-// A change of the disk about to be made: refused when a test says so. Whether it is the first refused, which a write
-// makes a part of.
-fn step() -> Result<(), (io::Error, bool)> {
+// A change of the disk about to be made, which takes room on it or not: refused when a test says so. Whether it is the
+// first refused, which a write makes a part of.
+fn step(takes_room: bool) -> Result<(), (io::Error, bool)> {
     let at = STEPS.get() + 1;
     STEPS.set(at);
     let first = match REFUSED.get() {
         Some(Refusal::From(from)) if at >= from => at == from,
         Some(Refusal::Only(only)) if at == only => true,
+        Some(Refusal::Room) if takes_room => true,
         _ => return Ok(()),
     };
     Err((io::Error::from(io::ErrorKind::StorageFull), first))
 }
 
 fn whole_step() -> io::Result<()> {
-    step().map_err(|(err, _)| err)
+    step(false).map_err(|(err, _)| err)
 }
 
 /// Bytes written to a file where it stands; one the disk refuses may have written a part of them.
@@ -132,7 +135,7 @@ fn whole_step() -> io::Result<()> {
 /// # Errors
 /// What the disk said.
 pub fn write(file: &mut File, bytes: &[u8]) -> io::Result<()> {
-    if let Err((err, first)) = step() {
+    if let Err((err, first)) = step(true) {
         if first {
             file.write_all(&bytes[..bytes.len() / 2])?;
         }

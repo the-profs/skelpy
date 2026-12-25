@@ -15,6 +15,7 @@ mod tls;
 
 pub use cluster::Cluster;
 use hand::OldServer;
+use skelpy_core::check::program::Program;
 use skelpy_core::package::{MapTree, Tree};
 use skelpy_runtime::log::lock::Lock;
 use skelpy_runtime::world::World;
@@ -33,6 +34,8 @@ pub struct Options {
     pub files: Files,
     /// The log, when the world keeps one: a server with none has no operator's route from this machine.
     pub log: Option<PathBuf>,
+    /// How the log is opened with a program: again with the one that runs, after a write the disk refused.
+    pub open: Option<Open>,
     /// Whether the windows are sent frames as a slow network would, `--slow`.
     pub slow: bool,
     /// The instant the world is shown as it was at, `--at`: a world not running, whose clock does not start.
@@ -52,6 +55,19 @@ pub struct Options {
     pub cluster: Option<Cluster>,
     /// The certificate TLS is served with, when the deployment gives one.
     pub tls: Option<TlsFiles>,
+}
+
+/// How a program is opened on its log, given the log's lock when this process holds it.
+#[derive(Clone)]
+pub struct Open(pub Arc<Opening>);
+
+/// What `Open` holds.
+pub type Opening = dyn Fn(&Arc<Program>, Option<Arc<Lock>>) -> Result<World, String> + Send + Sync;
+
+impl std::fmt::Debug for Open {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Open")
+    }
 }
 
 /// The files beside a program, as a server reads them: a folder on the disk, or the files a built server carries.

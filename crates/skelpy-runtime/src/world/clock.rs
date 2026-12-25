@@ -510,8 +510,7 @@ impl World {
             return;
         }
         if let Err(why) = self.delete_gone_keys() {
-            self.server_log(format!("the log could not be written: {why}"));
-            self.disk_failed = Some(why);
+            self.disk_refused(why);
         }
     }
 

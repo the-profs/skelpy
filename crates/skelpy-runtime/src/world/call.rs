@@ -994,6 +994,11 @@ impl World {
     fn run_waiting(&mut self) {
         let queued = std::mem::take(&mut self.waiters);
         for mut job in queued {
+            // What other systems answered a call is not spent on a commit the disk refuses.
+            if self.disk_failed.is_some() && job.resumed.is_some() {
+                self.waiters.push(job);
+                continue;
+            }
             // A call that waited with the answers it was run again with is run again with them, and ends as what made it
             // says.
             let ends = !job.lasts() && job.expired(self.st.time);

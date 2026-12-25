@@ -479,6 +479,9 @@ impl World {
     }
 
     fn accept_now(&mut self, job: &Crossing, group: &str) -> Result<&'static str, super::Thrown> {
+        if self.disk_failed.is_some() {
+            return Ok("retry");
+        }
         if job.kind == "forget" {
             return Ok(self.accept_forget(job));
         }
@@ -522,6 +525,7 @@ impl World {
             Ran::Done => return Ok("done"),
             Ran::Later => return Ok("held"),
             Ran::Unanswered => return Ok("retry"),
+            _ if self.disk_failed.is_some() => return Ok("retry"),
             Ran::Refused => false,
             Ran::Over => true,
         };

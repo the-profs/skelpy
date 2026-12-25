@@ -6,7 +6,7 @@
 
 use super::checkpoint::renamed;
 use super::journal::{events_of, readable};
-use super::{Ids, World};
+use super::{Ids, Outcome, World};
 use crate::log::archive::Archive;
 use crate::log::find;
 use crate::log::keyfile::{KeyFile, read_forgets, write_forgets};
@@ -368,19 +368,25 @@ impl World {
     /// When the jobs of `every` were first had by a server, said by the root of the log.
     pub(crate) fn say_jobs(&mut self) {
         if let Err(why) = self.seal_root() {
-            self.server_log(format!("the log could not be written: {why}"));
-            self.disk_failed = Some(why);
+            self.disk_refused(why);
         }
+    }
+
+    // A write of the log the disk refused: this world commits nothing after it, and keeps what other systems answer.
+    pub(super) fn disk_refused(&mut self, why: String) {
+        self.server_log(format!("the log could not be written: {why}"));
+        self.disk_failed = Some(Refused { why, held: true });
+        self.answered_meanwhile.get_or_insert_default();
     }
 
     // The root written again, with what it says of the world and the archive's seal as they are now: once the people of
     // the devices a root before it may hold are on the disk as frames, since it holds none.
     fn seal_root(&mut self) -> Result<(), String> {
-        let people = std::mem::take(&mut self.devices.unsaved);
         if let Some(disk) = &mut self.disk
-            && !people.is_empty()
+            && !self.devices.unsaved.is_empty()
         {
-            disk.append(&people)?;
+            disk.append(&self.devices.unsaved)?;
+            self.devices.unsaved.clear();
         }
         let Some(disk) = &self.disk else { return Ok(()) };
         let salt = disk.salt();
@@ -406,7 +412,7 @@ impl World {
         self.persist();
         self.holding = holding;
         let disk = self.disk.take()?;
-        self.answered_meanwhile = Some(Vec::new());
+        self.answered_meanwhile.get_or_insert_default();
         Some(disk.lock)
     }
 
@@ -432,11 +438,23 @@ impl World {
         disk.grown = opened.grown;
         disk.last_checkpoint = opened.checkpoint.as_ref().map_or(0, |one| spacing_of(&one.value));
         self.disk = Some(disk);
-        // What other systems answered meanwhile is given to the calls that waited, now that what they commit is kept.
+        if self.disk_failed.is_none() {
+            self.give_answers();
+        }
+        Ok(())
+    }
+
+    // What other systems answered while this world could commit nothing given to the calls that waited for it.
+    fn give_answers(&mut self) {
         for (ticket, answer) in self.answered_meanwhile.take().unwrap_or_default() {
             self.answered(ticket, answer);
         }
-        Ok(())
+    }
+
+    /// The lock of the log, which this process holds: none in a world that keeps no log.
+    #[must_use]
+    pub fn lock(&self) -> Option<Arc<Lock>> {
+        self.disk.as_ref().map(|disk| disk.lock.clone())
     }
 
     /// What the holder of the log says of itself, as JSON, for another process that wants the log: its process, and
@@ -506,23 +524,24 @@ impl World {
     /// due, and what they sent, which goes out once they are on disk.
     ///
     /// # Errors
-    /// When the log could not be written: it takes no more commits, and none of those held may be answered.
+    /// When the log could not be written: it takes no more commits, none of those held may be answered, and nothing of
+    /// this world is shown to anyone, until its log is read again.
     pub fn write_held(&mut self) -> Result<(), String> {
         let holding = std::mem::replace(&mut self.holding, false);
         self.persist();
-        let written = if let Some(why) = &self.disk_failed {
-            Err(why.clone())
-        } else {
+        if self.disk_failed.is_none() {
             self.maybe_checkpoint();
             if self.delivery.auto
                 && let Err(thrown) = self.deliver_crossings()
             {
                 self.server_log(thrown.said().to_string());
             }
-            Ok(())
-        };
+        }
         self.holding = holding;
-        written
+        match &self.disk_failed {
+            Some(refused) if refused.held => Err(refused.why.clone()),
+            _ => Ok(()),
+        }
     }
 
     /// What was committed, on disk before it is answered. A log that could not be written takes no more commits, and is
@@ -535,15 +554,45 @@ impl World {
             return;
         }
         if let Err(why) = self.save() {
-            self.server_log(format!("the log could not be written: {why}"));
-            self.disk_failed = Some(why);
+            self.disk_refused(why);
         }
     }
 
     /// Why the log could not be written, after which the world commits nothing: none while it can.
     #[must_use]
     pub fn unwritten(&self) -> Option<&str> {
-        self.disk_failed.as_deref()
+        self.disk_failed.as_ref().map(|refused| refused.why.as_str())
+    }
+
+    /// Whether this world holds what the disk refused, which its log does not.
+    #[must_use]
+    pub fn holds_unwritten(&self) -> bool {
+        self.disk_failed.as_ref().is_some_and(|refused| refused.held)
+    }
+
+    /// The disk asked whether it takes the log again, by a write that changes nothing of it, once this world is what the
+    /// log holds: then the calls whose answers were kept go on. False while it does not.
+    pub fn write_again(&mut self) -> bool {
+        if self.disk_failed.is_none() || self.holds_unwritten() || self.seal_root().is_err() {
+            return self.disk_failed.is_none();
+        }
+        self.disk_failed = None;
+        self.server_log("the log is written again");
+        self.give_answers();
+        self.take_up();
+        true
+    }
+
+    // What the world before, whose log this one read again or took over, could not write: this one holds none of it, and
+    // commits nothing before the disk takes the log.
+    pub(super) fn goes_on_refused(&mut self, before: &mut World) {
+        let Some(refused) = before.disk_failed.take() else { return };
+        self.disk_failed = Some(Refused { held: false, ..refused });
+        self.answered_meanwhile = before.answered_meanwhile.take();
+        // What was said to be done may be what was refused.
+        for woken in &mut self.woken {
+            woken.outcome = Outcome::Failed("unavailable".into());
+        }
     }
 
     // Of a program that says how long its log is kept, the archive's segments whose kept events held a forgotten
@@ -639,11 +688,14 @@ impl World {
             self.st.forget_done.extend(begun.into_iter().cloned());
             renewed?;
         }
-        let mut written = std::mem::take(&mut self.devices.unsaved);
-        written.extend(frames);
         let Some(disk) = &mut self.disk else { return Ok(()) };
-        if !written.is_empty() {
-            disk.append(&written)?;
+        let people = self.devices.unsaved.len();
+        self.devices.unsaved.extend(frames);
+        if !self.devices.unsaved.is_empty() {
+            let appended = disk.append(&self.devices.unsaved);
+            // The people who came are written by the next write the disk takes; an event it refused is no event.
+            self.devices.unsaved.truncate(if appended.is_err() { people } else { 0 });
+            appended?;
         }
         disk.durable = self.st.log.len();
         disk.last = (self.st.seq, self.st.time);
@@ -1039,6 +1091,13 @@ impl Disk {
             kept_events: KEPT_EVENTS,
         }
     }
+}
+
+/// A write of the log the disk refused.
+pub(super) struct Refused {
+    why: String,
+    // Whether the world holds what was refused: one whose log was read again after it does not.
+    held: bool,
 }
 
 impl Disk {

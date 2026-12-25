@@ -155,7 +155,16 @@ pub(crate) struct Host {
     room: Option<OwnedSemaphorePermit>,
     /// Under `skelpy dev`, what is wrong with the program as it is written now, or nothing.
     mistake: String,
+    /// While the disk refuses the log: when it is asked again.
+    again: Option<Instant>,
+    /// When it last refused a commit, and how long it is left alone since.
+    refused: Option<(Instant, Duration)>,
 }
+
+/// How long a disk that refused a commit is left alone before it is asked again, from the least to the most: twice as
+/// long as the time before when that was a moment ago, since the log is read again each time.
+const AGAIN_LEAST: Duration = Duration::from_millis(500);
+const AGAIN_MOST: Duration = Duration::from_secs(30);
 
 /// A call of a window sent to the node of its domain.
 struct Forwarded {
@@ -229,6 +238,8 @@ pub(crate) fn start(
         forwarding: Map::default(),
         room: None,
         mistake: String::new(),
+        again: None,
+        refused: None,
     };
     std::thread::Builder::new()
         .name("skelpy-world".into())
@@ -283,6 +294,11 @@ impl Host {
         if self.opts.at.is_some() || self.held.is_some() {
             return None;
         }
+        // Nothing falls due while the disk refuses the log, but asking it again.
+        if let Some(again) = self.again {
+            let wait = again.saturating_duration_since(Instant::now());
+            return Some(u64::try_from(wait.as_micros().div_ceil(1000)).unwrap_or(u64::MAX));
+        }
         let due = self.world.next_due()?;
         Some(u64::try_from(due - wall_clock()).unwrap_or(0))
     }
@@ -293,21 +309,24 @@ impl Host {
     }
 
     /// The end of a turn: what it committed on disk with one wait, what that sent delivered, and then what the turn
-    /// sends the windows and the answers it gives go out; what its calls asked of other systems is asked. A log that
-    /// cannot be written answers none of it: the windows are closed, and what was asked sees the server stop.
+    /// sends the windows and the answers it gives go out; what its calls asked of other systems is asked. A turn whose
+    /// commits the disk refused answers none of it, and its log is read again, so nobody is shown what it does not hold.
     fn settle(&mut self) {
-        let before = self.world.seq();
+        let mut before = self.world.seq();
         self.made = 0;
         let writing = Instant::now();
         if self.world.write_held().is_err() {
             self.out.clear();
             self.after.clear();
             self.replies.clear();
-            self.close_all(1011, "the log could not be written");
-            for (to, out) in self.out.drain(..) {
-                to.send(out);
+            if !self.read_again() {
+                self.close_all(1011, "the log could not be written");
+                for (to, out) in self.out.drain(..) {
+                    to.send(out);
+                }
+                return;
             }
-            return;
+            before = self.world.seq();
         }
         self.turn = (writing.elapsed() * 4).clamp(TURN_LEAST, TURN_MOST);
         // What was delivered once the turn was on disk committed too, and the windows are told.
@@ -410,11 +429,46 @@ impl Host {
         self.answer_woken();
     }
 
-    // The clock catches up, and the windows are told what changed.
+    // The log read again once the disk refused a commit, by the program that runs: the windows stay, are told where the
+    // log stands, and send again what was not answered, which is refused until the disk takes the log. False when it
+    // does not read, or was read a moment ago: then the world holds what the log does not, and is shown to nobody.
+    fn read_again(&mut self) -> bool {
+        if self.again.is_some_and(|again| Instant::now() < again) {
+            return false;
+        }
+        let now = Instant::now();
+        let wait = match self.refused {
+            Some((last, wait)) if now.duration_since(last) < AGAIN_MOST * 2 => (wait * 2).min(AGAIN_MOST),
+            _ => AGAIN_LEAST,
+        };
+        self.refused = Some((now, wait));
+        self.again = Some(now + wait);
+        let Some(open) = self.opts.open.clone() else { return false };
+        match (open.0)(self.world.shared_program(), self.world.lock()) {
+            Ok(world) => {
+                self.goes_on(world);
+                true
+            }
+            Err(why) => {
+                self.world.server_log(format!("the log could not be read again: {why}"));
+                false
+            }
+        }
+    }
+
+    // The clock catches up, and the windows are told what changed; while the disk refuses the log, it is asked whether
+    // it takes it now.
     fn tick(&mut self) {
         let before = self.world.seq();
-        if let Err(thrown) = self.world.tick() {
-            self.thrown(&thrown);
+        if self.world.unwritten().is_none() {
+            self.again = None;
+            if let Err(thrown) = self.world.tick() {
+                self.thrown(&thrown);
+            }
+        } else if self.world.write_again() {
+            self.again = None;
+        } else if !self.world.holds_unwritten() {
+            self.again = Some(Instant::now() + self.refused.map_or(AGAIN_LEAST, |(_, wait)| wait));
         }
         if self.world.seq() != before {
             self.committed();
@@ -1134,7 +1188,7 @@ impl Host {
     /// does the giving of the log to a new version that waits for them. When `open` fails, this program goes on.
     pub(crate) fn swap(&mut self, open: impl FnOnce(Option<Arc<Lock>>) -> Result<World, String>) -> Result<(), String> {
         let lock = self.world.close_log();
-        let mut world = match open(lock.clone()) {
+        let world = match open(lock.clone()) {
             Ok(world) => world,
             Err(why) => {
                 if let Some(lock) = lock {
@@ -1143,17 +1197,23 @@ impl Host {
                 return Err(why);
             }
         };
+        if !self.mistake.is_empty() {
+            self.mistaken(String::new());
+        }
+        self.goes_on(world);
+        Ok(())
+    }
+
+    // This server goes on with another world of its log, with the windows and the calls that wait as they are.
+    fn goes_on(&mut self, mut world: World) {
         world.hold_commits();
         world.ask_off_world();
         world.prepare_to_leave(self.leaving.is_some());
         world.carry_over(&mut self.world);
         self.world = world;
-        // What was typed and not called yet is of the program before: a window sends it again.
+        // What was typed and not called yet is of the world before: a window sends it again.
         self.live.clear();
         self.turn_from = None;
-        if !self.mistake.is_empty() {
-            self.mistaken(String::new());
-        }
         for name in self.order.clone() {
             if let Some(window) = self.windows.get_mut(&name) {
                 window.greeted = false;
@@ -1169,7 +1229,6 @@ impl Host {
         }
         self.answer_woken();
         self.say_again();
-        Ok(())
     }
 
     /// Each window asked to say again where it is, as when it connects, which has it load a page that changed.

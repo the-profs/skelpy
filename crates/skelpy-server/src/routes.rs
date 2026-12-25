@@ -857,7 +857,7 @@ pub(crate) fn json(status: StatusCode, body: &Json) -> Answer {
 
 /// The answer to a request the world did not run, as the server gave its log to a new version.
 pub(crate) fn stopped() -> Answer {
-    let mut answer = text(StatusCode::SERVICE_UNAVAILABLE, "the server stops");
+    let mut answer = text(StatusCode::SERVICE_UNAVAILABLE, "the server stops, or its disk refused the log");
     answer.extensions_mut().insert(NotRun);
     answer
 }

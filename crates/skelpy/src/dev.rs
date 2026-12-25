@@ -15,7 +15,7 @@ use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
 use skelpy_runtime::world::{Dev, Ids, World};
 use skelpy_server::hand::OldServer;
-use skelpy_server::{Cluster, Files, Options, Running, TlsFiles, serve};
+use skelpy_server::{Cluster, Files, Open, Options, Running, TlsFiles, serve};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -46,11 +46,11 @@ pub fn run(args: &Parsed) -> End {
                 "--at takes an instant such as 2026-12-05T10:00:00Z, and {text} is not one"
             )));
         };
-        let open: Open = Arc::new({
+        let open = Open(Arc::new({
             let (log, slow) = (log.clone(), args.has("--slow"));
             move |prog, _| world_at(prog, &log, at, slow)
-        });
-        let world = match open(&prog, None) {
+        }));
+        let world = match (open.0)(&prog, None) {
             Ok(world) => world,
             Err(why) => return End::Failed(why),
         };
@@ -106,9 +106,6 @@ fn world_at(prog: &Arc<Program>, log: &str, at: i64, slow: bool) -> Result<World
     Ok(world)
 }
 
-// How a program is opened on its log, again each time it changes, with the lock of the log its server holds.
-type Open = Arc<dyn Fn(&Arc<Program>, Option<Arc<Lock>>) -> Result<World, String> + Send + Sync>;
-
 // What a change of a program is held to before the one that runs closes the log.
 type Check = Box<dyn Fn(&Arc<Program>) -> Result<(), String> + Send>;
 
@@ -155,7 +152,7 @@ impl Watch {
                     check(&prog)?;
                 }
                 let open = self.open.clone();
-                running.swap(move |lock| open(&prog, lock))?;
+                running.swap(move |lock| (open.0)(&prog, lock))?;
                 Ok(Some(()))
             });
             match done {
@@ -233,26 +230,29 @@ pub fn launch(prog: &Arc<Program>, mut opts: Options, started: Started) -> End {
         }
     };
     let world = ready(world, keys);
+    // Opened again with the program as it changes, and with the one that runs once the disk refused a write.
+    let open = Open(Arc::new({
+        let (log, cluster) = (log.clone(), cluster.clone());
+        move |prog, lock| {
+            let keys = operator_keys(&started.keys)?;
+            let taking = lock.map_or(Taking::Free, Taking::Held);
+            Ok(ready(opened(prog, &log, cluster.as_ref(), taking)?, keys))
+        }
+    }));
+    opts.open = Some(open.clone());
     if cluster.is_some() && started.watched.is_some() {
         eprintln!(
             "skelpy dev: a node of a cluster runs the program it was started with: stop it and start it to run another"
         );
     }
-    let watch = started.watched.filter(|_| cluster.is_none()).map(|(file, seen)| {
-        let (looked, keys_file) = (log.clone(), started.keys);
-        Watch {
-            file,
-            seen,
-            // What the log holds that the program would lose is said before the one that runs closes the log.
-            check: Some(Box::new(move |prog| {
-                World::reading(prog, Path::new(&looked)).map(|_| ()).map_err(|why| why.join("\n"))
-            })),
-            open: Arc::new(move |prog, lock| {
-                let keys = operator_keys(&keys_file)?;
-                let taking = lock.map_or(Taking::Free, Taking::Held);
-                Ok(ready(opened(prog, &log, None, taking)?, keys))
-            }),
-        }
+    let watch = started.watched.filter(|_| cluster.is_none()).map(|(file, seen)| Watch {
+        file,
+        seen,
+        // What the log holds that the program would lose is said before the one that runs closes the log.
+        check: Some(Box::new(move |prog| {
+            World::reading(prog, Path::new(&log)).map(|_| ()).map_err(|why| why.join("\n"))
+        })),
+        open,
     });
     opts.cluster = cluster;
     served(world, opts, old, watch)

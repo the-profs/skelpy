@@ -150,6 +150,8 @@ pub struct Store {
     // The file of the last segment, and the number of the frame it takes next.
     last: File,
     next: u64,
+    // How many bytes of the last segment were appended since it was last made durable.
+    unsynced: u64,
     // The events of the last segment, each its `seq` and the place of its frame.
     index: Vec<(u64, u64)>,
     // What finds each event of the last segment, its hash and its `seq`, and whether it is of each of its events: one
@@ -260,6 +262,7 @@ impl Store {
             segments: vec![segment],
             last,
             next: 1,
+            unsynced: 0,
             index: Vec::new(),
             finds: Vec::new(),
             finds_whole: true,
@@ -399,6 +402,7 @@ impl Store {
             segments,
             last,
             next: expected,
+            unsynced: 0,
             index,
             finds,
             finds_whole,
@@ -473,20 +477,24 @@ impl Store {
             return Err(err.into());
         }
         segment.len += bytes.len() as u64;
+        self.unsynced += bytes.len() as u64;
         self.next += values.len() as u64;
         Ok(())
     }
 
-    /// What was appended, on disk. When the disk refuses, what it holds of it is not known, and nothing more is
-    /// appended until the log is opened again.
+    /// What was appended, on disk. When the disk refuses, what it holds of it is not known: it is cut away, so the log
+    /// opened again does not take it for written, and nothing more is appended until it is.
     ///
     /// # Errors
     /// When the disk refuses.
     pub fn sync(&mut self) -> Result<(), Trouble> {
         if let Err(err) = disk::sync(&self.last) {
             self.trust = Trust::NotEnd;
+            let durable = self.segments.last().expect("a segment").len - self.unsynced;
+            let _ = disk::cut(&self.last, durable);
             return Err(err.into());
         }
+        self.unsynced = 0;
         Ok(())
     }
 

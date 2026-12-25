@@ -155,6 +155,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- After the disk refused one commit, as when it is full, a server refused every request until it was started again, though there was room. It serves what its log holds, and commits again by itself once the disk takes the log ([The log](docs/reference.md#the-log)).
+- A commit written but not made durable, as when the disk fails as it syncs, could be read back as done when the log was opened again. It is cut away.
 - A service asked to delete a person, `forget "/people/{id}"`, that had not answered when the server stopped was never asked again once the log was opened from a checkpoint, and `skelpy person` said the person was forgotten. It is asked until it answers, also in a log where a build since 0.6.0 lost it ([Models and services](docs/reference.md#models-and-services)).
 - `skelpy forget` said that a service had not yet deleted the person before the service had the time to answer. It waits for the services five seconds, as for the nodes of a cluster, and says so when the log holds nothing personal of the Id it is given; `skelpy person` lists in `erasing` who has not yet said it deleted them.
 - What a server says of a service whose address nothing answers at, or that closes the connection, was the operating system's own text and number.

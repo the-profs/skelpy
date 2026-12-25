@@ -79,6 +79,10 @@ impl World {
                 if skip.contains(&job.intent) {
                     continue;
                 }
+                // Once the disk refused the log, nothing can record that a message was delivered.
+                if self.disk_failed.is_some() {
+                    return Ok(count);
+                }
                 if self.receive(&job)? == "done" {
                     self.retries.remove(&(job.key, job.intent));
                     count += 1;
@@ -221,6 +225,11 @@ impl World {
                 return Ok("held");
             }
             Ran::Unanswered => return Ok(self.retry_later(listed)),
+            // It was not refused: the disk refused to write that it was taken.
+            _ if self.disk_failed.is_some() => {
+                self.st.outbox.add(listed);
+                return Ok("held");
+            }
             Ran::Refused => false,
             Ran::Over => true,
         };

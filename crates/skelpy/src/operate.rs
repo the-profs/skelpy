@@ -298,7 +298,8 @@ fn read_answer((status, text): (u16, String), who: &str) -> Result<Answered, Str
     match answer {
         Some(answer) if (200..300).contains(&status) => Ok(answer),
         Some(answer) => Err(answer.text("failure").map_or_else(|| format!("{who} refused: {status}"), str::to_string)),
-        None => Err(format!("{who} refused: {status}")),
+        None if text.is_empty() => Err(format!("{who} refused: {status}")),
+        None => Err(format!("{who} refused: {status}, {}", text.trim_end())),
     }
 }
 

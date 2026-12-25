@@ -524,15 +524,15 @@ pub struct World {
     surf: surface::Surface,
     /// What the windows are sent under `skelpy dev`.
     pub dev: Dev,
-    // Where the log is kept on disk, for a world opened on one; and why it could not be written, after which nothing
-    // more is committed.
+    // Where the log is kept on disk, for a world opened on one; and the write the disk refused, after which nothing more
+    // is committed until it takes one again.
     disk: Option<disk::Disk>,
+    disk_failed: Option<disk::Refused>,
     // What the server keeps of devices and sockets, and its wall clock.
     // What windows found wrong with their pages, each said once.
     audited: HashSet<String>,
     devices: serve::Devices,
     operator: operator::Operator,
-    disk_failed: Option<String>,
     // Why a row of the log could not be brought to the version of its record now, which refuses the log.
     unmigrated: Option<String>,
     // The records whose fields the header of the log being read does not say, whose rows are held to the record as they

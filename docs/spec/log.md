@@ -285,8 +285,9 @@ anything else is refused. A segment is begun whole beside its place, its magic a
 of 0.6.0 wrote both in place: a last segment of fewer than 12 bytes is one it had not begun, and the one before it is the
 last; a store with a root at event 0 and no segment is given its first.
 
-A write the disk refuses, as when it is full, is cut away again, so the segment ends at the last frame that was whole:
-the commit it was of is answered `unavailable`, and the log takes no more until it is opened again. A `forget`, once its event is on disk, takes the checkpoints away, then writes each
+A write the disk refuses, as when it is full, is cut away again, so the segment ends at the last frame that was whole,
+and so is one written that could not be made durable: the commit it was of is answered `unavailable`, and the log takes
+no more until it is opened again, as a server does by itself ([a disk that refuses](../reference.md#the-log)). A `forget`, once its event is on disk, takes the checkpoints away, then writes each
 segment that holds an event it clears again, whole, to the segment's name and `.tmp`, made durable and renamed over it:
 the index of a full one is deleted before and written after, and an index that is not there, or does not say where an
 event is, is made again from its segment. A copy is
