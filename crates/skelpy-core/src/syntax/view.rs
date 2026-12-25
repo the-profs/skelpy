@@ -436,9 +436,10 @@ impl Template<'_> {
             }
             if let Some(prop) = attr.name.strip_prefix(':') {
                 let expr = self.read(&Self::code(attr)?, &attr.value_at, parse_expr_at)?;
-                args.push(Arg { name: prop.to_string(), expr: Some(expr), action: None });
+                args.push(Arg { name: prop.to_string(), expr: Some(expr), action: None, span: attr.span.clone() });
             } else if let Some(event) = attr.name.strip_prefix('@') {
-                args.push(Arg { name: format!("on_{event}"), expr: None, action: Some(self.action(attr)?) });
+                let action = Some(self.action(attr)?);
+                args.push(Arg { name: format!("on_{event}"), expr: None, action, span: attr.span.clone() });
             } else if attr.name.starts_with("s-") {
                 return fail_help(
                     &attr.span,

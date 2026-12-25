@@ -1,0 +1,15 @@
+<skelpy setup screen home>
+  import app { all, ad }
+  import Card
+  local n = 1
+  derived twice_n = n * "b"
+</skelpy>
+
+<template>
+  <main>
+    <h1>Orders</h1>
+    <p s-for="o in all key o.id">{o.total + "a"} {n + "x"} {twice_n}</p>
+    <Card :ordr="1" />
+    <button @click="ad('w')">add</button>
+  </main>
+</template>

@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":7,\"col\":35,\"reason\":\"add takes 2 arguments, found 1\",\"kind\":\"arguments\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":7,\"col\":35,\"reason\":\"add takes 2 arguments, found 1\",\"help\":\"add(a: Int, b: Int)\",\"kind\":\"arguments\"}]}\n"

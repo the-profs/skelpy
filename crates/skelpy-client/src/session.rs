@@ -8,7 +8,7 @@ use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
 use skelpy_core::value::delta::{apply_delta, is_delta};
 use skelpy_core::value::{Rec, Value, codec};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// A call of an effect on its way: its id, the effect, its arguments, the input it was typed into with how many calls of
@@ -146,15 +146,20 @@ pub struct Session {
     link: Link,
     open_effects: HashSet<String>,
     pending: Vec<Pending>,
-    /// The names the window set, each with the turn it last did, until the server says it took that: what the server says
-    /// of one before then is older. And how many times it set any.
+    /// The names the window set, each with the turn it last did, until the server says that what it says is newer: what
+    /// it says of one before then is older. How many times the window set any, how many of those it said, and the names it
+    /// set since whose value the server is not told.
     unanswered: HashMap<String, i64>,
     sets: i64,
+    said_sets: i64,
+    untold: BTreeSet<String>,
     /// What a page loaded before this one had set, until the first screen is here.
     before: Vec<(String, Value)>,
-    /// The names the screen keeps for the window, each `local` and `presence`, and those whose value is no longer the
-    /// one the screen starts them at, which a new connection gives them again.
+    /// The names the screen keeps for the window, each `local` and `presence`; of those, the ones the server reads, which
+    /// it is told as they change; and those whose value is no longer the one the screen starts them at, which a new
+    /// connection gives them again.
     keeps: HashSet<String>,
+    tells: HashSet<String>,
     changed: Vec<String>,
     /// Of a `presence`, what this window holds, where the name reads true because another window's is.
     own: HashMap<String, Value>,
@@ -172,7 +177,7 @@ pub struct Session {
     moves: i64,
     ends: HashSet<String>,
     /// Where the person went while the server was lost, which is asked for once it is back.
-    went: Option<Value>,
+    went: Option<Vec<(&'static str, Value)>>,
     typed: i64,
     calls: u64,
     seed: String,
@@ -228,8 +233,11 @@ impl Session {
             pending: Vec::new(),
             unanswered: HashMap::new(),
             sets: 0,
+            said_sets: 0,
+            untold: BTreeSet::new(),
             before,
             keeps: HashSet::new(),
+            tells: HashSet::new(),
             changed: Vec::new(),
             own: HashMap::new(),
             drawn: String::new(),
@@ -301,6 +309,17 @@ impl Session {
         Value::Rec(Rec::sorted(kept.map(|(name, value)| (Arc::from(name), value.clone())).collect()))
     }
 
+    // What the window holds, said for the server to start from: what it says of those values next is newer than them.
+    fn give_kept(&mut self) -> Value {
+        let kept = self.kept_value();
+        self.unanswered.retain(|name, _| kept.field(name).is_none());
+        self.untold.retain(|name| kept.field(name).is_none());
+        if self.unanswered.is_empty() {
+            self.said_sets = self.sets;
+        }
+        kept
+    }
+
     // A name whose value the screen no longer starts with.
     fn note_changed(&mut self, name: &str) {
         if !self.changed.iter().any(|held| held == name) {
@@ -311,12 +330,14 @@ impl Session {
     // The window asks for its screen whole, where the server has it: what it holds is not what a patch says changed.
     fn ask_whole(&mut self) {
         self.link.asked = true;
+        let kept = self.give_kept();
         let hello = record(vec![
             ("k", Value::text("hello")),
             ("seq", Value::Int(0)),
             ("base", Value::Bool(false)),
             ("hidden", Value::Bool(self.link.hidden)),
             ("languages", texts(&self.languages)),
+            ("kept", kept),
         ]);
         self.send(&hello);
     }
@@ -328,8 +349,7 @@ impl Session {
         self.offline = false;
         self.link.connected = true;
         self.languages = languages.to_vec();
-        // What the window set on the connection that closed was taken or lost there; the snapshot says which.
-        self.unanswered.clear();
+        let kept = self.give_kept();
         let scrolls = self.flows.iter().map(|(flow, at)| (Arc::from(flow.as_str()), Value::Int(*at))).collect();
         let hello = record(vec![
             ("k", Value::text("hello")),
@@ -339,7 +359,7 @@ impl Session {
             ("path", Value::text(path)),
             ("trail", texts(trail)),
             ("languages", texts(languages)),
-            ("kept", self.kept_value()),
+            ("kept", kept),
             ("scrolls", Value::Rec(Rec::sorted(scrolls))),
             ("drawn", Value::text(self.drawn.as_str())),
             ("page", Value::text(self.page_version.as_str())),
@@ -355,7 +375,7 @@ impl Session {
             self.dispatch(&call);
         }
         if let Some(went) = self.went.take() {
-            self.send(&went);
+            self.say(went);
         }
     }
 
@@ -381,13 +401,12 @@ impl Session {
 
     /// The person moved through the history to an address the server is asked for.
     pub fn visit(&mut self, path: &str, trail: &[String], back: bool) {
-        let message = record(vec![
+        self.say(vec![
             ("k", Value::text("visit")),
             ("path", Value::text(path)),
             ("trail", texts(trail)),
             ("back", Value::Bool(back)),
         ]);
-        self.send(&message);
     }
 
     /// What the window found on its page under `skelpy dev`, for the server's log.
@@ -461,6 +480,7 @@ impl Session {
                 // At another place the window's values start again, and a form sent from the place before is gone.
                 self.changed.clear();
                 self.unanswered.clear();
+                self.untold.clear();
                 self.moving.clear();
                 self.env = Map::default();
                 for call in &mut self.pending {
@@ -532,15 +552,21 @@ impl Session {
             Some(Value::Rec(rec)) => rec.iter().map(|(name, value)| (name.to_string(), value.clone())).collect(),
             _ => Map::default(),
         };
-        // But for those the window set since it was made.
-        for name in self.unanswered.keys() {
-            if let Some(held) = self.held(name) {
-                env.insert(name.clone(), held.clone());
-            }
-        }
+        let read = |field: &str| -> HashSet<String> {
+            msg.field(field).map(|names| names.items().iter().map(Value::show).collect()).unwrap_or_default()
+        };
+        self.keeps = read("keeps");
+        self.tells = read("tells");
+        // But for those the window set since it was made, and those it says nothing of, which are as the window holds them.
+        let unsaid = self.keeps.iter().filter(|name| !env.contains_key(*name));
+        let own: Vec<(String, Value)> = self
+            .unanswered
+            .keys()
+            .chain(unsaid)
+            .filter_map(|name| Some((name.clone(), self.held(name)?.clone())))
+            .collect();
+        env.extend(own);
         let before = std::mem::replace(&mut self.env, env);
-        self.keeps =
-            msg.field("keeps").map(|names| names.items().iter().map(Value::show).collect()).unwrap_or_default();
         for (name, _) in std::mem::take(&mut self.before) {
             self.note_changed(&name);
         }
@@ -736,8 +762,9 @@ impl Session {
         self.send(&message);
     }
 
-    /// A value the window sets, shown at once, and the window's until the server answers it: what the server says of
-    /// the value before then is older, and is not taken. A value it holds already is not said again.
+    /// A value the window sets, shown at once, and the window's until the server answers what it said since: what the
+    /// server says of the value before then is older, and is not taken. The server is told one that it reads, and not
+    /// again of one the window holds already.
     pub fn assign(&mut self, name: &str, value: Value) {
         if self.held(name) == Some(&value) {
             return;
@@ -747,14 +774,36 @@ impl Session {
         self.sets += 1;
         self.unanswered.insert(name.to_string(), self.sets);
         self.note_changed(name);
-        let message = record(vec![
-            ("k", Value::text("assign")),
-            ("at", Value::text(self.shown_path.as_str())),
-            ("name", Value::text(name)),
-            ("value", value),
-            ("turn", Value::Int(self.sets)),
-        ]);
-        self.send(&message);
+        // One of a screen that is not here yet is said too, as the window does not know if the server reads it.
+        if self.tells.contains(name) || !self.keeps.contains(name) {
+            let at = self.shown_path.clone();
+            self.say(vec![
+                ("k", Value::text("assign")),
+                ("at", Value::text(at.as_str())),
+                ("name", Value::text(name)),
+                ("value", value),
+            ]);
+        } else {
+            self.untold.insert(name.to_string());
+        }
+    }
+
+    // A message the program answers, with how many values the window set before it, when it did since it last said, and
+    // which of them the server is not told: what the program set of them before is older, and what it sets then newer.
+    fn say(&mut self, mut fields: Vec<(&str, Value)>) -> bool {
+        if self.sets > self.said_sets {
+            fields.push(("set", Value::Int(self.sets)));
+        }
+        if !self.untold.is_empty() {
+            let names = self.untold.iter().map(|name| Value::text(name.as_str())).collect();
+            fields.push(("untold", Value::List(names)));
+        }
+        let sent = self.send(&record(fields));
+        if sent {
+            self.said_sets = self.sets;
+            self.untold.clear();
+        }
+        sent
     }
 
     /// A call of an effect with its arguments: `live` names the input it is typed into, whose newer call overtakes it,
@@ -798,39 +847,86 @@ impl Session {
         if let Some(place) = place {
             fields.push(("in", place));
         }
-        self.move_to(record(fields));
+        self.move_to(fields);
     }
 
     /// `back`.
     pub fn back(&mut self) {
-        self.move_to(record(vec![("k", Value::text("back"))]));
+        self.move_to(vec![("k", Value::text("back"))]);
     }
 
     // A move asked of the server, or once it is back when it is lost: the last one the person asked for.
-    fn move_to(&mut self, message: Value) {
+    fn move_to(&mut self, message: Vec<(&'static str, Value)>) {
         if self.offline {
             self.went = Some(message);
         } else {
-            self.send(&message);
+            self.say(message);
         }
     }
 
     fn dispatch(&mut self, item: &Pending) -> bool {
-        let message = record(vec![
+        self.say(vec![
             ("k", Value::text("call")),
             ("id", Value::text(item.id.as_str())),
             ("name", Value::text(item.name.as_str())),
             ("args", item.args.clone()),
             ("field", Value::text(item.field.as_str())),
             ("gen", Value::Int(item.generation)),
-        ]);
-        self.send(&message)
+        ])
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Each key pressed in a form sent the server the text so far, which it did nothing with.
+    #[test]
+    fn a_value_the_server_does_not_read_is_not_told_and_stays_the_windows_until_the_program_sets_it() {
+        let mut session = Session::new(&[], "s");
+        let list = |names: &[&str]| Value::List(names.iter().map(|name| Value::text(*name)).collect());
+        let env = |note: &str| record(vec![("note", Value::text(note)), ("q", Value::text(""))]);
+        let screen = |env: Value| {
+            let names = [("keeps", list(&["note", "q"])), ("tells", list(&["q"])), ("env", env)];
+            [("k", Value::text("snap"))].into_iter().chain(names).collect::<Vec<_>>()
+        };
+        let sent = |session: &mut Session| -> Vec<Value> {
+            session.take_sent().iter().map(|bytes| codec::decode(bytes).unwrap()).collect()
+        };
+        let note = |session: &Session| session.env.get("note").cloned();
+        receive(&mut session, screen(env("")));
+        for text in ["h", "hi"] {
+            session.assign("note", Value::text(text));
+        }
+        assert!(sent(&mut session).is_empty());
+        // The screen whole again, where the window is: of what it is not told, the server says nothing.
+        receive(&mut session, screen(record(vec![("q", Value::text(""))])));
+        assert_eq!(note(&session), Some(Value::text("hi")));
+        // What the program sets in answer to a call is newer than what was set before the call, and not than what was
+        // set after it, which the next message says.
+        session.call("post", Value::List(vec![Value::text("hi")].into()), None, None);
+        let said = &sent(&mut session)[0];
+        assert_eq!([said.field("set"), said.field("untold")], [Some(&Value::Int(2)), Some(&list(&["note"]))]);
+        let answer = |set: i64| {
+            let changed = record(vec![("note", Value::text(""))]);
+            vec![("k", Value::text("patch")), ("set", Value::Int(set)), ("changed", changed)]
+        };
+        session.assign("note", Value::text("hi!"));
+        receive(&mut session, answer(2));
+        assert_eq!(note(&session), Some(Value::text("hi!")));
+        session.assign("q", Value::text("a"));
+        session.assign("q", Value::text("a"));
+        let said = sent(&mut session);
+        assert_eq!((said.len(), said[0].field("set")), (1, Some(&Value::Int(4))));
+        receive(&mut session, answer(4));
+        assert_eq!(note(&session), Some(Value::text("")));
+        // A window that connects again gives the server what it holds, to start from.
+        session.assign("note", Value::text("ciao"));
+        session.closed();
+        session.opened("/", &[], &[]);
+        let kept = sent(&mut session)[0].field("kept").cloned();
+        assert_eq!(kept.and_then(|kept| kept.field("note").cloned()), Some(Value::text("ciao")));
+    }
 
     // The values the window set twice were told apart by what they were, and one answer to all of them was taken for the
     // answer to the first.

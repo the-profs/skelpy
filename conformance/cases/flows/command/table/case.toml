@@ -16,7 +16,7 @@ stderr = "error: with takes a key and a value: a value of prices is Int, found T
 [[step]]
 run = ["check", "shapes.sky"]
 exit = 1
-stderr = "error: open is a set, whose values have none of their own\n --> shapes.sky:7:3\n  |\n7 |   open[caller] <- true\n  |   ^^^^\n  = help: open <- open.with(caller), or drop open[caller]\n  = see: skelpy explain wrong-kind\n"
+stderr = "error: open is a set, whose values have none of their own\n --> shapes.sky:7:3\n  |\n7 |   open[caller] <- true\n  |   ^^^^\n  = help: open <- open.with(caller), or drop open[caller]\n  = see: skelpy explain wrong-kind\n\nerror: Int has no field cents\n  --> shapes.sky:12:13\n   |\n12 |   prices[k].cents <- 3\n   |             ^^^^^\n   = see: skelpy explain no-field\n\n2 errors\n"
 
 [[step]]
 run = ["call", "table.sky", "price", "tea", "300"]

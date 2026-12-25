@@ -162,7 +162,7 @@ impl World {
                 let value = self.eval(value, frame, mode, caller)?;
                 // `=` changes what the window of the caller keeps. In a test, it sets what the state starts from.
                 if session != "test" {
-                    self.set_local(session, name, value.clone())?;
+                    self.set_local(session, name, value.clone());
                 } else if let Some(at) = shared {
                     // In a test, `stock = 5` before its first call: the state the test starts from, on a cluster
                     // on the node that holds it.

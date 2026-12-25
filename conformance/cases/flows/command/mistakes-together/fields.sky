@@ -1,0 +1,41 @@
+record Order {
+  id: Id
+  total: Int
+  tag: Text
+  owner: Id
+}
+
+shared orders: List[Order] = []
+
+view Short(Order) {
+  allow anyone
+  id
+  totl
+  tag to ownr
+}
+
+view Whole(Order) {
+  id
+}
+
+view Other(Oder) {
+  allow anyone
+  id
+}
+
+message Sent(Order) {
+  allow anyone
+  id
+  tga
+}
+
+flow dear(orders) as Short limit 20 where totla > 3 sort totl
+flow all(orders) as Shrt limit 20
+flow mine(ordrs) as Short limit 20
+flow theirs(orders) as Short limit 20 where owner == caler
+
+effect add(total: Int) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total, tag: "", owner: caller }
+}

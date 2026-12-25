@@ -39,7 +39,11 @@ fn fields_error(prog: &Program, value: &Value, said: Said) -> Option<String> {
     } else {
         let message = prog.message(&ty.name)?;
         let record = prog.record(&message.of.name)?;
-        (record, message.fields.iter().map(String::as_str).collect(), Said::new(&message.of).used(&record.kinds))
+        (
+            record,
+            message.fields.iter().map(|field| field.name.as_str()).collect(),
+            Said::new(&message.of).used(&record.kinds),
+        )
     };
     let Value::Rec(rec) = value else { return Some(mismatch(said, value)) };
     // A record names its record when it says one.

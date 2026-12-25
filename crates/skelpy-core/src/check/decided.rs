@@ -86,6 +86,7 @@ pub fn decided(prog: &Program) -> String {
                     lookups.iter().map(|one| [&*one.name, &*one.replica, &*one.key, &*one.field]).collect();
                 let theirs: Vec<(&str, &str, Option<&str>)> =
                     owned.iter().map(|one| (&*one.name, &*one.to, one.relation.as_deref())).collect();
+                let fields: Vec<&str> = fields.iter().map(|field| &*field.name).collect();
                 format!("view {name}({}) {fields:?} {read:?} {theirs:?} {}", show_type(of), maybe(allow.as_ref()))
             }
             ItemKind::Pure(Pure { name, kinds, params: takes, ret, body, purposes: _, declassify_rows: _ }) => {
@@ -94,6 +95,7 @@ pub fn decided(prog: &Program) -> String {
             }
             ItemKind::Flow(flow) => {
                 let Flow { name, collection, params: takes, view, limit: _, from_end, where_, sort, desc } = flow;
+                let sort = sort.as_ref().map(|by| &by.name);
                 format!(
                     "flow {name}({collection}, {}) as {view} {} {from_end} {} {sort:?} {desc}",
                     params(takes),

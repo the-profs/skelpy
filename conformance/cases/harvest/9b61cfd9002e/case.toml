@@ -10,7 +10,7 @@ stdout = "Effects\n- book(name: Text, seats: Int)\n  allowed when: anyone\n  run
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Home, at /, open to anyone\n\nReads\n- n: in the window, of kind Int, which the server holds while the window is open, and no other window receives\n- language: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n- t.title: a text of the language of the window: it, en\n- t.booked: a text of the language of the window: it, en\n\nCalls\n- nothing\n"
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- n: in the window, of kind Int, which the server is told only when the window connects again, and no other window receives\n- language: in the window, of kind Text, which the server is told as it changes, and no other window receives\n- t.title: a text of the language of the window: it, en\n- t.booked: a text of the language of the window: it, en\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

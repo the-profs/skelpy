@@ -134,7 +134,7 @@ impl<'a> Checker<'a> {
         let record = self.prog.record(&self.behind[&view.name].name).expect("a record");
         view.lookups.is_empty()
             && view.owned.is_empty()
-            && record.fields.iter().all(|field| view.fields.contains(&field.name))
+            && record.fields.iter().all(|field| ast::is_named(&view.fields, &field.name))
     }
 
     /// Whether a row of a kind may be said by a name: that of its kind, of the record it is a row of, or of a view whose

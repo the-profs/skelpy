@@ -1812,7 +1812,7 @@ effect find(shop: secret, name: Text) -> List[Product] {
 
 ## arguments
 
-A call gives as many values as the effect, the pure, or the screen takes, in the order of its parameters; a record names every field it has.
+A call gives as many values as the effect, the pure, the flow, or the screen takes, in the order of its parameters, and the mistake shows them with their kinds, `add(a: Int, b: Int)`; a record names every field it has.
 
 ```skyview wrong
 <!-- app.sky -->
@@ -1918,7 +1918,7 @@ effect go_on() {
 
 ## unused-import
 
-An import that nothing in the file uses says something false about the file, so it does not compile. The compiler takes it away when it is a line of its own in a file with no other mistake: `skelpy check --fix`. Beside another mistake, look there first: the name that the import brings may be misspelled. An import is used without being named when the file calls a method of the interface it imports, `room.price()`, and when the module does something by being in the program, `import reminders`: it declares a `shared`, an effect, an `every`, a gate, an invariant, or an `implement`. An import of names of such a module, none of which is used, has no sure edit: it becomes `import reminders`, or goes when another file imports it. A program of many files is shown in the [modules](reference.md#modules) section of the reference; these pages are one file each, so this one shows the form only.
+An import that nothing in the file uses says something false about the file, so it does not compile. `skelpy dev` says it and runs the program all the same, since the line that will use it may be the next one written. The compiler takes it away when it is a line of its own in a file with no other mistake: `skelpy check --fix`. Beside another mistake, look there first: the name that the import brings may be misspelled. An import is used without being named when the file calls a method of the interface it imports, `room.price()`, and when the module does something by being in the program, `import reminders`: it declares a `shared`, an effect, an `every`, a gate, an invariant, or an `implement`. An import of names of such a module, none of which is used, has no sure edit: it becomes `import reminders`, or goes when another file imports it. A program of many files is shown in the [modules](reference.md#modules) section of the reference; these pages are one file each, so this one shows the form only.
 
 ```sky fragment
 import billing          // nothing in the file says billing.

@@ -17,7 +17,6 @@ use skelpy_core::log::entries::{entries, entry_patch};
 use skelpy_core::log::event::record;
 use skelpy_core::map::{Map, Set};
 use skelpy_core::syntax::ast::{self, TextPart};
-use skelpy_core::syntax::show::written_name;
 use skelpy_core::url::{encode_component, encode_segment};
 use skelpy_core::value::delta::{changes_nothing, entry_delta, row_delta};
 use skelpy_core::value::personal::{for_viewer, holds_personal};
@@ -124,9 +123,9 @@ struct Held {
     seen: Map<Arc<str>, Rows>,
     /// Where the rows it was last sent start, of each it moved and each of a flow `from end`.
     starts: BTreeMap<Arc<str>, i64>,
-    /// The turn of the last value it set that was taken, which its next frame says: what a frame before says of a value it
-    /// set is older than that.
-    set: Option<i64>,
+    /// The last of the values it set that came before what it said last, which its next frame says: what a frame before
+    /// says of a value it set until then is older than that.
+    set: Option<Taken>,
     /// What it is told of its own, as a layer `back` closed, in the order it came.
     extra: Changes,
     /// The flows and totals its own change reached, a value it keeps or where it scrolled: worked out for its next patch,
@@ -134,6 +133,14 @@ struct Held {
     again: Vec<Again>,
     /// What its last frame said besides values: none before it was sent one.
     beside: Option<Beside>,
+}
+
+/// The turn of a value a window set, and whether the window waits to be told that it was taken, as when it said the value
+/// for the server to read.
+#[derive(Clone, Copy, Debug)]
+struct Taken {
+    turn: i64,
+    awaited: bool,
 }
 
 /// What a frame says of a window besides its values: its person's messages not delivered yet, whether the person is
@@ -434,7 +441,7 @@ impl World {
     #[must_use]
     pub fn has_untold(&self, name: &str) -> bool {
         let behind = self.st.sessions.get(name).is_none_or(|state| state.cursor < self.st.seq);
-        let set = self.surf.held.get(name).is_some_and(|held| held.set.is_some());
+        let set = self.surf.held.get(name).is_some_and(|held| held.set.is_some_and(|set| set.awaited));
         behind || set || self.has_own(name) || !self.follows(name) || {
             let on = self.on_screen(name);
             self.heard_after(name, &on).next().is_some()
@@ -460,16 +467,26 @@ impl World {
         Some(At { screen: state.screen.clone(), args: state.args.clone(), tenant: state.tenant.clone() })
     }
 
-    // Whether a window is where it was, and what it was, when it was last sent its screen whole, so that a patch is of
-    // what it holds.
-    fn follows(&self, session: &str) -> bool {
+    // Whether a window is where it was when it was last sent its screen whole, so it holds what that screen keeps for it.
+    fn is_where_it_was(&self, session: &str) -> bool {
         let (Some(held), Some(state)) = (self.surf.held.get(session), self.st.sessions.get(session)) else {
             return false;
         };
         held.at
             .as_ref()
             .is_some_and(|at| at.screen == state.screen && at.args == state.args && at.tenant == state.tenant)
-            && held.guest == self.is_guest(session)
+    }
+
+    // Whether a window is where it was, and what it was, when it was last sent its screen whole, so that a patch is of
+    // what it holds.
+    fn follows(&self, session: &str) -> bool {
+        self.is_where_it_was(session)
+            && self.surf.held.get(session).is_some_and(|held| held.guest == self.is_guest(session))
+    }
+
+    /// What a screen keeps for a window started again, as when it came there: it is sent its screen whole.
+    pub(crate) fn starts_again(&mut self, session: &str) {
+        self.held(session).at = None;
     }
 
     // What a window holds is of where it is and what it is now.
@@ -872,7 +889,19 @@ impl World {
         let mut env = self.visible_env(session, on, self.shows_presence(&on.name))?;
         let drawn = self.apply_flows(&mut env, on, session, &Wanted::default())?;
         self.put_at(session, drawn.iter().flat_map(|(_, rows)| rows), false);
-        let shown = self.shown_values(session, on, &env);
+        let mut shown = self.shown_values(session, on, &env);
+        // Of what the window keeps and does not tell, the window knows, and the server only what the program set since.
+        if self.is_where_it_was(session)
+            && let Some(screen) = self.c.window.screens.get(&on.name)
+            && let Some(held) = self.surf.held.get(session)
+        {
+            let its_own = |name: &Arc<str>| {
+                screen.locals.iter().any(|one| one.name == *name)
+                    && !screen.told.contains(name)
+                    && !held.extra.iter().any(|(set, _)| set == name)
+            };
+            shown.retain(|(name, _)| !its_own(name));
+        }
         self.hold_all(session, on, &env, &drawn, &shown);
         self.says_beside(session);
         let mut body = self.shell_of(session, on, "snap");
@@ -971,7 +1000,7 @@ impl World {
             let starts = held.starts.clone();
             held.beside = Some(Beside { open, forgotten, scroll: scroll.clone(), starts });
         }
-        same && held.set.is_none()
+        same && held.set.is_none_or(|set| !set.awaited)
     }
 
     // The window was sent every change up to now, by a commit and without one.
@@ -1069,6 +1098,8 @@ impl World {
         // The names the window sets and gives again when it connects again.
         if let Some(names) = self.prog.windows.get(&on.name).filter(|names| !names.is_empty()) {
             body.push(("keeps".into(), Value::List(names.keys().map(Value::text).collect())));
+            let told = self.c.window.screens.get(&on.name).map_or(&[][..], |screen| screen.told.as_slice());
+            body.push(("tells".into(), Value::List(told.iter().map(|name| Value::text(&**name)).collect())));
         }
         let (nodes, pures) = self.nodes_of(on);
         body.push(("ui".into(), nodes));
@@ -1129,7 +1160,7 @@ impl World {
                 names.push("presence".into());
             }
             names.push(name.clone());
-            self.tell_own(session, &name, value);
+            put(&mut self.held(session).extra, &name, value);
         }
         let c = self.c.clone();
         let mut reached: Vec<Again> = Vec::new();
@@ -1186,14 +1217,14 @@ impl World {
         self.surf.shell = None;
     }
 
-    /// A value a window set was taken, its turn as the window counts them, which its next frame says.
-    pub fn taken(&mut self, session: &str, turn: i64) {
-        self.held(session).set = Some(turn);
-    }
-
-    /// What a window alone is told of its own with its next patch, as a layer `back` closed.
-    pub(crate) fn tell_own(&mut self, session: &str, name: &str, value: Value) {
-        put(&mut self.held(session).extra, name, value);
+    /// The values a window set up to a turn, as the window counts them, came before what it said now: its next frame says
+    /// so, and there is one for that alone when the window awaits it. Of those it does not tell, `untold`, what the
+    /// program set before and the window was not told yet is older than what the window holds.
+    pub fn taken(&mut self, session: &str, turn: i64, untold: &[Value], awaited: bool) {
+        let held = self.held(session);
+        held.extra.retain(|(name, _)| !untold.iter().any(|one| matches!(one, Value::Text(one) if **one == **name)));
+        let awaited = awaited || held.set.is_some_and(|set| set.awaited);
+        held.set = Some(Taken { turn, awaited });
     }
 
     // Whether a window is a guest's: in an organisation its person is not a member of.
@@ -1300,7 +1331,7 @@ impl World {
             ]);
         }
         if let Some(set) = self.surf.held.get_mut(session).and_then(|held| held.set.take()) {
-            body.push(("set".into(), Value::Int(set)));
+            body.push(("set".into(), Value::Int(set.turn)));
         }
         self.push_places(session, &mut body);
         body
@@ -1365,7 +1396,7 @@ impl World {
         let by = self.caused_by(session).unwrap_or_default();
         let open: Vec<String> = self.open_list(session).items().iter().map(Value::show).collect();
         let held = self.surf.held.get(session);
-        let set = held.and_then(|held| held.set);
+        let set = held.and_then(|held| held.set).map(|set| set.turn);
         let starts = held.map(|held| &held.starts).filter(|starts| !starts.is_empty());
         let rest = format!(
             "{set:?}\0{}\0{}\0{}\0{by}",
@@ -1906,10 +1937,12 @@ impl World {
     fn languages_of(&self, session: &str) -> Vec<(String, String)> {
         let state = self.st.sessions.get(session);
         let mut wanted: Vec<String> = Vec::new();
-        if let Some(Value::Text(local)) = state.and_then(|state| {
-            state.locals.iter().find(|(name, _)| written_name(name) == "language").map(|(_, value)| value)
-        }) {
-            wanted.push(local.to_lowercase());
+        let own = state.and_then(|state| {
+            let name = self.c.window.screens.get(&state.screen)?.language.as_ref()?;
+            state.locals.iter().find(|(held, _)| held == name).map(|(_, value)| value)
+        });
+        if let Some(Value::Text(own)) = own {
+            wanted.push(own.to_lowercase());
         }
         wanted.extend(
             state.map(|state| state.languages.clone()).unwrap_or_default().iter().map(|one| one.to_lowercase()),

@@ -5,7 +5,7 @@ use super::manifest::{
     package_file_error, package_name_error, satisfies,
 };
 use super::{ASSET_BYTES, Failure, MANIFEST_BYTES, Tree};
-use crate::check::compile::compile_units;
+use crate::check::compile::compile_as_written;
 use crate::check::modules::Unit;
 use crate::check::program::Program;
 use crate::check::walk::each_stmt_mut;
@@ -86,6 +86,9 @@ impl Reading {
     }
 }
 
+/// A program that is right, and its imports that nothing uses, when it has any.
+pub type AsWritten = (Program, Option<CompileError>);
+
 /// The files of the program whose entry holds `source`, each a module or a view, read from its folder, before the
 /// packages it uses are read and before it is checked; with `tests`, the test file beside each module too.
 pub fn read_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool) -> (Out<Vec<Unit>>, Reading) {
@@ -98,6 +101,16 @@ pub fn read_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool) -> (O
 /// it uses, linked and checked. `entry` is the name of the entry file, so that no module imports it; with `tests`, the
 /// test file beside each module is read as part of it.
 pub fn resolve_program(source: &str, tree: &dyn Tree, entry: &str, tests: bool) -> (Out<Program>, Reading) {
+    let (result, reading) = resolve_as_written(source, tree, entry, tests);
+    let refused = |(prog, unused): AsWritten| match unused {
+        Some(unused) => Err(Failure::Mistake(unused)),
+        None => Ok(prog),
+    };
+    (result.and_then(refused), reading)
+}
+
+/// The program as `resolve_program` reads it, while it is written: its imports that nothing uses are given beside it.
+pub fn resolve_as_written(source: &str, tree: &dyn Tree, entry: &str, tests: bool) -> (Out<AsWritten>, Reading) {
     let mut reading = Reading::default();
     let result = resolve(source, tree, entry, tests, &mut reading);
     (result, reading)
@@ -113,7 +126,7 @@ pub fn manifest_in(tree: &dyn Tree) -> Out<Option<Manifest>> {
     check_manifest(&json_in(&text, "sky.json")?, true).map(Some).map_err(Failure::Said)
 }
 
-fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mut Reading) -> Out<Program> {
+fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mut Reading) -> Out<AsWritten> {
     check_skelpy_version(tree)?;
     let mut units = program_units(source, tree, entry, tests, reading)?;
     read_test_databases(&mut units, tree, entry)?;
@@ -151,7 +164,7 @@ fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mu
     }
     let mut all = packages;
     all.extend(units);
-    let mut prog = compile_units(all).map_err(Failure::Mistake)?;
+    let (mut prog, unused) = compile_as_written(all).map_err(Failure::Mistake)?;
     // The styles of the packages the program uses, as they were when their hash was checked.
     for (name, style) in &reading.styles {
         prog.styles.insert(name.clone(), style.clone());
@@ -159,7 +172,7 @@ fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mu
     if let Some(manifest) = manifest_in(tree)? {
         (prog.name, prog.language) = (manifest.name, manifest.language);
     }
-    Ok(prog)
+    Ok((prog, unused))
 }
 
 // The package that a `use` names, and the file of it, if it names one: `use shop.rounding` is the file `rounding` of the

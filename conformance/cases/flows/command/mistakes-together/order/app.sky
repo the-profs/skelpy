@@ -1,0 +1,22 @@
+export record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+
+export view Row(Order) {
+  allow anyone
+  id
+  total
+}
+
+export flow all(orders) as Row limit 20
+
+export effect add(total: Int) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: "x" }
+}
+
+pure twice(n: Int) -> Int { n * "2" }

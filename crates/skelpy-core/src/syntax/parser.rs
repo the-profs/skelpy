@@ -892,7 +892,13 @@ impl Parser {
     }
 
     fn done(&self) -> Result<()> {
-        if self.eof() { Ok(()) } else { fail(&self.peek().span, format!("unexpected {}", Parser::desc(self.peek()))) }
+        if self.eof() { Ok(()) } else { Err(self.wrong_after(format!("unexpected {}", Parser::desc(self.peek())))) }
+    }
+
+    // What stands where a value has ended: a `=` there asks whether two values are the same, as it does nowhere else.
+    fn wrong_after(&self, reason: String) -> CompileError {
+        let wrong = CompileError::new(self.peek().span.clone(), reason);
+        if self.is_sym("=") { wrong.help("whether two values are the same is written a == b") } else { wrong }
     }
 
     // ---- tokens ----
@@ -1657,7 +1663,7 @@ impl Parser {
                 self.i += 1;
                 continue;
             }
-            fields.push(self.eat_field()?);
+            fields.push(Named { span: self.peek().span.clone(), name: self.eat_field()? });
         }
         self.eat_sym("}")?;
         Ok(item(span, ItemKind::Message(ast::Message { name, of, fields, allow, purposes })))
@@ -1687,7 +1693,7 @@ impl Parser {
             let field = self.eat_field()?;
             if self.is_id("to") && self.on_line() {
                 self.i += 1;
-                fields.push(field.clone());
+                fields.push(Named { name: field.clone(), span: at.clone() });
                 let to = self.eat_id()?;
                 let relation = if self.is_sym(".") {
                     self.eat_sym(".")?;
@@ -1699,7 +1705,7 @@ impl Parser {
                 continue;
             }
             if !self.is_sym("=") {
-                fields.push(field);
+                fields.push(Named { name: field, span: at });
                 continue;
             }
             self.eat_sym("=")?;
@@ -2120,7 +2126,16 @@ impl Parser {
                     return fail(&self.peek().span, format!("flow {name} says sort once"));
                 }
                 self.i += 1;
-                sort = Some(self.eat_field()?);
+                let by = self.peek().span.clone();
+                let field = self.eat_field()?;
+                if field == "by"
+                    && self.peek().span.line == by.line
+                    && let TokKind::Id(field) = &self.peek().kind
+                    && !["desc", "asc", "where"].contains(&field.as_str())
+                {
+                    return fail_help(&by, "a sort names the field alone", format!("sort {field}"));
+                }
+                sort = Some(Named { span: by, name: field });
                 if self.is_id("desc") {
                     self.i += 1;
                     desc = true;
@@ -3475,7 +3490,7 @@ impl Parser {
                 if !args.is_empty() {
                     self.eat_sym(",")?;
                 }
-                let named = self.sym_at(1, ":");
+                let (named, span) = (self.sym_at(1, ":"), self.peek().span.clone());
                 let name = if named { self.eat_id()? } else { String::new() };
                 if named {
                     self.eat_sym(":")?;
@@ -3484,9 +3499,9 @@ impl Parser {
                     self.eat_sym("{")?;
                     let action = self.action()?;
                     self.eat_sym("}")?;
-                    args.push(Arg { name, expr: None, action: Some(action) });
+                    args.push(Arg { name, expr: None, action: Some(action), span });
                 } else {
-                    args.push(Arg { name, expr: Some(self.expr()?), action: None });
+                    args.push(Arg { name, expr: Some(self.expr()?), action: None, span });
                 }
                 if !self.is_sym(",") {
                     break;
@@ -3751,6 +3766,9 @@ impl Parser {
         let was = std::mem::replace(&mut self.no_record, true);
         let out = self.expr();
         self.no_record = was;
+        if out.is_ok() && self.is_sym("=") {
+            return Err(self.wrong_after("expected {, found =".into()));
+        }
         out
     }
 

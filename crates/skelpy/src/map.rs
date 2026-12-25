@@ -1095,7 +1095,10 @@ fn flow_maps(prog: &Program) -> Vec<FlowMap> {
                 of: flow.collection.clone(),
                 view: flow.view.clone(),
                 where_,
-                sort: flow.sort.as_ref().map(|by| if flow.desc { format!("{by} desc") } else { by.clone() }),
+                sort: flow
+                    .sort
+                    .as_ref()
+                    .map(|by| if flow.desc { format!("{} desc", by.name) } else { by.name.clone() }),
                 rows: flow.rows(),
             }
         })
@@ -1558,10 +1561,11 @@ fn list(label: &str, items: &[String]) -> Vec<String> {
 // The fields of a view as it is written: one that reaches only its owner says whose, and one read from a replica says
 // which.
 fn view_fields(view: &ast::View) -> Vec<String> {
-    let shown = view.fields.iter().map(|name| match view.owned.iter().find(|owned| owned.name == *name) {
-        Some(owned) => format!("{name} to {}", show_owned(owned)),
-        None => name.clone(),
-    });
+    let shown =
+        view.fields.iter().map(|ast::Named { name, .. }| match view.owned.iter().find(|owned| owned.name == *name) {
+            Some(owned) => format!("{name} to {}", show_owned(owned)),
+            None => name.clone(),
+        });
     let copied = view.lookups.iter().map(|lookup| {
         format!("{} = {}[{}].{}, a copy that may be old", lookup.name, lookup.replica, lookup.key, lookup.field)
     });

@@ -553,7 +553,7 @@ fn promise_of(app: &Path, contents: &Contents, label: &str, reading: &mut Readin
     let given = package_units(&manifest.name, files, &sky_json_span(label), label, internal, reading)?;
     units.extend(uses_as_imports(given, manifest, &units)?);
     let program = compile_units(units.clone()).map_err(Failure::Mistake)?;
-    let linked = link_modules(units.clone()).map_err(Failure::Mistake)?;
+    let linked = link_modules(units.clone());
     let (exports, kept) = promised(&manifest.name, &units, &linked.items);
     let records = schema_header(&program).into_iter().filter(|record| kept.contains(&record.name)).collect();
     Ok((Promise { exports, records }, program))

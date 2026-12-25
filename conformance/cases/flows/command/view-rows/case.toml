@@ -21,7 +21,7 @@ stderr = "error: n is already made here, and a map variable of that name would h
 
 [[step]]
 run = ["surface", "page/app.sky", "Home"]
-stdout = "Screen Home, at /, open to anyone\n\nReads\n- recent: rows of orders through view Card: id, total, lines, note (to the person customer names only); open to anyone; every row, at most 20, kept current\n- least: in the window, of kind Int, which the server holds while the window is open, and no other window receives\n- open: on the device only, for each window of the screen; the server never receives it\n\nRuns\n- cost, run in the window\n- largest, run in the window\n- most, run in the window\n- said, run in the window\n\nCalls\n- nothing\n"
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- recent: rows of orders through view Card: id, total, lines, note (to the person customer names only); open to anyone; every row, at most 20, kept current\n- least: in the window, of kind Int, which the server is told only when the window connects again, and no other window receives\n- open: on the device only, for each window of the screen; the server never receives it\n\nRuns\n- cost, run in the window\n- largest, run in the window\n- most, run in the window\n- said, run in the window\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["why", "page/app.sky", "Home", "card.total"]

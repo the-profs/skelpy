@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":14,\"col\":13,\"reason\":\"body is personal, and the order of the rows would tell every window something of it\",\"help\":\"sort by a field that is not personal, or, for the rows of the window's own person, filter by them first: where owner == caller and ...\",\"kind\":\"personal-leak\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":14,\"col\":51,\"reason\":\"body is personal, and the order of the rows would tell every window something of it\",\"help\":\"sort by a field that is not personal, or, for the rows of the window's own person, filter by them first: where owner == caller and ...\",\"kind\":\"personal-leak\"}]}\n"

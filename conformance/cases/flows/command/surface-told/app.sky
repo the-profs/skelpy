@@ -1,0 +1,19 @@
+export record Room {
+  id: Id
+  title: Text
+  seats: Int
+}
+shared rooms: List[Room] = []
+export view RoomRow(Room) {
+  allow anyone
+  id
+  title
+  seats
+}
+export flow all(rooms) as RoomRow limit 20
+export flow named(rooms, asked: Text) as RoomRow limit 20 where title == asked
+export effect open_room(title: Text, seats: Int) {
+  allow anyone
+  let id = Id.new()
+  rooms[id] <- Room { id: id, title: title, seats: seats }
+}

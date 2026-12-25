@@ -1,0 +1,5 @@
+<skelpy setup>
+  props(order: Int)
+</skelpy>
+
+<template><p>{order + "a"}</p></template>

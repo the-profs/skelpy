@@ -615,7 +615,13 @@ impl Host {
     }
 
     fn frame(&mut self, name: &Arc<str>, msg: &Value) -> Result<(), Thrown> {
-        match text(msg, "k") {
+        let kind = text(msg, "k");
+        // What the program sets of a value the window keeps, in answer to this, is newer than what the window set before
+        // it, and older than what it sets meanwhile.
+        if let Some(Value::Int(set)) = msg.field("set") {
+            self.world.taken(name, *set, &list(msg, "untold"), kind == "assign");
+        }
+        match kind {
             "hello" => self.hello(name, msg)?,
             "suspend" => self.world.suspend(name),
             "resume" => {
@@ -695,13 +701,7 @@ impl Host {
                     self.close_window(name, 1003, "");
                     return Ok(());
                 }
-                // What a window typed since makes a call of the input it typed in from before stale.
-                let typed = int(msg, "gen");
-                if typed > 0 {
-                    self.note_live(name, field, typed);
-                }
-                self.world.set_local(name, field, value)?;
-                self.world.taken(name, int(msg, "turn"));
+                self.world.set_local(name, field, value);
                 // A presence goes to every window on the screen at the end of the turn, to this one with them.
                 if !self.world.has_presence(name, field) {
                     let patch = self.world.own_patch(name)?;
@@ -756,7 +756,7 @@ impl Host {
         if opened && let Some(Value::Rec(kept)) = msg.field("kept") {
             for (local, value) in &kept.fields() {
                 if self.world.window_value_error(name, local, value).is_none() {
-                    self.world.set_local(name, local, value.clone())?;
+                    self.world.set_local(name, local, value.clone());
                 }
             }
         }
@@ -866,18 +866,6 @@ impl Host {
             tokio::time::sleep(pause).await;
             handle.tell(move |host| host.land(&name, &field, typed));
         });
-    }
-
-    // What a window typed in an input since, which makes the input's call from before stale, and answers it.
-    fn note_live(&mut self, name: &Arc<str>, field: &str, typed: i64) {
-        let key = (name.clone(), field.to_string());
-        let held = self.live.entry(key).or_insert((typed, None));
-        if typed >= held.0 {
-            held.0 = typed;
-            if let Some(earlier) = held.1.take() {
-                self.answer_live(name, text(&earlier, "id"));
-            }
-        }
     }
 
     // The typing paused: the input's last call runs, if nothing typed since made it stale.

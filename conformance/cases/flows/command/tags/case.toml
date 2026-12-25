@@ -26,7 +26,7 @@ stderr = "error: Two contains itself: Two -> One -> Two\n --> endless.sky:5:19\n
 [[step]]
 run = ["check", "sorted.sky"]
 exit = 1
-stderr = "error: shape is Shape, which has no order to sort by\n  --> sorted.sky:16:13\n   |\n16 | export flow all(plans) as PlanRow limit 10 sort shape\n   |             ^^^\n   = help: sort by a number, a time, an amount, a Text, a Bool, an Id, or a tag that holds nothing\n   = see: skelpy explain wrong-kind\n"
+stderr = "error: shape is Shape, which has no order to sort by\n  --> sorted.sky:16:49\n   |\n16 | export flow all(plans) as PlanRow limit 10 sort shape\n   |                                                 ^^^^^\n   = help: sort by a number, a time, an amount, a Text, a Bool, an Id, or a tag that holds nothing\n   = see: skelpy explain wrong-kind\n"
 
 [[step]]
 run = ["check", "leaks.sky"]

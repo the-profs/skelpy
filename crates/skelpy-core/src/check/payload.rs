@@ -118,17 +118,17 @@ pub fn check_crossings(effect: &ast::Effect, prog: &Program) -> Result<()> {
                         );
                     }
                     if after.exec.is_none() && !prog.effects.contains(&after.name) {
-                        return fail(span, format!("unknown effect {}", after.name));
+                        return Err(prog.unknown("effect", &after.name, span, prog.effects.keys()));
                     }
                     if let Some(then) = &after.then
                         && !prog.effects.contains(&then.name)
                     {
-                        return fail(span, format!("unknown effect {}", then.name));
+                        return Err(prog.unknown("effect", &then.name, span, prog.effects.keys()));
                     }
                     if let Some(undo) = after.undo()
                         && !prog.effects.contains(&undo.name)
                     {
-                        return fail(span, format!("unknown effect {}", undo.name));
+                        return Err(prog.unknown("effect", &undo.name, span, prog.effects.keys()));
                     }
                     // The same key to two effects is two keys. To one effect twice it is a mistake.
                     if let Some(mark) = crossing_mark(key)

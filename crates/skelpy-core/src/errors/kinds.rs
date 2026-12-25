@@ -182,15 +182,19 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "arguments",
-        r" takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$|^\S+ is given twice$",
+        r" takes \d+ arguments?, found | needs [a-z_, ]+$|^\S+ is given twice$|^\S+ of \S+ is (not )?an action$",
         Some(r"^if expression needs else$"),
     ),
     (
         "unknown-name",
-        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag | is not a local or a presence of (any )?screen|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
+        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag | is not in scope for this flow$| is not a local or a presence of (any )?screen|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
         None,
     ),
-    ("unknown-name", r"^\S+ has no \S+$", Some(r"^\S+ has no field ")),
+    (
+        "unknown-name",
+        r"^(\S+|the program's file) has no \S+$|^\S+ has no (prop|event) \S+$",
+        Some(r"^\S+ has no field "),
+    ),
     ("no-field", r" has no field |^\(.+\) has no \d+$|^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",

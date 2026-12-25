@@ -12,6 +12,7 @@ use skelpy_core::check::given::Said;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::pure::pure_reads;
 use skelpy_core::check::relation::reads_guests;
+use skelpy_core::check::told::told;
 use skelpy_core::check::types::show_marked;
 use skelpy_core::check::walk::{each_ui, ui_actions, walk_expr, walk_ui};
 use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, StmtKind, UiKind};
@@ -122,6 +123,7 @@ pub fn screen_surface(prog: &Program, name: &str, map: &ProgramMap) -> Option<Su
         );
         reads.add(Reached { name: show_written(&total.expr), lives: "total", says });
     }
+    let told = told(prog, screen);
     for (local, window) in prog.windows.get(name).into_iter().flat_map(skelpy_core::ordered::Ordered::iter) {
         let across = screen
             .presence
@@ -131,10 +133,11 @@ pub fn screen_surface(prog: &Program, name: &str, map: &ProgramMap) -> Option<Su
             let who = if across { "of the person, on every screen," } else { "on this screen" };
             ("presence", format!("presence, of kind {}, which the other windows {who} see", show_marked(&window.ty)))
         } else {
+            let when = if told.contains(&local) { "as it changes" } else { "only when the window connects again" };
             (
                 "window",
                 format!(
-                    "in the window, of kind {}, which the server holds while the window is open, and no other window receives",
+                    "in the window, of kind {}, which the server is told {when}, and no other window receives",
                     show_marked(&window.ty)
                 ),
             )
@@ -309,7 +312,7 @@ fn flow_text(prog: &Program, flow: &ast::Flow) -> String {
     let Some(view) = prog.view(&flow.view) else { return String::new() };
     let record = prog.record(&view.of.name);
     let used = Said::new(&view.of).used(prog.kinds_of(&view.of.name));
-    let fields = view.fields.iter().map(|field| {
+    let fields = view.fields.iter().map(|ast::Named { name: field, .. }| {
         let found = record.and_then(|record| record.fields.iter().find(|item| item.name == *field));
         let owner = found.and_then(|found| field_owner(view, found));
         let tied = found.and_then(|found| tied_readers(prog, view, found));

@@ -300,7 +300,7 @@ pub fn step(world: &mut World, line: &Json) -> Result<(Option<String>, Vec<Value
     }
     if let Some(name) = text(line, "assign") {
         let who = text(line, "as").expect("whose window");
-        world.set_local(who, name, value_of(text(line, "value").expect("a value"))).map_err(said)?;
+        world.set_local(who, name, value_of(text(line, "value").expect("a value")));
         let frames = if world.has_presence(who, name) {
             patches(world)?
         } else {

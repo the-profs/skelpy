@@ -51,6 +51,13 @@ try {
   edit("Home.skyview", "<h1>{t.name}</h1>", "<h1>{t.name}, today</h1>");
   report.check("a view that changes is drawn as it is now, with what the window held", (await shows("h1", "Bistro, today")) && (await held()) && (await marked()));
 
+  edit("app.sky", "export effect add()", "export pure twice(n: Int) -> Int { n * 2 }\n\nexport effect add()");
+  edit("Home.skyview", "{ add, tables }", "{ add, tables, twice }");
+  edit("Home.skyview", "{t.name}, today", "{t.name}, tonight");
+  report.check("an import that nothing uses yet does not stop the program, and is said in the terminal", (await shows("h1", "Bistro, tonight")) && dev.logs().includes("nothing in this file uses twice") && (await page.locator("#skelpy-mistake").count()) === 0);
+  edit("Home.skyview", "{ add, tables, twice }", "{ add, tables }");
+  edit("app.sky", "export pure twice(n: Int) -> Int { n * 2 }\n\n", "");
+
   edit("app.sky", "tables + 1", "tables + + (");
   report.check("a mistake is said over the page, with its line", await until(async () => ((await page.locator("#skelpy-mistake").textContent({ timeout: 100 }).catch(() => "")) ?? "").includes("app.sky:6:")));
   report.check("and in the terminal", dev.logs().includes("app.sky:6:") && dev.logs().includes("the program before goes on"));

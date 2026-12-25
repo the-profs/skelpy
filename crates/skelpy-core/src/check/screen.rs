@@ -11,9 +11,11 @@ use super::program::{Program, Total};
 use super::pure::{pure_reads, read_by_pures};
 use super::walk::{children_mut, each_ui, free_names, free_places, inner_uis_mut, ui_exprs_mut, walk_expr, walk_ui};
 use crate::bounds::FLOW_ROWS_MOST;
-use crate::errors::{Found, Result, fail, fail_help};
+use crate::errors::{Found, Result, Span, fail, fail_help};
 use crate::ordered::Ordered;
-use crate::syntax::ast::{self, Aggregate, Expr, ExprKind, ItemKind, Stmt, StmtKind, TUPLE, Ui, UiKind};
+use crate::syntax::ast::{
+    self, Aggregate, Expr, ExprKind, ItemKind, Named, Stmt, StmtKind, TUPLE, Ui, UiKind, is_named,
+};
 use crate::syntax::show::show_expr;
 use std::collections::{BTreeSet, HashSet};
 
@@ -149,7 +151,7 @@ fn read_in_screen(prog: &Program, e: &Expr, own: &HashSet<String>) -> Result<()>
                 None => Ok(()),
             }
         }
-        ExprKind::Preview { name, .. } => fail(&e.span, format!("unknown pure {name}")),
+        ExprKind::Preview { name, .. } => Err(prog.unknown("pure", name, &e.span, prog.pures.keys())),
         _ => Ok(()),
     }
 }
@@ -220,13 +222,13 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
         ));
     }
     if !prog.shared.contains(&flow.collection) {
-        return Err(prog.unknown_shared(&flow.collection, span));
+        return Err(prog.unknown("shared", &flow.collection, span, prog.shared.keys()));
     }
     let Some(view) = prog.view(&flow.view) else {
         if prog.messages.contains(&flow.view) {
             return fail(span, format!("{} is a message, not a view", flow.view));
         }
-        return fail(span, format!("unknown view {}", flow.view));
+        return Err(prog.unknown("view", &flow.view, span, prog.views.keys()));
     };
     let record = prog.record(&view.of.name);
     let fields: HashSet<&str> =
@@ -245,82 +247,9 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
     }
     // A window learns which rows it is sent and in what order, so `where` and `sort` read what the view shows and
     // nothing it hides. A filter on hidden data is an effect's, behind its `allow`.
-    let shown: HashSet<&str> = view.fields.iter().map(String::as_str).collect();
-    // A field read from a replica is a copy that may be old, and which rows a window gets is not decided by one.
-    let copied: HashSet<&str> = view.lookups.iter().map(|lookup| lookup.name.as_str()).collect();
-    let old = |name: &str| {
-        fail_help(
-            span,
-            format!("{name} is read from a copy that may be old, and a flow does not filter or sort by it"),
-            "filter and sort by a field of the row",
-        )
-    };
-    if let Some(sort) = &flow.sort
-        && copied.contains(sort.as_str())
-    {
-        return old(sort);
-    }
-    // A field that reaches only its owner is empty for the others, who would learn something of it from the rows.
-    let owned = |name: &str| view.owned.iter().find(|item| item.name == name);
-    let mine = |name: &str| {
-        let whom = show_owned(owned(name).expect("an owned field"));
-        fail_help(
-            span,
-            format!(
-                "{name} reaches only the window of {whom}, and which rows a window gets, and their order, would tell the others something of it"
-            ),
-            "filter and sort by a field every window sees",
-        )
-    };
-    if let Some(sort) = &flow.sort
-        && owned(sort).is_some()
-    {
-        return mine(sort);
-    }
-    let names_in = |pred: &dyn Fn(&str) -> bool| -> Option<String> {
-        let mut first = None;
-        if let Some(where_) = &flow.where_ {
-            walk_expr(where_, &mut |e| {
-                if first.is_none()
-                    && let ExprKind::Name(n) = &e.kind
-                    && pred(n)
-                    && !param(n)
-                {
-                    first = Some(n.clone());
-                }
-            });
-        }
-        first
-    };
-    if let Some(name) = names_in(&|n| owned(n).is_some()) {
-        return mine(&name);
-    }
-    if let Some(name) = names_in(&|n| copied.contains(n) && !fields.contains(n)) {
-        return old(&name);
-    }
-    if let (Some(sort), Some(record)) = (&flow.sort, record)
-        && !fields.contains(sort.as_str())
-    {
-        return fail(span, format!("{sort} is not a field of {}", record.name));
-    }
-    if let Some(sort) = &flow.sort
-        && !shown.contains(sort.as_str())
-    {
-        return fail(span, format!("{sort} is not in view {}, and a flow sorts by what its view shows", view.name));
-    }
-    if let Some(sort) = &flow.sort
-        && let Some(record) = record
-        && let Some(field) = record.fields.iter().find(|field| field.name == *sort)
-    {
-        let used = Said::new(&view.of).used(&record.kinds);
-        let said = used.place(&field.ty);
-        if !has_order(prog, said) {
-            return fail_help(
-                span,
-                format!("{sort} is {}, which has no order to sort by", said.shown()),
-                "sort by a number, a time, an amount, a Text, a Bool, an Id, or a tag that holds nothing",
-            );
-        }
+    let shown: HashSet<&str> = view.fields.iter().map(|field| field.name.as_str()).collect();
+    if let Some(sort) = &flow.sort {
+        check_sort(prog, view, sort)?;
     }
     let (Some(where_), Some(_)) = (&flow.where_, record) else { return Ok(()) };
     let known = |n: &str| {
@@ -346,10 +275,23 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
             }
         }
     });
-    if let Some((n, at)) = free_places(where_, &BTreeSet::new()).into_iter().find(|(n, _)| !known(n)) {
-        return fail(at, format!("{n} is not in scope for this flow"));
-    }
     let mut found = Found::default();
+    for (n, at) in free_places(where_, &BTreeSet::new()) {
+        if param(n) {
+            continue;
+        }
+        if let Err(wrong) = every_window_sees(view, n, at) {
+            found.push(wrong);
+            continue;
+        }
+        if known(n) {
+            continue;
+        }
+        let params = flow.params.iter().map(|param| param.name.as_str());
+        let names = fields.iter().copied().chain(params).chain(["caller", "anyone"]).chain(prog.shared.keys());
+        found.push(prog.near(at, n, names).told(at, format!("{n} is not in scope for this flow")));
+    }
+    found.settle()?;
     walk_expr(where_, &mut |e| {
         if let ExprKind::Name(n) = &e.kind
             && fields.contains(n.as_str())
@@ -367,6 +309,53 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
     found.settle()
 }
 
+// What a flow sorts by, which the order of its rows tells every window: a field that its view shows to them all, and one
+// that has an order.
+fn check_sort(prog: &Program, view: &ast::View, sort: &Named) -> Result<()> {
+    let Named { name, span } = sort;
+    every_window_sees(view, name, span)?;
+    let Some(record) = prog.record(&view.of.name) else { return Ok(()) };
+    let Some(field) = record.fields.iter().find(|field| field.name == *name) else {
+        return Err(prog.not_a_field(name, record, span));
+    };
+    if !is_named(&view.fields, name) {
+        return fail(span, format!("{name} is not in view {}, and a flow sorts by what its view shows", view.name));
+    }
+    let used = Said::new(&view.of).used(&record.kinds);
+    let said = used.place(&field.ty);
+    if !has_order(prog, said) {
+        return fail_help(
+            span,
+            format!("{name} is {}, which has no order to sort by", said.shown()),
+            "sort by a number, a time, an amount, a Text, a Bool, an Id, or a tag that holds nothing",
+        );
+    }
+    Ok(())
+}
+
+// Which rows a window gets, and their order, are not decided by a field read from a replica, a copy that may be old, nor
+// by one that reaches only its owner: it is empty for the others, who would learn something of it from the rows.
+fn every_window_sees(view: &ast::View, name: &str, at: &Span) -> Result<()> {
+    if let Some(owned) = view.owned.iter().find(|owned| owned.name == name) {
+        return fail_help(
+            at,
+            format!(
+                "{name} reaches only the window of {}, and which rows a window gets, and their order, would tell the others something of it",
+                show_owned(owned)
+            ),
+            "filter and sort by a field every window sees",
+        );
+    }
+    if view.lookups.iter().any(|lookup| lookup.name == name) {
+        return fail_help(
+            at,
+            format!("{name} is read from a copy that may be old, and a flow does not filter or sort by it"),
+            "filter and sort by a field of the row",
+        );
+    }
+    Ok(())
+}
+
 fn check_fors(ui: &[Ui], prog: &Program, found: &mut Found) {
     each_ui(ui, &mut |node| {
         let UiKind::For { head, .. } = &node.kind else { return };
@@ -374,10 +363,10 @@ fn check_fors(ui: &[Ui], prog: &Program, found: &mut Found) {
             return;
         }
         let wrong = match prog.flow(&head.flow) {
-            Some(flow) if head.args.len() == flow.params.len() => return,
-            Some(flow) => format!("flow {} takes {} arguments", flow.name, flow.params.len()),
+            // How many arguments it takes is said with the kind of each.
+            Some(_) => return,
             None if prog.shared.contains(&head.flow) => format!("for over {} needs a flow", head.flow),
-            None => format!("unknown flow {}", head.flow),
+            None => return found.push(prog.unknown("flow", &head.flow, &node.span, prog.flows.keys())),
         };
         found.err(&node.span, wrong, None);
     });
@@ -479,8 +468,12 @@ fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, windo
     }
     let Some(view) = prog.view(&flow.view) else { return Ok(()) };
     let Some(record) = prog.record(&view.of.name) else { return Ok(()) };
-    let shown: HashSet<&str> =
-        view.fields.iter().map(String::as_str).chain(view.lookups.iter().map(|lookup| lookup.name.as_str())).collect();
+    let shown: HashSet<&str> = view
+        .fields
+        .iter()
+        .map(|field| field.name.as_str())
+        .chain(view.lookups.iter().map(|lookup| lookup.name.as_str()))
+        .collect();
     let personal: HashSet<&str> =
         record.fields.iter().filter(|field| field.personal.is_some()).map(|field| field.name.as_str()).collect();
     let parts: Vec<&Expr> = std::iter::once(body.as_ref()).chain(where_.as_deref()).collect();

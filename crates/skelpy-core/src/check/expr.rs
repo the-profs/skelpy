@@ -76,10 +76,7 @@ pub fn asks_first<'a>(prog: &'a Program, effect: &str) -> Option<&'a Secret> {
 pub(super) fn unknown_tag(prog: &Program, at: &Span, name: &str) -> CompileError {
     let near = foreign::value(name)
         .map_or_else(|| prog.near(at, name, prog.tags.keys()), |ours| foreign::written(at, name, ours));
-    let mut err = CompileError::new(at.clone(), format!("unknown tag {name}"));
-    err.help = near.help;
-    err.replace = near.replace;
-    err
+    near.told(at, format!("unknown tag {name}"))
 }
 
 /// What an expression may say wherever it stands, and everything inside it.

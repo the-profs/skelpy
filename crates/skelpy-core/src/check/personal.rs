@@ -159,7 +159,7 @@ pub fn check_owned(prog: &Program, view: &ast::View) -> Result<()> {
         let Some(found) = record.fields.iter().find(|field| field.name == owned.name) else { continue };
         let span = &owned.span;
         let Some(to) = record.fields.iter().find(|field| field.name == owned.to) else {
-            return fail(span, format!("{} is not a field of {}", owned.to, record.name));
+            return Err(prog.not_a_field(&owned.to, record, span));
         };
         if let Some(relation) = &owned.relation {
             let of = prog.relations.get(relation).map_or("row", |relation| relation.record.as_str());
@@ -359,7 +359,7 @@ fn check_flow(prog: &Program, flow: &ast::Flow, span: &Span) -> Result<()> {
         known = known.asked(where_).yes;
     }
     let own = "or, for the rows of the window's own person, filter by them first: where owner == caller and ...";
-    if let Some(sort) = &flow.sort
+    if let Some(ast::Named { name: sort, span }) = &flow.sort
         && let Some(field) = record.fields.iter().find(|field| field.name == *sort && field.personal.is_some())
     {
         let e = Expr::new(span.clone(), ExprKind::Name(field.name.clone()));

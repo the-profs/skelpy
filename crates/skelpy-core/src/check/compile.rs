@@ -38,7 +38,7 @@ use crate::eval::{NoHooks, NoNames, Stop, places, places_of};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::parse;
-use crate::syntax::show::{held_name, show_expr, show_type};
+use crate::syntax::show::{held_name, show_expr};
 use crate::text::own_name;
 use crate::value::time::write_duration;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -72,14 +72,31 @@ pub fn compile(items: Vec<Item>) -> Result<Program> {
 ///
 /// Every mistake of the program.
 pub fn compile_units(units: Vec<Unit>) -> Result<Program> {
-    let checked = link_modules(units).and_then(|Linked { items, seen, brought, unused }| {
-        let mut found = Found::default();
-        let prog = compile_linked(items, seen, brought).map_err(|err| found.push(err));
-        found.unused(unused);
-        found.settle()?;
-        Ok(prog.expect("a program with no mistake"))
-    });
-    checked.map_err(written)
+    let (prog, unused) = compile_as_written(units)?;
+    unused.map_or(Ok(prog), Err)
+}
+
+/// A program of many files as it is while it is written: one whose only mistakes are imports that nothing uses, which a
+/// program that runs may have for as long as the line that will use them is not there, is given with them.
+///
+/// # Errors
+///
+/// Every mistake of the program, when it has any other.
+pub fn compile_as_written(units: Vec<Unit>) -> Result<(Program, Option<CompileError>)> {
+    let Linked { items, seen, brought, unused, wrong } = link_modules(units);
+    let mut found = Found::default();
+    let is_linked = wrong.is_empty();
+    for err in wrong {
+        found.push(err);
+    }
+    let prog = compile_linked(items, seen, brought).map_err(|err| found.beside(Err(err)));
+    found.unused(unused);
+    match (prog, found.settle().map_err(written)) {
+        (Ok(prog), Ok(())) => Ok((prog, None)),
+        // Of a program that is right, only what it imports is left to say.
+        (Ok(prog), Err(unused)) if is_linked => Ok((prog, Some(unused))),
+        (_, wrong) => Err(wrong.expect_err("a program that is not right has a mistake")),
+    }
 }
 
 // Each start of a shared, worked out as the program will when it starts: one that stops there, as a number its kind does
@@ -334,29 +351,23 @@ fn settled(
             ItemKind::Screen(screen) => std::mem::take(&mut screen.ui),
             _ => continue,
         };
-        match expand_ui(ui, &prog, &made, 0, &[]) {
-            Ok(mut ui) => {
-                let span = prog.items[at].span.clone();
-                let ItemKind::Screen(screen) = &mut prog.items[at].kind else { unreachable!() };
-                // A screen's own values are kept as a component's are, around its nodes.
-                let owns: Vec<(String, ast::Expr)> = screen
-                    .own
-                    .iter()
-                    .filter_map(|own| match &own.kind {
-                        StmtKind::Own { name, expr, .. } => Some((name.clone(), expr.clone())),
-                        _ => None,
-                    })
-                    .collect();
-                if !owns.is_empty() {
-                    ui = vec![Ui {
-                        span,
-                        kind: UiKind::Given { component: screen.name.clone(), props: Vec::new(), owns, children: ui },
-                    }];
-                }
-                screen.ui = ui;
-            }
-            Err(err) => found.push(err),
+        let mut ui = expand_ui(ui, &prog, &made, 0, &[], found);
+        let span = prog.items[at].span.clone();
+        let ItemKind::Screen(screen) = &mut prog.items[at].kind else { unreachable!() };
+        // A screen's own values are kept as a component's are, around its nodes.
+        let owns: Vec<(String, ast::Expr)> = screen
+            .own
+            .iter()
+            .filter_map(|own| match &own.kind {
+                StmtKind::Own { name, expr, .. } => Some((name.clone(), expr.clone())),
+                _ => None,
+            })
+            .collect();
+        if !owns.is_empty() {
+            let kind = UiKind::Given { component: screen.name.clone(), props: Vec::new(), owns, children: ui };
+            ui = vec![Ui { span, kind }];
         }
+        screen.ui = ui;
     }
     Ok(prog)
 }
@@ -375,9 +386,7 @@ fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
     found.attempt(check_shapes(&prog));
     check_asked(&prog, found);
     found.attempt(check_secrets(&prog));
-    found.settle()?;
     check_pures(&prog, found);
-    found.settle()?;
     check_effects(&prog, found);
     found.attempt(check_replicas(&prog));
     found.attempt(check_messages(&prog));
@@ -412,22 +421,29 @@ fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
         });
         found.attempt(first);
     }
-    found.settle()?;
-    check_types(&mut prog)?;
-    found.attempt(check_was_tags(&mut prog));
-    call_pures(&mut prog);
-    check_functions(&prog)?;
-    if runs {
-        check_starts(&prog)?;
+    // The kinds are asked for beside what is wrong already, so that a mistake is not told only once another is mended.
+    let kinds = check_types(&mut prog);
+    let known = kinds.is_ok();
+    found.beside(kinds);
+    if !known {
+        found.settle()?;
     }
-    check_touched(&prog, found);
+    let mut after = Found::default();
+    after.attempt(check_was_tags(&mut prog));
+    call_pures(&mut prog);
+    after.attempt(check_functions(&prog));
+    if runs {
+        after.attempt(check_starts(&prog));
+    }
+    check_touched(&prog, &mut after);
     // What an effect says it reads of a copy is checked once a copy mixed with what it copies has been refused.
     for name in prog.effects.keys() {
         let effect = prog.effect(name).expect("an effect");
-        found.attempt(check_reads(&prog, effect));
-        found.attempt(check_payload(&prog, effect));
+        after.attempt(check_reads(&prog, effect));
+        after.attempt(check_payload(&prog, effect));
     }
-    found.attempt(check_mixed(&prog));
+    after.attempt(check_mixed(&prog));
+    found.beside(after.settle());
     found.settle()?;
     // What is personal is known by the kinds, so it is checked once the kinds are known.
     check_personal(&mut prog)?;
@@ -983,7 +999,7 @@ fn check_effects(prog: &Program, found: &mut Found) {
             found.err(prog.span(*at), format!("effect {name} must start with allow"), None);
         }
         for lock in effect.locks.iter().filter(|lock| !prog.shared.contains(&lock.name)) {
-            found.push(prog.unknown_shared(&lock.name, &lock.span));
+            found.push(prog.unknown("shared", &lock.name, &lock.span, prog.shared.keys()));
         }
         found.attempt(check_crossings(effect, prog));
     }
@@ -1042,7 +1058,7 @@ fn check_replicas(prog: &Program) -> Result<()> {
         if of == name {
             return fail(span, format!("{name} cannot copy itself"));
         }
-        let Some(source) = prog.shared_of(of) else { return Err(prog.unknown_shared(of, span)) };
+        let Some(source) = prog.shared_of(of) else { return Err(prog.unknown("shared", of, span, prog.shared.keys())) };
         if source.replica_of.is_some() {
             return fail(span, format!("{of} is a replica"));
         }
@@ -1052,6 +1068,7 @@ fn check_replicas(prog: &Program) -> Result<()> {
 
 // A view and a message are the two ways a row leaves the server, and each says who may have it and what of it.
 fn check_messages(prog: &Program) -> Result<()> {
+    let mut found = Found::default();
     let views = prog.views.iter().map(|(_, at)| *at);
     let messages = prog.messages.iter().map(|(_, at)| *at);
     for at in views.chain(messages) {
@@ -1063,20 +1080,18 @@ fn check_messages(prog: &Program) -> Result<()> {
         let span = prog.span(at);
         if allow.is_none() {
             let verb = if kind == "view" { "see" } else { "have" };
-            return fail_help(
-                span,
-                format!("{kind} {name} must allow"),
-                format!("say who may {verb} it: allow anyone, or allow owner == caller"),
-            );
+            let help = format!("say who may {verb} it: allow anyone, or allow owner == caller");
+            found.err(span, format!("{kind} {name} must allow"), Some(help));
         }
         let Some(record) = prog.record(&of.name) else {
-            return fail(span, format!("unknown record {}", show_type(of)));
+            found.push(prog.unknown("record", &of.name, &of.span, prog.records.keys()));
+            continue;
         };
         for field in fields {
-            if !record.fields.iter().any(|one| one.name == *field) {
-                return fail(span, format!("{field} is not a field of {}", of.name));
+            if !record.fields.iter().any(|one| one.name == field.name) {
+                found.push(prog.not_a_field(&field.name, record, &field.span));
             }
         }
     }
-    Ok(())
+    found.settle()
 }

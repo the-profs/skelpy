@@ -41,7 +41,7 @@ stderr = "error: Crate cannot contain itself\n --> endless.sky:2:28\n  |\n2 | re
 [[step]]
 run = ["check", "growing.sky"]
 exit = 1
-stderr = "error: Nest comes back to itself with List[T] as T, longer each time\n --> growing.sky:1:42\n  |\n1 | record Nest[T] { value: T, inner: Option[Nest[List[T]]] }\n  |                                          ^^^^\n  = help: give it T as it is: what grows is a value, such as a List, and not its kind\n  = see: skelpy explain any-kind\n"
+stderr = "error: Nest comes back to itself with List[T] as T, longer each time\n --> growing.sky:1:42\n  |\n1 | record Nest[T] { value: T, inner: Option[Nest[List[T]]] }\n  |                                          ^^^^\n  = help: give it T as it is: what grows is a value, such as a List, and not its kind\n  = see: skelpy explain any-kind\n\nerror: deep comes back to itself with List[T] as T, longer each time\n --> growing.sky:2:60\n  |\n2 | pure deep[T](x: T, n: Int) -> Int { if n == 0 { 0 } else { deep([x], n - 1) } }\n  |                                                            ^^^^\n  = help: give it T as it is: what grows is a value, such as a List, and not its kind\n  = see: skelpy explain any-kind\n\n2 errors\n"
 
 [[step]]
 run = ["check", "leaks.sky"]

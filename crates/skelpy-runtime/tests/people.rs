@@ -137,8 +137,8 @@ fn a_presence_shows_no_window_of_another_organisation() {
     let carla = world.session("carla", None);
     assert!(world.call("invite", "anna", vec![carla], None).ok());
     assert!(world.go("carla", "Board", Vec::new(), false, Some(companies[0].clone())).expect("the screen"));
-    world.set_local("anna", "typing", Value::text("typed by anna")).expect("typed");
-    world.set_local("anna", "room", Value::text("said by anna")).expect("said");
+    world.set_local("anna", "typing", Value::text("typed by anna"));
+    world.set_local("anna", "room", Value::text("said by anna"));
     let mut seen = |who: &str| world.snapshot(who, true).expect("a snapshot").show();
     let (colleague, stranger) = (seen("carla"), seen("bruno"));
     assert!(colleague.contains("typed by anna") && colleague.contains("said by anna"), "{colleague}");

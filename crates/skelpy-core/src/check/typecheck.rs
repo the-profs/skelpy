@@ -37,7 +37,7 @@ use crate::syntax::ast::{
     self, Action, Aggregate, Base, El, Expr, ExprKind, FUNCTION, Form, ItemKind, KindParam, ModelKind, Param, Part,
     Path, Pattern, SType, Source, Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
 };
-use crate::syntax::show::{show_expr, show_kinds, show_tag, show_type, show_written};
+use crate::syntax::show::{show_expr, show_kinds, show_param, show_tag, show_type, show_written};
 use crate::text::own_name;
 use crate::value::Value;
 use crate::value::number::{DIGITS, NUMBERS, Number, ROUNDINGS, Width, an};
@@ -1267,7 +1267,7 @@ impl<'a> Checker<'a> {
         let prog = self.prog;
         if let Some(message) = prog.message(&of.name) {
             let of = self.behind[&of.name].clone();
-            return message.fields.iter().any(|field| field == name).then(|| self.field_type(&of, name)).flatten();
+            return ast::is_named(&message.fields, name).then(|| self.field_type(&of, name)).flatten();
         }
         let found = prog.record(&of.name)?.fields.iter().find(|field| field.name == name)?;
         Some(self.place_of(of, &found.ty))
@@ -2648,24 +2648,27 @@ impl<'a> Checker<'a> {
         }
     }
 
-    // Whether a call gives as many arguments as it takes; what it gives is read when it does not, and that is said.
-    fn as_many(&mut self, name: &str, takes: usize, args: &[&'a Expr], scope: &mut Scope, span: &Span) -> bool {
-        if args.len() == takes {
+    // Whether a call gives an argument for each parameter it is to fill; what it gives is read when it does not, and
+    // that is said with what it takes.
+    fn as_many(&mut self, name: &str, takes: &[&Param], args: &[&'a Expr], scope: &mut Scope, span: &Span) -> bool {
+        if args.len() == takes.len() {
             return true;
         }
         for arg in args {
             self.ask(arg, &Ty::any());
             self.expr(arg, scope);
         }
-        let word = if takes == 1 { "argument" } else { "arguments" };
-        self.err(span, format!("{name} takes {takes} {word}, found {}", args.len()), None);
+        let word = if takes.len() == 1 { "argument" } else { "arguments" };
+        let params: Vec<String> = takes.iter().map(|param| show_param(param)).collect();
+        let help = format!("{name}({})", params.join(", "));
+        self.err(span, format!("{name} takes {} {word}, found {}", takes.len(), args.len()), Some(help));
         false
     }
 
     fn call_args(&mut self, name: &str, all: &[Param], args: &'a [Expr], scope: &mut Scope, span: &Span) {
         // A secret parameter is given by the server, so a call does not pass it.
         let params: Vec<&Param> = all.iter().filter(|param| !param.secret).collect();
-        if !self.as_many(name, params.len(), &args.iter().collect::<Vec<_>>(), scope, span) {
+        if !self.as_many(name, &params, &args.iter().collect::<Vec<_>>(), scope, span) {
             return;
         }
         let effect = self.prog.effects.contains(name);

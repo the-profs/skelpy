@@ -9,7 +9,8 @@ use super::walk::{
     bound_by, each_ui, free_places, inner_uis, inner_uis_mut, renew, renew_ui, ui_actions, ui_actions_mut, ui_exprs,
     ui_exprs_mut,
 };
-use crate::errors::{CompileError, Result, Span, fail, fail_help};
+use crate::errors::suggest::{Slip, slip};
+use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
     self, Action, Arg, Attr, Expr, ExprKind, Given, Part, Stmt, StmtKind, Ui, UiKind, WidgetOn, WidgetUse,
 };
@@ -76,34 +77,50 @@ fn falls_through(name: &str) -> bool {
     matches!(name, "class" | "style" | "id" | "title" | "role") || named("aria-") || named("data-")
 }
 
-/// The nodes of a screen with each component put in its place, and each widget used.
-///
-/// # Errors
-///
-/// A component that is not one, that holds itself, that nests too deep, or that is not given what it takes.
-pub fn expand_ui(ui: Vec<Ui>, prog: &Program, made: &Made, depth: usize, chain: &[String]) -> Result<Vec<Ui>> {
+/// The nodes of a screen with each component put in its place, and each widget used, but for one that is a mistake,
+/// which is found and left out: a component that is not one, that holds itself, that nests too deep, or that is not given what it takes.
+pub fn expand_ui(
+    ui: Vec<Ui>,
+    prog: &Program,
+    made: &Made,
+    depth: usize,
+    chain: &[String],
+    found: &mut Found,
+) -> Vec<Ui> {
     let mut out = Vec::with_capacity(ui.len());
     for mut node in ui {
         let UiKind::Component { name, .. } = &node.kind else {
             for inner in inner_uis_mut(&mut node) {
-                *inner = expand_ui(std::mem::take(inner), prog, made, depth, chain)?;
+                *inner = expand_ui(std::mem::take(inner), prog, made, depth, chain, found);
             }
             out.push(node);
             continue;
         };
-        if let Some(widget) = prog.widget(name) {
-            out.push(widget_node(widget, node)?);
-            continue;
+        let made = match prog.widget(name) {
+            Some(widget) => widget_node(widget, node),
+            None => component_node(node, prog, made, depth, chain, found),
+        };
+        match made {
+            Ok(node) => out.push(node),
+            Err(err) => found.push(err),
         }
-        out.push(component_node(node, prog, made, depth, chain)?);
     }
-    Ok(out)
+    out
 }
 
-fn component_node(node: Ui, prog: &Program, made: &Made, depth: usize, chain: &[String]) -> Result<Ui> {
+fn component_node(
+    node: Ui,
+    prog: &Program,
+    made: &Made,
+    depth: usize,
+    chain: &[String],
+    found: &mut Found,
+) -> Result<Ui> {
     let span = node.span.clone();
     let UiKind::Component { name, args, attrs, slots } = node.kind else { unreachable!() };
-    let Some(component) = prog.component(&name) else { return fail(&span, format!("unknown component {name}")) };
+    let Some(component) = prog.component(&name) else {
+        return Err(prog.unknown("component", &name, &span, prog.components.keys()));
+    };
     if let Some(at) = chain.iter().position(|one| *one == name) {
         let path: Vec<&str> = chain[at..].iter().map(String::as_str).chain([name.as_str()]).collect();
         return fail_help(
@@ -144,7 +161,7 @@ fn component_node(node: Ui, prog: &Program, made: &Made, depth: usize, chain: &[
     // slot of a Card is two cards, and not a card that holds itself.
     let mut given = Vec::new();
     for slot in slots {
-        given.push((slot.name, expand_ui(slot.children, prog, made, depth, chain)?));
+        given.push((slot.name, expand_ui(slot.children, prog, made, depth, chain, found)));
     }
     let mut body = fill_slots(body, component, &given, &span)?;
     fall_through(&mut body, component, attrs)?;
@@ -162,7 +179,7 @@ fn component_node(node: Ui, prog: &Program, made: &Made, depth: usize, chain: &[
         .collect();
     let mut inner = chain.to_vec();
     inner.push(name);
-    let children = expand_ui(body, prog, made, depth + 1, &inner)?;
+    let children = expand_ui(body, prog, made, depth + 1, &inner, found);
     Ok(Ui { span, kind: UiKind::Given { component: component.name.clone(), props, owns, children } })
 }
 
@@ -179,37 +196,34 @@ fn widget_node(widget: &ast::Widget, node: Ui) -> Result<Ui> {
             format!("<{short} ... />"),
         );
     }
-    let mut props = Vec::new();
+    let mut found = Found::default();
+    let mut props: Vec<Given> = Vec::new();
     let mut on = Vec::new();
+    let given = widget.props.iter().map(|one| format!(":{}", one.name));
+    let takes: Vec<String> = given.chain(widget.events.iter().map(|one| format!("@{}", one.name))).collect();
+    let mut is_slip = false;
     for arg in args {
-        if let Some(action) = arg.action {
-            let name = arg.name.strip_prefix("on_").unwrap_or(&arg.name).to_string();
-            let Some(event) = widget.events.iter().find(|one| one.name == name) else {
-                let help = if widget.events.is_empty() {
-                    "it says its events in its import, on name(...)".to_string()
-                } else {
-                    widget.events.iter().map(|one| format!("@{}", one.name)).collect::<Vec<_>>().join(", ")
-                };
-                return fail_help(&span, format!("{short} has no event {name}"), help);
-            };
-            on.push(WidgetOn { event: name, params: event.params.clone(), action, span: span.clone() });
-            continue;
+        let event = arg.name.strip_prefix("on_").and_then(|name| widget.events.iter().find(|one| one.name == name));
+        let prop = widget.props.iter().find(|one| one.name == arg.name);
+        match (arg, event, prop) {
+            (Arg { action: Some(action), span, .. }, Some(event), _) => {
+                on.push(WidgetOn { event: event.name.clone(), params: event.params.clone(), action, span });
+            }
+            (Arg { expr: Some(expr), .. }, _, Some(prop)) => {
+                props.push(Given { name: prop.name.clone(), expr, ty: prop.ty.clone() });
+            }
+            (arg, ..) => {
+                is_slip = true;
+                found.push(not_taken(short, &arg, &takes));
+            }
         }
-        let Some(prop) = widget.props.iter().find(|one| one.name == arg.name) else {
-            let help = if widget.props.is_empty() {
-                "it says its props in its import".to_string()
-            } else {
-                widget.props.iter().map(|one| format!(":{}", one.name)).collect::<Vec<_>>().join(", ")
-            };
-            return fail_help(&span, format!("{short} takes no {}", arg.name), help);
-        };
-        props.push(Given { name: prop.name.clone(), expr: arg.expr.expect("a prop's value"), ty: prop.ty.clone() });
     }
-    for prop in &widget.props {
+    for prop in widget.props.iter().filter(|_| !is_slip) {
         if prop.ty.name != "Option" && !props.iter().any(|given| given.name == prop.name) {
-            return fail_help(&span, format!("{short} needs {}", prop.name), format!(":{}=\"...\"", prop.name));
+            found.err(&span, format!("{short} needs {}", prop.name), Some(format!(":{}=\"...\"", prop.name)));
         }
     }
+    found.settle()?;
     for attr in &attrs {
         if !falls_through(&attr.name) {
             return fail_help(
@@ -307,7 +321,26 @@ fn fall_through(body: &mut [Ui], component: &ast::Component, attrs: Vec<Attr>) -
     Ok(())
 }
 
+// What a component or a widget is given by a name, as its user writes it, `:order` or `@open`.
+fn written_as(name: &str, is_action: bool) -> String {
+    match name.strip_prefix("on_") {
+        Some(event) if is_action => format!("@{event}"),
+        _ => format!(":{name}"),
+    }
+}
+
+// What it is given that it does not take, with the nearest of what it takes, or else all of it.
+fn not_taken(of: &str, arg: &Arg, takes: &[String]) -> CompileError {
+    let written = written_as(&arg.name, arg.action.is_some());
+    let (sign, name) = written.split_at(1);
+    let near = slip(&arg.span, name, takes.iter().filter_map(|one| one.strip_prefix(sign)));
+    let all = || (!takes.is_empty()).then(|| format!("it is given {}", takes.join(", ")));
+    let what = if sign == "@" { "event" } else { "prop" };
+    Slip { help: near.help.or_else(all), ..near }.told(&arg.span, format!("{of} has no {what} {name}"))
+}
+
 fn bind_component(component: &ast::Component, given: Vec<Arg>, attrs: &[Attr], span: &Span) -> Result<Subst> {
+    let mut found = Found::default();
     // A prop written as a plain attribute, `title="Tonight"` or `title="{n} seats"`, is given that text.
     let mut args = given;
     let written = args.len();
@@ -316,7 +349,8 @@ fn bind_component(component: &ast::Component, given: Vec<Arg>, attrs: &[Attr], s
             continue;
         }
         if args[..written].iter().any(|arg| arg.name == attr.name) {
-            return fail(&attr.span, format!("{} is given twice", attr.name));
+            found.err(&attr.span, format!("{} is given twice", attr.name), None);
+            continue;
         }
         let expr = match attr.parts.as_slice() {
             [Part::Expr(e)] if attr.bound => e.clone(),
@@ -326,36 +360,50 @@ fn bind_component(component: &ast::Component, given: Vec<Arg>, attrs: &[Attr], s
             }
             parts => Expr::new(attr.span.clone(), ExprKind::Interp(parts.to_vec())),
         };
-        args.push(Arg { name: attr.name.clone(), expr: Some(expr), action: None });
+        args.push(Arg { name: attr.name.clone(), expr: Some(expr), action: None, span: attr.span.clone() });
     }
-    for arg in &args {
-        if !arg.name.is_empty() && !component.takes(&arg.name) {
-            let what = match arg.name.strip_prefix("on_") {
-                Some(event) => format!("event @{event}"),
-                None => format!("prop {}", arg.name),
-            };
-            return fail(span, format!("{} has no {what}", component.name));
-        }
+    let takes: Vec<String> =
+        component.params.iter().map(|param| written_as(written_name(&param.name), param.ty.name == "Action")).collect();
+    let mut is_slip = false;
+    for arg in args.iter().filter(|arg| !arg.name.is_empty() && !component.takes(&arg.name)) {
+        is_slip = true;
+        found.push(not_taken(&component.name, arg, &takes));
     }
     let positional: Vec<&Arg> = args.iter().filter(|arg| arg.name.is_empty()).collect();
     let mut subst = Subst::default();
     for (index, param) in component.params.iter().enumerate() {
         let written = written_name(&param.name);
-        let Some(arg) = args.iter().find(|arg| arg.name == written).or_else(|| positional.get(index).copied()) else {
-            return fail(span, format!("missing {}", param.name));
-        };
-        if param.ty.name == "Action" {
-            let Some(action) = &arg.action else { return fail(span, format!("{} expects an action", param.name)) };
-            subst.actions.insert(param.name.clone(), action.clone());
-            continue;
-        }
-        if arg.action.is_some() {
-            return fail(span, format!("{} is not an action", param.name));
-        }
-        let Some(expr) = &arg.expr else { return fail(span, format!("missing {}", param.name)) };
+        let given = args.iter().find(|arg| arg.name == written).or_else(|| positional.get(index).copied());
         // It is of the kind of its prop wherever the component reads it, `[]` or `3` as well.
-        subst.exprs.insert(param.name.clone(), Expr { said: Some(Arc::new(param.ty.clone())), ..expr.clone() });
+        let said = Some(Arc::new(param.ty.clone()));
+        match given.map(|arg| (&arg.span, &arg.expr, &arg.action)) {
+            Some((_, _, Some(action))) if param.ty.name == "Action" => {
+                subst.actions.insert(param.name.clone(), action.clone());
+            }
+            Some((_, Some(expr), _)) if param.ty.name != "Action" => {
+                subst.exprs.insert(param.name.clone(), Expr { said, ..expr.clone() });
+            }
+            Some((at, _, action)) => {
+                let is = if action.is_some() { "is not an action" } else { "is an action" };
+                found.err(
+                    at,
+                    format!("{written} of {} {is}", component.name),
+                    Some(format!("{}=\"...\"", takes[index])),
+                );
+            }
+            None if param.ty.name == "Option" => {
+                let none = Expr::new(span.clone(), ExprKind::None);
+                subst.exprs.insert(param.name.clone(), Expr { said, ..none });
+            }
+            // What it is given by another name may be this one.
+            None if is_slip => {}
+            None => {
+                let help = format!("{}=\"...\"", takes[index]);
+                found.err(span, format!("{} needs {written}", component.name), Some(help));
+            }
+        }
     }
+    found.settle()?;
     Ok(subst)
 }
 

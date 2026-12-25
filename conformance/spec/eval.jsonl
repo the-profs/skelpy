@@ -852,6 +852,7 @@
 {"file":"flows/command/shapes/page/app.sky","shared":"orders","value":"0600000000"}
 {"file":"flows/command/simulate/app.sky","shared":"pools","value":"0600000000"}
 {"file":"flows/command/simulate/app.sky","shared":"claims","value":"0600000000"}
+{"file":"flows/command/surface-told/app.sky","shared":"rooms","value":"0600000000"}
 {"file":"flows/command/table/table.sky","shared":"prices","value":"1a020000000305000000636f636f61029001000000000000030300000074656102fa00000000000000"}
 {"file":"flows/command/table/table.sky","shared":"open","value":"1b010000000303000000746561"}
 {"file":"flows/command/table/table.sky","shared":"said","value":"1a00000000"}

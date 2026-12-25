@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":10,\"col\":6,\"reason\":\"nope is not a purpose\",\"help\":\"purpose nope \\\"what it is for\\\", which the record of processing says\",\"kind\":\"purpose\"},{\"file\":\"app.sky\",\"line\":10,\"col\":6,\"reason\":\"view Mine uses Ticket.note, which is kept for support, and is for nope\",\"help\":\"view Mine(Ticket) for support, if that is what it is for\",\"kind\":\"purpose\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":10,\"col\":6,\"reason\":\"nope is not a purpose\",\"help\":\"purpose nope \\\"what it is for\\\", which the record of processing says\",\"kind\":\"purpose\"},{\"file\":\"app.sky\",\"line\":13,\"col\":3,\"reason\":\"view Mine uses Ticket.note, which is kept for support, and is for nope\",\"help\":\"view Mine(Ticket) for support, if that is what it is for\",\"kind\":\"purpose\"}]}\n"

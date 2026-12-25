@@ -1,0 +1,22 @@
+export record Order {
+  id: Id
+  total: Int
+  tag: Text
+}
+
+shared orders: List[Order] = []
+
+export view Short(Order) {
+  allow anyone
+  id
+  total
+  tag
+}
+
+export flow open(orders, which: Text) as Short limit 20 where tag == which sort total
+
+export effect add(total: Int) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total, tag: "" }
+}

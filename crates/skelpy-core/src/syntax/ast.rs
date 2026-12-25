@@ -1191,13 +1191,19 @@ pub struct WidgetEvent {
     pub span: Span,
 }
 
-/// A name and its place, where a declaration only names something: `retired`, `locks`.
+/// A name and its place, where a declaration only names something: `retired`, `locks`, the fields a view shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
     /// The name.
     pub name: String,
     /// Where.
     pub span: Span,
+}
+
+/// Whether a name is one of those said.
+#[must_use]
+pub fn is_named(all: &[Named], name: &str) -> bool {
+    all.iter().any(|one| one.name == name)
 }
 
 /// Where an effect runs among the organisations.
@@ -1526,7 +1532,7 @@ pub struct View {
     /// The kind of its record, `Order` or `Page[Order]`.
     pub of: SType,
     /// Its fields.
-    pub fields: Vec<String>,
+    pub fields: Vec<Named>,
     /// Fields read from a replica.
     pub lookups: Vec<Lookup>,
     /// Fields that reach one person's window.
@@ -1545,7 +1551,7 @@ pub struct Message {
     /// The kind of its record, `Order` or `Page[Order]`.
     pub of: SType,
     /// Its fields.
-    pub fields: Vec<String>,
+    pub fields: Vec<Named>,
     /// Who may read it.
     pub allow: Option<Expr>,
     /// What it uses a person's data for.
@@ -1661,7 +1667,7 @@ pub struct Flow {
     /// The rows it keeps.
     pub where_: Option<Expr>,
     /// The field it orders by.
-    pub sort: Option<String>,
+    pub sort: Option<Named>,
     /// From the largest.
     pub desc: bool,
 }
@@ -2030,6 +2036,8 @@ pub struct Arg {
     pub expr: Option<Expr>,
     /// An action.
     pub action: Option<Action>,
+    /// Where it is given.
+    pub span: Span,
 }
 
 /// What a component is given for a slot.

@@ -9,7 +9,7 @@ use skelpy_core::check::names::declared_name;
 use skelpy_core::check::types::is_kind;
 use skelpy_core::syntax::ast::{Field, Item, ItemKind, KindParam, Named, Param, SType, Signature as Asked, Tag};
 use skelpy_core::syntax::parser::item_kind;
-use skelpy_core::syntax::show::{show_asked, show_param, show_signature, show_tag, show_type};
+use skelpy_core::syntax::show::{show_asked, show_names, show_param, show_signature, show_tag, show_type};
 use skelpy_core::text::own_name;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -229,9 +229,9 @@ impl Written<'_> {
                 let pures: Vec<String> = one.pures.iter().map(|pure| self.asked(pure)).collect();
                 format!("interface {name} {{ {} }}", pures.join(", "))
             }
-            ItemKind::View(view) => format!("view {name}({}) {{ {} }}", self.ty(&view.of), view.fields.join(", ")),
+            ItemKind::View(view) => format!("view {name}({}) {{ {} }}", self.ty(&view.of), show_names(&view.fields)),
             ItemKind::Message(message) => {
-                format!("message {name}({}) {{ {} }}", self.ty(&message.of), message.fields.join(", "))
+                format!("message {name}({}) {{ {} }}", self.ty(&message.of), show_names(&message.fields))
             }
             other => unreachable!("a package exports no {}", item_kind(other)),
         }

@@ -10,7 +10,7 @@ stdout = "Effects\n- add_item(title: Text, qty: Int)\n  allowed when: anyone\n  
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Items, at /, open to anyone\n\nReads\n- refusal: on the server, of kind Int; the window receives it whole, kept current, which nothing changes\n- title: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n- qty: in the window, of kind Int, which the server holds while the window is open, and no other window receives\n\nCalls\n- nothing\n"
+stdout = "Screen Items, at /, open to anyone\n\nReads\n- refusal: on the server, of kind Int; the window receives it whole, kept current, which nothing changes\n- title: in the window, of kind Text, which the server is told only when the window connects again, and no other window receives\n- qty: in the window, of kind Int, which the server is told only when the window connects again, and no other window receives\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

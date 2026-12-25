@@ -10,7 +10,7 @@ stdout = "Effects\n- note(day: Int)\n  allowed when: anyone\n  run by: screen Ho
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Home, at /, open to anyone\n\nReads\n- all_points: rows of points through view PointRow: id, day, sold; open to anyone; every row, at most 50, kept current\n- picked: in the window, of kind Int, which the server holds while the window is open, and no other window receives\n\nCalls\n- note(day: Int), allowed to anyone\n  changes nothing\n"
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- all_points: rows of points through view PointRow: id, day, sold; open to anyone; every row, at most 50, kept current\n- picked: in the window, of kind Int, which the server is told only when the window connects again, and no other window receives\n\nCalls\n- note(day: Int), allowed to anyone\n  changes nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

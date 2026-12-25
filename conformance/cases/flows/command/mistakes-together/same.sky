@@ -1,0 +1,14 @@
+shared open = false
+shared n = 0
+
+effect close(of: Int) {
+  allow anyone
+  if of = 3 {
+    open <- false
+  }
+}
+
+record Order { id: Id, total: Int }
+shared orders: List[Order] = []
+view Short(Order) { allow anyone  id  total }
+flow dear(orders) as Short limit 20 sort by total desc

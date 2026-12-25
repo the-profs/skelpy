@@ -188,11 +188,11 @@ pub fn check_purposes(prog: &mut Program) -> Result<()> {
             }
             _ => {}
         };
-        for (user, span) in &users {
+        for (user, _) in &users {
             match user {
                 User::View(ast::View { of, fields, .. }) | User::Message(ast::Message { of, fields, .. }) => {
                     for field in fields {
-                        use_field(&mut found, *user, Some(&of.name), field, span);
+                        use_field(&mut found, *user, Some(&of.name), &field.name, &field.span);
                     }
                 }
                 User::Pure(pure) => walk_expr(&pure.body, &mut |e| exprs(&mut found, *user, e)),

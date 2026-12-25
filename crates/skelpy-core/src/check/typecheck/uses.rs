@@ -380,7 +380,7 @@ impl<'a> Checker<'a> {
         let ret = self.with_kinds(&pure.kinds, |checker| checker.taken(&pure.ret));
         // What a method is asked of is no argument of it.
         let own = usize::from(read.is_some());
-        if !self.as_many(name, pure.params.len() - own, &args[own..], scope, span) {
+        if !self.as_many(name, &pure.params[own..].iter().collect::<Vec<_>>(), &args[own..], scope, span) {
             return Given::open(&pure.kinds).put(&ret, &Ty::any());
         }
         let places = args.iter().zip(&pure.params);

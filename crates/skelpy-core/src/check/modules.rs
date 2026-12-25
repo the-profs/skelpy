@@ -13,7 +13,7 @@ use super::walk::{
     stmt_exprs_mut, ui_actions_mut, ui_exprs_mut,
 };
 use crate::errors::suggest::slip;
-use crate::errors::{CompileError, Found, Replace, Result, Span, Unused};
+use crate::errors::{CompileError, Replace, Span, Unused};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
     self, Action, Alias, Base, Expr, ExprKind, FUNCTION, Item, ItemKind, KindParam, Lambda, Param, Pattern, SELF,
@@ -302,6 +302,8 @@ pub struct Linked {
     pub brought: HashMap<Option<String>, Brought>,
     /// The imports that nothing in their file uses: each a mistake, which hides none of what the program says.
     pub unused: Vec<Unused>,
+    /// The mistakes of its names, each left as it is written where nothing says what it is.
+    pub wrong: Vec<CompileError>,
 }
 
 /// What a file brings by its imports, as it writes it.
@@ -319,7 +321,8 @@ pub struct Brought {
 ///
 /// Every mistake of the names of the files: one alone, or all of them.
 #[allow(clippy::too_many_lines)]
-pub fn link_modules(mut units: Vec<Unit>) -> Result<Linked> {
+#[must_use]
+pub fn link_modules(mut units: Vec<Unit>) -> Linked {
     // A local declared again takes a name of its own before any name is read. The names of the program's file are those
     // of the whole program, and a module that declares one of them inside does not mean it.
     let declares =
@@ -745,13 +748,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Linked> {
             }
         }
     }
-    if linker.errors.is_empty() {
-        return Ok(Linked { items: out, seen, brought, unused: linker.unused });
-    }
-    let mut found = Found::default();
-    linker.errors.into_iter().for_each(|err| found.push(err));
-    found.unused(linker.unused);
-    Err(found.settle().expect_err("a mistake"))
+    Linked { items: out, seen, brought, unused: linker.unused, wrong: linker.errors }
 }
 
 // An interface that a file sees: the name the file has for it, and the pures it asks for, which the file calls on the

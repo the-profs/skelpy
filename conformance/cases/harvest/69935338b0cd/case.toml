@@ -10,7 +10,7 @@ stdout = "Effects\n\nState\n- orders: List[Order]\n  changed by: nothing\n  show
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- found: rows of orders through view Register: id, customer, total; open to anyone; rows where customer == q, at most 10, kept current\n- rows: rows of orders through view Register: id, customer, total; open to anyone; rows where owner == caller, at most 2, kept current\n- costly: rows of orders through view Register: id, customer, total; open to anyone; rows where total < 200 eur, at most 5, kept current\n- q: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n\nCalls\n- nothing\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- found: rows of orders through view Register: id, customer, total; open to anyone; rows where customer == q, at most 10, kept current\n- rows: rows of orders through view Register: id, customer, total; open to anyone; rows where owner == caller, at most 2, kept current\n- costly: rows of orders through view Register: id, customer, total; open to anyone; rows where total < 200 eur, at most 5, kept current\n- q: in the window, of kind Text, which the server is told as it changes, and no other window receives\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

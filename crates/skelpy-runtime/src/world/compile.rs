@@ -389,7 +389,11 @@ impl Compiled {
             });
             compiled.messages.insert(
                 name.to_string(),
-                MessageCode { of: message.of.name.clone(), fields: message.fields.clone(), allow },
+                MessageCode {
+                    of: message.of.name.clone(),
+                    fields: message.fields.iter().map(|field| field.name.clone()).collect(),
+                    allow,
+                },
             );
         }
         compiled.migrates = migrates_of(prog, &mut compiled.code);

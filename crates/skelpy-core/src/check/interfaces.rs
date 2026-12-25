@@ -7,7 +7,7 @@ use super::library::kinds_with;
 use super::program::Program;
 use super::schema::same_kind;
 use super::types::{Ask, Ty, TyKind, is_kind};
-use crate::errors::suggest::slip;
+use crate::errors::suggest::{Slip, slip};
 use crate::errors::{CompileError, Found, Result, Span};
 use crate::hash::sha256_hex;
 use crate::ordered::Ordered;
@@ -256,11 +256,9 @@ fn asked_for(all: &Interfaces, kind: &KindParam, at: usize, found: &mut Found) {
 
 fn unknown(all: &Interfaces, name: &str, span: &Span, found: &mut Found) {
     let near = slip(span, name, all.all.keys().chain(Ask::ALL.map(Ask::name)));
-    let mut err = CompileError::new(span.clone(), format!("unknown interface {name}"));
     let one = || format!("interface {} {{ pure area(self) -> Float }}, in this file or imported", own_name(name));
-    err.help = Some(near.help.unwrap_or_else(one));
-    err.replace = near.replace;
-    found.push(err);
+    let help = Some(near.help.unwrap_or_else(one));
+    found.push(Slip { help, ..near }.told(span, format!("unknown interface {name}")));
 }
 
 // A pure that an interface asks for, given a value of any kind that has it. Nothing runs it, as each call of it is one

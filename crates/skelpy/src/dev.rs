@@ -2,7 +2,7 @@
 
 use crate::End;
 use crate::args::{Kind, Parsed, Usage, flag_value};
-use crate::check::{Wrong, compiled_from, entry_given, folder_of};
+use crate::check::{Wrong, as_written, entry_given, folder_of};
 use crate::operate::OPENS;
 use crate::site::refused;
 use crate::watch::{Seen, Watched};
@@ -32,10 +32,11 @@ pub fn run(args: &Parsed) -> End {
         Err(usage) => return End::Usage(usage),
     };
     let tree = Watched::new(&folder_of(&file));
-    let prog = match compiled_from(&tree, &file, false) {
-        Ok(prog) => Arc::new(prog),
+    let (prog, unused) = match as_written(&tree, &file) {
+        Ok((prog, unused)) => (Arc::new(prog), unused),
         Err(wrong) => return wrong.ends(),
     };
+    say_unused(unused);
     // The program's own look, which the server reads as it is served.
     let _ = tree.read(LOOK);
     let log = format!("{file}.log");
@@ -119,6 +120,13 @@ struct Watch {
     open: Open,
 }
 
+// The imports that nothing uses yet, which the program runs with: `check` and `build` refuse them.
+fn say_unused(unused: Option<String>) {
+    if let Some(said) = unused {
+        eprintln!("{said}\nskelpy dev: the program runs with this, and skelpy build refuses it");
+    }
+}
+
 // How often the files are looked at, and how long a change is left to settle, as an editor that saves many files or a
 // tool that writes them one after another.
 const LOOKED_EVERY: Duration = Duration::from_millis(200);
@@ -141,11 +149,12 @@ impl Watch {
                 continue;
             }
             let tree = Watched::new(&folder_of(&self.file));
-            let made = compiled_from(&tree, &self.file, false);
+            let made = as_written(&tree, &self.file);
             let _ = tree.read(LOOK);
             self.seen = tree.seen();
-            let made = made.map(Arc::new).map_err(Wrong::said);
-            let done = made.and_then(|prog| {
+            let done = made.map_err(Wrong::said).and_then(|(prog, unused)| {
+                let prog = Arc::new(prog);
+                say_unused(unused);
                 if runs.same_but(&self.seen, &look) {
                     return Ok(None);
                 }

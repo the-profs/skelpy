@@ -10,7 +10,7 @@ stdout = "Effects\n- set_price(p: Int)\n  allowed when: caller == operator\n  ru
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- stock: on the server, of kind Int; the window receives it whole, kept current, changed by buy\n- q: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n- cursor: presence, of kind Int, which the other windows on this screen see\n\nCalls\n- nothing\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- stock: on the server, of kind Int; the window receives it whole, kept current, changed by buy\n- q: in the window, of kind Text, which the server is told only when the window connects again, and no other window receives\n- cursor: presence, of kind Int, which the other windows on this screen see\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

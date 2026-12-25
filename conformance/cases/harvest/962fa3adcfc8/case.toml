@@ -10,7 +10,7 @@ stdout = "Effects\n- open_room(title: Text, seats: Int)\n  allowed when: anyone\
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Rooms, at /, open to anyone\n\nReads\n- title: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n- seats: in the window, of kind Int, which the server holds while the window is open, and no other window receives\n- refusal open_room: why the server refused the last call of open_room\n\nCalls\n- open_room(title: Text, seats: Int), allowed to anyone\n  changes nothing\n"
+stdout = "Screen Rooms, at /, open to anyone\n\nReads\n- title: in the window, of kind Text, which the server is told only when the window connects again, and no other window receives\n- seats: in the window, of kind Int, which the server is told only when the window connects again, and no other window receives\n- refusal open_room: why the server refused the last call of open_room\n\nCalls\n- open_room(title: Text, seats: Int), allowed to anyone\n  changes nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

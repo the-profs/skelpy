@@ -24,7 +24,7 @@ pub fn check_reads(prog: &Program, effect: &ast::Effect) -> Result<()> {
     let replica = |name: &str| prog.shared_of(name).is_some_and(|shared| shared.replica_of.is_some());
     for read in &effect.reads {
         let Some(shared) = prog.shared_of(&read.name) else {
-            return Err(prog.unknown_shared(&read.name, &read.span));
+            return Err(prog.unknown("shared", &read.name, &read.span, prog.shared.keys()));
         };
         if shared.replica_of.is_none() {
             return fail_help(
@@ -396,7 +396,7 @@ pub fn check_lookups(prog: &Program, view: &ast::View) -> Result<()> {
     for lookup in &view.lookups {
         let span = &lookup.span;
         let Some(shared) = prog.shared_of(&lookup.replica) else {
-            return Err(prog.unknown_shared(&lookup.replica, span));
+            return Err(prog.unknown("shared", &lookup.replica, span, prog.shared.keys()));
         };
         let Some(source) = &shared.replica_of else {
             return fail_help(
@@ -415,9 +415,9 @@ pub fn check_lookups(prog: &Program, view: &ast::View) -> Result<()> {
             );
         }
         let Some(key) = record.fields.iter().find(|field| field.name == lookup.key) else {
-            return fail(span, format!("{} is not a field of {}", lookup.key, record.name));
+            return Err(prog.not_a_field(&lookup.key, record, span));
         };
-        if !view.fields.contains(&lookup.key) {
+        if !ast::is_named(&view.fields, &lookup.key) {
             return fail_help(
                 span,
                 format!(
@@ -451,13 +451,13 @@ pub fn check_lookups(prog: &Program, view: &ast::View) -> Result<()> {
                 format!("shared {source}: List[Row] = []"),
             );
         };
-        let Some(found) = prog.record(rows).expect("a record").fields.iter().find(|field| field.name == lookup.field)
-        else {
-            return fail(span, format!("{} is not a field of {rows}", lookup.field));
+        let copied = prog.record(rows).expect("a record");
+        let Some(found) = copied.fields.iter().find(|field| field.name == lookup.field) else {
+            return Err(prog.not_a_field(&lookup.field, copied, span));
         };
         let open = prog.views.keys().map(|name| prog.view(name).expect("a view")).any(|other| {
             other.of.name == *rows
-                && other.fields.contains(&lookup.field)
+                && ast::is_named(&other.fields, &lookup.field)
                 && matches!(other.allow.as_ref().map(|allow| &allow.kind), Some(ExprKind::Name(n)) if n == "anyone")
         });
         if found.personal.is_some() || !open {

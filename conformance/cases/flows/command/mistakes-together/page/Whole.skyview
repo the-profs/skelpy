@@ -1,0 +1,13 @@
+<skelpy setup screen>
+  import app { open }
+  local n = 0
+</skelpy>
+
+<template>
+  <main>
+    <h1>Orders</h1>
+    <Card s-for="o in open('a') key o.id" :order="o" @open="n = 1" />
+    <Card s-for="o in open('b') key o.id" :order="o" @open="n = 1" note="{n} times" />
+    <Card s-for="o in open('c') key o.id" :order="o" @open="n = 1" :note="'once'" />
+  </main>
+</template>

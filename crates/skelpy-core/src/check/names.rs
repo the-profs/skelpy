@@ -280,17 +280,14 @@ fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
                 once(&fields, "field", &format!(" of {}", record.name))?;
             }
             ItemKind::View(view) => {
-                let shown: Vec<(&str, &Span)> = view
-                    .fields
-                    .iter()
-                    .map(String::as_str)
-                    .chain(view.lookups.iter().map(|lookup| lookup.name.as_str()))
-                    .map(|name| (name, &item.span))
-                    .collect();
+                let read = view.lookups.iter().map(|lookup| (lookup.name.as_str(), &lookup.span));
+                let shown: Vec<(&str, &Span)> =
+                    view.fields.iter().map(|field| (field.name.as_str(), &field.span)).chain(read).collect();
                 once(&shown, "field", &format!(" of {}", view.name))?;
             }
             ItemKind::Message(message) => {
-                let shown: Vec<(&str, &Span)> = message.fields.iter().map(|name| (name.as_str(), &item.span)).collect();
+                let shown: Vec<(&str, &Span)> =
+                    message.fields.iter().map(|field| (field.name.as_str(), &field.span)).collect();
                 once(&shown, "field", &format!(" of {}", message.name))?;
             }
             _ => {}

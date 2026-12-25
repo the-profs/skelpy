@@ -37,7 +37,7 @@ pub fn check_migrates(prog: &mut Program) -> Result<()> {
     }
     for (name, mut steps) in by_record {
         if !prog.records.contains(&name) {
-            return fail(prog.span(steps[0]), format!("unknown record {name}"));
+            return Err(prog.unknown("record", &name, prog.span(steps[0]), prog.records.keys()));
         }
         let step_of = |at: usize| match &prog.items[at].kind {
             ItemKind::Migrate(step) => (step.from, step.to),

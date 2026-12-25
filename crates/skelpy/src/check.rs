@@ -9,7 +9,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::errors::diagnostics::diagnostics;
 use skelpy_core::errors::render::{COMMAND, render_errors};
 use skelpy_core::package::manifest::FRONT;
-use skelpy_core::package::read::{Reading, files_of, manifest_in, read_units, resolve_program};
+use skelpy_core::package::read::{Reading, files_of, manifest_in, read_units, resolve_as_written, resolve_program};
 use skelpy_core::package::{Failure, Tree};
 use skelpy_core::syntax::ast::{Secret, Source};
 use skelpy_core::syntax::lexer::read_source;
@@ -156,11 +156,16 @@ pub fn read_from(
     file: &str,
     tests: bool,
 ) -> Result<(String, Result<Program, Failure>, Reading), String> {
-    let entry = Path::new(file).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let Some(text) = tree.read(&entry)? else { return Err(format!("no file {file}")) };
-    let source = read_source(&text);
+    let (source, entry) = entry_in(tree, file)?;
     let (result, reading) = resolve_program(&source, tree, &entry, tests);
     Ok((source, result, reading))
+}
+
+// The text of a program's file, and its name in its folder.
+fn entry_in(tree: &dyn Tree, file: &str) -> Result<(String, String), String> {
+    let entry = Path::new(file).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let Some(text) = tree.read(&entry)? else { return Err(format!("no file {file}")) };
+    Ok((read_source(&text), entry))
 }
 
 /// The lines of a file of the program by the name its places carry, the entry's for none.
@@ -177,7 +182,8 @@ pub fn lines_of<'a>(source: &'a str, reading: &'a Reading) -> impl Fn(Option<&st
 /// The program of a file, checked, as every command that loads one reads it: a mistake in it is shown with its line,
 /// and the command ends. With `tests`, its tests are read with it.
 pub fn compiled(file: &str, tests: bool) -> Result<Program, End> {
-    compiled_from(&DiskTree::new(folder_of(file)), file, tests).map_err(Wrong::ends)
+    let (source, result, reading) = read_program(file, tests).map_err(End::Failed)?;
+    result.map_err(|failure| Wrong::of(failure, file, &source, &reading).ends())
 }
 
 /// Why a program does not run: its mistakes, each shown with its line, or a file that could not be read.
@@ -189,6 +195,13 @@ pub enum Wrong {
 }
 
 impl Wrong {
+    fn of(failure: Failure, file: &str, source: &str, reading: &Reading) -> Wrong {
+        match failure {
+            Failure::Said(why) => Wrong::Unread(why),
+            Failure::Mistake(err) => Wrong::Mistakes(render_errors(&err, file, &lines_of(source, reading), &COMMAND)),
+        }
+    }
+
     /// Said on the terminal, as the end of a command.
     pub fn ends(self) -> End {
         match self {
@@ -208,13 +221,13 @@ impl Wrong {
     }
 }
 
-/// The program of a file, checked, its files read from a tree of its folder.
-pub fn compiled_from(tree: &dyn Tree, file: &str, tests: bool) -> Result<Program, Wrong> {
-    let (source, result, reading) = read_from(tree, file, tests).map_err(Wrong::Unread)?;
-    result.map_err(|failure| match failure {
-        Failure::Said(why) => Wrong::Unread(why),
-        Failure::Mistake(err) => Wrong::Mistakes(render_errors(&err, file, &lines_of(&source, &reading), &COMMAND)),
-    })
+/// The program of a file as `skelpy dev` runs it, its files read from a tree of its folder: with what is said of its
+/// imports that nothing uses, which do not stop a program that is being written.
+pub fn as_written(tree: &dyn Tree, file: &str) -> Result<(Program, Option<String>), Wrong> {
+    let (source, entry) = entry_in(tree, file).map_err(Wrong::Unread)?;
+    let (result, reading) = resolve_as_written(&source, tree, &entry, false);
+    let (prog, unused) = result.map_err(|failure| Wrong::of(failure, file, &source, &reading))?;
+    Ok((prog, unused.map(|unused| render_errors(&unused, file, &lines_of(&source, &reading), &COMMAND))))
 }
 
 /// Runs `skelpy check`.

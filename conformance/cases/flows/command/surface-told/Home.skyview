@@ -1,0 +1,30 @@
+<skelpy setup screen home>
+  import app { all, named, open_room }
+  texts "i18n/it.json", "i18n/en.json"
+  local search = ""
+  local least = 0
+  local language = "it"
+  local opening = false
+  local title = ""
+  local seats = 1
+  presence typing = false
+</skelpy>
+
+<template>
+  <main>
+    <h1>{t.title}</h1>
+    <p>{count(all) { r in r.seats >= least }} {typing}</p>
+    <label>Search <input s-model="search" /></label>
+    <label>Least <input type="number" s-model="least" /></label>
+    <select s-model="language" aria-label="Language"><option value="it">it</option><option value="en">en</option></select>
+    <p s-for="r in named(search) key r.id">{r.title}</p>
+    <button @click="opening = true">Open</button>
+    <dialog s-if="opening" aria-label="Open a room">
+      <form s-form @submit="open_room(title, seats)">
+        <label>Title <input s-model="title" @input="typing = true" /></label>
+        <label>Seats <input type="number" s-model="seats" /></label>
+        <button>Save</button>
+      </form>
+    </dialog>
+  </main>
+</template>

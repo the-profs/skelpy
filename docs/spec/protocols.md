@@ -110,7 +110,7 @@ no longer.
 | `back` | | To go back |
 | `scroll` | `at`, `flow`, `offset`, `turn` | The rows of a flow from this place, by the name it holds them by; the patch that answers says the `turn` |
 | `call` | `name`, `args`, `id`, `field`, `gen` | To call an effect; `id` is the window's own for the call, which the server keeps so that a call sent again is answered once; `field` and `gen`, of an input that calls as it is typed, the input and the turn of what was typed |
-| `assign` | `at`, `name`, `value`, `turn`, `gen` | To set a value its screen keeps, a `local` or a `presence`; `turn` counts the values the window set, and the next frame it is sent says it, `set` |
+| `assign` | `at`, `name`, `value` | To set a value its screen keeps that the server reads, one of `tells` |
 | `audit` | `lines` | Under `skelpy dev`, what the window found wrong with its page |
 
 `hello` is the first a window says on a socket, and once more after `again`: until it does it is sent nothing of its
@@ -119,7 +119,9 @@ run, and what the window holds besides is not known: it says none of it. A windo
 says so, and is answered as any other, and is then sent nothing until its `resume`. After a `hello` it sends again each
 `scroll` and each `call` that was not answered.
 
-Of the calls of an input that calls as it is typed, the server runs only the last, once the typing pauses, 40 ms and 350 under `--slow`, and answers an earlier one, and one an `assign` with a later `gen` made stale, as done without running it. A `scroll` and an `assign` say in `at` the address the window was at, the `path` it was last sent, and one from another place than the window is at now is let go of, since the server sent it on meanwhile. A value a window sets that its screen does not keep, or not of its kind, closes it with 1003.
+Of the calls of an input that calls as it is typed, the server runs only the last, once the typing pauses, 40 ms and 350 under `--slow`, and answers an earlier one as done without running it. A `scroll` and an `assign` say in `at` the address the window was at, the `path` it was last sent, and one from another place than the window is at now is let go of, since the server sent it on meanwhile. A value a window sets that its screen does not keep, or not of its kind, closes it with 1003.
+
+A value of `keeps` is the window's, and changes there: the server is told it as it changes only when it reads it, and else once, in the `kept` of a `hello`. A `call`, a `go`, a `visit`, a `back`, and an `assign` say in `set` how many values the window set by then, when it set one since it last said, and in `untold` the names of those the server is not told: what the program set of them before is older, and is let go of when the window was not sent it yet. The next frame the window is sent says that `set`, and until one does, what a frame says of a value the window set is older than what the window holds.
 
 ### What a window is sent
 
@@ -133,14 +135,14 @@ Of the calls of an input that calls as it is typed, the server runs only the las
 | `again` | | Under `skelpy dev`, the program was swapped: it says `hello` again, as on a new socket, and what it sent before is not read |
 | `mistake` | `said` | Under `skelpy dev`, what is wrong with the program as it is written now, or nothing once it is mended |
 
-A `snap` and a `patch` say `screen`, its name; `seq`, the commit the window is brought up to; `set`, the turn of the last value it set
-that was taken, when one was since the frame before; under `skelpy dev`, `bytes`, the size of the last commit's patch,
+A `snap` and a `patch` say `screen`, its name; `seq`, the commit the window is brought up to; `set`, the last
+the window said, when it did since the frame before; under `skelpy dev`, `bytes`, the size of the last commit's patch,
 `slow`, whether the server is `--slow`, and `fields`, `flows`, and `effects`, what the last commit changed and which
 effect made it; `scrolls`, where the rows start of each flow the window moved, and `starts`, of a flow `from end` it did not,
 which a `patch` says of those the window was sent rows of since its `hello`, any other starting where it did;
 `own`, of each `presence` that reads true since another window's is, what this one holds; `open`, the effects whose messages this person sent are not all delivered yet; `forgotten`, whether
 its person is; and `texts`, the texts of its language, with `language`, its tag, when they are new to it: each `t:<set>:<key>` a list of texts and of the places of arguments, or, of a text counted by one, `{by, language, forms}`, the place of the argument, the language whose rule chooses the form, and the list of each form. A `snap` adds `path`, the window's
-address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads, when it reads any; `keeps`, the names of its `local`s and `presence`s; `ui`, the screen's nodes; `pures`, the pures
+address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads, when it reads any; `keeps`, the names of its `local`s and `presence`s; `tells`, those of them the server reads, each `presence` and each `local` that the arguments of a flow, a total, the language of the texts, or `back` read; when the window is where it was, `env` leaves out the others of `keeps`, which stay as the window holds them, but for one the program set since; `ui`, the screen's nodes; `pures`, the pures
 the screen runs; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
 `skelpy dev`, the effect and who called it, with each value before and after. Of a flow, `changed` says the rows whole
 when the server has sent the window none of it since its `hello`, and else what changed of them, `{k: "delta", drop, upsert, place?, at?,

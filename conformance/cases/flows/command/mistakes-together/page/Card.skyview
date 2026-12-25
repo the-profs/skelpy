@@ -1,0 +1,8 @@
+<skelpy setup>
+  import app
+  props(order: app.Short, note: Option[Text], on_open: Action)
+</skelpy>
+
+<template>
+  <button @click="on_open">{order.total} <b s-if="note is some(said)">{said}</b></button>
+</template>

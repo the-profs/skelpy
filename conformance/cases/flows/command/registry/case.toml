@@ -45,7 +45,7 @@ run = ["check","app.sky"]
 cwd = "app"
 env = { SKELPY_REGISTRY = "../store" }
 exit = 1
-stderr = "error: tax.tax takes 2 arguments, found 1\n --> app.sky:7:10\n  |\n7 |   due <- tax(n)\n  |          ^^^\n  = see: skelpy explain arguments\n"
+stderr = "error: tax.tax takes 2 arguments, found 1\n --> app.sky:7:10\n  |\n7 |   due <- tax(n)\n  |          ^^^\n  = help: tax.tax(n: Int, rate: Int)\n  = see: skelpy explain arguments\n"
 
 [[step]]
 run = ["add","tax@1.0.0"]

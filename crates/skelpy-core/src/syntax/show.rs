@@ -3,8 +3,8 @@
 //! operation, so what is shown reads as it is evaluated.
 
 use super::ast::{
-    After, CallRef, Case, Else, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Param, Part, Path, Pattern, SType, Shape,
-    ShapeKind, Signature, Step, Stmt, StmtKind, TUPLE, Tag, Unop, Wait, copied_from,
+    After, CallRef, Case, Else, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Named, Param, Part, Path, Pattern, SType,
+    Shape, ShapeKind, Signature, Step, Stmt, StmtKind, TUPLE, Tag, Unop, Wait, copied_from,
 };
 use super::lexer::prec;
 use crate::bounds::whole_ms;
@@ -723,6 +723,12 @@ pub fn show_type(ty: &SType) -> String {
     }
     let args = ty.args.iter().map(show_type).collect::<Vec<_>>().join(", ");
     if ty.name == TUPLE { format!("({args})") } else { format!("{}[{args}]", ty.name) }
+}
+
+/// Names as a list says them, `id, total`.
+#[must_use]
+pub fn show_names(all: &[Named]) -> String {
+    all.iter().map(|one| one.name.as_str()).collect::<Vec<_>>().join(", ")
 }
 
 /// The kinds a declaration takes, by their names, after its own, `[T]`; nothing of one that takes none.

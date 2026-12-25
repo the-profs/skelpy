@@ -1,6 +1,6 @@
 //! The name a person probably meant, out of the names the program has.
 
-use super::{Replace, Span};
+use super::{CompileError, Replace, Span};
 use crate::syntax::show::written_name;
 
 // Edits to turn one word into the other, where two letters swapped count as one slip.
@@ -86,6 +86,14 @@ pub struct Slip {
     pub help: Option<String>,
     /// The edit.
     pub replace: Vec<Replace>,
+}
+
+impl Slip {
+    /// The mistake that a word is, with what the slip says of it.
+    #[must_use]
+    pub fn told(self, span: &Span, reason: impl Into<String>) -> CompileError {
+        CompileError { help: self.help, replace: self.replace, ..CompileError::new(span.clone(), reason) }
+    }
 }
 
 // Whether a word is a name with one slip, or with two in one place of it. Letters that differ here and there are another

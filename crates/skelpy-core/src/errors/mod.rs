@@ -192,6 +192,29 @@ impl Found {
         }
     }
 
+    /// What a pass finds of a program that has mistakes already, of an earlier pass: those that stand on their own, and
+    /// not one on the line of another, nor what may be so only because of one, a kind that nothing says, a purpose
+    /// that nothing is kept for, or a name that was told of.
+    pub fn beside(&mut self, found: Result<()>) {
+        let Err(err) = found else { return };
+        if self.0.is_empty() {
+            return self.push(err);
+        }
+        let place = |err: &CompileError| (err.span.file().map(str::to_string), err.span.line);
+        let places: Vec<_> = self.0.iter().map(place).collect();
+        let is_told = |name: &str| self.0.iter().any(|err| err.reason.split(' ').any(|word| word == name));
+        let is_own = |err: &CompileError| {
+            let may_follow = match kinds::kind_of(&err.reason) {
+                Some("kind-unknown" | "purpose") => true,
+                Some("unknown-name") => err.reason.rsplit(' ').next().is_some_and(is_told),
+                _ => false,
+            };
+            !may_follow && !places.contains(&place(err))
+        };
+        let own: Vec<CompileError> = err.into_each().into_iter().filter(is_own).collect();
+        self.0.extend(own);
+    }
+
     /// The imports that nothing uses, beside what else is found: not one that is a mistake itself, nor one whose name
     /// another mistake is a slip of, which is used there. The edit that takes one away is sure only in a file with no
     /// other mistake.

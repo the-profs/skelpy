@@ -1,0 +1,21 @@
+<skelpy setup screen home>
+  import app { open }
+  import widget Chart from "chart.js" { points: Int  title: Option[Text]  on pick(day: Int) }
+  local n = 0
+</skelpy>
+
+<template>
+  <main>
+    <h1>Orders</h1>
+    <Card s-for="o in open key o.id" :order="o" @open="n = 1" />
+    <Card s-for="o in open('a') key o.id"
+      :ordr="o" @opn="n = 1" />
+    <Card s-for="o in open('a') key o.id" :order="o" @open="n = 1" :colour="3" />
+    <Card s-for="o in open('a') key o.id" @open="n = 1" />
+    <Card s-for="o in open('a') key o.id" :order="o" :on_open="3" />
+    <Crd />
+    <b s-for="o in opn('a') key o.id">{o.id}</b>
+    <Chart :point="3" @pick="n = day" />
+    <Chart @pick="n = day" />
+  </main>
+</template>

@@ -10,6 +10,7 @@ use skelpy_core::check::draws::{Around, Draw, Draws};
 use skelpy_core::check::given::Said;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::pure::read_by_pures;
+use skelpy_core::check::told;
 use skelpy_core::check::walk::{free_names, walk_ui};
 use skelpy_core::eval::code::Code;
 use skelpy_core::eval::machine::Machine;
@@ -210,6 +211,12 @@ pub(crate) struct Start {
 pub(crate) struct ScreenWindow {
     pub(crate) locals: Vec<Start>,
     pub(crate) presence: Vec<Start>,
+    /// Of those, the ones the window tells the server as they change.
+    pub(crate) told: Vec<Arc<str>>,
+    /// The `local`s that each show a dialog, an inner one after the one it is in.
+    pub(crate) layers: Vec<Arc<str>>,
+    /// The `local` that says the language of the texts.
+    pub(crate) language: Option<Arc<str>>,
     /// The places of the shared values that the starts of what it keeps read.
     pub(crate) starts_read: Vec<usize>,
     /// What it reads of `presence`, `count` or the name of one, or nothing when it reads it whole.
@@ -352,7 +359,7 @@ fn flow_code(prog: &Program, code: &mut Code, decl: &ast::Flow) -> FlowCode {
             let view = view?;
             let record = prog.record(&view.of.name)?;
             let used = Said::new(&view.of).used(&record.kinds);
-            let said = used.place(&record.fields.iter().find(|field| field.name == *sort)?.ty);
+            let said = used.place(&record.fields.iter().find(|field| field.name == sort.name)?.ty);
             let of = if said.ty.name == "Option" { said.args().next()? } else { said };
             prog.enum_of(&of.ty.name).map(|kind| kind.names().map(str::to_string).collect())
         })
@@ -444,6 +451,9 @@ fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &
         let reads = !free_names(expr, &BTreeSet::new()).is_empty() || !read_by_pures(prog, expr).is_empty();
         into.push(Start { name: name.as_str().into(), func: code.add(expr, &[]), reads, across });
     }
+    out.told = told::told(prog, screen).into_iter().map(Arc::from).collect();
+    out.layers = told::layers(screen).into_iter().map(Arc::from).collect();
+    out.language = told::language(prog, screen).map(Arc::from);
     let read = prog.starts.get(&screen.name);
     let places =
         prog.shared.keys().enumerate().filter(|(_, name)| read.is_some_and(|read| read.iter().any(|one| one == name)));
@@ -688,7 +698,7 @@ fn paged(
     }
     let page = |from: usize, count: usize| -> Vec<Value> {
         let slots = match &flow.decl.sort {
-            Some(sort) => rows.in_order(sort, &flow.tags, flow.decl.desc, from, count),
+            Some(sort) => rows.in_order(&sort.name, &flow.tags, flow.decl.desc, from, count),
             None => (from..from.saturating_add(count).min(rows.len())).filter_map(|at| rows.slot_at(at)).collect(),
         };
         slots.into_iter().filter_map(|slot| rows.row(slot).cloned()).collect()
@@ -878,7 +888,7 @@ pub(crate) fn window(
     let upto = from.saturating_add(usize::try_from(take).unwrap_or(0)).min(rows.len());
     let rows: Vec<Value> = match &flow.decl.sort {
         None => rows[from..upto].iter().map(&mut show).collect(),
-        Some(sort) => sorted_upto(&rows, sort, &flow.tags, flow.decl.desc, upto)[from..]
+        Some(sort) => sorted_upto(&rows, &sort.name, &flow.tags, flow.decl.desc, upto)[from..]
             .iter()
             .map(|at| show(&rows[*at]))
             .collect(),
@@ -986,7 +996,7 @@ pub(crate) fn project(prog: &Program, c: &Compiled, flow: &FlowCode, row: &Value
     let Value::Rec(fields) = row else { return Value::Rec(Rec::empty()) };
     let mut shown: Vec<(Arc<str>, Value)> = fields
         .iter()
-        .filter(|(key, _)| view.fields.iter().any(|field| **field == ***key))
+        .filter(|(key, _)| ast::is_named(&view.fields, key))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     for lookup in &view.lookups {

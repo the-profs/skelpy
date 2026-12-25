@@ -89,11 +89,11 @@ impl<'p> Ways<'p> {
     }
 
     // The fields of a row that go one way, and what is in them.
-    fn of_row(&mut self, kind: &'p ast::SType, fields: &[String], by: By<'p>, to: impl Fn(&ast::Field) -> To) {
+    fn of_row(&mut self, kind: &'p ast::SType, fields: &[ast::Named], by: By<'p>, to: impl Fn(&ast::Field) -> To) {
         let prog = self.prog;
         let Some(record) = prog.record(&kind.name) else { return };
         let used = Said::new(kind).used(&record.kinds);
-        for field in record.fields.iter().filter(|field| fields.contains(&field.name)) {
+        for field in record.fields.iter().filter(|field| ast::is_named(fields, &field.name)) {
             let to = to(field);
             self.add(&record.name, &field.name, None, to.clone(), by);
             let place = format!("{}.{}", record.name, field.name);
@@ -143,7 +143,8 @@ impl<'p> Ways<'p> {
         });
         for lookup in &view.lookups {
             if let Some(rows) = replica_record(prog, &lookup.replica) {
-                self.of_row(rows, std::slice::from_ref(&lookup.field), By::View(view, Some(lookup)), |_| To::Allowed);
+                let read = ast::Named { name: lookup.field.clone(), span: lookup.span.clone() };
+                self.of_row(rows, &[read], By::View(view, Some(lookup)), |_| To::Allowed);
             }
         }
     }
@@ -367,9 +368,9 @@ fn total_reads(
                 return;
             }
             let fields = prog.record(&view.of.name).into_iter().flat_map(|record| &record.fields);
-            let shown = fields.filter(|field| view.fields.contains(&field.name)).map(|field| &field.ty);
+            let shown = fields.filter(|field| ast::is_named(&view.fields, &field.name)).map(|field| &field.ty);
             whole(prog.reached(shown.chain(&view.of.args)));
-            read.extend(view.fields.iter().map(|field| (view.of.name.clone(), field.clone())));
+            read.extend(view.fields.iter().map(|field| (view.of.name.clone(), field.name.clone())));
         }
         ExprKind::Method { recv, name, .. } if name == "length" => total_reads(prog, view, row, (recv, true), read),
         _ => children(e).into_iter().for_each(|child| total_reads(prog, view, row, (child, false), read)),

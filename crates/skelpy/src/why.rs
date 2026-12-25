@@ -13,8 +13,8 @@ use skelpy_core::check::program::{Program, Relation};
 use skelpy_core::check::walk::{each_ui, walk_expr, walk_ui};
 use skelpy_core::log::why::{declared, declared_start, held_field};
 use skelpy_core::ordered::Ordered;
-use skelpy_core::syntax::ast::{Expr, ExprKind, ForHead, PartName, SType, Screen, StmtKind, UiKind};
-use skelpy_core::syntax::show::{is_held, show_written, written_name};
+use skelpy_core::syntax::ast::{Expr, ExprKind, ForHead, PartName, SType, Screen, StmtKind, UiKind, is_named};
+use skelpy_core::syntax::show::{is_held, show_names, show_written, written_name};
 use skelpy_core::text::own_name;
 use skelpy_runtime::world::World;
 use std::iter;
@@ -273,7 +273,7 @@ fn row_reaches(prog: &Program, row: &ForHead, fields: &[String], open: String) -
     let mut out = vec![format!("{what} of flow {}: {rows}, at most {}, kept current", flow.name, flow.rows())];
     let to = open_to(view.allow.as_ref());
     let Some(name) = fields.first() else {
-        out.push(format!("through view {}, open {to}, which shows {}", view.name, view.fields.join(", ")));
+        out.push(format!("through view {}, open {to}, which shows {}", view.name, show_names(&view.fields)));
         out.push(open);
         return out;
     };
@@ -285,7 +285,7 @@ fn row_reaches(prog: &Program, row: &ForHead, fields: &[String], open: String) -
         out.push(open);
         return out;
     }
-    if !view.fields.iter().any(|one| one == name) {
+    if !is_named(&view.fields, name) {
         out.push(format!("view {} does not show {name}, so no window receives it", view.name));
         return out;
     }

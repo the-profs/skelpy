@@ -321,13 +321,23 @@ impl Program {
         self.brought.get(&span.file().map(str::to_string))
     }
 
-    /// A shared value named and declared by nothing: the mistake, with the one that was probably meant.
+    /// A name that nothing declares, of what it is said to be, an effect or a view: the mistake, with the one of those
+    /// declared that was probably meant.
+    pub fn unknown<'n>(
+        &self,
+        what: &str,
+        name: &str,
+        span: &Span,
+        names: impl IntoIterator<Item = &'n str>,
+    ) -> CompileError {
+        self.near(span, name, names).told(span, format!("unknown {what} {name}"))
+    }
+
+    /// A field that a record does not have: the mistake, with the one that was probably meant.
     #[must_use]
-    pub fn unknown_shared(&self, name: &str, span: &Span) -> CompileError {
-        let near = self.near(span, name, self.shared.keys());
-        let mut wrong = CompileError::new(span.clone(), format!("unknown shared {name}"));
-        (wrong.help, wrong.replace) = (near.help, near.replace);
-        wrong
+    pub fn not_a_field(&self, name: &str, record: &ast::Record, span: &Span) -> CompileError {
+        let near = slip(span, name, record.fields.iter().map(|field| field.name.as_str()));
+        near.told(span, format!("{name} is not a field of {}", record.name))
     }
 
     /// What to write where a file names a module of the program that it does not import, by the last part of its name.
@@ -381,7 +391,7 @@ impl Program {
 
     /// What a view shows, and what a message sends: the kind of the record, and the names of its fields.
     #[must_use]
-    pub fn shown_of(&self, name: &str) -> Option<(&SType, &[String])> {
+    pub fn shown_of(&self, name: &str) -> Option<(&SType, &[ast::Named])> {
         let view = self.view(name).map(|view| (&view.of, view.fields.as_slice()));
         view.or_else(|| self.message(name).map(|message| (&message.of, message.fields.as_slice())))
     }
@@ -390,7 +400,7 @@ impl Program {
     pub fn fields_of(&self, name: &str) -> impl Iterator<Item = &ast::Field> {
         let shown = self.shown_of(name).map(|(_, fields)| fields);
         let all = self.record_behind(name).into_iter().flat_map(|record| &record.fields);
-        all.filter(move |field| shown.is_none_or(|shown| shown.contains(&field.name)))
+        all.filter(move |field| shown.is_none_or(|shown| ast::is_named(shown, &field.name)))
     }
 
     /// The kinds that a value of a declared kind is made of: those of the fields of a record, or of the row that a view

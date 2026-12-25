@@ -145,7 +145,7 @@ impl World {
     /// When the screen's `allow` stops.
     pub fn visit(&mut self, session: &str, path: &str, trail: &[String], back: bool) -> Result<bool, Thrown> {
         self.session(session, None);
-        if back && self.layer_open(session) {
+        if back && self.layer_open(session).is_some() {
             self.back(session)?;
             return Ok(false);
         }

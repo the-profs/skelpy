@@ -202,7 +202,7 @@ impl Browser {
             }
             "assign" => {
                 let value = message.field("value").cloned().unwrap_or(Value::None);
-                self.world.set_local(&session, &text("name"), value).expect("set");
+                self.world.set_local(&session, &text("name"), value);
                 let patch = self.world.snapshot(&session, false).expect("a patch");
                 self.window.receive(&codec::encode(&patch).unwrap());
             }

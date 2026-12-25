@@ -5,9 +5,7 @@ use super::scope::Mode;
 use super::surface::Standing;
 use super::{Tell, Thrown, World};
 use skelpy_core::bounds::ADDRESS_MOST;
-use skelpy_core::check::walk::inner_uis;
 use skelpy_core::map::Map;
-use skelpy_core::syntax::ast::{ExprKind, Ui, UiKind};
 use skelpy_core::value::Value;
 use std::sync::Arc;
 
@@ -210,20 +208,15 @@ impl World {
         self.let_go_of(name);
     }
 
-    /// `=` in an effect, or a window's input, changes the name on the window, when the screen it is on keeps that name:
-    /// the window is sent what it set, and what its screen works out from it, and the others on its screen work out a
+    /// `=` in an effect, or a value a window says, changes the name on the window, when the screen it is on keeps that
+    /// name: the window is sent it, and what its screen works out from it, and the others on its screen work out a
     /// presence for themselves.
-    ///
-    /// # Errors
-    /// When an expression the screen reads stops.
-    pub fn set_local(&mut self, session: &str, name: &str, value: Value) -> Result<(), Thrown> {
-        let is_presence = self.keep_local(session, name, value.clone());
-        let Some(is_presence) = is_presence else { return Ok(()) };
+    pub fn set_local(&mut self, session: &str, name: &str, value: Value) {
+        let Some(is_presence) = self.keep_local(session, name, value.clone()) else { return };
         if is_presence && let Some(screen) = self.st.sessions.get(session).map(|state| state.screen.clone()) {
             self.told_presence(&screen, &[name.into(), "presence".into()]);
         }
         self.publish_session(session, vec![(name.into(), value)]);
-        Ok(())
     }
 
     // A name a window keeps set, and whether it is a presence; none when its screen keeps no such name.
@@ -342,17 +335,17 @@ impl World {
         state.locals = locals;
         state.presence = presence;
         self.st.sessions.moved(session, screen);
+        self.starts_again(session);
         self.screen = screen.into();
         Ok(true)
     }
 
-    /// Whether the screen a window is on has a dialog open, which `back` closes first.
-    pub(crate) fn layer_open(&self, session: &str) -> bool {
-        let Some(state) = self.st.sessions.get(session) else { return false };
-        let Some(flag) = self.prog.screen(&state.screen).and_then(|screen| layer_local(&screen.ui)) else {
-            return false;
-        };
-        state.locals.iter().any(|(name, value)| **name == *flag && value.is_truthy())
+    /// The `local` that shows the dialog a window has open, the innermost, which `back` closes first.
+    pub(crate) fn layer_open(&self, session: &str) -> Option<Arc<str>> {
+        let state = self.st.sessions.get(session)?;
+        let layers = &self.c.window.screens.get(&state.screen)?.layers;
+        let open = |flag: &Arc<str>| state.locals.iter().any(|(name, value)| name == flag && value.is_truthy());
+        layers.iter().rev().find(|flag| open(flag)).cloned()
     }
 
     /// A window goes back: a layer that is open closes first, and then it returns to the screen it came from.
@@ -361,16 +354,9 @@ impl World {
     /// When the screen's `allow` stops.
     pub fn back(&mut self, session: &str) -> Result<bool, Thrown> {
         self.session(session, None);
-        let Some(state) = self.st.sessions.get(session) else { return Ok(false) };
-        let flag = self.prog.screen(&state.screen).and_then(|screen| layer_local(&screen.ui));
-        if let Some(flag) = flag {
-            let Some(state) = self.st.sessions.get_mut(session) else { return Ok(false) };
-            if let Some(slot) = state.locals.iter_mut().find(|(name, value)| **name == *flag && value.is_truthy()) {
-                slot.1 = Value::Bool(false);
-                // Only this window is told its layer closed.
-                self.tell_own(session, &flag, Value::Bool(false));
-                return Ok(true);
-            }
+        if let Some(flag) = self.layer_open(session) {
+            self.set_local(session, &flag, Value::Bool(false));
+            return Ok(true);
         }
         let Some(state) = self.st.sessions.get(session) else { return Ok(false) };
         let Some(prev) = state.stack.last().cloned() else { return Ok(false) };
@@ -416,38 +402,4 @@ impl World {
         }
         self.work_again(session, names);
     }
-}
-
-/// The local whose `if` shows a dialog of the screen, which `back` sets to false before it goes back.
-fn layer_local(ui: &[Ui]) -> Option<String> {
-    fn walk(nodes: &[Ui], flag: Option<&str>) -> Option<String> {
-        for node in nodes {
-            if let UiKind::If { cond, then, els } = &node.kind {
-                let next = match &cond.kind {
-                    ExprKind::Name(name) => Some(name.as_str()),
-                    _ => flag,
-                };
-                if let Some(found) = walk(then, next) {
-                    return Some(found);
-                }
-                if let Some(found) = walk(els, flag) {
-                    return Some(found);
-                }
-                continue;
-            }
-            // A dialog shown by a local is closed by `back`, which sets that local to false.
-            if let UiKind::El(el) = &node.kind
-                && el.tag == "dialog"
-            {
-                return flag.map(str::to_string);
-            }
-            for inner in inner_uis(node) {
-                if let Some(found) = walk(inner, flag) {
-                    return Some(found);
-                }
-            }
-        }
-        None
-    }
-    walk(ui, None)
 }

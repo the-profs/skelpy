@@ -43,6 +43,7 @@ pub mod shapes;
 mod steps;
 pub mod tenant;
 mod through;
+pub mod told;
 pub mod typecheck;
 pub mod types;
 pub mod value_kind;

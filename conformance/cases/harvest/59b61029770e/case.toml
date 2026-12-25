@@ -10,7 +10,7 @@ stdout = "Effects\n- book(name: Text, seats: Int)\n  allowed when: anyone\n  run
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Home, at /, open to anyone\n\nReads\n- name: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n- pending book: whether a call of book waits for the server\n- offline: whether the window has lost the server\n- refusal book: why the server refused the last call of book\n\nCalls\n- book(name: Text, seats: Int), allowed to anyone\n  changes bookings (a row)\n"
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- name: in the window, of kind Text, which the server is told only when the window connects again, and no other window receives\n- pending book: whether a call of book waits for the server\n- offline: whether the window has lost the server\n- refusal book: why the server refused the last call of book\n\nCalls\n- book(name: Text, seats: Int), allowed to anyone\n  changes bookings (a row)\n"
 
 [[step]]
 run = ["processing","app.sky"]
