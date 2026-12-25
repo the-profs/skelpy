@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":3,\"col\":14,\"reason\":\"effect place touches orders[a] and orders[b]\",\"help\":\"write the second row in a message, with after, or hold its collection whole, effect place(...) locks orders, so that calls take turns\",\"kind\":\"two-rows\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":16,\"reason\":\"orders holds Id, and what is kept by an Id is a row, a record with an id\",\"help\":\"record Row { id: Id, value: Id }, written orders[id] <- Row { id: id, value: ... }\",\"kind\":\"row-key\"},{\"file\":\"app.sky\",\"line\":8,\"col\":16,\"reason\":\"orders holds Id, and what is kept by an Id is a row, a record with an id\",\"help\":\"record Row { id: Id, value: Id }, written orders[id] <- Row { id: id, value: ... }\",\"kind\":\"row-key\"}]}\n"

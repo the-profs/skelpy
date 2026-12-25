@@ -343,7 +343,7 @@ fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
     found.settle()?;
     // What a pure reads is known before an effect that calls one is checked.
     check_pures(&mut prog)?;
-    found.attempt(check_effects(&prog));
+    check_effects(&prog, found);
     found.attempt(check_replicas(&prog));
     found.attempt(check_messages(&prog));
     for name in prog.views.keys() {
@@ -384,6 +384,7 @@ fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
     if runs {
         check_starts(&prog)?;
     }
+    check_touched(&prog, found);
     // What an effect says it reads of a copy is checked once a copy mixed with what it copies has been refused.
     for name in prog.effects.keys() {
         let effect = prog.effect(name).expect("an effect");
@@ -879,24 +880,33 @@ fn makes_domain(prog: &Program, identities: &BTreeSet<String>) -> bool {
     })
 }
 
-fn check_effects(prog: &Program) -> Result<()> {
+// What each effect says of itself: who may call it, what it locks, and what each message it sends is taken once by.
+fn check_effects(prog: &Program, found: &mut Found) {
+    for (name, at) in prog.effects.iter() {
+        let effect = prog.effect(name).expect("an effect");
+        if !matches!(effect.body.first().map(|stmt| &stmt.kind), Some(StmtKind::Allow(_))) {
+            found.err(prog.span(*at), format!("effect {name} must start with allow"), None);
+        }
+        for lock in effect.locks.iter().filter(|lock| !prog.shared.contains(&lock.name)) {
+            found.push(prog.unknown_shared(&lock.name, &lock.span));
+        }
+        found.attempt(check_crossings(effect, prog));
+    }
+}
+
+// What each effect touches: one row, or what it locks. It is known once each name an effect reads is, and each pure it
+// calls: a row found by a name that is mistyped is no row of another.
+fn check_touched(prog: &Program, found: &mut Found) {
     let mut touched = Touched::new(prog);
     for (name, at) in prog.effects.iter() {
         let effect = prog.effect(name).expect("an effect");
-        let span = prog.span(*at);
-        if !matches!(effect.body.first().map(|stmt| &stmt.kind), Some(StmtKind::Allow(_))) {
-            return fail(span, format!("effect {name} must start with allow"));
-        }
-        if let Some(lock) = effect.locks.iter().find(|lock| !prog.shared.contains(&lock.name)) {
-            return Err(prog.unknown_shared(&lock.name, &lock.span));
-        }
-        let found = touched.of(effect);
-        if found.identities.len() > 1
-            && !makes_organisation(prog, effect, &found.identities)
-            && !makes_with_ties(prog, effect, &found.identities)
-            && !makes_domain(prog, &found.identities)
+        let does = touched.of(effect);
+        if does.identities.len() > 1
+            && !makes_organisation(prog, effect, &does.identities)
+            && !makes_with_ties(prog, effect, &does.identities)
+            && !makes_domain(prog, &does.identities)
         {
-            let shown: Vec<String> = found.identities.iter().map(|key| show_identity(key)).collect();
+            let shown: Vec<String> = does.identities.iter().map(|key| show_identity(key)).collect();
             // What it reads is held whole rather than what it writes, which others write too.
             let mut written: HashSet<&str> = HashSet::new();
             each_stmt(&effect.body, &mut |stmt| {
@@ -904,30 +914,30 @@ fn check_effects(prog: &Program) -> Result<()> {
                     written.insert(&path.root);
                 }
             });
-            let mut lists = found.identities.iter().filter_map(|key| key.split('\0').next());
+            let mut lists = does.identities.iter().filter_map(|key| key.split('\0').next());
             let one = lists.clone().find(|list| !written.contains(list)).or_else(|| lists.next()).unwrap_or_default();
-            return fail_help(
-                span,
+            found.err(
+                prog.span(*at),
                 format!("effect {name} touches {}", shown.join(" and ")),
-                format!(
+                Some(format!(
                     "write the second row in a message, with after, or hold its collection whole, effect {name}(...) locks {one}, so that calls take turns"
-                ),
+                )),
             );
+            continue;
         }
-        if let Some((missing, at)) = found.missing.first() {
-            let locks: Vec<&str> =
-                effect.locks.iter().map(|lock| lock.name.as_str()).chain([missing.as_str()]).collect();
-            let write = format!("effect {name}(...) locks {}", locks.join(" locks "));
+        // Each says all that the effect is to lock, so that what it says is written once.
+        let locks: Vec<&str> = effect.locks.iter().map(|lock| lock.name.as_str()).collect();
+        let locks: Vec<&str> = locks.into_iter().chain(does.missing.iter().map(|(list, _)| list.as_str())).collect();
+        let write = format!("effect {name}(...) locks {}", locks.join(" locks "));
+        for (missing, at) in &does.missing {
             let help = if prog.relations.values().any(|one| one.collection == *missing) {
                 format!("a relation's rows are read whole, as a count reads them: {write}")
             } else {
-                write
+                write.clone()
             };
-            return fail_help(at, format!("effect {name} must lock {missing}"), help);
+            found.err(at, format!("effect {name} must lock {missing}"), Some(help));
         }
-        check_crossings(effect, prog)?;
     }
-    Ok(())
 }
 
 fn check_replicas(prog: &Program) -> Result<()> {

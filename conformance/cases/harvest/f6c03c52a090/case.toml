@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":23,\"reason\":\"effect touch must lock orders\",\"help\":\"effect touch(...) locks orders\",\"kind\":\"must-lock\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":16,\"reason\":\"orders holds Int, and what is kept by an Id is a row, a record with an id\",\"help\":\"record Row { id: Id, value: Int }, written orders[id] <- Row { id: id, value: ... }\",\"kind\":\"row-key\"}]}\n"

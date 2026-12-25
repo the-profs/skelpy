@@ -224,6 +224,7 @@
 {"file":"flows/command/entry/app/left.sky","pure":"orders.is_done","args":["080b0000006f72646572732e50616964"],"value":"0101"}
 {"file":"flows/command/every/app.sky","shared":"runs","value":"020000000000000000"}
 {"file":"flows/command/every/app.sky","shared":"later","value":"020000000000000000"}
+{"file":"flows/command/forget/app.sky","shared":"notes","value":"0600000000"}
 {"file":"flows/command/gate-keys/app.sky","shared":"settled","value":"020000000000000000"}
 {"file":"flows/command/generics/generics.sky","shared":"pages","value":"0600000000"}
 {"file":"flows/command/generics/generics.sky","shared":"last","value":"080400000053616d65"}

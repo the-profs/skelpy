@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":27,\"reason\":\"effect bad must lock orders\",\"help\":\"effect bad(...) locks orders\",\"kind\":\"must-lock\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":14,\"reason\":\"nothing says what orders holds: no effect writes it, and it does not say its kind\",\"help\":\"shared orders: List[Row] = [], with the record of its rows\",\"kind\":\"kind-unknown\"}]}\n"

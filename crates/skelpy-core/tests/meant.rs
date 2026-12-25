@@ -153,6 +153,32 @@ pure most() -> Int { fold(accounts, 0) { top, one in max(top, one.held) } }
 }
 
 #[test]
+fn a_row_found_by_what_nothing_names_is_a_mistake_of_the_name() {
+    // The list would not be held for a name that is mistyped, nor would holding it mend the name.
+    refused(
+        &format!("{TRANSFER}effect add(id: Id) {{\n  allow anyone\n  accounts[di].held <- 5\n}}"),
+        "5: unknown name di",
+        "did you mean `id`?",
+    );
+    let made = "effect open() {\n  allow anyone\n  let id = new_id()\n  accounts[id] <- Account { id: id, held: 0 }\n}";
+    refused(&format!("{TRANSFER}{made}"), "5: unknown pure new_id", "");
+}
+
+#[test]
+fn each_list_that_an_effect_is_to_hold_whole_is_told() {
+    let two = format!(
+        "{TRANSFER}shared cards: List[Account] = []\nshared most: Int = 0\neffect count_all() {{\n  allow anyone\n  most <- accounts.length() + cards.length()\n}}\neffect count_cards() {{\n  allow anyone\n  most <- cards.length()\n}}"
+    );
+    let both = "effect count_all(...) locks accounts locks cards";
+    let told = [
+        ("s.sky:7: effect count_all must lock accounts", both),
+        ("s.sky:7: effect count_all must lock cards", both),
+        ("s.sky:11: effect count_cards must lock cards", "effect count_cards(...) locks cards"),
+    ];
+    assert_eq!(said(&[("s.sky", &two)]), told.map(|(says, help)| (says.to_string(), help.to_string())));
+}
+
+#[test]
 fn what_an_effect_holds_and_a_flow_reads_is_there() {
     refused(
         &format!("{TRANSFER}effect add() locks acounts {{ allow anyone }}"),
