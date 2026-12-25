@@ -37,7 +37,7 @@ effect write(personal body of caller: Text) for support {{
   allow anyone
   notes[caller] <- Note {{ id: caller, body: body }}
 }}
-effect pass() for support {{
+effect pass(SERVICE: secret) for support {{
   allow anyone
   if notes[caller] is some(note) {{ let said = SERVICE.post("/notes", note.body) for support }}
 }}

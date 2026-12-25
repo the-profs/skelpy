@@ -1037,7 +1037,7 @@ impl World {
     pub fn why(&self, path: &str) -> Result<Vec<String>, String> {
         let found = value_path(&self.prog, path)?;
         let mut names = vec![found.name.as_str()];
-        names.extend(self.prog.renames.iter().filter(|(_, now)| **now == found.name).map(|(was, _)| was));
+        names.extend(self.prog.renames.before(&found.name));
         let hashes: Vec<u64> = match &found.id {
             Some(id) => names.iter().flat_map(|name| [find::row(name, id), find::whole(name)]).collect(),
             None => names.iter().map(|name| find::wrote(name)).collect(),

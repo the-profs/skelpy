@@ -8,6 +8,7 @@ use crate::End;
 use crate::args::Parsed;
 use crate::check::entry_of;
 use regex::Regex;
+use skelpy_core::check::modules::tags_alone;
 use skelpy_core::check::names::declared_name;
 use skelpy_core::errors::{CompileError, Span};
 use skelpy_core::package::manifest::FRONT;
@@ -341,7 +342,7 @@ fn import_range(text: &str, toks: &[Tok], item: &Item, module: &str) -> Out<(usi
     };
     let mut start = index;
     if index > 0
-        && matches!(&toks[index - 1].kind, TokKind::Kw(s) if s == "export")
+        && matches!(&toks[index - 1].kind, TokKind::Id(s) if s == "export")
         && toks[index - 1].span.line == item.span.line
     {
         start = index - 1;
@@ -593,11 +594,9 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
     let package = manifest.as_ref().map(|manifest| manifest.name.clone());
     let held = |name: &str| package.as_ref().map_or_else(|| canon(name), |of| format!("{of}.{}", canon(name)));
     let name_of = |item: &Item| declared_name(&item.kind).unwrap_or("").to_string();
-    // A tag is named as its enum is, and comes with it: the enum that a word names, itself or by a tag.
-    let tags: HashMap<&str, &str> = (items.iter())
-        .filter_map(|item| if let ItemKind::Enum(one) = &item.kind { Some(one) } else { None })
-        .flat_map(|one| one.names().map(|tag| (tag, one.name.as_str())))
-        .collect();
+    // A tag that is a name of the file by itself comes with its enum: the enum that a word names, itself or by a tag.
+    let mut tags = tags_alone(&old_items);
+    tags.retain(|_, of| items.iter().any(|item| matches!(&item.kind, ItemKind::Enum(one) if one.name == *of)));
     let named_by = |word: &str| -> Option<String> {
         if names.iter().any(|name| name == word) {
             return Some(word.to_string());
@@ -807,11 +806,12 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
         .collect();
     let mut from_old: Vec<String> =
         own.iter().map(|one| name_of(one)).filter(|name| words.contains(name.as_str())).collect();
-    // An enum's tags are names of the file too, and come with their enum.
+    // The tags that are names of the file by themselves come with their enum.
+    let alone = tags_alone(&old_items);
     for one in &own {
         if let ItemKind::Enum(found) = &one.kind
             && !from_old.contains(&found.name)
-            && found.names().any(|tag| words.contains(tag))
+            && found.names().any(|tag| words.contains(tag) && alone.contains_key(tag))
         {
             from_old.push(found.name.clone());
         }

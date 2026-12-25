@@ -1,0 +1,79 @@
+// Every word that only a form of the language uses is a name here, and a field has any word for a name.
+record Event {
+  id: Id
+  message: Text
+  for: Id
+  in: Int
+  personal: Bool
+  test: Int, view: Int
+  personal session of for: Text
+}
+
+shared record: List[Event] = []
+shared view = 0
+shared failure = 0
+shared back = 0
+
+enum State { Open, Closed }
+
+view Row(Event) {
+  allow anyone
+  id
+  message, for
+  in
+  test
+}
+
+message Told(Event) { allow anyone  message, test }
+
+flow rows(record) as Row limit 5 sort in desc
+
+export pure close(said: Text, enum: Int, who: Id) -> Int {
+  let local = enum + said.length()
+  let flow = Event { id: who, message: "a", for: who, in: 3, personal: true, test: 1, view: 2, session: "x" }
+  match flow {
+    Event { in: many, message } if many > 2 -> many + message.length()
+    _ -> local
+  }
+}
+
+pure migrate(every: List[Int], use: Int) -> Int {
+  var screen = 0
+  for live in every {
+    screen = screen + live * use
+  }
+  screen
+}
+
+effect effect(session: Text) {
+  allow anyone
+  let gate = 3
+  record[caller] <- Event { id: caller, message: session, for: caller, in: gate, personal: false, test: 1, view: 2, session: "x" }
+  record[caller].in <- 4
+  view <- view + 1
+}
+
+effect go(sees: Int) {
+  allow anyone
+  back <- back + sees
+}
+
+effect replica() {
+  allow anyone
+  back <- 0
+}
+
+test "every word a form uses is a name" {
+  session anna
+  effect("hi") as anna
+  go(4)
+  expect view == 1
+  expect back == 4
+  replica()
+  expect back == 0
+  expect close("ab", 2, caller) == 4
+  expect migrate([1, 2], 3) == 9
+  expect record.length() == 1
+  expect record[caller] is none
+  close session anna
+}

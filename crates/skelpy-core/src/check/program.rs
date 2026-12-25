@@ -7,6 +7,7 @@ use super::types::{Ty, TyKind};
 use super::whose::Gives;
 use crate::errors::suggest::slip_in_file;
 use crate::errors::{CompileError, Span};
+use crate::log::rename::Renames;
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, KindParam, SType, TextTable};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -226,8 +227,8 @@ pub struct Program {
     pub pure_fields: OnceLock<HashMap<String, BTreeSet<String>>>,
     /// The people whose values each pure gives (`whose::Gives`), once they are asked for.
     pub pure_people: OnceLock<HashMap<String, Gives>>,
-    /// The names the log knew, each to the name of the declaration now.
-    pub renames: Ordered<String>,
+    /// The names the log knew, each to the one it has now.
+    pub renames: Renames,
     /// The names the log knew that the program gave up.
     pub retired: Ordered<()>,
     /// How long the log keeps the events that hold nothing of a person's, in milliseconds, when the program says.
@@ -397,6 +398,12 @@ impl Program {
             }
             _ => ty.holds().into_iter().flat_map(|of| self.reached_by(of)).collect(),
         }
+    }
+
+    /// A tag by its name, as its enum declares it.
+    #[must_use]
+    pub fn tag(&self, name: &str) -> Option<&ast::Tag> {
+        self.enum_of(self.tags.get(name)?)?.tag(name)
     }
 
     /// Whether a name is an enum whose tags hold nothing, each of which is then a name and no more.

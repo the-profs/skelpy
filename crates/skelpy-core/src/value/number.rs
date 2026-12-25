@@ -916,6 +916,18 @@ impl Decimal {
         i64::try_from(Whole { minus: minus != (amount < 0), size }.signed()?).ok()
     }
 
+    /// A whole number of the smallest units of an amount over it, rounded to one of them; none over zero.
+    #[must_use]
+    pub fn into_amount(&self, amount: i64, rounding: Rounding) -> Option<i64> {
+        let (minus, size) = self.sign();
+        if size == 0 {
+            return None;
+        }
+        let units = Wide::product(u128::from(amount.unsigned_abs()), ten_to(u32::from(self.scale)));
+        let size = rounded(units, Wide { high: 0, low: size }, rounding).filter(|size| size.high == 0)?.low;
+        i64::try_from(Whole { minus: minus != (amount < 0), size }.signed()?).ok()
+    }
+
     /// The number as a program writes it, `-12.5`.
     #[must_use]
     pub fn show(&self) -> String {

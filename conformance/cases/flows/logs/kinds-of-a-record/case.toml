@@ -22,7 +22,7 @@ stdout = "texts.sky: ok (0 screens, 2 effects)\n"
 [[step]]
 run = ["check", "longer.sky", "--log", "app.sky.log"]
 exit = 1
-stderr = "app.sky.log: record Page adds size: Int without a migration, and the log holds rows of it as they were: write migrate Page 1 -> 2 (id: Id, rows: List[T], best: Option[T]) { Page { ... } }\n"
+stderr = "app.sky.log: record Page adds size: Int without a migration, and the log holds rows of it as they were: write migrate Page 1 -> 2 { size: ... }\n"
 stdout = "longer.sky: ok (0 screens, 2 effects)\n"
 
 [[step]]

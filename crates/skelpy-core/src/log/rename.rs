@@ -7,11 +7,54 @@ use crate::ordered::Ordered;
 use crate::value::{Held, Rec, Value};
 use std::sync::Arc;
 
-/// The new name of each old one.
-pub type Renames = Ordered<String>;
+/// The names the log knew, each to the one it has now: of the program's declarations, and, apart from them as a record
+/// may have the name of a tag, of the tags of its enums.
+#[derive(Clone, Debug, Default)]
+pub struct Renames {
+    /// The declarations.
+    pub names: Ordered<String>,
+    /// The tags.
+    pub tags: Ordered<String>,
+}
 
-fn renamed<'a>(renames: &'a Renames, name: &'a str) -> &'a str {
-    renames.get(name).map_or(name, String::as_str)
+impl Renames {
+    /// Whether every name is as it was.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty() && self.tags.is_empty()
+    }
+
+    /// The name a declaration has now.
+    #[must_use]
+    pub fn name<'a>(&'a self, name: &'a str) -> &'a str {
+        self.names.get(name).map_or(name, String::as_str)
+    }
+
+    /// The name a tag has now.
+    #[must_use]
+    pub fn tag<'a>(&'a self, tag: &'a str) -> &'a str {
+        self.tags.get(tag).map_or(tag, String::as_str)
+    }
+
+    /// The names a declaration had, the first it had first.
+    pub fn before<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        self.names.iter().filter(move |(_, now)| *now == name).map(|(was, _)| was)
+    }
+
+    /// Each name to the first one the log knew it by.
+    #[must_use]
+    pub fn back(&self) -> Renames {
+        let turned = |names: &Ordered<String>| {
+            let mut out: Ordered<String> = Ordered::default();
+            for (was, now) in names.iter() {
+                if !out.contains(now) {
+                    out.insert(now.clone(), was.to_string());
+                }
+            }
+            out
+        };
+        Renames { names: turned(&self.names), tags: turned(&self.tags) }
+    }
 }
 
 // Each name in a text, a letter or `_` and then letters, digits, `_`, and `.`, renamed.
@@ -27,7 +70,7 @@ fn rename_words(renames: &Renames, text: &str) -> String {
             while at < text.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_' || bytes[at] == b'.') {
                 at += 1;
             }
-            out.push_str(renamed(renames, &text[start..at]));
+            out.push_str(renames.name(&text[start..at]));
         } else {
             let len = text[at..].chars().next().map_or(1, char::len_utf8);
             out.push_str(&text[at..at + len]);
@@ -54,17 +97,17 @@ pub fn rename_value(renames: &Renames, value: &Value) -> Value {
         return value.clone();
     }
     match value {
-        Value::Tag(name) => match renames.get(name) {
+        Value::Tag(name) => match renames.tags.get(name) {
             Some(new) => Value::Tag(new.as_str().into()),
             None => value.clone(),
         },
         Value::Held(held) => {
             let values = held.values().iter().map(|item| rename_value(renames, item));
-            Value::Held(Held::new(renamed(renames, held.tag()).into(), values))
+            Value::Held(Held::new(renames.tag(held.tag()).into(), values))
         }
         Value::Rec(rec) => {
             let fields = rec.iter().map(|(key, item)| (key.clone(), rename_value(renames, item))).collect();
-            let ty = rec.ty().as_ref().map(|(name, version)| (renamed(renames, name).into(), *version));
+            let ty = rec.ty().as_ref().map(|(name, version)| (renames.name(name).into(), *version));
             Value::Rec(Rec::new(fields, ty))
         }
         other => other.clone().map_children(&mut |child| rename_value(renames, &child)),
@@ -83,8 +126,8 @@ fn rename_op(renames: &Renames, op: &Value) -> Value {
             let new = match &**key {
                 // A write to a database names its connection, which may have been renamed. Its key is not: the
                 // database holds it, and a write in flight is known there by the key it was sent with.
-                "undo" | "then" | "db" => renamed(renames, text).to_string(),
-                "name" if db.is_empty() => renamed(renames, text).to_string(),
+                "undo" | "then" | "db" => renames.name(text).to_string(),
+                "name" if db.is_empty() => renames.name(text).to_string(),
                 "name" => rename_sent(renames, db, text_of(op, "key")),
                 "key" if matches!(kind, "after" | "again" | "then") => rename_cross_key(renames, text),
                 "job" if kind == "every" => rename_job_key(renames, text),
@@ -102,14 +145,14 @@ fn rename_op(renames: &Renames, op: &Value) -> Value {
 #[must_use]
 pub fn rename_sent(renames: &Renames, connection: &str, key: &str) -> String {
     let erases = key.split_once('|').is_some_and(|(name, _)| name.ends_with(ERASE));
-    format!("{}{}", renamed(renames, connection), if erases { ERASE } else { ".exec" })
+    format!("{}{}", renames.name(connection), if erases { ERASE } else { ".exec" })
 }
 
 /// The key of a job of `every`, `effect every period` or `effect at minute in zone`, which starts with its effect.
 #[must_use]
 pub fn rename_job_key(renames: &Renames, key: &str) -> String {
     match key.split_once(' ') {
-        Some((effect, rest)) => format!("{} {rest}", renamed(renames, effect)),
+        Some((effect, rest)) => format!("{} {rest}", renames.name(effect)),
         None => key.to_string(),
     }
 }
@@ -119,7 +162,7 @@ pub fn rename_job_key(renames: &Renames, key: &str) -> String {
 pub fn rename_call_id(renames: &Renames, call: &str) -> String {
     let Some(rest) = call.strip_prefix("gate:") else { return call.to_string() };
     match rest.find(':') {
-        Some(end) => format!("gate:{}{}", renamed(renames, &rest[..end]), &rest[end..]),
+        Some(end) => format!("gate:{}{}", renames.name(&rest[..end]), &rest[end..]),
         None => call.to_string(),
     }
 }
@@ -135,7 +178,7 @@ pub fn rename_cross_key(renames: &Renames, key: &str) -> String {
         };
     }
     match key.find('|') {
-        Some(bar) => format!("{}{}", renamed(renames, &key[..bar]), &key[bar..]),
+        Some(bar) => format!("{}{}", renames.name(&key[..bar]), &key[bar..]),
         None => key.to_string(),
     }
 }
@@ -148,7 +191,7 @@ pub fn rename_gate_key(renames: &Renames, key: &str) -> String {
         return format!("{CROSS}{}{rest}", rename_cross_key(renames, carried));
     }
     match key.find('\0') {
-        Some(cut) if cut > 0 => format!("{}{}", renamed(renames, &key[..cut]), &key[cut..]),
+        Some(cut) if cut > 0 => format!("{}{}", renames.name(&key[..cut]), &key[cut..]),
         _ => key.to_string(),
     }
 }
@@ -170,7 +213,7 @@ pub fn rename_event(renames: &Renames, event: &Event) -> Event {
     }
     let mut schema: Vec<(String, i64)> = Vec::new();
     for (name, version) in event.schema.iter() {
-        let name = renamed(renames, name).to_string();
+        let name = renames.name(name).to_string();
         match schema.iter_mut().find(|(known, _)| *known == name) {
             Some(held) => held.1 = *version,
             None => schema.push((name, *version)),
@@ -181,7 +224,7 @@ pub fn rename_event(renames: &Renames, event: &Event) -> Event {
             // Two names written that one rename makes one hold what the last of them wrote.
             let mut fields: Vec<(Arc<str>, Value)> = Vec::new();
             for (name, value) in rec.iter() {
-                let name: Arc<str> = renamed(renames, name).into();
+                let name: Arc<str> = renames.name(name).into();
                 let value = rename_value(renames, value);
                 match fields.iter_mut().find(|(known, _)| *known == name) {
                     Some(held) => held.1 = value,
@@ -201,9 +244,7 @@ pub fn rename_event(renames: &Renames, event: &Event) -> Event {
                         let fields = rec
                             .iter()
                             .map(|(key, item)| match item {
-                                Value::Text(name) if &**key == "name" => {
-                                    (key.clone(), Value::text(renamed(renames, name)))
-                                }
+                                Value::Text(name) if &**key == "name" => (key.clone(), Value::text(renames.name(name))),
                                 _ => (key.clone(), item.clone()),
                             })
                             .collect();
@@ -220,7 +261,7 @@ pub fn rename_event(renames: &Renames, event: &Event) -> Event {
         other => other.clone(),
     };
     Event {
-        name: renamed(renames, &event.name).to_string(),
+        name: renames.name(&event.name).to_string(),
         args: rename_value(renames, &event.args),
         result: rename_value(renames, &event.result),
         reads,

@@ -181,7 +181,7 @@ pub fn check_purposes(prog: &mut Program) -> Result<()> {
             ExprKind::Field { name, at, rec, .. } => {
                 use_field(found, user, rec.as_deref(), name, at.as_ref().unwrap_or(&e.span));
             }
-            ExprKind::Record { name, fields } => {
+            ExprKind::Record { name, fields, .. } => {
                 for given in fields {
                     use_field(found, user, Some(name), &given.name, given.at.as_ref().unwrap_or(&e.span));
                 }

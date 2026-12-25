@@ -68,6 +68,8 @@ effect add(text: Text) {
 
 A value of one kind where another is asked for: a `Text` into an `Int`, an `Int` into a `Float`, an amount of one currency into another, a list where a set is declared, a condition that is not a `Bool`, an effect that says what it gives, `-> Int`, and has a way through it that gives nothing. The message says what was asked and what was found. Mend the value, not the declaration, unless the declaration is what is wrong.
 
+A value that is no `Bool` does not stand for one. `if note`, `if stock`, or `allow orders[id].owner` compiles in some languages, and each takes another value for no; the condition says what it asks: `note != ""`, `stock > 0`, `lines.length() > 0`, `found is some`, `caller == operator`.
+
 ```sky wrong
 shared stock = 5
 
@@ -93,6 +95,7 @@ A number that does not fit its place: one its kind does not hold, two of two kin
 - **`256 is larger than a u8 holds, 255`.** A number written takes the kind of its place, and that kind does not hold it. Write a number it holds, or declare a larger kind.
 - **`cannot * Decimal and Int`.** Both sides of an operator are of one kind. `Decimal.of(n)` gives an `Int` as a `Decimal`, and `Int.of(x)` stops the effect when `x` has digits after its point. A number written, `rate * 2`, needs neither. The count of a shift is an `Int`, whatever it shifts.
 - **`a division of Decimals is not exact, and says how it rounds`.** Ten over three has no last digit: `a.divide(b, 4, "half_even")` says how many digits are kept after the point and how the last is rounded. So does a mean, `sum(rows) { r in r.rate }.divide(Decimal.of(rows.length()), 4, "half_even")`.
+- **`a division of two amounts is not exact, and says how it rounds`.** How many times one amount goes in another is a number, `paid.divide(total, 4, "half_even")`, and an amount over a number is an amount, `gross.divide(1.22, "half_even")`, or parts that add back to it, `total.split(3)`.
 - **`an amount times a Decimal says how it rounds`.** An amount is a whole number of cents: `price.times(rate, "half_even")`, or `price.percent(22, "half_even")`. An amount is written so too, `1050 eur` and not `10.50 eur`, and it never meets a `Float`.
 - **`& is of the bits of whole numbers, and this is Decimal`.** `&`, `|`, `^`, `~`, `<<`, and `>>` work on an `Int` or a kind of a fixed size, and a kind without a sign takes no minus.
 - **`i64 is Int`.** One kind has one name, and `f64` is `Float`. `check --fix` writes it.
@@ -253,6 +256,8 @@ shared prices = ["tea": 300, "cocoa": 400]
 ## name-taken
 
 A name says one thing wherever it can be seen. A parameter, a row of a `for`, or a name of a flow, that is spelled as something seen from there would hide it, and a rule read from names, who may call an effect or which rows a flow keeps, would say something else than it looks to. In a flow, a parameter named as a field of its rows would make `where status == status` true of every row. A `let` may take the place of a local before it, `let total = total + 1`, and of nothing else.
+
+A tag is a name of its enum, `Token.If`, and of the file by itself, `If`, when nothing else there has the name. Where another enum has a tag `If`, or a record is named so, it is written with its enum.
 
 ```sky wrong
 record Job {
@@ -469,7 +474,14 @@ effect add_line(order: Id, price: Int) locks orders[order] {
 
 ## migrate-reads
 
-A step of a `migrate` reads the record as it was, which the program no longer declares. The first step says the fields it reads, with their kinds as the log holds them, `migrate Order 1 -> 2 (id: Id, price: Int)`; a later step reads what the step before it made, and says nothing. A field that was a person's is said so, `personal note of owner: Text`, as a parameter of an effect is, and a step gives it to no one else: it writes it, and what it makes from it, into a personal field of the same person, and a step before the last keeps the field that says whose it is. A log that holds a person's value the step reads as no one's is refused, with what to write. A step before the last is a record literal, the record as it was at its version. When a log holds rows of a record that changed without a step, opening it says the step to write, with the fields its rows hold.
+A step of a `migrate` reads the row as it was, which the program no longer declares. It says what changed ([a record that changes](reference.md#a-record-that-changes)), and the first step says the fields it reads that the record no longer has, with their kinds as the log holds them, `migrate Order 1 -> 2 (price: Int) { total: price eur }`; a later step reads what the step before it made, and says nothing.
+
+- **`the first step of a migration of Order says the fields it reads, with their kinds: price`.** The step, or one after it, reads a field that the record does not have now. The kind is the one the log holds, which `skelpy check --log` says.
+- **`migrate Order 2 -> 3 leaves note as it was, and the step before it makes no note`.** The field is new: the step says what it starts as.
+- **`a step of a migration of Order before the last is a record literal`.** Such a step says what changed, or the whole record as it was at its version, `Order { ... }`, with an `if` inside a field.
+- **`a step of Order that says only what changed is written in the file of the record`.** The fields it leaves are the record's.
+
+A field that was a person's is said so, `personal note of owner: Text`, as a parameter of an effect is, and a step gives it to no one else: it writes it, and what it makes from it, into a personal field of the same person, and a step before the last keeps the field that says whose it is. A log that holds a person's value the step reads as no one's is refused, with what to write. When a log holds rows of a record that changed without a step, opening it says the step to write.
 
 ```sky wrong
 record Order {
@@ -477,9 +489,7 @@ record Order {
   total: Money[eur]
 }
 
-migrate Order 1 -> 2 {
-  Order { id: id, total: price eur }
-}
+migrate Order 1 -> 2 { total: price eur }
 
 shared orders: List[Order] = []
 ```
@@ -490,9 +500,7 @@ record Order {
   total: Money[eur]
 }
 
-migrate Order 1 -> 2 (id: Id, price: Int) {
-  Order { id: id, total: price eur }
-}
+migrate Order 1 -> 2 (price: Int) { total: price eur }
 
 shared orders: List[Order] = []
 ```
@@ -568,7 +576,7 @@ effect note(id: Id) {
 
 A `match` has a case for each value of what it matches, so a tag added to an enum is a mistake at each `match` that says nothing of it, and not a program that goes on without it. The mistake names the values left out, and `_ -> ...` takes all of them. A case with an `if` does not count, since it may not hold; a number, a text, and an amount have more values than cases, so the last case of theirs is a name or `_`.
 
-A case no value reaches is a mistake too: the cases before it take what it would. So is a case that takes a shape its value never has, `some(n)` of a tag.
+A case no value reaches is a mistake too: the cases before it take what it would.
 
 ```sky wrong
 enum State {
@@ -601,11 +609,58 @@ pure label(state: State) -> Text {
 }
 ```
 
+## shape
+
+A shape says what a value holds, and names it, in a case of a `match`, after `is`, in a `let` or a `for`, and in what a function or a `map` is given ([Shapes](reference.md#shapes)). It does not fit where it is.
+
+- **`some(n) is not a shape of State`.** The value never has that shape. The mistake names the kind the value is of; what an `Option` holds is in its `some`, `some(Paid)`.
+- **`(a, b) takes a tuple of 2, and this is (Int, Int, Int)`.** A shape of a tuple says each place, `_` for one that is not wanted.
+- **`some(n) may not be what is there, and a name is given to what always is`.** A `let`, a `for`, and a function go on with what they name, so theirs is a shape that always holds: a tuple or a record of names. What may not be there is asked for, `if found is some(n) { ... }`.
+- **`(a, _) takes whatever is there, and asks nothing`.** The other way round: an `is` asks, so its shape is one that may not hold.
+- **`is asks for a shape, and 3 is a value`.** One value is compared, `n == 3`. In a shape a value is a part, `pair is (3, _)`.
+- **`what is asks of a record is between parentheses`.** `order is (Order { state: Paid })`, since a brace after an `is` opens the block of an `if`.
+- **`n is named in a part of a shape that may not be the one that holds`.** What a `|` parts names nothing, since only one of its shapes holds.
+- **`n is named twice`.** Each name of a shape, and of what a function is given, is one value's. `(a, b) if a == b -> ...` asks whether two are equal.
+
+```sky wrong
+enum State { Open, Paid, Sent(Text) }
+
+record Order {
+  total: Int
+  state: State
+}
+
+pure dues(orders: List[Order]) -> Int {
+  var sum = 0
+  for Order { total, state: Open } in orders {
+    sum = sum + total
+  }
+  sum
+}
+```
+
+```sky
+enum State { Open, Paid, Sent(Text) }
+
+record Order {
+  total: Int
+  state: State
+}
+
+pure dues(orders: List[Order]) -> Int {
+  var sum = 0
+  for Order { total, state } in orders {
+    if state is Open { sum = sum + total }
+  }
+  sum
+}
+```
+
 ## tag-values
 
-A tag that holds values is written with one for each place its enum says, and one that holds nothing is written alone. A case of a `match`, and an `is` that names what a tag holds, say each place too: a name, a shape, or `_` for one that is not wanted. So a value added to a tag is a mistake at each place that makes it or reads it, and none goes on with the places moved.
+A tag that holds values is made with one for each place its enum says, and one that holds nothing is written alone. A shape that reads what a tag holds says each place too: a name, a shape, or `_` for one that is not wanted. So a value added to a tag is a mistake at each place that makes it or reads what it holds, and none goes on with the places moved.
 
-- **`Rect holds 2 values, and this says 1`.** The help writes the tag with its places, `Rect(_, _)` where it is read, and with the kinds of what goes there where it is made. `shape is Rect` alone asks which tag it is, whatever it holds.
+- **`Rect holds 2 values, and this says 1`.** The help writes the tag with its places, `Rect(_, _)` where it is read, and with the kinds of what goes there where it is made. `Rect` alone, in a case or after `is`, asks which tag it is, whatever it holds.
 - **`Dot holds nothing, and is written alone`.** `Dot`, and not `Dot()`.
 - **`Pair is a record, and is made with its fields`.** A record names what it holds, `Pair { left: 1, right: 2 }`.
 
@@ -680,7 +735,7 @@ The braces of a pure, of a function, of a branch, and of a case hold lines that 
 - a line that nothing reaches, after a `return` or after an `if` whose branches all leave;
 - a value on a line of its own before the last, which does nothing: nothing is changed by working a value out, and `pairs.with(key, value)` is a new map, which `pairs = pairs.with(key, value)` keeps;
 - a `let` or a `var` at the end of the lines of a loop, or of a branch that gives no value, which nothing can read: `let sum = sum + x` there makes a new `sum`, and `sum = sum + x` changes the one around it;
-- a name that is not a `var` changed, a parameter or a `let`, or a part of one: a `var` is written whole, `order = Order { id: order.id, total: 3 }`, `pairs = pairs.with(key, value)`;
+- a name that is not a `var` changed, a parameter or a `let`, or a part of one: a `var` is given another value, `order = Order { ..order, total: 3 }`, `pairs = pairs.with(key, value)`;
 - a `var` changed inside a value, in what a `map`, a `fold`, or a function gives, or in an `if` that is a part of an expression: those give a value, and the line that takes it changes the `var`;
 - a `while` that never ends, `while true` without a `break` or a `return`;
 - a line of an effect in a pure, a write, a `reject`, an `after`, or `limit` on a `for`, whose turns are counted in a pure; and a line of a pure in an effect, `var`, `while`, `return`: an effect changes the state, and calls a pure for what it has to work out.
@@ -1041,6 +1096,8 @@ effect save(personal phone of caller: Text) {
 ## secret
 
 A secret, a key or a connection, is never stored, shown, compared, or combined: it is used by the effect that takes it as a parameter, `db: secret`, to query, write, or verify.
+
+- **`pay uses the secret bank and does not ask for it`.** What an effect reaches outside is said where it is declared, `effect pay(bank: secret, cents: Int)`, as what it locks is. The server gives it, so a call does not pass it: `pay(300)`. `skelpy check --fix` writes it.
 
 ```sky wrong
 secret pin = env("PIN")
@@ -1691,6 +1748,8 @@ The text is not read as Skelpy at this place: the mistake says what was expected
 
 A line that works a value out ends where it ends: nothing stands after a value on its line, and three small letters after a number are its currency, `5 eur`, so a name goes on a line of its own.
 
+`const`, `let`, `var`, and `val` start no item. A value that the whole program reads and nothing changes is a pure, `pure seats() -> Int { 40 }`, and one that effects change is `shared seats = 40`.
+
 What the secret of a model or a service says after its address comes in one order, each once: `keeps nothing` or `forget "/people/{id}"`, then `waits 30.s`, then, of a service, `once by "Idempotency-Key"`, the header of HTTP it reads the key of a post from, which is none the request has for itself, as `Authorization` and `Content-Type` are.
 
 A character that changes the order a line is shown in, U+202A to U+202E and U+2066 to U+2069, is refused wherever it is: whoever reads such a program reads another one than runs.
@@ -1723,12 +1782,12 @@ pure kept(rows: List[Order], keep: pure(Int) -> Bool) -> Int {
 
 ## keyword
 
-A word of the language is not a name. The words are listed in the reference, under Keywords. The name of a kind, `Date`, `Map`, or `Text`, is not one either for a record, an enum, a view, or a message: `record Date` is `record Holiday`, and `was Date` after the new name keeps the rows of a log that has them under the old one.
+A word of the language is not a name. It starts a value or a line, or goes on from one: `let`, `match`, `in`. The words are listed in the reference, under Keywords, and a field may have any of them for a name. The name of a kind, `Date`, `Map`, or `Text`, is not one either for a record, an enum, a view, or a message: `record Date` is `record Holiday`, and `was Date` after the new name keeps the rows of a log that has them under the old one.
 
 ```sky wrong
 shared n = 0
 
-effect go() {
+effect continue() {
   allow anyone
   n <- n + 1
 }
@@ -1737,7 +1796,7 @@ effect go() {
 ```sky
 shared n = 0
 
-effect start() {
+effect go_on() {
   allow anyone
   n <- n + 1
 }
@@ -2199,7 +2258,7 @@ effect open(personal note of caller: Text) for support {
   tickets[id] <- Ticket { id: id, owner: caller, note: note }
 }
 
-effect suggest(personal question of caller: Text) -> Int for support {
+effect suggest(helper: secret, personal question of caller: Text) -> Int for support {
   allow anyone
   let said = helper.ask("Answer briefly: {question}")
   0
@@ -2224,7 +2283,7 @@ effect open(personal note of caller: Text) for support {
   tickets[id] <- Ticket { id: id, owner: caller, note: note }
 }
 
-effect suggest(personal question of caller: Text) -> Int for support {
+effect suggest(helper: secret, personal question of caller: Text) -> Int for support {
   allow anyone
   let said = helper.ask("Answer briefly: {question}") for support
   0
@@ -2253,7 +2312,7 @@ effect open(personal note of caller: Text) for support {
   tickets[id] <- Ticket { id: id, owner: caller, note: note }
 }
 
-effect suggest(personal question of caller: Text) -> Int for support {
+effect suggest(helper: secret, personal question of caller: Text) -> Int for support {
   allow anyone
   let said = helper.ask("Answer briefly: {question}") for support
   0
@@ -2278,7 +2337,7 @@ effect open(personal note of caller: Text) for support {
   tickets[id] <- Ticket { id: id, owner: caller, note: note }
 }
 
-effect suggest(personal question of caller: Text) -> Int for support {
+effect suggest(helper: secret, personal question of caller: Text) -> Int for support {
   allow anyone
   let said = helper.ask("Answer briefly: {question}") for support
   0

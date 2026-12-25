@@ -484,7 +484,7 @@ record Person {
 shared people: List[Person] = []
 shared last = \"\"
 secret crm = http(\"http://127.0.0.1:9\", env(\"PATH\")) forget \"/people/{id}\"
-effect ask(personal bio of caller: Text) for care {
+effect ask(crm: secret, personal bio of caller: Text) for care {
   allow anyone
   let said = crm.post(\"/slow\", bio) for care
   people[caller] <- Person { id: caller, bio: bio }
@@ -497,7 +497,7 @@ effect halt(id: Int) {
   allow anyone
   stop job(id)
 }
-effect job(id: Int) {
+effect job(crm: secret, id: Int) {
   allow caller == clock
   let said = crm.get(\"/job\")
   last <- said

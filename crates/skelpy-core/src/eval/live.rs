@@ -108,6 +108,9 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         // What it is asked of, before what it is given.
         Op::Query { dst, first, n, .. } | Op::Outside { dst, first, n, .. } => none().all(*first, *n + 1).to(*dst),
         Op::Record { dst, at, first } => none().all(*first, code.records[*at as usize].given).to(*dst),
+        Op::Copy { dst, of, at, first } => {
+            Does::of([Some(of), None]).all(*first, code.copies[*at as usize].made.given).to(*dst)
+        }
         Op::Library { dst, recv, first, n, .. } => Does::of([Some(recv), None]).all(*first, u16::from(*n)).to(*dst),
         Op::Apply { dst, func, first, n } => Does::of([Some(func), None]).all(*first, *n).to(*dst),
         Op::ListOf { src, .. }

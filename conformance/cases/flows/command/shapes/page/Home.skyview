@@ -1,0 +1,16 @@
+<skelpy setup screen home>
+  import app { all, Open, Order, Paid, Sent }
+  allow anyone
+  local pair = (1, Open)
+</skelpy>
+
+<template>
+  <main>
+    <p s-for="order in all key order.id">
+      <span s-if="order.state is Paid | Sent">{order.total} done</span>
+      <b s-if="order is (Order { state: Sent(to), total }) and total > 1">{to} {total}</b>
+    </p>
+    <i s-if="pair is (1, Open | Paid)">one</i>
+    <button @click="pair = (2, Paid)">two</button>
+  </main>
+</template>

@@ -357,11 +357,16 @@ fn check_effects(prog: &mut Program) -> Result<()> {
             for e in stmt_exprs_mut(stmt) {
                 walk_expr_mut(e, &mut |e| {
                     let span = e.span.clone();
-                    let ExprKind::Record { name: record, fields } = &mut e.kind else { return };
+                    let ExprKind::Record { name: record, fields, .. } = &mut e.kind else { return };
                     let Some(of) = prog_records_of(&domains, record) else { return };
                     let (roots, field) = of;
+                    let its_own = own.as_ref().filter(|(mine, _)| *mine == roots);
+                    if its_own.is_some() {
+                        // The server fills it, and not the row this one is written from.
+                        fields.retain(|one| !(one.copied && one.name == field));
+                    }
                     let given = fields.iter().find(|one| one.name == field);
-                    if let Some((_, param)) = own.as_ref().filter(|(mine, _)| *mine == roots) {
+                    if let Some((_, param)) = its_own {
                         if let Some(given) = given {
                             said.push((
                                 given.at.clone().unwrap_or(span),
@@ -374,6 +379,7 @@ fn check_effects(prog: &mut Program) -> Result<()> {
                             name: field.clone(),
                             value: Expr::new(span, ExprKind::Name(param.clone())),
                             at: None,
+                            copied: false,
                         });
                         return;
                     }

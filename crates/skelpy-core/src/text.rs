@@ -50,6 +50,12 @@ pub fn own_name(name: &str) -> &str {
     name.rfind('.').map_or(name, |dot| &name[dot + 1..])
 }
 
+/// Whether a name starts with a capital letter, as those of records, enums, tags, views, and screens do.
+#[must_use]
+pub fn starts_upper(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{order, trim};

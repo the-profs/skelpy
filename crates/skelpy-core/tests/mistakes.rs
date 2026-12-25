@@ -34,7 +34,7 @@ test \"it adds\" {
     let all = [
         "1:13 expected a name, found {",
         "6:33 expected an expression, found }",
-        "8:6 expected :",
+        "8:6 expected :, found Id",
         "12:1 expected an expression, found }",
     ];
     assert_eq!(module(source), all);
@@ -82,7 +82,7 @@ class Item {
 ";
     assert_eq!(module(source), ["1:13 expected a name, found {", "9:1 unexpected class"]);
     // A declaration set in further than the one with the mistake is a part of it.
-    assert_eq!(module("record A {\n  id Id\n  view: Int\n}\n"), ["2:6 expected :"]);
+    assert_eq!(module("record A {\n  id Id\n  view: Int\n}\n"), ["2:6 expected :, found Id"]);
 }
 
 #[test]

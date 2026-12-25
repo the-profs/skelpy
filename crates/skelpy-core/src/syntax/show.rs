@@ -4,7 +4,7 @@
 
 use super::ast::{
     After, CallRef, Case, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Param, Part, Path, Pattern, SType, Shape,
-    ShapeKind, Signature, Step, Stmt, StmtKind, TUPLE, Tag, Unop, Wait,
+    ShapeKind, Signature, Step, Stmt, StmtKind, TUPLE, Tag, Unop, Wait, copied_from,
 };
 use super::lexer::prec;
 use crate::bounds::whole_ms;
@@ -18,8 +18,11 @@ use std::fmt::Write as _;
 fn binds(expr: &Expr) -> u8 {
     match &expr.kind {
         ExprKind::Lambda(_) | ExprKind::Range { .. } => 0,
-        ExprKind::Binop { op, .. } => prec(op).unwrap_or(0),
-        ExprKind::Is { .. } | ExprKind::Related { .. } => 3,
+        ExprKind::Binop { op, .. } => match conditions(expr) {
+            Some(all) if all.len() == 1 => IS,
+            _ => prec(op).unwrap_or(0),
+        },
+        ExprKind::Is { .. } | ExprKind::Related { .. } => IS,
         ExprKind::Unop { .. }
         | ExprKind::If { .. }
         | ExprKind::Match(_)
@@ -35,9 +38,40 @@ fn binds(expr: &Expr) -> u8 {
     }
 }
 
-// How tightly a sign binds, tighter than any operator, and what a field, an index, or a method is read of.
+// How tightly `is` binds, and a sign, tighter than any operator, and what a field, an index, or a method is read of.
+const IS: u8 = 3;
 const SIGN: u8 = 10;
 const VALUE: u8 = 11;
+
+// What an `and` joins, when it has an `is` that the parser wrote as many conditions: that `is` alone stands for them, as
+// the program writes it.
+fn conditions(expr: &Expr) -> Option<Vec<&Expr>> {
+    fn joined<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+        match &e.kind {
+            ExprKind::Binop { op, a, b } if op == "and" => {
+                joined(a, out);
+                joined(b, out);
+            }
+            _ => out.push(e),
+        }
+    }
+    let asks = |e: &Expr| match &e.kind {
+        ExprKind::Is { pattern: Pattern::Shape(asks), .. } => asks.conditions,
+        _ => 0,
+    };
+    let mut all = Vec::new();
+    joined(expr, &mut all);
+    if all.iter().all(|one| asks(one) == 0) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(one) = all.get(at) {
+        out.push(*one);
+        at += 1 + asks(one);
+    }
+    Some(out)
+}
 
 // An operand, in parentheses when it binds less tightly than its place asks: an operator's own on its left, and more on
 // its right, since the operators group to the left.
@@ -96,7 +130,7 @@ pub fn before_again(name: &str) -> &str {
 /// again is, so it is no name a program gives. `times` tells two of one text apart.
 #[must_use]
 pub fn held_name(shown: &str, times: usize) -> String {
-    format!("{shown}{AGAIN}0{times}")
+    format!("{}{AGAIN}0{times}", as_written(shown))
 }
 
 /// Whether a name is one `held_name` made: the count of a local bound again never starts with 0.
@@ -105,18 +139,49 @@ pub fn is_held(name: &str) -> bool {
     name.split_once(AGAIN).is_some_and(|(_, count)| count.starts_with('0'))
 }
 
-// The names of a tuple that is under one name, `(a, b)`, which no name a program gives is.
-fn tuple_names(name: &str) -> Option<Vec<&str>> {
-    Some(written_name(name).strip_prefix('(')?.strip_suffix(')')?.split(", ").collect())
+/// Whether a name is the text of the shape a program wrote in its place, `(a, b)` or `Order { id, total }`, which no
+/// name that a program gives is.
+#[must_use]
+pub fn is_shape(name: &str) -> bool {
+    !is_held(name) && (name.starts_with('(') || written_name(name).ends_with('}'))
 }
 
-// The name a place of a tuple was given, `b` of `(a, b).1`: a program reads the place by it.
-fn place_name<'e>(of: &'e Expr, place: &str) -> Option<&'e str> {
-    let ExprKind::Name(whole) = &of.kind else { return None };
-    tuple_names(whole)?.get(place.parse::<usize>().ok()?).copied()
+// What the text of a shape says at a step in it, `b` at 1 of `(a, b)`, and at `total` of `Order { id, total: b }`.
+fn part_of<'t>(shape: &'t str, step: &str) -> Option<&'t str> {
+    let (inside, is_tuple) = match shape.strip_prefix('(') {
+        Some(rest) => (rest.strip_suffix(')')?, true),
+        None => (shape.split_once(" { ")?.1.strip_suffix(" }")?, false),
+    };
+    let mut depth = 0;
+    let mut parts = inside.split(|c| {
+        depth += i32::from(matches!(c, '(' | '{')) - i32::from(matches!(c, ')' | '}'));
+        c == ',' && depth == 0
+    });
+    if is_tuple {
+        return parts.nth(step.parse().ok()?).map(str::trim_start);
+    }
+    parts.map(str::trim_start).find_map(|part| match part.split_once(": ") {
+        Some((field, of)) => (field == step).then_some(of),
+        None => (part == step).then_some(part),
+    })
 }
 
-/// Whether a line gives a place of a tuple its name, as each name of `let (a, b) = pair` is after the tuple.
+// What the text of the shape that names a whole says where a chain of fields of it ends.
+fn part_at<'e>(of: &'e Expr, step: &str) -> Option<&'e str> {
+    let of = match &of.kind {
+        ExprKind::Name(whole) if is_shape(whole) => written_name(whole),
+        ExprKind::Field { a, name, .. } => part_at(a, name)?,
+        _ => return None,
+    };
+    part_of(of, step)
+}
+
+// The name a part of a shape was given, `b` of `(a, b).1`: a program reads the part by it.
+fn place_name<'e>(of: &'e Expr, step: &str) -> Option<&'e str> {
+    part_at(of, step).filter(|part| !part.contains(['(', '{']) && *part != NO_NAME)
+}
+
+/// Whether a line gives a part of a shape its name, as each name of `let (a, b) = pair` is after the whole.
 #[must_use]
 pub fn names_a_place(line: &Stmt) -> bool {
     let StmtKind::Let { expr, .. } = &line.kind else { return false };
@@ -207,6 +272,9 @@ fn show(expr: &Expr, written: bool) -> String {
             };
             format!("{sign}{}", operand(a, SIGN))
         }
+        ExprKind::Binop { .. } if let Some(all) = conditions(expr) => {
+            all.iter().map(|one| operand(one, IS)).collect::<Vec<_>>().join(" and ")
+        }
         ExprKind::Binop { op, a, b } => {
             let mine = prec(op).unwrap_or(0);
             format!("{} {op} {}", operand(a, mine), operand(b, mine + 1))
@@ -242,6 +310,7 @@ fn show(expr: &Expr, written: bool) -> String {
                 Pattern::Ok(held) => named("ok", held),
                 Pattern::Err(held) => named("err", held),
                 Pattern::Held(held) => name(held),
+                Pattern::Shape(asks) => after_is(&asks.shape, written),
                 Pattern::Tag(name, held) if held.is_empty() => name.clone(),
                 Pattern::Tag(name, held) => {
                     let held: Vec<&str> =
@@ -250,7 +319,7 @@ fn show(expr: &Expr, written: bool) -> String {
                 }
                 Pattern::None => "none".to_string(),
             };
-            format!("{} is {asked}", operand(a, 3))
+            format!("{} is {asked}", operand(a, IS))
         }
         ExprKind::List(xs) => format!("[{}]", all(xs)),
         ExprKind::Tuple(xs) => format!("({})", all(xs)),
@@ -280,18 +349,16 @@ fn show(expr: &Expr, written: bool) -> String {
         }
         // Only a `match` holds one, and shows its cases.
         ExprKind::Unmatched => "unmatched".to_string(),
-        ExprKind::Record { name, fields } => format!(
-            "{name} {{ {} }}",
-            fields
-                .iter()
-                .map(|field| format!("{}: {}", field.name, show_expr(&field.value)))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        ExprKind::Record { name, fields, from } => {
+            let from = from.as_deref().or_else(|| copied_from(fields)).map(|of| format!("..{}", show_expr(of)));
+            let said = fields.iter().filter(|field| !field.copied);
+            let said = said.map(|field| format!("{}: {}", field.name, show_expr(&field.value)));
+            format!("{name} {{ {} }}", from.into_iter().chain(said).collect::<Vec<_>>().join(", "))
+        }
         ExprKind::If { cond, then, els } => {
             format!("if {} {} else {}", show_expr(cond), braced(then, written), braced(els, written))
         }
-        ExprKind::Block(_) => braced(expr, written),
+        ExprKind::Block(lines) => apart(lines).map_or_else(|| braced(expr, written), show_expr),
         ExprKind::Lambda(it) => {
             let params = it.params.iter().map(|param| match &param.ty {
                 Some(ty) => format!("{}: {}", name(&param.name), show_type(ty)),
@@ -317,7 +384,7 @@ fn show(expr: &Expr, written: bool) -> String {
             format!("{} in {}.{relation}{roles}", operand(who, 3), operand(row, VALUE))
         }
         ExprKind::Currency { a, cur } => format!("{} {}", operand(a, VALUE), cur.to_lowercase()),
-        ExprKind::Fold { list, init, acc, item, body } => {
+        ExprKind::Fold { list, init, acc, item, body, .. } => {
             format!(
                 "fold({}, {}) {{ {}, {} in {}",
                 show_expr(list),
@@ -327,7 +394,7 @@ fn show(expr: &Expr, written: bool) -> String {
                 to_end(body, "", written)
             )
         }
-        ExprKind::Map { list, item, body, agg, init, by, where_ } => {
+        ExprKind::Map { list, item, body, agg, init, by, where_, .. } => {
             let mut args = show_expr(list);
             // The zero the checker gives a sum that says no start is at the place of the sum, and no program wrote it.
             if let Some(init) = init.as_deref().filter(|init| init.span != expr.span) {
@@ -358,11 +425,22 @@ fn show(expr: &Expr, written: bool) -> String {
     }
 }
 
+// The record that lines are, whose first holds what it is written from under a name that shows it: `Order { ..blank(),
+// total: 3 }`.
+fn apart(lines: &[Stmt]) -> Option<&Expr> {
+    match lines {
+        [Stmt { kind: StmtKind::Let { name, .. }, .. }, Stmt { kind: StmtKind::Result(made), .. }] if is_held(name) => {
+            matches!(made.kind, ExprKind::Record { .. }).then_some(made)
+        }
+        _ => None,
+    }
+}
+
 // What a pure, a function, or a branch gives, between its braces: a value on their line, and the lines of a block each
 // on its own.
 fn braced(value: &Expr, written: bool) -> String {
     match &value.kind {
-        ExprKind::Block(lines) => format!("{{\n{}\n}}", inside(lines, written)),
+        ExprKind::Block(lines) if apart(lines).is_none() => format!("{{\n{}\n}}", inside(lines, written)),
         _ => format!("{{ {} }}", show(value, written)),
     }
 }
@@ -409,10 +487,21 @@ fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
     while let Some(line) = lines.get(at) {
         at += 1;
         out.push(match &line.kind {
-            StmtKind::Let { name, expr, .. } if is_held(name) => {
-                held = Some((name, expr));
-                continue;
-            }
+            StmtKind::Let { name, expr, .. } if is_held(name) => match lines.get(at).map(|next| &next.kind) {
+                // The call of an effect that a line gives the result of.
+                Some(StmtKind::Result(Expr { kind: ExprKind::Name(given), .. })) if given == name => {
+                    at += 1;
+                    value(expr)
+                }
+                // `check(order)?` on a line that goes on.
+                next if matches!(expr.kind, ExprKind::Try(_)) && !matches!(next, Some(StmtKind::Cases { .. })) => {
+                    value(expr)
+                }
+                _ => {
+                    held = Some((name, expr));
+                    continue;
+                }
+            },
             StmtKind::Cases { of, cases } => {
                 let of = match (&of.kind, held) {
                     (ExprKind::Name(name), Some((under, value))) if name == under => value,
@@ -433,7 +522,7 @@ fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
             }
             // The names of a tuple are written with it.
             StmtKind::Let { .. } if written && names_a_place(line) => continue,
-            StmtKind::Let { name: held, ty, expr } => {
+            StmtKind::Let { name: held, ty, expr, .. } => {
                 format!("let {}{} = {}", name(held), show_said(ty.as_ref()), value(expr))
             }
             StmtKind::Var { name: held, ty, expr } => {
@@ -442,7 +531,7 @@ fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
             StmtKind::Assign { name: held, expr } => format!("{} = {}", name(held), value(expr)),
             StmtKind::If { cond, then, els } if els.is_empty() => format!("if {} {}", value(cond), block(then)),
             StmtKind::If { cond, then, els } => format!("if {} {} else {}", value(cond), block(then), block(els)),
-            StmtKind::Each { item, list, body } => format!("for {} in {} {}", name(item), value(list), block(body)),
+            StmtKind::Each { item, list, body, .. } => format!("for {} in {} {}", name(item), value(list), block(body)),
             StmtKind::While { cond, body } => format!("while {} {}", value(cond), block(body)),
             StmtKind::Return(expr) => format!("return {}", value(expr)),
             StmtKind::Break => "break".to_string(),
@@ -450,7 +539,7 @@ fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
             StmtKind::Result(expr) if out.is_empty() => value(expr),
             StmtKind::Result(expr) => next_value(expr, written),
             StmtKind::Allow(expr) => format!("allow {}", value(expr)),
-            StmtKind::For { item, list, limit, body } => {
+            StmtKind::For { item, list, limit, body, .. } => {
                 format!("for {} in {} limit {limit} {}", name(item), value(list), block(body))
             }
             StmtKind::Write { path, expr } => format!("{} <- {}", path_shown(path, written), value(expr)),
@@ -545,6 +634,17 @@ fn cases_of<'e>(cases: &'e [Case], body: &'e Expr) -> Vec<(&'e Shape, Option<&'e
 #[must_use]
 pub fn show_shape(shape: &Shape) -> String {
     shown_shape(shape, false)
+}
+
+/// A shape as it is written after `is`, where the braces of a record would open a block.
+#[must_use]
+pub fn show_asked_shape(shape: &Shape) -> String {
+    after_is(shape, false)
+}
+
+fn after_is(shape: &Shape, written: bool) -> String {
+    let shown = shown_shape(shape, written);
+    if matches!(shape.kind, ShapeKind::Record(..)) { format!("({shown})") } else { shown }
 }
 
 /// What a case takes, each name as the program wrote it.
@@ -758,6 +858,14 @@ mod tests {
             "xs.any(|(x, y): (Int, Int), z| x > z)",
             "if a { let (x, y) = pair\n x + y } else { pair.0 }",
             "if a { for (x, y) in xs { if x > y { return x } }\n 1 } else { 2 }",
+            "if a { let ((x, _), Order { id, lines: (y, z) }) = pair\n x + y + z + id } else { pair.0 }",
+            "sum(xs) { Order { total, state: s } in total where s is Paid }",
+            "fold(xs, (0, 1)) { (a, b), shop.Order { qty } in (a + qty, b) }",
+            "a and x is Paid | Sent(_) and b",
+            "Order { ..order, total: 3 }",
+            "[shop.Order { ..page.first, total: 3 }, Order { ..f(x), id: 1, note: none }]",
+            "sum(xs) { x in Order { ..Order { ..x[0], a: 1 }, b: 2 }.c }",
+            "not (x.y is (1, some(n)) and n > 2) or f(x) is (Order { state: Paid, total })",
         ] {
             let expr = parse_expr_at(source, &crate::errors::Span::default()).expect("it parses");
             let shown: String = show_written(&expr).split_whitespace().collect::<Vec<_>>().join(" ");

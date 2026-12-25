@@ -160,7 +160,7 @@ pub fn why_history(
     let ValuePath { name, id, fields } = value_path(prog, path)?;
     let personal = is_personal(prog, &name, &fields);
     let mut old: Vec<&str> = vec![name.as_str()];
-    old.extend(prog.renames.iter().filter(|(_, now)| **now == name).map(|(was, _)| was));
+    old.extend(prog.renames.before(&name));
     let mut out = Vec::new();
     for event in events {
         let Value::Rec(writes) = &event.writes else { continue };

@@ -111,7 +111,7 @@ test "what a tag holds of a person's is gone with them" {
   expect count(orders) { o in o.paid is ByCard } == 1
 }
 
-effect send(shape: Shape) -> Shape {
+effect send(crm: secret, shape: Shape) -> Shape {
   allow anyone
   crm.post[Shape]("/shapes", shape)
 }

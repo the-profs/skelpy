@@ -12,7 +12,7 @@ stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":18,\"col\":3,
 
 [[step]]
 run = ["check", "app.sky", "--fix"]
-files = { "app.sky" = "record Item {\n  id: Id\n  label: Text\n}\n\nsecret shop = connect(\"memory://shop\")\nshared labels = []\n\neffect name(label: Text) locks labels {\n  allow anyone\n  labels <- labels + [label]\n}\n\npure named() -> List[Text] { labels }\n\neffect find(label: Text) -> Option[Item] {\n  allow anyone\n  shop.one[Item](\"select id, label from items where label = $1\", label)\n}\n\ntest \"a name is kept\" {\n  session anna\n  name(\"tea\") as anna\n  let last = history.last.name\n  expect last == name\n  expect labels == [\"tea\"]\n}\n" }
+files = { "app.sky" = "record Item {\n  id: Id\n  label: Text\n}\n\nsecret shop = connect(\"memory://shop\")\nshared labels = []\n\neffect name(label: Text) locks labels {\n  allow anyone\n  labels <- labels + [label]\n}\n\npure named() -> List[Text] { labels }\n\neffect find(shop: secret, label: Text) -> Option[Item] {\n  allow anyone\n  shop.one[Item](\"select id, label from items where label = $1\", label)\n}\n\ntest \"a name is kept\" {\n  session anna\n  name(\"tea\") as anna\n  let last = history.last.name\n  expect last == name\n  expect labels == [\"tea\"]\n}\n" }
 stdout = "app.sky:18:8: `one(` to `one[Item](`\napp.sky:14:17: `List` to `List[Text]`\napp.sky: ok (0 screens, 2 effects)\n"
 
 [[step]]

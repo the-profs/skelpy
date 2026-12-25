@@ -191,9 +191,13 @@ pub fn settle_tenant(prog: &mut Program) -> Result<()> {
             for e in stmt_exprs_mut(stmt) {
                 walk_expr_mut(e, &mut |e| {
                     let span = e.span.clone();
-                    let ExprKind::Record { name, fields } = &mut e.kind else { return };
+                    let ExprKind::Record { name, fields, .. } = &mut e.kind else { return };
                     if !row_record(name) {
                         return;
+                    }
+                    if !across {
+                        // The server fills it, and not the row this one is written from.
+                        fields.retain(|one| !(one.copied && one.name == tenant.field));
                     }
                     let given = fields.iter().find(|one| one.name == tenant.field);
                     if across {
@@ -215,6 +219,7 @@ pub fn settle_tenant(prog: &mut Program) -> Result<()> {
                         name: tenant.field.clone(),
                         value: Expr::new(span.clone(), ExprKind::Name("tenant".into())),
                         at: None,
+                        copied: false,
                     });
                 });
             }
@@ -363,7 +368,7 @@ fn check_effect(
             }
         });
         walk_stmts(&effect.body, &mut |e| {
-            let ExprKind::Record { name: rec, fields } = &e.kind else { return };
+            let ExprKind::Record { name: rec, fields, .. } = &e.kind else { return };
             if !row_record(rec) {
                 return;
             }

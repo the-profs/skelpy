@@ -11,7 +11,8 @@ use crate::errors::suggest::slip_in_file;
 use crate::errors::{CompileError, Replace, Result, Span, foreign};
 use crate::eval::Stop;
 use crate::syntax::ast::{Expr, ExprKind, Pattern, Record, SType, Secret, Source};
-use crate::syntax::show::is_held;
+use crate::syntax::show::{is_held, is_shape};
+use crate::text::starts_upper;
 
 /// Whether a secret is a connection to a database: the memory stand-in, or a database a program reads and writes.
 #[must_use]
@@ -82,10 +83,6 @@ pub(super) fn unknown_tag(prog: &Program, at: &Span, name: &str) -> CompileError
     err
 }
 
-fn starts_upper(s: &str) -> bool {
-    s.starts_with(|c: char| c.is_ascii_uppercase())
-}
-
 /// What an expression may say wherever it stands, and everything inside it.
 ///
 /// # Errors
@@ -115,7 +112,9 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
                 return Err(unknown_tag(prog, &e.span, name));
             }
         }
-        ExprKind::Name(n) if starts_upper(n) && !is_held(n) && !is_asked(n) && !prog.tags.contains(n) => {
+        ExprKind::Name(n)
+            if starts_upper(n) && !is_held(n) && !is_shape(n) && !is_asked(n) && !prog.tags.contains(n) =>
+        {
             return Err(unknown_tag(prog, &e.span, n));
         }
         ExprKind::Is { pattern: Pattern::Tag(name, _), .. } if !prog.tags.contains(name) => {

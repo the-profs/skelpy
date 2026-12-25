@@ -14,7 +14,7 @@ effect write(who: Id, personal body of who: Text) for support {
   notes[who] <- Note { id: who, body: body }
 }
 
-effect tell_mail(who: Id) for support {
+effect tell_mail(mail: secret, who: Id) for support {
   allow caller == operator
   if notes[who] is some(note) { let said = mail.post("/notes", note.body) for support }
 }

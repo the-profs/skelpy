@@ -1,0 +1,40 @@
+about = "a record written from another has its other fields: in a pure, a map, and a row an effect writes, of one of many rows of a root, of an organisation, of a person, and on a page; what is refused of one, and what is said of the ways other languages write it"
+
+[[step]]
+run = ["test", "app.sky"]
+stdout = "app.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["test", "lines.sky"]
+stdout = "lines.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["test", "teams.sky"]
+stdout = "teams.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["test", "people.sky"]
+stdout = "people.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["check", "page/app.sky"]
+stdout = "page/app.sky: ok (1 screen, 1 effect)\n"
+
+[[step]]
+run = ["map", "app.sky"]
+stdout = "Effects\n- add(total: Int) -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n- raise(id: Id)\n  allowed when: anyone\n  refuses: \"none\", when not (orders[id] is some(held))\n  run by: a window or skelpy call\n  changes: orders (a row)\n\nState\n- orders: List[Order]\n  changed by: add, raise\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n- Order.owner: no window sees it\n- Order.total: no window sees it\n- Order.note: no window sees it\n- Page.rows: no window sees it\n- Page.next: no window sees it\n- Page.size: no window sees it\n\nScreens\n\nGuarantees\n- Order.id reaches no window and no other effect\n- Order.owner reaches no window and no other effect\n- Order.total reaches no window and no other effect\n- Order.note reaches no window and no other effect\n- Page.rows reaches no window and no other effect\n- Page.next reaches no window and no other effect\n- Page.size reaches no window and no other effect\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: Order is written from another Order, and line is Line\n --> mistakes.sky:5:42\n  |\n5 | pure pa(line: Line) -> Order { Order { ..line, total: 3 } }\n  |                                          ^^^^\n  = help: say each field of Order\n  = see: skelpy explain wrong-kind\n\nerror: Order is written from another Order, and found is Option[Order]\n --> mistakes.sky:6:52\n  |\n6 | pure pb(found: Option[Order]) -> Order { Order { ..found, total: 3 } }\n  |                                                    ^^^^^\n  = help: if found is some(found) { Order { ..found, ... } }\n  = see: skelpy explain wrong-kind\n\nerror: Order has no field ttal\n --> mistakes.sky:7:51\n  |\n7 | pure pd(order: Order) -> Order { Order { ..order, ttal: 3 } }\n  |                                                   ^^^^\n  = help: did you mean `total`?\n  = fix: `ttal` to `total`; skelpy check --fix makes it\n  = see: skelpy explain no-field\n\nerror: total of Order is Int, found Text\n --> mistakes.sky:8:58\n  |\n8 | pure pe(order: Order) -> Order { Order { ..order, total: \"a\" } }\n  |                                                          ^\n  = see: skelpy explain wrong-kind\n\nerror: unknown name ordr\n --> mistakes.sky:9:44\n  |\n9 | pure pf(order: Order) -> Order { Order { ..ordr, total: 3 } }\n  |                                            ^^^^\n  = help: did you mean `order`?\n  = fix: `ordr` to `order`; skelpy check --fix makes it\n  = see: skelpy explain unknown-name\n\nerror: unknown record Ordr\n  --> mistakes.sky:10:34\n   |\n10 | pure pg(order: Order) -> Order { Ordr { ..order, total: 3 } }\n   |                                  ^^^^\n   = help: did you mean `Order`?\n   = fix: `Ordr` to `Order`; skelpy check --fix makes it\n   = see: skelpy explain unknown-name\n\nerror: Order is written from another Order, and 3 is Int\n  --> mistakes.sky:11:39\n   |\n11 | pure ph(id: Int) -> Order { Order { ..3, total: id } }\n   |                                       ^\n   = help: say each field of Order\n   = see: skelpy explain wrong-kind\n\nerror: pi returns Page[Text], found Page[Int]\n  --> mistakes.sky:12:42\n   |\n12 | pure pi(page: Page[Int]) -> Page[Text] { Page { ..page, next: none } }\n   |                                          ^^^^\n   = see: skelpy explain wrong-kind\n\n8 errors\n"
+
+[[step]]
+run = ["check", "nothing.sky"]
+exit = 1
+stderr = "error: ..order gives nothing, as each field of Order is said\n --> nothing.sky:3:44\n  |\n3 | pure pa(order: Order) -> Order { Order { ..order, total: 4, id: 3, note: none } }\n  |                                            ^^^^^\n  = help: take it out\n  = see: skelpy explain syntax\n\nerror: ..order.old gives nothing, as each field of Order is said\n --> nothing.sky:4:44\n  |\n4 | pure pb(order: Order) -> Order { Order { ..order.old, total: 4, id: 3, note: none } }\n  |                                            ^^^^^\n  = help: take it out\n  = see: skelpy explain syntax\n\n2 errors\n"
+
+[[step]]
+run = ["check", "written.sky"]
+exit = 1
+stderr = "error: Order { ..order } is order, with no field changed\n --> written.sky:3:42\n  |\n3 | pure pa(order: Order) -> Order { Order { ..order } }\n  |                                          ^\n  = help: order\n  = see: skelpy explain syntax\n\nerror: what a record is written from is said once, before its fields\n --> written.sky:4:52\n  |\n4 | pure pb(order: Order) -> Order { Order { total: 3, ..order } }\n  |                                                    ^\n  = help: Order { ..order, total: 3 }\n  = see: skelpy explain syntax\n\nerror: expected : and the value of id, found ,\n --> written.sky:6:51\n  |\n6 | pure pd(id: Int, total: Int) -> Order { Order { id, total, note: none } }\n  |                                                   ^\n  = help: id: id\n  = see: skelpy explain syntax\n\nerror: a record is written with its name\n --> written.sky:7:34\n  |\n7 | pure pe(order: Order) -> Order { { ..order, total: 3 } }\n  |                                  ^\n  = help: Order { id: id, total: 3 }, or Order { ..order, total: 3 } of one with a field changed\n  = see: skelpy explain syntax\n\nerror: total is said by its name, and what a call is given goes by its place\n --> written.sky:8:45\n  |\n8 | pure pf(order: Order) -> Order { order.with(total: 3) }\n  |                                             ^^^^^\n  = help: place(3, note), in the order it is declared in; a record says its fields, Order { ..order, total: 3 }\n  = see: skelpy explain syntax\n\nerror: expected }, found with\n --> written.sky:9:40\n  |\n9 | pure pg(order: Order) -> Order { order with { total: 3 } }\n  |                                        ^^^^\n  = help: a record with a field changed is Order { ..order, total: 3 }\n  = see: skelpy explain syntax\n\nerror: total is said by its name, and what a call is given goes by its place\n  --> written.sky:10:45\n   |\n10 | pure ph(order: Order) -> Order { order.copy(total = 3) }\n   |                                             ^^^^^\n   = help: place(3, note), in the order it is declared in; a record says its fields, Order { ..order, total: 3 }\n   = see: skelpy explain syntax\n\n7 errors\n"

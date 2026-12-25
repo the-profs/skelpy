@@ -156,7 +156,7 @@ Each change is declared where it applies, said by `skelpy map` and the security 
 
 **D5. Generics and interfaces.** Records, enums, and pures that take kinds; an `interface`, and a pure that asks for one; and tags that hold values, without which an enum that takes a kind would have nothing to hold of it; [the design](design/generics.md).
 
-**D6. The standard library.** Text with formatting and regular expressions in linear time, collections, numbers, dates and zones, JSON, hashes, and signatures.
+**D6. The standard library.** Text with formatting and regular expressions in linear time, collections, numbers, dates and zones, JSON, hashes, and signatures. It begins with one way to write what is asked of a list: `filter`, `find`, `any`, and `all` are methods that take a function, and `map`, `fold`, `sum`, `count`, `mean`, `first`, and `last` forms with a block.
 
 **D7. Tests for all values, `bench`, and `doc`.** A property tried with values `--simulate` chooses and reduced to the smallest that fails; `--simulate` running the calls that wait for other systems off the world, with what commits between an ask and its answer, a queue held when the answer comes, and a stop of the server between the two; `bench` blocks; comments made into pages.
 

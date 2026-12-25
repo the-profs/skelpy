@@ -345,7 +345,7 @@ effect send(id: Id) {
   allow anyone
   after 0.ms ship(id)
 }
-effect ship(id: Id) locks parcels[id] {
+effect ship(post: secret, id: Id) locks parcels[id] {
   allow caller == clock
   let said = post.post(\"/parcels\", id)
   if said == \"none\" { reject \"no parcel\" }

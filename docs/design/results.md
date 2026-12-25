@@ -23,9 +23,19 @@ A program had one way to say that there is nothing, `Option`, and one way to loo
 
 `x.default(v)` gives `v` in its place, and works `v` out only when it is needed.
 
+## Shapes
+
+What a value holds is read by a shape, and there is one kind of shape: a tag, `none`, `some(p)`, `ok(p)`, `err(p)`, a value, a tuple, a record by the fields it names, a name, `_`, and one or another, `a | b`, each in another. A case of a `match` had it whole, an `is` had a tag or a `some` with names in it, and a `let`, a `for`, and a `map` a tuple of names, so what one of them read the others refused. The three now differ by one thing, whether a shape must hold:
+
+- **The cases of a `match` take every value together,** so each may hold or not.
+- **An `is` is a question.** Its shape may not hold: one that always does, `is (a, b)`, asks nothing, and one that is a value alone, `is 3`, is `== 3`, and is said so. There are not two ways to ask one thing.
+- **A `let`, a `for`, a function, and the block of a `map` or a `fold` go on with what they name.** Their shape always holds: a tuple or a record of names. One that may not would need a second way out of the line, which `is` and `match` have already.
+
+A tag alone, `Rect`, asks which tag it is and nothing of what it holds, wherever it is. A record after `is` stands between parentheses: `if order is Order { ...` would leave to the reader, and to the parser, which brace opens the block.
+
 ## Match
 
-`match` holds a value against shapes, one in another: a tag, `none`, `some(p)`, `ok(p)`, `err(p)`, a value, a tuple, a record by the fields it names, a name, `_`, and one or another, `a | b`. A case may ask a condition as well, `n if n < 0`.
+`match` holds a value against shapes. A case may ask a condition as well, `n if n < 0`.
 
 - **It takes every value, or does not compile.** The mistake names a value left out, `(Large, _)`, and not only that there is one. A case that nothing reaches is a mistake too, as it is where the reader and the program disagree. Whether a case is needed is worked out as Maranget's *Warnings for pattern matching* does, over the kinds of what is matched, and held in the tests against each value of small kinds, one by one.
 - **A name takes anything, and a tag has a capital letter,** so a tag with a slip in it, `Payed`, is a tag the enum does not have, and never a name that takes every value. The same slip in lower case, `paid`, is a name; the cases after it are then never reached, which is the mistake said.

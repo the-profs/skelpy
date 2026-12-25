@@ -289,6 +289,8 @@ pub fn expr_value(e: &Expr) -> Value {
                 Pattern::Ok(name) => ("ok", name.as_str()),
                 Pattern::Err(name) => ("err", name.as_str()),
                 Pattern::Held(name) => ("held", name.as_str()),
+                // The conditions after it ask the shape, which is for the checker alone.
+                Pattern::Shape(asks) => ("held", asks.held.as_deref().unwrap_or_default()),
             };
             let mut fields = vec![("a", expr_value(a)), ("pat", text(pat)), ("name", text(name))];
             if let Pattern::Tag(_, names) = pattern
@@ -298,7 +300,7 @@ pub fn expr_value(e: &Expr) -> Value {
             }
             node("is", fields)
         }
-        ExprKind::Fold { list, init, acc, item, body } => node(
+        ExprKind::Fold { list, init, acc, item, body, .. } => node(
             "fold",
             vec![
                 ("list", expr_value(list)),
@@ -308,7 +310,7 @@ pub fn expr_value(e: &Expr) -> Value {
                 ("body", expr_value(body)),
             ],
         ),
-        ExprKind::Map { list, item, body, agg, init, by, where_ } => {
+        ExprKind::Map { list, item, body, agg, init, by, where_, .. } => {
             let mut fields = vec![
                 ("list", expr_value(list)),
                 ("item", text(item)),
@@ -341,7 +343,7 @@ pub fn expr_value(e: &Expr) -> Value {
         }
         ExprKind::Apply { of, args } => node("apply", vec![("of", expr_value(of)), ("args", exprs(args))]),
         ExprKind::Range { from, to } => node("range", vec![("from", expr_value(from)), ("to", expr_value(to))]),
-        ExprKind::Record { name, fields } => {
+        ExprKind::Record { name, fields, .. } => {
             let fields =
                 fields.iter().map(|one| rec(vec![("name", text(&one.name)), ("value", expr_value(&one.value))]));
             node("record", vec![("name", text(name)), ("fields", list(fields))])
@@ -368,7 +370,7 @@ fn line_value(line: &Stmt) -> Option<Value> {
         StmtKind::If { cond, then, els } => {
             node("if", vec![("cond", expr_value(cond)), ("then", lines_value(then)), ("else", lines_value(els))])
         }
-        StmtKind::Each { item, list, body } => {
+        StmtKind::Each { item, list, body, .. } => {
             node("for", vec![("item", text(item)), ("list", expr_value(list)), ("lines", lines_value(body))])
         }
         StmtKind::While { cond, body } => node("while", vec![("cond", expr_value(cond)), ("lines", lines_value(body))]),
@@ -451,7 +453,7 @@ pub fn expr_of(v: &Value) -> Expr {
                 Some(Value::List(fields)) => fields.iter().map(field_of).collect(),
                 _ => Vec::new(),
             };
-            ExprKind::Record { name: text_at("name", ""), fields }
+            ExprKind::Record { name: text_at("name", ""), fields, from: None }
         }
         "try" => ExprKind::Try(boxed("value")),
         // Its cases are for the checker alone.
@@ -488,11 +490,13 @@ pub fn expr_of(v: &Value) -> Expr {
             init: boxed("init"),
             acc: text_at("acc", "acc"),
             item: text_at("item", "item"),
+            shapes: [None, None],
             body: boxed("body"),
         },
         "map" => ExprKind::Map {
             list: boxed("list"),
             item: text_at("item", "item"),
+            shape: None,
             body: boxed("body"),
             agg: aggregate_of(&text_at("agg", "")),
             init: v.field("init").map(|init| Box::new(expr_of(init))),
@@ -540,11 +544,11 @@ fn name_of(name: &Value) -> String {
 
 fn field_of(field: &Value) -> FieldValue {
     let name = field.field("name").map(name_of).unwrap_or_default();
-    FieldValue { name, value: expr_of(field.field("value").unwrap_or(&Value::None)), at: None }
+    FieldValue { name, value: expr_of(field.field("value").unwrap_or(&Value::None)), at: None, copied: false }
 }
 
 fn param_of(name: &Value) -> LambdaParam {
-    LambdaParam { name: name_of(name), ty: None, span: Span::at(1, 1, None) }
+    LambdaParam { name: name_of(name), shape: None, ty: None, span: Span::at(1, 1, None) }
 }
 
 // The lines of a block: one it does not know does nothing.
@@ -561,11 +565,11 @@ fn line_of(v: &Value) -> Option<StmtKind> {
     let at = |name: &str| v.field(name).map_or_else(|| expr_of(&Value::None), expr_of);
     let lines = |name: &str| lines_of(v.field(name));
     Some(match text_at("k").as_str() {
-        "let" => StmtKind::Let { name: text_at("name"), ty: None, expr: at("value") },
+        "let" => StmtKind::Let { name: text_at("name"), shape: None, ty: None, expr: at("value") },
         "var" => StmtKind::Var { name: text_at("name"), ty: None, expr: at("value") },
         "set" => StmtKind::Assign { name: text_at("name"), expr: at("value") },
         "if" => StmtKind::If { cond: at("cond"), then: lines("then"), els: lines("else") },
-        "for" => StmtKind::Each { item: text_at("item"), list: at("list"), body: lines("lines") },
+        "for" => StmtKind::Each { item: text_at("item"), shape: None, list: at("list"), body: lines("lines") },
         "while" => StmtKind::While { cond: at("cond"), body: lines("lines") },
         "value" => StmtKind::Result(at("value")),
         "return" => StmtKind::Return(at("value")),

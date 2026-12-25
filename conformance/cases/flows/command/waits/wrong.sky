@@ -2,7 +2,7 @@ secret helper = model("memory://helper") keeps nothing
 shared n = 0
 shared last = ""
 
-effect late(q: Text) {
+effect late(helper: secret, q: Text) {
   allow anyone
   n <- n + 1
   let said = helper.ask(q)

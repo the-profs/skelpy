@@ -41,6 +41,7 @@ pub(super) enum Takes {
 pub(super) enum Gives {
     Bool,
     Int,
+    Decimal,
     Text,
     Time,
     Duration,
@@ -58,7 +59,8 @@ pub(super) enum Gives {
     ListOfBytes,
 }
 
-/// A method: its name, what it takes, and what it gives.
+/// A method: its name, what it takes, and what it gives. One name may be of two, which take as many values as the other
+/// does not.
 pub(super) type Method = (&'static str, &'static [Takes], Gives);
 
 fn byte() -> Ty {
@@ -132,6 +134,7 @@ pub(super) fn gives(what: Gives, recv: &Ty) -> Ty {
     match what {
         Gives::Bool => Ty::of(TyKind::Bool),
         Gives::Int => Ty::of(TyKind::Number(Number::Int)),
+        Gives::Decimal => Ty::of(TyKind::Number(Number::Decimal)),
         Gives::Text => text(),
         Gives::Time => Ty::of(TyKind::Time),
         Gives::Duration => Ty::of(TyKind::Duration),
@@ -176,6 +179,8 @@ pub(super) fn library(kind: &TyKind) -> Option<&'static [Method]> {
     const MONEY: &[Method] = &[
         ("percent", &[T::Share, T::Rounding], Gives::Same),
         ("times", &[T::Decimal, T::Rounding], Gives::Same),
+        ("divide", &[T::Same, T::Int, T::Rounding], Gives::Decimal),
+        ("divide", &[T::Share, T::Rounding], Gives::Same),
         ("split", &[T::Int], Gives::ListOfSame),
     ];
     const WHOLE: &[Method] = &[
@@ -289,6 +294,13 @@ pub(super) fn library(kind: &TyKind) -> Option<&'static [Method]> {
         TyKind::Set(_) => SET,
         _ => return None,
     })
+}
+
+/// The method of a name among those of a kind, for a call that gives this many values: the first of the name when none
+/// takes as many.
+pub(super) fn method_of(all: &'static [Method], name: &str, given: usize) -> Option<&'static Method> {
+    let mut named = all.iter().filter(|(one, _, _)| *one == name);
+    named.clone().find(|(_, takes, _)| takes.len() == given).or_else(|| named.next())
 }
 
 /// The kinds whose values have a method, by their names, for one asked of a value of another kind.

@@ -194,7 +194,7 @@ fn made_of_one(prog: &Program, known: &Known, e: &Expr) -> Result<()> {
                 format!("make {name} after the write, or work out before it what {name} gives"),
             );
         }
-        let ExprKind::Record { name, fields } = &e.kind else { return };
+        let ExprKind::Record { name, fields, .. } = &e.kind else { return };
         let Some(record) = prog.record(name).filter(|_| found.is_ok()) else { return };
         for field in fields {
             let Some(subject) =
@@ -693,7 +693,7 @@ fn needs_field(prog: &Program, e: &Expr, span: &Span) -> Result<()> {
         ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::Tag { args: items, .. } => items.iter().collect(),
         ExprKind::Entries(entries) => entries.iter().flat_map(|(key, value)| [key, value]).collect(),
         ExprKind::Some(inner) | ExprKind::Ok(inner) | ExprKind::Err(inner) => vec![inner],
-        ExprKind::Record { name, fields } => fields
+        ExprKind::Record { name, fields, .. } => fields
             .iter()
             .filter(|field| personal_of(prog, Some(name), &field.name) != Some(true))
             .map(|field| &field.value)

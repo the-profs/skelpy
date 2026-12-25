@@ -351,7 +351,7 @@ impl World {
             let name = key.split('\0').next().unwrap_or("");
             was.secret(name).is_some_and(|held| now.secret(name) == Some(held))
         };
-        let effect = |name: String| now.renames.get(&name).cloned().unwrap_or(name);
+        let effect = |name: String| now.renames.name(&name).to_string();
         // What was not sent to another system yet: a write is, and a call asks again.
         let unsent: std::collections::HashSet<u64> = before
             .asks

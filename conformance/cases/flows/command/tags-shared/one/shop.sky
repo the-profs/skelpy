@@ -1,0 +1,19 @@
+export enum Status { Open, Paid(Int) }
+
+export record Order {
+  id: Id
+  status: Status
+}
+
+export shared orders: List[Order] = []
+
+export effect add(status: Status) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, status: status }
+}
+
+export effect paid() -> Int locks orders {
+  allow anyone
+  count(orders) { o in o.status is Paid(_) }
+}

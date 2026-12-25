@@ -1,8 +1,8 @@
 //! The compiler of an expression to the operations of a function (`code`).
 
 use super::code::{
-    Code, FieldCode, Func, HeldCode, NO_FIELD, Op, OutsideCode, PhraseCode, Piece, QueryCode, RecordCode, RelationCode,
-    Shape, Src, place,
+    Code, CopyCode, FieldCode, Func, HeldCode, NO_FIELD, Op, OutsideCode, PhraseCode, Piece, QueryCode, RecordCode,
+    RelationCode, Shape, Src, place,
 };
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
@@ -10,7 +10,9 @@ use super::{Read, Site, Stop, Totalled};
 use super::{cost, live};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::check::walk::{children, free_names, inner_blocks, stmt_exprs, walk_own};
-use crate::syntax::ast::{Aggregate, Base, Expr, ExprKind, Lambda, Part, Pattern, SType, Stmt, StmtKind, Unop};
+use crate::syntax::ast::{
+    Aggregate, Base, Expr, ExprKind, FieldValue, Lambda, Part, Pattern, SType, Stmt, StmtKind, Unop, copied_from,
+};
 use crate::syntax::show::{show_expr, show_written};
 use crate::text::own_name;
 use crate::value::func;
@@ -477,8 +479,9 @@ impl Builder<'_> {
                 self.scope.push((name.clone(), Held::At(Src::Slot(dst))));
             }
             // Every value is of the shape of a name, which names it: where it was worked out to, or a copy of what a name
-            // holds, which a line may change after.
-            ExprKind::Is { a, pattern: Pattern::Held(name) } => {
+            // holds, which a line may change after. What the conditions after this one read by its own name is there.
+            ExprKind::Is { a, pattern: pattern @ (Pattern::Held(_) | Pattern::Shape(_)) } => {
+                let Some(name) = pattern.named().next() else { return };
                 let held = match self.src(a) {
                     Src::Take(slot) => Src::Slot(slot),
                     row @ Src::Row(_) => row,
@@ -622,7 +625,7 @@ impl Builder<'_> {
             Pattern::Tag(name, _) => Shape::Tag(self.code.str(name.clone())),
             Pattern::Ok(_) => Shape::Ok,
             Pattern::Err(_) => Shape::Err,
-            Pattern::Held(_) => unreachable!("every value is of the shape of a name"),
+            Pattern::Held(_) | Pattern::Shape(_) => unreachable!("every value is of the shape of a name"),
         }
     }
 
@@ -718,7 +721,7 @@ impl Builder<'_> {
                     self.patch(at);
                 }
             }
-            StmtKind::Each { item, list, body } => {
+            StmtKind::Each { item, list, body, .. } => {
                 let before = self.next;
                 let outside = (self.loops, self.gathers);
                 let over = self.over(list, "for");
@@ -1021,7 +1024,7 @@ impl Builder<'_> {
                 let src = self.constant(Value::Forgotten);
                 self.op(Op::Move { dst, src });
             }
-            ExprKind::Is { pattern: Pattern::Held(_), .. } => {
+            ExprKind::Is { pattern: Pattern::Held(_) | Pattern::Shape(_), .. } => {
                 let mut unless = Vec::new();
                 self.when(e, &mut unless);
                 self.truth(dst, unless);
@@ -1052,8 +1055,8 @@ impl Builder<'_> {
                 let rows = u32::try_from(rows.unwrap_or(crate::bounds::DECLASSIFY_ROWS)).unwrap_or(u32::MAX);
                 self.op(Op::Declassify { dst, src, site, rows });
             }
-            ExprKind::Fold { list, init, acc, item, body } => self.fold(list, init, acc, item, body, dst),
-            ExprKind::Map { list, item, body, agg, init, by, where_ } => {
+            ExprKind::Fold { list, init, acc, item, body, .. } => self.fold(list, init, acc, item, body, dst),
+            ExprKind::Map { list, item, body, agg, init, by, where_, .. } => {
                 self.map(e, list, item, body, *agg, init.as_deref(), by.as_deref(), where_.as_deref(), dst);
             }
             ExprKind::Unop { op, a } => {
@@ -1149,23 +1152,7 @@ impl Builder<'_> {
                     self.fail(format!("{cur} is not a currency"));
                 }
             }
-            ExprKind::Record { name, fields } => {
-                let (first, given) = self.all(fields.iter().map(|field| &field.value));
-                let mut order: Vec<(Arc<str>, usize)> = Vec::new();
-                for (given, field) in fields.iter().enumerate() {
-                    // A field written twice holds what it was given last.
-                    let field = self.code.shared(field.name.clone());
-                    match order.iter_mut().find(|(known, _)| *known == field) {
-                        Some(held) => held.1 = given,
-                        None => order.push((field, given)),
-                    }
-                }
-                order.sort_by(|a, b| crate::text::order(&a.0, &b.0));
-                let name = self.code.shared(name.clone());
-                let nests = self.code.nests(&name);
-                self.code.records.push(RecordCode { name, fields: order, given, nests });
-                self.op(Op::Record { dst, at: place(self.code.records.len() - 1), first });
-            }
+            ExprKind::Record { name, fields, .. } => self.record(name, fields, dst),
             ExprKind::Tag { name, args } => {
                 let (first, n) = self.all(args);
                 let (tag, nests) = (self.code.str(name.clone()), self.code.nests(name));
@@ -1192,6 +1179,35 @@ impl Builder<'_> {
                 self.op(Op::Range { dst, from, to });
             }
         }
+    }
+
+    // A record, of the values it says; one written from another is that one with them, and the fields it does not say are
+    // read of it only where it is not of the names the record has.
+    fn record(&mut self, name: &str, fields: &[FieldValue], dst: u16) {
+        let (copied, said): (Vec<&FieldValue>, Vec<&FieldValue>) = fields.iter().partition(|field| field.copied);
+        let (first, given) = self.all(said.iter().map(|field| &field.value));
+        let mut order: Vec<(Arc<str>, usize)> = Vec::new();
+        for (given, field) in said.iter().chain(&copied).enumerate() {
+            // A field written twice holds what it was given last.
+            let field = self.code.shared(field.name.clone());
+            match order.iter_mut().find(|(known, _)| *known == field) {
+                Some(held) => held.1 = given,
+                None => order.push((field, given)),
+            }
+        }
+        order.sort_by(|a, b| crate::text::order(&a.0, &b.0));
+        let name = self.code.shared(name.to_string());
+        let nests = self.code.nests(&name);
+        let made = RecordCode { name, fields: order, given, nests };
+        let Some(of) = copied_from(fields) else {
+            self.code.records.push(made);
+            self.op(Op::Record { dst, at: place(self.code.records.len() - 1), first });
+            return;
+        };
+        let of = self.src(of);
+        let rest = copied.iter().map(|field| self.field(of, &field.name)).collect();
+        self.code.copies.push(CopyCode { made, rest });
+        self.op(Op::Copy { dst, of, at: place(self.code.copies.len() - 1), first });
     }
 
     // A list or a map a program writes, made a part at a time and put together, so a long one takes few places of the

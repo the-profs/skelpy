@@ -1,6 +1,6 @@
 secret api = env("SKELPY_TEST_API")
 shared note = ""
-effect e() {
+effect e(api: secret) {
  allow anyone
  let k = api
  note <- k

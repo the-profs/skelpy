@@ -1,0 +1,43 @@
+record Order {
+  id: Id
+  owner: Id
+  total: Int
+  note: Option[Text]
+}
+record Page[T] { rows: List[T], next: Option[Int], size: Int }
+
+shared orders: List[Order] = []
+
+pure blank(id: Id) -> Order { Order { id: id, owner: id, total: 0, note: none } }
+pure dearer(order: Order) -> Order { Order { ..order, total: order.total + 1 } }
+pure noted(rows: List[Order]) -> List[Order] { map(rows) { order in Order { ..order, note: "seen" } } }
+pure turned(page: Page[Int]) -> Page[Text] { Page { ..page, rows: map(page.rows) { n in "{n}" } } }
+pure twice(pair: (Order, Int)) -> Order { Order { ..pair.0, total: pair.1 } }
+
+effect add(total: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { ..blank(id), total: total, owner: caller }
+  id
+}
+effect raise(id: Id) {
+  allow anyone
+  if orders[id] is some(held) {
+    orders[id] <- Order { ..held, total: held.total * 2 }
+  } else { reject "none" }
+}
+test "copies" {
+  session anna
+  let id = add(5) as anna
+  raise(id) as anna
+  expect orders[id].total == 10 and orders[id].owner == anna and orders[id].note is none
+  if orders[id] is some(held) {
+    expect dearer(held).total == 11 and dearer(held).id == id
+    expect noted([held]).first() is some(Order { note: some("seen"), total: 10 })
+    expect twice((held, 4)).total == 4
+  }
+  let page = turned(Page { rows: [1, 2], next: some(3), size: 4 })
+  expect page.rows == ["1", "2"] and page.next == some(3) and page.size == 4
+  let big = Order { ..blank(id), total: 3 }
+  expect big == Order { ..big, total: 3 }
+}

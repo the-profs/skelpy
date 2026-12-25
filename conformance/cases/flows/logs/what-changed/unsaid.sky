@@ -1,0 +1,8 @@
+record Job {
+  id: Id
+  title: Text
+  length: Duration
+  urgent: Bool
+}
+
+shared jobs: List[Job] = []

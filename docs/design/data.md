@@ -50,7 +50,17 @@ A `Date` is a day and has no hour and no zone, a birthday, the day a bill is due
 
 ## Tuples
 
-`(1, "tea")` is one, of the kind `(Int, Text)`, and `pair.0` and `pair.1` are what it holds. `let (count, name) = pair`, in an effect or a test, names each. A tuple is for what a pure gives back together or a key made of two; what is kept has names, and is a record.
+`(1, "tea")` is one, of the kind `(Int, Text)`, and `pair.0` and `pair.1` are what it holds. `let (count, name) = pair` names each. A tuple is for what a pure gives back together or a key made of two; what is kept has names, and is a record.
+
+## A record from another
+
+`Order { ..order, total: 3 }` has the fields of `order` but for the ones it says. A record with one field changed was written with every field of it, so a field added to the record was a mistake at each place that copies one, and a long record hid in its ten lines the one that differs.
+
+- **It is a record written out.** The compiler puts in the fields it does not say, `id: order.id`, before any rule reads the program. So what a rule says of a field, whose value it is, what a window is sent, which organisation a row is of, holds of a copied one with no code of its own.
+- **What it is written from comes first.** What is said after it takes its place, read from left to right, and there is one order to write it in.
+- **It says a change.** With no field said it is another way to write `order`, and with every field said what it is written from does nothing. Neither compiles.
+- **It is not a way around a row.** An effect that changes one field of a row writes that field, `orders[id].total <- 3`, which the log keeps as one field. A row written from itself is a row written whole.
+- **It costs the fields that change** when nothing else holds the record, since the machine changes it where it is, and one copy of the record otherwise.
 
 ## Maps and sets
 

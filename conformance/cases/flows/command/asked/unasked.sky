@@ -1,0 +1,24 @@
+secret shop = connect("memory://shop")
+secret pin = env("PIN")
+
+record Row { id: Int }
+
+effect open(typed: Text) {
+  allow anyone
+  if pin.verify(typed) { drop_all() }
+}
+
+effect drop_all(
+) {
+  allow anyone
+  after 0.ms shop.exec("delete from items where id = $1", 1) key "all" else lost()
+}
+
+effect lost() { allow anyone }
+
+effect both(
+  typed: Text,
+) -> Bool {
+  allow anyone
+  shop.one[Row]("select id from items where id = $1", 1) is some and pin.verify(typed)
+}

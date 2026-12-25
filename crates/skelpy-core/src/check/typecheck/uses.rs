@@ -12,8 +12,8 @@ use super::{Checker, Scope, all_marks, compared, is_literal, refine, turned, wid
 use crate::check::cases::miscounted;
 use crate::check::types::{Marks, Named, Ty, TyKind, alike, fits, join, show, unnumbered};
 use crate::errors::{Span, foreign};
-use crate::syntax::ast::{self, Expr, ExprKind, KindParam, Param};
-use crate::syntax::show::show_tag;
+use crate::syntax::ast::{self, Expr, ExprKind, KindParam, Param, copied_from};
+use crate::syntax::show::{show_expr, show_tag};
 use std::collections::HashSet;
 
 // A value, and the kind of the place it is put in, as the declaration says it.
@@ -185,7 +185,7 @@ impl<'a> Checker<'a> {
                 self.used(e, &of.name, kinds, &args);
                 Some(TyKind::Tag(Some(Named { name: of.name.clone(), args })))
             }
-            (ExprKind::Record { name, fields }, TyKind::Rec(of)) if *name == of.name => {
+            (ExprKind::Record { name, fields, .. }, TyKind::Rec(of)) if *name == of.name => {
                 let places = self.fields_put(name, fields);
                 let kinds = self.prog.kinds_of(name);
                 let args = self.settled(kinds, places, &of.args)?;
@@ -284,7 +284,12 @@ impl<'a> Checker<'a> {
             self.find(&record.kinds, &places, None, scope)
         };
         let mut seen: HashSet<&str> = HashSet::new();
+        let copied = copied_from(fields).is_none_or(|of| self.is_whole(of, name, scope));
         for field in fields {
+            if field.copied && !copied {
+                seen.insert(&field.name);
+                continue;
+            }
             let Some(declared) = record.fields.iter().find(|item| item.name == field.name) else {
                 self.expr(&field.value, scope);
                 let names: Vec<&str> = record.fields.iter().map(|item| item.name.as_str()).collect();
@@ -298,6 +303,10 @@ impl<'a> Checker<'a> {
             };
             let place = self.with_kinds(&record.kinds, |checker| checker.declared(&declared.ty));
             let (got, want) = self.placed(given.as_ref(), (&field.value, place.clone()), scope);
+            if field.copied {
+                // A person's that was forgotten is copied as it is, and not as the empty value it is read as.
+                self.found.blank.remove(&field.value.id);
+            }
             if !seen.insert(&field.name) {
                 self.err(&field.value.span, format!("{} is given twice", field.name), None);
             }
@@ -322,6 +331,24 @@ impl<'a> Checker<'a> {
         let args = given.map(|given| given.args()).unwrap_or_default();
         self.used(e, name, &record.kinds, &args);
         Ty::of(TyKind::Rec(Named { name: name.to_string(), args }))
+    }
+
+    // Whether what a record is written from, `order` of `Order { ..order, total: 3 }`, is one of its kind, whose other
+    // fields it then has.
+    fn is_whole(&mut self, of: &'a Expr, name: &str, scope: &mut Scope) -> bool {
+        let got = self.expr(of, scope);
+        if got.is_any() || matches!(&got.kind, TyKind::Rec(of) if of.name == name) {
+            return !got.is_any();
+        }
+        let shown = show_expr(of);
+        let inside = matches!(&got.kind, TyKind::Opt(held) if matches!(&held.kind, TyKind::Rec(of) if of.name == name));
+        let help = if inside {
+            format!("if {shown} is some(found) {{ {name} {{ ..found, ... }} }}")
+        } else {
+            format!("say each field of {name}")
+        };
+        self.err(&of.span, format!("{name} is written from another {name}, and {shown} is {}", show(&got)), Some(help));
+        false
     }
 
     /// `first(lines)`, a call of a pure, which gives what the pure says it does. `read` is the value that was read

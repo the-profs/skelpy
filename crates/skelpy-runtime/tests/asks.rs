@@ -39,7 +39,7 @@ fn holds(bytes: &[u8], text: &str) -> bool {
 
 // A service that is reached (not a `memory://` stand-in), so a call that waits asks it off the world. Nothing listens
 // at the address: the tests answer each ask themselves, through `answered`.
-const ASKING: &str = "secret svc = http(\"http://127.0.0.1:9\", env(\"PATH\")) keeps nothing\nshared last = \"\"\nshared count = 0\n\neffect fetch() {\n  allow anyone\n  let said = svc.get(\"/slow\")\n  last <- said\n  count <- count + 10\n}\n\neffect quick() {\n  allow anyone\n  last <- \"quick\"\n  count <- count + 1\n}\n\neffect kick() {\n  allow anyone\n  after 0.ms job()\n}\n\neffect job() {\n  allow caller == clock\n  let said = svc.get(\"/job\")\n  last <- said\n}\n";
+const ASKING: &str = "secret svc = http(\"http://127.0.0.1:9\", env(\"PATH\")) keeps nothing\nshared last = \"\"\nshared count = 0\n\neffect fetch(svc: secret) {\n  allow anyone\n  let said = svc.get(\"/slow\")\n  last <- said\n  count <- count + 10\n}\n\neffect quick() {\n  allow anyone\n  last <- \"quick\"\n  count <- count + 1\n}\n\neffect kick() {\n  allow anyone\n  after 0.ms job()\n}\n\neffect job(svc: secret) {\n  allow caller == clock\n  let said = svc.get(\"/job\")\n  last <- said\n}\n";
 
 // A call that waited for its answer, run again while another window's call still holds what it needs of the queue,
 // waits behind it: it keeps the answer it waited for, and does not ask the service a second time, nor is charged again.
@@ -135,7 +135,7 @@ fn an_answer_that_comes_after_the_log_was_let_go_of_commits_nothing_that_the_dis
 // with a gate that runs the effect around it.
 #[test]
 fn an_effect_that_waits_called_as_an_expression_does_not_compile() {
-    let source = "secret helper = model(\"memory://helper\") keeps nothing\nsecret hook = env(\"HOOK\")\nshared last = \"\"\n\ngate pay secret hook key event: Text {\n  outer()\n}\n\neffect fetch(q: Text) -> Text {\n  allow anyone\n  let said = helper.ask(q)\n  said\n}\n\neffect outer() {\n  allow anyone\n  let r = fetch(\"x\")\n  last <- r\n}\n";
+    let source = "secret helper = model(\"memory://helper\") keeps nothing\nsecret hook = env(\"HOOK\")\nshared last = \"\"\n\ngate pay secret hook key event: Text {\n  outer()\n}\n\neffect fetch(helper: secret, q: Text) -> Text {\n  allow anyone\n  let said = helper.ask(q)\n  said\n}\n\neffect outer() {\n  allow anyone\n  let r = fetch(\"x\")\n  last <- r\n}\n";
     let as_statement = source.replace("  let r = fetch(\"x\")\n  last <- r\n", "  fetch(\"x\")\n");
     assert!(resolved(&as_statement).is_err(), "the statement is refused, as the rule says");
     let found = resolved(source);
@@ -148,7 +148,7 @@ fn an_effect_that_waits_called_as_an_expression_does_not_compile() {
 // An effect that writes and then calls, as a value, an effect that asks, does not compile either.
 #[test]
 fn an_ask_inside_an_effect_called_after_a_write_does_not_compile() {
-    let source = "secret helper = model(\"memory://helper\") keeps nothing\nshared last = \"\"\n\neffect fetch(q: Text) -> Text {\n  allow anyone\n  helper.ask(q)\n}\n\neffect outer() {\n  allow anyone\n  last <- \"w\"\n  let r = fetch(\"x\")\n  last <- r\n}\n";
+    let source = "secret helper = model(\"memory://helper\") keeps nothing\nshared last = \"\"\n\neffect fetch(helper: secret, q: Text) -> Text {\n  allow anyone\n  helper.ask(q)\n}\n\neffect outer() {\n  allow anyone\n  last <- \"w\"\n  let r = fetch(\"x\")\n  last <- r\n}\n";
     assert!(resolved(source).is_err(), "outer writes and then, through fetch, asks");
 }
 
@@ -156,7 +156,7 @@ fn an_ask_inside_an_effect_called_after_a_write_does_not_compile() {
 // world as the outer call, or does not compile; it is not lost, nor asked on the world's thread.
 #[test]
 fn a_nested_ask_of_a_window_call_waits_off_the_world_or_is_refused() {
-    let source = "secret svc = http(\"http://127.0.0.1:9\", env(\"PATH\")) keeps nothing\nshared last = \"\"\n\neffect fetch() -> Text {\n  allow anyone\n  svc.get(\"/x\")\n}\n\neffect outer() {\n  allow anyone\n  let r = fetch()\n  last <- r\n}\n";
+    let source = "secret svc = http(\"http://127.0.0.1:9\", env(\"PATH\")) keeps nothing\nshared last = \"\"\n\neffect fetch(svc: secret) -> Text {\n  allow anyone\n  svc.get(\"/x\")\n}\n\neffect outer() {\n  allow anyone\n  let r = fetch()\n  last <- r\n}\n";
     let Ok(prog) = resolved(source) else { return };
     let mut world = World::new(Arc::new(prog), Ids::Seeded(1));
     world.logs.echo = false;
@@ -183,7 +183,7 @@ fn a_person_s_field_read_from_a_database_does_not_reach_the_log_in_the_clear() {
     )
     .expect("rows");
     drop(db);
-    let source = "purpose support \"Helping\"\n\nrecord Customer {\n  id: Id\n  personal email of id: Text for support\n}\n\nsecret crm = sqlite(\"crm.db\")\nshared n = 0\n\neffect count_them() {\n  allow anyone\n  let rows = crm.query[Customer](\"select id, email from customers\")\n  n <- count(rows) { r in true }\n}\n";
+    let source = "purpose support \"Helping\"\n\nrecord Customer {\n  id: Id\n  personal email of id: Text for support\n}\n\nsecret crm = sqlite(\"crm.db\")\nshared n = 0\n\neffect count_them(crm: secret) {\n  allow anyone\n  let rows = crm.query[Customer](\"select id, email from customers\")\n  n <- count(rows) { r in true }\n}\n";
     let prog = compiled(source);
     let path = base.join("app.sky.log");
     let mut world = World::open(&prog, &path, Ids::Seeded(1)).expect("made");
@@ -207,7 +207,7 @@ fn a_person_s_field_read_from_a_database_does_not_reach_the_log_in_the_clear() {
 // answer it used; the store replays the commit without asking anything.
 #[test]
 fn a_call_whose_state_changed_while_it_waited_asks_for_what_it_reads_now_and_replays_without_asking() {
-    let source = "secret svc = http(\"http://127.0.0.1:9\", env(\"PATH\")) keeps nothing\nshared last = \"\"\nshared count = 0\n\neffect fetch() {\n  allow anyone\n  let said = svc.get(\"/p/{count}\")\n  last <- said\n}\n\neffect bump() {\n  allow anyone\n  count <- count + 1\n}\n";
+    let source = "secret svc = http(\"http://127.0.0.1:9\", env(\"PATH\")) keeps nothing\nshared last = \"\"\nshared count = 0\n\neffect fetch(svc: secret) {\n  allow anyone\n  let said = svc.get(\"/p/{count}\")\n  last <- said\n}\n\neffect bump() {\n  allow anyone\n  count <- count + 1\n}\n";
     let base = folder("stale");
     let path = base.join("app.sky.log");
     let prog = compiled(source);
@@ -238,7 +238,7 @@ fn a_call_whose_state_changed_while_it_waited_asks_for_what_it_reads_now_and_rep
 // an event all the same, as one that schedules a job, hands out an Id, is the clock's, or comes through a gate.
 #[test]
 fn what_an_event_keeps_of_the_answers_is_bounded_even_when_the_call_writes_no_state() {
-    let source = "secret helper = model(\"memory://helper\") keeps nothing\nshared n = 0\n\neffect note(q: Text) commits 1.kib {\n  allow anyone\n  let said = helper.ask(q)\n  after 1.s later(said)\n}\n\neffect later(said: Text) {\n  allow caller == clock\n  n <- n + 1\n}\n";
+    let source = "secret helper = model(\"memory://helper\") keeps nothing\nshared n = 0\n\neffect note(helper: secret, q: Text) commits 1.kib {\n  allow anyone\n  let said = helper.ask(q)\n  after 1.s later(said)\n}\n\neffect later(said: Text) {\n  allow caller == clock\n  n <- n + 1\n}\n";
     let mut world = World::new(compiled(source), Ids::Seeded(1));
     world.logs.echo = false;
     world.session("anna", None);

@@ -1,0 +1,8 @@
+record Circle { r: Int }
+enum Shape { Circle(Circle), Dot }
+
+pure pa(x: Shape) -> Int { match x { Circle(c) -> c.r, Dot -> 2 } }
+pure pb() -> Shape { Circle(Circle { r: 2 }) }
+pure pc(x: Shape) -> Bool { x is Circle(_) }
+pure pd(x: Shape) -> Int { match x { Shape.Circle(it) -> it.r } }
+pure pe(x: Shape) -> Bool { x == Circle }

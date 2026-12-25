@@ -3,7 +3,7 @@
 //! it does in steps, a turn of a loop, a call, or an item an operation walks, and stops when it has taken all it had, so
 //! no program, and nothing a program is sent, holds a server for good.
 
-use super::code::{Code, FieldCode, Func, NO_FIELD, Op, Piece, Shape as Asked, Src};
+use super::code::{Code, CopyCode, FieldCode, Func, NO_FIELD, Op, Piece, Shape as Asked, Src};
 use super::data::{self, Ask};
 use super::library::{
     Bin, Lib, bin, checked, chosen, compared, depth, held_bytes, joined, library, mean, of_kind, one, order, sought,
@@ -36,6 +36,7 @@ pub struct Machine {
     // are of the code it ran last, by its serial, as are the shapes of the records it makes.
     places: Vec<Option<(Arc<Shape>, usize)>>,
     shapes: Vec<Option<(i64, Arc<Shape>)>>,
+    copies: Vec<Option<Copied>>,
     serial: u64,
     // The steps the hooks gave last, and those left of them.
     given: u64,
@@ -44,6 +45,15 @@ pub struct Machine {
 
 /// The most places of frames, and of calls, a machine keeps between runs: a run that went deeper gives them back.
 const KEPT: usize = 1 << 14;
+
+// What a record written from another was last written from: its shape, which is of the version the record has, and where
+// the fields the record says are in it.
+#[derive(Clone)]
+struct Copied {
+    version: i64,
+    shape: Arc<Shape>,
+    places: Box<[usize]>,
+}
 
 // What a pure goes back to when it ends: the function that called it, where that one is in its operations and in the
 // frames, and the place its value goes to.
@@ -102,11 +112,13 @@ impl Machine {
         if self.serial != code.serial {
             self.places.clear();
             self.shapes.clear();
+            self.copies.clear();
             self.serial = code.serial;
         }
         // The code grows as expressions are asked of it.
         self.places.resize(code.fields.len(), None);
         self.shapes.resize(code.records.len(), None);
+        self.copies.resize(code.copies.len(), None);
         let f = &code.funcs[func];
         // A parameter not given is none.
         self.frames.extend(args.into_iter().take(f.params));
@@ -152,6 +164,40 @@ impl Machine {
             return Ok(std::mem::take(&mut self.frames[at.base + usize::from(slot)]));
         }
         Ok(read(&self.frames, &self.walks, &mut self.places, code, at, src)?.clone())
+    }
+
+    // A record written from another, with the values in places from `first` in the fields it says. One of the names and
+    // the version the record has is copied whole; of any other, each field is read by its name.
+    fn copied(&mut self, code: &Code, copy: u32, version: i64, of: Value, first: usize) -> Result<Rec, Stop> {
+        let CopyCode { made, rest } = &code.copies[copy as usize];
+        let said = usize::from(made.given);
+        let known = &mut self.copies[copy as usize];
+        if let Value::Rec(rec) = &of
+            && !matches!(known, Some(last) if last.version == version && Arc::ptr_eq(&last.shape, rec.shape()))
+        {
+            let is_whole = matches!(rec.ty(), Some((name, last)) if *name == made.name && *last == version)
+                && rec.len() == made.fields.len();
+            let names = made.fields.iter().filter(|(_, at)| *at < said);
+            let mut places = vec![None; said];
+            names.for_each(|(name, at)| places[*at] = rec.shape().position(name));
+            let places: Option<Box<[usize]>> = places.into_iter().collect();
+            let shape = rec.shape().clone();
+            *known = places.filter(|_| is_whole).map(|places| Copied { version, shape, places });
+        }
+        match (of, known) {
+            (Value::Rec(rec), Some(Copied { places, .. })) => {
+                Ok(rec.with_taken(places, &mut self.frames[first..first + said]))
+            }
+            (of, _) => {
+                let read = rest.iter().map(|field| Ok(field_ref(&mut self.places, &of, code, *field)?.clone()));
+                let rest = read.collect::<Result<Vec<Value>, Box<Stop>>>()?;
+                let mut given = self.frames[first..first + said].iter_mut().map(std::mem::take).collect::<Vec<_>>();
+                given.extend(rest);
+                let names: Vec<&Arc<str>> = made.fields.iter().map(|(name, _)| name).collect();
+                let shape = Shape::of(&names, Some(&(made.name.clone(), version)));
+                Ok(Rec::of(shape, made.fields.iter().map(|(_, at)| std::mem::take(&mut given[*at]))))
+            }
+        }
     }
 
     // The values in places one after another, to take away.
@@ -552,6 +598,17 @@ impl Machine {
                     let row = Value::Rec(Rec::of(shape, values));
                     // Of a kind that holds its own, how deep it nests is found from what it holds, each of which says
                     // its own depth.
+                    if made.nests && depth(&row, &mut self.left)? > VALUE_DEPTH {
+                        return Err(Stop::said(format!("{} nests deeper than {VALUE_DEPTH}", made.name)));
+                    }
+                    put!(dst, row);
+                }
+                Op::Copy { dst, of, at: copy, first } => {
+                    let CopyCode { made, .. } = &code.copies[copy as usize];
+                    step!(made.fields.len() as u64);
+                    let version = run.hooks.version(&made.name).unwrap_or(1);
+                    let of = self.own(code, at, of)?;
+                    let row = Value::Rec(self.copied(code, copy, version, of, at.base + usize::from(first))?);
                     if made.nests && depth(&row, &mut self.left)? > VALUE_DEPTH {
                         return Err(Stop::said(format!("{} nests deeper than {VALUE_DEPTH}", made.name)));
                     }

@@ -289,7 +289,7 @@ fn the_log_knows_a_kind_taken_by_its_place() {
     assert_eq!(
         problems(taken, &was),
         [
-            "record Page adds rows: List[Int] and removes rows: List[T] without a migration, and the log holds rows of it as they were: write migrate Page 1 -> 2 (id: Id, rows: List[T]) { Page { ... } }"
+            "record Page adds rows: List[Int] and removes rows: List[T] without a migration, and the log holds rows of it as they were: write migrate Page 1 -> 2 (rows: List[T]) { rows: ... }"
         ]
     );
     let two = of("record Two[A, B] { id: Id, a: A, b: B }\nshared all: List[Two[Int, Text]] = []");

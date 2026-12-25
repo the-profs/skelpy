@@ -716,7 +716,7 @@ fn blocks_of<'s>(cases: Option<(&'s Expr, &'s [ast::Case])>, stmt: &'s Stmt, whe
 }
 
 // A message sent in a `for` is said with the list it is sent for, and how many at most.
-fn statements(stmts: &[Stmt], when: &When, done: &mut Statements) {
+fn statements(prog: &Program, stmts: &[Stmt], when: &When, done: &mut Statements) {
     let mut cases = None;
     for stmt in stmts {
         match &stmt.kind {
@@ -725,7 +725,10 @@ fn statements(stmts: &[Stmt], when: &When, done: &mut Statements) {
                 let row = path.steps.iter().any(|step| matches!(step, ast::Step::Index(_)));
                 done.changes.insert(if row { format!("{} (a row)", path.root) } else { path.root.clone() });
             }
-            StmtKind::Call { name, .. } => {
+            StmtKind::Call { name, .. }
+            | StmtKind::Let { expr: Expr { kind: ExprKind::Call { name, .. }, .. }, .. }
+                if prog.effects.contains(name) =>
+            {
                 done.calls.insert(name.clone());
             }
             StmtKind::Forget(_) => done.forgets = true,
@@ -761,12 +764,12 @@ fn statements(stmts: &[Stmt], when: &When, done: &mut Statements) {
             }
             StmtKind::If { .. } => {
                 for (when, block) in blocks_of(cases, stmt, when) {
-                    statements(block, &when, done);
+                    statements(prog, block, &when, done);
                 }
             }
-            StmtKind::For { item, list, limit, body } => {
+            StmtKind::For { item, list, limit, body, .. } => {
                 let each = format!(", for each {} in {}, at most {limit}", written_name(item), show_written(list));
-                statements(body, &When { held: when.held.clone(), each: when.each.clone() + &each }, done);
+                statements(prog, body, &When { held: when.held.clone(), each: when.each.clone() + &each }, done);
             }
             _ => {}
         }
@@ -791,12 +794,13 @@ fn other_lines(stmts: &[Stmt], of_match: bool) -> Vec<Stmt> {
                 }
                 StmtKind::If { cond: cond.clone(), then: left, els: other }
             }
-            StmtKind::For { item, list, limit, body } => {
+            StmtKind::For { item, shape, list, limit, body } => {
                 let left = other_lines(body, false);
                 if left.is_empty() && !body.is_empty() {
                     continue;
                 }
-                StmtKind::For { item: item.clone(), list: list.clone(), limit: *limit, body: left }
+                let (item, shape, list) = (item.clone(), shape.clone(), list.clone());
+                StmtKind::For { item, shape, list, limit: *limit, body: left }
             }
             kind => kind.clone(),
         };
@@ -876,7 +880,7 @@ fn declassify_names(prog: &Program, body: &[Stmt]) -> Vec<(String, i64)> {
 // What one effect does, as the map says it; who runs it is filled in after.
 fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
     let mut done = Statements::default();
-    statements(&effect.body, &When::default(), &mut done);
+    statements(prog, &effect.body, &When::default(), &mut done);
     let Statements { refuses, changes, calls, schedules, writes, forgets } = done;
     let (mut reads, mut sends) = (Vec::new(), Vec::new());
     // The bounds it says, by what they are and not by how or where they are written: a bound written as its default is
@@ -1248,7 +1252,7 @@ pub fn program_map(prog: &Program) -> ProgramMap {
 // something, those it asks without a person's data, since an answer to a call that sent some is not kept.
 fn answers_kept(prog: &Program, effect: &ast::Effect) -> Vec<String> {
     let mut done = Statements::default();
-    statements(&effect.body, &When::default(), &mut done);
+    statements(prog, &effect.body, &When::default(), &mut done);
     let changes = !done.changes.is_empty()
         || !done.calls.is_empty()
         || !done.schedules.is_empty()

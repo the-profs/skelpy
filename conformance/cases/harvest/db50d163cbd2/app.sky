@@ -33,7 +33,7 @@ effect answered(who: Id, personal text of who: Text) for support {
   answers[who] <- Answer { id: who, owner: who, text: text }
 }
 
-effect hello(topic: Text) -> Text {
+effect hello(helper: secret, topic: Text) -> Text {
   allow anyone
   helper.ask("Say hello about {topic}") for support
 }

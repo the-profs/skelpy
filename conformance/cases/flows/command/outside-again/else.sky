@@ -8,7 +8,7 @@ effect count_one(n: Int) {
   allow caller == clock
   done <- done + n
 }
-effect told(n: Int) {
+effect told(bank: secret, n: Int) {
   allow caller == clock
   let said = bank.post("/told", n)
   done <- 0

@@ -1,0 +1,40 @@
+// A word of the language where a name goes, and an item where a value goes.
+shared let = 0
+
+record Line {
+  id: Id
+  match: Int
+}
+
+pure some(x: Int) -> Int { x }
+
+pure f(while: Int) -> Int {
+  var none = while
+  none
+}
+
+enum Is { is, Not }
+
+pure g(line: Line) -> Int {
+  match line {
+    Line { match } -> 1
+  }
+}
+
+pure half() -> Int { 3 +
+}
+
+pure open(x: Int) -> Int {
+  let y =
+record Order {
+  id: Id
+}
+
+effect add(
+test "a" {
+}
+
+shared
+view Row(Line) {
+  id
+}

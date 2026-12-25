@@ -133,7 +133,7 @@ fn earlier(event: &Event, id: &Value, now: &[(String, Json)]) -> Vec<Json> {
 
 // A call a person made, with what it was given by the names of its parameters: a secret is not given by the caller.
 fn call(prog: &Program, event: &Event, id: &Value) -> Json {
-    let named = prog.renames.get(&event.name).map_or(event.name.as_str(), String::as_str);
+    let named = prog.renames.name(&event.name);
     let params: Vec<&str> = prog
         .effect(named)
         .map(|effect| {

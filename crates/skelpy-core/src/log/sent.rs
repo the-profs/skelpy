@@ -207,7 +207,7 @@ impl Sent {
     ) -> Sent {
         let mut sent = Sent { now, ..Sent::default() };
         for (name, bytes) in entries {
-            let name = renames.get(name).map_or(name, String::as_str);
+            let name = renames.name(name);
             let keys = sent.names.entry(name.to_string()).or_default();
             keys.reserve(bytes.len() / ENTRY);
             for entry in bytes.chunks_exact(ENTRY) {
@@ -273,7 +273,7 @@ mod tests {
         sent.take("f:00ff");
         let entries = sent.entries();
         let mut renames = Renames::default();
-        renames.insert("place", "put".to_string());
+        renames.names.insert("place", "put".to_string());
         let read = Sent::from_entries(entries.iter().map(|(name, keys)| (&**name, &**keys)), &renames, sent.now);
         assert!(read.done("put|t:a") && read.done(&conflict_mark("put|t:a", OTHER)) && read.done("f:00ff"));
         assert!(!read.done("place|t:a") && !read.done(&conflict_mark("put|t:a", HASH)));

@@ -29,7 +29,7 @@ effect sum_up() locks guests {
   total <- declassify(sum(guests) { g in g.name.length() }, 10)
 }
 
-effect status() {
+effect status(crm: secret) {
   allow anyone
   let said = crm.get("/status")
   sent <- said

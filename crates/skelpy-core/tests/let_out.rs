@@ -33,13 +33,13 @@ record Person {{
   days: Int
 }}
 shared people: List[Person] = []
-effect visit(id: Id) for support, ads {{
+effect visit(helper: secret, id: Id) for support, ads {{
   allow caller == operator
   if people[id] is some(p) {{
     let said = {value}
   }}
 }}
-effect like(id: Id) for ads {{
+effect like(helper: secret, id: Id) for ads {{
   allow caller == operator
   if people[id] is some(p) {{ let said = helper.ask(p.likes) for ads }}
 }}"
@@ -99,7 +99,7 @@ record Person {{
   days: Int
 }}
 shared people: List[Person] = []
-effect visit(id: Id) -> Option[Int] for support locks people {{
+effect visit(helper: secret, id: Id) -> Option[Int] for support locks people {{
   allow {allow}
   {lines}
   some(1)

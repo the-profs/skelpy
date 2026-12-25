@@ -1,0 +1,4 @@
+record Order { id: Int, total: Int, note: Option[Text] }
+
+pure pa(order: Order) -> Order { Order { ..order, total: 4, id: 3, note: none } }
+pure pb(order: Order) -> Order { Order { ..order.old, total: 4, id: 3, note: none } }

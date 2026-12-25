@@ -121,6 +121,9 @@ pub(crate) enum Op {
     Currency { dst: u16, src: Src, currency: Currency },
     /// A record of the values in places one after another.
     Record { dst: u16, at: u32, first: u16 },
+    /// The record `of` with the values in places one after another in some of its fields, `Order { ..order, total: 3 }`:
+    /// changed where it is when nothing else holds it.
+    Copy { dst: u16, of: Src, at: u32, first: u16 },
     /// On at `other` when the name is not a message's.
     IfMessage { name: u32, other: u32 },
     /// A message of the values in places one after another.
@@ -275,6 +278,13 @@ pub(crate) struct RecordCode {
     pub(crate) nests: bool,
 }
 
+/// A record written from another: the record, whose fields are the ones said, each by its place among the values given,
+/// and then the others, each after those; and the code that reads each of the others.
+pub(crate) struct CopyCode {
+    pub(crate) made: RecordCode,
+    pub(crate) rest: Vec<u32>,
+}
+
 /// A tag whose values a condition names: its name, and how many it holds.
 pub(crate) struct HeldCode {
     pub(crate) tag: u32,
@@ -327,6 +337,7 @@ pub struct Code {
     pub(crate) phrases: Vec<PhraseCode>,
     pub(crate) relations: Vec<RelationCode>,
     pub(crate) records: Vec<RecordCode>,
+    pub(crate) copies: Vec<CopyCode>,
     pub(crate) helds: Vec<HeldCode>,
     pub(crate) sites: Vec<Site>,
     pub(crate) totals: Vec<Totalled>,
@@ -389,6 +400,7 @@ impl Code {
             phrases: Vec::new(),
             relations: Vec::new(),
             records: Vec::new(),
+            copies: Vec::new(),
             helds: Vec::new(),
             sites: Vec::new(),
             totals: Vec::new(),

@@ -40,22 +40,22 @@ record Shown {
   at: Option[Id]
 }
 
-effect send(title: Text) -> Text {
+effect send(crm: secret, title: Text) -> Text {
   allow anyone
   crm.post("/tickets/1", Shown { title: title, count: 2, price: 1250 eur, at: none })
 }
 
-effect read() -> Shown {
+effect read(crm: secret) -> Shown {
   allow anyone
   crm.get[Shown]("/tickets/1")
 }
 
-effect all() -> List[Shown] {
+effect all(crm: secret) -> List[Shown] {
   allow anyone
   crm.get[List[Shown]]("/tickets")
 }
 
-effect status() -> Text {
+effect status(crm: secret) -> Text {
   allow anyone
   crm.get("/status")
 }

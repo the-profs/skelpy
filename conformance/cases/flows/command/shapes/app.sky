@@ -1,0 +1,95 @@
+import shop { Order, Page, State }
+
+shared orders: List[Order] = []
+shared prices: Map[Text, (Int, Bool)] = [:]
+
+// What an is asks: a tag alone whatever it holds, one of some, a tuple, and a record between parentheses.
+pure done(state: State) -> Bool { state is Paid | Sent }
+
+pure delay(state: State) -> Text { if state is Late(days, some(why)) and days > 1 { why } else { "" } }
+
+pure both(a: Option[Int], b: Option[Int]) -> Int { if (a, b) is (some(x), some(y)) { x + y } else { 0 } }
+
+pure sent(order: Order) -> Text {
+  if order is (Order { state: Sent(to), total }) and total > 1 { "{to} {total}" } else { "" }
+}
+
+// What a let, a for, a function, and the block of a map or a fold name.
+pure turned(pair: ((Int, Int), Text)) -> Text {
+  let ((a, b), name) = pair
+  "{name} {b} {a}"
+}
+
+pure due(pages: List[(Page[Order], Int)]) -> Int {
+  var sum = 0
+  for (Page { rows, next: _ }, times) in pages {
+    sum = sum + sum(rows) { Order { total, state } in total * times where not done(state) }
+  }
+  sum
+}
+
+pure counted(rows: List[Order]) -> (Int, Int) {
+  fold(rows, (0, 0)) { (count, sum), Order { total } in (count + 1, sum + total) }
+}
+
+pure dear(rows: List[Order], least: Int) -> List[Order] { rows.filter(|Order { total }| total >= least) }
+
+effect add(total: Int, state: State) -> Id {
+  allow anyone
+  if state is Late(0, _) | Sent("") { reject "say more" }
+  let id = Id.new()
+  orders[id] <- Order { id: id, owner: caller, total: total, state: state }
+  id
+}
+
+effect pay(id: Id) {
+  allow orders[id] is some(Order { owner }) and owner == caller
+  if orders[id] is some(Order { state: Paid | Sent }) { reject "paid already" }
+  orders[id].state <- Paid
+}
+
+effect price(names: List[Text]) {
+  allow caller == operator
+  for (name, (cost, _)) in map(names) { name in (name, (name.length(), true)) } limit 5 {
+    if cost == 0 { reject "a product has a name" }
+  }
+  for name in names limit 5 { prices[name] <- (name.length(), true) }
+}
+
+test "what an is asks" {
+  expect done(Paid) and done(Sent("x")) and not done(Open)
+  expect delay(Late(3, some("rain"))) == "rain" and delay(Late(1, some("rain"))) == "" and delay(Late(3, none)) == ""
+  expect both(some(1), some(2)) == 3 and both(none, some(1)) == 0
+}
+
+test "what is named" {
+  session anna
+  let first = add(5, Open) as anna
+  let second = add(7, Sent("Rome")) as anna
+  expect orders[first] is some(Order { state: Open, total: 5 | 6 })
+  expect orders[second] is some(held) and sent(held) == "Rome 7"
+  expect turned(((1, 2), "a")) == "a 2 1"
+  let page = Page { rows: orders, next: none }
+  expect due([(page, 2), (page, 1)]) == 15
+  let (count, sum) = counted(orders)
+  expect (count, sum) == (2, 12)
+  expect dear(orders, 6).length() == 1
+}
+
+test "what is refused" {
+  session anna
+  session bruno
+  add(5, Late(0, none)) as anna
+  expect reject "say more"
+  let id = add(5, Late(2, none)) as anna
+  pay(id) as bruno
+  expect failure forbidden
+  pay(id) as anna
+  expect orders[id].state is Paid
+  pay(id) as anna
+  expect reject "paid already"
+  price(["tea", ""]) as operator
+  expect reject "a product has a name"
+  price(["tea"]) as operator
+  expect prices["tea"] is some((3, true))
+}

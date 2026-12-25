@@ -1,0 +1,12 @@
+record Order { id: Int, total: Int, note: Option[Text] }
+record Line { id: Int, total: Int, note: Option[Text] }
+record Page[T] { rows: List[T], next: Option[Int] }
+
+pure pa(line: Line) -> Order { Order { ..line, total: 3 } }
+pure pb(found: Option[Order]) -> Order { Order { ..found, total: 3 } }
+pure pd(order: Order) -> Order { Order { ..order, ttal: 3 } }
+pure pe(order: Order) -> Order { Order { ..order, total: "a" } }
+pure pf(order: Order) -> Order { Order { ..ordr, total: 3 } }
+pure pg(order: Order) -> Order { Ordr { ..order, total: 3 } }
+pure ph(id: Int) -> Order { Order { ..3, total: id } }
+pure pi(page: Page[Int]) -> Page[Text] { Page { ..page, next: none } }

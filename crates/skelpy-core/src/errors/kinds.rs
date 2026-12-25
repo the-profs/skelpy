@@ -31,7 +31,12 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "missing-case",
-        r"^this match has no case for |^a match of .+ says what to do with any other value$|^no value (is left for|reaches) |^the cases of (a|this) match are | is not a case of |^a match has a case for each value$| in a case$|^\S+ is named in a part of a case |^a case takes a |, and a case takes a shape$| takes a tuple of \d+, and this is ",
+        r"^this match has no case for |^a match of .+ says what to do with any other value$|^no value (is left for|reaches) |^the cases of (a|this) match are |^a match has a case for each value$",
+        None,
+    ),
+    (
+        "shape",
+        r" is not a shape of | takes a tuple of \d+, and this is |^expected a shape, found |, and not a shape$|^a shape takes a text as it is, |^\S+ is named in a part of a shape | is written twice in a shape$| is named twice$| takes whatever is there, and asks nothing$|^is asks for a shape, and |^what is asks of a record is between parentheses, | may not be what is there, and a name is given to what always is$",
         None,
     ),
     (
@@ -47,7 +52,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "migrate-reads",
-        r"^the first step of a migration of \S+ says the fields it reads|, and says nothing of it$|^a step of a migration of \S+ before the last is a record literal, |^a step reads \S+ by its kind, ",
+        r"^the first step of a migration of \S+ says the fields it reads|, and says nothing of it$|^a step of a migration of \S+ before the last is a record literal, |^a step says only what changed, |^a step of \S+ that says only what changed is written in the file of the record$|^migrate \S+ \d+ -> \d+ leaves \S+ as it was, |^a step reads \S+ by its kind, ",
         None,
     ),
     (
@@ -140,7 +145,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("no-allow", r" must start with allow$| must allow$", None),
     (
         "name-taken",
-        r" of that name would hide it$|, and an? .+ cannot take its name$| is already (declared|a name of this file)",
+        r" of that name would hide it$|, and an? .+ cannot take its name$| is already (declared|a name of this file)| is given twice as a | is a tag of .+ and of | here, and the tag of ",
         None,
     ),
     ("two-rows", r"^effect \S+ touches ", None),
@@ -153,7 +158,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     ("not-in-view", r" is not in view |is not in the views this screen sees", None),
     ("option-not-tested", r" may be missing|^an Option is tested|, found Option\[", None),
-    ("secret", r"^a secret (cannot|is never|is not)|is a secret, and a screen cannot read it", None),
+    (
+        "secret",
+        r"^a secret (cannot|is never|is not)|is a secret, and a screen cannot read it|^\S+ uses the secret \S+ and does not ask for it$",
+        None,
+    ),
     (
         "effect-in-place",
         r" is an effect, and | waits for (a database|\S+), and (an effect|an else|the then of a write|a gate) does not | is a pure, and | after it writes, and the wait comes before the transaction$",
@@ -166,19 +175,19 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "arguments",
-        r" takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$",
+        r" takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$|^\S+ is given twice$",
         Some(r"^if expression needs else$"),
     ),
     (
         "unknown-name",
-        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
+        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag |^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
         None,
     ),
     ("unknown-name", r"^\S+ has no \S+$", Some(r"^\S+ has no field ")),
     ("no-field", r" has no field |^\(.+\) has no \d+$|^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",
-        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|is named twice$|^\S+ is a part of \(.+\) here$|^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a function is written with what it is given between bars$|^a condition names what it finds with is some$|^where ends the lines of a map, | after a value on its line is a currency, and |^a model or a service keeps nothing of what |^a model forgets nothing on request|^the path where a service deletes a person |^what a secret says after its address |^asking a model again |^a service does once what is posted |is not a header of HTTP a key is sent in$",
+        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|^\S+ names a value of the lines it is in, and no item starts with it$|, and takes no block$|^a tuple is of two (kinds|values) or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|^\S+ is a part of .+ here$| is said by its name, and what a call is given goes by its place$|^a record is written with its name$|^what a record is written from |, with no field changed$|^\.\.\S.* gives nothing, as each field of |^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a function is written with what it is given between bars$|^a condition names what it finds with is some$|^where ends the lines of a map, | after a value on its line is a currency, and |^a model or a service keeps nothing of what |^a model forgets nothing on request|^the path where a service deletes a person |^what a secret says after its address |^the address of a (model|service) is written in the program, |^asking a model again |^a service does once what is posted |is not a header of HTTP a key is sent in$",
         Some(r"^expected (a List|[A-Z].*|\(.+\)|pure\(.+), found "),
     ),
     (
@@ -210,7 +219,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
         "wrong-kind",
-        r", found |^\S+ starts as .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|, which has no order to sort by$|^bytes are read by a position, | is not indexed$| names what a tuple of \d+ holds, | is one value, and is written whole$| is a set, whose values have none of their own$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^money cannot be divided$|^the branches of an if are | gives no result$",
+        r", found |^\S+ is written from another |^\S+ starts as .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|, which has no order to sort by$|^bytes are read by a position, | is not indexed$| is one value, and is written whole$| is a set, whose values have none of their own$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^the branches of an if are | gives no result$",
         None,
     ),
 ];
@@ -331,13 +340,16 @@ mod tests {
             ("unknown duration minutes", "unknown-name"),
             ("Date is a kind of the language, and no record takes its name", "keyword"),
             ("a tuple is of two kinds or more", "syntax"),
+            ("a tuple is of two values or more", "syntax"),
+            ("the address of a service is written in the program, and its key is read from the environment", "syntax"),
             ("expected a name, found 0", "syntax"),
             ("expected a List, found Set[Int]", "wrong-kind"),
             ("expected Int, found Text", "wrong-kind"),
             ("expected (Int, Text), found Int", "wrong-kind"),
             ("expected (, found )", "syntax"),
             ("Set[Int] is not indexed", "wrong-kind"),
-            ("(x, y) names what a tuple of 2 holds, and this is Int", "wrong-kind"),
+            ("(x, y) is not a shape of Int", "shape"),
+            ("(x, y) takes a tuple of 2, and this is (Int, Int, Int)", "shape"),
             ("an entry of prices is one value, and is written whole", "wrong-kind"),
             ("a length of time is written here, and not worked out", "time"),
             ("after waits a Duration, or until a Time or a Zoned, found Int", "time"),
@@ -372,7 +384,7 @@ mod tests {
             ("where ends the lines of a map, and no line starts with it", "syntax"),
             ("cut after a value on its line is a currency, and 2 cut an amount of it", "syntax"),
             ("a range ends before its last number", "syntax"),
-            ("Host is not a header of HTTP a key is sent in", "syntax"),
+            ("\"Host\" is not a header of HTTP a key is sent in", "syntax"),
             ("fill waits for shop, and the then of a write does not run it", "effect-in-place"),
             ("an answer of another system cannot be in an effect", "test-line"),
             ("bank is not asked get(\"/rate\", 1)", "test-line"),

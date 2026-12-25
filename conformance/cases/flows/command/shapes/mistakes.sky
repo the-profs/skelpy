@@ -1,0 +1,11 @@
+enum State { Open, Paid, Sent(Text) }
+record Order { total: Int, state: State, note: Option[Text] }
+record Line { off: Int }
+
+pure pa(state: State) -> Bool { state is found }
+pure pb(n: Int) -> Bool { n is 3 }
+pure pc(order: Order) -> Int { if order is Order { state: Paid } { 1 } else { 2 } }
+pure ph(order: Order) -> Int { let Order { state: Paid, total } = order  total }
+pure pi(order: Order) -> Int { let some(x) = order.note  1 }
+pure pl(pair: (Int, Int)) -> Bool { pair is (a, 1 | a) }
+pure pn(pairs: List[(Int, Int)]) -> Int { fold(pairs, (0, 0)) { (a, b), (a, c) in (a, b) }.0 }

@@ -7,12 +7,12 @@
         allow anyone
         stock <- stock - 1
       }
-      effect lookup(id: Id) -> List {
+      effect lookup(db: secret, id: Id) -> List {
         allow anyone
         let rows = db.query("insert into item (id) values ($1)", id)
         rows
       }
-      effect load(id: Id) -> List {
+      effect load(db: secret, id: Id) -> List {
         allow anyone
         let rows = db.query("select id from item where id = $1", id)
         rows

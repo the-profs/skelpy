@@ -349,7 +349,7 @@ fn slow_server(after: Duration) -> String {
 fn asking(address: &str, waits: &str) -> Arc<Program> {
     compiled(&format!(
         "secret crm = http(\"{address}\", env(\"PATH\")) keeps nothing{waits}
-effect status() -> Text {{
+effect status(crm: secret) -> Text {{
   allow anyone
   crm.get(\"/status\")
 }}

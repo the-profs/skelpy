@@ -1,0 +1,22 @@
+about = "an effect asks for each secret it uses, a call does not pass it, and a call of an effect on the last line of another gives what it gave; one that does not ask is told what to write, and check --fix writes it"
+
+[[step]]
+run = ["test", "app.sky"]
+stdout = "app.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["map", "app.sky"]
+stdout = "Effects\n- place(total: Int) -> Id\n  allowed when: anyone\n  run by: effect buy\n  changes: orders (a row)\n- buy(total: Int) -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: bulk\n  calls: place\n- open(typed: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: bulk\n- known(id: Int) -> Bool\n  allowed when: anyone\n  run by: a window or skelpy call\n  reads from a database: shop: select id from items where id = $1\n  changes nothing\n\nState\n- orders: List[Order]\n  changed by: place\n  shown on: no screen\n- bulk: Int\n  changed by: buy, open\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n- Order.total: no window sees it\n- Row.id: no window sees it\n\nScreens\n\nDatabases\n- shop: connect\n\nGuarantees\n- secret shop reaches no window and no log\n- secret pin reaches no window and no log\n- Order.id reaches no window and no other effect\n- Order.total reaches no window and no other effect\n- Row.id reaches no window and no other effect\n- bulk reaches no window\n"
+
+[[step]]
+run = ["check", "unasked.sky"]
+exit = 1
+stderr = "error: open uses the secret pin and does not ask for it\n --> unasked.sky:8:6\n  |\n8 |   if pin.verify(typed) { drop_all() }\n  |      ^^^\n  = help: effect open(pin: secret, ...)\n  = fix: `open(` to `open(pin: secret, `; skelpy check --fix makes it\n  = see: skelpy explain secret\n\nerror: drop_all uses the secret shop and does not ask for it\n  --> unasked.sky:14:3\n   |\n14 |   after 0.ms shop.exec(\"delete from items where id = $1\", 1) key \"all\" else lost()\n   |   ^^^^^\n   = help: effect drop_all(shop: secret)\n   = fix: `drop_all(` to `drop_all(shop: secret`; skelpy check --fix makes it\n   = see: skelpy explain secret\n\nerror: both uses the secret shop and does not ask for it\n  --> unasked.sky:23:3\n   |\n23 |   shop.one[Row](\"select id from items where id = $1\", 1) is some and pin.verify(typed)\n   |   ^^^^\n   = help: effect both(shop: secret, ...)\n   = fix: `both(` to `both(shop: secret,`; skelpy check --fix makes it\n   = see: skelpy explain secret\n\nerror: both uses the secret pin and does not ask for it\n  --> unasked.sky:23:70\n   |\n23 |   shop.one[Row](\"select id from items where id = $1\", 1) is some and pin.verify(typed)\n   |                                                                      ^^^\n   = help: effect both(pin: secret, ...)\n   = fix: `both(` to `both(pin: secret,`; skelpy check --fix makes it\n   = see: skelpy explain secret\n\n4 errors\n"
+
+[[step]]
+run = ["check", "unasked.sky", "--fix"]
+stdout = "unasked.sky:6:8: `open(` to `open(pin: secret, `\nunasked.sky:11:8: `drop_all(` to `drop_all(shop: secret`\nunasked.sky:19:8: `both(` to `both(shop: secret,`\nunasked.sky:19:8: `both(` to `both(pin: secret, `\nunasked.sky: ok (0 screens, 4 effects)\n"
+
+[[step]]
+run = ["check", "unasked.sky"]
+stdout = "unasked.sky: ok (0 screens, 4 effects)\n"

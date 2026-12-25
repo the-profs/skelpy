@@ -609,9 +609,9 @@ fn row_field_holding<'r>(row: &'r Value, held: &Value) -> &'r str {
 pub(super) fn header_of(prog: &Program, root: &Value) -> Vec<RecordHeader> {
     let renames = |kinds: &[String]| {
         let mut out = Renames::default();
-        for (old, now) in prog.renames.iter() {
+        for (old, now) in prog.renames.names.iter() {
             if (int_of(root, "format") < LOG_FORMAT || !is_kind(old)) && !kinds.iter().any(|kind| kind == old) {
-                out.insert(old, now.clone());
+                out.names.insert(old, now.clone());
             }
         }
         out
@@ -637,7 +637,7 @@ pub(super) fn header_of(prog: &Program, root: &Value) -> Vec<RecordHeader> {
                         .map(|fields| fields.iter().map(|field| rename_field(&renames, field)).collect());
                     let name = text_of(item, "name");
                     RecordHeader {
-                        name: prog.renames.get(name).cloned().unwrap_or_else(|| name.to_string()),
+                        name: prog.renames.name(name).to_string(),
                         version: int_of(item, "version"),
                         hash: text_of(item, "hash").to_string(),
                         kinds,

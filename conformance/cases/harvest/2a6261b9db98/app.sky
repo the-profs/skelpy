@@ -1,7 +1,7 @@
 
       secret pin = env("SKELPY_TEST_PIN")
       shared admins = 0
-      effect become(code: Text) {
+      effect become(pin: secret, code: Text) {
         allow pin.verify(code)
         admins <- admins + 1
       }

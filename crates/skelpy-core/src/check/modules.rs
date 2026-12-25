@@ -5,9 +5,11 @@
 
 use super::interfaces::{Seen, asked_name};
 use super::names::{article, check_names, declared_name};
+use super::steps::settle_steps;
 use super::types::{Ask, is_kind};
 use super::walk::{
-    children_mut, each_stmt_mut, inner_blocks_mut, inner_uis_mut, names_of, stmt_exprs_mut, ui_exprs_mut,
+    children_mut, each_stmt_mut, inner_blocks_mut, inner_uis_mut, line_shapes_mut, names_of, shapes_mut,
+    stmt_exprs_mut, ui_exprs_mut,
 };
 use crate::errors::suggest::slip;
 use crate::errors::{CompileError, Replace, Result, Span};
@@ -17,7 +19,7 @@ use crate::syntax::ast::{
     SType, Stmt, StmtKind, TAKEN, TUPLE, TextsRead, Ui, UiKind,
 };
 use crate::syntax::parser::item_kind;
-use crate::text::own_name;
+use crate::text::{own_name, starts_upper};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A file of the program. `path` is its module name, `orders` or `billing.invoices`, and `""` for the entry; `file` is
@@ -40,8 +42,9 @@ pub struct Unit {
     pub pkg: Option<String>,
 }
 
-// What a name of a file stands for: a declaration of some module. A tag says the enum it is of, a record the kinds it
-// takes, which a migration of it names, and an interface the pures it asks for.
+// What a name of a file stands for: a declaration of some module. A tag says the enum it is of, and the enums of the
+// file that have one of its name when more do; a record the kinds it takes, which a migration of it names; and an
+// interface the pures it asks for.
 #[derive(Clone, Debug)]
 struct Decl {
     module: String,
@@ -50,6 +53,7 @@ struct Decl {
     exported: bool,
     tag: bool,
     of: Option<String>,
+    among: Vec<String>,
     kinds: Vec<KindParam>,
     pures: Vec<String>,
     span: Option<Span>,
@@ -95,9 +99,31 @@ fn folder(path: &str) -> &str {
     path.rfind('.').map_or("", |at| &path[..at])
 }
 
-// The declarations a file makes, by the name it gives them. An enum's tags are values of the whole program.
+/// The tags that a file names by themselves, each with its enum: `If`, where nothing else of the file is named so. A
+/// tag that shares its name with one of another enum, or with a declaration, is named by its enum, `Token.If`.
+#[must_use]
+pub fn tags_alone(items: &[Item]) -> HashMap<&str, &str> {
+    let enums = || items.iter().filter_map(|item| if let ItemKind::Enum(one) = &item.kind { Some(one) } else { None });
+    let mut times: HashMap<&str, usize> = HashMap::new();
+    let declared = items.iter().filter(|item| !STORED_FREE.contains(&item_kind(&item.kind)));
+    for name in enums().flat_map(ast::Enum::names).chain(declared.filter_map(|item| declared_name(&item.kind))) {
+        *times.entry(name).or_default() += 1;
+    }
+    enums().flat_map(|one| one.names().map(|tag| (tag, one.name.as_str()))).filter(|(tag, _)| times[tag] == 1).collect()
+}
+
+// A tag as a name of its enum: `Token.If`.
+fn tag_key(of: &str, tag: &str) -> String {
+    format!("{of}.{tag}")
+}
+
+// The declarations a file makes, by the name it gives them. An enum's tags are values of the whole program, each a name
+// of its enum. One that is not a name of the file by itself is told apart by its enum while the program is checked, and
+// is by its own name in the program that runs (`plain_tags`).
 fn declared(unit: &Unit) -> Ordered<Decl> {
+    let alone = tags_alone(&unit.items);
     let mut own: Ordered<Decl> = Ordered::default();
+    let mut shared: Vec<(String, Decl)> = Vec::new();
     let mut set = |key: String, decl: Decl| own.insert(key, decl);
     for item in &unit.items {
         let kind = item_kind(&item.kind);
@@ -119,6 +145,7 @@ fn declared(unit: &Unit) -> Ordered<Decl> {
             exported: item.exported,
             tag: false,
             of: None,
+            among: Vec::new(),
             kinds: if let ItemKind::Record(record) = &item.kind { record.kinds.clone() } else { Vec::new() },
             pures: if let ItemKind::Interface(one) = &item.kind {
                 one.pures.iter().map(|pure| pure.name.clone()).collect()
@@ -130,19 +157,38 @@ fn declared(unit: &Unit) -> Ordered<Decl> {
         set(key, decl);
         if let ItemKind::Enum(e) = &item.kind {
             for tag in e.names() {
+                let key = tag_key(&e.name, tag);
+                let alone = alone.contains_key(tag);
                 let decl = Decl {
                     module: unit.path.clone(),
-                    name: tag.to_string(),
+                    name: if alone { tag.to_string() } else { key.clone() },
                     kind: "tag".into(),
                     exported: item.exported,
                     tag: true,
                     of: Some(e.name.clone()),
+                    among: Vec::new(),
                     kinds: Vec::new(),
                     pures: Vec::new(),
                     span: None,
                 };
-                set(tag.to_string(), decl);
+                if alone {
+                    set(tag.to_string(), decl.clone());
+                } else {
+                    shared.push((tag.to_string(), decl.clone()));
+                }
+                set(key, decl);
             }
+        }
+    }
+    for (tag, decl) in shared {
+        let of = decl.of.clone().expect("the enum of a tag");
+        match own.get_mut(&tag) {
+            Some(there) if there.tag => {
+                there.exported |= decl.exported;
+                there.among.push(of);
+            }
+            Some(_) => {}
+            None => own.insert(tag, Decl { among: vec![of], ..decl }),
         }
     }
     own
@@ -157,11 +203,21 @@ struct Linker {
 }
 
 impl Linker {
+    // A tag named by itself where more than one enum has it: `prefix` is the module it is named through.
+    fn shared_tag(&mut self, span: &Span, tag: &str, prefix: &str, among: &[String]) {
+        let of = among.iter().map(|one| format!("{prefix}{one}")).collect::<Vec<_>>().join(" and of ");
+        let written = among.iter().map(|one| format!("{prefix}{one}.{tag}")).collect::<Vec<_>>().join(" or ");
+        self.err(span, format!("{tag} is a tag of {of}"), Some(format!("say which: {written}")), Vec::new());
+    }
+
     fn err(&mut self, span: &Span, reason: impl Into<String>, help: Option<String>, replace: Vec<Replace>) {
         let mut err = CompileError::new(span.clone(), reason);
         err.help = help;
         err.replace = replace;
-        self.errors.push(err);
+        // A `match` names each tag in its cases and in the conditions they are run as.
+        if !self.errors.iter().any(|known| known.span == err.span && known.reason == err.reason) {
+            self.errors.push(err);
+        }
     }
 
     fn file_of(&self, module: &str) -> String {
@@ -252,6 +308,9 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
         if let Some(file) = &unit.file {
             linker.files.insert(unit.path.clone(), file.clone());
         }
+    }
+    for unit in &mut units {
+        linker.errors.extend(settle_steps(&mut unit.items));
     }
     // The package of each module that is of one, and the modules that hold what works without being named, which an
     // import brings to the program: an import of one is used by itself.
@@ -379,6 +438,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
                          local: &str,
                          decl: &Decl| {
                 if let Some(there) = names.get(local)
+                    && !there.tag
                     && full(there) != full(decl)
                 {
                     linker.err(
@@ -390,25 +450,30 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
                     return;
                 }
                 names.set(local, decl.clone(), Some(at));
-                // An enum brings its tags with it. A tag that is already a name of the file is reached through its module.
+                tag_of.remove(local);
+                // An enum brings its tags with it, each a name of the file as well when nothing else there has it.
                 if decl.kind == "enum" {
-                    for (tag, tag_decl) in owns[&decl.module].iter() {
-                        if !tag_decl.tag || tag_decl.of.as_deref() != Some(decl.name.as_str()) {
+                    for (key, tag_decl) in owns[&decl.module].iter() {
+                        let Some(tag) = key.strip_prefix(&decl.name).and_then(|rest| rest.strip_prefix('.')) else {
                             continue;
+                        };
+                        match names.get(tag) {
+                            Some(there) if !there.tag || full(there) == full(tag_decl) => {}
+                            Some(there) => {
+                                let mut among = there.among.clone();
+                                if among.is_empty() {
+                                    let of = tag_of.get(tag).or(there.of.as_ref());
+                                    among.push(of.expect("the enum of a tag").clone());
+                                }
+                                among.push(local.to_string());
+                                let origin = names.origin[tag];
+                                names.set(tag, Decl { among, ..there.clone() }, origin);
+                            }
+                            None => {
+                                names.set(tag, tag_decl.clone(), Some(at));
+                                tag_of.insert(tag.to_string(), local.to_string());
+                            }
                         }
-                        if let Some(there) = names.get(tag)
-                            && full(there) != full(tag_decl)
-                        {
-                            linker.err(
-                                &item_span,
-                                format!("the tag {tag} of {local} is already a name of this file"),
-                                Some(format!("import {} and write {}.{tag}", decl.module, own_name(&decl.module))),
-                                Vec::new(),
-                            );
-                            continue;
-                        }
-                        names.set(tag, tag_decl.clone(), Some(at));
-                        tag_of.insert(tag.to_string(), local.to_string());
                     }
                 }
             };
@@ -465,6 +530,11 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
                         continue;
                     }
                     for decl in found {
+                        if !decl.among.is_empty() {
+                            linker.shared_tag(&item_span, &one.name, "", &decl.among);
+                            failed.insert(one.as_.clone());
+                            continue;
+                        }
                         let local = if decl.kind == "purpose" { for_key(&one.as_) } else { one.as_.clone() };
                         bring(&mut linker, &mut names, &mut tag_of, &local, &decl);
                     }
@@ -689,6 +759,15 @@ fn seen_interfaces(
         .collect()
 }
 
+// A name written with dots, `shapes.Shape`, as the names it is.
+fn dotted(of: &Expr) -> Option<String> {
+    match &of.kind {
+        ExprKind::Name(name) => Some(name.clone()),
+        ExprKind::Field { a, name, .. } => Some(format!("{}.{name}", dotted(a)?)),
+        _ => None,
+    }
+}
+
 struct Resolver<'a> {
     module: String,
     names: &'a FileNames,
@@ -744,8 +823,12 @@ impl Resolver<'_> {
     }
 
     // A name of this file, or the name as it is when it is not one.
-    fn plain(&mut self, name: &str) -> String {
-        let Some(decl) = self.names.get(name) else { return name.to_string() };
+    fn plain(&mut self, name: &str, span: &Span) -> String {
+        let names = self.names;
+        let Some(decl) = names.get(name) else { return name.to_string() };
+        if !decl.among.is_empty() {
+            self.linker.shared_tag(span, name, "", &decl.among);
+        }
         let resolved = full(decl);
         self.note(name);
         resolved
@@ -772,7 +855,29 @@ impl Resolver<'_> {
             }
             return Some(member.to_string());
         };
+        if !decl.among.is_empty() {
+            self.linker.shared_tag(span, member, &format!("{alias}."), &decl.among);
+        }
         Some(full(decl))
+    }
+
+    // The enum that a name of this file or of a module it imports stands for: `Token`, `tokens.Token`.
+    fn enum_named(&self, name: &str) -> Option<&Decl> {
+        self.declaration(name).filter(|decl| decl.kind == "enum")
+    }
+
+    // `Token.If`: a tag by its enum, which `of` names.
+    fn tag_of_enum(&mut self, of: &str, tag: &str, span: &Span) -> Option<String> {
+        let one = self.enum_named(of)?.clone();
+        self.reference(of, span);
+        let owns = &self.owns[&one.module];
+        if let Some(found) = get(owns, &tag_key(&one.name, tag)) {
+            return Some(full(found));
+        }
+        let tags = owns.keys().filter_map(|key| key.strip_prefix(&one.name)?.strip_prefix('.'));
+        let near = slip(span, tag, tags);
+        self.linker.err(span, format!("{of} has no tag {tag}"), near.help, near.replace);
+        Some(format!("{of}.{tag}"))
     }
 
     // A name written where a declaration is named, which may be reached through a module: `place`, `orders.place`.
@@ -792,7 +897,12 @@ impl Resolver<'_> {
             self.linker.err(span, reason, Some(help), Vec::new());
             return name.to_string();
         }
-        let Some(dot) = dot else { return self.plain(name) };
+        let Some(dot) = dot else { return self.plain(name, span) };
+        if let Some((of, tag)) = name.rsplit_once('.')
+            && let Some(found) = self.tag_of_enum(of, tag, span)
+        {
+            return found;
+        }
         let (alias, member) = (&name[..dot], &name[dot + 1..]);
         if member.contains('.') {
             let help =
@@ -914,7 +1024,7 @@ impl Resolver<'_> {
             self.ty(&mut param.ty);
             // `db: secret` names the secret it asks for.
             if param.secret {
-                param.name = self.plain(&param.name.clone());
+                param.name = self.plain(&param.name.clone(), &param.span.clone());
             }
         }
     }
@@ -987,7 +1097,7 @@ impl Resolver<'_> {
                 }
                 for owned in &mut view.owned {
                     if let Some(relation) = &mut owned.relation {
-                        *relation = self.plain(&relation.clone());
+                        *relation = self.plain(&relation.clone(), &span);
                     }
                 }
                 if let Some(allow) = &mut view.allow {
@@ -1079,13 +1189,14 @@ impl Resolver<'_> {
                 }
             }
             ItemKind::Enum(e) => {
-                e.name = canonical(&module, &e.name);
+                let own = &self.owns[&self.module];
                 for tag in &mut e.tags {
-                    tag.name = canonical(&module, &tag.name);
+                    tag.name = full(get(own, &tag_key(&e.name, &tag.name)).expect("a tag the file declares"));
                     for ty in &mut tag.holds {
                         self.ty(ty);
                     }
                 }
+                e.name = canonical(&module, &e.name);
             }
             ItemKind::Test(test) => self.stmts(&mut test.body),
             ItemKind::Component(component) => {
@@ -1196,18 +1307,16 @@ impl Resolver<'_> {
         }
     }
 
-    // The tags and the records the cases of a `match` name.
-    fn cases(&mut self, cases: &mut [ast::Case]) {
-        fn shape(resolver: &mut Resolver, one: &mut ast::Shape) {
-            if let ast::ShapeKind::Tag(name, _) | ast::ShapeKind::Record(name, _) = &mut one.kind {
-                *name = resolver.reference(&name.clone(), &one.span);
-            }
-            for part in one.parts_mut() {
-                shape(resolver, part);
-            }
+    // The tags and the records a shape names.
+    fn shape(&mut self, one: &mut ast::Shape) {
+        if let ast::ShapeKind::Tag(name, _) = &one.kind {
+            self.covered(name, &one.span);
         }
-        for case in cases {
-            shape(self, &mut case.shape);
+        if let ast::ShapeKind::Tag(name, _) | ast::ShapeKind::Record(name, _) = &mut one.kind {
+            *name = self.reference(&name.clone(), &one.span);
+        }
+        for part in one.parts_mut() {
+            self.shape(part);
         }
     }
 
@@ -1217,13 +1326,15 @@ impl Resolver<'_> {
         if let Some(ty) = s.said_kind_mut() {
             self.ty(ty);
         }
+        for shape in line_shapes_mut(s) {
+            self.shape(shape);
+        }
         match &mut s.kind {
             StmtKind::Write { path, .. } | StmtKind::Drop(path) => {
                 let root = path.root.clone();
                 self.owned(&root, &path.span.clone());
-                path.root = self.plain(&root);
+                path.root = self.plain(&root, &path.span.clone());
             }
-            StmtKind::Cases { cases, .. } => self.cases(cases),
             // `ok(id)` on a line is a value, the result of the effect, and so is a tag with what it holds.
             StmtKind::Call { name, args, as_: None, in_: None }
                 if matches!(name.as_str(), "ok" | "err") && !self.names.has(name) || self.is_tag(name) =>
@@ -1277,9 +1388,14 @@ impl Resolver<'_> {
                 }
             }
             StmtKind::After(after) => {
-                // A write to a database names a parameter of the effect, which is named as the secret it asks for.
+                // A write to a database names a parameter of the effect, which is named as the secret it asks for; one that
+                // the effect does not ask for is said with every other use of it.
+                let conn = after.name.strip_suffix(".exec").filter(|_| after.exec.is_none());
+                if let Some(conn) = conn.filter(|conn| self.names.get(conn).is_some_and(|decl| decl.kind == "secret")) {
+                    after.exec = Some(conn.to_string());
+                }
                 if let Some(conn) = &mut after.exec {
-                    *conn = self.plain(&conn.clone());
+                    *conn = self.plain(&conn.clone(), &span);
                     after.name = format!("{conn}.exec");
                 } else {
                     after.name = self.reference(&after.name.clone(), &span);
@@ -1310,12 +1426,12 @@ impl Resolver<'_> {
 
     // What a name, or one of a module this file imports, `shapes.Circle`, stands for.
     fn declaration(&self, name: &str) -> Option<&Decl> {
-        match name.split_once('.') {
-            Some((alias, member)) if self.is_module(alias) => {
-                self.alias(alias).and_then(|target| self.exports.get(target)).and_then(|theirs| get(theirs, member))
-            }
-            _ => self.names.get(name),
+        let Some((of, member)) = name.rsplit_once('.') else { return self.names.get(name) };
+        if self.is_module(of) {
+            return self.exports.get(self.alias(of)?).and_then(|theirs| get(theirs, member));
         }
+        let one = self.enum_named(of)?;
+        get(&self.owns[&one.module], &tag_key(&one.name, member))
     }
 
     fn is_tag(&self, name: &str) -> bool {
@@ -1326,16 +1442,25 @@ impl Resolver<'_> {
         self.declaration(name).is_some_and(|decl| decl.kind == "interface")
     }
 
+    // A tag named by itself where the file has something else of that name: it is said by its enum.
+    fn covered(&mut self, name: &str, span: &Span) {
+        let Some(decl) = self.names.get(name).filter(|decl| !decl.tag) else { return };
+        let enums = self.names.names.iter().filter(|(_, decl)| decl.kind == "enum");
+        let mut tags = enums.filter(|(_, one)| self.owns[&one.module].contains(&tag_key(&one.name, name)));
+        let Some((of, _)) = tags.next() else { return };
+        let reason =
+            format!("{name} is {} {} here, and the tag of {of} is {of}.{name}", article(&decl.kind), decl.kind);
+        self.linker.err(span, reason, Some(format!("write {of}.{name}")), Vec::new());
+    }
+
+    // `Token.If`, or `tokens.Token.If`: a tag by its enum, when `of` names one.
+    fn tag_by_enum(&mut self, of: &Expr, tag: &str, span: &Span) -> Option<String> {
+        if starts_upper(tag) { self.tag_of_enum(&dotted(of)?, tag, span) } else { None }
+    }
+
     // `Shape.area`, or `shapes.Shape.area`: a pure by the interface that asks for it, when `of` names one.
     fn asked(&mut self, of: &Expr, pure: &str, span: &Span) -> Option<String> {
-        let name = match &of.kind {
-            ExprKind::Name(name) => name.clone(),
-            ExprKind::Field { a, name, .. } => {
-                let ExprKind::Name(module) = &a.kind else { return None };
-                format!("{module}.{name}")
-            }
-            _ => return None,
-        };
+        let name = dotted(of)?;
         let decl = self.declaration(&name).filter(|decl| decl.kind == "interface")?.clone();
         let interface = self.reference(&name, span);
         if !decl.pures.iter().any(|one| one == pure) {
@@ -1403,7 +1528,7 @@ impl Resolver<'_> {
             self.note(name);
             return ExprKind::Text(self.addresses.get(&full(&decl)).cloned().unwrap_or_default());
         }
-        let found = self.plain(name);
+        let found = self.plain(name, span);
         if kind == "pure" { named_pure(found, span) } else { ExprKind::Name(found) }
     }
 
@@ -1446,8 +1571,42 @@ impl Resolver<'_> {
             Some((alias, _, _)) if !self.names.has(name) => {
                 self.through(alias, name, span).unwrap_or_else(|| name.to_string())
             }
-            _ => self.plain(name),
+            _ => self.plain(name, span),
         }
+    }
+
+    // What `a.name(...)` is when it is not a method of `a`: a tag by its enum, a text of the translations, what an
+    // interface asks of a kind, `Shape.area(x)`, or the exported `place` of the module `orders`, `orders.place(3)`.
+    fn not_a_method(
+        &mut self,
+        recv: &Expr,
+        name: &str,
+        args: &mut Vec<Expr>,
+        (as_, in_): (&mut Option<String>, &mut Option<Box<Expr>>),
+        span: &Span,
+    ) -> Option<ExprKind> {
+        if let Some(tag) = self.tag_by_enum(recv, name, span) {
+            return Some(ExprKind::Tag { name: tag, args: self.given(args) });
+        }
+        let asked = self.asked(recv, name, span);
+        let module = match &recv.kind {
+            ExprKind::Name(root) if asked.is_none() && root == "t" && self.texts.is_some() => {
+                let args = self.given(args);
+                return Some(self.phrase(name, args, span));
+            }
+            ExprKind::Name(root) if asked.is_none() && self.is_module(root) => Some(root),
+            _ => None,
+        };
+        if asked.is_none() && module.is_none() {
+            return None;
+        }
+        let tag = as_.is_none() && in_.is_none() && module.is_some_and(|root| self.is_tag(&format!("{root}.{name}")));
+        let name = asked.or_else(|| self.through(module?, name, span)).unwrap_or_else(|| name.to_string());
+        let (args, as_, mut in_) = (self.given(args), as_.take(), in_.take());
+        if let Some(place) = &mut in_ {
+            self.expr(place);
+        }
+        Some(if tag { ExprKind::Tag { name, args } } else { ExprKind::Call { name, args, as_, in_ } })
     }
 
     fn expr(&mut self, e: &mut Expr) {
@@ -1455,6 +1614,7 @@ impl Resolver<'_> {
         match &mut e.kind {
             ExprKind::Name(name) => {
                 let name = std::mem::take(name);
+                self.covered(&name, &span);
                 e.kind = self.named(&name, &span);
                 return;
             }
@@ -1469,8 +1629,11 @@ impl Resolver<'_> {
                 let (name, args) = (std::mem::take(name), std::mem::take(args));
                 e.kind = ExprKind::Tag { name: self.reference(&name, &span), args };
             }
-            ExprKind::Call { name, .. }
-            | ExprKind::Preview { name, .. }
+            ExprKind::Call { name, .. } | ExprKind::Is { pattern: Pattern::Tag(name, _), .. } => {
+                self.covered(&name.clone(), &span);
+                *name = self.reference(&name.clone(), &span);
+            }
+            ExprKind::Preview { name, .. }
             | ExprKind::Record { name, .. }
             | ExprKind::Pending(name)
             | ExprKind::Refusal(name) => {
@@ -1479,6 +1642,10 @@ impl Resolver<'_> {
             ExprKind::Field { a, name, .. } => {
                 if let Some(pure) = self.asked(a, name, &span) {
                     e.kind = named_pure(pure, &span);
+                    return;
+                }
+                if let Some(tag) = self.tag_by_enum(a, name, &span) {
+                    e.kind = ExprKind::Name(tag);
                     return;
                 }
                 if let ExprKind::Name(root) = &a.kind {
@@ -1494,32 +1661,8 @@ impl Resolver<'_> {
                 }
             }
             ExprKind::Method { recv, name, args, kind, as_, in_, purpose } => {
-                // `Shape.area(x)` is a call of what `Shape` asks of a kind, and `orders.place(3)` one of the exported
-                // effect `place` of the module `orders`.
-                let asked = self.asked(recv, name, &span);
-                let module = match &recv.kind {
-                    ExprKind::Name(root) if asked.is_none() && root == "t" && self.texts.is_some() => {
-                        let args = self.given(args);
-                        e.kind = self.phrase(&name.clone(), args, &span);
-                        return;
-                    }
-                    ExprKind::Name(root) if asked.is_none() && self.is_module(root) => Some(root),
-                    _ => None,
-                };
-                if asked.is_some() || module.is_some() {
-                    let tag = as_.is_none()
-                        && in_.is_none()
-                        && module.is_some_and(|root| self.is_tag(&format!("{root}.{name}")));
-                    let of = asked.or_else(|| self.through(module?, name, &span)).unwrap_or_else(|| name.clone());
-                    let (args, as_, mut in_) = (self.given(args), as_.take(), in_.take());
-                    if let Some(place) = &mut in_ {
-                        self.expr(place);
-                    }
-                    e.kind = if tag {
-                        ExprKind::Tag { name: of, args }
-                    } else {
-                        ExprKind::Call { name: of, args, as_, in_ }
-                    };
+                if let Some(made) = self.not_a_method(recv, name, args, (as_, in_), &span) {
+                    e.kind = made;
                     return;
                 }
                 self.method(name);
@@ -1530,8 +1673,6 @@ impl Resolver<'_> {
                     purpose.name = self.purpose_ref(&purpose.name.clone(), &purpose.span.clone());
                 }
             }
-            ExprKind::Is { pattern: Pattern::Tag(name, _), .. } => *name = self.reference(&name.clone(), &span),
-            ExprKind::Match(one) => self.cases(&mut one.cases),
             ExprKind::Lambda(it) => {
                 for ty in it.params.iter_mut().filter_map(|param| param.ty.as_mut()) {
                     self.ty(ty);
@@ -1540,8 +1681,9 @@ impl Resolver<'_> {
             ExprKind::Block(lines) => each_stmt_mut(lines, &mut |line| {
                 if let Some(ty) = line.said_kind_mut() {
                     self.ty(ty);
-                } else if let StmtKind::Cases { cases, .. } = &mut line.kind {
-                    self.cases(cases);
+                }
+                for shape in line_shapes_mut(line) {
+                    self.shape(shape);
                 }
             }),
             ExprKind::Related { relation, roles, .. } => {
@@ -1551,6 +1693,9 @@ impl Resolver<'_> {
                 }
             }
             _ => {}
+        }
+        for shape in shapes_mut(e) {
+            self.shape(shape);
         }
         for child in children_mut(e) {
             self.expr(child);

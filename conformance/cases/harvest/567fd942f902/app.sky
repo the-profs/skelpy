@@ -9,7 +9,7 @@ record Ticket {
 shared tickets: List[Ticket] = []
 secret crm = http("memory://crm") forget "/people/{id}"
 
-effect file(personal note of caller: Text) for support {
+effect file(crm: secret, personal note of caller: Text) for support {
   allow anyone
   let said = crm.post("/tickets", note) for support
 }

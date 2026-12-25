@@ -3,8 +3,9 @@
 //! programs of the conformance suite, and the texts the grammar wrote at random, read to their items, each by its kind,
 //! its name, its place, and its expression when it stands alone, or to their mistake, at its place.
 
-use skelpy_core::check::schema::expr_json;
+use skelpy_core::check::schema::{Fields, expr_json};
 use skelpy_core::errors::CompileError;
+use skelpy_core::log::rename::Renames;
 use skelpy_core::syntax::ast;
 use skelpy_core::syntax::ast::{Item, ItemKind};
 use skelpy_core::syntax::parser::{item_kind, parse};
@@ -81,7 +82,7 @@ fn sketch(item: &Item) -> Json {
 // An expression as the first build writes it as JSON, with where its parts are, hashed as a log before 0.4 hashed
 // the steps of a migration.
 fn written_hash(expr: &ast::Expr) -> String {
-    let text = expr_json::<std::hash::RandomState>(expr, true, None).line();
+    let text = expr_json(expr, Fields::Placed, &Renames::default()).line();
     let mut hash: u32 = 5381;
     for unit in text.encode_utf16() {
         hash = (hash << 5).wrapping_add(hash).wrapping_add(u32::from(unit));

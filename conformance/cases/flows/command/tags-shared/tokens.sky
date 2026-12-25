@@ -1,0 +1,14 @@
+export enum Token { If, Let, Number(Int), End }
+export enum Node { If(Int, Int), Let(Text), Number(Int) }
+
+export record Circle { r: Int }
+export enum Shape { Circle(Circle), Dot }
+
+export pure first_of(t: Token) -> Text {
+  match t {
+    Token.If -> "if"
+    Token.Let -> "let"
+    Token.Number(n) -> "{n}"
+    End -> "end"
+  }
+}

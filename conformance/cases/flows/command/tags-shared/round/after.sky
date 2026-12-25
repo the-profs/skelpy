@@ -1,0 +1,22 @@
+// The record has another name, and an enum has a tag of the name it had.
+record Round was Circle {
+  id: Id
+  r: Int
+}
+
+enum Shape { Circle, Dot }
+
+shared all: List[Round] = []
+shared last: Shape = Dot
+
+effect add() {
+  allow anyone
+  let id = Id.new()
+  all[id] <- Round { id: id, r: 1 }
+  last <- Circle
+}
+
+effect is_circle() -> Bool {
+  allow anyone
+  last is Circle
+}

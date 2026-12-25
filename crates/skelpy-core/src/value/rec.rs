@@ -238,6 +238,29 @@ impl Rec {
         )
     }
 
+    /// The same record with the values given at these places, each taken from where it is, and a person's as the value it
+    /// is: changed in its own memory when nothing else holds it.
+    #[must_use]
+    pub fn with_taken(mut self, places: &[usize], given: &mut [Value]) -> Rec {
+        let mut change = |rec: &mut ThinArc<Head, Value>| {
+            rec.with_arc_mut(|rec| {
+                let Some(own) = triomphe::Arc::get_mut(rec) else { return false };
+                own.header_mut().depth = Depth::default();
+                let values = own.slice_mut();
+                places.iter().zip(&mut *given).for_each(|(at, value)| values[*at] = std::mem::take(value));
+                for value in values.iter_mut().filter(|value| matches!(value, Value::Personal(_))) {
+                    *value = value.reveal().clone();
+                }
+                true
+            })
+        };
+        if !change(&mut self.0) {
+            self = self.with_values(self.values().iter().cloned());
+            change(&mut self.0);
+        }
+        self
+    }
+
     /// The same fields with another type: the record itself when it already has it.
     #[must_use]
     pub fn with_type(&self, ty: &Option<(Arc<str>, i64)>) -> Rec {

@@ -81,6 +81,18 @@ pub struct FieldValue {
     pub value: Expr,
     /// Where its name is.
     pub at: Option<Span>,
+    /// Whether it is taken from the record that `..order` names, and not said.
+    pub copied: bool,
+}
+
+/// What a record is written from, once the fields it gives are written as the others are: `order` of
+/// `Order { ..order, total: 3 }`.
+#[must_use]
+pub fn copied_from(fields: &[FieldValue]) -> Option<&Expr> {
+    fields.iter().filter(|field| field.copied).find_map(|field| match &field.value.kind {
+        ExprKind::Field { a, .. } => Some(&**a),
+        _ => None,
+    })
 }
 
 /// A number as a program writes it, whose kind is that of the place it is written in.
@@ -255,6 +267,8 @@ pub enum ExprKind {
         acc: String,
         /// The name of each item.
         item: String,
+        /// The shapes the program wrote for what is carried and for each item, as `shape` of a `Map`.
+        shapes: [Option<Box<Shape>>; 2],
         /// What each step gives.
         body: Box<Expr>,
     },
@@ -312,6 +326,8 @@ pub enum ExprKind {
         list: Box<Expr>,
         /// The name of each row.
         item: String,
+        /// The shape the program wrote for it, `(id, total)`, when it names what it holds and not it.
+        shape: Option<Box<Shape>>,
         /// What each row gives.
         body: Box<Expr>,
         /// The aggregate, or a map.
@@ -323,12 +339,14 @@ pub enum ExprKind {
         /// The rows read.
         where_: Option<Box<Expr>>,
     },
-    /// `Order { qty: 1 }`.
+    /// `Order { qty: 1 }`, and `Order { ..order, qty: 1 }`.
     Record {
         /// The record.
         name: String,
         /// Its fields.
         fields: Vec<FieldValue>,
+        /// What `..order` names, until the fields it gives are known and are written here as the others (`copies.rs`).
+        from: Option<Box<Expr>>,
     },
     /// `a eur`, three letters after a value.
     Currency {
@@ -372,6 +390,8 @@ pub struct Lambda {
 pub struct LambdaParam {
     /// Its name.
     pub name: String,
+    /// The shape the program wrote for it, `(id, total)`, when it names what it holds and not it.
+    pub shape: Option<Box<Shape>>,
     /// Its kind.
     pub ty: Option<SType>,
     /// Where.
@@ -390,7 +410,7 @@ pub enum Unop {
 }
 
 /// What `is` asks.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Pattern {
     /// `is none`.
     None,
@@ -405,6 +425,20 @@ pub enum Pattern {
     Tag(String, Vec<String>),
     /// A name of a case that takes whatever is there: the parser makes it of `some((id, total))`, and it always holds.
     Held(String),
+    /// A shape that no one question asks, `is (Paid, some(total))`: the first of the conditions the parser writes it as.
+    /// It always holds, and the ones joined to it by `and` ask what the shape does.
+    Shape(Box<Asks>),
+}
+
+/// What an `is` asks of a shape by more than one condition.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asks {
+    /// The name the conditions read the value by, worked out once; none when it is a name, which they read itself.
+    pub held: Option<String>,
+    /// The shape, as the program writes it, for the checker to hold the value to.
+    pub shape: Shape,
+    /// How many conditions after this one ask it.
+    pub conditions: usize,
 }
 
 impl Pattern {
@@ -415,6 +449,7 @@ impl Pattern {
                 std::slice::from_ref(name)
             }
             Pattern::Tag(_, names) => names,
+            Pattern::Shape(asks) => asks.held.as_slice(),
             Pattern::None => &[],
         };
         names.iter().filter(|name| !name.is_empty())
@@ -427,6 +462,7 @@ impl Pattern {
                 std::slice::from_mut(name)
             }
             Pattern::Tag(_, names) => names,
+            Pattern::Shape(asks) => asks.held.as_mut_slice(),
             Pattern::None => &mut [],
         };
         names.iter_mut().filter(|name| !name.is_empty())
@@ -457,7 +493,7 @@ pub struct Case {
     pub guarded: bool,
 }
 
-/// What a case takes, and where it is written.
+/// A shape, what a case, an `is`, or a name takes, and where it is written.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
     /// Where it is.
@@ -466,7 +502,7 @@ pub struct Shape {
     pub kind: ShapeKind,
 }
 
-/// The kinds of what a case takes.
+/// The kinds of a shape.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ShapeKind {
     /// `_`, anything.
@@ -515,6 +551,15 @@ impl Shape {
         }
     }
 
+    /// The shapes a `|` parts, or the one it is.
+    #[must_use]
+    pub fn each(&self) -> Vec<&Shape> {
+        match &self.kind {
+            ShapeKind::Either(all) => all.iter().collect(),
+            _ => vec![self],
+        }
+    }
+
     /// Whether it asks nothing of a value: it takes any, and names no part of it.
     #[must_use]
     pub fn asks_nothing(&self) -> bool {
@@ -523,6 +568,18 @@ impl Shape {
             ShapeKind::Tuple(_) | ShapeKind::Record(..) => self.parts().into_iter().all(Shape::asks_nothing),
             ShapeKind::Either(all) => all.iter().any(Shape::asks_nothing),
             _ => false,
+        }
+    }
+
+    /// The first part of it that a value of its kind may not be; none of a shape that holds of every one, as `(a, _)`
+    /// and `Order { id, total }` do.
+    #[must_use]
+    pub fn asks(&self) -> Option<&Shape> {
+        match &self.kind {
+            ShapeKind::Any | ShapeKind::Name(_) => None,
+            ShapeKind::Tuple(_) | ShapeKind::Record(..) => self.parts().into_iter().find_map(Shape::asks),
+            ShapeKind::Either(all) if all.iter().any(|one| one.asks().is_none()) => None,
+            _ => Some(self),
         }
     }
 }
@@ -700,6 +757,8 @@ pub enum StmtKind {
     Let {
         /// The name.
         name: String,
+        /// The shape the program wrote for it, `(id, total)`, when it names what it holds and not it.
+        shape: Option<Box<Shape>>,
         /// Its kind, when the line says it.
         ty: Option<SType>,
         /// The value.
@@ -728,6 +787,8 @@ pub enum StmtKind {
     For {
         /// The name of each.
         item: String,
+        /// The shape the program wrote for it, `(id, total)`, when it names what it holds and not it.
+        shape: Option<Box<Shape>>,
         /// The list.
         list: Expr,
         /// At most how many.
@@ -748,6 +809,8 @@ pub enum StmtKind {
     Each {
         /// The name of each.
         item: String,
+        /// The shape the program wrote for it, `(id, total)`, when it names what it holds and not it.
+        shape: Option<Box<Shape>>,
         /// The list.
         list: Expr,
         /// What is done with each.
@@ -1616,7 +1679,7 @@ pub struct Purpose {
     pub text: String,
 }
 
-/// `migrate Record 1 -> 2 { body }`.
+/// `migrate Record 1 -> 2 { body }`, and `migrate Record 1 -> 2 { field: value }`, which says only what changed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Migrate {
     /// The record.
@@ -1628,8 +1691,11 @@ pub struct Migrate {
     /// The fields of the row as it was that the first step reads, each with its kind, `(price: Int)`: the program no
     /// longer declares the record they were of.
     pub reads: Option<Vec<Param>>,
-    /// How.
+    /// The row it makes: of a step that says only what changed, a record of what it says, until the linker writes the
+    /// rest.
     pub body: Expr,
+    /// Whether it says only what changed, and the other fields are as they were.
+    pub rest: bool,
 }
 
 /// `every 1.day at "03:00" in "Europe/Rome" { name(args) }`.

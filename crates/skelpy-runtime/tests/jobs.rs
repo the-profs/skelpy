@@ -117,7 +117,7 @@ const READS: &str = r#"effect ask_later() {
   allow anyone
   after 0.ms read()
 }
-effect read() locks done {
+effect read(plain: secret) locks done {
   allow caller == clock
   let said = plain.get("/state")
   done <- done + [said]
@@ -185,13 +185,13 @@ const PAYS: &str = r#"effect pay_later(what: Text) {
   allow anyone
   if what == "keyed" { after 0.ms pay_keyed() } else { after 0.ms pay_plain() }
 }
-effect pay_keyed() locks done {
+effect pay_keyed(keyed: secret, plain: secret) locks done {
   allow caller == clock
   let said = keyed.post("/charges", 5)
   let sure = plain.get("/state")
   done <- done + [said, sure]
 }
-effect pay_plain() locks done {
+effect pay_plain(plain: secret) locks done {
   allow caller == clock
   let said = plain.post("/charges", 5)
   let sure = plain.get("/state")
@@ -257,7 +257,7 @@ fn a_post_known_by_its_key_is_sent_again_with_the_same_one_over_a_restart() {
 
 #[test]
 fn two_equal_posts_of_a_call_are_two_and_one_is_not_made_again_when_the_state_changed_meanwhile() {
-    let more = r#"effect both() locks done {
+    let more = r#"effect both(keyed: secret) locks done {
   allow anyone
   let one = keyed.post("/notes", held)
   let two = keyed.post("/notes", held)
@@ -281,7 +281,7 @@ fn two_equal_posts_of_a_call_are_two_and_one_is_not_made_again_when_the_state_ch
 
 #[test]
 fn a_run_of_every_that_was_not_answered_runs_again_before_the_next_and_not_after_it() {
-    let more = r#"effect read() locks done {
+    let more = r#"effect read(plain: secret) locks done {
   allow caller == clock
   let said = plain.get("/state")
   done <- done + [said]
@@ -313,7 +313,7 @@ every 10.s { read() }
 
 #[test]
 fn a_day_s_run_that_was_not_answered_is_not_written_refused_and_runs_again_later() {
-    let more = r#"effect read() locks done {
+    let more = r#"effect read(plain: secret) locks done {
   allow caller == clock
   let said = plain.get("/state")
   done <- done + [said]
@@ -350,7 +350,7 @@ fn as_many_jobs_ask_a_service_at_once_as_it_is_asked_and_the_next_begins_as_one_
   allow anyone
   for i in 0..n limit 100 { after 0.ms read(i) }
 }
-effect read(i: Int) locks done {
+effect read(plain: secret, i: Int) locks done {
   allow caller == clock
   let said = plain.get("/state/{i}")
   done <- done + [said]
@@ -359,7 +359,7 @@ effect other_later() {
   allow anyone
   after 0.ms other()
 }
-effect other() locks done {
+effect other(keyed: secret) locks done {
   allow caller == clock
   let said = keyed.get("/state")
   done <- done + [said]
@@ -416,7 +416,7 @@ const SHIPS: &str = r#"effect order(id: Text) {
   allow anyone
   after 0.ms ship(id) key id else unshipped(id)
 }
-effect ship(id: Text) locks done {
+effect ship(plain: secret, id: Text) locks done {
   allow caller == clock
   let said = plain.post("/parcels", id)
   done <- done + [said]
@@ -485,7 +485,7 @@ fn an_else_behind_a_held_lock_runs_once_it_is_free_and_its_message_posts_nothing
 
 #[test]
 fn what_a_call_asks_is_its_own_while_another_waits_for_what_it_gives_back() {
-    let more = r#"effect look() locks done {
+    let more = r#"effect look(plain: secret) locks done {
   allow anyone
   let said = plain.get("/state")
   done <- done + [said]

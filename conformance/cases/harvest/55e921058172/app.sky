@@ -45,12 +45,12 @@ record Order {
   total: Money[eur]
 }
 
-effect order() -> Order {
+effect order(crm: secret) -> Order {
   allow anyone
   crm.get[Order]("/orders/1")
 }
 
-effect count() -> Int {
+effect count(crm: secret) -> Int {
   allow anyone
   crm.get[Int]("/count")
 }

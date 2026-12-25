@@ -16,6 +16,13 @@ pure turned(a: Decimal) -> Decimal { ~a }
 pure sign(a: u32) -> u32 { -a }
 pure moved(a: u8, n: u8) -> u8 { a << n }
 pure taxed(a: Money[eur]) -> Money[eur] { a * 0.22 }
+pure apiece(a: Money[eur]) -> Money[eur] { a / 3 }
+pure netted(a: Money[eur], r: Decimal) -> Money[eur] { a / r }
+pure shared_by(a: Money[eur], b: Money[eur]) -> Decimal { a / b }
+pure met(a: Money[eur], b: Money[usd]) -> Decimal { a / b }
+pure meeting(a: Money[eur], b: Money[usd]) -> Decimal { a.divide(b, 2, "down") }
+pure left(a: Money[eur]) -> Money[eur] { a % 3 }
+pure unsaid(a: Money[eur], b: Money[eur]) -> Decimal { a.divide(b) }
 pure scaled(a: Money[eur], r: Float) -> Money[eur] { a * r }
 pure middle(rates: List[Decimal]) -> Option[Decimal] { mean(rates) { r in r } }
 pure near(a: Decimal) -> Decimal { a.round(2, "nearest") }

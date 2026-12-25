@@ -3,6 +3,7 @@
 //! together; a phase runs only on what the phases before it accepted, so a later pass never reads a program that an
 //! earlier one refused.
 
+use super::copies::settle_copies;
 use super::domain::check_reached;
 use super::effects::{Touched, show_identity};
 use super::endless::check_made;
@@ -16,6 +17,7 @@ use super::markup::check_markup;
 use super::modules::{Unit, link_modules};
 use super::payload::{check_crossings, check_payload};
 use super::personal::{check_owned, check_personal};
+use super::plain::{plain_tag, plain_tags};
 use super::program::{Program, Texts};
 use super::pure::check_pures;
 use super::purpose::check_purposes;
@@ -27,12 +29,13 @@ use super::shapes::{check_shapes, table_of};
 use super::tenant::{check_tenant_screens, settle_tenant};
 use super::typecheck::check_types;
 use super::versions::{call_pures, write_versions};
-use super::walk::{each_stmt, inner_blocks, item_exprs, stmt_exprs, walk_expr, walk_item};
+use super::walk::{each_stmt, inner_blocks, item_exprs, stmt_exprs, walk_expr, walk_item, walk_stmts};
 use crate::bounds;
-use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
+use crate::errors::{CompileError, Found, Replace, Result, Span, fail, fail_help};
 use crate::eval::code::Code;
 use crate::eval::machine::Machine;
 use crate::eval::{NoHooks, NoNames, Stop, places, places_of};
+use crate::ordered::Ordered;
 use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::parse;
 use crate::syntax::show::{held_name, show_expr, show_type};
@@ -94,14 +97,27 @@ fn check_starts(prog: &Program) -> Result<()> {
 }
 
 // A pure, `min`, or `max` called on the last line of an effect is the effect's result, as any other expression there
-// is: a line that reads as a call is one of an effect, and only the program says which of the two the name is.
+// is: a line that reads as a call is one of an effect, and only the program says which of the two the name is. A call of
+// an effect that gives a result is one too, in an effect that says it gives one: what it gave is named, and given.
 fn settle_results(prog: &mut Program) {
-    fn last(body: &mut [ast::Stmt], pures: &HashSet<String>) {
+    fn last(body: &mut Vec<ast::Stmt>, pures: &HashSet<String>, giving: Option<&HashSet<String>>) {
         let Some(stmt) = body.last_mut() else { return };
         match &mut stmt.kind {
             StmtKind::If { then, els, .. } => {
-                last(then, pures);
-                last(els, pures);
+                last(then, pures, giving);
+                last(els, pures, giving);
+            }
+            StmtKind::Call { name, args, as_: None, in_: None }
+                if giving.is_some_and(|giving| giving.contains(name)) =>
+            {
+                let (called, args) = (std::mem::take(name), std::mem::take(args));
+                let expr =
+                    ast::Expr::new(stmt.span.clone(), ast::ExprKind::Call { name: called, args, as_: None, in_: None });
+                let name = held_name(&show_expr(&expr), 0);
+                let given = ast::Expr::new(stmt.span.clone(), ast::ExprKind::Name(name.clone()));
+                stmt.kind = StmtKind::Let { name, shape: None, ty: None, expr };
+                let span = stmt.span.clone();
+                body.push(ast::Stmt { span, kind: StmtKind::Result(given) });
             }
             StmtKind::Call { name, args, as_: None, in_: None }
                 if pures.contains(name) || matches!(name.as_str(), "min" | "max") =>
@@ -128,7 +144,7 @@ fn settle_results(prog: &mut Program) {
             {
                 let name = held_name(&show_expr(expr), 0);
                 let expr = std::mem::replace(expr, ast::Expr::new(stmt.span.clone(), ast::ExprKind::None));
-                stmt.kind = StmtKind::Let { name, ty: None, expr };
+                stmt.kind = StmtKind::Let { name, shape: None, ty: None, expr };
             }
             let tail = tail && matches!(stmt.kind, StmtKind::If { .. });
             for block in super::walk::inner_blocks_mut(stmt) {
@@ -137,9 +153,11 @@ fn settle_results(prog: &mut Program) {
         }
     }
     let pures = prog.pures.keys().map(str::to_string).collect();
+    let gives = |name: &&str| prog.effect(name).is_some_and(|effect| effect.ret.is_some());
+    let giving: HashSet<String> = prog.effects.keys().filter(gives).map(str::to_string).collect();
     for item in &mut prog.items {
         if let ItemKind::Effect(effect) = &mut item.kind {
-            last(&mut effect.body, &pures);
+            last(&mut effect.body, &pures, effect.ret.is_some().then_some(&giving));
             asked(&mut effect.body, true);
         }
     }
@@ -233,12 +251,15 @@ fn written(mut err: CompileError) -> CompileError {
 fn compile_linked((items, seen): (Vec<Item>, Seen)) -> Result<Program> {
     let mut found = Found::default();
     let mut prog = settled(items, seen, &mut found)?;
-    if asks(&prog) {
+    let mut prog = if asks(&prog) {
         let written = checked(prog.clone(), &mut found)?;
         let made = write_versions(&mut prog, &written.uses)?;
-        return checked(prog, &mut found).map_err(|err| made.told(err));
-    }
-    checked(prog, &mut found)
+        checked(prog, &mut found).map_err(|err| made.told(err))?
+    } else {
+        checked(prog, &mut found)?
+    };
+    plain_tags(&mut prog);
+    Ok(prog)
 }
 
 // The items of a program, each name of them known, and what a line or a node says made what it stands for.
@@ -265,6 +286,7 @@ fn settled(mut items: Vec<Item>, seen: Seen, found: &mut Found) -> Result<Progra
     items.push(operator_forget());
     let interfaces = settle_interfaces(&mut items, seen)?;
     let mut prog = Program { interfaces, ..index_items(items)? };
+    found.attempt(settle_copies(&mut prog));
     settle_results(&mut prog);
     settle_entries(&mut prog);
     settle_walks(&mut prog);
@@ -339,6 +361,7 @@ fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
     found.attempt(check_turns(&prog));
     found.attempt(check_made(&prog));
     found.attempt(check_shapes(&prog));
+    check_asked(&prog, found);
     found.attempt(check_secrets(&prog));
     found.settle()?;
     // What a pure reads is known before an effect that calls one is checked.
@@ -379,6 +402,7 @@ fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
     }
     found.settle()?;
     check_types(&mut prog)?;
+    found.attempt(check_was_tags(&mut prog));
     call_pures(&mut prog);
     check_functions(&prog)?;
     if runs {
@@ -413,29 +437,20 @@ fn current_names(prog: &Program) -> HashSet<String> {
 // is not given its own name.
 fn check_was(prog: &mut Program) -> Result<()> {
     let current = current_names(prog);
-    let mut renames: Vec<(String, String)> = Vec::new();
-    let known = |renames: &[(String, String)], prog: &Program, name: &str| {
-        renames
-            .iter()
-            .find(|(old, _)| old == name)
-            .map(|(_, now)| now.clone())
-            .or_else(|| prog.renames.get(name).cloned())
-    };
+    let mut names: Ordered<String> = Ordered::default();
     for item in &prog.items {
-        let (name, was, held) = match &item.kind {
-            ItemKind::Shared(one) => (&one.name, &one.was, None),
-            ItemKind::Effect(one) => (&one.name, &one.was, None),
-            ItemKind::Record(one) => (&one.name, &one.was, None),
-            ItemKind::Enum(one) => (&one.name, &one.was, Some(one)),
-            ItemKind::Secret(one) => (&one.name, &one.was, None),
-            ItemKind::Gate(one) => (&one.name, &one.was, None),
-            ItemKind::Screen(one) => (&one.name, &one.was, None),
+        let (name, was) = match &item.kind {
+            ItemKind::Shared(one) => (&one.name, &one.was),
+            ItemKind::Effect(one) => (&one.name, &one.was),
+            ItemKind::Record(one) => (&one.name, &one.was),
+            ItemKind::Enum(one) => (&one.name, &one.was),
+            ItemKind::Secret(one) => (&one.name, &one.was),
+            ItemKind::Gate(one) => (&one.name, &one.was),
+            ItemKind::Screen(one) => (&one.name, &one.was),
             _ => continue,
         };
         for old in was.iter().flatten() {
-            if old.implied
-                && (old.name == *name || current.contains(&old.name) || known(&renames, prog, &old.name).is_some())
-            {
+            if old.implied && (old.name == *name || current.contains(&old.name) || names.contains(&old.name)) {
                 continue;
             }
             if old.name == *name {
@@ -448,30 +463,52 @@ fn check_was(prog: &mut Program) -> Result<()> {
                     format!("rename the other one, or remove {} from was", old.name),
                 );
             }
-            if let Some(claimed) = known(&renames, prog, &old.name) {
+            if let Some(claimed) = names.get(&old.name) {
                 return fail_help(
                     &old.span,
                     format!("{} was already {claimed}", old.name),
                     "a name of the log becomes one declaration",
                 );
             }
-            renames.push((old.name.clone(), name.clone()));
-            // An enum's tags were named by the module the enum was in: `Status was shop.Status` read `shop.Open` as its
-            // `Open`.
-            if let Some(held) = held {
-                let before = old.name.rfind('.').map_or("", |at| &old.name[..=at]);
-                for tag in held.names() {
-                    let was_tag = format!("{before}{}", own_name(tag));
-                    if was_tag != tag && !current.contains(&was_tag) && known(&renames, prog, &was_tag).is_none() {
-                        renames.push((was_tag, tag.to_string()));
-                    }
-                }
-            }
+            names.insert(old.name.clone(), name.clone());
         }
     }
-    for (old, now) in renames {
-        prog.renames.insert(old, now);
+    prog.renames.names = names;
+    Ok(())
+}
+
+// An enum's tags were named by the module the enum was in: `Status was shop.Status` reads `shop.Open` as its `Open`. The
+// log writes a tag without its enum, so one that another enum has there would be read as both. Only the enums that a log
+// holds are asked for: the ones in a shared value, and in what an effect takes and gives.
+fn check_was_tags(prog: &mut Program) -> Result<()> {
+    let effects = prog.effects.keys().filter_map(|name| prog.effect(name));
+    let called = effects.flat_map(|one| one.params.iter().map(|param| &param.ty).chain(&one.ret));
+    let held = prog.reached(prog.kept.values().chain(called));
+    let held: Vec<&ast::Enum> =
+        prog.enums.keys().filter(|name| held.contains(name)).filter_map(|name| prog.enum_of(name)).collect();
+    let mut now: HashMap<String, &str> = HashMap::new();
+    for one in &held {
+        now.extend(one.names().map(|tag| (plain_tag(&one.name, tag), one.name.as_str())));
     }
+    let mut tags: Ordered<String> = Ordered::default();
+    for one in &held {
+        for (old, tag) in one.was.iter().flatten().flat_map(|old| one.names().map(move |tag| (old, tag))) {
+            let (was, is) = (plain_tag(&old.name, tag), plain_tag(&one.name, tag));
+            if was == is || prog.renames.names.get(&old.name) != Some(&one.name) {
+                continue;
+            }
+            let read = tags.get(&was).filter(|read| **read != is).map(|read| format!("is read as {read}"));
+            if let Some(taken) = now.get(&was).map(|of| format!("is a tag of {of} now")).or(read) {
+                return fail_help(
+                    &old.span,
+                    format!("the log would read {was} as {is}, and {was} {taken}"),
+                    "keep the enums that share a tag in one module, as the log writes a tag by its module",
+                );
+            }
+            tags.insert(was, is);
+        }
+    }
+    prog.renames.tags = tags;
     Ok(())
 }
 
@@ -637,7 +674,7 @@ fn check_retired(prog: &mut Program) -> Result<()> {
                     format!("remove {name} from retired, or the declaration of {name}"),
                 );
             }
-            if let Some(now) = prog.renames.get(name) {
+            if let Some(now) = prog.renames.names.get(name) {
                 return fail_help(
                     &one.span,
                     format!("{name} is read as {now}, by its was"),
@@ -756,6 +793,52 @@ fn asks_after_write<'p>(prog: &'p Program, stmts: &'p [Stmt], wrote: &mut bool) 
         *wrote = after;
     }
     None
+}
+
+// An effect that uses a secret asks for it, `effect pay(bank: secret, cents: Int)`, so what it reaches outside is read
+// where it is declared, as what it locks is.
+fn check_asked(prog: &Program, found: &mut Found) {
+    for (name, item) in prog.effects.iter() {
+        let effect = prog.effect(name).expect("an effect");
+        let mut asked: HashSet<&str> =
+            effect.params.iter().filter(|param| param.secret).map(|param| param.name.as_str()).collect();
+        let mut uses: Vec<(&Span, &str)> = Vec::new();
+        walk_stmts(&effect.body, &mut |e| {
+            if let ExprKind::Name(used) = &e.kind
+                && prog.secret(used).is_some()
+            {
+                uses.push((&e.span, used));
+            }
+        });
+        each_stmt(&effect.body, &mut |stmt| {
+            if let StmtKind::After(after) = &stmt.kind
+                && let Some(conn) = &after.exec
+            {
+                uses.push((&stmt.span, conn));
+            }
+        });
+        for (at, used) in uses {
+            if !asked.insert(used) {
+                continue;
+            }
+            let (own, secret) = (own_name(name), own_name(used));
+            let rest = if effect.params.is_empty() { "" } else { ", ..." };
+            let mut err =
+                CompileError::new(at.clone(), format!("{own} uses the secret {secret} and does not ask for it"))
+                    .help(format!("effect {own}({secret}: secret{rest})"));
+            err.replace.push(Replace::Text {
+                span: prog.span(*item).clone(),
+                old: format!("{own}("),
+                text: match effect.params.first() {
+                    None => format!("{own}({secret}: secret"),
+                    Some(next) if next.span.line > prog.span(*item).line => format!("{own}({secret}: secret,"),
+                    Some(_) => format!("{own}({secret}: secret, "),
+                },
+                short: None,
+            });
+            found.push(err);
+        }
+    }
 }
 
 // A secret parameter asks for a declared secret, which the server gives; it is not an argument. And an effect that asks

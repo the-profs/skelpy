@@ -268,9 +268,8 @@ fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
         add(names, name, kind, &item.span)?;
         match &item.kind {
             ItemKind::Enum(e) => {
-                for tag in &e.tags {
-                    add(names, &tag.name, "tag", &tag.span)?;
-                }
+                let tags: Vec<(&str, &Span)> = e.tags.iter().map(|tag| (tag.name.as_str(), &tag.span)).collect();
+                once(&tags, "tag", &format!(" of {}", e.name))?;
             }
             ItemKind::Interface(one) => {
                 let pures: Vec<(&str, &Span)> = one.pures.iter().map(|pure| (pure.name.as_str(), &pure.span)).collect();
@@ -295,6 +294,17 @@ fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
                 once(&shown, "field", &format!(" of {}", message.name))?;
             }
             _ => {}
+        }
+    }
+    // A tag is a name of its enum, `Token.If`, and of the file as well when nothing else there has it.
+    for item in items {
+        let ItemKind::Enum(e) = &item.kind else { continue };
+        for tag in &e.tags {
+            if let Some(said) = names.reserved(&tag.name) {
+                return fail(&tag.span, format!("{} is {said}, and a tag cannot take its name", tag.name));
+            }
+            let declared = Declared { kind: "tag".to_string(), span: tag.span.clone() };
+            names.globals.entry(tag.name.clone()).or_insert(declared);
         }
     }
     Ok(())
@@ -530,7 +540,7 @@ impl Scoped<'_, '_> {
 
     fn expr(&mut self, e: &Expr) -> Result<()> {
         match &e.kind {
-            ExprKind::Fold { list, init, acc, item, body } => {
+            ExprKind::Fold { list, init, acc, item, body, .. } => {
                 self.expr(list)?;
                 self.expr(init)?;
                 self.inner(|inner| {

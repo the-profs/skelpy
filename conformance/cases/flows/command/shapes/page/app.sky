@@ -1,0 +1,22 @@
+export enum State { Open, Paid, Sent(Text) }
+
+export record Order {
+  id: Id
+  total: Int
+  state: State
+}
+
+shared orders: List[Order] = []
+
+view Row(Order) {
+  allow anyone
+  id, total, state
+}
+
+export flow all(orders) as Row limit 20
+
+effect add(total: Int, state: State) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total, state: state }
+}

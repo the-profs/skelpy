@@ -1,0 +1,21 @@
+import tokens { Token, Node, Leaf, Season, first_of, cost }
+
+shared last: Token = End
+shared leaf: Leaf = Bud
+shared season: Season = White
+
+effect add() {
+  allow anyone
+  last <- Token.If
+}
+
+pure all() -> Int {
+  cost(Node.If(1, 2)) + cost(Word("a"))
+}
+
+test "tags" {
+  session anna
+  add() as anna
+  expect all() == 4
+  expect first_of(Token.If) == "if"
+}

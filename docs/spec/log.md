@@ -75,7 +75,7 @@ today's.
 | `salt` | The salt, as 32 small hex digits; empty in a log of format 2 |
 | `sealed` | Whether a person's value was ever sealed in the log, `true` or `false`: when it is `true`, the store's file `keys` names the log ([the keys that are not there](#the-keys-that-are-not-there)). It is said before the first event that holds one. Absent in a log of a format before 6 |
 | `format` | The log's format, an `int`. A build that reads a log of a format newer than it knows stops and says which version to open it with, and does not read it as a damaged one |
-| `header` | The records of the program that wrote the last event, or the first of a new log, each `{name, version, hash, fields}`: its name, its version, the hash of its migrations, `2:` and the hex of the hash of what each says, empty for a record with none, and its fields, each `name: Kind`, after `personal ` for a person's; one that takes kinds has their names too, `kinds`, a list, and its fields say them, `rows: List[T]`. A kind taken is known by its place: one of another name in the same place is the same |
+| `header` | The records of the program that wrote the last event, or the first of a new log, each `{name, version, hash, fields}`: its name, its version, the hash of its migrations ([below](#the-hash-of-a-migration)), empty for a record with none, and its fields, each `name: Kind`, after `personal ` for a person's; one that takes kinds has their names too, `kinds`, a list, and its fields say them, `rows: List[T]`. A kind taken is known by its place: one of another name in the same place is the same |
 | `kinds` | The kind of each name the program shares, by the name, in a log of format 6: the first 32 small hex digits of the SHA-256 of the kind as it is written, then, for each record and enum it reaches, in the order of their names, a line feed, the name, `: `, the names of the kinds it takes in `[` and `]`, `, ` between them, and a space when it takes any, and, of a record, its version, a space, and its fields, each its name, a space, and its kind, `, ` between them; of an enum, its tags, ` \| ` between them, each that holds values with their kinds after it, `(` and `)` around them and `, ` between them |
 | `next` | The next identity to hand out, an `int` |
 | `seq` | The number of the last event as the log was last written whole |
@@ -102,6 +102,17 @@ A server opens a log, and `check --log` accepts it, when nothing it holds would 
 checkpoint holds is one the program shares, under the name it has now, or gives up with `retired`; and each value is of
 the kind the program says. A name whose kind is the one `kinds` says is not read to know it; of one that changed, or of a
 log that does not say, each value is held to its kind.
+
+### The hash of a migration
+
+A log is not opened by a program whose steps up to the version of its rows say something else than those that made them.
+The `hash` of a record is `3:` and then a hash of each step, from the first, `.` between two: the first 16 small hex
+digits of the SHA-256 of what the step says, as JSON. It says the fields the step gives something else than they had, each
+name with its value, in the order of their names, so a step that says every field and one that says only what changed are
+one, whatever order they say them in. A step whose body is not a record, as an `if` between two, is its whole value, after
+a `~`; it can only be the last, and is not held to what the program says of it once another step comes after it, as it is
+then written as a record. A log of a format before 6 holds `2:` and 32 bits of a hash of the text of every step, and one of
+a version before 0.4 no `2:`; a program of the same version is held to it.
 
 ## An event
 

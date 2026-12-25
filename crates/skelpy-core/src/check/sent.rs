@@ -560,7 +560,7 @@ impl<'a> Sent<'a> {
                 }
                 if at == Made::default() { of } else { Made::of([of, at]) }
             }
-            ExprKind::Record { name, fields } => {
+            ExprKind::Record { name, fields, .. } => {
                 let values: Vec<Made> = fields.iter().map(|field| self.made(&field.value, names)).collect();
                 let mut all = Vec::new();
                 for (field, made) in fields.iter().zip(&values) {
@@ -596,7 +596,7 @@ impl<'a> Sent<'a> {
                 all.extend(init.as_deref().map(|init| self.made(init, names)));
                 Made::of(all)
             }
-            ExprKind::Fold { list, init, acc, item, body } => {
+            ExprKind::Fold { list, init, acc, item, body, .. } => {
                 let (of, mut carried) = (self.made(list, names), self.made(init, names));
                 let mut inner = names.clone();
                 inner.put(item.clone(), of.part(ITEM));

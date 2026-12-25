@@ -110,7 +110,7 @@ fn a_step_reads_a_field_that_has_the_name_of_a_pure() {
         parse(&text, None).and_then(compile).unwrap_or_else(|why| panic!("{why}\n{text}"))
     };
     let hash = |pure: &str| schema_header(&box_of(pure))[0].hash.clone();
-    assert!(hash("other").starts_with("2:"));
+    assert!(hash("other").starts_with("3:"));
     for pure in ["most", "big", "all"] {
         assert_eq!(hash(pure), hash("other"), "a pure named {pure}");
     }
@@ -120,7 +120,7 @@ fn a_step_reads_a_field_that_has_the_name_of_a_pure() {
 // gives, are refused before the program runs.
 #[test]
 fn a_query_whose_columns_are_not_the_fields_of_its_record_is_refused() {
-    let program = "record Item {\n  id: Id\n  label: Text\n}\nsecret shop = connect(\"memory://shop\")\neffect find(label: Text) -> List[Item] {\n  allow anyone\n  shop.query[Item](\"select id, name from items where label = $1\", label)\n}\n";
+    let program = "record Item {\n  id: Id\n  label: Text\n}\nsecret shop = connect(\"memory://shop\")\neffect find(shop: secret, label: Text) -> List[Item] {\n  allow anyone\n  shop.query[Item](\"select id, name from items where label = $1\", label)\n}\n";
     assert_ne!(check(program), "ok");
 }
 
@@ -210,11 +210,11 @@ fn a_query_that_selects_no_column_for_a_field_is_refused() {
     let record =
         "record Item {\n  id: Id\n  label: Text\n  note: Option[Text]\n}\nsecret shop = connect(\"memory://shop\")\n";
     let missing = format!(
-        "{record}effect find() -> List[Item] {{\n  allow anyone\n  shop.query[Item](\"select id from items\")\n}}\n"
+        "{record}effect find(shop: secret) -> List[Item] {{\n  allow anyone\n  shop.query[Item](\"select id from items\")\n}}\n"
     );
     assert!(check(&missing).contains("the query selects no column label, which Item asks for"));
     let optional = format!(
-        "{record}effect find() -> List[Item] {{\n  allow anyone\n  shop.query[Item](\"select id, label  from items\")\n}}\n"
+        "{record}effect find(shop: secret) -> List[Item] {{\n  allow anyone\n  shop.query[Item](\"select id, label  from items\")\n}}\n"
     );
     assert_eq!(check(&optional), "ok");
 }

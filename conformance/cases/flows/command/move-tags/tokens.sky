@@ -1,0 +1,22 @@
+export enum Token { If, Let, End }
+
+export enum Node { If(Int, Int), Word(Text) }
+
+export enum Leaf { Bud, Green }
+
+export enum Season { Green, White }
+
+export pure first_of(t: Token) -> Text {
+  match t {
+    Token.If -> "if"
+    Let -> "let"
+    End -> "end"
+  }
+}
+
+export pure cost(n: Node) -> Int {
+  match n {
+    Node.If(a, b) -> a + b
+    Word(_) -> 1
+  }
+}

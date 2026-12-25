@@ -143,7 +143,7 @@ impl<'g> Locals<'g> {
                 return;
             }
             // The row of a `for` is seen by its body.
-            StmtKind::For { item, list, body, .. } | StmtKind::Each { item, list, body } => {
+            StmtKind::For { item, list, body, .. } | StmtKind::Each { item, list, body, .. } => {
                 self.expr(list);
                 self.inner(|locals| {
                     locals.bind(item);
@@ -237,7 +237,7 @@ impl<'g> Locals<'g> {
                     locals.expr(&mut it.body);
                 });
             }
-            ExprKind::Fold { list, init, acc, item, body } => {
+            ExprKind::Fold { list, init, acc, item, body, .. } => {
                 self.expr(list);
                 self.expr(init);
                 self.inner(|locals| {

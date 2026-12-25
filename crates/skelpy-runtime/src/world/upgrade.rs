@@ -154,7 +154,7 @@ impl<'a> Upgrade<'a> {
     }
 
     fn filed(&self, effect: &str, args: &[Value], due: i64) -> Vec<Value> {
-        let named = self.prog.renames.get(effect).map_or(effect, String::as_str);
+        let named = self.prog.renames.name(effect);
         let code = self.c.effect_at.get(named).map(|at| &self.c.effects[*at]);
         let params: Vec<_> =
             code.map(|code| code.params.iter().filter(|param| !param.secret).collect()).unwrap_or_default();

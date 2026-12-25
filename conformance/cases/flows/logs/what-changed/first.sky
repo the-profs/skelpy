@@ -1,0 +1,13 @@
+record Job {
+  id: Id
+  title: Text
+  hours: Int
+}
+
+shared jobs: List[Job] = []
+
+effect add(title: Text, hours: Int) {
+  allow anyone
+  let id = Id.new()
+  jobs[id] <- Job { id: id, title: title, hours: hours }
+}

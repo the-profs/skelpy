@@ -1,0 +1,56 @@
+about = "a step of migrate that says only what changed: a log goes through two of them, and is the one of the program whose steps say every field, which reads it and writes in it in its turn; one whose steps say something else of the rows is refused, one without a step is told the step to write, and a mistake of a step is said"
+
+[[step]]
+run = ["call", "add", "first.sky", "Paint", "3"]
+stdout = "ok\n"
+stderr = "skelpy: first.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["copy", "first.sky", "app.sky.log"]
+stdout = "copied {{int}} bytes, 1 event, to app.sky.log\n"
+
+[[step]]
+run = ["check", "unsaid.sky", "--log", "app.sky.log"]
+exit = 1
+stdout = "unsaid.sky: ok (0 screens, 0 effects)\n"
+stderr = "app.sky.log: record Job adds length: Duration, urgent: Bool and removes hours: Int without a migration, and the log holds rows of it as they were: write migrate Job 1 -> 2 (hours: Int) { length: ..., urgent: ... }\n"
+
+[[step]]
+run = ["check", "app.sky", "--log", "app.sky.log"]
+stdout = "app.sky: ok (0 screens, 2 effects)\napp.sky.log: the program reads it whole (1 event)\n"
+
+[[step]]
+run = ["call", "shown", "app.sky"]
+stdout = "ok\nPaint 3h false. \n"
+
+[[step]]
+run = ["call", "add", "app.sky", "Sand", "2"]
+stdout = "ok\n"
+stderr = "this program says other records or kinds than the one before it: the log as that one left it, up to event 1, is kept in app.sky.log/before, which restore puts back for it\n"
+
+[[step]]
+run = ["copy", "app.sky", "whole.sky.log"]
+stdout = "copied {{int}} bytes, 2 events, to whole.sky.log\n"
+
+[[step]]
+run = ["call", "add", "whole.sky", "Wax", "1"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "shown", "whole.sky"]
+stdout = "ok\nPaint 3h false. Sand 2h true. Wax 1h true. \n"
+
+[[step]]
+run = ["check", "app.sky", "--log", "whole.sky.log"]
+stdout = "app.sky: ok (0 screens, 2 effects)\nwhole.sky.log: the program reads it whole (3 events)\n"
+
+[[step]]
+run = ["check", "other.sky", "--log", "whole.sky.log"]
+exit = 1
+stdout = "other.sky: ok (0 screens, 2 effects)\n"
+stderr = "whole.sky.log: schema header does not match: migrate Job 1 -> 2 is not the one that made the rows of the log; put it back as it was, and say what else changes in migrate Job 3 -> 4\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: the first step of a migration of Job says the fields it reads, with their kinds: hours\n --> mistakes.sky:8:1\n  |\n8 | migrate Job 1 -> 2 { urgent: false }\n  | ^^^^^^^\n  = help: migrate Job 1 -> 2 (hours: ...) {\n  = see: skelpy explain migrate-reads\n\nerror: Job has no field urgnt\n  --> mistakes.sky:10:22\n   |\n10 | migrate Job 3 -> 4 { urgnt: true }\n   |                      ^^^^^\n   = help: did you mean `urgent`?\n   = fix: `urgnt` to `urgent`; skelpy check --fix makes it\n   = see: skelpy explain no-field\n\n2 errors\n"

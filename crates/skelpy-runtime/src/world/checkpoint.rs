@@ -35,7 +35,7 @@ pub(crate) fn log_seq(place: &str) -> Option<i64> {
 /// times of before they were a kind read as times.
 pub(crate) fn renamed(prog: &Program, start: &CheckpointData) -> CheckpointData {
     let renames = &prog.renames;
-    let name = |name: &str| renames.get(name).cloned().unwrap_or_else(|| name.to_string());
+    let name = |name: &str| renames.name(name).to_string();
     let values = |values: &[Value]| values.iter().map(|value| rename_value(renames, value)).collect::<Vec<_>>();
     let mut out = start.clone();
     out.shared = Ordered::default();

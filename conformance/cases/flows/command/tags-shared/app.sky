@@ -1,0 +1,43 @@
+import tokens
+import tokens { Shape, Node }
+
+record Line {
+  id: Id
+  shape: Shape
+  token: tokens.Token
+  node: Node
+}
+
+shared lines: List[Line] = []
+
+enum Own { Dot, If }
+
+pure size(s: Shape) -> Int {
+  match s {
+    Shape.Circle(c) -> c.r
+    Shape.Dot -> 0
+  }
+}
+
+pure cost(n: Node) -> Int {
+  if n is Node.Number(k) { k } else { match n { Node.If(a, b) -> a + b, Node.Let(_) -> 1, Number(x) -> x } }
+}
+
+effect add(shape: Shape, own: Own) {
+  allow anyone
+  let id = Id.new()
+  lines[id] <- Line { id: id, shape: shape, token: tokens.Token.Number(3), node: Node.If(1, 2) }
+}
+
+test "tags" {
+  session anna
+  add(Shape.Circle(tokens.Circle { r: 4 }), Own.If) as anna
+  add(Shape.Dot, Own.Dot) as anna
+  expect lines.length() == 2
+  expect size(Shape.Circle(tokens.Circle { r: 4 })) == 4
+  expect cost(Node.If(1, 2)) == 3
+  expect cost(Number(7)) == 7
+  expect tokens.first_of(tokens.Token.If) == "if"
+  expect tokens.first_of(tokens.End) == "end"
+  expect tokens.Token.If != tokens.Token.Let
+}

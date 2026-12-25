@@ -1,0 +1,17 @@
+<skelpy setup screen home>
+  allow anyone
+  local component = 1
+  derived local = failure + component
+</skelpy>
+
+<template>
+  <main>
+    <p s-for="export in rows() key export.id">{export.message}: {export.in} {export.test}</p>
+    <p>{local} {component} {failure}</p>
+    <button @click="go(component)">go</button>
+    <button @click="replica">replica</button>
+    <button @click="component = component + 1">more</button>
+    <button @click="back">back</button>
+    <button @click="go Home">home</button>
+  </main>
+</template>

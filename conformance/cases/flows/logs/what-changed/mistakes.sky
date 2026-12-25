@@ -1,0 +1,23 @@
+record Job {
+  id: Id
+  title: Text
+  length: Duration
+  urgent: Bool
+}
+
+migrate Job 1 -> 2 { urgent: false }
+migrate Job 2 -> 3 { length: hours * 1.hour }
+migrate Job 3 -> 4 { urgnt: true }
+
+shared jobs: List[Job] = []
+
+effect add(title: Text, hours: Int) {
+  allow anyone
+  let id = Id.new()
+  jobs[id] <- Job { id: id, title: title, length: hours * 1.hour, urgent: true }
+}
+
+effect shown() -> Text locks jobs {
+  allow caller == operator
+  fold(jobs, "") { all, job in "{all}{job.title} {job.length} {job.urgent}. " }
+}

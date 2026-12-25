@@ -33,7 +33,7 @@ effect answered(who: Id, personal text of who: Text) for support {
   answers[who] <- Answer { id: who, owner: who, text: text }
 }
 
-effect check(id: Id) -> Text for support {
+effect check(helper: secret, id: Id) -> Text for support {
   allow caller == operator
   if tickets[id] is some(t) {
     let said = helper.ask(brief(t.note)) for support

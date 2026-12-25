@@ -13,7 +13,7 @@ effect bump() {
   n <- n + 1
 }
 secret crm = http("memory://crm") keeps nothing
-effect fetch(who: Id) {
+effect fetch(crm: secret, who: Id) {
   allow anyone
   let said = crm.get("/bio")
   people[who] <- Person { id: who, name: said }

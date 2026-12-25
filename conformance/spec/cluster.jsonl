@@ -22,6 +22,12 @@
 {"file":"flows/command/again/app.sky","test":"a name declared again","nodes":3,"seed":1,"broken":null,"steps":20,"trace":"7eda3dd349a65b7683ef565d"}
 {"file":"flows/command/again/app.sky","test":"a name declared again","nodes":3,"seed":2,"broken":null,"steps":22,"trace":"b2a51090ad7a1c7e3be2cc56"}
 {"file":"flows/command/again/app.sky","test":"a name declared again","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"9e7cb7012ad6872cbb2c7d18"}
+{"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"1462d4fb61958bd298947cbc"}
+{"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"131b526f712e4e1cc082bb2a"}
+{"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"1688b7c6d19b860780bccb20"}
+{"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"05458c85038afe431719e05d"}
+{"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":3,"seed":2,"broken":null,"steps":17,"trace":"60446ddae958c77154dac188"}
+{"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"154ddd09d9612b09defc423d"}
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":2,"seed":1,"broken":null,"steps":75,"trace":"f3ae8ab8272f1eeab2868a1c"}
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":2,"seed":2,"broken":null,"steps":74,"trace":"7dcf2e15ac40c690b70b9c97"}
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":2,"seed":3,"broken":null,"steps":70,"trace":"0add126ef3aec6029374bbf1"}
@@ -52,6 +58,30 @@
 {"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"a4459574c3e4594fff8fe901"}
 {"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"e18f6c911f1e13eabdd49b5a"}
 {"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"f24553c13a1ccbbd07d4f294"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"d36c34ffd43ed73def49ad0d"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":2,"broken":null,"steps":20,"trace":"fb47c2b80b9a9ef991c64d0a"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"f17f1f0c8d7cd958afb502f8"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":3,"seed":1,"broken":null,"steps":25,"trace":"ad2a75a4103e8c173bba5faf"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"5c291544deed1b171d4b35db"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"48acc89c84cc44570fc3c573"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":2,"seed":1,"broken":null,"steps":34,"trace":"a618caf1808ccd9a34bb178f"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":2,"seed":2,"broken":null,"steps":33,"trace":"67253f4a24e4770631d4d422"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":2,"seed":3,"broken":null,"steps":28,"trace":"9b348ab5dcab729a565d8932"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":3,"seed":1,"broken":null,"steps":42,"trace":"d05c624e28cd8865214a49da"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":3,"seed":2,"broken":null,"steps":47,"trace":"74f23dc31950afc73d7292aa"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":3,"seed":3,"broken":null,"steps":34,"trace":"b11a97f0c934fbe381f57315"}
+{"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":2,"seed":1,"broken":null,"steps":42,"trace":"3c0f87c5afc8177d91baacf7"}
+{"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":2,"seed":2,"broken":null,"steps":34,"trace":"d6a4be35ce96d9670155a279"}
+{"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":2,"seed":3,"broken":null,"steps":36,"trace":"b82e1b6765edd5d9db46c403"}
+{"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":3,"seed":1,"broken":null,"steps":50,"trace":"c0413f5d81247ca1cd0e6a7a"}
+{"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":3,"seed":2,"broken":null,"steps":47,"trace":"818536c330e5e10cedc74677"}
+{"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":3,"seed":3,"broken":null,"steps":56,"trace":"f1a8034952a9289cba737d08"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"95ce093d7d654887ce23d1db"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"f04307cf3f80e009e1e64643"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"435004b3521922980a366ce0"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":1,"broken":null,"steps":31,"trace":"fecae3c58082f54cae35345f"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":2,"broken":null,"steps":31,"trace":"8a7f5f9b8a151b87a39815fb"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":3,"broken":null,"steps":23,"trace":"083a6b9557bed52758f201ba"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"9dd8bc28c1c173bdab9e4e0e"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"d5cb4f7f9cba7bd361885ef8"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"0c80176a3785c747c4b53bf2"}
@@ -340,6 +370,12 @@
 {"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":1,"broken":null,"steps":19,"trace":"fd3810a3ec69d82bc20ffb89"}
 {"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"3799b20ef4f8c6686b8cb44d"}
 {"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"652a34185d89b9bb082c8fc0"}
+{"file":"flows/command/move-tags/app.sky","test":"tags","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"21bbde8f911ef1a63d4d0c77"}
+{"file":"flows/command/move-tags/app.sky","test":"tags","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"60ec5a407bb7125c26785b72"}
+{"file":"flows/command/move-tags/app.sky","test":"tags","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"2d11a3b86bcbeb9559598a5f"}
+{"file":"flows/command/move-tags/app.sky","test":"tags","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"2268a53d196754743b360807"}
+{"file":"flows/command/move-tags/app.sky","test":"tags","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"fbaeefc506aac2c8b432dbc3"}
+{"file":"flows/command/move-tags/app.sky","test":"tags","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"8fe9d373e6f5cc51b77d92e7"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"cf46f42e84433f00355af736"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"153a685e7ea2bab49abc1542"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"153a685e7ea2bab49abc1542"}
@@ -376,36 +412,36 @@
 {"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"18ddf497c2a14c689e1e4379"}
 {"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"50f5b84e1f7dd45fd4f84f11"}
 {"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"60c9a052b307b635510f4997"}
-{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"a991aab44cf9252cf0c52b86"}
-{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"597ba10b7561ea0179460115"}
-{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":2,"seed":3,"broken":null,"steps":10,"trace":"597ba10b7561ea0179460115"}
-{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"d51469326cc0824ec4d987d5"}
-{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"39f67409d1480b8ecd6c4c17"}
-{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"f228cab4e296e863a6680d54"}
-{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":2,"seed":1,"broken":null,"steps":13,"trace":"983411ca6fb62630ce04e085"}
-{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"f4679f9ee35470e9f3217a2c"}
-{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"f4679f9ee35470e9f3217a2c"}
-{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":3,"seed":1,"broken":null,"steps":17,"trace":"20a57006392aa85c4d924151"}
-{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":3,"seed":2,"broken":null,"steps":17,"trace":"37572613187239e835eb08bf"}
-{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"8cdcbdf125827fcde6b3cd3b"}
-{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"da2d64f1a7526110c2beaccb"}
-{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"8575b2663313fb8bc50db0b5"}
-{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":2,"seed":3,"broken":null,"steps":11,"trace":"8575b2663313fb8bc50db0b5"}
-{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"4f69a4a0813fde4f69ac9860"}
-{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"936c6addc23362d6da9547f3"}
-{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"a9fe0174dc1e1c786e3a81eb"}
-{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":2,"seed":1,"broken":null,"steps":12,"trace":"f904a0a137471ce685de2b93"}
-{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"f27d9eba3ac0dec79a9ab855"}
-{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"f27d9eba3ac0dec79a9ab855"}
-{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"cf1299d06e248ff532774d1b"}
-{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"00437ea15259afc5fcf51991"}
-{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"480c6599a40e8f8e7d36551d"}
-{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"1435ba4be80c17b8e7fcacdd"}
-{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"5011d916bf8c10de15a2205a"}
-{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"42fc31f6d48fab9beee9181f"}
-{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"5a9388fc62cd6b75109bffb0"}
-{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"9c8895f7eba2e401c83fcf69"}
-{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"b8569337c894bb888530b1cf"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"d19ec4d0bd03ef5649eacf8a"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"69856ed9f937d361a0202926"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":2,"seed":3,"broken":null,"steps":10,"trace":"69856ed9f937d361a0202926"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"6943eed449548ae5f3ff4dee"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"a4c76bca91924e7246f34e55"}
+{"file":"flows/command/numbers/numbers.sky","test":"a number written is of the kind of its place","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"390f50a496130f50b913fa7c"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":2,"seed":1,"broken":null,"steps":13,"trace":"1513f12f4a7395daa7d548f3"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"8008bc8d84ea73b29e3f0613"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"8008bc8d84ea73b29e3f0613"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":3,"seed":1,"broken":null,"steps":17,"trace":"caab17ae68877a1ad18542a9"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":3,"seed":2,"broken":null,"steps":17,"trace":"0108f468ae66912bb296bb79"}
+{"file":"flows/command/numbers/numbers.sky","test":"whole numbers of a fixed size","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"1da38f5dc544daf118f3991f"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"d62fde2a83d31f62555a6fd6"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":2,"seed":2,"broken":null,"steps":14,"trace":"c14506c6c2c4f8e43c854499"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"c14506c6c2c4f8e43c854499"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"22246b469f7979d0a85cc54e"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"0c1ded7dc80b9e799cad788e"}
+{"file":"flows/command/numbers/numbers.sky","test":"decimals are exact","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"1eb94dba712a37c36a284468"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":2,"seed":1,"broken":null,"steps":12,"trace":"7c7e1202479c969e1546e549"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"9057ff79600ec3f52e392c0a"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"9057ff79600ec3f52e392c0a"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"0d83a38e56f5da95b5dbb23b"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"f9f26fbd44ffc0f0be636b2f"}
+{"file":"flows/command/numbers/numbers.sky","test":"a Float has the same functions everywhere","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"47b056efb7fc4382c548928e"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"e2833732402db4f0e195a300"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"bd978976bb94166e2d30ef8e"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"e8581ab382b1b7952f4e4ee9"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"39e1ddb8c40cf1050d1941d8"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"1b514a405974ccc60f49f7d2"}
+{"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"77e302c456a6008d5439d040"}
 {"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":1,"broken":null,"steps":41,"trace":"a764197358125d20086f830c"}
 {"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":2,"broken":null,"steps":38,"trace":"3bd2a36a70592a8fe47a790e"}
 {"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":3,"broken":null,"steps":43,"trace":"5ae134986f9b906446e8347f"}
@@ -478,6 +514,24 @@
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"fcfa10082ce88fe8e38e9df8"}
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":2,"broken":null,"steps":22,"trace":"9e42722b7d5e5c74594dfd4e"}
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":3,"broken":null,"steps":23,"trace":"0f11f837fc50d0d9c34a5fc4"}
+{"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"3f29cccd4cccf6196594638e"}
+{"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"c601a9e19e3a4ed1dcc90a60"}
+{"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"c601a9e19e3a4ed1dcc90a60"}
+{"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":3,"seed":1,"broken":null,"steps":9,"trace":"a6a4c99f272c97e0daee0d8d"}
+{"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":3,"seed":2,"broken":null,"steps":9,"trace":"d346cd5bc8b5642000372c3d"}
+{"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"95144706572798db9f760ce9"}
+{"file":"flows/command/shapes/app.sky","test":"what is named","nodes":2,"seed":1,"broken":null,"steps":24,"trace":"2fcac920c5f0e7bda04eae66"}
+{"file":"flows/command/shapes/app.sky","test":"what is named","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"48834075cdfae4af62fd09d3"}
+{"file":"flows/command/shapes/app.sky","test":"what is named","nodes":2,"seed":3,"broken":null,"steps":18,"trace":"70d4ef298137aa723fbed0ee"}
+{"file":"flows/command/shapes/app.sky","test":"what is named","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"e91f8e83aa028424fcdb0334"}
+{"file":"flows/command/shapes/app.sky","test":"what is named","nodes":3,"seed":2,"broken":null,"steps":28,"trace":"ef11582d2f7c545232c961f4"}
+{"file":"flows/command/shapes/app.sky","test":"what is named","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"90b71a4baefd0f50271f077c"}
+{"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":2,"seed":1,"broken":null,"steps":37,"trace":"4f99b501105253bd07599250"}
+{"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":2,"seed":2,"broken":null,"steps":33,"trace":"bf443d42285d3db2124e7683"}
+{"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":2,"seed":3,"broken":null,"steps":29,"trace":"4e0ea9112249e82bf9f63d00"}
+{"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":3,"seed":1,"broken":null,"steps":40,"trace":"d46088e1d4e7cb6e34799bba"}
+{"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":3,"seed":2,"broken":null,"steps":38,"trace":"49499345bf69b2aef83d28a2"}
+{"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":3,"seed":3,"broken":null,"steps":35,"trace":"90ffb1a0f21c13208874ae7a"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":1,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":22,"trace":"ba077e601499786fc5a6c718"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":2,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":16,"trace":"d0522c4591c79bf8df56d842"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":3,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":19,"trace":"9ca008e67317fb75778da847"}
@@ -502,6 +556,12 @@
 {"file":"flows/command/table/table.sky","test":"each of a list","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"1703b9a632c76399034ddb46"}
 {"file":"flows/command/table/table.sky","test":"each of a list","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"06ac892a3c3df503b7e28558"}
 {"file":"flows/command/table/table.sky","test":"each of a list","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"996bb3c82b1bc13543424f66"}
+{"file":"flows/command/tags-shared/app.sky","test":"tags","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"333603650c64fd4b5623ce36"}
+{"file":"flows/command/tags-shared/app.sky","test":"tags","nodes":2,"seed":2,"broken":null,"steps":20,"trace":"11f41c70a3b3caeff1549127"}
+{"file":"flows/command/tags-shared/app.sky","test":"tags","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"87c7245fa20e644545b342bc"}
+{"file":"flows/command/tags-shared/app.sky","test":"tags","nodes":3,"seed":1,"broken":null,"steps":25,"trace":"f632715cd723b7d52b85c0c3"}
+{"file":"flows/command/tags-shared/app.sky","test":"tags","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"4f83ceb28c9013974e22fe8d"}
+{"file":"flows/command/tags-shared/app.sky","test":"tags","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"45b0c8cc1d31a47a02031771"}
 {"file":"flows/command/tags/tags.sky","test":"a case names what a tag holds","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"6354875e973cc312bb3c4bfc"}
 {"file":"flows/command/tags/tags.sky","test":"a case names what a tag holds","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"b52351cf61ccbb0b4fb52bcb"}
 {"file":"flows/command/tags/tags.sky","test":"a case names what a tag holds","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"b52351cf61ccbb0b4fb52bcb"}
@@ -664,6 +724,12 @@
 {"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":3,"seed":1,"broken":null,"steps":17,"trace":"50d4dddf538551e214d3d5e7"}
 {"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"90a41dacb5dd21db41737acd"}
 {"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"ad81a4bb0271473b9cf29985"}
+{"file":"flows/command/words/app.sky","test":"every word a form uses is a name","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"0085874ca68da40b0c798453"}
+{"file":"flows/command/words/app.sky","test":"every word a form uses is a name","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"5eea247890b8cdefbe312454"}
+{"file":"flows/command/words/app.sky","test":"every word a form uses is a name","nodes":2,"seed":3,"broken":null,"steps":23,"trace":"a56979d1a05c62d68a6aece2"}
+{"file":"flows/command/words/app.sky","test":"every word a form uses is a name","nodes":3,"seed":1,"broken":null,"steps":35,"trace":"6ed7e129c5a69d189ba02801"}
+{"file":"flows/command/words/app.sky","test":"every word a form uses is a name","nodes":3,"seed":2,"broken":null,"steps":34,"trace":"7111a3e128010e6afddb0442"}
+{"file":"flows/command/words/app.sky","test":"every word a form uses is a name","nodes":3,"seed":3,"broken":null,"steps":31,"trace":"f1158ab652e4cf15c674cf3c"}
 {"file":"flows/examples/bistro/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"dcb56404f55983cf1a59d513"}
 {"file":"flows/examples/bistro/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"2d24bad6b2fb06045fc873ac"}
 {"file":"flows/examples/bistro/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"6b84500828e1d99ecffa1750"}

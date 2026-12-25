@@ -114,11 +114,15 @@ The server's log is what a server writes on its standard error: what it could no
 
 ## Keywords
 
-`shared` `local` `presence` `secret` `pure` `effect` `view` `message` `screen` `sees` `flow` `if` `else` `match` `for` `in` `preview` `tell` `live` `test` `expect` `history` `session` `close` `as` `not` `and` `or` `true` `false` `allow` `anyone` `reject` `record` `let` `drop` `export` `use` `component` `forgotten` `failure` `enum` `migrate` `personal` `none` `some` `is` `after` `stop` `every` `gate` `forget` `declassify` `replica` `go` `back` `pending` `var` `while` `break` `continue` `return`
+`if` `else` `match` `for` `in` `while` `break` `continue` `return` `let` `var` `as` `is` `not` `and` `or` `true` `false` `none` `some` `anyone` `history` `presence` `preview` `pending` `forgotten` `declassify` `allow` `reject` `drop` `forget` `after` `stop` `tell` `expect`
 
-These are the only words a program cannot use as a name; one written where a name goes is refused as a word of the language. A line after the first of a block does not start with `where`, which ends the lines of a `map`. Other words are words only where a form puts them, and names everywhere else: the nodes of a screen written before 3.9 (`column`, `row`, `text`, `button`, `input`, `scroll`, `table`, `cell`, `layer`) and the options of its input (`label`, `check`, `hint`, `placeholder`), which `skelpy check --fix` reads to move it to a view, `key`, `limit`, `where`, `sort`, and `locks` in their forms, `at` before a duration and after the duration of `every`, `import`, `interface`, and `implement` where an item starts, `self` as the first parameter of a pure of these two and `Self` as a kind in them, `was` after a `shared`, a record's or an enum's name, an effect's header, a secret's source, or a gate's header, and in the setup of a screen's view, and `queue` before `name full`, `purpose`, `retired`, and `log keep` where an item starts, `tenant` and `relation` where an item starts and `outside tenant` and `across tenants` after an effect's header or in a screen's setup, `keep` after a field's kind, `commits`, `waits`, and `steps` in an effect's header, and `keeps nothing`, `forget`, and `waits` after the address of a model or a service. `fold`, `map`, `sum`, and `count` are forms of an expression, and no pure takes their names; `mean`, `first`, and `last` are forms too when a block follows them, and each is one on a line of its own as well. `ok(x)` and `err(x)` are a `Result` unless the program has a pure or an effect of that name. So `record Line { text: Text, key: Text, limit: Int }` compiles. A name that something is bound to, as in `is some(found)`, is not a keyword.
+These start a line of an effect or a value, or go on from one, and are the only words a program cannot use as a name; one written where a name goes is refused as a word of the language. A field is read after a dot, so any word names one, these too: `record Booking { for: Id, in: Date, message: Text }`, and `booking.for`. A line after the first of a block does not start with `where`, which ends the lines of a `map`, nor a line of a test with `session anna`, `close session anna`, or `gate name` unless it is that form.
+
+Other words are words only where a form puts them, and names everywhere else: those an item starts with, `shared`, `replica`, `record`, `enum`, `view`, `message`, `flow`, `pure`, `effect`, `secret`, `gate`, `test`, `migrate`, `every`, `export`, and `use`, on a line that starts with one and goes on as that item does; `screen`, `local`, `own`, and `derived` in the setup of a view; `personal` before a field of a record; `failure` after `expect`; `go` before a screen, and `back`, in the action of an event and after `tell`; the nodes of a screen written before 3.9 (`column`, `row`, `text`, `button`, `input`, `scroll`, `table`, `cell`, `layer`) and the options of its input (`label`, `check`, `hint`, `placeholder`), which `skelpy check --fix` reads to move it to a view, `key`, `limit`, `where`, `sort`, and `locks` in their forms, `at` before a duration and after the duration of `every`, `import`, `interface`, and `implement` where an item starts, `self` as the first parameter of a pure of these two and `Self` as a kind in them, `was` after a `shared`, a record's or an enum's name, an effect's header, a secret's source, or a gate's header, and in the setup of a screen's view, and `queue` before `name full`, `purpose`, `retired`, and `log keep` where an item starts, `tenant` and `relation` where an item starts and `outside tenant` and `across tenants` after an effect's header or in a screen's setup, `keep` after a field's kind, `commits`, `waits`, and `steps` in an effect's header, and `keeps nothing`, `forget`, and `waits` after the address of a model or a service. `fold`, `map`, `sum`, and `count` are forms of an expression, and no pure takes their names; `mean`, `first`, and `last` are forms too when a block follows them, and each is one on a line of its own as well. `ok(x)` and `err(x)` are a `Result` unless the program has a pure or an effect of that name. So `record Line { text: Text, key: Text, limit: Int }` compiles. A name that something is bound to, as in `is some(found)`, is not a keyword.
 
 The grammar of the language is written in [its specification](spec/grammar.md), and published from it for constrained decoding, as GBNF for llama.cpp and as Lark, so a model that writes through such a decoder writes a program that parses. A part of a form said to be on a line, a currency, `keep` and `for` of a field, `for` after a call, `by` after a block, or the text and the arguments of a gesture, is on the line where what comes before it ends, the last line of a text that runs over lines.
+
+A comma may stand after the last of a list between brackets, `place(total, note,)`, of parameters, arguments, kinds, items, or names, so that each may have a line of its own and a new one changes no other line.
 
 After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`, and no others. `go` takes a screen: `tell go Detail(id)`. `scroll` takes `"top"` or `"bottom"`, `focus` the name of an input, `back` nothing, and `download` the name of the file and the text that it holds: `tell download "report.csv"(text)`. What a gesture is given is on its line: a text or a call on the next line is a line of its own.
 
@@ -126,10 +130,11 @@ After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`, 
 
 A name means one thing, and the compiler holds a program to it.
 
-- A top-level name is declared once, whatever it names: a `shared`, a `record`, an `enum` and its tags, a `view`, a `message`, a `pure`, an `effect`, a `screen`, a `flow`, a `component`, a `secret`, a `gate`. The error names the line of the first one. A test name is used once. A parameter, a field of a record, and a field of a view are given once.
+- A tag is a name of its enum, `Token.If`, or `tokens.Token.If` of the module `tokens`, and by itself, `If`, of the file too, when nothing else there has the name. So two enums of a file may each have an `If`, and a tag may be named as the record it holds, `enum Shape { Circle(Circle), Dot }`: there it is written with its enum, and by itself it does not compile, or is the record ([name-taken](errors.md#name-taken)).
+- A top-level name is declared once, whatever it names: a `shared`, a `record`, an `enum`, a `view`, a `message`, a `pure`, an `effect`, a `screen`, a `flow`, a `component`, a `secret`, a `gate`. The error names the line of the first one. A test name is used once. A parameter, a field of a record, and a field of a view are given once.
 - `caller`, `operator`, and `clock` are made by the language, and so is `tenant` in a program that keeps organisations apart. A program reads them, and a parameter, a `let`, a `local`, a loop variable, or a `shared` cannot take one of those names.
 - A name made inside an effect, a pure, a flow, a component, a screen, or a test does not take the place of another name that can be seen from there. A parameter does not hide a `shared`. A `let` may declare a local again, as in Rust, `let total = total + line.price`: a parameter, a `let` before it, a row of a `for`, or a name a test of `if` holds; the new one is read from its line to the end of its block, and its own value reads the one before. A declaration of the program, a session, `caller`, `operator`, and `clock` are not declared again, and a row of a `for`, a name a test holds, and a variable of a block such as `sum` do not take the place of a local. Two blocks that do not contain each other may use one name, and so may two tests of an option, `is some(x)`.
-- The one exception is a `secret` parameter: `effect charge(db: secret)` asks for the secret `db`, and it names it on purpose. It names a declared secret, the server gives it, and a call does not pass it: `charge(total)` for `charge(db: secret, total: Int)`.
+- The one exception is a `secret` parameter: `effect charge(db: secret)` asks for the secret `db`, and it names it on purpose. An effect that uses a secret asks for it, to query a database, to ask a model or a service, to write to one, or to verify a text, so what it reaches outside is read where it is declared. It names a declared secret, the server gives it, and a call does not pass it: `charge(total)` for `charge(db: secret, total: Int)`.
 - A secret is used in two ways only: to reach the system it opens, `db.query("select ...", x)` or `bank.get("/rate")`, and by `pin.verify(text)`, which compares a text with the secret in a time that does not depend on how much of it matches. A secret is not stored, compared, combined, put in a text, or read by a screen.
 
 ## Types
@@ -393,7 +398,7 @@ test "what a tuple, a map, and a set give" {
 }
 ```
 
-**A tuple** is written `(1, "tea")`, of the kind `(Int, Text)`. `pair.0` is what it holds first, and `pair.1` what it holds second. `let (count, name) = pair` in an effect or a test names each. What is kept for long is better a record, whose fields have names.
+**A tuple** is written `(1, "tea")`, of the kind `(Int, Text)`. `pair.0` is what it holds first, and `pair.1` what it holds second. `let (count, name) = pair` names each ([Shapes](#shapes)). What is kept for long is better a record, whose fields have names.
 
 **A map** is written `["tea": 250, "cocoa": 400]`, and `[:]` is an empty one; a key written twice does not compile. `Map.of(pairs)` makes one of a list of tuples of two, and keeps the last of a key given twice. `prices["tea"]` is an `Option`, `none` for a key that is not there. `with(key, value)` gives the map with that key added or changed, and `without(key)` the map without it. `a + b` is both, with the right one's value where a key is in both.
 
@@ -521,15 +526,50 @@ A condition is a `Bool`: `if`, `where`, `allow`, `not`, `and`, and `or` take nei
 
 **`?`** stands on the line of what it follows, and ends the pure or the effect it is written in, from inside a `match`, a `sum`, or a `for` too; in a function, `|row| row.price?`, it ends the function. That one gives an `Option` when `x` is one, and when `x` is a `Result`, a `Result` whose `err` is of the same kind ([question-mark](errors.md#question-mark)): `or_err` makes the one from the other. What it gives in the end it writes, `ok(price)`. There is nothing to end in a screen, a test, or an `allow`, which take `default` or a `match`. In an effect a `?` stands before the first change: what the effect wrote is kept when it ends so, where `reject` keeps nothing.
 
-### Match
+### A record from another
 
-`match value { ... }` holds a value against its cases, from the first, and gives, or does, what the first that takes it says. A case is a shape, `->`, and a value; in an effect or a test it is a statement, or more between braces. A line or a comma stands between two.
+`Order { ..order, total: 3 }` is a record with the fields of `order`, but for those said after it. `order` stays as it is: a record is a value, and this one is another.
 
-| A case | Takes |
+```sky
+record Order {
+  id: Id
+  owner: Id
+  total: Int
+  note: Option[Text]
+}
+
+shared orders: List[Order] = []
+
+pure noted(rows: List[Order], note: Text) -> List[Order] {
+  map(rows) { order in Order { ..order, note: note } }
+}
+
+effect raise(id: Id, by: Int) {
+  allow orders[id].owner == some(caller)
+  if orders[id] is some(held) {
+    orders[id] <- Order { ..held, total: held.total + by }
+  } else {
+    reject "that order is gone"
+  }
+}
+```
+
+- What it is written from comes first and once, after two dots, and is any value of that record, `..blank(id)`, `..rows[0].order`, worked out once. An `Option` of one may hold none, so it is read first, `if orders[id] is some(held) { ... }`.
+- At least one field is said, and at least one is not: with none said it is the record itself, and with all of them it takes nothing from the other.
+- It is what the fields written one by one would be, `id: held.id, owner: held.owner`, and each rule of a field holds of one that is copied: a personal field goes to a record of the same person only, and the field that names a row's root or its organisation is filled as in any row.
+- A record that takes a kind may be written from one of another, when every field of that kind is said: `Page { ..page, rows: map(page.rows) { n in "{n}" } }` of a `Page[Int]` is a `Page[Text]`.
+- In a pure it costs what is changed when nothing else holds the record, `order = Order { ..order, total: order.total + 1 }` in a loop.
+
+### Shapes
+
+A shape says what a value holds, and names it. It is written the same wherever a value is taken apart, one shape in another, `some((Order { total }, _))`:
+
+| A shape | Takes |
 | --- | --- |
-| `Paid`, `orders.Paid` | That tag |
+| `Paid`, `orders.Paid`, `Status.Paid` | That tag, whatever it holds |
 | `Circle(radius)`, `Rect(_, 1.0)` | That tag, by a shape of each value it holds ([Tags that hold values](#tags-that-hold-values)) |
-| `none`, `some(...)`, `ok(...)`, `err(...)` | What an `Option` or a `Result` is, and in the parentheses a shape of what it holds |
+| `none`, `some`, `ok`, `err` | What an `Option` or a `Result` is |
+| `some(...)`, `ok(...)`, `err(...)` | That, by a shape of what it holds |
 | `3`, `-3`, `1.5`, `"tea"`, `true`, `5 eur`, `10.min` | That value |
 | `(Large, 1)` | A tuple, by a shape of each value |
 | `Slot { left: 0, size }` | A record, by the fields it names; `size` alone names the field as it is |
@@ -537,7 +577,42 @@ A condition is a `Bool`: `if`, `where`, `allow`, `not`, `and`, and `or` take nei
 | `_` | Anything |
 | <code>Open &#124; Late</code> | Either; it names nothing, since only one of them holds |
 
-`n if n < 0 -> ...` takes the value when the condition holds as well. A name starts with a small letter and a tag with a capital one, so `Payed` for `Paid` is a tag that is not there, and never a name that takes everything.
+A name starts with a small letter and a tag with a capital one, so `Payed` for `Paid` is a tag that is not there, and never a name that takes everything. A shape that does not fit where it is does not compile, nor does one that says a name twice ([shape](errors.md#shape)).
+
+```sky
+enum State { Open, Paid, Sent(Text) }
+
+record Order {
+  id: Int
+  total: Int
+  state: State
+}
+
+pure note(order: Order) -> Text {
+  if order is (Order { state: Sent(to), total }) and total > 100 { "to {to}" } else { "" }
+}
+
+pure waiting(orders: List[Order]) -> (Int, Int) {
+  fold(orders, (0, 0)) { (count, sum), Order { total, state } in
+    if state is Open | Paid { (count + 1, sum + total) } else { (count, sum) }
+  }
+}
+
+test "what waits is counted" {
+  let orders = [Order { id: 1, total: 3, state: Paid }, Order { id: 2, total: 200, state: Sent("Turin") }]
+  let (count, sum) = waiting(orders)
+  expect count == 1 and sum == 3
+  expect map(orders) { order in note(order) } == ["", "to Turin"]
+}
+```
+
+- **A case of a `match`** is any shape, and the cases together take every value ([Match](#match)).
+- **`is`** asks whether a value has a shape, and what the shape names is read where the condition holds: in the rest of an `and`, and in the block it guards. It is one that may not hold, so `n == 3` asks for a value, and `let` gives a name. A `|` between two shapes stands on their line, and a record is between parentheses, since a brace after `is` opens a block. What it asks is worked out once.
+- **`let`, `for`, a function, and the block of a `map`, a `sum`, a `count`, a `mean`, a `first`, a `last`, or a `fold`** give names to what is always there: a tuple or a record of names, one in another, `for (Order { id }, count) in counts`. A shape that may not hold is asked for with `is` or `match`.
+
+### Match
+
+`match value { ... }` holds a value against its cases, from the first, and gives, or does, what the first that takes it says. A case is a [shape](#shapes), `->`, and a value; in an effect or a test it is a statement, or more between braces. A line or a comma stands between two. `n if n < 0 -> ...` takes the value when the condition holds as well.
 
 A `match` that does not take every value of the kind does not compile, and the mistake names one it leaves out, `(Large, _)`; nor does a case that no value reaches ([missing-case](errors.md#missing-case)). So a tag added to an enum is a mistake at each `match` that says nothing of it. A case with an `if` does not count, as it may not hold.
 
@@ -595,7 +670,7 @@ pure size(tree: Tree) -> Int {
 ```
 
 - **It is made** by its name and a value for each place, `Rect(3, 4.5)`, and one that holds nothing is written alone, `Dot`. One with too few or too many does not compile ([tag-values](errors.md#tag-values)). What a value of many parts holds is better a record, whose fields have names, `Paid(Receipt)`.
-- **What it holds is read** by a case of a `match`, a shape for each place, or by `is`, a name or `_` for each: `if shape is Rect(width, _) { ... }`. `is Rect` alone asks which tag it is.
+- **What it holds is read** by a [shape](#shapes) for each place, `Rect(width, _)`, in a case of a `match` or after `is`. `Rect` alone asks which tag it is.
 - **An enum may hold itself,** as `Tree` does, when one of its tags can be made without another of it ([endless](errors.md#endless)).
 - **It is a value** as a record is: of the state, a field, a parameter, what an effect gives back, what a service answers. Two are equal when they are the same tag and hold the same, and it is a key of a map when all its enum holds are keys. What it holds of a person's stays that person's, and a case that names it reads what is theirs.
 - **In JSON,** what a service is sent and answers, it is an object of its name: `{"Circle": 2}` with the one value it holds, `{"Rect": [3, 4.5]}` with a list of them when they are more, and `"Dot"` of one that holds nothing.
@@ -662,7 +737,7 @@ test "one pure for every kind" {
 - **A value does not say them.** `Page { id: id, rows: rows, best: none }`, `Node(Leaf, 1, Leaf)`, and `best(rows, by)` are written as those of a kind of the program's are, and what they are given says the kinds, with what is asked for where they stand. `size(Leaf)` is a tree of no kind in particular, and is right.
 - **In a pure that takes `T`** a value of `T` is any value: it is kept, given, put in what holds values, and compared with `==`. It has no field, no method, no order, and is not shown in a text or a key of a map: what only some kinds do is taken as a function, `by: pure(T) -> Int`, or asked of the kind, `T: Ordered` ([Interfaces](#interfaces), [any-kind](errors.md#any-kind)). `T` never stands for a function or for a secret.
 - **A person's value stays theirs.** What a pure of any kind makes from one is that person's, as through any pure, and `Page[Person]` carries a person's data where `Page[Int]` carries none, so every rule asks of it what it asks of the kinds it holds.
-- **It is kept and sent as what it is,** a record or a tag: a value holds no trace of the kinds, in the log, in JSON, or in a window. A record that takes kinds has one version and one `migrate` for all of them, whose fields say them by the names the record gives, `migrate Page 1 -> 2 (id: Id, rows: List[T]) { ... }`.
+- **It is kept and sent as what it is,** a record or a tag: a value holds no trace of the kinds, in the log, in JSON, or in a window. A record that takes kinds has one version and one `migrate` for all of them, whose fields say them by the names the record gives, `migrate Page 1 -> 2 (rows: List[T]) { ... }`.
 - **An effect takes none,** nor does a view, a message, a flow, or a screen: what they are given comes from outside, and is read by the kind it says.
 
 ### Interfaces
@@ -773,7 +848,7 @@ pure dear(items: List[Item], least: Int) -> List[Item] { items.filter(|item| ite
 | `var sum = 0`, `var sum: Int = 0` | Names a value that the lines after it change |
 | `sum = sum + part` | Changes a `var`, whole |
 | `if a { ... } else { ... }`, `match x { ... }` | The lines of the branch or of the case that holds |
-| `for item in items { ... }` | Its lines for each item of a list, `for (key, value) in map.entries()`, `for n in 0..10` |
+| `for item in items { ... }` | Its lines for each item of a list, `for (key, value) in map.entries()`, `for Order { id, total } in orders`, `for n in 0..10` |
 | `while a { ... }` | Its lines as long as `a` holds; `while left.first() is some(next) { ... }` names what it holds |
 | `break`, `continue` | Ends the loop, or the turn of it |
 | `return x` | Ends the pure with `x` |
@@ -781,7 +856,7 @@ pure dear(items: List[Item], least: Int) -> List[Item] { items.filter(|item| ite
 
 A branch of an `if`, a case, a function, and the block of a `map`, a `fold`, or a `sum` hold lines too, wherever they give a value, in an effect, a flow, or a screen as in a pure: `let fee = if member { 0 } else { let base = total / 10  base + 50 }`. `return`, `break`, and `continue` leave from inside a value as well, `let price = if held is some(found) { found.price } else { return 0 }`.
 
-A `var` belongs to its lines. It is changed by the lines of the same block and by those of the branches and the loops in it, and not inside a value, which would change something out of sight as it is worked out: not in what a `map`, a `fold`, or a function gives, or in an `if` that is a part of an expression. A record and a map are values, so a part of one is changed by writing it whole, `counts = counts.with(word, n + 1)`; when nothing else holds the value it is changed where it is, so a list, a map, or a text built in a loop costs what is added and not the square of it. What a `var` starts as says its kind, with what is put in it later, `var found = none` and then `found = item`; `var names: List[Text] = []` says it.
+A `var` belongs to its lines. It is changed by the lines of the same block and by those of the branches and the loops in it, and not inside a value, which would change something out of sight as it is worked out: not in what a `map`, a `fold`, or a function gives, or in an `if` that is a part of an expression. A record and a map are values, so a part of one is changed by giving the name another, `counts = counts.with(word, n + 1)`, `order = Order { ..order, total: 3 }`; when nothing else holds the value it is changed where it is, so a list, a map, or a text built in a loop costs what is added and not the square of it. What a `var` starts as says its kind, with what is put in it later, `var found = none` and then `found = item`; `var names: List[Text] = []` says it.
 
 A line that does nothing does not compile, nor does a `let` that ends the lines of a loop, which nothing reads, nor a line that nothing reaches, nor a `while true` with no way out ([pure-lines](errors.md#pure-lines)).
 
@@ -866,29 +941,37 @@ A text is written between `"`. `\n` is a new line, `\t` a tab, and `\\`, `\"`, `
 
 Every kind is known before the program runs, from what the program writes and what it declares, and a value whose kind nothing says is a mistake (`kind-unknown`). A shared value takes its kind from its start and from every write of its effects and of the first lines of its tests, `xs = ["a"]`, followed to the end of a chain of values written from each other; what an effect gives, the kind it says or the kind its body gives, is known to every body that calls it, wherever it is declared. A query names the kind of its rows, `db.query[Item](...)`: the columns its select names are the fields of that record, each one, except an `Option` it may leave out; and `check --fix` writes the record whose fields are the columns it selects. In a screen, `presence.count` is an `Int`, the windows on the same screen with the same arguments, and `presence.cursor` is a `List` of what the other windows there put in `presence cursor`; a presence declared with `across` after its start value, `presence online = false across`, is shared on the whole screen whatever its arguments. In a `test`, `history` and `presence` are known: `history.empty`, `history.last.name`, `history.last.who`, `history.names`, `history.of(effect)`, and `presence.count`, which there counts the windows the test has open; each line of a test reads them, and the name of an effect, `buy`, is the `Text` of its name, so `history.last.name == buy`. An effect, a pure, or a view reads neither. A collection of records is read by the `Id` of a row, `orders[id]`; a list of anything else by a position, `xs[0]`, and a shared one never by a position, which moves when someone else writes it; a map is read by a key, `prices["tea"]`. A record cannot hold itself, directly or through other records, except through an `Option`, a `List`, or a `Map`. In the condition of an `if`, `Name {` opens the block, so a record there is written in parentheses: `if found == (Point { x: 1 }) {`. A window is never sent a collection, so a screen reads rows through a flow, `s-for="row in mine"`, and not `rows[id]`, `count(rows)`, or a pure that reads the collection; each of those does not compile. Whether the caller has a row is a flow whose `where` is `id == caller`. A program with tests and no screen runs its tests. A step of a `migrate` reads the fields the record had, which the program no longer declares. The first step says them with their kinds, `migrate Order 1 -> 2 (id: Id, price: Int)`, as the log's rows hold them: a name it reads that it does not say does not compile, and a log whose rows hold another kind, or no such field, is refused when it opens, as `check --log` says first; a record changed without a step is told the step to write, with the fields the log holds. The first step says each field once. A later step reads what the step before it wrote, `cents` and `n` below, says nothing of it, and a name that step did not write does not compile; a log whose rows are at that step's version is held to what it reads, and is refused when they have no such field or hold it as another kind. The last step is held to the record, and the earlier ones are a record literal held to their own expressions and not to the record, because the record they make is not the one the program declares. A record a row holds, `lines: List[Line]`, goes through its own steps first, so a step of the row reads it, and says its kind, as the program declares it now. A step that stops on a row, as a division by zero, refuses the log, and so does a row a step does not make whole, a row without a field a step reads, and a row the last step makes that is not the record. A kind the header wrote is read as the program reads it now: `Money[eur]` is `Money[EUR]`, and a record or an enum renamed with `was` is the one it became. `orders[id]` is an Option, and so is a field of it, `orders[id].total`. An Option is not added, ordered, or compared: it is tested with `is some` or `is none`, or named with `is some(held)`. An `expect` reads `orders[id].total` as the field, because a row that is not there fails the line, whatever the line does with the field, and the failure names the row; `is some` and `is none` of it ask whether it is there, as anywhere.
 
-A field of the rows as they were that is a person's is read as one, `migrate Note 1 -> 2 (id: Id, author: Id, personal body of author: Text)`, and what a step makes from it is written into a personal field of the same person, as in an effect. It stays theirs, is kept until the day it was kept until, and is cleared by their `forget`.
+`x is some(found)`, as any [shape](#shapes) that names, names what `x` holds for the rest of an `and` and for the block it guards, so `allow orders[id] is some(held) and held.owner == caller` is false, and not a failure, when there is no row. `and` and `or` stop at the side that decides, so the other side is not read.
 
-Here version 1 of `Order` kept a whole `price`, version 2 kept `cents` and a count `n`, and version 3 is the record the program declares:
+### A record that changes
+
+The log keeps rows as they were written. A program whose record has other fields says in a `migrate` how a row of the one before becomes one of now, and says what changed; the other fields are as they were:
 
 ```sky
-record Order {
+record Job {
   id: Id
-  total: Money[eur]
-  lines: Int
+  title: Text
+  length: Duration
+  urgent: Bool
 }
 
-migrate Order 1 -> 2 (id: Id, price: Int) {
-  Order { id: id, cents: price * 100, n: 1 }
-}
+migrate Job 1 -> 2 (hours: Int) { urgent: false }
+migrate Job 2 -> 3 { length: hours * 1.hour }
 
-migrate Order 2 -> 3 {
-  Order { id: id, total: cents eur, lines: n }
-}
-
-shared orders: List[Order] = []
+shared jobs: List[Job] = []
 ```
 
-`x is some(found)` names what `x` holds for the rest of an `and` and for the block it guards, so `allow orders[id] is some(held) and held.owner == caller` is false, and not a failure, when there is no row. `and` and `or` stop at the side that decides, so the other side is not read.
+A `Job` had an `id`, a `title`, and its `hours`. Version 2 gave it `urgent`, and version 3 a `length` in the place of `hours`, which goes.
+
+- **A step says each field that is new or of another kind,** from the fields of the row as it was. One the record no longer has goes, so a step that only takes fields away is `{ }`.
+- **The first step says the fields it reads that the record no longer has, or has as another kind,** with their kinds as the log holds them, `(hours: Int)`: the program does not declare the record they were of. It says too those that a later step reads. A later step reads what the one before it made.
+- **It is in the file of the record.** One in another file says every field.
+- **A step may say the whole record,** `migrate Order 1 -> 2 (id: Id, price: Int) { Order { id: id, total: price eur } }`, and the first then says each field it reads. The two are one, whatever order the fields are in: a log written by a program with one is opened by a program with the other. The last step may be any value of the record, as an `if` between two.
+- **What a step says stays.** The rows of a log were made by it, so a program whose steps up to that version say something else does not open it, and says which step is to be put back.
+
+A field of the rows as they were that is a person's is read as one, `migrate Note 1 -> 2 (id: Id, author: Id, personal body of author: Text)`, and what a step makes from it is written into a personal field of the same person, as in an effect. It stays theirs, is kept until the day it was kept until, and is cleared by their `forget`. One that a step leaves as it was needs no word.
+
+A log that holds rows of another version is refused when it is opened, by `skelpy dev`, by a built server, and by `skelpy check --log`, with the `migrate` to write.
 
 ## Declarations
 
@@ -983,7 +1066,7 @@ Every line has a form that the program can carry out, and the compiler refuses t
 - A write is `name <- value`, `record.field <- value` for a shared record, `rows[id] <- row`, `rows[id].field <- value`, or `prices[key] <- value` for an entry of a map; `drop` takes away a row, `drop rows[id]`, or an entry of a map or of a set. A path is written only on `shared` state, and it goes one field deep.
 - The record that a collection holds says `id: Id`, and the row written at `rows[key]` has that key as its id. A row written at another key is refused at compile time when both are names, and `unavailable` at run time otherwise.
 - A button, an input, `after`, `stop`, an `else`, and `every` name an effect that the program has, `go` a screen, `tell focus` an input of some screen, and a button's `=` a `local` or `presence` of its screen, each with the nearest name offered when it is not one. A method is one of the library (below), `of`, `holds`, `parse`, or `wrap` of a kind of number, what another kind is asked of itself, `Date.of`, `Id.new`, `Id.parse`, or a secret's `query` and `verify`; one that is not does not compile, and the mistake lists the methods of that kind. A flow is read by a screen, and an effect reads its collection. `every` needs a time that is more than nothing.
-- A value on a line of its own is what an effect gives back: its last line, or the last line of the branches of its last `if` or `match`. An effect that says the kind it gives, `-> Int`, gives one on every way through it that does not reject. Any expression can be that value: one that starts with a `(` or a `[` is a tuple, a list, or a map, and does not go on from the line before. A line that starts with a minus goes on from the line before, `- fee`, and one whose minus touches its number, `-3`, does not compile: a value below zero on a line of its own is `(-3)`. Anywhere else, and in a test, it does not compile: a test checks with `expect`.
+- A value on a line of its own is what an effect gives back: its last line, or the last line of the branches of its last `if` or `match`. An effect that says the kind it gives, `-> Int`, gives one on every way through it that does not reject. A call of an effect on that line, `place(total)`, gives what that one gave. Any expression can be that value: one that starts with a `(` or a `[` is a tuple, a list, or a map, and does not go on from the line before. A line that starts with a minus goes on from the line before, `- fee`, and one whose minus touches its number, `-3`, does not compile: a value below zero on a line of its own is `(-3)`. Anywhere else, and in a test, it does not compile: a test checks with `expect`.
 - A field is written on a row that is there, `rows[id].field <- value`; on a key with no row the effect stops with `unavailable` and writes nothing. A row is made whole, `rows[id] <- Record { ... }`.
 - The loop of an effect is its `for`, at most 100 items; what an effect has to work out, a pure does, with `var`, `while`, and as many turns as its steps allow, and the effect calls it. A pure writes nothing: `<-`, `reject`, and `after` are not lines of it.
 - A pure reads its arguments and the shared state, wherever it is called, in an effect or in a screen, and so does a function written in one. `caller`, `operator`, `clock`, `tenant`, `anyone`, a gate, and a secret are not read in it: what it needs of them is given to it as an argument, `pure mine(who: Id)` called as `mine(caller)`.
@@ -1125,13 +1208,13 @@ shared answers: List[Answer] = []
 secret helper = model("memory://helper") keeps nothing
 secret crm = http("memory://crm") keeps nothing
 
-effect ask_help(personal question of caller: Text) for support {
+effect ask_help(helper: secret, personal question of caller: Text) for support {
   allow anyone
   let said = helper.ask("Answer in two lines: {question}") for support
   answers[caller] <- Answer { id: caller, owner: caller, text: said }
 }
 
-effect status() -> Text {
+effect status(crm: secret) -> Text {
   allow anyone
   crm.get("/status")
 }
@@ -1172,7 +1255,7 @@ export import billing.invoices { Invoice }      // in billing.sky: gives Invoice
 - `retired` names what the log knew and the program gave up on purpose, as the log names it: a stored name, `retired orders`, or a record, `retired Order`; several are written with commas. What the log holds under it is read by nothing, and its history stays in the log. A retired name is not a name of the program now, nor one a `was` reads, and is said once.
 - `was` on a `secret`, a `gate`, and a `screen`: `secret store = postgres(env("SHOP_URL")) was shop`, `gate payments secret hook key event: Text was stripe { ... }`, `screen Start was Home { ... }`. A connection renamed keeps the writes waiting in the outbox, which go to it under its new name; each keeps the key it was sent with, `shop.exec|...`, since the database holds that key, and writes sent after the rename use the new one. A gate renamed keeps its identity, which a person's `allow` and the log hold, and the messages it took, so one sent again is not run again. A screen renamed keeps the windows that were on it when the server reloads. A message waiting for an effect that was renamed goes to it under its new name, and one it already took is not taken again.
 - `skelpy move orders.place billing` moves a declaration to another module, and `skelpy move Order,orders,place orders` several of one file together. The file it goes to is made if it is not there. Every file that names what moved is rewritten: an import of its names takes them from the new module, a name reached through the old module, `shop.tax`, is reached through the new one, an import left with nothing is taken away, and the file it left imports what it still uses. What moved gets `export` when another file names it, and `was` with its old name when the log or a window holds it. What it names of the file it left is imported there, and must be exported; what that file imported for it comes with it. Nothing is written unless the program as it would be compiles with its tests; otherwise the command says each mistake and exits 1. State and the effects that write it move together, since only a module's own effects write its state; and two declarations that name each other move together, as two files do not import each other: the command says which. A front that gave the name again, `export import`, gives it from its new module, and so does the front of a package that declared it. A file that nothing is left in is taken away. It does not rename: a new name is written with `was`.
-- An enum's tags are named by its module too, so two files may have a tag `Open` each. A file reaches another's as `orders.Open`, also in a test of its kind, `is orders.Open`, or brings it with its enum, `import orders { Status }`; a tag brought next to one of the same name does not compile. A window shows a tag as its own name, `Open`.
+- An enum's tags are named by its module too, so two files may have a tag `Open` each. A file reaches another's as `orders.Open`, or `orders.Status.Open`, also in a test of its kind, `is orders.Open`, or brings it with its enum, `import orders { Status }`; brought next to another `Open`, it is `Status.Open`. A window shows a tag as its own name, `Open`, and the log writes it by its module, `orders.Open`, and not by its enum. So a tag of another enum named the same later changes nothing of what the log holds, and an enum that moves with `was` does not leave in its module another with a tag of a name they share.
 - `use` brings a package in any file, in the forms of `import`; see [Files](#files).
 - `skelpy graph` prints each file of a program and what it imports.
 - A test file beside a module, `orders.test.sky` beside `orders.sky` (or beside the entry), holds tests, the pures they use, and imports. `skelpy test` reads it as part of that module, so its tests see the module's private names; it is not part of the program that runs, and not a program of its own. `skelpy test --only orders` runs the tests of that module alone, and those whose name says the word.
@@ -1338,7 +1421,7 @@ record Item {
   id: Id
 }
 
-effect lookup(id: Id) -> List[Item] {
+effect lookup(db: secret, id: Id) -> List[Item] {
   allow anyone
   db.query[Item]("select id from item where id = $1", id)
 }
@@ -1399,7 +1482,7 @@ Its screen and a component are views beside it, `shop.sky` being the program's e
 - **`after 15.min expire(id)`** in an effect calls another later, as `clock`; with `key` and `else`, it is a message (below). When it is due may be worked out, in parentheses: `after (booking.start - 1.day) remind(id)` is due at that `Time`, `after (day.at("09:00", "Europe/Rome")) open(id)` at that hour of a day, and `after (wait * 2) retry(id)` that `Duration` after the call. One due before the call is due at once. It is fixed when the effect commits, and what the state says later does not move it: `stop` takes the job away, and another `after` sets it again. It is no personal value, since the log keeps it as it is.
 - **`secret stripe_key = env("STRIPE_KEY")`** reads a secret from the environment when the server starts; it is never sent to a window. A parameter of the kind `secret` is checked with `verify`. **`secret shop = postgres(env("SHOP_URL"))`** is a PostgreSQL database, whose address, password included, is read from the environment and never from the program; **`secret db = connect("memory://shop")`** is the in-memory stand-in of tests. See [Databases](#databases).
 - **`gate stripe secret stripe_key key event: Text { paid(id: Id) }`** is a door for another system: a request signed with the secret calls one of the effects it lists, as `stripe`, once per `key`. In a test, `gate stripe key "evt_1" { paid(anna) }` delivers one. The other system sends `POST /gates/stripe` with a body of JSON, `{ "key": "evt_1", "call": "paid", "args": ["<32 hex digits>"] }`, at most 2 MiB, each argument a text read by the kind of its parameter as `skelpy call` reads its words, and the header `x-skelpy-signature`, the HMAC-SHA256 of the whole body under the secret, in hex. The answer is JSON: 200 when the call ran, `{ "ok": true, "result": ... }`, when the key was taken before, `{ "ok": true, "duplicate": true }`, or when the effect refused it for good, `{ "ok": false, "reject": ... }`; 403, with nothing said, when it is not signed so; 400 when it names no call the gate lists or its arguments do not read, with why; and 503, with `retry-after`, when it may be sent again, as when the queue is held. A key whose call did not run may be sent again. A gate keeps the keys it took thirty days, or as long as it says after the kind of its key, `gate bank secret bank_key key transfer: Text keep 90.days { ... }`, a day at least, since another system sends a message again for hours or days, and a year at most, since a server holds each key as long as it is kept: a message sent again in that time is a duplicate, and one sent after it runs again. A key is kept by the hour it was taken in, and let go of with that hour, at most an hour after its time and never before, also after a restart, as each checkpoint keeps the keys with their hours. What a server holds of a gate's keys is so what came in that time, 16 bytes of a hash for each. A gate is not named `cross`, the name the log keeps the keys of messages between effects under. A gate does not wait in the queue behind a window: the other system sends its message again. On a node of a cluster, a message whose effect's domain another node holds is sent on to that node with its key, at `POST /cluster/gate`, and taken there once for it, whichever node it reached; when that node does not answer, the answer is 503. A gate has the same identity on every node and in every log, as the clock and the operator have.
-- **`fold(xs, start) { acc, x in ... }`**, **`map(xs) { x in ... }`**, **`sum(xs, start) { x in ... }`**, **`count(xs) { x in ... }`**, and **`mean(xs) { x in ... }`** go over a list in a pure, an effect, or a screen. A map, a sum, a count, and a mean read only the rows that a `where` at the end of the body keeps: `sum(orders) { o in o.total where o.paid }`, and `map(notes) { n in n.title where n.owner == caller }` gives the titles of the caller's notes. They walk a `List`: a map is walked by its `entries()`, `sum(stock.entries()) { (product, left) in left }`, whose names between parentheses are what each tuple holds, and a set by its `list()`. A sum adds numbers of any one kind, `Duration`s, or amounts, in the order of the list; without a start it starts from the zero of its kind, and a sum of amounts says one, `0 eur`. A mean is of whole numbers, of amounts, or of `Duration`s, to the nearest unit with a half going up, or of `Float`s, and is an `Option`: `none` when no row is read. A mean of `Decimal`s does not compile, since a division says its digits: `sum(rows) { r in r.rate }.divide(Decimal.of(rows.length()), 4, "half_even")`.
+- **`fold(xs, start) { acc, x in ... }`**, **`map(xs) { x in ... }`**, **`sum(xs, start) { x in ... }`**, **`count(xs) { x in ... }`**, and **`mean(xs) { x in ... }`** go over a list in a pure, an effect, or a screen. A map, a sum, a count, and a mean read only the rows that a `where` at the end of the body keeps: `sum(orders) { o in o.total where o.paid }`, and `map(notes) { n in n.title where n.owner == caller }` gives the titles of the caller's notes. They walk a `List`: a map is walked by its `entries()`, `sum(stock.entries()) { (product, left) in left }`, whose names between parentheses are what each tuple holds ([Shapes](#shapes)), and a set by its `list()`. A sum adds numbers of any one kind, `Duration`s, or amounts, in the order of the list; without a start it starts from the zero of its kind, and a sum of amounts says one, `0 eur`. A mean is of whole numbers, of amounts, or of `Duration`s, to the nearest unit with a half going up, or of `Float`s, and is an `Option`: `none` when no row is read. A mean of `Decimal`s does not compile, since a division says its digits: `sum(rows) { r in r.rate }.divide(Decimal.of(rows.length()), 4, "half_even")`.
 - **`first(xs) { x in ... } by field`** gives the row for which the body is true with the smallest `field`, the earliest of those that tie, as an `Option`; **`last`** the one with the largest, the latest of those that tie. Without `by`, the first or the last in the list's order. `field` is a number of any kind, an amount, a `Time`, a `Duration`, a `Date`, a `Zoned`, or a `Text`. `first(enrolments) { e in e.course == c and e.state == Waiting } by turn` is the first who waits; an effect that does it over a collection `locks` it, as for `count`.
 - **The library**, closed: a method not on it does not compile.
 
@@ -1413,6 +1496,8 @@ Its screen and a component are views beside it, `shop.sky` being the program's e
   | a `List` | `find(f)`: the first for which it is true; `any(f)`, `all(f)`: whether it is true of one, and of each | an `Option` of an item; `Bool` |
   | an amount | `percent(p, "half_even")`: `p` percent, an `Int` or a `Decimal`, rounded to the smallest unit as it says | the amount |
   | an amount | `times(rate, "half_even")`: the amount times a `Decimal`, rounded once, to the smallest unit, as it says | the amount |
+  | an amount | `divide(n, "half_even")`: the amount over an `Int` or a `Decimal`, rounded once, to the smallest unit, as it says | the amount |
+  | an amount | `divide(b, places, "half_even")`: how many times the amount `b`, of its currency, goes in it, with at most `places` digits after the point | `Decimal` |
   | an amount | `split(n)`: `n` parts, from 1 to 10000, which sum back to the amount; the units left over go one each to the first parts | a `List` of amounts |
   | an `Id` | `short()`: eight letters to read | `Text` |
   | `Int`, a fixed size | `abs()`; `wrapping_add(b)`, `wrapping_sub(b)`, `wrapping_mul(b)`, which keep the bits that fit; `rotate_left(n)`, `rotate_right(n)` | its kind |

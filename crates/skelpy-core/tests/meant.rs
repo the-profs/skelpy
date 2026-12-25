@@ -298,3 +298,143 @@ effect add(order: Id, other: Id) locks orders[order] {{
         "orders[order]",
     );
 }
+
+#[test]
+fn a_value_taken_for_a_yes_is_asked_what_it_means() {
+    let allowed = |of: &str| format!("{ROWS}effect f(id: Id) {{ allow {of}  drop jobs[id] }}");
+    let id = "4: expected Bool, found Id";
+    refused(&allowed("operator"), id, "caller == operator, whether it is who calls");
+    refused(&allowed("caller"), id, "anyone, whoever calls, or caller == operator, whether the operator does");
+    refused(
+        &allowed("jobs[id].owner"),
+        "4: expected a Bool, found Option[Id]",
+        "jobs[id].owner == some(caller), whether it is who calls, or jobs[id].owner is some, whether there is one",
+    );
+    for (kind, asked) in [
+        ("Int", "a > 0, whether there is any"),
+        ("Text", "a != \"\", whether there is any"),
+        ("List[Int]", "a.length() > 0, whether it holds anything"),
+        ("Option[Bool]", "a is some(held) and held"),
+        ("Option[Int]", "a is some, whether there is one"),
+        // A pure does not know who calls.
+        ("Id", ""),
+    ] {
+        let text = format!("pure f(a: {kind}) -> Int {{ if a {{ 1 }} else {{ 2 }} }}");
+        refused(&text, &format!("1: a condition is a Bool, found {kind}"), asked);
+    }
+}
+
+#[test]
+fn a_value_named_where_an_item_starts_is_a_pure_or_a_shared_value() {
+    for (line, name, value) in [
+        ("const SEATS = 3", "seats", "Int { 3 }"),
+        ("let city = \"Bari\"", "city", "Text { \"Bari\" }"),
+        ("val open = true", "open", "Bool { true }"),
+        ("final MAX = 3", "limit", "Int { 3 }"),
+        ("var rows = [1]", "rows", "... { ... }"),
+        ("static late = 3 * 2", "late", "... { ... }"),
+    ] {
+        let word = line.split(' ').next().expect("a word");
+        let help = format!(
+            "pure {name}() -> {value} is one that the whole program reads, and shared {name} = ... one that effects change"
+        );
+        refused(line, &format!("1: {word} names a value of the lines it is in, and no item starts with it"), &help);
+    }
+}
+
+#[test]
+fn an_effect_asks_for_each_secret_it_uses() {
+    const SECRETS: &str = "secret shop = connect(\"memory://shop\")
+secret bank = http(\"https://bank.example\", env(\"KEY\"))
+secret pin = env(\"PIN\")
+record Item { id: Int }
+";
+    for (secret, line) in [
+        ("shop", "let found = shop.one[Item](\"select id from items where id = $1\", 1)"),
+        ("shop", "after 0.ms shop.exec(\"delete from items where id = $1\", 1) key \"a\" else lost()"),
+        ("bank", "let said = bank.get[Item](\"/a\")"),
+        ("pin", "if pin.verify(\"a\") { reject \"no\" }"),
+    ] {
+        let text = |params: &str| {
+            format!("{SECRETS}effect lost() {{ allow anyone }}\neffect f({params}) {{\n  allow anyone\n  {line}\n}}\n")
+        };
+        let says = format!("8: f uses the secret {secret} and does not ask for it");
+        refused(&text(""), &says, &format!("effect f({secret}: secret)"));
+        refused(&text("n: Int"), &says, &format!("effect f({secret}: secret, ...)"));
+        compiles(&[("s.sky", &text(&format!("{secret}: secret")))]);
+    }
+    // Each once, however often it is used.
+    let twice = "effect f() {\n  allow anyone\n  let a = bank.get[Item](\"/a\")\n  let b = bank.get[Item](\"/b\")\n}";
+    assert_eq!(said(&[("s.sky", &format!("{SECRETS}{twice}"))]).len(), 1);
+    refused(
+        "secret bank = http(env(\"BANK\"), env(\"KEY\"))",
+        "1: the address of a service is written in the program, and its key is read from the environment",
+        "secret bank = http(\"https://...\", env(\"BANK_TOKEN\"))",
+    );
+}
+
+#[test]
+fn a_call_that_ends_an_effect_gives_its_result() {
+    const MADE: &str = "shared n = 0
+effect add(by: Int) -> Int { allow anyone  n <- n + by  n }
+effect clear() { allow anyone  n <- 0 }
+";
+    compiles(&[("s.sky", &format!("{MADE}effect f() -> Int {{ allow anyone  add(1) }}"))]);
+    compiles(&[(
+        "s.sky",
+        &format!("{MADE}effect f(a: Bool) -> Int {{ allow anyone  if a {{ add(1) }} else {{ add(2) }} }}"),
+    )]);
+    // An effect that says no result calls it and lets what it gives go.
+    compiles(&[("s.sky", &format!("{MADE}effect f() {{ allow anyone  add(1) }}"))]);
+    refused(&format!("{MADE}effect f() -> Text {{ allow anyone  add(1) }}"), "4: f returns Text, found Int", "");
+    refused(
+        &format!("{MADE}effect f() -> Int {{ allow anyone  clear() }}"),
+        "4: f returns Int and gives no result",
+        "",
+    );
+}
+
+#[test]
+fn a_module_named_ok_is_a_module_in_a_shape() {
+    let ok = "export enum State { Open, Shut(Int) }";
+    let main = "import ok\npure f(s: ok.State) -> Int { match s { ok.Open -> 0, ok.Shut(n) -> n } }
+pure g(s: ok.State) -> Bool { s is ok.Shut(3) }";
+    compiles(&[("s.sky", main), ("ok.sky", ok)]);
+}
+
+#[test]
+fn a_tenant_on_the_line_after_outside_starts_an_item() {
+    refused(
+        "effect f() outside\ntenant Shop members Person",
+        "1: outside is not where an effect runs",
+        "outside tenant, or across tenants",
+    );
+}
+
+#[test]
+fn a_comma_may_stand_after_the_last_of_a_list() {
+    for text in [
+        "pure f(\n  a: Int,\n  b: Int,\n) -> Int { min(\n  a,\n  b,\n) }",
+        "pure f() -> List[Int] { [1, 2,] }",
+        "pure f() -> Map[Text, Int,] { [\"a\": 1,] }",
+        "pure f() -> (Int, Int,) { (1, 2,) }",
+        "pure f(all: List[(Int, Int)]) -> Int { fold(all, 0,) { sum, (a, b,) in sum + a * b } }",
+        "enum Shape { Dot, Rect(Int, Int,) }\npure f(s: Shape) -> Int { match s { Dot -> 0, Rect(a, b,) -> a * b } }",
+        "pure first[T, U,](a: T, b: U, by: pure(T, U,) -> Int) -> Int { by(a, b,) }",
+        "interface Sized { pure size(self,) -> Int }",
+        "secret bank = http(\n  \"https://bank.example\",\n  env(\"KEY\"),\n)",
+        "secret bank = http(\"memory://bank\",)",
+        "secret helper = model(\"https://model.example\", \"small\", env(\"KEY\"),)",
+    ] {
+        compiles(&[("s.sky", text)]);
+    }
+    compiles(&[
+        ("s.sky", "import a { one, two, }\npure f() -> Int { one() + two() }"),
+        ("a.sky", "export pure one() -> Int { 1 }\nexport pure two() -> Int { 2 }"),
+    ]);
+    let one = "1: a tuple is of two values or more";
+    refused("pure f() -> Int { (1,) }", one, "1");
+    refused("pure f(a: (Int, Int)) -> Int { match a { ((x,), y) -> x + y } }", one, "x");
+    refused("pure f() -> Int { max(,) }", "1: expected an expression, found ,", "");
+    refused("pure f(a: Int,,) -> Int { a }", "1: expected a name, found ,", "");
+}

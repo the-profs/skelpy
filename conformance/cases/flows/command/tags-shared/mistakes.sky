@@ -1,0 +1,12 @@
+import tokens
+import tokens { Shape }
+enum Own { Dot, If, Off }
+enum Other { Off, On }
+
+pure pa() -> Own { Off }
+pure pb() -> Own { Own.Of }
+pure pc() -> tokens.Token { tokens.If }
+pure pd(x: Shape) -> Int { match x { Circle(c) -> 1, Shape.Dot -> 2 } }
+pure pe(x: Own) -> Bool { x is Dot }
+pure f() -> Shape { tokens.Shap.Dot }
+pure g() -> Shape { tokens.Shape.Dott }

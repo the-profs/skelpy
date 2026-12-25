@@ -211,19 +211,19 @@ record Order {{
   total: Money[eur]
 }}
 secret crm = http("{address}", env("PATH")) keeps nothing
-effect all() -> List[Shown] {{
+effect all(crm: secret) -> List[Shown] {{
   allow anyone
   crm.get[List[Shown]]("/tickets")
 }}
-effect status() -> Text {{
+effect status(crm: secret) -> Text {{
   allow anyone
   crm.get("/status")
 }}
-effect order() -> Order {{
+effect order(crm: secret) -> Order {{
   allow anyone
   crm.get[Order]("/orders/1")
 }}
-effect count() -> Int {{
+effect count(crm: secret) -> Int {{
   allow anyone
   crm.get[Int]("/count")
 }}

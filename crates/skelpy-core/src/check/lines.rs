@@ -12,7 +12,7 @@ use crate::errors::suggest::{Slip, slip};
 use crate::errors::{CompileError, Found, Result, Span, fail_help, foreign};
 use crate::syntax::ast::{Expr, ExprKind, ItemKind, Param, Stmt, StmtKind};
 use crate::syntax::parser::stmt_kind;
-use crate::syntax::show::{names_a_place, show_written, written_name};
+use crate::syntax::show::{is_shape, names_a_place, show_written, written_name};
 
 // What the lines around an expression let it do: whether it is in a pure or a function, which `return` ends, and in a
 // loop, which `break` ends; the `var`s that can be seen, with where those begin that a line here may change; and the
@@ -114,7 +114,7 @@ fn read_by_none(line: &Stmt, around: &Around) -> Result<()> {
     let (own, name, word) = (name, written_name(name), stmt_kind(&line.kind));
     let help = if around.vars.iter().any(|var| var != own && written_name(var) == name) {
         format!("{name} = {} changes the var of the lines around these", show_written(expr))
-    } else if name.starts_with('(') {
+    } else if is_shape(name) {
         "take it out, or put each in a var of the lines around these: left = pair.0".to_string()
     } else {
         format!(

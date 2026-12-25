@@ -38,7 +38,7 @@ record Person {
   id: Int
 }
 
-effect lookup(personal email of caller: Text) -> Int for support {
+effect lookup(shop: secret, personal email of caller: Text) -> Int for support {
   allow anyone
   let rows = shop.query[Person]("select id from people where email = $1", email) for support
   0

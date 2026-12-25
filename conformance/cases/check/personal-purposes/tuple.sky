@@ -7,7 +7,7 @@ record Person {
 }
 shared people: List[Person] = []
 secret crm = http("memory://crm") keeps nothing
-effect send(who: Id) for ads, support {
+effect send(crm: secret, who: Id) for ads, support {
   allow anyone
   if people[who] is some(p) { let r = crm.post("/x", (p, 1)) for ads }
 }

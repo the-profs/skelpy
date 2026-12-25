@@ -37,12 +37,12 @@ record Shown {
   price: Money[eur]
 }
 
-effect send() -> Text {
+effect send(crm: secret) -> Text {
   allow anyone
   crm.post("/refund", Shown { price: 0 eur - 1250 eur })
 }
 
-effect read() -> Shown {
+effect read(crm: secret) -> Shown {
   allow anyone
   crm.get[Shown]("/refund")
 }

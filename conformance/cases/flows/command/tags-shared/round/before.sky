@@ -1,0 +1,12 @@
+record Circle {
+  id: Id
+  r: Int
+}
+
+shared all: List[Circle] = []
+
+effect add() {
+  allow anyone
+  let id = Id.new()
+  all[id] <- Circle { id: id, r: 1 }
+}

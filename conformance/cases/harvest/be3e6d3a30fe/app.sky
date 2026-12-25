@@ -1,4 +1,4 @@
 secret db = connect("memory://x")
- effect f() { allow anyone
+ effect f(db: secret) { allow anyone
  let r = db.query("select 1")
  let n = r.rows + 1 }

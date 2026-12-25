@@ -15,7 +15,7 @@ effect open(personal note of caller: Text) for support {
   tickets[id] <- Ticket { id: id, owner: caller, note: note }
 }
 
-effect suggest(personal question of caller: Text) -> Int for support {
+effect suggest(helper: secret, personal question of caller: Text) -> Int for support {
   allow anyone
   let said = helper.ask("Answer briefly: {question}") for support
   0

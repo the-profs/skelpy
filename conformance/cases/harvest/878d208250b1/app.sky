@@ -62,7 +62,7 @@ record Item {
   id: Id
 }
 
-effect lookup(id: Id) -> List[Item] {
+effect lookup(db: secret, id: Id) -> List[Item] {
   allow anyone
   db.query[Item]("select id from item where id = $1", id)
 }

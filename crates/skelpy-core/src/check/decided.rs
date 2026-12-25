@@ -76,7 +76,7 @@ pub fn decided(prog: &Program) -> String {
             ItemKind::Enum(Enum { name, kinds, tags, was: known }) => {
                 format!("enum {name}{} {tags:?} was {}", show_kinds(kinds), was(known.as_ref()))
             }
-            ItemKind::Migrate(Migrate { record, from, to, reads, body }) => format!(
+            ItemKind::Migrate(Migrate { record, from, to, reads, body, rest: _ }) => format!(
                 "migrate {record} {from} -> {to} ({}) {}",
                 params(reads.as_deref().unwrap_or_default()),
                 show_expr(body)

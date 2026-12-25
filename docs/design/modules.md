@@ -172,9 +172,9 @@ A package is built of modules as a program is. Its manifest names its entry file
 | --- | --- | --- | --- |
 | `import` | where an item starts | brings a module of this program | new, a word only there |
 | `as` | in an import | names a module or a name | is a keyword already |
-| `export` | before a declaration, or an import | makes it reachable | is a keyword; now on every named declaration |
+| `export` | before a declaration, or an import | makes it reachable | was a keyword then; now on every named declaration |
 | `was` | after a stored declaration | the name the log knows | new, a word only there |
-| `use` | where an item starts | brings a package, with the same forms as `import` | is a keyword; gains `as` and the form without a list |
+| `use` | where an item starts | brings a package, with the same forms as `import` | was a keyword then; gains `as` and the form without a list |
 
 `internal` and `.test.sky` are names of folders and files, not words of the language.
 

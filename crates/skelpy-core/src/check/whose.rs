@@ -514,7 +514,7 @@ impl<'a> Known<'a> {
                 self.people(expr);
                 People::nothing()
             }
-            ExprKind::Record { name, fields } => {
+            ExprKind::Record { name, fields, .. } => {
                 let mut out = People::nothing();
                 for field in fields {
                     let people = self.people(&field.value);
@@ -556,7 +556,7 @@ impl<'a> Known<'a> {
                 }
                 left_of(both(out, inner.people(body)), number - 1)
             }
-            ExprKind::Fold { list, init, acc, item, body } => self.folding(list, init, acc, item, body).0,
+            ExprKind::Fold { list, init, acc, item, body, .. } => self.folding(list, init, acc, item, body).0,
             ExprKind::Call { name, args, .. } | ExprKind::Preview { name, args } if self.prog.pures.contains(name) => {
                 let out = args.iter().map(|arg| self.people(arg)).fold(People::nothing(), both);
                 // What a pure gives that is no person's by its kind was read of no one inside it.
@@ -791,7 +791,7 @@ impl<'a> Known<'a> {
 
     // Whether a row written whole names the person that the row there does.
     fn keeps(&self, path: &Path, i: &Expr, value: &Expr) -> bool {
-        let ExprKind::Record { name, fields } = &value.kind else { return false };
+        let ExprKind::Record { name, fields, .. } = &value.kind else { return false };
         let Some(record) = self.prog.record(name) else { return false };
         let Some(row) = self.holder(path).and_then(|of| self.indexed(&of, i)) else { return false };
         let mut subjects = record.fields.iter().filter_map(|field| field.personal.as_ref());
@@ -889,7 +889,7 @@ impl<'a> Known<'a> {
                 }
                 inner.each(body, visit);
             }
-            ExprKind::Fold { list, init, acc, item, body } => {
+            ExprKind::Fold { list, init, acc, item, body, .. } => {
                 self.each(list, visit);
                 self.each(init, visit);
                 self.folding(list, init, acc, item, body).1.each(body, visit);

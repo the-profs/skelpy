@@ -82,6 +82,7 @@ fn weight(op: &Op, code: &Code) -> u64 {
         Op::Closure { .. }
         | Op::List { .. }
         | Op::Record { .. }
+        | Op::Copy { .. }
         | Op::Held { .. }
         | Op::Tuple { .. }
         | Op::OfKind { kind: Number::Int | Number::Fixed(_), asks: Asks::Of | Asks::Holds | Asks::Wrap, .. }

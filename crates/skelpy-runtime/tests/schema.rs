@@ -1,21 +1,21 @@
 //! The schema of each program held to the record of what a log holds of it (conformance/spec/schema.jsonl), which the
 //! first build wrote and this one writes now:
-//! of each record its version, the hash of its migrations as a log writes it, the hash a log written before 0.4 holds,
-//! the hash under the names the program's renames had, and its fields, so a log the first build wrote opens here when
-//! it opened there, and not when it did not.
+//! of each record its version, the hash of its migrations as a log writes it, those that a log of 0.4 to 0.6 and one
+//! before 0.4 hold, those under the names the program's renames had, and its fields, so a log the first build wrote opens
+//! here when it opened there, and not when it did not.
 
-use skelpy_core::check::schema::{legacy_hash, migrate_hash, schema_header};
+use skelpy_core::check::schema::{legacy_hash, migrate_hash, schema_header, written_hash};
+use skelpy_core::log::rename::Renames;
 use skelpy_core::package::read::resolve_program;
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::value::json::Json;
 use skelpy_runtime::disk::DiskTree;
-use std::collections::HashMap;
 
 mod common;
 
 /// The record: of each program of the cases that compiles and has records, each record's version, the hash of its
-/// migrations, the hash a log written before 0.4 holds, the hash under the names the program's renames had, and its
-/// fields as the header of a log says them.
+/// migrations, those that a log of 0.4 to 0.6 and one before 0.4 hold, those under the names the program's renames had,
+/// and its fields as the header of a log says them.
 fn schema_record() -> String {
     let cases = common::records::conformance().join("cases");
     let mut out = String::new();
@@ -28,10 +28,7 @@ fn schema_record() -> String {
         if prog.records.is_empty() {
             continue;
         }
-        let mut before: HashMap<String, String> = HashMap::new();
-        for (old, now) in prog.renames.iter() {
-            before.entry(now.clone()).or_insert_with(|| old.to_string());
-        }
+        let before = prog.renames.back();
         let records = schema_header(&prog)
             .iter()
             .map(|record| {
@@ -43,9 +40,12 @@ fn schema_record() -> String {
                 if let Some(said) = &record.fields {
                     fields.push(("fields".to_string(), Json::List(said.iter().cloned().map(Json::Text).collect())));
                 }
+                let written = |before: &Renames| Json::Text(written_hash(&prog, &record.name, before));
+                fields.push(("written".to_string(), written(&Renames::default())));
                 fields.push(("legacy".to_string(), Json::Text(legacy_hash(&prog, &record.name))));
                 if !before.is_empty() {
-                    fields.push(("renamed".to_string(), Json::Text(migrate_hash(&prog, &record.name, Some(&before)))));
+                    fields.push(("renamed".to_string(), Json::Text(migrate_hash(&prog, &record.name, &before))));
+                    fields.push(("written-renamed".to_string(), written(&before)));
                 }
                 Json::Object(fields)
             })

@@ -13,7 +13,7 @@ effect name(label: Text) locks labels {
 
 pure named() -> List { labels }
 
-effect find(label: Text) -> Option[Item] {
+effect find(shop: secret, label: Text) -> Option[Item] {
   allow anyone
   shop.one("select id, label from items where label = $1", label)
 }

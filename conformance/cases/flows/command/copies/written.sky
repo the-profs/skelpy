@@ -1,0 +1,10 @@
+record Order { id: Int, total: Int, note: Option[Text] }
+
+pure pa(order: Order) -> Order { Order { ..order } }
+pure pb(order: Order) -> Order { Order { total: 3, ..order } }
+pure pc(order: Order) -> Order { Order { ..order, total: 3 } }
+pure pd(id: Int, total: Int) -> Order { Order { id, total, note: none } }
+pure pe(order: Order) -> Order { { ..order, total: 3 } }
+pure pf(order: Order) -> Order { order.with(total: 3) }
+pure pg(order: Order) -> Order { order with { total: 3 } }
+pure ph(order: Order) -> Order { order.copy(total = 3) }

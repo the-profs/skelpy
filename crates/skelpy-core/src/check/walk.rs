@@ -3,7 +3,9 @@
 
 use crate::errors::Span;
 use crate::syntax::ast;
-use crate::syntax::ast::{Action, Expr, ExprKind, Item, ItemKind, Part, Reply, Step, Stmt, StmtKind, Ui, UiKind, Wait};
+use crate::syntax::ast::{
+    Action, Expr, ExprKind, Item, ItemKind, Part, Pattern, Reply, Shape, Step, Stmt, StmtKind, Ui, UiKind, Wait,
+};
 use std::collections::BTreeSet;
 
 /// The expressions an expression holds, in the order they are written.
@@ -49,7 +51,10 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
             out.extend([&**who, &**row]);
             out.extend(rows.as_deref());
         }
-        ExprKind::Record { fields, .. } => out.extend(fields.iter().map(|field| &field.value)),
+        ExprKind::Record { fields, from, .. } => {
+            out.extend(from.as_deref());
+            out.extend(fields.iter().map(|field| &field.value));
+        }
         ExprKind::Block(lines) => each_stmt(lines, &mut |line| out.extend(stmt_exprs(line))),
         ExprKind::Lambda(it) => out.push(&it.body),
         ExprKind::Apply { of, args } => {
@@ -110,7 +115,10 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
             out.extend([&mut **who, &mut **row]);
             out.extend(rows.as_deref_mut());
         }
-        ExprKind::Record { fields, .. } => out.extend(fields.iter_mut().map(|field| &mut field.value)),
+        ExprKind::Record { fields, from, .. } => {
+            out.extend(from.as_deref_mut());
+            out.extend(fields.iter_mut().map(|field| &mut field.value));
+        }
         ExprKind::Block(lines) => lines_exprs_mut(lines, &mut out),
         ExprKind::Lambda(it) => out.push(&mut it.body),
         ExprKind::Apply { of, args } => {
@@ -124,6 +132,43 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
         _ => {}
     }
     out
+}
+
+/// The shapes an expression says itself: of the cases of a `match`, of an `is`, and of what a function, a `map`, or a
+/// `fold` names the parts of.
+#[must_use]
+pub fn shapes(e: &Expr) -> Vec<&Shape> {
+    match &e.kind {
+        ExprKind::Match(one) => one.cases.iter().map(|case| &case.shape).collect(),
+        ExprKind::Is { pattern: Pattern::Shape(asks), .. } => vec![&asks.shape],
+        ExprKind::Map { shape, .. } => shape.as_deref().into_iter().collect(),
+        ExprKind::Fold { shapes, .. } => shapes.iter().filter_map(|shape| shape.as_deref()).collect(),
+        ExprKind::Lambda(it) => it.params.iter().filter_map(|param| param.shape.as_deref()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The shapes an expression says itself, to change in place.
+pub fn shapes_mut(e: &mut Expr) -> Vec<&mut Shape> {
+    match &mut e.kind {
+        ExprKind::Match(one) => one.cases.iter_mut().map(|case| &mut case.shape).collect(),
+        ExprKind::Is { pattern: Pattern::Shape(asks), .. } => vec![&mut asks.shape],
+        ExprKind::Map { shape, .. } => shape.as_deref_mut().into_iter().collect(),
+        ExprKind::Fold { shapes, .. } => shapes.iter_mut().filter_map(|shape| shape.as_deref_mut()).collect(),
+        ExprKind::Lambda(it) => it.params.iter_mut().filter_map(|param| param.shape.as_deref_mut()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The shapes a line says itself: of the cases of a `match`, and of what a `let` or a `for` names the parts of.
+pub fn line_shapes_mut(line: &mut Stmt) -> Vec<&mut Shape> {
+    match &mut line.kind {
+        StmtKind::Cases { cases, .. } => cases.iter_mut().map(|case| &mut case.shape).collect(),
+        StmtKind::Let { shape, .. } | StmtKind::For { shape, .. } | StmtKind::Each { shape, .. } => {
+            shape.as_deref_mut().into_iter().collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 // The expressions of the lines of a block that gives a value, and of the lines inside them, in the order they are written.
@@ -224,7 +269,7 @@ pub fn free_places<'a>(expr: &'a Expr, bound: &BTreeSet<String>) -> Vec<(&'a str
                 vec![(n, &expr.span)]
             }
         }
-        ExprKind::Fold { list, init, acc, item, body } => {
+        ExprKind::Fold { list, init, acc, item, body, .. } => {
             let mut out = free_places(list, bound);
             out.extend(free_places(init, bound));
             out.extend(free_places(body, &with(&[acc, item])));
@@ -689,7 +734,7 @@ pub fn expr_names(e: &Expr) -> Vec<(&str, &Expr)> {
         ExprKind::Is { a, pattern } => pattern.named().map(|found| (found.as_str(), &**a)).collect(),
         ExprKind::Match(one) => one.held.iter().map(|held| (held.as_str(), &one.of)).collect(),
         ExprKind::Map { list, item, .. } => vec![(item, list)],
-        ExprKind::Fold { list, init, acc, item, body } => vec![(item, list), (acc, list), (acc, init), (acc, body)],
+        ExprKind::Fold { list, init, acc, item, body, .. } => vec![(item, list), (acc, list), (acc, init), (acc, body)],
         _ => Vec::new(),
     }
 }

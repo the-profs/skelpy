@@ -1,0 +1,80 @@
+about = "a tag of a name that another enum or a record of the file has is written with its enum, in its file, in one that imports it, and through its module, in a case, a value, and an is; by itself it is said to be of both; a log holds each tag by its own name, and reads it when a later version gives the name to another enum, or moves the enum; one that would read a tag as two is refused; and a record that is renamed leaves its name to a tag"
+
+[[step]]
+run = ["check", "app.sky"]
+stdout = "app.sky: ok (0 screens, 1 effect)\n"
+
+[[step]]
+run = ["test", "app.sky"]
+stdout = "app.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["map", "tokens.sky"]
+stdout = "Effects\n\nState\n\nEnums\n- Token: If, Let, Number(Int), End\n- Node: If(Int, Int), Let(Text), Number(Int)\n- Shape: Circle(Circle), Dot\n\nWho sees each field\n- Circle.r: no window sees it\n\nScreens\n\nGuarantees\n- Circle.r reaches no window and no other effect\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: Off is a tag of Own and of Other\n --> mistakes.sky:6:20\n  |\n6 | pure pa() -> Own { Off }\n  |                    ^^^\n  = help: say which: Own.Off or Other.Off\n  = see: skelpy explain name-taken\n\nerror: Own has no tag Of\n --> mistakes.sky:7:20\n  |\n7 | pure pb() -> Own { Own.Of }\n  |                    ^^^\n  = help: did you mean `If`?\n  = see: skelpy explain unknown-name\n\nerror: If is a tag of tokens.Token and of tokens.Node\n --> mistakes.sky:8:29\n  |\n8 | pure pc() -> tokens.Token { tokens.If }\n  |                             ^^^^^^\n  = help: say which: tokens.Token.If or tokens.Node.If\n  = see: skelpy explain name-taken\n\nerror: Dot is a tag of Own and of Shape\n  --> mistakes.sky:10:29\n   |\n10 | pure pe(x: Own) -> Bool { x is Dot }\n   |                             ^^\n   = help: say which: Own.Dot or Shape.Dot\n   = see: skelpy explain name-taken\n\nerror: tokens has no Shap\n  --> mistakes.sky:11:21\n   |\n11 | pure f() -> Shape { tokens.Shap.Dot }\n   |                     ^^^^^^\n   = help: did you mean `Shape`?\n   = fix: `Shap` to `Shape`; skelpy check --fix makes it\n   = see: skelpy explain unknown-name\n\nerror: tokens.Shape has no tag Dott\n  --> mistakes.sky:12:21\n   |\n12 | pure g() -> Shape { tokens.Shape.Dott }\n   |                     ^^^^^^\n   = help: did you mean `Dot`?\n   = fix: `Dott` to `Dot`; skelpy check --fix makes it\n   = see: skelpy explain unknown-name\n\n6 errors\n"
+
+[[step]]
+run = ["check", "records.sky"]
+exit = 1
+stderr = "error: Circle is a record here, and the tag of Shape is Shape.Circle\n --> records.sky:4:38\n  |\n4 | pure pa(x: Shape) -> Int { match x { Circle(c) -> c.r, Dot -> 2 } }\n  |                                      ^^^^^^\n  = help: write Shape.Circle\n  = see: skelpy explain name-taken\n\nerror: Circle is a record here, and the tag of Shape is Shape.Circle\n --> records.sky:5:22\n  |\n5 | pure pb() -> Shape { Circle(Circle { r: 2 }) }\n  |                      ^^^^^^\n  = help: write Shape.Circle\n  = see: skelpy explain name-taken\n\nerror: Circle is a record here, and the tag of Shape is Shape.Circle\n --> records.sky:6:31\n  |\n6 | pure pc(x: Shape) -> Bool { x is Circle(_) }\n  |                               ^^\n  = help: write Shape.Circle\n  = see: skelpy explain name-taken\n\nerror: Circle is a record here, and the tag of Shape is Shape.Circle\n --> records.sky:8:34\n  |\n8 | pure pe(x: Shape) -> Bool { x == Circle }\n  |                                  ^^^^^^\n  = help: write Shape.Circle\n  = see: skelpy explain name-taken\n\n4 errors\n"
+
+[[step]]
+run = ["call", "shop.add", "one/app.sky", "Open"]
+stdout = "ok\n"
+stderr = "skelpy: one/app.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["call", "shop.add", "one/app.sky", "{\"Paid\": 3}"]
+stdout = "ok\n"
+
+[[step]]
+run = ["copy", "one/app.sky", "two/app.sky.log"]
+stdout = "copied {{int}} bytes, 2 events, to two/app.sky.log\n"
+
+[[step]]
+run = ["call", "shop.shut", "two/app.sky", "Shut", "Ada"]
+stdout = "ok\n"
+stderr = "this program says other records or kinds than the one before it: the log as that one left it, up to event 2, is kept in two/app.sky.log/before, which restore puts back for it\n"
+
+[[step]]
+run = ["call", "shop.add", "two/app.sky", "{\"Paid\": 4}"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "shop.paid", "two/app.sky"]
+stdout = "ok\n2\n"
+
+[[step]]
+run = ["why", "two/app.sky", "shop.door"]
+stdout = "#3 {{time}} shop.shut, called by the operator: Open -> Shut\n"
+
+[[step]]
+run = ["check", "apart/app.sky"]
+exit = 1
+stderr = "error: the log would read shop.Open as kinds.Open, and shop.Open is a tag of shop.Door now\n --> apart/kinds.sky:1:24\n  |\n1 | export enum Status was shop.Status { Open, Paid(Int) }\n  |                        ^^^^\n  = help: keep the enums that share a tag in one module, as the log writes a tag by its module\n"
+
+[[step]]
+run = ["call", "add", "round/before.sky"]
+stdout = "ok\n"
+stderr = "skelpy: round/before.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["copy", "round/before.sky", "round/after.sky.log"]
+stdout = "copied {{int}} bytes, 1 event, to round/after.sky.log\n"
+
+[[step]]
+run = ["call", "add", "round/after.sky"]
+stdout = "ok\n"
+stderr = "this program says other records or kinds than the one before it: the log as that one left it, up to event 1, is kept in round/after.sky.log/before, which restore puts back for it\n"
+
+[[step]]
+run = ["call", "is_circle", "round/after.sky"]
+stdout = "ok\ntrue\n"
+
+[[step]]
+run = ["why", "round/after.sky", "last"]
+stdout = "#2 {{time}} add, called by the operator: Dot -> Circle\n"

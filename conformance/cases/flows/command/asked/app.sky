@@ -1,0 +1,48 @@
+// What an effect reaches outside is said where it is declared, and a call on its last line gives what that effect gave.
+secret shop = connect("memory://shop")
+secret pin = env("PIN")
+
+record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+shared bulk = 0
+
+effect place(total: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total }
+  id
+}
+
+effect buy(total: Int) -> Id {
+  allow anyone
+  if total > 5 {
+    bulk <- bulk + 1
+    place(total * 2)
+  } else {
+    place(total)
+  }
+}
+
+effect open(pin: secret, typed: Text) {
+  allow anyone
+  if pin.verify(typed) { bulk <- 0 }
+}
+
+effect known(shop: secret, id: Int) -> Bool {
+  allow anyone
+  shop.one[Row]("select id from items where id = $1", id) is some
+}
+
+record Row { id: Int }
+
+test "what an effect gives is what the one it ends with gave" {
+  let small = buy(1) as anna
+  let large = buy(6) as anna
+  expect orders[small].total == 1
+  expect orders[large].total == 12
+  expect bulk == 1
+}

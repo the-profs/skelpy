@@ -51,7 +51,7 @@ Both sides are of one kind; the count of a shift is an `Int` from 0 to one less 
 - Whole numbers: `abs()`, `count_ones()`, `leading_zeros()`, `trailing_zeros()`, `rotate_left(n)`, `rotate_right(n)`, `wrapping_add(b)`, `wrapping_sub(b)`, `wrapping_mul(b)`.
 - `Decimal`: `abs()`, `divide(b, places, rounding)`, `round(places, rounding)`, `fixed(places)`, a `Text` with that many digits after the point.
 - `Float`: `abs()`, `floor()`, `ceil()`, `trunc()`, `round()` to the nearest whole and the even one at a half, `sqrt()`, `cbrt()`, `pow(b)`, `exp()`, `ln()`, `log2()`, `log10()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2(x)`, `sinh()`, `cosh()`, `tanh()`, `hypot(b)`, `fixed(places)`.
-- `Money`: `times(rate, rounding)`, an amount times a `Decimal`, and `percent(p, rounding)` with `p` an `Int`, as today, or a `Decimal`.
+- `Money`: `times(rate, rounding)`, an amount times a `Decimal`, `percent(p, rounding)` with `p` an `Int`, as today, or a `Decimal`, `divide(n, rounding)`, an amount over an `Int` or a `Decimal`, and `divide(b, places, rounding)`, one amount over another, a `Decimal`. What a gross price is without its tax, `gross.divide(1.22, "half_even")`, is rounded once: times a rate worked out before, `1 / 1.22` to so many digits, it was rounded twice. A `Decimal` says its digits and an amount has its own, so the two take one value more and one less.
 
 A rounding is one of the four a `Money` has, written as a text: `"half_even"`, `"half_up"`, `"down"`, `"up"`. `sum` adds any kind of number in the order of the list; `mean` is of an `Int`, a fixed size, a `Money`, or a `Float`, and not of a `Decimal`, whose division says its digits.
 

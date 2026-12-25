@@ -16,7 +16,7 @@ effect place(price: Int) -> Id {
   after 0.ms charge(id) key id else uncharged(id)
   id
 }
-effect charge(id: Id) locks orders[id] {
+effect charge(bank: secret, id: Id) locks orders[id] {
   allow caller == clock
   if orders[id] is some(order) {
     if order.price > 100 { reject "too much" }
@@ -32,7 +32,7 @@ effect ship(id: Id) {
   allow anyone
   after 0.ms carry(id)
 }
-effect carry(id: Id) locks orders[id] {
+effect carry(carrier: secret, id: Id) locks orders[id] {
   allow caller == clock
   let said = carrier.post("/parcels", id)
   orders[id].state <- said

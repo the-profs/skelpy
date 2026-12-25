@@ -198,10 +198,11 @@ impl<'a> Checker<'a> {
                 self.lines_of(els, &mut scope.inner());
                 self.past();
             }
-            StmtKind::Each { item, list, body } => {
+            StmtKind::Each { item, shape, list, body } => {
                 let t = self.expr(list, scope);
                 let mut inner = scope.inner();
-                inner.set(item.clone(), self.item_of(&t, &list.span));
+                let each = self.item_of(&t, &list.span);
+                inner.set(item.clone(), self.shaped(shape.as_deref(), each));
                 self.turns(line, list, body, &mut inner);
             }
             StmtKind::While { cond, body } => {
@@ -404,7 +405,7 @@ impl<'a> Checker<'a> {
                     Ty::any()
                 }
             };
-            inner.set(param.name.clone(), kind.clone());
+            inner.set(param.name.clone(), self.shaped(param.shape.as_deref(), kind.clone()));
             kinds.push(kind);
         }
         let want = gives.filter(|gives| !gives.is_any());

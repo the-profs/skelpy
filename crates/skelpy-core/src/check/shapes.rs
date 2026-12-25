@@ -659,7 +659,7 @@ fn write_path(prog: &Program, path: &Path, expr: &Expr) -> Result<()> {
                 );
             }
             if path.steps.len() == 1
-                && let ExprKind::Record { name, fields } = &expr.kind
+                && let ExprKind::Record { name, fields, .. } = &expr.kind
             {
                 return keyed_row(prog, root, key, name, fields, &expr.span);
             }

@@ -21,7 +21,7 @@ stderr = "error: asking a model again changes nothing there, and only a service 
 [[step]]
 run = ["check", "header.sky"]
 exit = 1
-stderr = "error: Authorization is not a header of HTTP a key is sent in\n --> header.sky:1:51\n  |\n1 | secret bank = http(\"memory://bank\") keeps nothing once by \"Authorization\"\n  |                                                   ^^^^\n  = help: secret bank = http(...) once by \"Idempotency-Key\"\n  = see: skelpy explain syntax\n"
+stderr = "error: \"Authorization\" is not a header of HTTP a key is sent in\n --> header.sky:1:51\n  |\n1 | secret bank = http(\"memory://bank\") keeps nothing once by \"Authorization\"\n  |                                                   ^^^^\n  = help: secret bank = http(...) once by \"Idempotency-Key\"\n  = see: skelpy explain syntax\n"
 
 [[step]]
 run = ["check", "order.sky"]

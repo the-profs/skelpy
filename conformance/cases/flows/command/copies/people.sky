@@ -1,0 +1,60 @@
+record Person {
+  id: Id
+  personal name of id: Text
+  personal born of id: Date
+  seats: Int
+}
+
+shared people: List[Person] = []
+shared notes: List[Note] = []
+
+record Note { id: Id, author: Id, personal body of author: Text, stars: Int }
+
+effect join(name: Text, born: Date) {
+  allow anyone
+  people[caller] <- Person { id: caller, name: name, born: born, seats: 0 }
+}
+
+effect sit() {
+  allow anyone
+  if people[caller] is some(me) { people[caller] <- Person { ..me, seats: me.seats + 1 } }
+}
+
+effect seat(who: Id) {
+  allow caller == operator
+  if people[who] is some(one) { people[who] <- Person { ..one, seats: one.seats + 1 } }
+}
+
+effect write(body: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, author: caller, body: body, stars: 0 }
+  id
+}
+
+effect star(id: Id) {
+  allow anyone
+  if notes[id] is some(held) { notes[id] <- Note { ..held, stars: held.stars + 1 } }
+}
+
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+
+test "a person's fields are copied" {
+  session anna
+  session bruno
+  join("Anna", Date.of(1990, 1, 2)) as anna
+  sit() as anna
+  seat(anna) as operator
+  expect people[anna].name == "Anna" and people[anna].seats == 2
+  let id = write("hello") as anna
+  star(id) as bruno
+  expect notes[id].body == "hello" and notes[id].stars == 1
+  forget_me() as anna
+  star(id) as bruno
+  expect notes[id].stars == 2 and notes[id].body == ""
+  seat(anna) as operator
+  expect people[anna].seats == 3 and people[anna].name == ""
+}

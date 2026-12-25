@@ -285,6 +285,24 @@ fn an_amount_times_a_rate_is_rounded_once() {
     let share = "0.12345678901234567890123456789012345678";
     assert_eq!(rate(share).of_amount(100_000, 100, Rounding::HalfEven), Some(123));
     assert_eq!(rate("22").of_amount(1050, 100, Rounding::HalfEven), Some(231));
+    // And an amount over one, rounded once.
+    for (by, amount, rounding, made) in [
+        ("1.22", 12_200, Rounding::HalfEven, Some(10_000)),
+        ("1.22", 9_999, Rounding::HalfEven, Some(8_196)),
+        ("1.22", -9_999, Rounding::Down, Some(-8_195)),
+        ("2", 5, Rounding::HalfEven, Some(2)),
+        ("2", 5, Rounding::HalfUp, Some(3)),
+        ("-2", 5, Rounding::HalfUp, Some(-3)),
+        ("3", 0, Rounding::Up, Some(0)),
+        ("0", 5, Rounding::HalfEven, None),
+        ("-1", i64::MIN, Rounding::Down, None),
+        ("1", i64::MIN, Rounding::Down, Some(i64::MIN)),
+        ("0.1", i64::MAX, Rounding::Down, None),
+        ("0.00000000000000000000000000000000000001", 1, Rounding::Down, None),
+        ("99999999999999999999999999999999999999", i64::MAX, Rounding::Up, Some(1)),
+    ] {
+        assert_eq!(rate(by).into_amount(amount, rounding), made, "{amount} over {by}");
+    }
 }
 
 // The value of a number that 128 bits with a sign hold, and none of one of `u128` they do not.

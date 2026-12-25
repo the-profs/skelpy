@@ -4,6 +4,9 @@
 use super::suggest::Slip;
 use super::{Replace, Span};
 
+// What says a record with a field changed, for the ways of others to say it.
+const CHANGED: &str = "a record with a field changed is Order { ..order, total: 3 }";
+
 /// A word of another language and ours for it, as a slip the compiler is sure of: what to try, and the edit.
 #[must_use]
 pub fn written(span: &Span, word: &str, ours: &str) -> Slip {
@@ -62,6 +65,7 @@ pub fn method(name: &str) -> Option<&'static str> {
             "xs.any(|x| x > 1) says whether one does, and xs.all(|x| x > 1) whether each does"
         }
         "forEach" | "for_each" | "each" => "for x in xs { ... } is a line of a pure, and of an effect with a limit",
+        "with" | "copy" | "copyWith" => CHANGED,
         "push" | "append" | "add" | "concat" => "xs + [x], or rows <- append(rows, row)",
         "get" => "xs[at] is an Option of what is there",
         "unwrap" | "unwrap_or" | "or" | "expect" => "x.default(0) is what it holds, or 0 when it holds nothing",
@@ -112,6 +116,7 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
         (_, "throw" | "raise" | "try" | "catch", _) => {
             "reject \"why\" ends an effect, and changes nothing, and a pure gives a Result, ok(value) or err(why)"
         }
+        (_, "with", "{") => CHANGED,
         (_, "async" | "await", _) => "a call waits by itself, and says nothing of it",
         (number, digits, _) if digits.starts_with('_') && number.ends_with(|c: char| c.is_ascii_digit()) => {
             "each _ of a number is between two digits, 1_000"
@@ -169,10 +174,20 @@ mod tests {
             ("pure f(xs: List[Int]) -> List[Int] { xs.filter(x => x > 1) }", "|x| x + 1"),
             ("pure f(a: Int) -> Int { if a > 1 { 1 } elif a > 2 { 2 } else { 3 } }", "else if"),
             ("pure f() -> Int { 1_ }", "1_000"),
+            ("record R { a: Int, b: Int }\npure f(r: R) -> R { r with { a: 1 } }", "Order { ..order, total: 3 }"),
+            ("record R { a: Int, b: Int }\npure f(r: R) -> R { r.copy(a = 1) }", "Order { ..order, total: 3 }"),
             ("shared a: Array[Int] = []", "List"),
             ("shared a: String = \"\"", "Text"),
             ("pure f(a: Int) -> Option[Int] { if a > 1 { null } else { some(a) } }", "none"),
             ("pure f(xs: List[Int]) -> Int { xs.len() }", "xs.length()"),
+            ("record P { x: Int, y: Int }\npure f(p: P) -> P { p.copy(x: 3) }", "Order { ..order, total: 3 }"),
+            ("record P { x: Int, y: Int }\npure f(p: P) -> P { p.with(\"x\", 3) }", "Order { ..order, total: 3 }"),
+            ("record P { x: Int, y: Int }\npure f(p: P) -> P { { ...p, x: 3 } }", "Order { ..order, total: 3 }"),
+            ("record P { x: Int, y: Int }\npure f() -> P { let p = { x: 3, y: 4 }\n p }", "Order { id: id"),
+            (
+                "record P { x: Int, y: Int }\npure f(p: P) -> P { var q = p\n q.x = 3\n q }",
+                "q = Order { ..q, x: value }",
+            ),
             ("pure f(a: Int, b: Int) -> Int { a.min(b) }", "min(a, b)"),
             ("struct Order { total: Int }", "record Order"),
             ("trait Priced { }", "interface Priced"),

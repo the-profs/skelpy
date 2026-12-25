@@ -89,8 +89,8 @@ fn fields_said(shape: &Shape, out: &mut Vec<(String, Vec<String>)>) {
     }
 }
 
-fn takes(shape: &Shape, said: &[(String, Vec<String>)]) -> Takes {
-    let of = |shape: &Shape| takes(shape, said);
+fn takes(prog: &Program, shape: &Shape, said: &[(String, Vec<String>)]) -> Takes {
+    let of = |shape: &Shape| takes(prog, shape, said);
     let built = |built: Built, parts: Vec<Takes>| Takes::Built(built, parts);
     match &shape.kind {
         ShapeKind::Any | ShapeKind::Name(_) => Takes::Any,
@@ -98,7 +98,12 @@ fn takes(shape: &Shape, said: &[(String, Vec<String>)]) -> Takes {
         ShapeKind::Some(one) => built(Built::Some, vec![of(one)]),
         ShapeKind::Ok(one) => built(Built::Ok, vec![of(one)]),
         ShapeKind::Err(one) => built(Built::Err, vec![of(one)]),
-        ShapeKind::Tag(tag, held) => built(Built::Tag(tag.clone(), held.len()), held.iter().map(of).collect()),
+        // A tag alone takes it whatever it holds.
+        ShapeKind::Tag(tag, held) => {
+            let holds = prog.tag(tag).map_or(0, |tag| tag.holds.len());
+            let parts = if held.is_empty() { vec![Takes::Any; holds] } else { held.iter().map(of).collect() };
+            built(Built::Tag(tag.clone(), parts.len()), parts)
+        }
         ShapeKind::Value(value) => match &value.kind {
             ExprKind::Bool(held) => built(Built::Bool(*held), Vec::new()),
             _ => built(Built::Value(value_said(value)), Vec::new()),
@@ -252,8 +257,8 @@ fn shown(takes: &Takes) -> String {
 
 /// What the kinds of a program are made of, as the checker reads them.
 pub(super) trait Kinds {
-    /// The kind of a field of a record; none when it has no such field.
-    fn field(&mut self, of: &Named, name: &str) -> Option<Ty>;
+    /// The kind of a field of a record; when it has no such field, the one that may be meant, as a help.
+    fn field(&mut self, of: &Named, name: &str) -> Result<Ty, Option<String>>;
     /// The kinds a tag holds, in the use of its enum that `of` is when it is known; none when no enum has it.
     fn held(&mut self, tag: &str, of: Option<&Named>) -> Option<Vec<Ty>>;
 }
@@ -283,7 +288,7 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, kinds: &mut dyn Kinds) -> Option<Wro
         TyKind::Result(..) => Some(format!("ok({written})")),
         _ => None,
     };
-    let other = || wrong(format!("{written} is not a case of {}", show(of)), inside());
+    let other = || wrong(format!("{written} is not a shape of {}", show(of)), inside());
     match (&shape.kind, &of.kind) {
         // The condition the case is written as says a tag of another enum.
         (ShapeKind::Any | ShapeKind::Name(_), _) | (ShapeKind::None, TyKind::Opt(_)) => None,
@@ -292,7 +297,7 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, kinds: &mut dyn Kinds) -> Option<Wro
             let of = if let TyKind::Tag(of) = &of.kind { of.as_ref() } else { None };
             // One that no enum has is said by the cases of the whole `match`.
             let held = kinds.held(tag, of)?;
-            if let Some((reason, help)) = miscounted(tag, parts.len(), held.len()) {
+            if let Some((reason, help)) = miscounted(tag, parts.len(), held.len()).filter(|_| !parts.is_empty()) {
                 return wrong(reason, Some(help));
             }
             parts.iter().zip(&held).find_map(|(one, kind)| unfit(one, kind, kinds))
@@ -325,8 +330,8 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, kinds: &mut dyn Kinds) -> Option<Wro
         }
         (ShapeKind::Record(name, fields), TyKind::Rec(rec)) if *name == rec.name => {
             fields.iter().find_map(|(said, one)| match kinds.field(rec, said) {
-                Some(kind) => unfit(one, &kind, kinds),
-                None => Some((Some(one.span.clone()), format!("{name} has no field {said}"), None)),
+                Ok(kind) => unfit(one, &kind, kinds),
+                Err(help) => Some((Some(one.span.clone()), format!("{name} has no field {said}"), help)),
             })
         }
         _ => other(),
@@ -358,7 +363,7 @@ pub(super) fn wrong_cases(prog: &Program, of: &Ty, cases: &[Case]) -> Vec<Wrong>
             _ => vec![&case.shape],
         };
         for shape in each {
-            let row = vec![takes(shape, &said)];
+            let row = vec![takes(prog, shape, &said)];
             if let Some((at, tag)) = no_tag(prog, shape) {
                 // The condition of a case after one that takes anything is not kept, so its tags are read here.
                 let mistake = super::expr::unknown_tag(prog, at, tag);

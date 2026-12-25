@@ -1,0 +1,35 @@
+// The enum Status went to another module, and one that stays has a tag of its name in the log.
+import kinds { Status }
+
+export enum Door { Open, Shut }
+
+export record Paid {
+  id: Id
+  by: Text
+}
+
+export record Order {
+  id: Id
+  status: Status
+}
+
+export shared orders: List[Order] = []
+export shared payers: List[Paid] = []
+export shared door: Door = Door.Open
+
+export effect add(status: Status) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, status: status }
+}
+
+export effect paid() -> Int locks orders {
+  allow anyone
+  count(orders) { o in o.status is Status.Paid(_) }
+}
+
+export effect shut(to: Door, by: Text) {
+  allow anyone
+  door <- to
+  payers[caller] <- Paid { id: caller, by: by }
+}

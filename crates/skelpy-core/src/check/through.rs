@@ -196,7 +196,7 @@ pub(super) fn read<'e, R: Reads<'e>>(by: &mut R, lines: &'e [Stmt], known: &mut 
                     _ => {}
                 }
             }
-            StmtKind::Each { item, list, body } => {
+            StmtKind::Each { item, list, body, .. } => {
                 let from = by.value(list, known);
                 by.through(|through| through.turns(line, from.clone()));
                 let mut inner = known.clone();

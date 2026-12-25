@@ -160,11 +160,6 @@ fn a_mistake_of_a_tag_that_holds_says_what_to_write() {
             "Rect(_, _)",
         ),
         (
-            "pure f(s: Shape) -> Int { match s { Circle -> 1, _ -> 0 } }",
-            "Circle holds one value, and this says none",
-            "Circle(_)",
-        ),
-        (
             "pure f(s: Shape) -> Int { match s { Dot(x) -> 1, _ -> 0 } }",
             "Dot holds nothing, and is written alone",
             "Dot",
@@ -176,11 +171,7 @@ fn a_mistake_of_a_tag_that_holds_says_what_to_write() {
         ("pure f(s: Shape) -> Bool { s is Rect(w) }", "Rect holds 2 values, and this says 1", "is Rect(_, _)"),
         ("pure f(s: Shape) -> Bool { s is Rect(w, w) }", "w is named twice", ""),
         ("pure f(n: Int) -> Bool { n is Circle(r) }", "Int is not a tag", ""),
-        (
-            "pure f(s: Shape) -> Bool { s is Circle(Dot) }",
-            "Dot is already a tag, and a held value of that name would hide it",
-            "use another name for the held value",
-        ),
+        ("pure f(s: Shape) -> Bool { s is Circle(Dot) }", "Dot is not a shape of Float", ""),
         ("pure f(s: Shape, t: Shape) -> Bool { s < t }", "cannot order Shape and Shape", ""),
         (
             "pure f(s: Shape) -> Text { \"it is {s}\" }",

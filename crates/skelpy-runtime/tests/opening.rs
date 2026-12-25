@@ -218,7 +218,11 @@ fn a_record_changed_again_at_the_same_version_is_told_once_an_event_of_it_is_wri
     done(&mut opened(&city, &log).expect("a step"), "add", vec![Value::Int(2)]);
     assert_eq!(root().field("version"), Some(&Value::Int(2)));
     let why = opened(&tax, &log).err().expect("refused");
-    assert!(why.contains("schema header does not match: Item"), "{why}");
+    assert!(why.contains("write migrate Item 2 -> 3 { tax: ... }"), "{why}");
+    assert!(
+        why.contains("schema header does not match: migrate Item 1 -> 2 is not the one that made the rows"),
+        "{why}"
+    );
     let world = opened(&city, &log).expect("it opens as it was written");
     assert_eq!(world.read("items").map(|items| items.items().len()), Some(2));
     let _ = std::fs::remove_dir_all(&base);

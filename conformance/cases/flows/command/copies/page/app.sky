@@ -1,0 +1,9 @@
+export record Draft { title: Text, seats: Int, note: Option[Text], done: Bool }
+export record Room { id: Id, title: Text, seats: Int }
+shared rooms: List[Room] = []
+export pure blank() -> Draft { Draft { title: "", seats: 1, note: none, done: false } }
+effect open_room(title: Text, seats: Int) {
+  allow anyone
+  let id = Id.new()
+  rooms[id] <- Room { id: id, title: title, seats: seats }
+}

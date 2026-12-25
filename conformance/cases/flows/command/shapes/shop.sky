@@ -1,0 +1,18 @@
+export enum State {
+  Open
+  Paid
+  Sent(Text)
+  Late(Int, Option[Text])
+}
+
+export record Order {
+  id: Id
+  owner: Id
+  total: Int
+  state: State
+}
+
+export record Page[T] {
+  rows: List[T]
+  next: Option[Int]
+}

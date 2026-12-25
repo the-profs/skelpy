@@ -38,7 +38,7 @@ fn slow_service() -> (String, Arc<AtomicUsize>) {
 
 fn world(address: &str) -> World {
     let source = format!(
-        "secret svc = http(\"{address}\", env(\"PATH\")) keeps nothing\nshared count = 0\n\neffect slow() -> Text {{\n  allow anyone\n  svc.get(\"/slow\")\n}}\n\neffect kick() {{\n  allow anyone\n  after 0.ms ping()\n}}\n\neffect ping() -> Text {{\n  allow caller == clock\n  svc.get(\"/job\")\n}}\n\neffect quick() {{\n  allow anyone\n  count <- count + 1\n}}\n"
+        "secret svc = http(\"{address}\", env(\"PATH\")) keeps nothing\nshared count = 0\n\neffect slow(svc: secret) -> Text {{\n  allow anyone\n  svc.get(\"/slow\")\n}}\n\neffect kick() {{\n  allow anyone\n  after 0.ms ping()\n}}\n\neffect ping(svc: secret) -> Text {{\n  allow caller == clock\n  svc.get(\"/job\")\n}}\n\neffect quick() {{\n  allow anyone\n  count <- count + 1\n}}\n"
     );
     let source = skelpy_core::syntax::lexer::read_source(&source);
     let tree = skelpy_runtime::disk::DiskTree::new(std::env::temp_dir());
@@ -152,7 +152,7 @@ fn a_job_of_the_clock_that_waits_for_a_service_holds_no_call() {
 // A program whose effect asks the service at an address and then writes what it answered.
 fn asking(address: &str) -> std::sync::Arc<skelpy_core::check::program::Program> {
     let source = format!(
-        "secret svc = http(\"{address}\", env(\"PATH\")) keeps nothing\nshared count = 0\nshared last = \"\"\n\neffect fetch() {{\n  allow anyone\n  let said = svc.get(\"/slow\")\n  last <- said\n  count <- count + 10\n}}\n\neffect quick() {{\n  allow anyone\n  count <- count + 1\n}}\n"
+        "secret svc = http(\"{address}\", env(\"PATH\")) keeps nothing\nshared count = 0\nshared last = \"\"\n\neffect fetch(svc: secret) {{\n  allow anyone\n  let said = svc.get(\"/slow\")\n  last <- said\n  count <- count + 10\n}}\n\neffect quick() {{\n  allow anyone\n  count <- count + 1\n}}\n"
     );
     let source = skelpy_core::syntax::lexer::read_source(&source);
     let tree = skelpy_runtime::disk::DiskTree::new(std::env::temp_dir());
@@ -237,7 +237,7 @@ fn paying(address: &str, each: i64) -> Arc<skelpy_core::check::program::Program>
 shared count = 0
 shared jobs = 0
 
-effect fetch() -> Text {{
+effect fetch(svc: secret) -> Text {{
   allow anyone
   let said = svc.get(\"/fetch\")
   count <- count + {each}
@@ -249,7 +249,7 @@ effect kick() {{
   after 0.ms ping()
 }}
 
-effect ping() {{
+effect ping(svc: secret) {{
   allow caller == clock
   let said = svc.get(\"/job\")
   jobs <- jobs + said.length()

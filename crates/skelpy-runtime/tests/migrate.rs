@@ -55,6 +55,37 @@ fn a_row_goes_through_each_step_with_the_fields_the_first_says_it_reads() {
 }
 
 #[test]
+fn a_step_that_says_only_what_changed_brings_the_rows_that_one_with_every_field_does() {
+    const SHARED: &str = "\n\nshared orders: List[Order] = []\n\neffect place(price: Int) {\n  allow anyone\n  orders[caller] <- Order { id: caller, total: price eur, state: Open }\n}\n";
+    const ORDER: &str =
+        "enum State { Open Paid }\n\nrecord Order {\n  id: Id\n  total: Money[eur]\n  state: State\n}\n\n";
+    let path = written("changed");
+    let short = format!(
+        "{ORDER}migrate Order 1 -> 2 (price: Int) {{ state: Paid }}\nmigrate Order 2 -> 3 {{ total: price eur }}{SHARED}"
+    );
+    let long = format!(
+        "{ORDER}migrate Order 1 -> 2 (id: Id, price: Int) {{\n  Order {{ id: id, price: price, state: Paid }}\n}}\n\nmigrate Order 2 -> 3 {{\n  Order {{ id: id, total: price eur, state: state }}\n}}{SHARED}"
+    );
+    // Each opens the log that the other wrote in.
+    for (text, caller, rows) in [(&short, "bea", 2), (&long, "carl", 3), (&short, "dora", 4)] {
+        let mut world = opened(text, &path).expect("the log opens");
+        world.logs.echo = false;
+        assert_eq!(one_order(&world).field("state"), Some(&Value::Tag("Paid".into())));
+        assert_eq!(one_order(&world).field("total").map(Value::show).as_deref(), Some("EUR 0.05"));
+        world.session(caller, None);
+        assert!(world.call("place", caller, vec![Value::Int(7)], None).ok());
+        assert_eq!(world.read("orders").expect("orders").items().len(), rows);
+    }
+    // One that says something else of the rows is not the step that made them.
+    let other = short.replace("state: Paid }", "state: Open }");
+    let why = opened(&other, &path).err().expect("refused").join("\n");
+    assert!(
+        why.contains("migrate Order 1 -> 2 is not the one that made the rows of the log; put it back as it was"),
+        "{why}"
+    );
+}
+
+#[test]
 fn a_step_that_reads_a_field_as_another_kind_than_the_log_holds_is_refused_when_the_log_opens() {
     let path = written("kind");
     let next = "record Order {\n  id: Id\n  label: Text\n}\n\nmigrate Order 1 -> 2 (id: Id, price: Text) {\n  Order { id: id, label: price }\n}\n\nshared orders: List[Order] = []\n";
@@ -73,7 +104,7 @@ fn a_record_changed_without_a_step_is_told_the_step_with_what_the_log_holds() {
     let path = written("missing");
     let next = "record Order {\n  id: Id\n  total: Money[eur]\n}\n\nshared orders: List[Order] = []\n";
     let why = opened(next, &path).err().expect("refused").join("\n");
-    assert!(why.contains("write migrate Order 1 -> 2 (id: Id, price: Int) { Order { ... } }"), "{why}");
+    assert!(why.contains("write migrate Order 1 -> 2 (price: Int) { total: ... }"), "{why}");
 }
 
 #[test]
@@ -230,6 +261,34 @@ fn a_value_of_a_persons_is_still_theirs_past_the_steps_of_a_migration() {
     assert!(operator.ok(), "{operator:?}");
     let row = world.read("people").expect("people").items().first().cloned().expect("a row");
     assert_eq!(row.field("alias"), Some(&Value::Forgotten));
+    drop(world);
+    assert!(!on_disk(path.parent().expect("a folder"), "starling"));
+}
+
+#[test]
+fn a_value_of_a_persons_that_a_step_leaves_as_it_was_is_still_theirs() {
+    let path = joined("left");
+    let held = |world: &World| {
+        let row = world.read("people").expect("people").items().first().cloned().expect("a row");
+        (row.field("nick").cloned().expect("a nick"), row.field("id").cloned().expect("an id"))
+    };
+    let world = World::open(&compiled(PEOPLE), &path, Ids::Seeded(3)).expect("it opens");
+    let before = held(&world);
+    drop(world);
+    let next = PEOPLE
+        .replace(
+            "  visits: Int\n}\n",
+            "  visits: Int\n  level: Int\n}\n\nmigrate Person 1 -> 2 { level: visits + 1 }\n",
+        )
+        .replace("visits: 1 }", "visits: 1, level: 1 }");
+    let mut world = opened(&next, &path).expect("the log opens");
+    world.logs.echo = false;
+    assert_eq!(held(&world), before);
+    let Value::Personal(theirs) = &before.0 else { panic!("a value of anna's") };
+    assert_eq!((&theirs.value, &theirs.subject, theirs.until.is_some()), (&Value::text("starling"), &before.1, true));
+    let operator = world.operator_call("forget", vec![before.1.clone()], None, None, None);
+    assert!(operator.ok(), "{operator:?}");
+    assert_eq!(held(&world).0, Value::Forgotten);
     drop(world);
     assert!(!on_disk(path.parent().expect("a folder"), "starling"));
 }

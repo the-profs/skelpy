@@ -1,0 +1,14 @@
+about = "a word that only a form of the language uses is a name everywhere else, and a field has any word for a name, in a record, a view, a message, a flow, a case, a literal, and a screen; a word of the language where a name goes says so, and an item where a value or a name goes is said there"
+
+[[step]]
+run = ["check", "."]
+stdout = "app.sky: ok (1 screen, 3 effects)\nnote: names.sky is no part of the program: no file imports it\n"
+
+[[step]]
+run = ["test", "."]
+stdout = "app.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["check", "names.sky"]
+exit = 1
+stderr = "error: let is a word of the language, and not a name\n --> names.sky:2:8\n  |\n2 | shared let = 0\n  |        ^^^\n  = help: choose another name: the words of the language are listed in the reference, under Keywords\n  = see: skelpy explain keyword\n\nerror: some is a word of the language, and not a name\n --> names.sky:9:6\n  |\n9 | pure some(x: Int) -> Int { x }\n  |      ^^^^\n  = help: choose another name: the words of the language are listed in the reference, under Keywords\n  = see: skelpy explain keyword\n\nerror: while is a word of the language, and not a name\n  --> names.sky:11:8\n   |\n11 | pure f(while: Int) -> Int {\n   |        ^^^^^\n   = help: choose another name: the words of the language are listed in the reference, under Keywords\n   = see: skelpy explain keyword\n\nerror: is is a word of the language, and not a name\n  --> names.sky:16:11\n   |\n16 | enum Is { is, Not }\n   |           ^^\n   = help: choose another name: the words of the language are listed in the reference, under Keywords\n   = see: skelpy explain keyword\n\nerror: match is a word of the language, and not a name\n  --> names.sky:20:12\n   |\n20 |     Line { match } -> 1\n   |            ^^^^^\n   = help: name what the field holds, match: found\n   = see: skelpy explain keyword\n\nerror: expected an expression, found }\n  --> names.sky:25:1\n   |\n25 | }\n   | ^\n   = see: skelpy explain syntax\n\nerror: expected an expression, found record\n  --> names.sky:29:1\n   |\n29 | record Order {\n   | ^^^^^^\n   = see: skelpy explain syntax\n\nerror: expected a name, found test\n  --> names.sky:34:1\n   |\n34 | test \"a\" {\n   | ^^^^\n   = see: skelpy explain syntax\n\nerror: expected a name, found view\n  --> names.sky:38:1\n   |\n38 | view Row(Line) {\n   | ^^^^\n   = see: skelpy explain syntax\n\n9 errors\n"

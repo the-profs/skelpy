@@ -17,14 +17,14 @@ shared answers: List[Answer] = []
 shared found = 0
 shared asked = 0
 
-effect ask_help(personal question of caller: Text) for support {
+effect ask_help(helper: secret, personal question of caller: Text) for support {
   allow anyone
   let said = helper.ask("Answer briefly: {question}") for support
   answers[caller] <- Answer { id: caller, text: said }
   asked <- asked + 1
 }
 
-effect count_products() {
+effect count_products(shop: secret) {
   allow anyone
   let rows = shop.query[Product]("select id, name from products")
   found <- count(rows) { r in true }

@@ -650,7 +650,7 @@ impl Compiled {
                     args: args.iter().map(|arg| self.ex(arg, scope)).collect(),
                     in_: in_.as_ref().map(|expr| self.ex(expr, scope)),
                 },
-                StmtKind::For { item, list, limit, body } => {
+                StmtKind::For { item, list, limit, body, .. } => {
                     let list_ex = self.ex(list, scope);
                     let mark = scope.names.len();
                     let slot = scope.fresh(item);

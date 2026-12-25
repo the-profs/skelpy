@@ -33,7 +33,7 @@ effect answered(who: Id, personal text of who: Text) for support {
   answers[who] <- Answer { id: who, owner: who, text: text }
 }
 
-effect ask_help(personal question of caller: Text) for support {
+effect ask_help(helper: secret, personal question of caller: Text) for support {
   allow anyone
   let said = helper.ask(brief(question)) for nope
   after 0.ms answered(caller, said)

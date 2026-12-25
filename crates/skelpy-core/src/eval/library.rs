@@ -546,9 +546,6 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
         | (Value::Int(n), Value::Money { amount, currency }, Bin::Mul) => {
             return Ok(Value::Money { amount: checked(amount.checked_mul(*n), text)?, currency: *currency });
         }
-        (Value::Money { .. }, _, Bin::Div | Bin::Rem) | (_, Value::Money { .. }, Bin::Div | Bin::Rem) => {
-            return Err(Stop::said("money cannot be divided"));
-        }
         (Value::Time(_) | Value::Duration(_) | Value::Date(_) | Value::Zoned(_) | Value::Text(_), _, op)
             if op.order(Ordering::Equal).is_some() =>
         {
@@ -685,6 +682,7 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<V
             let amount = rate.and_then(|rate| rate.of_amount(*amount, over, rounding));
             Some(Value::Money { amount: checked(amount, name)?, currency: *currency })
         }
+        (Value::Money { amount, currency }, Lib::Divide) => divided(*amount, *currency, args)?,
         (Value::Money { amount, currency }, Lib::Split) => match int(0) {
             Some(n) => Some(split(*amount, *currency, n)?),
             None => None,
@@ -705,6 +703,51 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<V
     Ok(made)
 }
 
+// The digits after the point a method is given; none when it is not given a number.
+fn places_at(args: &[Value], at: usize) -> Result<Option<u32>, Stop> {
+    let Some(Value::Int(n)) = args.get(at) else { return Ok(None) };
+    match u32::try_from(*n) {
+        Ok(n) if n <= DIGITS => Ok(Some(n)),
+        _ => Err(Stop::said(format!("a number has 0 to {DIGITS} digits after its point, and not {n}"))),
+    }
+}
+
+// How a method is told to round.
+fn rounding_at(args: &[Value], at: usize) -> Option<Rounding> {
+    match args.get(at) {
+        Some(Value::Text(text)) => Rounding::of(text),
+        _ => None,
+    }
+}
+
+// An amount divided: by another of its currency, how many times that goes in it, with as many digits after the point as
+// it says, and by a number, an amount.
+fn divided(amount: i64, currency: Currency, args: &[Value]) -> Result<Option<Value>, Stop> {
+    let zero = || Stop::said("division by zero");
+    let whole = |n: i64| Decimal::of_parts(i128::from(n), 0);
+    if let Some(Value::Money { amount: by, currency: other }) = args.first() {
+        let (Some(places), Some(rounding), true) = (places_at(args, 1)?, rounding_at(args, 2), *other == currency)
+        else {
+            return Ok(None);
+        };
+        if *by == 0 {
+            return Err(zero());
+        }
+        let made = whole(amount).zip(whole(*by)).and_then(|(amount, by)| amount.divide(&by, places, rounding));
+        return held(made.map(Value::Decimal), "divide", Number::Decimal).map(Some);
+    }
+    let by = match args.first() {
+        Some(Value::Decimal(by)) => Some(*by),
+        Some(Value::Int(by)) => whole(*by),
+        _ => None,
+    };
+    let (Some(by), Some(rounding)) = (by, rounding_at(args, 1)) else { return Ok(None) };
+    if by == Decimal::ZERO {
+        return Err(zero());
+    }
+    Ok(Some(Value::Money { amount: checked(by.into_amount(amount, rounding), "divide")?, currency }))
+}
+
 // A method of the library asked of a number.
 fn number_library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<Value>, Stop> {
     let Some(kind) = Number::of_value(recv) else { return Ok(None) };
@@ -712,17 +755,7 @@ fn number_library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<Value
         Some(Value::Int(n)) => Some(*n),
         _ => None,
     };
-    let places = |at: usize| {
-        let Some(n) = int(at) else { return Ok(None) };
-        match u32::try_from(n) {
-            Ok(n) if n <= DIGITS => Ok(Some(n)),
-            _ => Err(Stop::said(format!("a number has 0 to {DIGITS} digits after its point, and not {n}"))),
-        }
-    };
-    let rounding = |at: usize| match args.get(at) {
-        Some(Value::Text(text)) => Rounding::of(text),
-        _ => None,
-    };
+    let (places, rounding) = (|at| places_at(args, at), |at| rounding_at(args, at));
     let result = match (recv, lib) {
         (Value::Float(n), Lib::Abs) => Float::of(n.get().abs()).map(Value::Float),
         (Value::Float(n), Lib::Round) => Float::of(n.get().round_ties_even()).map(Value::Float),

@@ -262,7 +262,7 @@ fn a_service_is_sent_a_payment_once_though_a_new_version_takes_over_meanwhile() 
         "secret bank = http(\"http://127.0.0.1:{at}\", env(\"BANK_KEY\")) keeps nothing
 shared paid = 0
 
-effect pay(cents: Int) -> Int {{
+effect pay(bank: secret, cents: Int) -> Int {{
   allow caller == operator
   let said = bank.post(\"/payments\", cents)
   paid <- paid + cents
@@ -331,7 +331,7 @@ fn a_program_saved_while_a_new_version_waits_does_not_end_it() {
         "secret bank = http(\"http://127.0.0.1:{at}\", env(\"BANK_KEY\")) keeps nothing
 shared paid = 0
 
-effect pay(cents: Int) -> Int {{
+effect pay(bank: secret, cents: Int) -> Int {{
   allow caller == operator
   let said = bank.post(\"/payments\", cents)
   paid <- paid + cents

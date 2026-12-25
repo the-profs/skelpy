@@ -33,7 +33,7 @@ effect answered(who: Id, personal text of who: Text) for support {
   answers[who] <- Answer { id: who, owner: who, text: text }
 }
 
-effect both(personal question of caller: Text) for support {
+effect both(helper: secret, personal question of caller: Text) for support {
   allow anyone
   let said = helper.ask(question) for support
   answers[caller] <- Answer { id: caller, owner: caller, text: question }

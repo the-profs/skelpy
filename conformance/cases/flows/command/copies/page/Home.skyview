@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import app { blank, Draft }
+  allow anyone
+  local draft = Draft { ..blank(), seats: 2 }
+</skelpy>
+
+<template>
+  <main>
+    <p id="s">{draft.title}/{draft.seats}/{draft.done}</p>
+    <button @click="draft = Draft { ..draft, seats: draft.seats + 1 }">more</button>
+    <button @click="draft = Draft { ..draft, title: 'Hall', done: true }">name</button>
+  </main>
+</template>

@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 // A program that asks a model, which in a test answers the prompt it was asked, and then writes: with a person's
 // question, with a topic that is no one's, and with nothing asked.
-const HELP: &str = "purpose support \"Answering a person's questions\"\n\nrecord Answer {\n  id: Id\n  personal text of id: Text for support\n}\n\nsecret helper = model(\"memory://helper\") keeps nothing\n\nshared answers: List[Answer] = []\nshared asked = 0\nshared last = \"\"\n\neffect ask_help(personal question of caller: Text) for support {\n  allow anyone\n  let said = helper.ask(\"Answer briefly: {question}\") for support\n  answers[caller] <- Answer { id: caller, text: said }\n  asked <- asked + 1\n}\n\neffect look_up(topic: Text) {\n  allow anyone\n  let said = helper.ask(\"Tell me about {topic}\")\n  last <- said\n  asked <- asked + 1\n}\n\neffect count() {\n  allow anyone\n  asked <- asked + 1\n}\n\neffect forget_me() {\n  allow anyone\n  forget caller\n}\n";
+const HELP: &str = "purpose support \"Answering a person's questions\"\n\nrecord Answer {\n  id: Id\n  personal text of id: Text for support\n}\n\nsecret helper = model(\"memory://helper\") keeps nothing\n\nshared answers: List[Answer] = []\nshared asked = 0\nshared last = \"\"\n\neffect ask_help(helper: secret, personal question of caller: Text) for support {\n  allow anyone\n  let said = helper.ask(\"Answer briefly: {question}\") for support\n  answers[caller] <- Answer { id: caller, text: said }\n  asked <- asked + 1\n}\n\neffect look_up(helper: secret, topic: Text) {\n  allow anyone\n  let said = helper.ask(\"Tell me about {topic}\")\n  last <- said\n  asked <- asked + 1\n}\n\neffect count() {\n  allow anyone\n  asked <- asked + 1\n}\n\neffect forget_me() {\n  allow anyone\n  forget caller\n}\n";
 
 fn resolved(text: &str) -> Result<Program, String> {
     let source = skelpy_core::syntax::lexer::read_source(text);
@@ -120,7 +120,7 @@ fn the_answer_to_a_person_s_question_is_kept_only_where_the_program_files_it_und
 
 #[test]
 fn an_effect_that_asks_after_it_writes_does_not_compile() {
-    let late = "secret helper = model(\"memory://helper\") keeps nothing\n\nshared asked = 0\nshared last = \"\"\n\neffect ask_late(topic: Text) {\n  allow anyone\n  asked <- asked + 1\n  let said = helper.ask(\"Tell me about {topic}\")\n  last <- said\n}\n";
+    let late = "secret helper = model(\"memory://helper\") keeps nothing\n\nshared asked = 0\nshared last = \"\"\n\neffect ask_late(helper: secret, topic: Text) {\n  allow anyone\n  asked <- asked + 1\n  let said = helper.ask(\"Tell me about {topic}\")\n  last <- said\n}\n";
     let why = resolved(late).expect_err("refused");
     assert!(
         why.contains("effect ask_late asks helper after it writes, and the wait comes before the transaction"),

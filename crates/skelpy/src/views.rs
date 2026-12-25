@@ -5,14 +5,14 @@
 //! screens and components, export what the views read of them, and the program becomes a folder with a `sky.json`.
 //! What a view cannot say as the nodes did is said in `notes`, by its place, and not left out in silence.
 
-use skelpy_core::check::modules::Unit;
+use skelpy_core::check::modules::{Unit, tags_alone};
 use skelpy_core::check::names::declared_name;
-use skelpy_core::check::walk::children;
+use skelpy_core::check::walk::{children, shapes};
 use skelpy_core::package::Tree;
 use skelpy_core::package::read::read_units;
 use skelpy_core::syntax::ast::{
-    Action, Expr, ExprKind, Item, ItemKind, Look, OldInput, OldUi, OldUiKind, Param, Part, Pattern, SType, Stmt,
-    StmtKind,
+    Action, Expr, ExprKind, Item, ItemKind, Look, OldInput, OldUi, OldUiKind, Param, Part, Pattern, SType, Shape,
+    ShapeKind, Stmt, StmtKind,
 };
 use skelpy_core::syntax::show::{show_expr, show_param, show_said};
 use skelpy_core::text::order;
@@ -257,21 +257,12 @@ fn left_import(item: &Item, items: &[Item], lines: &[String], cut: &[(usize, usi
         let short = alias.clone().unwrap_or_else(|| own_name(from).to_string());
         return if words.contains(&short) { Left::Stays } else { Left::Goes };
     };
-    let tags = |name: &str| -> Vec<String> {
-        units
-            .iter()
-            .find(|unit| unit.path == *from)
-            .and_then(|unit| {
-                unit.items.iter().find_map(|one| match &one.kind {
-                    ItemKind::Enum(e) if e.name == name => Some(e.names().map(str::to_string).collect()),
-                    _ => None,
-                })
-            })
-            .unwrap_or_default()
-    };
+    let tags = units.iter().find(|unit| unit.path == *from).map(|unit| tags_alone(&unit.items)).unwrap_or_default();
     let used: Vec<_> = names
         .iter()
-        .filter(|wanted| words.contains(&wanted.as_) || tags(&wanted.name).iter().any(|tag| words.contains(tag)))
+        .filter(|wanted| {
+            words.contains(&wanted.as_) || tags.iter().any(|(tag, of)| **of == wanted.name && words.contains(*tag))
+        })
         .collect();
     if used.len() == names.len() {
         return Left::Stays;
@@ -628,9 +619,19 @@ impl<'a> Writer<'a> {
             | ExprKind::Is { pattern: Pattern::Tag(name, _), .. } => self.uses(name),
             _ => {}
         }
+        for shape in shapes(e) {
+            self.shape(shape);
+        }
         for child in children(e) {
             self.names(child);
         }
+    }
+
+    fn shape(&mut self, shape: &Shape) {
+        if let ShapeKind::Tag(name, _) | ShapeKind::Record(name, _) = &shape.kind {
+            self.uses(name);
+        }
+        shape.parts().into_iter().for_each(|part| self.shape(part));
     }
 
     fn ty(&mut self, ty: &SType) {

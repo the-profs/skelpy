@@ -10,10 +10,10 @@ use super::ast::{
 };
 use super::ast::{FUNCTION, NO_NAME, SELF, Signature, TUPLE};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read_source};
-use super::show::{held_name, quoted, show_expr, show_kind, show_shape, show_type};
+use super::show::{held_name, is_held, quoted, show_asked_shape, show_expr, show_kind, show_shape, show_type};
 use crate::check::walk::{children, children_mut, inner_blocks, inner_blocks_mut, stmt_exprs, stmt_exprs_mut};
 use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
-use crate::text::own_name;
+use crate::text::{own_name, starts_upper};
 use crate::value::Value;
 use crate::value::number::Number;
 use crate::value::time::{UNITS, unit_ms};
@@ -26,7 +26,7 @@ pub const AGGREGATES: &[&str] = &["fold", "map", "sum", "count", "mean", "first"
 
 /// Three small letters after an amount are its currency, `5 eur`, but for the words that may follow a value in a
 /// form: `shared n = 0 was old_n`, and `after 0.ms remind() in org key k`.
-pub const NOT_CURRENCIES: &[&str] = &["was", "key"];
+pub const NOT_CURRENCIES: &[&str] = &["was", "key", "use"];
 
 /// What a package gives a program: kinds that are named and stand on their own.
 pub const EXPORTABLE: &[&str] = &["record", "enum", "interface", "view", "message", "pure", "effect", "component"];
@@ -60,6 +60,34 @@ const EFFECT_LINES: &[&str] =
 
 /// How deep a program may nest: an expression in another, a block in another.
 const MAX_DEPTH: u32 = 200;
+
+// The words an item starts with, which are names everywhere else.
+const ITEM_WORDS: &[&str] = &[
+    "shared",
+    "replica",
+    "record",
+    "view",
+    "message",
+    "pure",
+    "effect",
+    "screen",
+    "flow",
+    "enum",
+    "migrate",
+    "every",
+    "secret",
+    "gate",
+    "component",
+    "use",
+    "test",
+    "export",
+    "import",
+    "interface",
+    "implement",
+    "purpose",
+    "relation",
+    "tenant",
+];
 
 /// The items of a `.sky` file.
 ///
@@ -227,10 +255,6 @@ fn fail_help<T>(span: &Span, reason: impl Into<String>, help: impl Into<String>)
     Err(CompileError::new(span.clone(), reason).help(help))
 }
 
-fn starts_upper(s: &str) -> bool {
-    s.starts_with(|c: char| c.is_ascii_uppercase())
-}
-
 fn three_letters(s: &str) -> bool {
     s.len() == 3 && s.bytes().all(|b| b.is_ascii_lowercase())
 }
@@ -281,9 +305,9 @@ fn written_whole(part: &Expr) -> String {
             if matches!(a.kind, ExprKind::Name(_)) && !name.starts_with(|c: char| c.is_ascii_digit()) =>
         {
             let of = show_expr(a);
-            format!("{of} = Order {{ id: {of}.id, {name}: value }}, with each field of its record")
+            format!("{of} = Order {{ ..{of}, {name}: value }}, with the name of its record")
         }
-        _ => "order = Order { id: order.id, total: 3 }, or pairs = pairs.with(key, value)".to_string(),
+        _ => "order = Order { ..order, total: 3 }, or pairs = pairs.with(key, value)".to_string(),
     }
 }
 
@@ -302,23 +326,56 @@ fn is_one_value(lines: &[Stmt]) -> bool {
     matches!(lines, [Stmt { kind: StmtKind::Result(_), .. }])
 }
 
-// The names between the parentheses of `(k, v)`, each with where it is; none in a place that is given none, `_`, or whose
-// name is another's.
-type PartName = (Span, Option<String>);
+// A name of a shape, `total` of `(id, Order { total })`, with where it is and the steps to it from the whole.
+#[derive(Clone)]
+struct PartName {
+    at: Span,
+    steps: Vec<String>,
+    name: String,
+}
+
 type Parts = Vec<PartName>;
 
-// The names between parentheses of `(k, v) in body`, made in the body the places of the tuple they name.
+// What names an item: its name, or the shape that names what it holds, with the names it gives. The whole is then under
+// the text of the shape, which no name of a program is.
+struct Binder {
+    name: String,
+    shape: Option<Box<ast::Shape>>,
+    parts: Parts,
+}
+
+// The names a shape gives, in their order, each by the steps to it.
+fn parts_of(shape: &ast::Shape, steps: &mut Vec<String>, out: &mut Parts) {
+    let mut inside = |step: String, part: &ast::Shape| {
+        steps.push(step);
+        parts_of(part, steps, out);
+        steps.pop();
+    };
+    match &shape.kind {
+        ast::ShapeKind::Tuple(all) => all.iter().enumerate().for_each(|(n, part)| inside(n.to_string(), part)),
+        ast::ShapeKind::Record(_, fields) => fields.iter().for_each(|(field, part)| inside(field.clone(), part)),
+        ast::ShapeKind::Name(name) => {
+            out.push(PartName { at: shape.span.clone(), steps: steps.clone(), name: name.clone() });
+        }
+        _ => {}
+    }
+}
+
+// The names of a shape, of `(k, v) in body`, made in the body the places of the whole that they name.
 fn unpack(e: &mut Expr, whole: &str, names: &[PartName]) -> Result<()> {
-    let place = |name: &str| names.iter().position(|(_, one)| one.as_deref() == Some(name));
+    if names.is_empty() {
+        return Ok(());
+    }
+    let part = |name: &str| names.iter().find(|one| one.name == name);
     match &mut e.kind {
         ExprKind::Name(name) => {
-            if let Some(place) = place(name) {
-                e.kind = place_of(whole, place, &e.span);
+            if let Some(part) = part(name) {
+                e.kind = place_of(whole, &part.steps, &e.span);
             }
             return Ok(());
         }
         // A name bound again inside is what it is bound to there.
-        ExprKind::Fold { list, init, acc, item, body } => {
+        ExprKind::Fold { list, init, acc, item, body, .. } => {
             unpack(list, whole, names)?;
             unpack(init, whole, names)?;
             return unpack(body, whole, &without(names, &[acc, item]));
@@ -336,11 +393,11 @@ fn unpack(e: &mut Expr, whole: &str, names: &[PartName]) -> Result<()> {
         }
         ExprKind::Block(lines) => return unpack_lines(lines, whole, names.to_vec()),
         ExprKind::Is { pattern, .. } => {
-            if let Some(name) = pattern.named().find(|name| place(name).is_some()) {
+            if let Some(name) = pattern.named().find(|name| part(name).is_some()) {
                 return fail_help(
                     &e.span,
                     format!("{name} is a part of {whole} here"),
-                    format!("is some(other), with a name that is not between the parentheses of {whole}"),
+                    format!("is some(other), with a name that is not one of {whole}"),
                 );
             }
         }
@@ -357,7 +414,7 @@ fn unpack_lines(lines: &mut [Stmt], whole: &str, mut names: Parts) -> Result<()>
         match &line.kind {
             StmtKind::Let { name, .. } | StmtKind::Var { name, .. } => names = without(&names, &[name]),
             StmtKind::Each { item, .. } => inner = without(&names, &[item]),
-            StmtKind::Assign { name, .. } if names.iter().any(|(_, one)| one.as_ref() == Some(name)) => {
+            StmtKind::Assign { name, .. } if names.iter().any(|one| one.name == *name) => {
                 return fail_help(
                     &line.span,
                     format!("{name} is a part of {whole} here, and only a var is changed"),
@@ -374,8 +431,7 @@ fn unpack_lines(lines: &mut [Stmt], whole: &str, mut names: Parts) -> Result<()>
 }
 
 fn without(names: &[PartName], again: &[&String]) -> Parts {
-    // Each keeps its place.
-    names.iter().map(|(at, name)| (at.clone(), name.clone().filter(|name| !again.contains(&name)))).collect()
+    names.iter().filter(|one| !again.contains(&&one.name)).cloned().collect()
 }
 
 // What a case asks of the value at a place, each a condition the ones after it may read the names of; `made` counts the
@@ -449,6 +505,26 @@ fn asked(shape: &ast::Shape, at: &Expr, made: &mut usize, out: &mut Vec<Expr>) -
     Ok(())
 }
 
+// The pattern of a shape that one question asks, whose parts it names or leaves; none of one that takes more.
+fn one_question(shape: &ast::Shape) -> Option<Pattern> {
+    use ast::ShapeKind as S;
+    let name = |part: &ast::Shape| match &part.kind {
+        S::Any => Some(String::new()),
+        S::Name(name) => Some(name.clone()),
+        _ => None,
+    };
+    match &shape.kind {
+        S::None => Some(Pattern::None),
+        S::Some(of) => name(of).map(Pattern::Some),
+        S::Ok(of) => name(of).map(Pattern::Ok),
+        S::Err(of) => name(of).map(Pattern::Err),
+        S::Tag(tag, held) => {
+            held.iter().map(name).collect::<Option<Vec<_>>>().map(|names| Pattern::Tag(tag.clone(), names))
+        }
+        _ => None,
+    }
+}
+
 // Conditions joined by an operator, in their order; none of none.
 fn joined(all: Vec<Expr>, op: &str) -> Result<Option<Expr>> {
     let mut out: Option<Expr> = None;
@@ -468,7 +544,7 @@ fn joined(all: Vec<Expr>, op: &str) -> Result<Option<Expr>> {
 fn named_once(shape: &ast::Shape, seen: &mut HashSet<String>) -> Result<()> {
     match &shape.kind {
         ast::ShapeKind::Name(name) if !seen.insert(name.clone()) => {
-            return fail(&shape.span, format!("{name} is named twice in a case"));
+            return fail(&shape.span, format!("{name} is named twice"));
         }
         // What one of them names the others do not.
         ast::ShapeKind::Either(all) => {
@@ -481,8 +557,8 @@ fn named_once(shape: &ast::Shape, seen: &mut HashSet<String>) -> Result<()> {
             if let Some((at, name)) = all.iter().find_map(first) {
                 return fail_help(
                     at,
-                    format!("{name} is named in a part of a case that may not be the one that holds"),
-                    "write a case for each, or _ for what it does not name",
+                    format!("{name} is named in a part of a shape that may not be the one that holds"),
+                    "ask each on its own, or write _ for what it does not name",
                 );
             }
         }
@@ -536,7 +612,7 @@ fn match_value(span: Span, of: Matched, (cases, read): ReadCases<Vec<Stmt>>) -> 
 fn match_apart(span: Span, of: Matched, (cases, read): ReadCases<Vec<Stmt>>, body: &mut Vec<Stmt>) {
     let Matched { of, held, at } = of;
     if let Some(name) = held {
-        body.push(stmt(span.clone(), StmtKind::Let { name, ty: None, expr: of }));
+        body.push(stmt(span.clone(), StmtKind::Let { name, shape: None, ty: None, expr: of }));
     }
     let mut els = vec![stmt(span.clone(), StmtKind::Unmatched)];
     for case in read.into_iter().rev() {
@@ -555,15 +631,13 @@ fn if_value(span: Span, cond: Expr, then: Vec<Stmt>, els: Vec<Stmt>) -> Result<E
     holding(span, ExprKind::If { cond: Box::new(cond), then, els })
 }
 
-// Each name between the parentheses of `(count, name) = pair`, bound to its place of the tuple.
-fn lets(whole: &str, names: Parts) -> Vec<Stmt> {
-    (names.into_iter().enumerate())
-        .filter_map(|(place, (at, name))| Some((place, at, name?)))
-        .map(|(place, at, name)| {
-            let expr = plain(at.clone(), place_of(whole, place, &at));
-            stmt(at, StmtKind::Let { name, ty: None, expr })
-        })
-        .collect()
+// Each name of a shape, `(count, name) = pair`, bound to its place of the whole.
+fn lets(whole: &str, parts: Parts) -> Vec<Stmt> {
+    let line = |PartName { at, steps, name }| {
+        let expr = plain(at.clone(), place_of(whole, &steps, &at));
+        stmt(at, StmtKind::Let { name, shape: None, ty: None, expr })
+    };
+    parts.into_iter().map(line).collect()
 }
 
 // A field of a value, as the parser reads it: the checker finds the record it is of.
@@ -571,9 +645,11 @@ fn field(of: Expr, name: String, at: Span) -> ExprKind {
     ExprKind::Field { a: Box::new(of), name, at: Some(at), rec: None, blank: None, base: Base::There }
 }
 
-// What a tuple of this name holds at a place.
-fn place_of(whole: &str, place: usize, at: &Span) -> ExprKind {
-    field(plain(at.clone(), ExprKind::Name(whole.to_string())), place.to_string(), at.clone())
+// What the whole of this name holds at the end of the steps of a shape.
+fn place_of(whole: &str, steps: &[String], at: &Span) -> ExprKind {
+    steps
+        .iter()
+        .fold(ExprKind::Name(whole.to_string()), |of, step| field(plain(at.clone(), of), step.clone(), at.clone()))
 }
 
 fn plain(span: Span, kind: ExprKind) -> Expr {
@@ -723,6 +799,8 @@ pub fn stmt_kind(stmt: &StmtKind) -> &'static str {
 struct Parser {
     toks: Vec<Tok>,
     i: usize,
+    // How far in the item being read starts.
+    item_col: u32,
     // How many expressions and blocks are being parsed inside one another.
     nest: u32,
     // The secret parameters of the effect being read: `shop.exec` is a write to a database only when `shop` is one.
@@ -745,6 +823,7 @@ impl Parser {
         Parser {
             toks,
             i: 0,
+            item_col: 1,
             nest: 0,
             secret_params: HashSet::new(),
             no_record: false,
@@ -823,6 +902,7 @@ impl Parser {
         let mut lost = false;
         while !self.eof() {
             let at = self.i;
+            self.item_col = self.toks[at].span.col;
             let Err(err) = read(self) else {
                 lost = false;
                 continue;
@@ -871,12 +951,42 @@ impl Parser {
         }
     }
 
+    // Whether a word stands `n` tokens on, of the language's or a name.
+    fn is_word_tok(&self, n: isize) -> bool {
+        matches!(self.peek_at(n).kind, TokKind::Id(_) | TokKind::Kw(_))
+    }
+
+    // Whether a word stands here, one of the language's everywhere or only where it is asked for.
     fn is_kw(&self, s: &str) -> bool {
         self.kw_at(0, s)
     }
 
     fn kw_at(&self, n: isize, s: &str) -> bool {
-        matches!(&self.peek_at(n).kind, TokKind::Kw(k) if k == s)
+        matches!(&self.peek_at(n).kind, TokKind::Kw(k) | TokKind::Id(k) if k == s)
+    }
+
+    // The word that a line of an effect or of a test starts with here: `session anna`, `close session anna`, and
+    // `gate stripe key "1" { }` are lines, and a name before anything else.
+    fn line_word(&self) -> Option<&str> {
+        match &self.peek().kind {
+            TokKind::Kw(word) => Some(word),
+            TokKind::Id(word) if ["session", "close", "gate"].contains(&word.as_str()) => {
+                (self.is_id_tok(1) && self.on_line_at(1)).then_some(word)
+            }
+            _ => None,
+        }
+    }
+
+    // Whether an item starts here, on a line no further in than the item being read: its word, and what the word is of
+    // on its line.
+    fn starts_item(&self) -> bool {
+        let next = match &self.peek_at(1).kind {
+            TokKind::Id(word) => !["where", "limit", "from", "sort", "key"].contains(&word.as_str()),
+            TokKind::Str { .. } | TokKind::Num(_) => true,
+            _ => false,
+        };
+        let of_item = self.word_at(0).is_some_and(|word| ITEM_WORDS.contains(&word));
+        of_item && next && self.on_line_at(1) && !self.on_line() && self.peek().span.col <= self.item_col
     }
 
     fn is_id(&self, s: &str) -> bool {
@@ -923,9 +1033,15 @@ impl Parser {
         }
     }
 
+    // What stands here is not what goes here.
+    fn not_here<T>(&self, wanted: &str) -> Result<T> {
+        let here = self.peek();
+        fail(&here.span, format!("expected {wanted}, found {}", Parser::desc(here)))
+    }
+
     fn eat_kw(&mut self, s: &str) -> Result<Span> {
         if !self.is_kw(s) {
-            return fail(&self.peek().span, format!("expected {s}"));
+            return self.not_here(s);
         }
         self.i += 1;
         Ok(self.peek_at(-1).span.clone())
@@ -933,7 +1049,7 @@ impl Parser {
 
     fn eat_sym(&mut self, s: &str) -> Result<Span> {
         if !self.is_sym(s) {
-            return fail(&self.peek().span, format!("expected {s}"));
+            return self.not_here(s);
         }
         self.i += 1;
         Ok(self.peek_at(-1).span.clone())
@@ -942,6 +1058,7 @@ impl Parser {
     fn eat_id(&mut self) -> Result<String> {
         let t = self.peek();
         match &t.kind {
+            _ if self.starts_item() => fail(&t.span, format!("expected a name, found {}", Parser::desc(t))),
             TokKind::Kw(s) => fail_help(
                 &t.span,
                 format!("{s} is a word of the language, and not a name"),
@@ -956,14 +1073,12 @@ impl Parser {
         }
     }
 
-    // A name that something is bound to is read back as a name, so a keyword cannot be one.
-    fn eat_binder(&mut self) -> Result<String> {
-        if let TokKind::Kw(s) = &self.peek().kind {
-            return fail_help(
-                &self.peek().span,
-                format!("{s} is a word of the language, and a name is needed here"),
-                format!("choose another name than {s}"),
-            );
+    // The name of a field, which is read after a dot, so it may be any word.
+    fn eat_field(&mut self) -> Result<String> {
+        if let TokKind::Kw(word) = &self.peek().kind {
+            let word = word.clone();
+            self.i += 1;
+            return Ok(word);
         }
         self.eat_id()
     }
@@ -1014,8 +1129,13 @@ impl Parser {
 
     // How many tokens a dotted name takes from here: 1 for `place`, 3 for `orders.place`.
     fn dotted_ahead(&self) -> isize {
+        self.dotted_from(0)
+    }
+
+    // The same of a name that starts `skip` tokens on.
+    fn dotted_from(&self, skip: isize) -> isize {
         let mut n = 1;
-        while self.sym_at(n, ".") && self.is_id_tok(n + 1) {
+        while self.sym_at(skip + n, ".") && self.is_id_tok(skip + n + 1) {
             n += 2;
         }
         n
@@ -1032,12 +1152,13 @@ impl Parser {
         Ok(name)
     }
 
-    // `Name {` opens a record only when a field follows, `Name { field:`, or when it is empty.
+    // `Name {` opens a record only when a field follows, `Name { field:`, or what it is written from, `Name { ..order`,
+    // or when it is empty. A field that says no value, `Name { field, ...`, is one too, and a mistake there.
     fn starts_record(&self, skip: isize) -> bool {
-        if self.sym_at(2 + skip, "}") {
+        if self.sym_at(2 + skip, "}") || self.sym_at(2 + skip, "..") {
             return true;
         }
-        self.is_id_tok(2 + skip) && self.sym_at(3 + skip, ":")
+        self.is_word_tok(2 + skip) && [":", ",", "}"].iter().any(|after| self.sym_at(3 + skip, after))
     }
 
     // ---- items ----
@@ -1069,7 +1190,7 @@ impl Parser {
     #[allow(clippy::too_many_lines)]
     fn one(&mut self) -> Result<Item> {
         let t = self.peek().clone();
-        if let TokKind::Kw(word) = &t.kind {
+        if let TokKind::Id(word) = &t.kind {
             match word.as_str() {
                 "shared" => return self.shared(),
                 "replica" => return self.replica(),
@@ -1198,6 +1319,11 @@ impl Parser {
             let text = show_expr(&expr);
             return Ok(item(t.span, ItemKind::Invariant(ast::Invariant { expr, text })));
         }
+        if matches!(Parser::desc(&t).as_str(), "let" | "var" | "const" | "val" | "final" | "static")
+            && self.is_id_tok(1)
+        {
+            return self.value_item(&t);
+        }
         fail(&t.span, format!("unexpected {}", Parser::desc(&t)))
     }
 
@@ -1218,19 +1344,16 @@ impl Parser {
 
     fn aliases(&mut self) -> Result<Vec<Alias>> {
         self.eat_sym("{")?;
-        let mut names = Vec::new();
-        while !self.is_sym("}") {
-            if !names.is_empty() {
-                self.eat_sym(",")?;
-            }
-            let name = self.eat_id()?;
+        let one = |p: &mut Parser| {
+            let name = p.eat_id()?;
             let mut alias = name.clone();
-            if self.is_kw("as") {
-                self.eat_kw("as")?;
-                alias = self.eat_id()?;
+            if p.is_kw("as") {
+                p.eat_kw("as")?;
+                alias = p.eat_id()?;
             }
-            names.push(Alias { name, as_: alias });
-        }
+            Ok(Alias { name, as_: alias })
+        };
+        let names = if self.is_sym("}") { Vec::new() } else { self.listed("}", one)? };
         self.eat_sym("}")?;
         Ok(names)
     }
@@ -1358,9 +1481,10 @@ impl Parser {
         self.eat_kw("replica")?;
         let span = self.peek().span.clone();
         let name = self.eat_id()?;
-        if self.eat_id()? != "of" {
-            return fail(&self.peek().span, "expected of");
+        if !self.is_word("of") {
+            return self.not_here("of");
         }
+        self.i += 1;
         let replica_of = Some(self.qname()?);
         self.eat_sym("=")?;
         let init = self.expr()?;
@@ -1369,16 +1493,20 @@ impl Parser {
         Ok(item(span, ItemKind::Shared(ast::Shared { name, ty: None, init, replica_of, was })))
     }
 
-    fn personal_mark(&mut self) -> Result<(String, Option<String>)> {
-        if !self.is_kw("personal") {
-            return Ok((self.eat_id()?, None));
+    // The name of a parameter or of a field of a record, and whose it is when it is a person's.
+    fn personal_mark(&mut self, is_field: bool) -> Result<(String, Option<String>)> {
+        let read = if is_field { Parser::eat_field } else { Parser::eat_id };
+        if !self.is_kw("personal") || self.sym_at(1, ":") {
+            return Ok((read(self)?, None));
         }
         self.eat_kw("personal")?;
-        let name = self.eat_id()?;
-        if self.eat_id()? != "of" {
-            return fail(&self.peek().span, "expected of");
+        let name = read(self)?;
+        if !self.is_word("of") {
+            return self.not_here("of");
         }
-        Ok((name, Some(self.eat_binder()?)))
+        self.i += 1;
+        let whose = if is_field { self.eat_field()? } else { self.eat_id()? };
+        Ok((name, Some(whose)))
     }
 
     // `for support, billing`: the purposes a declaration uses a person's data for. A comma that a field of a record
@@ -1386,7 +1514,11 @@ impl Parser {
     fn purposes(&mut self) -> Result<Vec<String>> {
         self.eat_kw("for")?;
         let mut out = vec![self.qname()?];
-        while self.is_sym(",") && self.is_id_tok(1) && !self.sym_at(2, ":") {
+        while self.is_sym(",")
+            && self.is_id_tok(1)
+            && !self.sym_at(2, ":")
+            && !(self.is_id_at(1, "personal") && matches!(self.peek_at(2).kind, TokKind::Id(_) | TokKind::Kw(_)))
+        {
             self.eat_sym(",")?;
             out.push(self.qname()?);
         }
@@ -1400,10 +1532,49 @@ impl Parser {
         self.eat_sym("->")?;
         let to = self.eat_num()?;
         let reads = if self.is_sym("(") { Some(self.params()?) } else { None };
-        self.eat_sym("{")?;
-        let body = self.expr()?;
+        let at = self.eat_sym("{")?;
+        // `{ urgent: false }` says what changed, and `{ }` that fields are gone.
+        let rest = self.is_sym("}") || self.is_sym("..") || self.is_word_tok(0) && self.sym_at(1, ":");
+        let body = if rest {
+            let mut fields = Vec::new();
+            while !self.is_sym("}") {
+                if self.is_sym("..") {
+                    return fail_help(
+                        &self.peek().span,
+                        "a step says only what changed, and the other fields are as they were",
+                        format!("migrate {record} {from} -> {to} {{ urgent: false }}"),
+                    );
+                }
+                fields.push(self.field_value()?);
+                self.i += usize::from(self.is_sym(","));
+            }
+            holding(at, ExprKind::Record { name: record.clone(), fields, from: None })?
+        } else {
+            self.expr()?
+        };
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Migrate(ast::Migrate { record, from, to, reads, body })))
+        Ok(item(span, ItemKind::Migrate(ast::Migrate { record, from, to, reads, body, rest })))
+    }
+
+    // `const MAX = 3` where an item starts, as another language names a value of the whole program.
+    fn value_item(&self, t: &Tok) -> Result<Item> {
+        // `max` is a pure of the language.
+        let name = self.word_at(1).map(str::to_lowercase).filter(|name| name != "max" && name != "min");
+        let name = name.unwrap_or_else(|| "limit".into());
+        let alone = self.sym_at(2, "=") && (self.peek_at(4).kind == TokKind::Eof || !self.on_line_at(4));
+        let value = match &self.peek_at(3).kind {
+            TokKind::Num(n) if alone => format!("Int {{ {n} }}"),
+            TokKind::Str { s, .. } if alone => format!("Text {{ \"{s}\" }}"),
+            TokKind::Kw(k) if alone && (k == "true" || k == "false") => format!("Bool {{ {k} }}"),
+            _ => "... { ... }".to_string(),
+        };
+        fail_help(
+            &t.span,
+            format!("{} names a value of the lines it is in, and no item starts with it", Parser::desc(t)),
+            format!(
+                "pure {name}() -> {value} is one that the whole program reads, and shared {name} = ... one that effects change"
+            ),
+        )
     }
 
     fn enum_item(&mut self) -> Result<Item> {
@@ -1470,7 +1641,7 @@ impl Parser {
                 continue;
             }
             let at = self.peek().span.clone();
-            let (field_name, personal) = self.personal_mark()?;
+            let (field_name, personal) = self.personal_mark(true)?;
             self.eat_sym(":")?;
             let ty = self.ty()?;
             let mut field =
@@ -1520,7 +1691,7 @@ impl Parser {
                 self.i += 1;
                 continue;
             }
-            fields.push(self.eat_id()?);
+            fields.push(self.eat_field()?);
         }
         self.eat_sym("}")?;
         Ok(item(span, ItemKind::Message(ast::Message { name, of, fields, allow, purposes })))
@@ -1547,7 +1718,7 @@ impl Parser {
                 continue;
             }
             let at = self.peek().span.clone();
-            let field = self.eat_id()?;
+            let field = self.eat_field()?;
             if self.is_id("to") && self.on_line() {
                 self.i += 1;
                 fields.push(field.clone());
@@ -1571,7 +1742,7 @@ impl Parser {
             let key = self.eat_id()?;
             self.eat_sym("]")?;
             self.eat_sym(".")?;
-            lookups.push(Lookup { name: field, replica, key, field: self.eat_id()?, span: at });
+            lookups.push(Lookup { name: field, replica, key, field: self.eat_field()?, span: at });
         }
         self.eat_sym("}")?;
         Ok(item(span, ItemKind::View(ast::View { name, of, fields, lookups, owned, allow, purposes })))
@@ -1681,11 +1852,8 @@ impl Parser {
         }
         self.i += 1;
         let own = SType { span: at.clone(), ..SType::named(SELF) };
-        let mut params = vec![Param { name: "self".into(), ty: own, span: at, personal: None, secret: false }];
-        if self.is_sym(",") {
-            self.eat_sym(",")?;
-            params.extend(self.listed_params()?);
-        }
+        let own = Param { name: "self".into(), ty: own, span: at, personal: None, secret: false };
+        let params = self.listed_after(vec![own], ")", Parser::param)?;
         self.eat_sym(")")?;
         Ok(PureHead { span, name, kinds: Vec::new(), params })
     }
@@ -1841,13 +2009,15 @@ impl Parser {
     fn tenant_place(&mut self) -> Result<Place> {
         let at = self.peek().span.clone();
         let word = self.eat_id()?;
-        let next = if self.is_id("tenant") || self.is_id("tenants") { self.eat_id()? } else { String::new() };
+        // On its line: `tenant` on the next starts an item.
+        let next = self.on_line() && (self.is_id("tenant") || self.is_id("tenants"));
+        let next = if next { self.eat_id()? } else { String::new() };
         match (word.as_str(), next.as_str()) {
             ("outside", "tenant") => Ok(Place::Outside),
             ("across", "tenants") => Ok(Place::Across),
             _ => fail_help(
                 &at,
-                format!("{word} {next} is not where an effect runs"),
+                format!("{} is not where an effect runs", format!("{word} {next}").trim()),
                 "outside tenant, or across tenants",
             ),
         }
@@ -1888,7 +2058,7 @@ impl Parser {
         let (mut locals, mut presence) = (Vec::new(), Vec::new());
         let mut allow = None;
         // What a screen keeps and who may open it come first, in any order, before what it shows.
-        while self.is_kw("local") || self.is_kw("presence") || self.is_kw("allow") {
+        while self.is_kw("local") && self.is_id_tok(1) || self.is_kw("presence") || self.is_kw("allow") {
             if self.is_kw("allow") {
                 if allow.is_some() {
                     return fail(&self.peek().span, format!("screen {name} says allow once"));
@@ -1905,8 +2075,8 @@ impl Parser {
         }
         let mut ui = Vec::new();
         while !self.is_sym("}") {
-            if let TokKind::Kw(word) = &self.peek().kind
-                && matches!(word.as_str(), "local" | "presence" | "allow")
+            if let TokKind::Kw(word) | TokKind::Id(word) = &self.peek().kind
+                && (matches!(word.as_str(), "presence" | "allow") || word == "local" && self.is_id_tok(1))
             {
                 return fail_help(
                     &self.peek().span,
@@ -1929,14 +2099,12 @@ impl Parser {
         let name = self.eat_id()?;
         self.open_params()?;
         let collection = self.qname()?;
-        let mut params = Vec::new();
-        while self.is_sym(",") {
-            self.eat_sym(",")?;
-            let pspan = self.peek().span.clone();
-            let pname = self.eat_id()?;
-            self.eat_sym(":")?;
-            params.push(Param { name: pname, ty: self.ty()?, span: pspan, personal: None, secret: false });
-        }
+        let params = self.listed_after(Vec::new(), ")", |p| {
+            let span = p.peek().span.clone();
+            let name = p.eat_id()?;
+            p.eat_sym(":")?;
+            Ok(Param { name, ty: p.ty()?, span, personal: None, secret: false })
+        })?;
         self.eat_sym(")")?;
         // A flow says the view it sends, so a row never reaches a window as it is kept.
         if !self.is_kw("as") {
@@ -1980,13 +2148,13 @@ impl Parser {
                     return fail(&self.peek().span, format!("flow {name} says where once"));
                 }
                 self.i += 1;
-                where_ = Some(self.expr()?);
+                where_ = Some(self.expr().map_err(|err| self.of_row(err))?);
             } else if self.is_id("sort") {
                 if sort.is_some() {
                     return fail(&self.peek().span, format!("flow {name} says sort once"));
                 }
                 self.i += 1;
-                sort = Some(self.eat_id()?);
+                sort = Some(self.eat_field()?);
                 if self.is_id("desc") {
                     self.i += 1;
                     desc = true;
@@ -2001,6 +2169,19 @@ impl Parser {
             span,
             ItemKind::Flow(ast::Flow { name, collection, params, view, limit, from_end, where_, sort, desc }),
         ))
+    }
+
+    // A mistake in the `where` of a flow, which reads the fields of a row by their names alone: at a word of the
+    // language, what it says of a field of that name.
+    fn of_row(&self, mut err: CompileError) -> CompileError {
+        if let TokKind::Kw(word) = &self.peek().kind
+            && self.peek().span == err.span
+        {
+            err.help = Some(format!(
+                "a where reads a field of its rows by its name alone, so one it reads has another name than {word}"
+            ));
+        }
+        err
     }
 
     fn test(&mut self) -> Result<Item> {
@@ -2143,8 +2324,6 @@ impl Parser {
     // stand-ins of tests.
     fn outside_secret(&mut self, name: String, source: Source, span: Span) -> Result<Item> {
         let at = self.peek().span.clone();
-        let address = self.eat_str()?;
-        let memory = address == format!("memory://{name}");
         let model_kind = source == Source::Model;
         let upper = name.to_uppercase();
         let example = if model_kind {
@@ -2154,6 +2333,14 @@ impl Parser {
         } else {
             format!("secret {name} = http(\"https://...\", env(\"{upper}_TOKEN\"))")
         };
+        if self.is_id("env") {
+            let what = if model_kind { "a model" } else { "a service" };
+            let reason =
+                format!("the address of {what} is written in the program, and its key is read from the environment");
+            return fail_help(&at, reason, example);
+        }
+        let address = self.eat_str()?;
+        let memory = address == format!("memory://{name}");
         if !memory {
             let url = super::url::parse(&address);
             let local =
@@ -2164,7 +2351,8 @@ impl Parser {
                 return fail_help(
                     &at,
                     format!(
-                        "{address} is not an address of {what}: it is https, or http on this machine, or memory://{name} in tests"
+                        "{} is not an address of {what}: it is https, or http on this machine, or memory://{name} in tests",
+                        quoted(&address)
                     ),
                     example,
                 );
@@ -2186,13 +2374,14 @@ impl Parser {
             model = Some(named);
         }
         let mut env = String::new();
-        if !memory || self.is_sym(",") {
+        if !memory || self.is_sym(",") && !self.sym_at(1, ")") {
             self.eat_sym(",")?;
             if !self.is_id("env") {
                 return fail_help(&self.peek().span, "a key is read from the environment", example);
             }
             env = self.env_call()?;
         }
+        self.last_comma()?;
         self.eat_sym(")")?;
         let said = self.outside_clauses(&name, model_kind)?;
         let was = self.was()?;
@@ -2332,7 +2521,7 @@ impl Parser {
         let name = &view.name;
         let t = self.peek().clone();
         let id = self.word_at(0).map(str::to_string);
-        let kw = if let TokKind::Kw(k) = &t.kind { Some(k.as_str()) } else { None };
+        let kw = if let TokKind::Kw(k) | TokKind::Id(k) = &t.kind { Some(k.as_str()) } else { None };
         if id.as_deref() == Some("import") && self.is_id_at(1, "widget") {
             lines.items.push(self.widget()?);
         } else if id.as_deref() == Some("import") {
@@ -2377,7 +2566,7 @@ impl Parser {
                 ),
                 "remove the line",
             );
-        } else if view.screen && id.as_deref() == Some("outside") && self.is_id_at(1, "tenant") {
+        } else if view.screen && id.as_deref() == Some("outside") && self.is_id_at(1, "tenant") && self.on_line_at(1) {
             // `outside tenant`: a screen of no organisation.
             if lines.outside {
                 return fail(&t.span, format!("screen {name} says outside tenant once"));
@@ -2555,31 +2744,34 @@ impl Parser {
             let name = held_name(&show_expr(of), 0);
             let held = Box::new(plain(of.span.clone(), ExprKind::Name(name.clone())));
             let call = *std::mem::replace(of, held);
-            body.push(stmt(expr.span.clone(), StmtKind::Let { name, ty: None, expr: call }));
+            body.push(stmt(expr.span.clone(), StmtKind::Let { name, shape: None, ty: None, expr: call }));
         }
     }
 
-    // A statement, or the statements `let (count, name) = pair` is: the tuple, under the names between its parentheses
-    // as the program writes them, which no other name is, and each name, of its place.
+    // A statement, or the statements `let (count, name) = pair` is: the whole, and each name of the shape, of its place.
     fn stmt_into(&mut self, body: &mut Vec<Stmt>) -> Result<()> {
         if self.is_kw("match") {
             return self.match_into(body);
         }
-        if !(self.is_kw("let") && self.sym_at(1, "(")) {
+        if !(self.is_kw("let") && self.shape_at(1)) {
             let mut one = self.stmt()?;
             if let StmtKind::Let { expr, .. } | StmtKind::Result(expr) = &mut one.kind {
                 Parser::call_apart(expr, body);
+            }
+            if let StmtKind::Let { expr, .. } | StmtKind::Result(expr) | StmtKind::Write { expr, .. } = &mut one.kind {
+                Parser::from_apart(expr, body);
             }
             body.push(one);
             return Ok(());
         }
         let span = self.eat_kw("let")?;
-        let (whole, names) = self.item_names()?;
+        let Binder { name, shape, parts } = self.binder()?;
         self.eat_sym("=")?;
         let mut expr = self.expr()?;
         Parser::call_apart(&mut expr, body);
-        body.push(stmt(span, StmtKind::Let { name: whole.clone(), ty: None, expr }));
-        body.extend(lets(&whole, names));
+        let names = lets(&name, parts);
+        body.push(stmt(span, StmtKind::Let { name, shape, ty: None, expr }));
+        body.extend(names);
         Ok(())
     }
 
@@ -2592,29 +2784,38 @@ impl Parser {
         self.ty().map(Some)
     }
 
-    // The name of an item, or the names of what a tuple holds, `(k, v)`, with where each is: the whole is then under
-    // the names between its parentheses as the program writes them, which no other name is.
-    fn item_names(&mut self) -> Result<(String, Parts)> {
-        if !self.is_sym("(") {
-            return Ok((self.eat_id()?, Vec::new()));
+    // Whether a shape is written `skip` tokens on, and not a name alone: `(k, v)`, `Order { id, total }`, and `some(x)`,
+    // which a name is not given to.
+    fn shape_at(&self, skip: isize) -> bool {
+        let after = skip + self.dotted_from(skip);
+        self.sym_at(skip, "(")
+            || self.kw_at(skip, "some")
+            || self.kw_at(skip, "none")
+            || self.is_id_tok(skip) && (self.sym_at(after, "{") || self.sym_at(after, "("))
+    }
+
+    // The name of an item, or a shape for the names of what it holds, which holds of every value of its kind.
+    fn binder(&mut self) -> Result<Binder> {
+        if !self.shape_at(0) {
+            return Ok(Binder { name: self.eat_id()?, shape: None, parts: Vec::new() });
         }
-        let span = self.eat_sym("(")?;
-        let mut names = vec![(self.peek().span.clone(), self.eat_id()?)];
-        while self.is_sym(",") {
-            self.eat_sym(",")?;
-            let at = self.peek().span.clone();
-            let name = self.eat_id()?;
-            if name != NO_NAME && names.iter().any(|(_, one)| *one == name) {
-                return fail(&at, format!("{name} is named twice"));
-            }
-            names.push((at, name));
+        let parens = self.is_sym("(");
+        let shape = self.shape_one()?;
+        if parens && matches!(shape.kind, ast::ShapeKind::Any | ast::ShapeKind::Name(_)) {
+            return fail_help(&shape.span, "one name is bound without parentheses", show_shape(&shape));
         }
-        self.eat_sym(")")?;
-        if let [(_, one)] = names.as_slice() {
-            return fail_help(&span, "one name is bound without parentheses", one.clone());
+        if let Some(part) = shape.asks() {
+            let (part, at) = (show_shape(part), &part.span);
+            return fail_help(
+                at,
+                format!("{part} may not be what is there, and a name is given to what always is"),
+                format!("ask for it with a match, or with is: if found is {} {{ ... }}", show_asked_shape(&shape)),
+            );
         }
-        let whole = format!("({})", names.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", "));
-        Ok((whole, names.into_iter().map(|(at, name)| (at, Some(name).filter(|name| name != NO_NAME))).collect()))
+        named_once(&shape, &mut HashSet::new())?;
+        let mut parts = Vec::new();
+        parts_of(&shape, &mut Vec::new(), &mut parts);
+        Ok(Binder { name: show_shape(&shape), shape: Some(Box::new(shape)), parts })
     }
 
     // ---- lines that give a value ----
@@ -2682,13 +2883,13 @@ impl Parser {
         if self.is_sym("=") {
             return fail_help(at, "a line changes a var, whole", written_whole(value));
         }
-        fail(at, "expected }")
+        self.not_here("}")
     }
 
     // A line of a block that gives a value.
     fn value_line(&mut self, lines: &mut Vec<Stmt>) -> Result<()> {
         let t = self.peek().clone();
-        let TokKind::Kw(word) = &t.kind else {
+        let Some(word) = self.line_word().map(str::to_string) else {
             // `total = total + 1` changes a var.
             if self.is_id_tok(0) && self.sym_at(1, "=") {
                 let name = self.eat_id()?;
@@ -2702,11 +2903,12 @@ impl Parser {
         match word.as_str() {
             "let" => {
                 self.eat_kw("let")?;
-                let (whole, names) = self.item_names()?;
-                let ty = if names.is_empty() { self.said_kind()? } else { None };
+                let Binder { name, shape, parts } = self.binder()?;
+                let ty = if shape.is_none() { self.said_kind()? } else { None };
                 self.eat_sym("=")?;
-                lines.push(stmt(t.span, StmtKind::Let { name: whole.clone(), ty, expr: self.expr()? }));
-                lines.extend(lets(&whole, names));
+                let names = lets(&name, parts);
+                lines.push(stmt(t.span, StmtKind::Let { name, shape, ty, expr: self.expr()? }));
+                lines.extend(names);
             }
             "var" => {
                 self.eat_kw("var")?;
@@ -2719,7 +2921,7 @@ impl Parser {
             "match" => self.match_line(lines)?,
             "for" => {
                 self.eat_kw("for")?;
-                let (item, names) = self.item_names()?;
+                let Binder { name: item, shape, parts } = self.binder()?;
                 self.eat_kw("in")?;
                 let list = self.condition()?;
                 if self.is_id("limit") {
@@ -2729,9 +2931,9 @@ impl Parser {
                     self.i += 1;
                     self.eat_num()?;
                 }
-                let mut body = lets(&item, names);
+                let mut body = lets(&item, parts);
                 body.extend(self.lines_between(false)?);
-                lines.push(stmt(t.span, StmtKind::Each { item, list, body }));
+                lines.push(stmt(t.span, StmtKind::Each { item, shape, list, body }));
             }
             "while" => {
                 self.eat_kw("while")?;
@@ -2803,7 +3005,7 @@ impl Parser {
     #[allow(clippy::too_many_lines)]
     fn stmt(&mut self) -> Result<Stmt> {
         let t = self.peek().clone();
-        let kw = if let TokKind::Kw(k) = &t.kind { Some(k.clone()) } else { None };
+        let kw = self.line_word().map(str::to_string);
         let id = self.word_at(0).map(str::to_string);
         match kw.as_deref() {
             Some("allow") => {
@@ -2892,7 +3094,7 @@ impl Parser {
                 let name = self.eat_id()?;
                 let ty = self.said_kind()?;
                 self.eat_sym("=")?;
-                return Ok(stmt(span, StmtKind::Let { name, ty, expr: self.expr()? }));
+                return Ok(stmt(span, StmtKind::Let { name, shape: None, ty, expr: self.expr()? }));
             }
             Some("if") => {
                 let span = self.eat_kw("if")?;
@@ -2908,7 +3110,7 @@ impl Parser {
             }
             Some("for") => {
                 let span = self.eat_kw("for")?;
-                let (item, names) = self.item_names()?;
+                let Binder { name: item, shape, parts } = self.binder()?;
                 self.eat_kw("in")?;
                 let list = self.condition()?;
                 if !self.is_id("limit") {
@@ -2920,9 +3122,9 @@ impl Parser {
                 }
                 self.i += 1;
                 let limit = self.eat_num()?;
-                let mut body = lets(&item, names);
+                let mut body = lets(&item, parts);
                 body.extend(self.stmts()?);
-                return Ok(stmt(span, StmtKind::For { item, list, limit, body }));
+                return Ok(stmt(span, StmtKind::For { item, shape, list, limit, body }));
             }
             Some("session") => {
                 let span = self.eat_kw("session")?;
@@ -3046,17 +3248,14 @@ impl Parser {
             path_name(path).rsplit_once('.').map(|(a, b)| (a.to_string(), b.to_string())).expect("a field");
         let args = self.bracketed(|p| {
             p.eat_sym("(")?;
-            let mut args = Vec::new();
-            while !p.is_sym(")") {
-                if !args.is_empty() {
-                    p.eat_sym(",")?;
-                }
+            let one = |p: &mut Parser| {
                 let any = p.is_id(ast::NO_NAME) && (p.sym_at(1, ",") || p.sym_at(1, ")"));
                 if any {
                     p.i += 1;
                 }
-                args.push(if any { None } else { Some(p.expr()?) });
-            }
+                Ok(if any { None } else { Some(p.expr()?) })
+            };
+            let args = if p.is_sym(")") { Vec::new() } else { p.listed(")", one)? };
             p.eat_sym(")")?;
             Ok(args)
         })?;
@@ -3113,7 +3312,7 @@ impl Parser {
             }
             Ok(())
         };
-        if self.is_kw("failure") {
+        if self.is_kw("failure") && self.is_id_tok(1) && self.on_line_at(1) {
             self.eat_kw("failure")?;
             let name = self.qname()?;
             no_block(self, format!("expect failure {name}"))?;
@@ -3416,13 +3615,13 @@ impl Parser {
     }
 
     fn action(&mut self) -> Result<Action> {
-        if self.is_kw("back") {
+        if self.is_kw("back") && self.sym_at(1, "(") {
             let span = self.eat_kw("back")?;
             self.eat_sym("(")?;
             self.eat_sym(")")?;
             return Ok(Action::Back(span));
         }
-        if self.is_kw("go") {
+        if self.is_kw("go") && self.is_id_tok(1) {
             let span = self.eat_kw("go")?;
             let name = self.qname()?;
             let args = if self.is_sym("(") { self.args()? } else { Vec::new() };
@@ -3479,7 +3678,7 @@ impl Parser {
             if self.is_sym(".") {
                 self.eat_sym(".")?;
                 let at = self.peek().span.clone();
-                steps.push(Step::Field { name: self.eat_id()?, at: Some(at), rec: None });
+                steps.push(Step::Field { name: self.eat_field()?, at: Some(at), rec: None });
             } else {
                 self.eat_sym("[")?;
                 let i = self.bracketed(Parser::expr)?;
@@ -3504,38 +3703,70 @@ impl Parser {
 
     fn params(&mut self) -> Result<Vec<Param>> {
         self.open_params()?;
-        let params = if self.is_sym(")") { Vec::new() } else { self.listed_params()? };
+        let params = if self.is_sym(")") { Vec::new() } else { self.listed(")", Parser::param)? };
         self.eat_sym(")")?;
         Ok(params)
     }
 
-    // Parameters with commas between them, one at least.
-    fn listed_params(&mut self) -> Result<Vec<Param>> {
-        let mut params = Vec::new();
-        loop {
-            let span = self.peek().span.clone();
-            if self.is_id("self") && (self.sym_at(1, ",") || self.sym_at(1, ")")) {
-                return fail_help(
-                    &span,
-                    "self is the value that a pure of an interface is given, and is its first parameter",
-                    "give this one a name and a kind, shape: Circle",
-                );
+    fn param(&mut self) -> Result<Param> {
+        let span = self.peek().span.clone();
+        if self.is_id("self") && (self.sym_at(1, ",") || self.sym_at(1, ")")) {
+            return fail_help(
+                &span,
+                "self is the value that a pure of an interface is given, and is its first parameter",
+                "give this one a name and a kind, shape: Circle",
+            );
+        }
+        let (name, personal) = self.personal_mark(false)?;
+        self.eat_sym(":")?;
+        let secret = self.is_kw("secret");
+        let ty = if secret {
+            let at = self.eat_kw("secret")?;
+            SType { name: "secret".into(), args: Vec::new(), span: at }
+        } else {
+            self.ty()?
+        };
+        Ok(Param { name, ty, span, personal, secret })
+    }
+
+    // What stands between two brackets, one or more with a comma between two, up to `close`, which is not read. A comma
+    // may stand after the last, so that each can have a line of its own.
+    fn listed<T>(&mut self, close: &str, one: impl Fn(&mut Parser) -> Result<T>) -> Result<Vec<T>> {
+        let first = one(self)?;
+        self.listed_after(vec![first], close, one)
+    }
+
+    // The rest of what `listed` reads, after those that were read.
+    fn listed_after<T>(
+        &mut self,
+        mut all: Vec<T>,
+        close: &str,
+        one: impl Fn(&mut Parser) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        while self.is_sym(",") {
+            self.eat_sym(",")?;
+            if self.is_sym(close) {
+                break;
             }
-            let (name, personal) = self.personal_mark()?;
-            self.eat_sym(":")?;
-            let secret = self.is_kw("secret");
-            let ty = if secret {
-                let at = self.eat_kw("secret")?;
-                SType { name: "secret".into(), args: Vec::new(), span: at }
-            } else {
-                self.ty()?
-            };
-            params.push(Param { name, ty, span, personal, secret });
-            if !self.is_sym(",") {
-                return Ok(params);
-            }
+            all.push(one(self)?);
+        }
+        Ok(all)
+    }
+
+    // The comma after the last of a list that is not read with `listed`.
+    fn last_comma(&mut self) -> Result<()> {
+        if self.is_sym(",") {
             self.eat_sym(",")?;
         }
+        Ok(())
+    }
+
+    // Two values or more in parentheses are a tuple, and `(a,)` is one value and a comma.
+    fn no_tuple_of_one(&self, count: usize, at: &Span, one: impl FnOnce() -> String) -> Result<()> {
+        if count == 1 && matches!(&self.peek_at(-2).kind, TokKind::Sym(s) if s == ",") {
+            return fail_help(at, "a tuple is of two values or more", one());
+        }
+        Ok(())
     }
 
     // The condition of an `if` is followed by its block, so `if state == Paid {` opens the block and is not a record.
@@ -3575,13 +3806,15 @@ impl Parser {
     fn args(&mut self) -> Result<Vec<Expr>> {
         self.bracketed(|p| {
             p.eat_sym("(")?;
-            let mut args = Vec::new();
-            if !p.is_sym(")") {
-                args.push(p.expr()?);
-                while p.is_sym(",") {
-                    p.eat_sym(",")?;
-                    args.push(p.expr()?);
-                }
+            let args = if p.is_sym(")") { Vec::new() } else { p.listed(")", Parser::expr)? };
+            if (p.is_sym(":") || p.is_sym("=") && !p.sym_at(1, ">"))
+                && let Some(Expr { kind: ExprKind::Name(name), span, .. }) = args.last()
+            {
+                return fail_help(
+                    span,
+                    format!("{name} is said by its name, and what a call is given goes by its place"),
+                    "place(3, note), in the order it is declared in; a record says its fields, Order { ..order, total: 3 }",
+                );
             }
             p.eat_sym(")")?;
             Ok(args)
@@ -3668,11 +3901,7 @@ impl Parser {
             return Ok(Vec::new());
         }
         let open = self.eat_sym(if angled { "<" } else { "[" })?;
-        let mut all = vec![one(self)?];
-        while self.is_sym(",") {
-            self.eat_sym(",")?;
-            all.push(one(self)?);
-        }
+        let all = self.listed(if angled { ">" } else { "]" }, one)?;
         if !angled {
             self.eat_sym("]")?;
             return Ok(all);
@@ -3702,11 +3931,7 @@ impl Parser {
     // Kinds in parentheses, one or more, with a comma between two.
     fn kinds(&mut self) -> Result<Vec<SType>> {
         self.eat_sym("(")?;
-        let mut kinds = vec![self.ty()?];
-        while self.is_sym(",") {
-            self.eat_sym(",")?;
-            kinds.push(self.ty()?);
-        }
+        let kinds = self.listed(")", Parser::ty)?;
         self.eat_sym(")")?;
         Ok(kinds)
     }
@@ -3884,8 +4109,54 @@ impl Parser {
         })
     }
 
-    #[allow(clippy::too_many_lines)]
     fn shape_one(&mut self) -> Result<ast::Shape> {
+        let mut shape = self.shape_open()?;
+        // The brace of a record is read here, as after an `is` it is of the block that follows.
+        if let ast::ShapeKind::Tag(name, held) = &mut shape.kind
+            && held.is_empty()
+            && self.is_sym("{")
+        {
+            let name = std::mem::take(name);
+            shape.kind = ast::ShapeKind::Record(name, self.shape_fields()?);
+        }
+        Ok(shape)
+    }
+
+    // The fields of a record that a shape says, between their braces.
+    fn shape_fields(&mut self) -> Result<Vec<(String, ast::Shape)>> {
+        self.eat_sym("{")?;
+        let mut fields: Vec<(String, ast::Shape)> = Vec::new();
+        while !self.is_sym("}") {
+            let at = self.peek().span.clone();
+            let named = self.is_id_tok(0);
+            let field = self.eat_field()?;
+            if fields.iter().any(|(known, _)| *known == field) {
+                return fail(&at, format!("{field} is written twice in a shape"));
+            }
+            // `total` alone names the field as it is.
+            let shape = if self.is_sym(":") {
+                self.eat_sym(":")?;
+                self.shape()?
+            } else if !named {
+                return fail_help(
+                    &at,
+                    format!("{field} is a word of the language, and not a name"),
+                    format!("name what the field holds, {field}: found"),
+                );
+            } else {
+                ast::Shape { span: at, kind: ast::ShapeKind::Name(field.clone()) }
+            };
+            fields.push((field, shape));
+            if !self.is_sym("}") {
+                self.eat_sym(",")?;
+            }
+        }
+        self.eat_sym("}")?;
+        Ok(fields)
+    }
+
+    // A shape up to a brace, which a record's fields would be in.
+    fn shape_open(&mut self) -> Result<ast::Shape> {
         use ast::ShapeKind as S;
         let t = self.peek().clone();
         let make = |kind: S| ast::Shape { span: t.span.clone(), kind };
@@ -3898,7 +4169,8 @@ impl Parser {
                 self.i += 1;
                 Ok(make(S::Some(self.shape_held()?)))
             }
-            TokKind::Id(k) if (k == "ok" || k == "err") && self.sym_at(1, "(") => {
+            // `ok.Paid` is a name of a module called ok.
+            TokKind::Id(k) if (k == "ok" || k == "err") && !self.sym_at(1, ".") => {
                 self.i += 1;
                 let of = self.shape_held()?;
                 Ok(make(if k == "ok" { S::Ok(of) } else { S::Err(of) }))
@@ -3913,41 +4185,18 @@ impl Parser {
                     if name.contains('.') {
                         return fail_help(
                             &t.span,
-                            format!("{name} is a value, and a case takes a shape"),
-                            format!("found if found == {name} -> ..."),
+                            format!("{name} is a value, and not a shape"),
+                            format!("a case asks for it with found if found == {name}, and a condition with == {name}"),
                         );
                     }
                     return Ok(make(S::Name(name)));
                 }
-                if !self.is_sym("{") {
-                    let held = if self.is_sym("(") && self.on_line() { self.shapes()? } else { Vec::new() };
-                    return Ok(make(S::Tag(name, held)));
-                }
-                self.eat_sym("{")?;
-                let mut fields: Vec<(String, ast::Shape)> = Vec::new();
-                while !self.is_sym("}") {
-                    let at = self.peek().span.clone();
-                    let field = self.eat_id()?;
-                    if fields.iter().any(|(known, _)| *known == field) {
-                        return fail(&at, format!("{field} is written twice in a case"));
-                    }
-                    // `total` alone names the field as it is.
-                    let shape = if self.is_sym(":") {
-                        self.eat_sym(":")?;
-                        self.shape()?
-                    } else {
-                        ast::Shape { span: at, kind: S::Name(field.clone()) }
-                    };
-                    fields.push((field, shape));
-                    if !self.is_sym("}") {
-                        self.eat_sym(",")?;
-                    }
-                }
-                self.eat_sym("}")?;
-                Ok(make(S::Record(name, fields)))
+                let held = if self.is_sym("(") && self.on_line() { self.shapes()? } else { Vec::new() };
+                Ok(make(S::Tag(name, held)))
             }
             TokKind::Sym(s) if s == "(" => {
                 let mut all = self.shapes()?;
+                self.no_tuple_of_one(all.len(), &t.span, || show_shape(&all[0]))?;
                 Ok(if all.len() == 1 { all.remove(0) } else { make(S::Tuple(all)) })
             }
             // A value written: a number, a text, `true`, an amount, `1.5`, `-3`, `10.min`.
@@ -3963,7 +4212,7 @@ impl Parser {
                     let found = Parser::desc(self.peek());
                     return fail_help(
                         &self.peek().span,
-                        format!("a case takes a shape, and {found} is not one"),
+                        format!("expected a shape, found {found}"),
                         "Paid, some(found), ok((id, total)), Order { state: Paid, total }, 3, or _ for anything",
                     );
                 }
@@ -3971,8 +4220,8 @@ impl Parser {
                 if let ExprKind::Interp(_) = value.kind {
                     return fail_help(
                         &t.span,
-                        "a case takes a text as it is, and this one has a hole",
-                        "found if found == \"{a}\" -> ...",
+                        "a shape takes a text as it is, and this one has a hole",
+                        "a case asks for it with found if found == \"{a}\", and a condition with == \"{a}\"",
                     );
                 }
                 if minus {
@@ -3986,17 +4235,16 @@ impl Parser {
     // One shape or more between parentheses.
     fn shapes(&mut self) -> Result<Vec<ast::Shape>> {
         self.eat_sym("(")?;
-        let mut all = vec![self.shape()?];
-        while self.is_sym(",") {
-            self.eat_sym(",")?;
-            all.push(self.shape()?);
-        }
+        let all = self.listed(")", Parser::shape)?;
         self.eat_sym(")")?;
         Ok(all)
     }
 
-    // What `some`, `ok`, and `err` hold, between parentheses.
+    // What `some`, `ok`, and `err` hold, between parentheses; anything of one that is written alone.
     fn shape_held(&mut self) -> Result<Box<ast::Shape>> {
+        if !(self.is_sym("(") && self.on_line()) {
+            return Ok(Box::new(ast::Shape { span: self.peek_at(-1).span.clone(), kind: ast::ShapeKind::Any }));
+        }
         self.eat_sym("(")?;
         let of = self.shape()?;
         self.eat_sym(")")?;
@@ -4041,8 +4289,7 @@ impl Parser {
             let op = self.peek().clone();
             if matches!(&op.kind, TokKind::Kw(k) if k == "is") && 3 >= min {
                 self.i += 1;
-                let pattern = self.is_pattern()?;
-                left = holding(op.span, ExprKind::Is { a: Box::new(left), pattern })?;
+                left = self.is_shape(left, op.span)?;
                 continue;
             }
             // `caller in project.members as owner`: whether a row of a relation ties the person to the row.
@@ -4055,21 +4302,14 @@ impl Parser {
                 let mut roles = None;
                 if self.is_kw("as") {
                     self.eat_kw("as")?;
-                    let mut said = Vec::new();
-                    if self.is_sym("(") {
+                    roles = Some(if self.is_sym("(") {
                         self.eat_sym("(")?;
-                        loop {
-                            said.push(self.eat_id()?);
-                            if !self.is_sym(",") {
-                                break;
-                            }
-                            self.eat_sym(",")?;
-                        }
+                        let said = self.listed(")", Parser::qname)?;
                         self.eat_sym(")")?;
+                        said
                     } else {
-                        said.push(self.eat_id()?);
-                    }
-                    roles = Some(said);
+                        vec![self.qname()?]
+                    });
                 }
                 let kind = ExprKind::Related { who: Box::new(left), row, relation, roles, rows: None, by: None };
                 left = holding(op.span, kind)?;
@@ -4155,7 +4395,7 @@ impl Parser {
             self.eat_sym("(")?;
             let expr = self.expr()?;
             // `declassify(total, 10)`: how many rows it counts at least.
-            let rows = if self.is_sym(",") {
+            let rows = if self.is_sym(",") && !self.sym_at(1, ")") {
                 self.eat_sym(",")?;
                 let rows = self.bound(Self::eat_num)?;
                 let value = rows.value;
@@ -4164,6 +4404,7 @@ impl Parser {
             } else {
                 None
             };
+            self.last_comma()?;
             self.eat_sym(")")?;
             return holding(span, ExprKind::Declassify { expr: Box::new(expr), rows });
         }
@@ -4182,14 +4423,14 @@ impl Parser {
         if self.is_sym("|") {
             return fail_help(&span, "a function is given one value or more", "|x| x + 1");
         }
-        let (mut params, mut parts): (Vec<ast::LambdaParam>, Vec<(String, Parts)>) = (Vec::new(), Vec::new());
+        let (mut params, mut named): (Vec<ast::LambdaParam>, Vec<(String, Parts)>) = (Vec::new(), Vec::new());
         loop {
             let at = self.peek().span.clone();
-            let (name, names) = self.item_names()?;
-            let own = names.iter().filter_map(|(_, name)| name.as_ref()).chain([&name]);
+            let Binder { name, shape, parts } = self.binder()?;
+            let own = parts.iter().map(|one| &one.name).chain(shape.is_none().then_some(&name));
             let given = |name: &String| {
                 params.iter().any(|one| one.name == *name)
-                    || parts.iter().any(|(_, all)| all.iter().any(|(_, one)| one.as_ref() == Some(name)))
+                    || named.iter().any(|(_, all)| all.iter().any(|one| one.name == *name))
             };
             if let Some(twice) = own.filter(|name| *name != NO_NAME).find(|name| given(name)) {
                 return fail(&at, format!("{twice} is named twice"));
@@ -4200,8 +4441,8 @@ impl Parser {
             } else {
                 None
             };
-            params.push(ast::LambdaParam { name: name.clone(), ty, span: at });
-            parts.push((name, names));
+            params.push(ast::LambdaParam { name: name.clone(), shape, ty, span: at });
+            named.push((name, parts));
             if !self.is_sym(",") {
                 break;
             }
@@ -4209,8 +4450,8 @@ impl Parser {
         }
         self.eat_sym("|")?;
         let mut body = if self.is_sym("{") { self.value_block()? } else { self.expr()? };
-        for (whole, names) in &parts {
-            unpack(&mut body, whole, names)?;
+        for (whole, parts) in &named {
+            unpack(&mut body, whole, parts)?;
         }
         holding(span, ExprKind::Lambda(Box::new(ast::Lambda { params, body })))
     }
@@ -4276,7 +4517,7 @@ impl Parser {
                     }
                     continue;
                 }
-                let name = self.eat_id()?;
+                let name = self.eat_field()?;
                 // `db.query[Product](...)` names the kind of the rows a query gives, and `crm.get[Order](...)` the
                 // kind a service's answer is read as.
                 let kind = if ["query", "one", "get", "post", "ask"].contains(&name.as_str()) && self.is_sym("[") {
@@ -4351,76 +4592,115 @@ impl Parser {
         Ok(e)
     }
 
-    #[allow(clippy::too_many_lines)]
+    // `Order { qty: 1 }`, and `Order { ..order, qty: 1 }`, whose other fields are those of `order`: a value that is no
+    // name, nor a field of one, is worked out once, on a line before.
+    fn record_value(&mut self) -> Result<Expr> {
+        let span = self.peek().span.clone();
+        let name = self.qname()?;
+        self.eat_sym("{")?;
+        let (mut from, mut fields) = (None, Vec::new());
+        while !self.is_sym("}") {
+            if self.is_sym(",") {
+                self.i += 1;
+                continue;
+            }
+            let at = self.peek().span.clone();
+            if self.is_sym("..") {
+                self.i += 1;
+                let dots = self.is_sym(".");
+                self.i += usize::from(dots);
+                let of = self.expr()?;
+                let example = format!("{name} {{ ..{}, total: 3 }}", show_expr(&of));
+                // `...order`, as JavaScript writes it, is read as `..order`, and said with its fix.
+                if dots {
+                    let reason = "what a record is written from follows two dots";
+                    let mut slip = CompileError::new(at.clone(), reason).help(example.clone());
+                    slip.replace =
+                        vec![Replace::Text { span: at.clone(), old: "...".into(), text: "..".into(), short: None }];
+                    self.slips.push(slip);
+                }
+                if from.is_some() || !fields.is_empty() {
+                    return fail_help(&at, "what a record is written from is said once, before its fields", example);
+                }
+                from = Some((at, of));
+                continue;
+            }
+            fields.push(self.field_value()?);
+        }
+        self.eat_sym("}")?;
+        let Some((at, of)) = from else {
+            return holding(span, ExprKind::Record { name, fields, from: None });
+        };
+        if fields.is_empty() {
+            let of = show_expr(&of);
+            return fail_help(&at, format!("{name} {{ ..{of} }} is {of}, with no field changed"), of);
+        }
+        let held = dotted(&of).is_none().then(|| held_name(&show_expr(&of), 0));
+        let Some(held) = held else {
+            return holding(span, ExprKind::Record { name, fields, from: Some(Box::new(of)) });
+        };
+        let from = Some(Box::new(plain(of.span.clone(), ExprKind::Name(held.clone()))));
+        let made = holding(span.clone(), ExprKind::Record { name, fields, from })?;
+        let line = stmt(of.span.clone(), StmtKind::Let { name: held, shape: None, ty: None, expr: of });
+        holding(span.clone(), ExprKind::Block(vec![line, stmt(span, StmtKind::Result(made))]))
+    }
+
+    // `total: 3`, a field of a record written.
+    fn field_value(&mut self) -> Result<FieldValue> {
+        let at = self.peek().span.clone();
+        let name = self.eat_field()?;
+        if !self.is_sym(":") {
+            return fail_help(
+                &self.peek().span,
+                format!("expected : and the value of {name}, found {}", Parser::desc(self.peek())),
+                format!("{name}: {name}"),
+            );
+        }
+        self.eat_sym(":")?;
+        Ok(FieldValue { name, value: self.expr()?, at: Some(at), copied: false })
+    }
+
+    // What a record that is a line's value is written from, `rows[id] <- Order { ..blank(), id: id }`, is a line of its
+    // own, so the value is the record.
+    fn from_apart(expr: &mut Expr, body: &mut Vec<Stmt>) {
+        if let ExprKind::Block(lines) = &mut expr.kind
+            && let [line, Stmt { kind: StmtKind::Result(made), .. }] = lines.as_mut_slice()
+            && matches!((&line.kind, &made.kind), (StmtKind::Let { name, .. }, ExprKind::Record { .. }) if is_held(name))
+        {
+            let made = std::mem::replace(made, plain(expr.span.clone(), ExprKind::None));
+            body.push(lines.remove(0));
+            *expr = made;
+        }
+    }
+
     fn primary(&mut self) -> Result<Expr> {
         let t = self.peek().clone();
-        if let TokKind::Num(n) = t.kind {
-            self.i += 1;
-            // The currency is on the amount's line: a word on the next starts what follows.
-            if let Some(word) = self.currency_at(0)
-                && ![".", "{"].iter().any(|s| self.sym_at(1, s))
-            {
-                let cur = word.to_uppercase();
-                self.i += 1;
-                return Ok(plain(t.span, ExprKind::Money { cents: n, cur }));
-            }
-            // `10.min` in an expression is a Duration.
-            if self.is_sym(".")
-                && let Some(unit) = self.word_at(1)
-                && let Some(ms) = unit_ms(unit)
-            {
-                let Some(ms) = n.checked_mul(ms) else {
-                    return fail(&t.span, format!("{n}.{unit} is longer than a Duration holds"));
-                };
-                self.i += 2;
-                return Ok(plain(t.span, ExprKind::Number(Value::Duration(ms))));
-            }
-            return Ok(plain(t.span, ExprKind::Int(i128::from(n))));
-        }
-        if let TokKind::Literal(literal) = &t.kind {
-            self.i += 1;
-            if let Some(word) = self.currency_at(0)
-                && ![".", "{"].iter().any(|s| self.sym_at(1, s))
-            {
-                return match literal.form {
-                    Form::Whole => {
-                        fail(&t.span, format!("{} is larger than an amount holds, {}", literal.text, i64::MAX))
-                    }
-                    _ => fail_help(
-                        &t.span,
-                        "an amount is written in the smallest unit of its currency, a whole number",
-                        format!("1050 {word} is 10.50 of it"),
-                    ),
-                };
-            }
-            return Ok(plain(t.span, ExprKind::Literal(literal.clone())));
-        }
-        if matches!(t.kind, TokKind::Str { .. }) {
-            return self.text_expr();
-        }
-        if let TokKind::Kw(k) = &t.kind {
-            match k.as_str() {
-                "true" | "false" => {
+        match &t.kind {
+            TokKind::Num(n) => return self.whole(t.span, *n),
+            TokKind::Literal(literal) => return self.literal(t.span, literal),
+            TokKind::Str { .. } => return self.text_expr(),
+            TokKind::Kw(word) => {
+                if let Some(kind) = match word.as_str() {
+                    "true" | "false" => Some(ExprKind::Bool(word == "true")),
+                    "anyone" | "history" | "presence" => Some(ExprKind::Name(word.clone())),
+                    "none" => Some(ExprKind::None),
+                    _ => None,
+                } {
                     self.i += 1;
-                    return Ok(plain(t.span, ExprKind::Bool(k == "true")));
+                    return Ok(plain(t.span, kind));
                 }
-                "anyone" => {
-                    self.i += 1;
-                    return Ok(plain(t.span, ExprKind::Name("anyone".into())));
-                }
-                "none" => {
-                    self.i += 1;
-                    return Ok(plain(t.span, ExprKind::None));
-                }
-                "some" => {
+                if word == "some" {
                     let span = self.eat_kw("some")?;
                     self.eat_sym("(")?;
                     let value = self.expr()?;
                     self.eat_sym(")")?;
                     return holding(span, ExprKind::Some(Box::new(value)));
                 }
-                _ => {}
             }
+            _ => {}
+        }
+        if self.starts_item() {
+            return fail(&t.span, format!("expected an expression, found {}", Parser::desc(&t)));
         }
         let is_id = matches!(t.kind, TokKind::Id(_));
         let dots = if is_id { self.dotted_ahead() } else { 1 };
@@ -4430,102 +4710,125 @@ impl Parser {
             && !self.no_record
             && self.starts_record(dots - 1)
         {
-            let name = self.qname()?;
-            self.eat_sym("{")?;
-            let mut fields = Vec::new();
-            while !self.is_sym("}") {
-                if self.is_sym(",") {
-                    self.i += 1;
-                    continue;
-                }
-                let at = self.peek().span.clone();
-                let fname = self.eat_id()?;
-                self.eat_sym(":")?;
-                fields.push(FieldValue { name: fname, value: self.expr()?, at: Some(at) });
-            }
-            self.eat_sym("}")?;
-            return holding(t.span, ExprKind::Record { name, fields });
+            return self.record_value();
         }
         match &t.kind {
             // `lambda x: x + 1`.
             TokKind::Id(name) if foreign::function(name) && self.is_id_tok(1) && self.on_line_at(1) => {
-                return Parser::between_bars(&t.span);
+                Parser::between_bars(&t.span)
             }
             // `{ x in x + 1 }`, and `{ x -> x + 1 }`.
             TokKind::Sym(s) if s == "{" && self.is_id_tok(1) && (self.kw_at(2, "in") || self.sym_at(2, "->")) => {
-                return Parser::between_bars(&t.span);
+                Parser::between_bars(&t.span)
             }
             TokKind::Id(name) => {
                 self.i += 1;
-                return Ok(plain(t.span, ExprKind::Name(name.clone())));
+                Ok(plain(t.span, ExprKind::Name(name.clone())))
             }
-            TokKind::Kw(k) if k == "history" || k == "presence" => {
-                self.i += 1;
-                return Ok(plain(t.span, ExprKind::Name(k.clone())));
-            }
-            TokKind::Sym(s) if s == "[" => {
-                return self.bracketed(|p| {
-                    p.eat_sym("[")?;
-                    // `[:]` is a map of nothing, and `["tea": 250]` one of an entry.
-                    if p.is_sym(":") {
-                        p.eat_sym(":")?;
-                        p.eat_sym("]")?;
-                        return Ok(plain(t.span.clone(), ExprKind::Entries(Vec::new())));
-                    }
-                    let mut xs = Vec::new();
-                    if !p.is_sym("]") {
-                        xs.push(p.expr()?);
-                        if p.is_sym(":") {
-                            let key = xs.pop().expect("the first");
-                            return p.entries(t.span.clone(), key);
-                        }
-                        while p.is_sym(",") {
-                            p.eat_sym(",")?;
-                            xs.push(p.expr()?);
-                        }
-                    }
-                    p.eat_sym("]")?;
-                    holding(t.span.clone(), ExprKind::List(xs))
-                });
-            }
-            TokKind::Sym(s) if s == "(" => {
-                self.eat_sym("(")?;
-                let e = self.bracketed(Parser::expr)?;
-                if !self.is_sym(",") {
-                    self.eat_sym(")")?;
-                    return Ok(e);
-                }
-                // `(1, "tea")`: two values or more are a tuple.
-                let mut items = vec![e];
-                while self.is_sym(",") {
-                    self.eat_sym(",")?;
-                    items.push(self.bracketed(Parser::expr)?);
-                }
-                self.eat_sym(")")?;
-                return holding(t.span, ExprKind::Tuple(items));
-            }
-            TokKind::Kw(k) if LINES.contains(&k.as_str()) => {
-                return fail_help(
+            TokKind::Sym(s) if s == "[" => self.bracketed(Parser::list_or_map),
+            TokKind::Sym(s) if s == "(" => self.between_parentheses(),
+            TokKind::Kw(k) if LINES.contains(&k.as_str()) => fail_help(
+                &t.span,
+                format!("{k} starts a line, and a value goes here"),
+                "a pure, a function, a branch of an if, and a case of a match hold lines between their braces: if a { let b = 1  b + 1 } else { 2 }",
+            ),
+            // `{ id: 1, total: 3 }`, and `{ ..order, total: 3 }`.
+            TokKind::Sym(s) if s == "{" && (self.sym_at(1, "..") || self.is_id_tok(1) && self.sym_at(2, ":")) => {
+                fail_help(
                     &t.span,
-                    format!("{k} starts a line, and a value goes here"),
-                    "a pure, a function, a branch of an if, and a case of a match hold lines between their braces: if a { let b = 1  b + 1 } else { 2 }",
-                );
+                    "a record is written with its name",
+                    "Order { id: id, total: 3 }, or Order { ..order, total: 3 } of one with a field changed",
+                )
             }
-            _ => {}
+            _ => fail(&t.span, format!("expected an expression, found {}", Parser::desc(&t))),
         }
-        fail(&t.span, format!("expected an expression, found {}", Parser::desc(&t)))
+    }
+
+    // The currency an amount ends with, on its line: a word on the next starts what follows.
+    fn currency(&self) -> Option<String> {
+        let word = self.currency_at(0)?;
+        (!self.sym_at(1, ".") && !self.sym_at(1, "{")).then(|| word.to_string())
+    }
+
+    // `3`, `120 eur`, and `10.min`, a Duration.
+    fn whole(&mut self, span: Span, n: i64) -> Result<Expr> {
+        self.i += 1;
+        if let Some(word) = self.currency() {
+            self.i += 1;
+            return Ok(plain(span, ExprKind::Money { cents: n, cur: word.to_uppercase() }));
+        }
+        if self.is_sym(".")
+            && let Some(unit) = self.word_at(1)
+            && let Some(ms) = unit_ms(unit)
+        {
+            let Some(ms) = n.checked_mul(ms) else {
+                return fail(&span, format!("{n}.{unit} is longer than a Duration holds"));
+            };
+            self.i += 2;
+            return Ok(plain(span, ExprKind::Number(Value::Duration(ms))));
+        }
+        Ok(plain(span, ExprKind::Int(i128::from(n))))
+    }
+
+    // `1.5`, and a whole number that no Int holds.
+    fn literal(&mut self, span: Span, literal: &ast::Literal) -> Result<Expr> {
+        self.i += 1;
+        match (self.currency(), &literal.form) {
+            (None, _) => Ok(plain(span, ExprKind::Literal(literal.clone()))),
+            (Some(_), Form::Whole) => {
+                fail(&span, format!("{} is larger than an amount holds, {}", literal.text, i64::MAX))
+            }
+            (Some(word), _) => fail_help(
+                &span,
+                "an amount is written in the smallest unit of its currency, a whole number",
+                format!("1050 {word} is 10.50 of it"),
+            ),
+        }
+    }
+
+    // `[1, 2]`, `["tea": 250]`, and `[:]`, a map of nothing.
+    fn list_or_map(&mut self) -> Result<Expr> {
+        let span = self.eat_sym("[")?;
+        if self.is_sym(":") {
+            self.eat_sym(":")?;
+            self.eat_sym("]")?;
+            return Ok(plain(span, ExprKind::Entries(Vec::new())));
+        }
+        let mut items = Vec::new();
+        if !self.is_sym("]") {
+            let first = self.expr()?;
+            if self.is_sym(":") {
+                return self.entries(span, first);
+            }
+            items = self.listed_after(vec![first], "]", Parser::expr)?;
+        }
+        self.eat_sym("]")?;
+        holding(span, ExprKind::List(items))
+    }
+
+    // `(a + b)`, and `(1, "tea")`: two values or more are a tuple.
+    fn between_parentheses(&mut self) -> Result<Expr> {
+        let span = self.eat_sym("(")?;
+        let first = self.bracketed(Parser::expr)?;
+        if !self.is_sym(",") {
+            self.eat_sym(")")?;
+            return Ok(first);
+        }
+        let items = self.listed_after(vec![first], ")", |p| p.bracketed(Parser::expr))?;
+        self.eat_sym(")")?;
+        self.no_tuple_of_one(items.len(), &span, || show_expr(&items[0]))?;
+        holding(span, ExprKind::Tuple(items))
     }
 
     // The entries of a map from the `:` of the first, whose key was read, to the end of the map.
     fn entries(&mut self, span: Span, first: Expr) -> Result<Expr> {
         self.eat_sym(":")?;
-        let mut entries = vec![(first, self.expr()?)];
-        while self.is_sym(",") {
-            self.eat_sym(",")?;
-            let key = self.expr()?;
-            self.eat_sym(":")?;
-            entries.push((key, self.expr()?));
-        }
+        let first = (first, self.expr()?);
+        let entries = self.listed_after(vec![first], "]", |p| {
+            let key = p.expr()?;
+            p.eat_sym(":")?;
+            Ok((key, p.expr()?))
+        })?;
         self.eat_sym("]")?;
         holding(span, ExprKind::Entries(entries))
     }
@@ -4607,54 +4910,58 @@ impl Parser {
         }
     }
 
-    fn is_pattern(&mut self) -> Result<Pattern> {
-        if self.is_kw("none") {
-            self.eat_kw("none")?;
-            return Ok(Pattern::None);
+    // What follows `is`: a shape, or some on the same line with `|` between two, `found is Paid | Sent(_)`. One that a
+    // question asks is that question, and any other the conditions that a case of a `match` is written as.
+    fn is_shape(&mut self, a: Expr, span: Span) -> Result<Expr> {
+        let brace = self.dotted_ahead();
+        if self.is_id_tok(0)
+            && self.word_at(brace - 1).is_some_and(starts_upper)
+            && self.sym_at(brace, "{")
+            && self.is_id_tok(brace + 1)
+            && (self.sym_at(brace + 2, ":") || self.sym_at(brace + 2, ","))
+        {
+            let shape = self.shape_one()?;
+            return fail_help(
+                &shape.span,
+                "what is asks of a record is between parentheses, as a brace after is opens a block",
+                format!("{} is {}", show_expr(&a), show_asked_shape(&shape)),
+            );
         }
-        if self.is_kw("some") {
-            self.eat_kw("some")?;
-            // `is some` asks whether it is there. `is some(found)` asks, and names what is in it.
-            if !(self.is_sym("(") && self.on_line()) {
-                return Ok(Pattern::Some(String::new()));
+        let mut shape = self.shape_open()?;
+        if self.is_sym("|") && self.on_line() {
+            let mut all = vec![shape];
+            while self.is_sym("|") && self.on_line() {
+                self.eat_sym("|")?;
+                all.push(self.shape_open()?);
             }
-            self.eat_sym("(")?;
-            let name = self.eat_binder()?;
-            self.eat_sym(")")?;
-            return Ok(Pattern::Some(name));
+            shape = ast::Shape { span: all[0].span.clone(), kind: ast::ShapeKind::Either(all) };
         }
-        // `is ok(id)` and `is err(why)`, and without a name.
-        if self.is_id("ok") || self.is_id("err") {
-            let held = if self.eat_id()? == "ok" { Pattern::Ok } else { Pattern::Err };
-            if !(self.is_sym("(") && self.on_line()) {
-                return Ok(held(String::new()));
-            }
-            self.eat_sym("(")?;
-            let name = self.eat_binder()?;
-            self.eat_sym(")")?;
-            return Ok(held(name));
+        named_once(&shape, &mut HashSet::new())?;
+        if let ast::ShapeKind::Value(value) = &shape.kind {
+            return fail_help(
+                &shape.span,
+                format!("is asks for a shape, and {} is a value", show_expr(value)),
+                format!("{} == {}", show_expr(&a), show_expr(value)),
+            );
         }
-        // A tag of another module is named with it: `is orders.Paid`. `is Rect(width, height)` names what it holds.
-        let tag = self.qname()?;
-        let mut names = Vec::new();
-        if self.is_sym("(") && self.on_line() {
-            self.eat_sym("(")?;
-            loop {
-                let at = self.peek().span.clone();
-                let name = if self.is_id(NO_NAME) { String::new() } else { self.eat_binder()? };
-                self.i += usize::from(name.is_empty());
-                if !name.is_empty() && names.contains(&name) {
-                    return fail(&at, format!("{name} is named twice"));
-                }
-                names.push(name);
-                if !self.is_sym(",") {
-                    break;
-                }
-                self.eat_sym(",")?;
-            }
-            self.eat_sym(")")?;
+        if shape.asks().is_none() {
+            let shown = show_shape(&shape);
+            let help = match &shape.kind {
+                ast::ShapeKind::Any => "take it out".to_string(),
+                ast::ShapeKind::Name(name) => format!("{} == {name}, or let {name} = {}", show_expr(&a), show_expr(&a)),
+                _ => format!("let {shown} = {}", show_expr(&a)),
+            };
+            return fail_help(&shape.span, format!("{shown} takes whatever is there, and asks nothing"), help);
         }
-        Ok(Pattern::Tag(tag, names))
+        if let Some(pattern) = one_question(&shape) {
+            return holding(span, ExprKind::Is { a: Box::new(a), pattern });
+        }
+        let Matched { of, held, at } = matched(a);
+        let mut asks = Vec::new();
+        asked(&shape, &at, &mut 0, &mut asks)?;
+        let pattern = Pattern::Shape(Box::new(ast::Asks { held, shape, conditions: asks.len() }));
+        asks.insert(0, holding(span, ExprKind::Is { a: Box::new(of), pattern })?);
+        Ok(joined(asks, "and")?.expect("a shape that asks something"))
     }
 
     // The block of a `fold`, a `map`, or an aggregate, whose braces hold a record as any others do.
@@ -4668,16 +4975,22 @@ impl Parser {
             if args.len() != 2 {
                 return fail(&span, "fold takes a list and a start value");
             }
-            let acc = self.eat_id()?;
+            let carried = self.binder()?;
             self.eat_sym(",")?;
-            let (item, names) = self.item_names()?;
+            let at = self.peek().span.clone();
+            let each = self.binder()?;
+            if let Some(twice) = each.parts.iter().find(|one| carried.parts.iter().any(|held| held.name == one.name)) {
+                return fail(&at, format!("{} is named twice", twice.name));
+            }
             self.eat_kw("in")?;
             let mut body = Box::new(self.value_to_end()?);
-            unpack(&mut body, &item, &without(&names, &[&acc]))?;
+            unpack(&mut body, &carried.name, &without(&carried.parts, &[&each.name]))?;
+            unpack(&mut body, &each.name, &without(&each.parts, &[&carried.name]))?;
             self.eat_sym("}")?;
             let init = Box::new(args.pop().expect("two"));
             let list = Box::new(args.pop().expect("two"));
-            return holding(span, ExprKind::Fold { list, init, acc, item, body });
+            let shapes = [carried.shape, each.shape];
+            return holding(span, ExprKind::Fold { list, init, acc: carried.name, item: each.name, shapes, body });
         }
         if name == "sum" {
             if args.is_empty() || args.len() > 2 {
@@ -4690,10 +5003,10 @@ impl Parser {
         } else if args.len() != 1 {
             return fail(&span, format!("{name} takes a list"));
         }
-        let (item, names) = self.item_names()?;
+        let Binder { name: item, shape, parts } = self.binder()?;
         self.eat_kw("in")?;
         let mut body = Box::new(self.value_to_end()?);
-        unpack(&mut body, &item, &names)?;
+        unpack(&mut body, &item, &parts)?;
         // A map, a sum, a count, or a mean reads the rows its `where` keeps.
         let mut where_ = None;
         if self.is_id("where") {
@@ -4707,7 +5020,7 @@ impl Parser {
                 );
             }
             let mut kept = Box::new(self.expr()?);
-            unpack(&mut kept, &item, &names)?;
+            unpack(&mut kept, &item, &parts)?;
             where_ = Some(kept);
         }
         self.eat_sym("}")?;
@@ -4726,13 +5039,13 @@ impl Parser {
             let mut by = None;
             if self.is_id("by") && self.on_line() {
                 self.i += 1;
-                by = Some(self.eat_id()?);
+                by = Some(self.eat_field()?);
             }
-            return holding(span, ExprKind::Map { list, item, body, agg, init: None, by, where_: None });
+            return holding(span, ExprKind::Map { list, item, shape, body, agg, init: None, by, where_: None });
         }
         // A map takes no start.
         let init = if agg == Some(Aggregate::Sum) { init } else { None };
-        holding(span, ExprKind::Map { list, item, body, agg, init, by: None, where_ })
+        holding(span, ExprKind::Map { list, item, shape, body, agg, init, by: None, where_ })
     }
 
     // What a model's or a service's secret says after its address: that it keeps nothing of what it is sent, or the
@@ -4825,7 +5138,7 @@ impl Parser {
             && header.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
             && !own.iter().any(|name| header.eq_ignore_ascii_case(name));
         if !named {
-            return fail_help(&at, format!("{header} is not a header of HTTP a key is sent in"), example);
+            return fail_help(&at, format!("{} is not a header of HTTP a key is sent in", quoted(&header)), example);
         }
         Ok(header)
     }

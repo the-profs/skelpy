@@ -124,7 +124,7 @@ fn said(events: &[Event]) -> Vec<(String, Json)> {
         ("orders", "stock"),
         ("notify", "tell"),
     ] {
-        renames.insert(old, new.to_string());
+        renames.names.insert(old, new.to_string());
     }
     let mut written: BTreeMap<String, Value> = BTreeMap::new();
     let mut folds: HashMap<String, RowFold> = HashMap::new();

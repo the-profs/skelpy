@@ -1,5 +1,5 @@
-//! A log held to what the steps of `migrate` read when it opens, the kinds of its header read as the program reads
-//! them, and the stand-in of a database in tests reading what the compiler takes as a query.
+//! A log held to the steps of `migrate` that made its rows when it opens, the kinds of its header read as the program
+//! reads them, and the stand-in of a database in tests reading what the compiler takes as a query.
 
 use skelpy_core::check::program::Program;
 use skelpy_core::value::Value;
@@ -35,11 +35,13 @@ const SECOND: &str = "record Order {\n  id: Id\n  cents: Int\n}\n\nmigrate Order
 // Version 3 changes the literal of the earlier step, so that step 2 -> 3 reads `amount`, a field the rows at version 2
 // in the log never had: the log is refused when it opens, and no row is made with `total: none`.
 #[test]
-fn a_log_at_a_later_version_is_held_to_what_the_step_it_needs_reads() {
+fn a_log_at_a_later_version_is_held_to_the_steps_that_made_its_rows() {
     let path = written("later", SECOND, "place", Value::Int(5));
     let third = "record Order {\n  id: Id\n  total: Int\n}\n\nmigrate Order 1 -> 2 (id: Id, price: Int) {\n  Order { id: id, amount: price }\n}\n\nmigrate Order 2 -> 3 {\n  Order { id: id, total: amount }\n}\n\nshared orders: List[Order] = []\n";
     match opened(third, &path) {
-        Err(why) => assert!(why.join("\n").contains("amount"), "refused, but not for amount: {why:?}"),
+        Err(why) => {
+            assert!(why.join("\n").contains("migrate Order 1 -> 2 is not the one that made the rows"), "{why:?}");
+        }
         Ok(world) => {
             let orders = world.read("orders").expect("orders");
             let order = orders.items().first().cloned().expect("one order");

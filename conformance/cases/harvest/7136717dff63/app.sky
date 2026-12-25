@@ -33,7 +33,7 @@ effect answered(who: Id, personal text of who: Text) for support {
   answers[who] <- Answer { id: who, owner: who, text: text }
 }
 
-effect check(id: Id) for support, billing {
+effect check(crm: secret, id: Id) for support, billing {
   allow caller == operator
   if tickets[id] is some(t) {
     let said = crm.post("/tickets", t) for support
