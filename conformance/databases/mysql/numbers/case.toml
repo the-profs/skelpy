@@ -11,6 +11,7 @@ stderr = "app.sky:32:3: shop: a Text is read from text, and id is integer; read 
 run = ["call", "reading", "app.sky", "1"]
 env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
 stdout = "ok\nsome({ big: 18446744073709551615, id: 1, level: 0.30000000000000004, near: 0.10000000149011612, price: 12.5, rate: 12345678.123456789012345678901234567891, small: 200, wide: some(340282366920938463463374607431768211455) })\n"
+stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "reading", "app.sky", "2"]

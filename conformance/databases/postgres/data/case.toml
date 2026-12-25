@@ -11,6 +11,7 @@ stderr = "app.sky:32:3: shop: a Date is read from a date, and id is integer\napp
 run = ["call", "visit", "app.sky", "1"]
 env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
 stdout = "ok\nsome({ at: 2026-12-23T11:12:00.250Z, born: 2026-12-25, died: none, id: 1, made: 2026-12-23T11:12:00.250Z, photo: 00ff275c, took: 1h 30min })\n"
+stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 run = ["call", "visit", "app.sky", "2"]
