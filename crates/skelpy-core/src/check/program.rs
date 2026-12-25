@@ -2,12 +2,14 @@
 //! written, with what the checks find of it.
 
 use super::interfaces::Interfaces;
+use super::pure::Rows;
 use super::types::{Ty, TyKind};
 use super::whose::Gives;
-use crate::errors::Span;
+use crate::errors::suggest::slip_in_file;
+use crate::errors::{CompileError, Span};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, KindParam, SType, TextTable};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
 /// How an effect holds what it needs while it runs: alone, or beside others that hold rows of it.
@@ -214,6 +216,8 @@ pub struct Program {
     /// The pures, those that call one another together, each after the ones it calls (`pure::rounds`), once they are asked
     /// for.
     pub pure_rounds: OnceLock<Vec<Vec<String>>>,
+    /// How each pure reads each collection it reads (`pure::pure_rows`), once it is asked for.
+    pub pure_rows: OnceLock<HashMap<String, BTreeMap<String, Rows>>>,
     /// The shared names each pure reads (`pure::pure_reads`), once they are asked for.
     pub pure_reads: OnceLock<HashMap<String, BTreeSet<String>>>,
     /// Which pures publish through each (`pure::pure_publishes`), once they are asked for.
@@ -284,6 +288,32 @@ macro_rules! by_name {
 }
 
 impl Program {
+    /// Whether a name is a shared list, which is read by its rows.
+    #[must_use]
+    pub fn is_collection(&self, name: &str) -> bool {
+        self.shared_of(name).is_some_and(|shared| matches!(shared.init.kind, ExprKind::List(_)))
+    }
+
+    /// A shared value named and declared by nothing: the mistake, with the one that was probably meant.
+    #[must_use]
+    pub fn unknown_shared(&self, name: &str, span: &Span) -> CompileError {
+        let near = slip_in_file(span, name, self.shared.keys());
+        let mut wrong = CompileError::new(span.clone(), format!("unknown shared {name}"));
+        (wrong.help, wrong.replace) = (near.help, near.replace);
+        wrong
+    }
+
+    /// What to write where a file names a module of the program that it does not import, by the last part of its name.
+    #[must_use]
+    pub fn import_of(&self, name: &str) -> Option<String> {
+        let declared = [&self.effects, &self.pures, &self.shared, &self.records, &self.enums];
+        let module = declared.iter().flat_map(|names| names.keys()).find_map(|full| {
+            let (module, _) = full.rsplit_once('.')?;
+            (module.rsplit('.').next() == Some(name)).then_some(module)
+        })?;
+        Some(format!("{name} is a module, which this file reaches when it imports it: import {module}"))
+    }
+
     /// Whether a window may read a time zone: a `Zoned` is in what the program keeps or an effect takes, which a window
     /// may be sent, or an expression that is not of the server alone gives one.
     #[must_use]

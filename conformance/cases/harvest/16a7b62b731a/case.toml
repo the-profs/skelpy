@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n\nState\n- shown: orders.Open\n  changed by: nothing\n  shown on: no screen\n- other: tickets.Open\n  changed by: nothing\n  shown on: no screen\n\nScreens\n\nGuarantees\n- shown reaches no window\n- other reaches no window\n"
+stdout = "Effects\n\nState\n- shown: orders.Status\n  changed by: nothing\n  shown on: no screen\n- other: tickets.State\n  changed by: nothing\n  shown on: no screen\n\nEnums\n- orders.Status: orders.Open, orders.Paid\n- tickets.State: tickets.Open, tickets.Closed\n\nScreens\n\nGuarantees\n- shown reaches no window\n- other reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]
@@ -22,4 +22,4 @@ stdout = "other: group other; a value of the whole program, one domain\nshown: g
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"

@@ -25,15 +25,13 @@ pub fn run(args: &Parsed) -> End {
         return End::Failed(format!("no file or folder {target}"));
     }
     // A folder with a sky.json that names its main is one program; any other folder holds programs.
-    let files = if at.is_dir() && at.join("sky.json").exists() {
+    let files = if !at.is_dir() || at.join("sky.json").exists() {
         match entry_of(target) {
             Ok(file) => vec![file],
             Err(why) => return End::Failed(why),
         }
-    } else if at.is_dir() {
-        programs_under(target)
     } else {
-        vec![target.to_string()]
+        programs_under(target)
     };
     let mut failed = 0;
     let mut tests = 0;
@@ -69,9 +67,9 @@ pub fn run(args: &Parsed) -> End {
         eprintln!("no tests in {target}");
         return End::Code(1);
     }
-    let plural = if programs == 1 { "" } else { "s" };
+    let plural = |count: usize| if count == 1 { "" } else { "s" };
     let failures = if failed > 0 { format!(", {failed} failed") } else { String::new() };
-    println!("{tests} tests in {programs} program{plural}{failures}");
+    println!("{tests} test{} in {programs} program{}{failures}", plural(tests), plural(programs));
     End::Code(u8::from(failed > 0))
 }
 

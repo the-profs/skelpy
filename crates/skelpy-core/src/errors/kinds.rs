@@ -125,7 +125,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("test-state", r"^a test does not write |sets what the test starts from, and line ", None),
     ("unused-import", r"^nothing in this file uses ", None),
     ("private", r" is private to ", None),
-    ("import-cycle", r"^the modules import each other", None),
+    ("import-cycle", r"^the modules import each other|^this file is .+, and has its names without an import$", None),
     ("module-state", r"only its effects write it|is written only by its own effects", None),
     (
         "personal-leak",
@@ -133,6 +133,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         None,
     ),
     ("no-allow", r" must start with allow$| must allow$", None),
+    (
+        "name-taken",
+        r" of that name would hide it$|, and an? .+ cannot take its name$| is already (declared|a name of this file)",
+        None,
+    ),
     ("two-rows", r"^effect \S+ touches ", None),
     ("must-lock", r"^effect \S+ must lock ", None),
     ("crossing", r"^a crossing (key|names)|^then follows a message|names a key, so it is done once", None),
@@ -142,7 +147,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         None,
     ),
     ("not-in-view", r" is not in view |is not in the views this screen sees", None),
-    ("option-not-tested", r" may be missing|^an Option is tested|^== is not defined on Option|, found Option\[", None),
+    ("option-not-tested", r" may be missing|^an Option is tested|, found Option\[", None),
     ("secret", r"^a secret (cannot|is never|is not)|is a secret, and a screen cannot read it", None),
     (
         "effect-in-place",
@@ -161,14 +166,14 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "unknown-name",
-        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named | has no method | has no methods$|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
+        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
         None,
     ),
     ("unknown-name", r"^\S+ has no \S+$", Some(r"^\S+ has no field ")),
     ("no-field", r" has no field |^\(.+\) has no \d+$|^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",
-        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|is named twice$|^\S+ is a part of \(.+\) here$|^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a let says no kind: |^a function is written with what it is given between bars$|^a condition names what it finds with is some$|^where ends the lines of a map, | after a value on its line is a currency, and ",
+        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|is named twice$|^\S+ is a part of \(.+\) here$|^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a function is written with what it is given between bars$|^a condition names what it finds with is some$|^where ends the lines of a map, | after a value on its line is a currency, and ",
         Some(r"^expected (a List|[A-Z].*|\(.+\)|pure\(.+), found "),
     ),
     (
@@ -357,12 +362,15 @@ mod tests {
             ("expected else if, found elif", "syntax"),
             ("-- goes on with nothing on its line", "syntax"),
             ("the kind of a function starts with pure", "syntax"),
-            ("a let says no kind: it is of the kind of its value", "syntax"),
             ("a function is written with what it is given between bars", "syntax"),
             ("a condition names what it finds with is some", "syntax"),
             ("where ends the lines of a map, and no line starts with it", "syntax"),
             ("cut after a value on its line is a currency, and 2 cut an amount of it", "syntax"),
             ("a range ends before its last number", "syntax"),
+            ("status is a field of the rows, and a parameter of that name would hide it", "name-taken"),
+            ("tax is already a pure, and a parameter of that name would hide it", "name-taken"),
+            ("Order is already a name of this file", "name-taken"),
+            ("caller is made by the language, and a let cannot take its name", "name-taken"),
         ] {
             assert_eq!(kind_of(reason), Some(kind), "{reason}");
         }

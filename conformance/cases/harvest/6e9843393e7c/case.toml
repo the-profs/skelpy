@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n\nState\n\nScreens\n- Home, open to: anyone\n- Box, open to: anyone\n- Chat, open to: anyone\n- Detail, open to: anyone\n- Mine, open to: id == caller\n"
+stdout = "Effects\n\nState\n\nEnums\n- Size: Small, Large\n\nScreens\n- Home, open to: anyone\n- Box, open to: anyone\n- Chat, open to: anyone\n- Detail, open to: anyone\n- Mine, open to: id == caller\n"
 
 [[step]]
 run = ["surface","app.sky"]

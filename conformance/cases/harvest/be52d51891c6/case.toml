@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- open(total: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n- count()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: seen\n- keep(extra: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: seen\n\nState\n- orders: a list\n  changed by: open\n  shown on: no screen\n- seen: Int\n  changed by: count, keep\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n- Order.total: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Order.id reaches no window and no other effect\n- Order.total reaches no window and no other effect\n- seen reaches no window\n"
+stdout = "Effects\n- open(total: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n- count()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: seen\n- keep(extra: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: seen\n\nState\n- orders: List[Order]\n  changed by: open\n  shown on: no screen\n- seen: Int\n  changed by: count, keep\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n- Order.total: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Order.id reaches no window and no other effect\n- Order.total reaches no window and no other effect\n- seen reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]
@@ -23,5 +23,5 @@ stdout = "orders: group orders; effect count keeps it with seen\nseen: group ord
 [[step]]
 run = ["test","app.sky"]
 exit = 1
-stdout = "1 tests in 1 program, 1 failed\n"
+stdout = "1 test in 1 program, 1 failed\n"
 stderr = "app.sky: a row is there or it is not: expected orders[Id.new()].total == 5: orders[Id.new()] is not there\n"

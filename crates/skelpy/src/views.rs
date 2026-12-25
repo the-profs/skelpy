@@ -14,7 +14,7 @@ use skelpy_core::syntax::ast::{
     Action, Expr, ExprKind, Item, ItemKind, Look, OldInput, OldUi, OldUiKind, Param, Part, Pattern, SType, Stmt,
     StmtKind,
 };
-use skelpy_core::syntax::show::{show_expr, show_param};
+use skelpy_core::syntax::show::{show_expr, show_param, show_said};
 use skelpy_core::text::order;
 use skelpy_core::text::own_name;
 use skelpy_core::value::json::{Json, js_number};
@@ -599,9 +599,12 @@ impl<'a> Writer<'a> {
 
     fn stmt(&mut self, stmt: &Stmt) -> String {
         match &stmt.kind {
-            StmtKind::Local { name, expr } => format!("local {name} = {}", self.expr(expr)),
-            StmtKind::Presence { name, expr, across } => {
-                format!("presence {name} = {}{}", self.expr(expr), if *across { " across" } else { "" })
+            StmtKind::Local { name, ty, expr } => {
+                format!("local {name}{} = {}", show_said(ty.as_ref()), self.expr(expr))
+            }
+            StmtKind::Presence { name, ty, expr, across } => {
+                let across = if *across { " across" } else { "" };
+                format!("presence {name}{} = {}{across}", show_said(ty.as_ref()), self.expr(expr))
             }
             _ => String::new(),
         }

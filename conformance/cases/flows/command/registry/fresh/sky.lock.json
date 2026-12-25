@@ -1,0 +1,10 @@
+{
+  "format": 2,
+  "packages": {
+    "tax": {
+      "version": "1.0.0",
+      "hash": "6f8af30852d10aef50a31f23caeffae8f1349a75d547f6988c7be46f4e2a8a4a",
+      "path": "../store/tax/1.0.0"
+    }
+  }
+}

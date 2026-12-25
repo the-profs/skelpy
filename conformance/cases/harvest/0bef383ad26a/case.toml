@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- buy()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: stock\n\nState\n- stock: Int\n  changed by: buy\n  shown on: no screen\n\nScreens\n\nGuarantees\n- stock reaches no window\n"
+stdout = "Effects\n- buy()\n  allowed when: anyone\n  refuses: \"sold out\", when stock < 1\n  run by: a window or skelpy call\n  changes: stock\n\nState\n- stock: Int\n  changed by: buy\n  shown on: no screen\n\nScreens\n\nGuarantees\n- stock reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]
@@ -22,4 +22,4 @@ stdout = "stock: group stock; a value of the whole program, one domain\n"
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"

@@ -158,12 +158,6 @@ fn what_another_language_writes_in_the_lines_of_a_pure_is_said_with_what_is_writ
         wrong_and_right(&filter(other), between, "|x| x + 1", &filter("|x| x > 1"));
     }
     wrong_and_right(
-        "pure f(n: Int) -> Int {\n  let s: Int = n\n  s\n}",
-        "2:8: a let says no kind: it is of the kind of its value",
-        "let total = 3; a var of a pure may say one, var total: Int = 3",
-        "pure f(n: Int) -> Int {\n  var s: Int = n\n  s = s + 1\n  s\n}",
-    );
-    wrong_and_right(
         "pure f(n: Int) -> Int {\n  if n > 1 { return 1 }\n  elif n > 0 { return 2 }\n  3\n}",
         "3:3: expected else if, found elif",
         "if a { 1 } else if b { 2 } else { 3 }",

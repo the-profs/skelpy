@@ -7,7 +7,7 @@ files = { "shop.round/sky.json" = "{\n  \"name\": \"shop.round\",\n  \"version\"
 
 [[step]]
 run = ["publish","shop.tax"]
-stdout = "published 1 exports\n"
+stdout = "published 1 export\nset SKELPY_REGISTRY to a folder and publish puts it there for others to add\n"
 files = { "shop.tax/sky.published.json" = "{\n  \"format\": 2,\n  \"version\": \"0.1.0\",\n  \"exports\": [\n    {\n      \"kind\": \"pure\",\n      \"name\": \"tax\",\n      \"signature\": \"pure tax(n: Int) -> Int\"\n    }\n  ]\n}\n" }
 
 [[step]]

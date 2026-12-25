@@ -1,0 +1,32 @@
+export record Fees {
+  fee: Int
+  gift: Int
+}
+
+export shared n = 1
+
+export shared m = 1
+
+export shared prices: Map[Text, Int] = ["tea": 1]
+
+export shared fees = Fees { fee: 3, gift: 1 }
+
+export effect up() {
+  allow anyone
+  n <- n + 1
+}
+
+export effect more() {
+  allow anyone
+  m <- m + 1
+}
+
+export effect price(name: Text, amount: Int) {
+  allow anyone
+  prices[name] <- amount
+}
+
+export effect dearer() {
+  allow anyone
+  fees.fee <- fees.fee + 1
+}

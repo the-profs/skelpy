@@ -715,10 +715,9 @@ implement Shape for Circle { pure area(self) -> Int { self.r * 100 } }",
     let said = "T of a.hide is a kind that has a.Hidden, and Int has none".to_string();
     let help = "Hidden is private to its file, so these have it and no other kind: Circle".to_string();
     assert_eq!(found("import a { hide }\npure p(c: Circle) -> Int { hide(3) }"), [(said, help)]);
-    // An import of an interface is used by a call of its method, and by nothing else.
+    // An import of an interface is used by a call of its method, and by nothing else. The file works by being in the
+    // program too, as what it implements is used from anywhere.
     let said = "nothing in this file uses what it imports from a".to_string();
-    assert_eq!(
-        found("import a { Shape }\npure p(c: Circle) -> Int { c.r }"),
-        [(said, "remove the import".to_string())]
-    );
+    let help = "remove its names, import a, or all of it when another file imports a".to_string();
+    assert_eq!(found("import a { Shape }\npure p(c: Circle) -> Int { c.r }"), [(said, help)]);
 }

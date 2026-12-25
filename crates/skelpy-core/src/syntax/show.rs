@@ -3,10 +3,11 @@
 //! operation, so what is shown reads as it is evaluated.
 
 use super::ast::{
-    Case, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Param, Part, Path, Pattern, SType, Shape, ShapeKind, Signature,
-    Step, Stmt, StmtKind, TUPLE, Tag, Unop,
+    After, CallRef, Case, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Param, Part, Path, Pattern, SType, Shape,
+    ShapeKind, Signature, Step, Stmt, StmtKind, TUPLE, Tag, Unop, Wait,
 };
 use super::lexer::prec;
+use crate::bounds::whole_ms;
 use crate::text::own_name;
 use crate::value::Value;
 use crate::value::time::write_duration;
@@ -388,7 +389,13 @@ fn inside(lines: &[Stmt], written: bool) -> String {
     shown.iter().map(|line| format!("  {}", line.replace('\n', "\n  "))).collect::<Vec<_>>().join("\n")
 }
 
-// The lines of a block that gives a value, as a program writes them.
+/// The lines of an effect as the program wrote them, each with the lines it holds after it, two spaces in.
+#[must_use]
+pub fn show_lines(lines: &[Stmt]) -> Vec<String> {
+    shown_lines(lines, true).iter().flat_map(|line| line.lines()).map(str::to_string).collect()
+}
+
+// The lines of a block that gives a value, or of an effect, as a program writes them.
 fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
     let name = |name: &str| if written { written_name(name).to_string() } else { name.to_string() };
     let value = |e: &Expr| show(e, written);
@@ -402,7 +409,7 @@ fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
     while let Some(line) = lines.get(at) {
         at += 1;
         out.push(match &line.kind {
-            StmtKind::Let { name, expr } if is_held(name) => {
+            StmtKind::Let { name, expr, .. } if is_held(name) => {
                 held = Some((name, expr));
                 continue;
             }
@@ -426,10 +433,11 @@ fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
             }
             // The names of a tuple are written with it.
             StmtKind::Let { .. } if written && names_a_place(line) => continue,
-            StmtKind::Let { name: held, expr } => format!("let {} = {}", name(held), value(expr)),
+            StmtKind::Let { name: held, ty, expr } => {
+                format!("let {}{} = {}", name(held), show_said(ty.as_ref()), value(expr))
+            }
             StmtKind::Var { name: held, ty, expr } => {
-                let ty = ty.as_ref().map_or_else(String::new, |ty| format!(": {}", show_type(ty)));
-                format!("var {}{ty} = {}", name(held), value(expr))
+                format!("var {}{} = {}", name(held), show_said(ty.as_ref()), value(expr))
             }
             StmtKind::Assign { name: held, expr } => format!("{} = {}", name(held), value(expr)),
             StmtKind::If { cond, then, els } if els.is_empty() => format!("if {} {}", value(cond), block(then)),
@@ -441,15 +449,53 @@ fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
             StmtKind::Continue => "continue".to_string(),
             StmtKind::Result(expr) if out.is_empty() => value(expr),
             StmtKind::Result(expr) => next_value(expr, written),
-            // No other line is one of a block that gives a value.
+            StmtKind::Allow(expr) => format!("allow {}", value(expr)),
+            StmtKind::For { item, list, limit, body } => {
+                format!("for {} in {} limit {limit} {}", name(item), value(list), block(body))
+            }
+            StmtKind::Write { path, expr } => format!("{} <- {}", path_shown(path, written), value(expr)),
+            StmtKind::Drop(path) => format!("drop {}", path_shown(path, written)),
+            StmtKind::Call { name, args, in_, .. } => {
+                format!("{name}({}){}", all(args, written), shown_in(in_.as_ref(), written))
+            }
+            StmtKind::Reject(why) => format!("reject {}", value(why)),
+            StmtKind::Forget(who) => format!("forget {}", value(who)),
+            StmtKind::After(after) => shown_after(after, written),
+            StmtKind::Stop { name, args } => format!("stop {name}({})", all(args, written)),
+            // No other line is one of a block that gives a value, or of an effect.
             _ => continue,
         });
     }
     out
 }
 
-// The cases of a `match` over lines, each with its `if` and its lines, read back of the `if`s that follow it.
-fn line_cases<'e>(cases: &'e [Case], after: &'e [Stmt]) -> Vec<(&'e Shape, Option<&'e Expr>, &'e [Stmt])> {
+// The organisation a call or a message runs in, as it is written after it.
+fn shown_in(in_: Option<&Expr>, written: bool) -> String {
+    in_.map_or_else(String::new, |org| format!(" in {}", show(org, written)))
+}
+
+fn shown_after(after: &After, written: bool) -> String {
+    let After { wait, name, args, in_, key, exec: _, then, compensate } = after;
+    let wait = match wait {
+        Wait::Ms(ms) => write_duration(whole_ms(*ms)),
+        Wait::Worked(wait) => format!("({})", show(wait, written)),
+    };
+    let call = |word: &str, call: Option<&CallRef>| {
+        call.map_or_else(String::new, |call| format!(" {word} {}({})", call.name, all(&call.args, written)))
+    };
+    format!(
+        "after {wait} {name}({}){}{}{}{}",
+        all(args, written),
+        shown_in(in_.as_ref(), written),
+        key.as_ref().map_or_else(String::new, |key| format!(" key {}", show(key, written))),
+        call("then", then.as_ref()),
+        call("else", compensate.as_ref())
+    )
+}
+
+/// The cases of a `match` over lines, each with its `if` and its lines, read back of the `if`s that follow it.
+#[must_use]
+pub fn line_cases<'e>(cases: &'e [Case], after: &'e [Stmt]) -> Vec<(&'e Shape, Option<&'e Expr>, &'e [Stmt])> {
     let mut out = Vec::new();
     let mut rest = after;
     for case in cases {
@@ -501,6 +547,12 @@ pub fn show_shape(shape: &Shape) -> String {
     shown_shape(shape, false)
 }
 
+/// What a case takes, each name as the program wrote it.
+#[must_use]
+pub fn show_shape_written(shape: &Shape) -> String {
+    shown_shape(shape, true)
+}
+
 fn shown_shape(shape: &Shape, written: bool) -> String {
     let all = |shapes: &[Shape], between: &str| {
         shapes.iter().map(|shape| shown_shape(shape, written)).collect::<Vec<_>>().join(between)
@@ -545,6 +597,12 @@ fn path_shown(path: &Path, written: bool) -> String {
         Step::Field { name, .. } => format!("{out}.{name}"),
         Step::Index(i) => format!("{out}[{}]", show(i, written)),
     })
+}
+
+/// The kind that a line which makes a name says after it, `: Int`, and nothing when it says none.
+#[must_use]
+pub fn show_said(ty: Option<&SType>) -> String {
+    ty.map_or_else(String::new, |ty| format!(": {}", show_type(ty)))
 }
 
 /// A kind as it is written: `Option[Id]`.
@@ -619,8 +677,11 @@ pub fn show_tag(tag: &Tag) -> String {
 /// A parameter as it is written: `secret db: Secret`, `personal name of who: Text`.
 #[must_use]
 pub fn show_param(param: &Param) -> String {
-    let name =
-        param.personal.as_ref().map_or_else(|| param.name.clone(), |of| format!("personal {} of {of}", param.name));
+    let written = written_name(&param.name);
+    let name = param
+        .personal
+        .as_ref()
+        .map_or_else(|| written.to_string(), |of| format!("personal {written} of {}", written_name(of)));
     format!("{}{name}: {}", if param.secret { "secret " } else { "" }, show_type(&param.ty))
 }
 

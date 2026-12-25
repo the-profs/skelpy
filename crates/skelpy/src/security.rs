@@ -382,7 +382,7 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
     let mut design = vec!["The program runs as one server with one log, in which each change is an event committed whole; on many nodes, each with its own log, the domains of its state are placed as follows, by the program and the list of nodes alone:".to_string()];
     design.extend(place_text(prog, &plan(prog), None).split('\n').map(|line| format!("  {line}")));
     design.push("What each effect may do and who may call it is `skelpy map`; what each window receives and why is the section on the screens below. Where each field of a record goes, as the compiler holds it:".into());
-    design.extend(map.guarantees.iter().map(|line| format!("  - {line}")));
+    design.extend(map.guarantees.iter().map(|line| format!("  - {}", line.text)));
     let handling = vec![
         "The software bill of materials is `sbom.cdx.json`, in CycloneDX: the program, Skelpy, the runtime, each package at the hash it is locked at, each widget's file, and the systems the program reaches.".to_string(),
         "A fix reaches the users as a new version of the program that takes the place of the running one, checked against the log first, without the program going down; the windows are brought to it.".into(),

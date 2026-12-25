@@ -662,7 +662,7 @@ pub fn inner_blocks_mut(stmt: &mut Stmt) -> Vec<&mut Vec<Stmt>> {
 #[must_use]
 pub fn line_names(line: &Stmt) -> Vec<(&str, &Expr)> {
     match &line.kind {
-        StmtKind::Let { name, expr } | StmtKind::Var { name, expr, .. } | StmtKind::Assign { name, expr } => {
+        StmtKind::Let { name, expr, .. } | StmtKind::Var { name, expr, .. } | StmtKind::Assign { name, expr } => {
             vec![(name, expr)]
         }
         StmtKind::For { item, list, .. } | StmtKind::Each { item, list, .. } => vec![(item, list)],

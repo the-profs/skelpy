@@ -128,7 +128,7 @@ pub fn screen_surface(prog: &Program, name: &str, map: &ProgramMap) -> Option<Su
         reads.add(Reached { name: local.to_string(), lives, says });
     }
     for stmt in &screen.own {
-        if let StmtKind::Derived { name, expr } = &stmt.kind {
+        if let StmtKind::Derived { name, expr, .. } = &stmt.kind {
             let says = format!("derived, {}, worked out again where it is read, and read only", show_written(expr));
             reads.add(Reached { name: name.clone(), lives: "window", says });
         }

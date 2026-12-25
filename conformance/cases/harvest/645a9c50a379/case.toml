@@ -22,4 +22,4 @@ stdout = "orders: group orders; effect buy keeps it with stock\nstock: group ord
 
 [[step]]
 run = ["test","shop.sky"]
-stdout = "shop.sky: ok\n1 tests in 1 program\n"
+stdout = "shop.sky: ok\n1 test in 1 program\n"

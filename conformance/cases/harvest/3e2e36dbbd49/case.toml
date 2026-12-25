@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- a()\n  allowed when: anyone\n  run by: after, from b\n  schedules: b() after 5 ms\n- b()\n  allowed when: anyone\n  run by: after, from a\n  schedules: a() after 5 ms\n\nState\n- n: Int\n  changed by: nothing\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- n reaches no window\n"
+stdout = "Effects\n- a()\n  allowed when: anyone\n  run by: after, from b\n  schedules: b() after 5.ms\n- b()\n  allowed when: anyone\n  run by: after, from a\n  schedules: a() after 5.ms\n\nState\n- n: Int\n  changed by: nothing\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- n reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]

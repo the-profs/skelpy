@@ -325,7 +325,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "add",
-        args: "<folder | url | name>",
+        args: "<folder | url | name[@version]>",
         min: 1,
         max: 1,
         help: "install a package into the program of this folder, or of the nearest one above with a sky.json",
@@ -336,7 +336,7 @@ pub const COMMANDS: &[Command] = &[
         args: "[folder]",
         min: 0,
         max: 1,
-        help: "check a package and write the signatures of what it exports",
+        help: "check a package, write the signatures of what it exports, and put the version in the registry",
         flags: &[],
     },
     Command {

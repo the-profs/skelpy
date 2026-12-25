@@ -2,7 +2,7 @@ about = "a program the tests of the TypeScript build load: what check says of it
 
 [[step]]
 run = ["check","before.sky","--json"]
-stdout = "{\"ok\":true,\"errors\":[]}\n"
+stdout = "{\"ok\":true,\"errors\":[],\"notes\":[\"before.sky is checked by itself: shop.sky, the program of its folder, does not import it\"]}\n"
 
 [[step]]
 run = ["map","before.sky"]
@@ -22,4 +22,4 @@ stdout = "orders: group orders; effect buy keeps it with stock\nstock: group ord
 
 [[step]]
 run = ["test","before.sky"]
-stdout = "before.sky: ok\n1 tests in 1 program\n"
+stdout = "before.sky: ok\n1 test in 1 program\n"

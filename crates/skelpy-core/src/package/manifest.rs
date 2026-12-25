@@ -14,6 +14,9 @@ fn package_name(name: &str) -> bool {
         })
 }
 
+/// The file of a package that a program uses by the name of the package alone.
+pub const FRONT: &str = "lib.sky";
+
 /// Whether a name is one Windows keeps for a device: `con`, `prn`, `aux`, `nul`, `com0` to `com9`, `lpt0` to `lpt9`.
 #[must_use]
 pub fn is_device(name: &str) -> bool {
@@ -250,7 +253,7 @@ pub fn check_manifest(value: &Json, app: bool) -> Result<Manifest, String> {
                 return bad(wrong);
             }
             let Json::Text(name) = file else { unreachable!() };
-            if name == "lib.sky" {
+            if name == FRONT {
                 return bad("lib.sky is the front of the package, and a program uses it, so it is not internal".into());
             }
             if let Some(Json::List(listed)) = field(m, "files")

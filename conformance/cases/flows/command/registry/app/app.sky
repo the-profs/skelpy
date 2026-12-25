@@ -1,0 +1,13 @@
+use tax { tax }
+
+shared due = 0
+
+export effect charge(n: Int) {
+  allow anyone
+  due <- tax(n)
+}
+
+test "a fifth is due" {
+  charge(100)
+  expect due == 20
+}

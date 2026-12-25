@@ -1,0 +1,4 @@
+test "an order is kept" {
+  let id = place(2)
+  expect orders[id] is some
+}

@@ -24,7 +24,7 @@ pub(super) fn check_declassify(prog: &Program, effect: &ast::Effect, published: 
     let mut parts = Vec::new();
     walk_stmts(&effect.body, &mut |e| parts.push(e));
     let locks = |list: &Expr| {
-        if matches!(&list.kind, ExprKind::Name(n) if effect.locks.contains(n)) {
+        if matches!(&list.kind, ExprKind::Name(n) if effect.locks.iter().any(|lock| lock.name == *n)) {
             return None;
         }
         let rows = if let ExprKind::Name(n) = &list.kind { n.as_str() } else { "rows" };
@@ -56,7 +56,7 @@ fn totals<'a>(stmts: &'a [Stmt], parts: &[&'a Expr]) -> HashMap<&'a str, &'a Exp
     let mut out = HashMap::new();
     let mut named = |lines: &'a [Stmt]| {
         each_stmt(lines, &mut |line| {
-            if let StmtKind::Let { name, expr } = &line.kind
+            if let StmtKind::Let { name, expr, .. } = &line.kind
                 && matches!(expr.kind, ExprKind::Map { agg: Some(_), .. })
             {
                 out.insert(name.as_str(), expr);
@@ -259,7 +259,7 @@ impl<'a> LookedUp<'a> {
                 }
             }
             ExprKind::Block(lines) => each_stmt(lines, &mut |line| {
-                if let StmtKind::Let { name, expr } = &line.kind
+                if let StmtKind::Let { name, expr, .. } = &line.kind
                     && let Some(by) = out.by(expr)
                 {
                     out.names.insert(name, by);
@@ -275,7 +275,7 @@ impl<'a> LookedUp<'a> {
                 // What a `?` finds is read by the name a `let` gives it.
                 ExprKind::Block(lines) => {
                     each_stmt(lines, &mut |line| {
-                        if let StmtKind::Let { name, expr } = &line.kind
+                        if let StmtKind::Let { name, expr, .. } = &line.kind
                             && let ExprKind::Try(of) = &expr.kind
                             && names.contains(name.as_str())
                         {

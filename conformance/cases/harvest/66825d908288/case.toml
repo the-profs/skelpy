@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- recount()\n  allowed when: caller == operator\n  run by: a window or skelpy call\n  changes: free\n\nState\n- seats: List[Seat]\n  changed by: nothing\n  shown on: no screen\n- free: Int\n  changed by: recount\n  shown on: no screen\n\nWho sees each field\n- Seat.id: no window sees it\n- Seat.taken: no window sees it\n\nScreens\n\nGuarantees\n- Seat.id reaches no window and no other effect\n- Seat.taken reaches no window and no other effect\n- free reaches no window\n"
+stdout = "Effects\n- recount()\n  allowed when: caller == operator\n  holds whole: seats\n  run by: a window or skelpy call\n  changes: free\n\nState\n- seats: List[Seat]\n  changed by: nothing\n  shown on: no screen\n- free: Int\n  changed by: recount\n  shown on: no screen\n\nWho sees each field\n- Seat.id: no window sees it\n- Seat.taken: no window sees it\n\nScreens\n\nGuarantees\n- Seat.id reaches no window and no other effect\n- Seat.taken reaches no window and no other effect\n- free reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]

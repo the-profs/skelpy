@@ -2,7 +2,7 @@ about = "a program the tests of the TypeScript build load: what check says of it
 
 [[step]]
 run = ["check","_program.sky","--json"]
-stdout = "{\"ok\":true,\"errors\":[]}\n"
+stdout = "{\"ok\":true,\"errors\":[],\"notes\":[\"_program.sky is checked by itself: app.sky, the program of its folder, does not import it\"]}\n"
 
 [[step]]
 run = ["map","_program.sky"]

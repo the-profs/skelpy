@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  import orders
+</skelpy>
+
+<template>
+  <button @click="orders.place(1)">Order one</button>
+</template>

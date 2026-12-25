@@ -428,12 +428,12 @@ fn draw_code(
 fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &[FlowCode]) -> ScreenWindow {
     let mut out = ScreenWindow::default();
     for stmt in &screen.locals {
-        if let ast::StmtKind::Local { name, expr } = &stmt.kind {
+        if let ast::StmtKind::Local { name, expr, .. } = &stmt.kind {
             out.locals.push((name.as_str().into(), code.add(expr, &[])));
         }
     }
     for stmt in &screen.presence {
-        if let ast::StmtKind::Presence { name, expr, across } = &stmt.kind {
+        if let ast::StmtKind::Presence { name, expr, across, .. } = &stmt.kind {
             out.presence.push((name.as_str().into(), code.add(expr, &[]), *across));
         }
     }

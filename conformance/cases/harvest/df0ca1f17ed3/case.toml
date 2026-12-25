@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":3,\"col\":3,\"reason\":\"name is already made here, and a derived value of that name would hide it\",\"help\":\"use another name for the derived value\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":3,\"col\":3,\"reason\":\"name is already made here, and a derived value of that name would hide it\",\"help\":\"use another name for the derived value\",\"kind\":\"name-taken\"}]}\n"

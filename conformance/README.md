@@ -199,11 +199,10 @@ were last made, and a change of the language that changes what one of them gives
 ## Flows
 
 `cases/flows/` holds what a person does with the command, step by step: each folder has a program, the files it
-needs, and `flow.toml`, which says what is run, as a case does, and which files a step writes; `case.toml` beside it holds what
-the TypeScript command gave at each step, run twice in two folders, so what differs from run to run, an `Id`, a time,
-is written as its placeholder. The script of the first build that wrote them left with the harvest; a flow is now
-written as any case is, its runs with `--write` and what a server or a window gives by hand. A flow may say `from`, a folder of the repository,
-an example or a project, which is copied into it first, so the case runs on the program as the repository has it.
+needs, and its `case.toml`, in which what differs from run to run, an `Id`, a time, is written as its placeholder. A flow
+is written as any case is, its runs with `--write` and what a server or a window gives by hand. A flow may say `from`, a
+folder of the repository, an example or a project, which is copied into it first, so the case runs on the program as the
+repository has it.
 The flows are the command's help and `explain`; `agents`, `check --fix`, which mends a slip and a mistake of syntax and moves screens of nodes to views, `move`, `call`, `operator`, the packages,
 `test --simulate`, and `mcp`; a server's routes, its windows, which send frames and are sent them, each said as the
 text of its value, its account with a device linked by its code and signed out, its gates with signed messages, the

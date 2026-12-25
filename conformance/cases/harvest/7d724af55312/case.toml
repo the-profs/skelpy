@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- add_item(title: Text, qty: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: opened\n\nState\n- opened: Int\n  changed by: add_item\n  shown on: no screen\n- refusal: Int\n  changed by: nothing\n  shown on: Items\n\nScreens\n- Items, open to: anyone\n  shows: refusal\n\nGuarantees\n- opened reaches no window\n- refusal reaches the windows of Items, and no other\n"
+stdout = "Effects\n- add_item(title: Text, qty: Int)\n  allowed when: anyone\n  refuses: \"an item has a quantity\", when qty < 1\n  run by: a window or skelpy call\n  changes: opened\n\nState\n- opened: Int\n  changed by: add_item\n  shown on: no screen\n- refusal: Int\n  changed by: nothing\n  shown on: Items\n\nScreens\n- Items, open to: anyone\n  shows: refusal\n\nGuarantees\n- opened reaches no window\n- refusal reaches the windows of Items, and no other\n"
 
 [[step]]
 run = ["surface","app.sky"]

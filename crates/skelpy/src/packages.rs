@@ -15,7 +15,7 @@ use skelpy_core::check::modules::{Unit, link_modules};
 use skelpy_core::errors::Span;
 use skelpy_core::errors::render::{COMMAND, render_errors};
 use skelpy_core::package::manifest::{
-    Manifest, Require, check_lock, check_manifest, is_version, package_name_error, satisfies,
+    FRONT, Manifest, Require, check_lock, check_manifest, is_version, package_name_error, satisfies,
 };
 use skelpy_core::package::read::{
     Contents, File, Reading, canonical_manifest, first_hash, package_contents, package_hash, package_units,
@@ -121,7 +121,7 @@ fn create_package(parent: &Path, name: &str) -> Out<PathBuf> {
     ]);
     let at = dir.join("sky.json");
     std::fs::write(&at, pretty(&manifest)).map_err(|err| disk(&err, &at))?;
-    let at = dir.join("lib.sky");
+    let at = dir.join(FRONT);
     std::fs::write(&at, STUB).map_err(|err| disk(&err, &at))?;
     Ok(dir)
 }
@@ -139,10 +139,82 @@ fn is_url(text: &str) -> bool {
     URL.is_match(text)
 }
 
-// `skelpy add` takes a folder, a URL, or the name of a package in the registry. A folder is a path that starts with `.`,
-// `/`, or a drive, or one that is there; a URL starts with its scheme; anything else is a name. A relative folder is
-// read from `from`, the folder the command was run in, which may be below the program's.
-fn fetch_package(spec: &str, registry: Option<&str>, from: &Path) -> Out<Fetched> {
+// Which version of a package is read from the registry.
+#[derive(Clone, Copy)]
+enum Wanted<'v> {
+    Newest,
+    /// The newest that keeps the promise of this one.
+    Keeping(&'v str),
+    Exactly(&'v str),
+}
+
+// Which versions of a package a registry has, `shop/versions.json`. It keeps each in a folder of its own, `shop/1.2.0`,
+// so that a lock that holds one finds it after the next is published; and a registry is a folder of files, or the same
+// folder served at a URL.
+const VERSIONS: &str = "versions.json";
+
+// The version to read of those a registry has.
+fn choose(name: &str, has: &[String], wanted: Wanted) -> Out<String> {
+    let fits = |version: &&String| match wanted {
+        Wanted::Newest => true,
+        Wanted::Keeping(least) => satisfies(version, least),
+        Wanted::Exactly(one) => *version == one,
+    };
+    if let Some(found) = has.iter().filter(fits).max_by_key(|version| parts(version)) {
+        return Ok(found.clone());
+    }
+    let what = match wanted {
+        Wanted::Newest => name.to_string(),
+        Wanted::Keeping(version) | Wanted::Exactly(version) => format!("{name} {version}"),
+    };
+    said(if has.is_empty() {
+        format!("the registry has no {name}")
+    } else {
+        format!("the registry has no {what}: it has {}", has.join(", "))
+    })
+}
+
+fn from_registry(name: &str, registry: &str, wanted: Wanted) -> Out<Fetched> {
+    if is_url(registry) {
+        let root = format!("{}/{name}", registry.trim_end_matches('/'));
+        let listed = format!("{root}/{VERSIONS}");
+        // A package that a registry keeps by itself, in one version, is in the folder of its name.
+        let Some(text) = fetch_text(&listed, MANIFEST_BYTES)? else { return fetch_url(&root) };
+        let version = choose(name, &versions_of(&json_of(&text, &listed)?, &listed)?, wanted)?;
+        return fetch_url(&format!("{root}/{version}"));
+    }
+    let cwd = here().map_err(Failure::Said)?;
+    let root = resolve(&resolve(&cwd, registry), name);
+    let has = versions_in(&root);
+    if has.is_empty() && root.join("sky.json").exists() {
+        return fetch_folder(&root);
+    }
+    fetch_folder(&root.join(choose(name, &has, wanted)?))
+}
+
+fn versions_of(json: &Json, what: &str) -> Out<Vec<String>> {
+    let version = |one: &Json| match one {
+        Json::Text(version) if is_version(version) => Some(version.clone()),
+        _ => None,
+    };
+    let listed = if let Json::List(listed) = json { listed.iter().map(version).collect() } else { None };
+    listed.ok_or_else(|| Failure::Said(format!("{what} is not a list of versions")))
+}
+
+// The versions of a package that a registry of this machine keeps, the oldest first.
+fn versions_in(folder: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let named = entries.filter_map(|entry| entry.file_name().into_string().ok());
+    let mut out: Vec<String> =
+        named.filter(|name| is_version(name) && folder.join(name).join("sky.json").is_file()).collect();
+    out.sort_by_key(|version| parts(version));
+    out
+}
+
+// `skelpy add` takes a folder, a URL, or the name of a package in the registry, `shop` or `shop@1.2.0`. A folder is a
+// path that starts with `.`, `/`, or a drive, or one that is there; a URL starts with its scheme; anything else is a
+// name. A relative folder is read from `from`, the folder the command was run in, which may be below the program's.
+fn fetch_package(spec: &str, registry: Option<&str>, from: &Path, wanted: Wanted) -> Out<Fetched> {
     static DRIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z]:[\\/]").expect("a pattern"));
     if is_url(spec) {
         return fetch_url(spec);
@@ -153,7 +225,14 @@ fn fetch_package(spec: &str, registry: Option<&str>, from: &Path) -> Out<Fetched
     if spec.starts_with('.') || rooted || DRIVE.is_match(spec) || there.is_dir() {
         return fetch_folder(&there);
     }
-    if package_name_error(Some(&Json::Text(spec.to_string()))).is_some() {
+    let (name, wanted) = match spec.split_once('@') {
+        Some((name, version)) if is_version(version) => (name, Wanted::Exactly(version)),
+        Some((name, version)) if package_name_error(Some(&Json::Text(name.to_string()))).is_none() => {
+            return said(format!("{version} is no version of {name}: a version is three numbers, {name}@1.2.0"));
+        }
+        _ => (spec, wanted),
+    };
+    if package_name_error(Some(&Json::Text(name.to_string()))).is_some() {
         return said(format!("{spec} is not a folder, a URL, or a package name"));
     }
     let Some(registry) = registry else {
@@ -161,11 +240,7 @@ fn fetch_package(spec: &str, registry: Option<&str>, from: &Path) -> Out<Fetched
             "{spec} is not a folder here, and no registry is set: set SKELPY_REGISTRY, or give a folder or a URL"
         ));
     };
-    if is_url(registry) {
-        return fetch_url(&format!("{}/{spec}", registry.trim_end_matches('/')));
-    }
-    let cwd = here().map_err(Failure::Said)?;
-    fetch_folder(&resolve(&resolve(&cwd, registry), spec))
+    from_registry(name, registry, wanted)
 }
 
 fn fetch_folder(path: &Path) -> Out<Fetched> {
@@ -187,9 +262,10 @@ fn fetchable(address: &str) -> Out<url::Url> {
     Ok(parsed)
 }
 
-// A file from the network, refused past the limit, and read as UTF-8 without its byte order mark. Each address a
+// A file from the network, refused past the limit, and read as UTF-8 without its byte order mark; none when there is no
+// file at the address. Each address a
 // redirect names is held to what the first is, before it is asked.
-fn fetch_text(address: &str, most: usize) -> Out<String> {
+fn fetch_text(address: &str, most: usize) -> Out<Option<String>> {
     let mut at = fetchable(address)?;
     for _ in 0..=REDIRECTS {
         let got = get(at.as_str(), most as u64, FETCH).map_err(|why| Failure::Said(format!("{address}: {why}")))?;
@@ -200,12 +276,15 @@ fn fetch_text(address: &str, most: usize) -> Out<String> {
             at = fetchable(next.as_str())?;
             continue;
         }
+        if got.status == 404 {
+            return Ok(None);
+        }
         if !(200..300).contains(&got.status) {
             return said(format!("{address}: {}", got.status));
         }
         let Some(body) = got.body else { return said(format!("{address} is larger than {most} bytes")) };
         let text = String::from_utf8(body).map_err(|_| Failure::Said(format!("{address} is not UTF-8 text")))?;
-        return Ok(text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text));
+        return Ok(Some(text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text)));
     }
     said(format!("{address}: more than {REDIRECTS} redirects"))
 }
@@ -213,10 +292,13 @@ fn fetch_text(address: &str, most: usize) -> Out<String> {
 fn fetch_url(address: &str) -> Out<Fetched> {
     let root = address.trim_end_matches('/');
     fetchable(root)?;
+    let there = |address: &str, most: usize| -> Out<String> {
+        fetch_text(address, most)?.map_or_else(|| said(format!("{address}: 404")), Ok)
+    };
     let manifest_at = format!("{root}/sky.json");
-    let manifest = check_manifest(&json_of(&fetch_text(&manifest_at, MANIFEST_BYTES)?, &manifest_at)?, false)
-        .map_err(Failure::Said)?;
-    let mut names: Vec<String> = manifest.files.clone().unwrap_or_else(|| vec!["lib.sky".into()]);
+    let manifest =
+        check_manifest(&json_of(&there(&manifest_at, MANIFEST_BYTES)?, &manifest_at)?, false).map_err(Failure::Said)?;
+    let mut names: Vec<String> = manifest.files.clone().unwrap_or_else(|| vec![FRONT.into()]);
     if let Some(style) = &manifest.style
         && !names.contains(style)
     {
@@ -224,8 +306,7 @@ fn fetch_url(address: &str) -> Out<Fetched> {
     }
     let mut files = Vec::new();
     for name in names {
-        let text =
-            fetch_text(&format!("{root}/{}", component(&name)), usize::try_from(FILE_BYTES).unwrap_or(usize::MAX))?;
+        let text = there(&format!("{root}/{}", component(&name)), usize::try_from(FILE_BYTES).unwrap_or(usize::MAX))?;
         let text = if name.ends_with(".css") { text } else { read_source(&text) };
         files.push(File { name, text });
     }
@@ -247,12 +328,14 @@ fn component(name: &str) -> String {
 
 // ---- installing
 
-/// What `skelpy add` installed: the package, its version and hash, and the version the program had before.
+/// What `skelpy add` installed: the package, its version and hash, the version the program had before, and what a new
+/// major changed of what that one promised.
 struct Added {
     name: String,
     version: String,
     hash: String,
     previous: Option<String>,
+    changed: Vec<String>,
 }
 
 // A package and what it requires, each installed once, what it requires first. A requirement that the lock already keeps
@@ -287,7 +370,7 @@ fn install_with_required(
         let Some(registry) = registry else {
             return said(format!("{} requires {dep} {wanted}: add {dep} first, or set SKELPY_REGISTRY", manifest.name));
         };
-        let required = fetch_package(dep, Some(registry), app)?;
+        let required = fetch_package(dep, Some(registry), app, Wanted::Keeping(wanted))?;
         if !satisfies(&required.contents.manifest.version, wanted) {
             return said(format!(
                 "{} requires {dep} {wanted}, and the registry has {}",
@@ -317,19 +400,7 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
     // The package is compiled as a program would compile it, with what it requires as it is installed, so a mistake in
     // it is found before it is installed.
     let folder = format!("packages/{name}");
-    let mut units = Vec::new();
-    required_units(app, manifest, std::slice::from_ref(name), &mut units, reading)?;
-    let given = package_units(
-        name,
-        files,
-        &sky_json_span(&folder),
-        &folder,
-        manifest.internal.as_deref().unwrap_or_default(),
-        reading,
-    )?;
-    let given = uses_as_imports(given, manifest, &units)?;
-    units.extend(given);
-    compile_units(units).map_err(Failure::Mistake)?;
+    let promises = promises_of(app, &fetched.contents, &folder, reading)?;
     let hash = package_hash(manifest, files);
     let manifest_path = app.join("sky.json");
     let lock_path = app.join("sky.lock.json");
@@ -400,6 +471,23 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
             ("path".into(), Json::Text(from)),
         ]),
     );
+    // What a new major changed is said while the one before it is still installed.
+    let changed = match &before_version {
+        Some(before) if parts(before)[0] != parts(&manifest.version)[0] => {
+            let installed = package_contents(&DiskTree::new(app), &folder, &folder);
+            let installed =
+                installed.and_then(|contents| promises_of(app, &contents, &folder, &mut Reading::default()));
+            installed.map_or_else(
+                |_| Vec::new(),
+                |exports| {
+                    let Changes { broken, added } =
+                        changes(&Published { format: FORMAT, version: before.clone(), exports }, &promises);
+                    broken.into_iter().chain(added).collect()
+                },
+            )
+        }
+        _ => Vec::new(),
+    };
     let next_lock = Json::Object(vec![("format".into(), Json::Int(2)), ("packages".into(), Json::Object(packages))]);
 
     let packages_dir = app.join("packages");
@@ -438,7 +526,26 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
         Some(Require::Version(version)) => Some(version.clone()),
         _ => None,
     });
-    Ok(Added { name: name.clone(), version: manifest.version.clone(), hash, previous: before_version.or(required) })
+    Ok(Added {
+        name: name.clone(),
+        version: manifest.version.clone(),
+        hash,
+        previous: before_version.or(required),
+        changed,
+    })
+}
+
+// What a package promises, compiled as a program would compile it, with what it requires as `app` has it installed.
+fn promises_of(app: &Path, contents: &Contents, label: &str, reading: &mut Reading) -> Out<Vec<Signature>> {
+    let Contents { manifest, files } = contents;
+    let mut units = Vec::new();
+    required_units(app, manifest, std::slice::from_ref(&manifest.name), &mut units, reading)?;
+    let internal = manifest.internal.as_deref().unwrap_or_default();
+    let given = package_units(&manifest.name, files, &sky_json_span(label), label, internal, reading)?;
+    units.extend(uses_as_imports(given, manifest, &units)?);
+    compile_units(units.clone()).map_err(Failure::Mistake)?;
+    let (items, _) = link_modules(units.clone()).map_err(Failure::Mistake)?;
+    Ok(promised(&manifest.name, &units, &items))
 }
 
 fn random_hex() -> String {
@@ -595,7 +702,7 @@ fn install_locked(app: &Path, registry: Option<&str>) -> Out<Vec<(String, String
         for source in sources {
             let own = source == entry.path;
             let got = if !own {
-                fetch_package(&name, registry, app)
+                fetch_package(&name, registry, app, Wanted::Exactly(&entry.version))
             } else if is_url(source) {
                 fetch_url(source)
             } else {
@@ -766,36 +873,50 @@ fn published(json: &Json) -> Out<Published> {
     Ok(Published { format, version: version.clone(), exports: out })
 }
 
-// What a package exports, checked as a program would compile it, with the signature of each export.
-fn publish_package(dir: &Path, reading: &mut Reading) -> Out<usize> {
+// A package checked as a program would compile it, with the signature of each export written beside it, and the version
+// put in the registry, when that is a folder: how many exports it has, and where it was put.
+fn publish_package(dir: &Path, registry: Option<&Path>, reading: &mut Reading) -> Out<(usize, Option<PathBuf>)> {
     let label = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let Contents { manifest, files } = package_contents(&DiskTree::new(dir), "", &label)?;
-    let units = package_units(
-        &manifest.name,
-        &files,
-        &Span::at(1, 1, Some(&Arc::from("sky.json"))),
-        &label,
-        manifest.internal.as_deref().unwrap_or_default(),
-        reading,
-    )?;
+    let contents = package_contents(&DiskTree::new(dir), "", &label)?;
+    let manifest = &contents.manifest;
     // What it requires is read as `skelpy add` installed it in the package's own folder.
     for (dep, _) in &manifest.require {
         if !dir.join("packages").join(dep).join("sky.json").exists() {
             return said(format!("{} requires {dep}: run skelpy add {dep} in {} first", manifest.name, shown(dir)));
         }
     }
-    let mut all = Vec::new();
-    required_units(dir, &manifest, std::slice::from_ref(&manifest.name), &mut all, reading)?;
-    let units = uses_as_imports(units, &manifest, &all)?;
-    all.extend(units);
-    compile_units(all.clone()).map_err(Failure::Mistake)?;
-    let (items, _) = link_modules(all.clone()).map_err(Failure::Mistake)?;
-    let next = promised(&manifest.name, &all, &items);
+    let next = promises_of(dir, &contents, &label, reading)?;
+    let shelf = registry.map(|registry| registry.join(&manifest.name));
+    let there = shelf.as_ref().map(|shelf| shelf.join(&manifest.version));
     let published_path = dir.join("sky.published.json");
-    if let Some(json) = read_json(&published_path, "sky.published.json")?
-        && let Some(why) = refused(&published(&json)?, &manifest.version, &next)
-    {
-        return said(why);
+    if let Some(json) = read_json(&published_path, "sky.published.json")? {
+        let before = published(&json)?;
+        // A version that was published before there was a registry is put in it, when it is still what it was.
+        let Changes { broken, added } = changes(&before, &next);
+        let again = before.version == manifest.version
+            && broken.is_empty()
+            && added.is_empty()
+            && there.as_ref().is_some_and(|there| !there.exists());
+        if let Some(why) = refused(&before, &manifest.version, &next).filter(|_| !again) {
+            return said(why);
+        }
+    }
+    if let (Some(shelf), Some(there)) = (&shelf, &there) {
+        if there.exists() {
+            return said(format!("{} is there already, and a published version does not change", shown(there)));
+        }
+        std::fs::create_dir_all(shelf).map_err(|err| disk(&err, shelf))?;
+        let staged = stage(shelf, &contents)?;
+        let listed = shelf.join(VERSIONS);
+        let written = std::fs::rename(&staged, there).and_then(|()| {
+            let has = versions_in(shelf).into_iter().map(Json::Text).collect();
+            replace_file(&listed, pretty(&Json::List(has)).as_bytes())
+        });
+        if let Err(err) = written {
+            let _ = std::fs::remove_dir_all(&staged);
+            let _ = std::fs::remove_dir_all(there);
+            return Err(disk(&err, there));
+        }
     }
     let written = Json::Object(vec![
         ("format".into(), Json::Int(FORMAT)),
@@ -803,7 +924,7 @@ fn publish_package(dir: &Path, reading: &mut Reading) -> Out<usize> {
         ("exports".into(), Json::List(next.iter().map(signature_json).collect())),
     ]);
     std::fs::write(&published_path, pretty(&written)).map_err(|err| disk(&err, &published_path))?;
-    Ok(next.iter().filter(|one| one.exported).count())
+    Ok((next.iter().filter(|one| one.exported).count(), there))
 }
 
 // ---- the commands
@@ -859,23 +980,22 @@ pub fn add(args: &Parsed) -> End {
     let registry = registry();
     let added = here().map_err(Failure::Said).and_then(|cwd| {
         let app = program_folder(&cwd);
-        let fetched = fetch_package(&args.pos[0], registry.as_deref(), &cwd)?;
+        let fetched = fetch_package(&args.pos[0], registry.as_deref(), &cwd, Wanted::Newest)?;
         install_with_required(&app, &fetched, registry.as_deref(), true, &[], &mut reading)
     });
     match added {
         Ok(added) => {
             let was = match &added.previous {
                 Some(previous) if *previous != added.version => {
-                    let major = if parts(previous)[0] == parts(&added.version)[0] {
-                        ""
-                    } else {
-                        ", a new major: read what changed"
-                    };
+                    let major = if parts(previous)[0] == parts(&added.version)[0] { "" } else { ", another major" };
                     format!(" (was {previous}{major})")
                 }
                 _ => String::new(),
             };
             println!("{} {}{was} {}", added.name, added.version, added.hash);
+            for line in &added.changed {
+                println!("  {line}");
+            }
             End::Code(0)
         }
         Err(err) => ended(err, &reading),
@@ -886,10 +1006,23 @@ pub fn add(args: &Parsed) -> End {
 pub fn publish(args: &Parsed) -> End {
     let mut reading = Reading::default();
     let dir = args.pos.first().map_or(".", String::as_str);
-    let done = here().map_err(Failure::Said).and_then(|cwd| publish_package(&resolve(&cwd, dir), &mut reading));
+    let registry = registry();
+    let done = here().map_err(Failure::Said).and_then(|cwd| {
+        let folder = registry.as_ref().filter(|one| !is_url(one)).map(|one| resolve(&cwd, one));
+        publish_package(&resolve(&cwd, dir), folder.as_deref(), &mut reading)
+    });
     match done {
-        Ok(count) => {
-            println!("published {count} exports");
+        Ok((count, there)) => {
+            println!("published {count} export{}", if count == 1 { "" } else { "s" });
+            match (there, registry) {
+                (Some(there), _) => println!("put in {}", shown(&there)),
+                (None, Some(url)) => {
+                    println!(
+                        "{url} is a URL: put it there from the folder it serves, with SKELPY_REGISTRY set to that folder"
+                    );
+                }
+                (None, None) => println!("set SKELPY_REGISTRY to a folder and publish puts it there for others to add"),
+            }
             End::Code(0)
         }
         Err(err) => ended(err, &reading),

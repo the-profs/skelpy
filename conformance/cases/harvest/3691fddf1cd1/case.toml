@@ -6,11 +6,11 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- orders.pay()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders.state\n\nState\n- orders.state: orders.Open\n  changed by: orders.pay\n  shown on: Home\n\nScreens\n- Home, open to: anyone\n  shows: orders.state\n\nGuarantees\n- orders.state reaches the windows of Home, and no other\n"
+stdout = "Effects\n- orders.pay()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders.state\n\nState\n- orders.state: orders.Status\n  changed by: orders.pay\n  shown on: Home\n\nEnums\n- orders.Status: orders.Open, orders.Paid\n\nScreens\n- Home, open to: anyone\n  shows: orders.state\n\nGuarantees\n- orders.state reaches the windows of Home, and no other\n"
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Home, at /, open to anyone\n\nReads\n- orders.state: on the server, of kind orders.Open; the window receives it whole, kept current, changed by orders.pay\n\nCalls\n- nothing\n"
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- orders.state: on the server, of kind orders.Status; the window receives it whole, kept current, changed by orders.pay\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

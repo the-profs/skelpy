@@ -55,6 +55,21 @@ struct Decl {
     span: Option<Span>,
 }
 
+// Whether a declaration does something in a program that no file names it in: state that the log keeps, an effect that
+// the operator may call, what the clock or a request from outside runs, a condition that every commit keeps, and how a
+// kind has an interface.
+fn works_unnamed(kind: &ItemKind) -> bool {
+    matches!(
+        kind,
+        ItemKind::Shared(_)
+            | ItemKind::Effect(_)
+            | ItemKind::Every(_)
+            | ItemKind::Gate(_)
+            | ItemKind::Invariant(_)
+            | ItemKind::Implement(_)
+    )
+}
+
 const STORED_FREE: &[&str] = &["test", "migrate", "every", "use", "import", "invariant", "sheet", "texts", "tenant"];
 
 // The declarations whose kind is the word that starts them.
@@ -220,9 +235,14 @@ fn get<'a>(list: &'a Ordered<Decl>, key: &str) -> Option<&'a Decl> {
 /// Every mistake of the names of the files: one alone, or all of them.
 #[allow(clippy::too_many_lines)]
 pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
-    // A local declared again takes a name of its own before any name is read.
+    // A local declared again takes a name of its own before any name is read. The names of the program's file are those
+    // of the whole program, and a module that declares one of them inside does not mean it.
+    let declares =
+        |unit: &Unit| unit.items.iter().filter_map(|item| declared_name(&item.kind)).map(str::to_string).collect();
+    let taken: HashSet<String> = units.iter().find(|unit| unit.path.is_empty()).map(declares).unwrap_or_default();
     for unit in &mut units {
-        super::fresh::declare_again(&mut unit.items);
+        let taken = if unit.path.is_empty() { &HashSet::new() } else { &taken };
+        super::fresh::declare_again(&mut unit.items, taken);
     }
     // A program that keeps organisations apart binds `tenant` in every file.
     let kept_apart =
@@ -233,12 +253,12 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
             linker.files.insert(unit.path.clone(), file.clone());
         }
     }
-    // The package of each module that is of one, and the modules that say how a kind has an interface, which every file
-    // of the program reads: an import of one is used by itself.
+    // The package of each module that is of one, and the modules that hold what works without being named, which an
+    // import brings to the program: an import of one is used by itself.
     let packages: HashMap<String, String> =
         units.iter().filter_map(|unit| Some((unit.path.clone(), unit.pkg.clone()?))).collect();
-    let implementing: HashSet<String> = (units.iter())
-        .filter(|unit| unit.items.iter().any(|item| matches!(item.kind, ItemKind::Implement(_))))
+    let working: HashSet<String> = (units.iter())
+        .filter(|unit| unit.items.iter().any(|item| works_unnamed(&item.kind)))
         .map(|unit| unit.path.clone())
         .collect();
     let owns: HashMap<String, Ordered<Decl>> = units.iter().map(|unit| (unit.path.clone(), declared(unit))).collect();
@@ -597,11 +617,22 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
                 // The program's file, which a view imports by its name, is named as the other messages name it.
                 let source = if module.is_empty() { linker.file_of("") } else { module.clone() };
                 if unused.len() == wanted.len() {
-                    let takes = if *from_use { "takes" } else { "imports" };
+                    let verb = if *from_use { "takes" } else { "imports" };
+                    // Without its names, the import still brings what the module does by itself.
+                    let (help, line) = if working.contains(module) && !module.is_empty() {
+                        (
+                            format!(
+                                "remove its names, {word} {module}, or all of it when another file imports {module}"
+                            ),
+                            Vec::new(),
+                        )
+                    } else {
+                        (format!("remove the {word}"), line)
+                    };
                     linker.err(
                         &import.span,
-                        format!("nothing in this file uses what it {takes} from {source}"),
-                        Some(format!("remove the {word}")),
+                        format!("nothing in this file uses what it {verb} from {source}"),
+                        Some(help),
                         line,
                     );
                 } else if !unused.is_empty() {
@@ -615,7 +646,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
                 }
             } else {
                 let alias = as_.clone().unwrap_or_else(|| own_name(module).to_string());
-                if !used_alias.contains(&alias) && !implementing.contains(module) {
+                if !used_alias.contains(&alias) && !working.contains(module) {
                     linker.err(
                         &import.span,
                         format!("nothing in this file uses {alias}"),
@@ -932,6 +963,9 @@ impl Resolver<'_> {
             }
             ItemKind::Record(record) => {
                 record.name = canonical(&module, &record.name);
+                if let Some(of) = &mut record.of {
+                    *of = self.reference(&of.clone(), &span);
+                }
                 for field in &mut record.fields {
                     self.ty(&mut field.ty);
                     let at = field.span.clone().unwrap_or_else(|| span.clone());
@@ -1004,7 +1038,10 @@ impl Resolver<'_> {
                     self.ty(ret);
                 }
                 for lock in &mut effect.locks {
-                    *lock = self.reference(&lock.clone(), &span);
+                    lock.name = self.reference(&lock.name.clone(), &lock.span);
+                }
+                if let Some(domain) = &mut effect.domain {
+                    domain.collection = self.reference(&domain.collection.clone(), &domain.span.clone());
                 }
                 self.purposes(&mut effect.purposes, &span);
                 for read in &mut effect.reads {
@@ -1177,6 +1214,9 @@ impl Resolver<'_> {
     // A statement, with each name resolved: the names it holds here, its expressions, and its blocks.
     fn stmt(&mut self, s: &mut Stmt) {
         let span = s.span.clone();
+        if let Some(ty) = s.said_kind_mut() {
+            self.ty(ty);
+        }
         match &mut s.kind {
             StmtKind::Write { path, .. } | StmtKind::Drop(path) => {
                 let root = path.root.clone();
@@ -1395,6 +1435,20 @@ impl Resolver<'_> {
     }
 
     // An expression, with each name resolved: the names it holds here, and then its children.
+    // What `members` of `p.members` names: a relation of this file, one it imports by its name, or the one of that name of
+    // a module it imports.
+    fn relation(&mut self, name: &str, span: &Span) -> String {
+        let given = (self.aliases.iter()).find(|(_, path, _)| {
+            (self.exports.get(path)).and_then(|theirs| get(theirs, name)).is_some_and(|one| one.kind == "relation")
+        });
+        match given {
+            Some((alias, _, _)) if !self.names.has(name) => {
+                self.through(alias, name, span).unwrap_or_else(|| name.to_string())
+            }
+            _ => self.plain(name),
+        }
+    }
+
     fn expr(&mut self, e: &mut Expr) {
         let span = e.span.clone();
         match &mut e.kind {
@@ -1482,18 +1536,17 @@ impl Resolver<'_> {
                     self.ty(ty);
                 }
             }
-            ExprKind::Block(lines) => each_stmt_mut(lines, &mut |line| match &mut line.kind {
-                StmtKind::Var { ty: Some(ty), .. } => self.ty(ty),
-                StmtKind::Cases { cases, .. } => self.cases(cases),
-                _ => {}
+            ExprKind::Block(lines) => each_stmt_mut(lines, &mut |line| {
+                if let Some(ty) = line.said_kind_mut() {
+                    self.ty(ty);
+                } else if let StmtKind::Cases { cases, .. } = &mut line.kind {
+                    self.cases(cases);
+                }
             }),
-            // `p.members` names a relation of this file, or of a module it imports by its last part; a role is a tag.
             ExprKind::Related { relation, roles, .. } => {
-                *relation = self.plain(&relation.clone());
-                if let Some(roles) = roles {
-                    for role in roles {
-                        *role = self.reference(&role.clone(), &span);
-                    }
+                *relation = self.relation(relation, &span);
+                for role in roles.iter_mut().flatten() {
+                    *role = self.reference(&role.clone(), &span);
                 }
             }
             _ => {}

@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n\nState\n- orders: List[Order]\n  changed by: nothing\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n- Order.total: no window sees it\n- Order.lines: no window sees it\n\nScreens\n\nGuarantees\n- Order.id reaches no window and no other effect\n- Order.total reaches no window and no other effect\n- Order.lines reaches no window and no other effect\n"
+stdout = "Effects\n\nState\n- orders: List[Order]\n  changed by: nothing\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n- Order.total: no window sees it\n- Order.lines: no window sees it\n\nScreens\n\nMigrations\n- Order 1 to 2: Order { id: id, cents: price * 100, n: 1 }\n- Order 2 to 3: Order { id: id, total: cents eur, lines: n }\n\nGuarantees\n- Order.id reaches no window and no other effect\n- Order.total reaches no window and no other effect\n- Order.lines reaches no window and no other effect\n"
 
 [[step]]
 run = ["surface","app.sky"]

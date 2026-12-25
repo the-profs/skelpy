@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- settled(id: Text)\n  allowed when: caller == stripe\n  run by: gate stripe\n  changes: paid\n- buy()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: stock\n\nState\n- paid: Int\n  changed by: settled\n  shown on: no screen\n- stock: Int\n  changed by: buy\n  shown on: Page\n\nScreens\n- Page, open to: anyone\n  shows: stock\n\nGates\n- stripe: a message signed with stripe_secret, key event, kept for 30.days, runs settled\n\nGuarantees\n- paid reaches no window\n- stock reaches the windows of Page, and no other\n- secret stripe_secret reaches no window and no log\n"
+stdout = "Effects\n- settled(id: Text)\n  allowed when: caller == stripe\n  run by: gate stripe\n  changes: paid\n- buy()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: stock\n\nState\n- paid: Int\n  changed by: settled\n  shown on: no screen\n- stock: Int\n  changed by: buy\n  shown on: Page\n\nScreens\n- Page, open to: anyone\n  shows: stock\n\nGates\n- stripe: a message signed with stripe_secret, key event, kept for 30.days, runs settled\n\nGuarantees\n- secret stripe_secret reaches no window and no log\n- paid reaches no window\n- stock reaches the windows of Page, and no other\n"
 
 [[step]]
 run = ["surface","app.sky"]

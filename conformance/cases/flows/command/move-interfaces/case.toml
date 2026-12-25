@@ -2,7 +2,7 @@ about = "a declaration that moves takes the interfaces whose methods it calls to
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"
 
 [[step]]
 run = ["move","areas.of","geo","app.sky"]
@@ -21,4 +21,4 @@ stdout = "unit moved to plain.sky\napp.sky: names them in plain.sky\n"
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"

@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- send(a: Text, b: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: left(a) after 0 ms once by a else left; right(b) after 0 ms once by b else right\n- left(a: Text)\n  allowed when: caller == clock\n  run by: after, from send; else, from send\n  changes: first\n- right(b: Text)\n  allowed when: caller == clock\n  run by: after, from send; else, from send\n  changes: second\n\nState\n- first: Int\n  changed by: left\n  shown on: Page\n- second: Int\n  changed by: right\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n  shows: first\n\nGuarantees\n- first reaches the windows of Page, and no other\n- second reaches no window\n"
+stdout = "Effects\n- send(a: Text, b: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: left(a) after 0.ms once by a else left; right(b) after 0.ms once by b else right\n- left(a: Text)\n  allowed when: caller == clock\n  run by: after, from send; else, from send\n  changes: first\n- right(b: Text)\n  allowed when: caller == clock\n  run by: after, from send; else, from send\n  changes: second\n\nState\n- first: Int\n  changed by: left\n  shown on: Page\n- second: Int\n  changed by: right\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n  shows: first\n\nGuarantees\n- first reaches the windows of Page, and no other\n- second reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]

@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- claim()\n  allowed when: not mine(caller)\n  run by: a window or skelpy call\n  changes: owners\n\nState\n- owners: List[Id]\n  changed by: claim\n  shown on: no screen\n\nScreens\n"
+stdout = "Effects\n- claim()\n  allowed when: not mine(caller)\n  holds whole: owners\n  run by: a window or skelpy call\n  changes: owners\n\nState\n- owners: List[Id]\n  changed by: claim\n  shown on: no screen\n\nPures the rules read\n- mine(who: Id) -> Bool\n  read by: effect claim\n  gives: count(owners) { o in o == who } > 0\n\nScreens\n"
 
 [[step]]
 run = ["surface","app.sky"]
@@ -22,4 +22,4 @@ stdout = "owners: group owners; effect claim locks it\n"
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"

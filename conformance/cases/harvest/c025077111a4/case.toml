@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- nightly()\n  allowed when: caller == clock\n  run by: the clock\n  changes: runs; tries\n- poke()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: tries\n\nState\n- runs: Int\n  changed by: nightly\n  shown on: Page\n- tries: Int\n  changed by: nightly, poke\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n  shows: runs\n\nThe clock\n- nightly() every day at 03:00 in Europe/Rome\n\nGuarantees\n- runs reaches the windows of Page, and no other\n- tries reaches no window\n"
+stdout = "Effects\n- nightly()\n  allowed when: caller == clock\n  refuses: \"done already\", when runs >= 1\n  run by: the clock\n  changes: runs; tries\n- poke()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: tries\n\nState\n- runs: Int\n  changed by: nightly\n  shown on: Page\n- tries: Int\n  changed by: nightly, poke\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n  shows: runs\n\nThe clock\n- nightly() every day at 03:00 in Europe/Rome\n\nGuarantees\n- runs reaches the windows of Page, and no other\n- tries reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]

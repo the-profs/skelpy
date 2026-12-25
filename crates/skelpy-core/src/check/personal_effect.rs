@@ -296,7 +296,7 @@ impl<'a> Walk<'a> {
                 }
                 known.learn(asked.yes);
             }
-            StmtKind::Let { name, expr } => known.named(name, expr),
+            StmtKind::Let { name, expr, .. } => known.named(name, expr),
             StmtKind::Result(expr) => self.gives(expr, &stmt.span, under)?,
             StmtKind::Write { path, expr, .. } => {
                 self.write(stmt, path, expr, known, under)?;

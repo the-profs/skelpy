@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n\nState\n- orders: a list\n  changed by: nothing\n  shown on: Page, through rows\n\nFlows\n- rows: rows of orders through the view Shelf, where every row, 2 at a time\n\nViews\n- Shelf of Order: id, total; to anyone\n\nWho sees each field\n- Order.id: seen by anyone, through view Shelf and flow rows on Page\n- Order.total: seen by anyone, through view Shelf and flow rows on Page\n\nScreens\n- Page, open to: anyone\n  shows: rows\n- Detail, open to: anyone\n\nGuarantees\n- Order.id reaches anyone, through flow rows, and no one else\n- Order.total reaches anyone, through flow rows, and no one else\n"
+stdout = "Effects\n\nState\n- orders: List[Order]\n  changed by: nothing\n  shown on: Page, through rows\n\nFlows\n- rows: rows of orders through the view Shelf, where every row, 2 at a time\n\nViews\n- Shelf of Order: id, total; to anyone\n\nWho sees each field\n- Order.id: seen by anyone, through view Shelf and flow rows on Page\n- Order.total: seen by anyone, through view Shelf and flow rows on Page\n\nScreens\n- Page, open to: anyone\n  shows: rows\n- Detail, open to: anyone\n\nGuarantees\n- Order.id reaches anyone, through flow rows, and no one else\n- Order.total reaches anyone, through flow rows, and no one else\n"
 
 [[step]]
 run = ["surface","app.sky"]

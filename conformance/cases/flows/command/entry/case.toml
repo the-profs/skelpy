@@ -1,0 +1,57 @@
+about = "a command given a module, a test file, or a view works on the program it is of, and given a package on its front; check says which files of the folder the program does not have"
+
+[[step]]
+run = ["check","app"]
+stdout = "app/app.sky: ok (1 screen, 2 effects)\nnote: left.sky is no part of the program: no file imports it\n"
+
+[[step]]
+run = ["check","app/orders.sky"]
+stdout = "app/app.sky: ok (1 screen, 2 effects)\nnote: left.sky is no part of the program: no file imports it\n"
+
+[[step]]
+run = ["check","app/screens/Home.skyview"]
+stdout = "app/app.sky: ok (1 screen, 2 effects)\nnote: left.sky is no part of the program: no file imports it\n"
+
+[[step]]
+run = ["test","app/orders.test.sky"]
+stdout = "app/app.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["check","app/left.sky"]
+stdout = "app/left.sky: ok (1 screen, 2 effects)\nnote: left.sky is checked by itself: app.sky, the program of its folder, does not import it\n"
+
+[[step]]
+run = ["check","app","--json"]
+stdout = "{\"ok\":true,\"errors\":[],\"notes\":[\"left.sky is no part of the program: no file imports it\"]}\n"
+
+[[step]]
+run = ["check","tariff"]
+stdout = "tariff/lib.sky: ok (0 screens, 0 effects)\n"
+
+[[step]]
+run = ["test","tariff"]
+stdout = "tariff/lib.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["map","tariff"]
+stdout = "Effects\n\nState\n\nScreens\n"
+
+[[step]]
+run = ["check","broken/orders.sky"]
+exit = 1
+stderr = "error: expected an expression, found end of file\n --> broken/app.sky:4:1\n  |\n4 | \n  | ^\n  = see: skelpy explain syntax\n"
+
+[[step]]
+run = ["check","own/orders.sky"]
+exit = 1
+stderr = "error: this file is lib itself, and has its names without an import\n --> own/lib.sky:2:1\n  |\n2 | import lib\n  | ^^^^^^\n  = help: remove the import\n  = see: skelpy explain import-cycle\n"
+
+[[step]]
+run = ["check","own/lib.sky"]
+exit = 1
+stderr = "error: this file is lib itself, and has its names without an import\n --> own/lib.sky:2:1\n  |\n2 | import lib\n  | ^^^^^^\n  = help: remove the import\n  = see: skelpy explain import-cycle\n"
+
+[[step]]
+run = ["check","nothing.sky"]
+exit = 1
+stderr = "skelpy: no file nothing.sky\n"

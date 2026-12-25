@@ -23,5 +23,5 @@ stdout = "stock: group stock; a value of the whole program, one domain\n"
 [[step]]
 run = ["test","app.sky"]
 exit = 1
-stdout = "1 tests in 1 program, 1 failed\n"
+stdout = "1 test in 1 program, 1 failed\n"
 stderr = "app.sky: two: invariant stock >= 0 does not hold, after line 10\n"

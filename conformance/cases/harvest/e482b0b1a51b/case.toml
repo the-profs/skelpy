@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- peek(other: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes nothing\n\nState\n- notes: List[Note]\n  changed by: nothing\n  shown on: no screen\n\nPersonal data\n- Note: body of id\n\nWho sees each field\n- Note.id: no window sees it\n- Note.label: no window sees it\n- Note.body: personal data of id; no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Note.id reaches no window and no other effect\n- Note.label reaches no window and no other effect\n- Note.body is personal data of id, which forget clears; it reaches no window and no other effect\n"
+stdout = "Effects\n- peek(other: Id)\n  allowed when: anyone\n  refuses: \"seen: {title(n)}\", when notes[other] is some(n)\n  run by: a window or skelpy call\n  changes nothing\n\nState\n- notes: List[Note]\n  changed by: nothing\n  shown on: no screen\n\nPersonal data\n- Note: body of id\n\nWho sees each field\n- Note.id: no window sees it\n- Note.label: no window sees it\n- Note.body: personal data of id; no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Note.id reaches no window and no other effect\n- Note.label reaches no window and no other effect\n- Note.body is personal data of id, which forget clears; it reaches no window and no other effect\n"
 
 [[step]]
 run = ["surface","app.sky"]

@@ -676,6 +676,21 @@ pub struct Stmt {
     pub kind: StmtKind,
 }
 
+impl Stmt {
+    /// The kind that a line which makes a name says after it.
+    pub fn said_kind_mut(&mut self) -> Option<&mut SType> {
+        match &mut self.kind {
+            StmtKind::Let { ty, .. }
+            | StmtKind::Var { ty, .. }
+            | StmtKind::Local { ty, .. }
+            | StmtKind::Presence { ty, .. }
+            | StmtKind::Own { ty, .. }
+            | StmtKind::Derived { ty, .. } => ty.as_mut(),
+            _ => None,
+        }
+    }
+}
+
 /// The forms of a statement.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StmtKind {
@@ -685,6 +700,8 @@ pub enum StmtKind {
     Let {
         /// The name.
         name: String,
+        /// Its kind, when the line says it.
+        ty: Option<SType>,
         /// The value.
         expr: Expr,
     },
@@ -797,6 +814,8 @@ pub enum StmtKind {
     Local {
         /// The name.
         name: String,
+        /// Its kind, when the line says it.
+        ty: Option<SType>,
         /// The start value.
         expr: Expr,
     },
@@ -804,6 +823,8 @@ pub enum StmtKind {
     Presence {
         /// The name.
         name: String,
+        /// Its kind, when the line says it.
+        ty: Option<SType>,
         /// The start value.
         expr: Expr,
         /// Shared whatever the arguments of the screen.
@@ -813,6 +834,8 @@ pub enum StmtKind {
     Own {
         /// The name.
         name: String,
+        /// Its kind, when the line says it.
+        ty: Option<SType>,
         /// The start value.
         expr: Expr,
     },
@@ -820,6 +843,8 @@ pub enum StmtKind {
     Derived {
         /// The name.
         name: String,
+        /// Its kind, when the line says it.
+        ty: Option<SType>,
         /// What it works out.
         expr: Expr,
     },
@@ -1004,7 +1029,7 @@ pub struct WidgetEvent {
     pub span: Span,
 }
 
-/// A retired name.
+/// A name and its place, where a declaration only names something: `retired`, `locks`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
     /// The name.
@@ -1386,7 +1411,7 @@ pub struct Effect {
     /// What it gives.
     pub ret: Option<SType>,
     /// What it holds.
-    pub locks: Vec<String>,
+    pub locks: Vec<Named>,
     /// The domain it works in, a row and the rows of it, `locks orders[order]`: the collection of its roots and the
     /// parameter that names the row.
     pub domain: Option<DomainLock>,

@@ -46,6 +46,7 @@ pub const MODULE_EXPORTABLE: &[&str] = &[
     "secret",
     "gate",
     "purpose",
+    "relation",
     "old-screen",
     "old-component",
 ];
@@ -513,7 +514,7 @@ fn match_value(span: Span, of: Matched, (cases, read): ReadCases<Vec<Stmt>>) -> 
 fn match_apart(span: Span, of: Matched, (cases, read): ReadCases<Vec<Stmt>>, body: &mut Vec<Stmt>) {
     let Matched { of, held, at } = of;
     if let Some(name) = held {
-        body.push(stmt(span.clone(), StmtKind::Let { name, expr: of }));
+        body.push(stmt(span.clone(), StmtKind::Let { name, ty: None, expr: of }));
     }
     let mut els = vec![stmt(span.clone(), StmtKind::Unmatched)];
     for case in read.into_iter().rev() {
@@ -538,7 +539,7 @@ fn lets(whole: &str, names: Parts) -> Vec<Stmt> {
         .filter_map(|(place, (at, name))| Some((place, at, name?)))
         .map(|(place, at, name)| {
             let expr = plain(at.clone(), place_of(whole, place, &at));
-            stmt(at, StmtKind::Let { name, expr })
+            stmt(at, StmtKind::Let { name, ty: None, expr })
         })
         .collect()
 }
@@ -586,7 +587,7 @@ struct PureHead {
 // it runs among the organisations, the domain it works in, and its bounds.
 #[derive(Default)]
 struct EffectHeader {
-    locks: Vec<String>,
+    locks: Vec<ast::Named>,
     reads: Vec<Read>,
     purposes: Option<Vec<String>>,
     place: Option<ast::Place>,
@@ -1344,6 +1345,9 @@ impl Parser {
                 if self.sym_at(1, ")") {
                     return fail_help(&span, format!("{name} holds nothing, and is written without parentheses"), name);
                 }
+                if self.is_id_tok(1) && self.sym_at(2, ":") {
+                    return self.named_kinds(&name);
+                }
                 self.kinds()?
             } else {
                 Vec::new()
@@ -1353,6 +1357,20 @@ impl Parser {
         }
         self.eat_sym("}")?;
         Ok(item(span, ItemKind::Enum(ast::Enum { name, kinds, tags, was })))
+    }
+
+    // `Lent(to: Id)`, as another language writes what a tag holds: a value of a tag is known by its place.
+    fn named_kinds<T>(&mut self, tag: &str) -> Result<T> {
+        let at = self.peek_at(1).span.clone();
+        let mut kinds = Vec::new();
+        self.eat_sym("(")?;
+        while !self.is_sym(")") {
+            self.eat_id()?;
+            self.eat_sym(":")?;
+            kinds.push(show_type(&self.ty()?));
+            self.i += usize::from(self.is_sym(","));
+        }
+        fail_help(&at, "what a tag holds is its kinds, and has no names", format!("{tag}({})", kinds.join(", ")))
     }
 
     fn record(&mut self) -> Result<Item> {
@@ -1726,7 +1744,7 @@ impl Parser {
                     h.domain = Some(ast::DomainLock { collection: name, param, span: at });
                     continue;
                 }
-                h.locks.push(name);
+                h.locks.push(ast::Named { name, span: at });
                 continue;
             }
             let at = self.peek().span.clone();
@@ -1760,17 +1778,18 @@ impl Parser {
 
     fn local_or_presence(&mut self, span: Span, presence: bool) -> Result<Stmt> {
         let name = self.eat_id()?;
+        let ty = self.said_kind()?;
         self.eat_sym("=")?;
         let expr = self.expr()?;
         if !presence {
-            return Ok(stmt(span, StmtKind::Local { name, expr }));
+            return Ok(stmt(span, StmtKind::Local { name, ty, expr }));
         }
         // `across` is a word only here, after the start value of a presence.
         let across = self.is_id("across");
         if across {
             self.i += 1;
         }
-        Ok(stmt(span, StmtKind::Presence { name, expr, across }))
+        Ok(stmt(span, StmtKind::Presence { name, ty, expr, across }))
     }
 
     fn screen(&mut self) -> Result<Item> {
@@ -2242,13 +2261,14 @@ impl Parser {
             } else if matches!(id.as_deref(), Some("own" | "derived")) {
                 // `derived total = sum(lines) { l in l.price }`, kept with the own values.
                 self.i += 1;
-                let value = self.eat_id()?;
+                let name = self.eat_id()?;
+                let ty = self.said_kind()?;
                 self.eat_sym("=")?;
                 let expr = self.expr()?;
                 let kind = if id.as_deref() == Some("own") {
-                    StmtKind::Own { name: value, expr }
+                    StmtKind::Own { name, ty, expr }
                 } else {
-                    StmtKind::Derived { name: value, expr }
+                    StmtKind::Derived { name, ty, expr }
                 };
                 own.push(stmt(t.span, kind));
             } else if view.screen && kw == Some("sees") {
@@ -2458,7 +2478,7 @@ impl Parser {
             let name = held_name(&show_expr(of), 0);
             let held = Box::new(plain(of.span.clone(), ExprKind::Name(name.clone())));
             let call = *std::mem::replace(of, held);
-            body.push(stmt(expr.span.clone(), StmtKind::Let { name, expr: call }));
+            body.push(stmt(expr.span.clone(), StmtKind::Let { name, ty: None, expr: call }));
         }
     }
 
@@ -2478,24 +2498,21 @@ impl Parser {
         }
         let span = self.eat_kw("let")?;
         let (whole, names) = self.item_names()?;
-        self.eat_equals()?;
+        self.eat_sym("=")?;
         let mut expr = self.expr()?;
         Parser::call_apart(&mut expr, body);
-        body.push(stmt(span, StmtKind::Let { name: whole.clone(), expr }));
+        body.push(stmt(span, StmtKind::Let { name: whole.clone(), ty: None, expr }));
         body.extend(lets(&whole, names));
         Ok(())
     }
 
-    // The `=` of a `let`, which says no kind.
-    fn eat_equals(&mut self) -> Result<Span> {
-        if self.is_sym(":") {
-            return fail_help(
-                &self.peek().span,
-                "a let says no kind: it is of the kind of its value",
-                "let total = 3; a var of a pure may say one, var total: Int = 3",
-            );
+    // The kind that a line which makes a name may say after it, `let total: Int = 3`.
+    fn said_kind(&mut self) -> Result<Option<ast::SType>> {
+        if !self.is_sym(":") {
+            return Ok(None);
         }
-        self.eat_sym("=")
+        self.eat_sym(":")?;
+        self.ty().map(Some)
     }
 
     // The name of an item, or the names of what a tuple holds, `(k, v)`, with where each is: the whole is then under
@@ -2609,19 +2626,15 @@ impl Parser {
             "let" => {
                 self.eat_kw("let")?;
                 let (whole, names) = self.item_names()?;
-                self.eat_equals()?;
-                lines.push(stmt(t.span, StmtKind::Let { name: whole.clone(), expr: self.expr()? }));
+                let ty = if names.is_empty() { self.said_kind()? } else { None };
+                self.eat_sym("=")?;
+                lines.push(stmt(t.span, StmtKind::Let { name: whole.clone(), ty, expr: self.expr()? }));
                 lines.extend(lets(&whole, names));
             }
             "var" => {
                 self.eat_kw("var")?;
                 let name = self.eat_id()?;
-                let ty = if self.is_sym(":") {
-                    self.eat_sym(":")?;
-                    Some(self.ty()?)
-                } else {
-                    None
-                };
+                let ty = self.said_kind()?;
                 self.eat_sym("=")?;
                 lines.push(stmt(t.span, StmtKind::Var { name, ty, expr: self.expr()? }));
             }
@@ -2800,8 +2813,9 @@ impl Parser {
             Some("let") => {
                 let span = self.eat_kw("let")?;
                 let name = self.eat_id()?;
-                self.eat_equals()?;
-                return Ok(stmt(span, StmtKind::Let { name, expr: self.expr()? }));
+                let ty = self.said_kind()?;
+                self.eat_sym("=")?;
+                return Ok(stmt(span, StmtKind::Let { name, ty, expr: self.expr()? }));
             }
             Some("if") => {
                 let span = self.eat_kw("if")?;

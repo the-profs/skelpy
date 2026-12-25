@@ -10,7 +10,7 @@
 use super::effects;
 use super::program::Program;
 use crate::ordered::Ordered;
-use crate::syntax::ast::{ExprKind, Place};
+use crate::syntax::ast::Place;
 use std::collections::{BTreeSet, HashMap};
 
 /// Where a name is: in a group, one domain; spread by row, each row placed by its `Id`; or with its organisation. A
@@ -96,7 +96,6 @@ pub fn plan(prog: &Program) -> Plan {
     let tenant = prog.tenant.as_ref();
     let by_org =
         |name: &str| tenant.is_some_and(|tenant| tenant.organisations.contains(name) || tenant.scoped.contains(name));
-    let is_list = |name: &str| prog.shared_of(name).is_some_and(|shared| matches!(shared.init.kind, ExprKind::List(_)));
     let mut groups = Groups::default();
     let mut why: Ordered<String> = Ordered::default();
     let mut problems = Vec::new();
@@ -120,12 +119,12 @@ pub fn plan(prog: &Program) -> Plan {
             }
         }
         for lock in &effect.locks {
-            if by_org(lock) {
+            if by_org(&lock.name) {
                 continue;
             }
-            whole.insert(lock.clone());
-            if !why.contains(lock) {
-                why.insert(lock.clone(), format!("effect {name} locks it"));
+            whole.insert(lock.name.clone());
+            if !why.contains(&lock.name) {
+                why.insert(lock.name.clone(), format!("effect {name} locks it"));
             }
         }
         let orgs: Vec<&String> = names.iter().filter(|one| by_org(one)).collect();
@@ -169,7 +168,7 @@ pub fn plan(prog: &Program) -> Plan {
             groups.join(others[0], one);
         }
         for one in &others {
-            if !is_list(one) {
+            if !prog.is_collection(one) {
                 continue;
             }
             whole.insert((*one).clone());
@@ -205,7 +204,7 @@ pub fn plan(prog: &Program) -> Plan {
             why.insert(name, "each row is its organisation's, and stays with it".to_string());
             continue;
         }
-        let collection = is_list(name);
+        let collection = prog.is_collection(name);
         // A collection joined to another name is whole, so one that is not is alone.
         if collection && !whole.contains(name) {
             names.insert(name, Placement::Row);

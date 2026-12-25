@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- settled(id: Id)\n  allowed when: caller == stripe\n  run by: gate stripe\n  changes: paid\n\nState\n- paid: Int\n  changed by: settled\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n\nGates\n- stripe: a message signed with stripe_secret, key event, kept for 30.days, runs settled\n\nGuarantees\n- paid reaches no window\n- secret stripe_secret reaches no window and no log\n"
+stdout = "Effects\n- settled(id: Id)\n  allowed when: caller == stripe\n  run by: gate stripe\n  changes: paid\n\nState\n- paid: Int\n  changed by: settled\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n\nGates\n- stripe: a message signed with stripe_secret, key event, kept for 30.days, runs settled\n\nGuarantees\n- secret stripe_secret reaches no window and no log\n- paid reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]
@@ -22,4 +22,4 @@ stdout = "paid: group paid; a value of the whole program, one domain\n"
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"

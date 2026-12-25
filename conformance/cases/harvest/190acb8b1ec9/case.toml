@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- bill(id: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n  reads a copy that may be old: listed\n\nState\n- price: Int\n  changed by: nothing\n  shown on: no screen\n- listed: Int\n  changed by: nothing\n  shown on: no screen\n- orders: a list\n  changed by: bill\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n- Order.total: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Order.id reaches no window and no other effect\n- Order.total reaches no window and no other effect\n- price reaches no window\n- listed reaches no window\n"
+stdout = "Effects\n- bill(id: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n  reads a copy that may be old: listed\n\nState\n- price: Int\n  changed by: nothing\n  shown on: no screen\n- listed: Int\n  changed by: nothing\n  shown on: no screen\n- orders: List[Order]\n  changed by: bill\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n- Order.total: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Order.id reaches no window and no other effect\n- Order.total reaches no window and no other effect\n- price reaches no window\n- listed reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]

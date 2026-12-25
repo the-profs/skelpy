@@ -10,6 +10,7 @@ use crate::check::{compiled, entry_of};
 use crate::operate::id_from_hex;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::Event;
+use skelpy_core::syntax::show::written_name;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, json_of};
 use skelpy_core::value::personal::is_of;
@@ -135,7 +136,9 @@ fn call(prog: &Program, event: &Event, id: &Value) -> Json {
     let named = prog.renames.get(&event.name).map_or(event.name.as_str(), String::as_str);
     let params: Vec<&str> = prog
         .effect(named)
-        .map(|effect| effect.params.iter().filter(|param| !param.secret).map(|param| param.name.as_str()).collect())
+        .map(|effect| {
+            effect.params.iter().filter(|param| !param.secret).map(|param| written_name(&param.name)).collect()
+        })
         .unwrap_or_default();
     let given =
         event.args.items().iter().enumerate().map(|(at, arg)| {

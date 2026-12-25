@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- become(code: Text)\n  allowed when: pin.verify(code)\n  run by: a window or skelpy call\n  changes: admins\n\nState\n- admins: Int\n  changed by: become\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- admins reaches no window\n- secret pin reaches no window and no log\n"
+stdout = "Effects\n- become(code: Text)\n  allowed when: pin.verify(code)\n  run by: a window or skelpy call\n  changes: admins\n\nState\n- admins: Int\n  changed by: become\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- secret pin reaches no window and no log\n- admins reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]

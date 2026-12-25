@@ -11,12 +11,12 @@ use crate::check::{entry_of, lines_of};
 use crate::dev::{Started, launch, port_of};
 use skelpy_core::errors::render::{COMMAND, render_errors};
 use skelpy_core::hash::Sha256;
-use skelpy_core::package::manifest::{Require, check_manifest};
-use skelpy_core::package::read::{Reading, read_units, resolve_program};
+use skelpy_core::package::manifest::Require;
+use skelpy_core::package::read::{Reading, manifest_in, read_units, resolve_program};
 use skelpy_core::package::{Failure, MapTree, Tree};
 use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::syntax::lexer::read_source;
-use skelpy_core::value::json::{Json, parse_json};
+use skelpy_core::value::json::Json;
 use skelpy_core::value::{Rec, Value, base64, codec, unbase64};
 use skelpy_runtime::disk::DiskTree;
 use skelpy_runtime::world::serve::new_token;
@@ -140,9 +140,7 @@ pub fn carried_by(path: &Path) -> Result<Option<Carried>, String> {
 
 // The packages a program requires by their path, from its manifest.
 fn required_paths(tree: &dyn Tree) -> Result<Vec<(String, String)>, Failure> {
-    let Some(text) = tree.read("sky.json").map_err(Failure::Said)? else { return Ok(Vec::new()) };
-    let json = parse_json(&text).ok_or_else(|| Failure::Said("sky.json is not JSON".into()))?;
-    let manifest = check_manifest(&json, true).map_err(Failure::Said)?;
+    let Some(manifest) = manifest_in(tree)? else { return Ok(Vec::new()) };
     Ok(manifest
         .require
         .into_iter()

@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":8,\"col\":8,\"reason\":\"e is already declared as an effect\",\"help\":\"the first one is on line 4\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":8,\"col\":8,\"reason\":\"e is already declared as an effect\",\"help\":\"the first one is on line 4\",\"kind\":\"name-taken\"}]}\n"

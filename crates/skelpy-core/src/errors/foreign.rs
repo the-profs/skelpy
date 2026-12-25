@@ -56,6 +56,8 @@ pub fn method(name: &str) -> Option<&'static str> {
         "find" => "xs.find(|x| x > 1) is an Option of the first it finds",
         "reduce" | "fold" => "fold(xs, 0) { total, x in total + x }",
         "sum" => "sum(xs) { x in x }",
+        "min" => "min(a, b) is the least of two, and fold(xs, first) { least, x in min(least, x) } of a list",
+        "max" => "max(a, b) is the most of two, and fold(xs, first) { most, x in max(most, x) } of a list",
         "any" | "some" | "exists" | "every" | "all" => {
             "xs.any(|x| x > 1) says whether one does, and xs.all(|x| x > 1) whether each does"
         }
@@ -97,7 +99,8 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
         (_, "fn" | "func" | "function" | "def" | "fun", _) => {
             "pure f(a: Int) -> Int { a + 1 } gives a value, and effect f(a: Int) { ... } changes the state"
         }
-        (_, "struct" | "class" | "interface" | "type" | "trait", _) => "record Order { id: Id, total: Int }",
+        (_, "struct" | "class" | "type", _) => "record Order { id: Id, total: Int }",
+        (_, "trait" | "protocol", _) => "interface Priced { pure price(self) -> Money[eur] }",
         ("loop", _, _) | (_, "loop", _) => {
             "while left > 0 { ... } goes on as long as it holds, and for row in rows { ... } over a list"
         }
@@ -170,6 +173,9 @@ mod tests {
             ("shared a: String = \"\"", "Text"),
             ("pure f(a: Int) -> Option[Int] { if a > 1 { null } else { some(a) } }", "none"),
             ("pure f(xs: List[Int]) -> Int { xs.len() }", "xs.length()"),
+            ("pure f(a: Int, b: Int) -> Int { a.min(b) }", "min(a, b)"),
+            ("struct Order { total: Int }", "record Order"),
+            ("trait Priced { }", "interface Priced"),
             ("pure f(a: Option[Int]) -> Int { a.unwrap() }", "x.default(0)"),
             ("pure f(a: Int) -> Text { \"n \" + a }", "\"n {a}\""),
             ("pure f(a: Money[eur]) -> Money[eur] { a / 2 }", "split"),

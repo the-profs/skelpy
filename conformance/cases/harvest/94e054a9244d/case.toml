@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- hold()\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: expire() after 60000 ms\n- shut()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: open\n- expire()\n  allowed when: caller == clock\n  run by: after, from hold\n  changes: n\n\nState\n- n: Int\n  changed by: expire\n  shown on: Page\n- open: Bool\n  changed by: shut\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n  shows: n\n\nGuarantees\n- n reaches the windows of Page, and no other\n- open reaches no window\n"
+stdout = "Effects\n- hold()\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: expire() after 1.min\n- shut()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: open\n- expire()\n  allowed when: caller == clock\n  refuses: \"closed\", when not open\n  run by: after, from hold\n  changes: n\n\nState\n- n: Int\n  changed by: expire\n  shown on: Page\n- open: Bool\n  changed by: shut\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n  shows: n\n\nGuarantees\n- n reaches the windows of Page, and no other\n- open reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]

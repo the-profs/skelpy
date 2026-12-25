@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- buy()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: stock\n\nState\n- stock: Int\n  changed by: buy\n  shown on: Page\n- orders: List[Order]\n  changed by: nothing\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n- Order.state: no window sees it\n\nScreens\n- Page, open to: anyone\n  shows: stock\n\nGuarantees\n- Order.id reaches no window and no other effect\n- Order.state reaches no window and no other effect\n- stock reaches the windows of Page, and no other\n"
+stdout = "Effects\n- buy()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: stock\n\nState\n- stock: Int\n  changed by: buy\n  shown on: Page\n- orders: List[Order]\n  changed by: nothing\n  shown on: no screen\n\nEnums\n- State: Held, Paid\n\nWho sees each field\n- Order.id: no window sees it\n- Order.state: no window sees it\n\nScreens\n- Page, open to: anyone\n  shows: stock\n\nGuarantees\n- Order.id reaches no window and no other effect\n- Order.state reaches no window and no other effect\n- stock reaches the windows of Page, and no other\n"
 
 [[step]]
 run = ["surface","app.sky"]
@@ -23,5 +23,5 @@ stdout = "orders: spread by row; nothing keeps it whole, so each row is placed b
 [[step]]
 run = ["test","app.sky"]
 exit = 1
-stdout = "1 tests in 1 program, 1 failed\n"
+stdout = "1 test in 1 program, 1 failed\n"
 stderr = "app.sky: t: expected stock == 5 at seq 1\n"

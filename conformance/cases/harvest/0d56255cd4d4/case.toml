@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n\nState\n- members: a list\n  changed by: nothing\n  shown on: no screen\n\nFlows\n- cards: rows of members through the view Card, where every row, 5 at a time\n\nViews\n- Card of Member: id, city; to anyone\n\nWho sees each field\n- Member.id: seen by anyone, through view Card and flow cards, which no screen shows\n- Member.phone: no window sees it\n- Member.city: seen by anyone, through view Card and flow cards, which no screen shows\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Member.id reaches anyone, through flow cards, and no one else\n- Member.phone reaches no window and no other effect\n- Member.city reaches anyone, through flow cards, and no one else\n"
+stdout = "Effects\n\nState\n- members: List[Member]\n  changed by: nothing\n  shown on: no screen\n\nFlows\n- cards: rows of members through the view Card, where every row, 5 at a time\n\nViews\n- Card of Member: id, city; to anyone\n\nWho sees each field\n- Member.id: seen by anyone, through view Card and flow cards, which no screen shows\n- Member.phone: no window sees it\n- Member.city: seen by anyone, through view Card and flow cards, which no screen shows\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Member.id reaches anyone, through flow cards, and no one else\n- Member.phone reaches no window and no other effect\n- Member.city reaches anyone, through flow cards, and no one else\n"
 
 [[step]]
 run = ["surface","app.sky"]

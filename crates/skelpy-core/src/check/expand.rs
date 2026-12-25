@@ -124,7 +124,7 @@ fn component_node(node: Ui, prog: &Program, made: &Made, depth: usize, chain: &[
     }
     let mut owns = Vec::new();
     for own in &component.own {
-        if let StmtKind::Own { name, expr } = &own.kind {
+        if let StmtKind::Own { name, expr, .. } = &own.kind {
             let mut expr = expr.clone();
             renew(&mut expr);
             copy(&mut expr, &subst.exprs, made);
@@ -455,7 +455,7 @@ fn subst_ui(node: &mut Ui, subst: &Subst, made: &Made) {
 pub fn derive(own: &[Stmt], ui: &mut [Ui], made: &Made) -> Result<()> {
     let mut exprs: HashMap<String, Expr> = HashMap::new();
     for stmt in own {
-        if let StmtKind::Derived { name, expr } = &stmt.kind {
+        if let StmtKind::Derived { name, expr, .. } = &stmt.kind {
             let mut expr = expr.clone();
             copy(&mut expr, &exprs, made);
             exprs.insert(name.clone(), expr);

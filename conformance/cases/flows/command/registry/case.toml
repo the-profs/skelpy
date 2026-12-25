@@ -1,0 +1,102 @@
+about = "publish puts each version of a package in the registry, a folder, and changes none that is there; add takes the newest version, or the one it is asked for, and says what another major changed; install fetches the version the lock says, though a newer one is there"
+
+[[step]]
+run = ["publish","tax"]
+env = { SKELPY_REGISTRY = "store" }
+stdout = "published 1 export\nput in \u0000dir\u0000/store/tax/1.0.0\n"
+
+[[step]]
+run = ["publish","tax.more"]
+env = { SKELPY_REGISTRY = "store" }
+stdout = "published 2 exports\nput in \u0000dir\u0000/store/tax/1.1.0\n"
+
+[[step]]
+run = ["add","tax"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../store" }
+stdout = "tax 1.1.0 ee3701b1a3c1b7fe2d1ecfcea600279153c613b3fc926e350210b5349a57d833\n"
+
+[[step]]
+run = ["test","app.sky"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../store" }
+stdout = "app.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["publish","tax.next"]
+env = { SKELPY_REGISTRY = "store" }
+stdout = "published 1 export\nput in \u0000dir\u0000/store/tax/2.0.0\n"
+
+[[step]]
+run = ["add","tax"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../store" }
+stdout = "tax 2.0.0 (was 1.1.0, another major) cc0f01c7291dc33a58a3a798cfc4f72d20c7a070d026f8855440ebdcf46fc35c\n  pure tax(n: Int) -> Int, now pure tax(n: Int, rate: Int) -> Int\n  pure without(n: Int) -> Int, which is gone\n"
+
+[[step]]
+run = ["add","tax@2"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../store" }
+exit = 1
+stderr = "skelpy: 2 is no version of tax: a version is three numbers, tax@1.2.0\n"
+
+[[step]]
+run = ["check","app.sky"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../store" }
+exit = 1
+stderr = "error: tax.tax takes 2 arguments, found 1\n --> app.sky:7:10\n  |\n7 |   due <- tax(n)\n  |          ^^^\n  = see: skelpy explain arguments\n"
+
+[[step]]
+run = ["add","tax@1.0.0"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../store" }
+stdout = "tax 1.0.0 (was 2.0.0, another major) 6f8af30852d10aef50a31f23caeffae8f1349a75d547f6988c7be46f4e2a8a4a\n  pure tax(n: Int, rate: Int) -> Int, now pure tax(n: Int) -> Int\n"
+
+[[step]]
+run = ["install"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../store" }
+stdout = "tax 1.0.0 kept\n"
+
+[[step]]
+run = ["test","app.sky"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../store" }
+stdout = "app.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["add","tax@3.0.0"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../store" }
+exit = 1
+stderr = "skelpy: the registry has no tax 3.0.0: it has 1.0.0, 1.1.0, 2.0.0\n"
+
+[[step]]
+run = ["add","tax@one"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../store" }
+exit = 1
+stderr = "skelpy: one is no version of tax: a version is three numbers, tax@1.2.0\n"
+
+[[step]]
+run = ["publish","tax.other"]
+env = { SKELPY_REGISTRY = "store" }
+exit = 1
+stderr = "skelpy: \u0000dir\u0000/store/tax/1.0.0 is there already, and a published version does not change\n"
+
+[[step]]
+run = ["publish","tax"]
+env = { SKELPY_REGISTRY = "store" }
+exit = 1
+stderr = "skelpy: version 1.0.0 does not increase 1.0.0\n"
+
+[[step]]
+run = ["install"]
+cwd = "fresh"
+stdout = "tax 1.0.0 installed\n"
+
+[[step]]
+run = ["test","app.sky"]
+cwd = "fresh"
+stdout = "app.sky: ok\n1 test in 1 program\n"

@@ -672,7 +672,7 @@ impl Builder<'_> {
     fn line(&mut self, line: &Stmt, gives: Option<u16>) {
         match &line.kind {
             // A tuple named by a line is most often read whole, and what may be missing is most often asked for.
-            StmtKind::Let { name, expr } => match self.fixed(expr) {
+            StmtKind::Let { name, expr, .. } => match self.fixed(expr) {
                 Some(known) => self.scope.push((name.clone(), Held::At(known))),
                 None if missing(expr) => self.matched(expr, name),
                 None => self.named_place(name, expr),

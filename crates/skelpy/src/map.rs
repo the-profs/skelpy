@@ -1,7 +1,9 @@
 //! `skelpy map`: the rules of a program in its own words, computed from the program. Who may call each effect, what it
 //! changes, what it schedules, what it reads from a database and writes to one; which effects change each piece of
 //! state and which screens show it; whose personal data each field is. A person who reads the logic of a program and
-//! not its code reads this, and `--diff` says what a change to the program changed in it.
+//! not its code reads this, and `--diff` says what a change to the program changed in it (`map/changes.rs`).
+
+mod changes;
 
 use crate::End;
 use crate::args::Parsed;
@@ -14,11 +16,15 @@ use skelpy_core::check::relation::{allow_of, reads_guests};
 use skelpy_core::check::walk::{each_ui, inner_blocks, ui_actions, walk_expr, walk_stmts};
 use skelpy_core::errors::Span;
 use skelpy_core::errors::suggest::nearest;
-use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, ItemKind, Place, Source, Stmt, StmtKind, UiKind};
-use skelpy_core::syntax::show::{show_duration, show_type, show_written, written_name};
+use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, ItemKind, Place, SType, Source, Stmt, StmtKind, UiKind};
+use skelpy_core::syntax::show::{show_duration, show_lines, show_param, show_shape_written, show_tag, show_type};
+use skelpy_core::syntax::show::{show_written, written_name};
 use skelpy_core::text::own_name;
-use skelpy_core::value::json::{Json, js_number};
-use std::collections::{BTreeSet, HashSet};
+use skelpy_core::value::json::Json;
+use skelpy_core::value::time::write_duration;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+pub use changes::{between, diff_text};
 
 /// A value of an entry of the map, as `--diff` compares it and the JSON says it: a text, a truth, a list, or none.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,13 +52,13 @@ impl Val {
         }
     }
 
-    // As JavaScript's `String` says it.
+    // As a line of `--diff` says it.
     fn shown(&self) -> String {
         match self {
-            Val::Missing => "undefined".into(),
+            Val::Missing => "none".into(),
             Val::Text(text) => text.clone(),
             Val::Bool(said) => said.to_string(),
-            Val::List(items) => items.join(","),
+            Val::List(items) => items.join(", "),
             Val::Int(n) => n.to_string(),
         }
     }
@@ -64,6 +70,11 @@ pub trait Entry {
     fn name(&self) -> &str;
     /// Its fields.
     fn fields(&self) -> Vec<(&'static str, Val)>;
+    /// The names it had before, as its `was` says them: a review reads that it was renamed, and not that one went and
+    /// another came.
+    fn was(&self) -> &[String] {
+        &[]
+    }
     /// As JSON.
     fn json(&self) -> Json {
         Json::Object(
@@ -73,6 +84,11 @@ pub trait Entry {
                 .collect(),
         )
     }
+}
+
+// The names a `was` says, and those the compiler adds itself for a module's.
+fn was_names(was: Option<&Vec<ast::WasName>>) -> Vec<String> {
+    was.into_iter().flatten().map(|was| was.name.clone()).collect()
 }
 
 fn opt(text: Option<&String>) -> Val {
@@ -91,6 +107,10 @@ pub struct EffectMap {
     pub place: Option<String>,
     /// The domain it works in, a row with the rows of it.
     pub domain: Option<String>,
+    /// What it holds whole while it runs.
+    pub locks: Vec<String>,
+    /// What it refuses, each with when.
+    pub refuses: Vec<String>,
     pub changes: Vec<String>,
     pub calls: Vec<String>,
     pub schedules: Vec<String>,
@@ -106,11 +126,19 @@ pub struct EffectMap {
     pub bounds: Vec<String>,
     /// Who runs it besides a window.
     pub from: Vec<String>,
+    /// The lines of its body that no other field says whole, for `--diff`: what it writes, and what that is worked out
+    /// from.
+    pub lines: Vec<String>,
+    pub was: Vec<String>,
 }
 
 impl Entry for EffectMap {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn was(&self) -> &[String] {
+        &self.was
     }
 
     fn fields(&self) -> Vec<(&'static str, Val)> {
@@ -121,6 +149,8 @@ impl Entry for EffectMap {
             ("allow", Val::Text(self.allow.clone())),
             ("place", opt(self.place.as_ref())),
             ("domain", opt(self.domain.as_ref())),
+            ("locks", Val::List(self.locks.clone())),
+            ("refuses", Val::List(self.refuses.clone())),
             ("changes", Val::List(self.changes.clone())),
             ("calls", Val::List(self.calls.clone())),
             ("schedules", Val::List(self.schedules.clone())),
@@ -141,6 +171,9 @@ impl Entry for EffectMap {
 pub struct StateMap {
     pub name: String,
     pub ty: String,
+    /// What it holds in a log that has no event yet, when it holds something.
+    pub start: Option<String>,
+    pub was: Vec<String>,
     pub changed_by: Vec<String>,
     pub shown_on: Vec<String>,
 }
@@ -150,10 +183,15 @@ impl Entry for StateMap {
         &self.name
     }
 
+    fn was(&self) -> &[String] {
+        &self.was
+    }
+
     fn fields(&self) -> Vec<(&'static str, Val)> {
         vec![
             ("name", Val::Text(self.name.clone())),
             ("type", Val::Text(self.ty.clone())),
+            ("start", opt(self.start.as_ref())),
             ("changedBy", Val::List(self.changed_by.clone())),
             ("shownOn", Val::List(self.shown_on.clone())),
         ]
@@ -181,7 +219,12 @@ impl Entry for RecordMap {
 #[derive(Clone, Debug)]
 pub struct FieldMap {
     pub name: String,
+    pub ty: String,
     pub personal: Option<String>,
+    /// What a personal field is kept for, and for how long.
+    pub kept: Option<String>,
+    /// Its name under each name its record had before.
+    pub was: Vec<String>,
     pub seen: Vec<String>,
 }
 
@@ -190,10 +233,16 @@ impl Entry for FieldMap {
         &self.name
     }
 
+    fn was(&self) -> &[String] {
+        &self.was
+    }
+
     fn fields(&self) -> Vec<(&'static str, Val)> {
         vec![
             ("name", Val::Text(self.name.clone())),
+            ("type", Val::Text(self.ty.clone())),
             ("personal", opt(self.personal.as_ref())),
+            ("kept", opt(self.kept.as_ref())),
             ("seen", Val::List(self.seen.clone())),
         ]
     }
@@ -232,6 +281,8 @@ pub struct FlowMap {
     pub of: String,
     pub view: String,
     pub where_: String,
+    /// The field its rows are in the order of, and `desc` when the greatest is first.
+    pub sort: Option<String>,
     /// How many rows a window holds of it at once.
     pub rows: i64,
 }
@@ -247,6 +298,7 @@ impl Entry for FlowMap {
             ("of", Val::Text(self.of.clone())),
             ("view", Val::Text(self.view.clone())),
             ("where", Val::Text(self.where_.clone())),
+            ("sort", opt(self.sort.as_ref())),
             ("rows", Val::Int(self.rows)),
         ]
     }
@@ -276,6 +328,67 @@ impl Entry for ViewMap {
     }
 }
 
+/// A pure that the program reads, a rule or a sum that others name: what it gives, as it is written.
+#[derive(Clone, Debug)]
+pub struct PureMap {
+    pub name: String,
+    pub params: Vec<String>,
+    pub result: String,
+    /// What reads it itself: an effect, a flow, another pure.
+    pub read_by: Vec<String>,
+    /// Its body.
+    pub gives: String,
+    /// Whether an `allow`, a refusal, a `where`, or an invariant reads it, itself or through another pure.
+    pub rule: bool,
+}
+
+impl Entry for PureMap {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn fields(&self) -> Vec<(&'static str, Val)> {
+        vec![
+            ("name", Val::Text(self.name.clone())),
+            ("params", Val::List(self.params.clone())),
+            ("result", Val::Text(self.result.clone())),
+            ("readBy", Val::List(self.read_by.clone())),
+            ("gives", Val::Text(self.gives.clone())),
+        ]
+    }
+}
+
+/// An enum, with its tags.
+#[derive(Clone, Debug)]
+pub struct EnumMap {
+    pub name: String,
+    pub tags: Vec<String>,
+    pub was: Vec<String>,
+}
+
+impl Entry for EnumMap {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn was(&self) -> &[String] {
+        &self.was
+    }
+
+    fn fields(&self) -> Vec<(&'static str, Val)> {
+        vec![("name", Val::Text(self.name.clone())), ("tags", Val::List(self.tags.clone()))]
+    }
+}
+
+/// What the compiler enforces, as a sentence a reviewer reads.
+#[derive(Clone, Debug)]
+pub struct Guarantee {
+    pub text: String,
+    /// Whether it says again, in a sentence, what another section of the map says of a field, a value, an effect, or a
+    /// screen: `--diff` says it there.
+    pub again: bool,
+}
+
 /// The map of a program.
 #[derive(Clone, Debug, Default)]
 pub struct ProgramMap {
@@ -286,13 +399,17 @@ pub struct ProgramMap {
     pub screens: Vec<ScreenMap>,
     pub flows: Vec<FlowMap>,
     pub views: Vec<ViewMap>,
+    pub enums: Vec<EnumMap>,
+    /// The pures that anything of the program reads.
+    pub pures: Vec<PureMap>,
+    /// How the rows of a log that holds an older version of a record are read.
+    pub migrations: Vec<String>,
     pub clock: Vec<String>,
     pub gates: Vec<String>,
     pub connections: Vec<String>,
     /// The rules of the state, as they are written.
     pub invariants: Vec<String>,
-    /// What the compiler enforces, each a sentence a reviewer reads and `--diff` compares.
-    pub guarantees: Vec<String>,
+    pub guarantees: Vec<Guarantee>,
 }
 
 impl ProgramMap {
@@ -311,11 +428,14 @@ impl ProgramMap {
             ("screens".into(), all(&self.screens)),
             ("flows".into(), all(&self.flows)),
             ("views".into(), all(&self.views)),
+            ("enums".into(), all(&self.enums)),
+            ("pures".into(), all(&self.pures)),
+            ("migrations".into(), texts(&self.migrations)),
             ("clock".into(), texts(&self.clock)),
             ("gates".into(), texts(&self.gates)),
             ("connections".into(), texts(&self.connections)),
             ("invariants".into(), texts(&self.invariants)),
-            ("guarantees".into(), texts(&self.guarantees)),
+            ("guarantees".into(), Json::List(self.guarantees.iter().map(|one| Json::Text(one.text.clone())).collect())),
         ])
     }
 }
@@ -409,7 +529,7 @@ pub fn members_text(prog: &Program, screen: &ast::Screen) -> Option<String> {
     Some(format!("a member of the {one} the window is in{guest}"))
 }
 
-/// What keeps the organisations apart, as sentences a reviewer reads and `--diff` compares.
+/// What keeps the organisations apart, as sentences a reviewer reads.
 #[must_use]
 pub fn tenant_guarantees(prog: &Program) -> Vec<String> {
     let Some(tenant) = &prog.tenant else { return Vec::new() };
@@ -455,21 +575,6 @@ pub fn tenant_guarantees(prog: &Program) -> Vec<String> {
         ));
     }
     out
-}
-
-fn init_text(item: &ast::Shared) -> String {
-    if let Some(ty) = &item.ty {
-        return show_type(ty);
-    }
-    match &item.init.kind {
-        ExprKind::List(_) => "a list".into(),
-        ExprKind::Int(_) => "Int".into(),
-        ExprKind::Number(value) => value.kind_name(),
-        ExprKind::Text(_) | ExprKind::Interp(_) => "Text".into(),
-        ExprKind::Bool(_) => "Bool".into(),
-        ExprKind::Money { cur, .. } => format!("Money[{}]", cur.to_lowercase()),
-        _ => show_written(&item.init),
-    }
 }
 
 // Texts without the ones said before, in the order they first come.
@@ -536,9 +641,10 @@ fn all_shown(exprs: &[Expr]) -> String {
     exprs.iter().map(show_written).collect::<Vec<_>>().join(", ")
 }
 
-// What an effect's statements do: what they change, call, schedule, and write, and whether they forget a person.
+// What an effect's statements do: what they refuse, change, call, schedule, and write, and whether they forget a person.
 #[derive(Default)]
 struct Statements {
+    refuses: Vec<String>,
     changes: BTreeSet<String>,
     calls: BTreeSet<String>,
     schedules: Vec<String>,
@@ -546,10 +652,75 @@ struct Statements {
     forgets: bool,
 }
 
+// A condition, and whether it is an `or`, which stands in parentheses beside another.
+#[derive(Clone)]
+struct Held {
+    text: String,
+    either: bool,
+}
+
+// When a line of an effect runs: the conditions it is under, and the lists of the `for`s it is in.
+#[derive(Clone, Default)]
+struct When {
+    held: Vec<Held>,
+    each: String,
+}
+
+impl When {
+    fn with(&self, held: impl IntoIterator<Item = Held>) -> When {
+        When { held: self.held.iter().cloned().chain(held).collect(), each: self.each.clone() }
+    }
+
+    // After what the line does: `, when paid, for each row in rows, at most 20`.
+    fn text(&self) -> String {
+        let when = match &self.held[..] {
+            [] => String::new(),
+            [one] => format!(", when {}", one.text),
+            all => {
+                let all = all.iter().map(|one| if one.either { format!("({})", one.text) } else { one.text.clone() });
+                format!(", when {}", all.collect::<Vec<_>>().join(" and "))
+            }
+        };
+        format!("{when}{}", self.each)
+    }
+}
+
+fn held(cond: &Expr) -> Held {
+    Held { text: show_written(cond), either: matches!(&cond.kind, ExprKind::Binop { op, .. } if op == "or") }
+}
+
+fn not_held(cond: &Expr) -> Held {
+    held(&Expr::new(cond.span.clone(), ExprKind::Unop { op: ast::Unop::Not, a: Box::new(cond.clone()) }))
+}
+
+// The lines an `if` holds, each block with when it runs, and the lines of each case of a `match` with the case it is of:
+// `ifs` are those the parser wrote the cases as.
+fn blocks_of<'s>(cases: Option<(&'s Expr, &'s [ast::Case])>, stmt: &'s Stmt, when: &When) -> Vec<(When, &'s [Stmt])> {
+    let StmtKind::If { cond, then, els } = &stmt.kind else { return Vec::new() };
+    let Some((of, cases)) = cases else {
+        return vec![(when.with([held(cond)]), then), (when.with([not_held(cond)]), els)];
+    };
+    let of = show_written(of);
+    let read = skelpy_core::syntax::show::line_cases(cases, std::slice::from_ref(stmt));
+    read.into_iter()
+        .map(|(shape, guard, lines)| {
+            let is = if shape.asks_nothing() {
+                (cases.len() > 1).then(|| format!("{of} is anything else"))
+            } else {
+                Some(format!("{of} is {}", show_shape_written(shape)))
+            };
+            let is = is.map(|text| Held { text, either: false });
+            (when.with(is.into_iter().chain(guard.map(held))), lines)
+        })
+        .collect()
+}
+
 // A message sent in a `for` is said with the list it is sent for, and how many at most.
-fn statements(stmts: &[Stmt], each: &str, done: &mut Statements) {
+fn statements(stmts: &[Stmt], when: &When, done: &mut Statements) {
+    let mut cases = None;
     for stmt in stmts {
         match &stmt.kind {
+            StmtKind::Reject(why) => done.refuses.push(format!("{}{}", show_written(why), when.text())),
             StmtKind::Write { path, .. } | StmtKind::Drop(path) => {
                 let row = path.steps.iter().any(|step| matches!(step, ast::Step::Index(_)));
                 done.changes.insert(if row { format!("{} (a row)", path.root) } else { path.root.clone() });
@@ -566,33 +737,72 @@ fn statements(stmts: &[Stmt], each: &str, done: &mut Statements) {
                 );
                 let key = after.key.as_ref().map(|key| format!(" once by {}", show_written(key))).unwrap_or_default();
                 let wait = match &after.wait {
-                    ast::Wait::Ms(ms) => format!("{} ms", js_number(*ms)),
+                    ast::Wait::Ms(ms) => write_duration(skelpy_core::bounds::whole_ms(*ms)),
                     ast::Wait::Worked(wait) => format!("({})", show_written(wait)),
                 };
                 match &after.exec {
                     Some(conn) => {
-                        done.writes.push(format!("{conn}: {}{key}{outcome}{each}", sql_line(after.args.first())));
+                        done.writes.push(format!(
+                            "{conn}: {}{key}{outcome}{}",
+                            sql_line(after.args.first()),
+                            when.text()
+                        ));
                     }
                     None => done.schedules.push(format!(
-                        "{}({}) after {wait}{key}{outcome}{each}",
+                        "{}({}) after {wait}{key}{outcome}{}",
                         after.name,
-                        all_shown(&after.args)
+                        all_shown(&after.args),
+                        when.text()
                     )),
                 }
             }
-            StmtKind::Stop { name, args } => done.schedules.push(format!("stops {name}({}){each}", all_shown(args))),
+            StmtKind::Stop { name, args } => {
+                done.schedules.push(format!("stops {name}({}){}", all_shown(args), when.text()));
+            }
+            StmtKind::If { .. } => {
+                for (when, block) in blocks_of(cases, stmt, when) {
+                    statements(block, &when, done);
+                }
+            }
+            StmtKind::For { item, list, limit, body } => {
+                let each = format!(", for each {} in {}, at most {limit}", written_name(item), show_written(list));
+                statements(body, &When { held: when.held.clone(), each: when.each.clone() + &each }, done);
+            }
             _ => {}
         }
-        let inner = match &stmt.kind {
-            StmtKind::For { item, list, limit, .. } => {
-                format!(", for each {} in {}, at most {limit}", written_name(item), show_written(list))
-            }
-            _ => each.to_string(),
-        };
-        for block in inner_blocks(stmt) {
-            statements(block, &inner, done);
-        }
+        cases = if let StmtKind::Cases { of, cases } = &stmt.kind { Some((of, &**cases)) } else { None };
     }
+}
+
+// The lines of an effect's body that no other field of its entry says whole: not who may call it, what it refuses, and
+// what it schedules, nor an `if` or a `for` that holds nothing else. The `if`s a `match` was written as are kept, as its
+// cases are read back of them.
+fn other_lines(stmts: &[Stmt], of_match: bool) -> Vec<Stmt> {
+    let mut out: Vec<Stmt> = Vec::new();
+    for (at, stmt) in stmts.iter().enumerate() {
+        let of_match = if at == 0 { of_match } else { matches!(stmts[at - 1].kind, StmtKind::Cases { .. }) };
+        let kind = match &stmt.kind {
+            StmtKind::Allow(_) | StmtKind::Reject(_) | StmtKind::After(_) | StmtKind::Stop { .. } => continue,
+            StmtKind::If { cond, then, els } => {
+                let (left, other) = (other_lines(then, false), other_lines(els, of_match));
+                let said = left.is_empty() && other.is_empty() && !(then.is_empty() && els.is_empty());
+                if said && !of_match {
+                    continue;
+                }
+                StmtKind::If { cond: cond.clone(), then: left, els: other }
+            }
+            StmtKind::For { item, list, limit, body } => {
+                let left = other_lines(body, false);
+                if left.is_empty() && !body.is_empty() {
+                    continue;
+                }
+                StmtKind::For { item: item.clone(), list: list.clone(), limit: *limit, body: left }
+            }
+            kind => kind.clone(),
+        };
+        out.push(Stmt { span: stmt.span.clone(), kind });
+    }
+    out
 }
 
 // What a `declassify` is written to, where it is, and the rows it counts at least.
@@ -666,8 +876,8 @@ fn declassify_names(prog: &Program, body: &[Stmt]) -> Vec<(String, i64)> {
 // What one effect does, as the map says it; who runs it is filled in after.
 fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
     let mut done = Statements::default();
-    statements(&effect.body, "", &mut done);
-    let Statements { changes, calls, schedules, writes, forgets } = done;
+    statements(&effect.body, &When::default(), &mut done);
+    let Statements { refuses, changes, calls, schedules, writes, forgets } = done;
     let (mut reads, mut sends) = (Vec::new(), Vec::new());
     // The bounds it says, by what they are and not by how or where they are written: a bound written as its default is
     // the default, which the map does not say, so writing it changes nothing; and a declassify is named by what it is
@@ -714,15 +924,7 @@ fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
     });
     EffectMap {
         name: effect.name.clone(),
-        params: effect
-            .params
-            .iter()
-            .filter(|param| !param.secret)
-            .map(|param| match &param.personal {
-                Some(whose) => format!("personal {} of {whose}: {}", param.name, show_type(&param.ty)),
-                None => format!("{}: {}", param.name, show_type(&param.ty)),
-            })
-            .collect(),
+        params: effect.params.iter().filter(|param| !param.secret).map(show_param).collect(),
         result: effect.ret.as_ref().map(show_type),
         allow: allow.unwrap_or_else(|| "nobody".into()),
         place: prog.tenant.as_ref().map(|_| place_text(prog, effect.place)),
@@ -736,6 +938,8 @@ fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
                 .collect();
             format!("the domain of {}[{}], with its {}", domain.collection, domain.param, rows.join(", "))
         }),
+        locks: effect.locks.iter().map(|lock| lock.name.clone()).collect(),
+        refuses,
         // A row of a domain's collection is one of the rows of its domain.
         changes: changes
             .into_iter()
@@ -761,6 +965,8 @@ fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
         declassifies,
         bounds,
         from: Vec::new(),
+        lines: show_lines(&other_lines(&effect.body, false)),
+        was: was_names(effect.was.as_ref()),
     }
 }
 
@@ -819,12 +1025,24 @@ fn messages_from(stmts: &[Stmt], effect: &str, from: &mut Vec<(String, String)>)
     }
 }
 
+// A kind the checker found, with its currencies as a program writes them, `Money[eur]`.
+fn as_written(kind: &SType) -> SType {
+    let args = if kind.name == "Money" {
+        kind.args.iter().map(|cur| SType { name: cur.name.to_lowercase(), ..cur.clone() }).collect()
+    } else {
+        kind.args.iter().map(as_written).collect()
+    };
+    SType { args, ..kind.clone() }
+}
+
 // Each shared value: its kind, the effects that change it, and the screens that show it.
 fn state_maps(prog: &Program, effects: &[EffectMap], screens: &[ScreenMap]) -> Vec<StateMap> {
     shared(prog)
         .map(|item| StateMap {
             name: item.name.clone(),
-            ty: init_text(item),
+            ty: prog.kept.get(&item.name).map_or_else(|| "any".into(), |kind| show_type(&as_written(kind))),
+            start: Some(show_written(&item.init)).filter(|start| !matches!(&**start, "[]" | "none" | "\"\"")),
+            was: was_names(item.was.as_ref()),
             changed_by: effects
                 .iter()
                 .filter(|effect| {
@@ -866,6 +1084,7 @@ fn flow_maps(prog: &Program) -> Vec<FlowMap> {
                 of: flow.collection.clone(),
                 view: flow.view.clone(),
                 where_,
+                sort: flow.sort.as_ref().map(|by| if flow.desc { format!("{by} desc") } else { by.clone() }),
                 rows: flow.rows(),
             }
         })
@@ -949,7 +1168,7 @@ pub fn program_map(prog: &Program) -> ProgramMap {
                     two_digits(daily.minute % 60),
                     daily.zone
                 ),
-                None => format!("every {} ms", js_number(every.ms)),
+                None => format!("every {}", write_duration(skelpy_core::bounds::whole_ms(every.ms))),
             };
             from.push((every.name.clone(), "the clock".into()));
             format!("{}({}) {when}", every.name, all_shown(&every.args))
@@ -1011,6 +1230,9 @@ pub fn program_map(prog: &Program) -> ProgramMap {
         screens: screen_maps,
         flows: flow_maps,
         views: view_maps,
+        enums: enum_maps(prog),
+        pures: pure_maps(prog),
+        migrations: migrations(prog),
         clock,
         gates,
         connections,
@@ -1023,7 +1245,7 @@ pub fn program_map(prog: &Program) -> ProgramMap {
 // something, those it asks without a person's data, since an answer to a call that sent some is not kept.
 fn answers_kept(prog: &Program, effect: &ast::Effect) -> Vec<String> {
     let mut done = Statements::default();
-    statements(&effect.body, "", &mut done);
+    statements(&effect.body, &When::default(), &mut done);
     let changes = !done.changes.is_empty()
         || !done.calls.is_empty()
         || !done.schedules.is_empty()
@@ -1050,8 +1272,8 @@ fn answers_kept(prog: &Program, effect: &ast::Effect) -> Vec<String> {
 
 // Where each value of the program can go, as the compiler enforces it: each field of a record, through which views and
 // to whom, or nowhere; each shared value, to which screens, or none; each secret, to no window. A sentence changes only
-// when where a value can go changes, so `--diff` shows a review exactly that.
-fn guarantees_of(prog: &Program, ways: &Ways, screens: &[ScreenMap], state: &[StateMap]) -> Vec<String> {
+// when where a value can go changes.
+fn guarantees_of(prog: &Program, ways: &Ways, screens: &[ScreenMap], state: &[StateMap]) -> Vec<Guarantee> {
     let mut out = tenant_guarantees(prog);
     // How long the log keeps what it holds, which a review reads with the records of processing.
     if let Some(keep) = prog.log_keep {
@@ -1087,6 +1309,11 @@ fn guarantees_of(prog: &Program, ways: &Ways, screens: &[ScreenMap], state: &[St
             relation.name, relation.record, relation.collection, relation.by
         ));
     }
+    for secret in prog.secrets() {
+        out.push(format!("secret {} reaches no window and no log", secret.name));
+    }
+    // What follows, another section of the map says in its own way.
+    let mut again = Vec::new();
     for record in records(prog) {
         for item in &record.fields {
             let readers = ways.readers(&record.name, &item.name);
@@ -1095,21 +1322,11 @@ fn guarantees_of(prog: &Program, ways: &Ways, screens: &[ScreenMap], state: &[St
             } else {
                 format!("reaches {}, and no one else", readers.join("; "))
             };
-            let personal = match &item.personal {
-                Some(whose) => {
-                    let purposes = item.purposes.as_ref().map(|purposes| format!(", kept for {}", purposes.join(", ")));
-                    let keep = item.keep.map(|keep| {
-                        format!("{} for {}", if item.purposes.is_some() { "" } else { ", kept" }, show_duration(keep))
-                    });
-                    format!(
-                        " is personal data of {whose}{}{}, which forget clears; it",
-                        purposes.unwrap_or_default(),
-                        keep.unwrap_or_default()
-                    )
-                }
-                None => String::new(),
-            };
-            out.push(format!("{}.{}{personal} {reaches}", record.name, item.name));
+            let personal = item.personal.as_ref().map_or_else(String::new, |whose| {
+                let kept = kept_for(item).map(|kept| format!(", kept {kept}")).unwrap_or_default();
+                format!(" is personal data of {whose}{kept}, which forget clears; it")
+            });
+            again.push(format!("{}.{}{personal} {reaches}", record.name, item.name));
         }
     }
     for item in shared(prog) {
@@ -1123,7 +1340,7 @@ fn guarantees_of(prog: &Program, ways: &Ways, screens: &[ScreenMap], state: &[St
             .filter(|screen| screen.shows.contains(&item.name))
             .map(|screen| screen.name.as_str())
             .collect();
-        out.push(if shown_on.is_empty() {
+        again.push(if shown_on.is_empty() {
             format!("{} reaches no window", item.name)
         } else {
             format!("{} reaches the windows of {}, and no other", item.name, shown_on.join(", "))
@@ -1133,19 +1350,164 @@ fn guarantees_of(prog: &Program, ways: &Ways, screens: &[ScreenMap], state: &[St
     for send in &prog.sends {
         let what =
             if send.fields.is_empty() { "a person's data it is given".to_string() } else { send.fields.join(", ") };
-        out.push(format!("{} sends {what} to {}, for {}", send.effect, system_text(prog, &send.system), send.purpose));
+        again.push(format!(
+            "{} sends {what} to {}, for {}",
+            send.effect,
+            system_text(prog, &send.system),
+            send.purpose
+        ));
     }
     for screen in screens {
         for runs in screen.runs.iter().flatten() {
             let file = runs.split_once(", ").map_or(runs.as_str(), |(_, file)| file);
-            out.push(format!(
+            again.push(format!(
                 "screen {} runs {file}, which reads only what it is given and reaches nothing of the page or the server",
                 screen.name
             ));
         }
     }
-    for secret in prog.secrets() {
-        out.push(format!("secret {} reaches no window and no log", secret.name));
+    let said = |again: bool| move |text: String| Guarantee { text, again };
+    out.into_iter().map(said(false)).chain(again.into_iter().map(said(true))).collect()
+}
+
+// What a personal field is kept for, and for how long: `for support for 30 days`.
+fn kept_for(field: &ast::Field) -> Option<String> {
+    let purposes = field.purposes.as_ref().map(|purposes| format!("for {}", purposes.join(", ")));
+    let keep = field.keep.map(|keep| format!("for {}", show_duration(keep)));
+    let said: Vec<String> = purposes.into_iter().chain(keep).collect();
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
+// Each enum with its tags. One that takes kinds is one for each kind it is used with, and is written once.
+fn enum_maps(prog: &Program) -> Vec<EnumMap> {
+    declared(prog, &prog.enums, |kind| if let ItemKind::Enum(one) = kind { Some(one) } else { None })
+        .map(|one| EnumMap {
+            name: one.name.clone(),
+            tags: one.tags.iter().map(show_tag).collect(),
+            was: was_names(one.was.as_ref()),
+        })
+        .collect()
+}
+
+// How a row of an older version of a record is read, as the program writes it.
+fn migrations(prog: &Program) -> Vec<String> {
+    prog.migrates
+        .iter()
+        .filter_map(|at| if let ItemKind::Migrate(one) = &prog.items[*at].kind { Some(one) } else { None })
+        .map(|one| format!("{} {} to {}: {}", one.record, one.from, one.to, show_written(&one.body)))
+        .collect()
+}
+
+// What a declaration is called where it reads a pure, and whether a pure it reads is a rule: who may do or see what.
+// None of what is no part of a program that runs: a test, and an interface, whose pures are each of their kind.
+fn reader(kind: &ItemKind) -> Option<(String, bool)> {
+    Some(match kind {
+        ItemKind::Effect(one) => (format!("effect {}", one.name), false),
+        ItemKind::Screen(one) => (format!("screen {}", one.name), false),
+        ItemKind::Flow(one) => (format!("flow {}", one.name), true),
+        ItemKind::View(one) => (format!("view {}", one.name), true),
+        ItemKind::Message(one) => (format!("message {}", one.name), true),
+        ItemKind::Invariant(one) => (format!("the invariant \"{}\"", one.text), true),
+        ItemKind::Pure(one) => (format!("pure {}", written_name(&one.name)), false),
+        ItemKind::Shared(one) => (format!("the start of {}", one.name), false),
+        ItemKind::Migrate(one) => (format!("the migration of {}", one.record), false),
+        ItemKind::Every(_) => ("the clock".to_string(), false),
+        _ => return None,
+    })
+}
+
+// The pures an expression names, itself or in what it holds.
+fn pures_in<'e>(prog: &Program, expr: &'e Expr, found: &mut BTreeSet<&'e str>) {
+    walk_expr(expr, &mut |e| {
+        if let ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } = &e.kind
+            && prog.pures.contains(name)
+        {
+            found.insert(name);
+        }
+    });
+}
+
+// The conditions of a declaration that are rules: who may call or open it, and what it refuses.
+fn conditions(kind: &ItemKind) -> Vec<&Expr> {
+    fn of<'s>(stmts: &'s [Stmt], under: &mut Vec<&'s Expr>, out: &mut Vec<&'s Expr>) {
+        for stmt in stmts {
+            match &stmt.kind {
+                StmtKind::Allow(expr) => out.push(expr),
+                StmtKind::Reject(_) => out.extend(under.iter()),
+                StmtKind::If { cond, .. } => {
+                    under.push(cond);
+                    for block in inner_blocks(stmt) {
+                        of(block, under, out);
+                    }
+                    under.pop();
+                }
+                _ => inner_blocks(stmt).into_iter().for_each(|block| of(block, under, out)),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    match kind {
+        ItemKind::Effect(effect) => of(&effect.body, &mut Vec::new(), &mut out),
+        ItemKind::Screen(screen) => out.extend(&screen.allow),
+        _ => {}
+    }
+    out
+}
+
+// Each pure that something of the program reads, with what reads it. One that asks something of a kind is one for each
+// kind it is used with, and is said once.
+fn pure_maps(prog: &Program) -> Vec<PureMap> {
+    let mut readers: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let (mut read, mut rules): (BTreeSet<&str>, BTreeSet<&str>) = (BTreeSet::new(), BTreeSet::new());
+    for item in &prog.items {
+        let Some((who, rule)) = reader(&item.kind) else { continue };
+        let mut found = BTreeSet::new();
+        skelpy_core::check::walk::item_exprs(item, &mut |e| pures_in(prog, e, &mut found));
+        for name in &found {
+            readers.entry(name).or_default().push(who.clone());
+        }
+        if !matches!(item.kind, ItemKind::Pure(_)) {
+            read.extend(&found);
+        }
+        if rule {
+            rules.extend(&found);
+        }
+        for cond in conditions(&item.kind) {
+            pures_in(prog, cond, &mut rules);
+        }
+    }
+    // The callers of a pure come after it in `rounds`.
+    for round in skelpy_core::check::pure::rounds(prog).iter().rev() {
+        let mut called = BTreeSet::new();
+        for name in round {
+            pures_in(prog, &prog.pure(name).expect("a pure").body, &mut called);
+        }
+        for set in [&mut read, &mut rules] {
+            if round.iter().any(|name| set.contains(&**name)) {
+                set.extend(called.iter().copied().chain(round.iter().map(String::as_str)));
+            }
+        }
+    }
+    let mut out: Vec<PureMap> = Vec::new();
+    for pure in declared(prog, &prog.pures, |kind| if let ItemKind::Pure(pure) = kind { Some(pure) } else { None }) {
+        if !read.contains(&*pure.name) {
+            continue;
+        }
+        let (name, rule) = (written_name(&pure.name), rules.contains(&*pure.name));
+        let by = readers.remove(&*pure.name).unwrap_or_default();
+        if let Some(said) = out.iter_mut().find(|said| said.name == name) {
+            said.read_by = unique(std::mem::take(&mut said.read_by).into_iter().chain(by));
+            said.rule |= rule;
+            continue;
+        }
+        out.push(PureMap {
+            name: name.to_string(),
+            params: pure.params.iter().map(show_param).collect(),
+            result: show_type(&pure.ret),
+            read_by: unique(by),
+            gives: show_written(&pure.body),
+            rule,
+        });
     }
     out
 }
@@ -1154,7 +1516,10 @@ fn guarantees_of(prog: &Program, ways: &Ways, screens: &[ScreenMap], state: &[St
 fn field_maps(prog: &Program, ways: &Ways) -> Vec<FieldMap> {
     let field = |record: &ast::Record, field: &ast::Field| FieldMap {
         name: format!("{}.{}", record.name, field.name),
+        ty: show_type(&field.ty),
         personal: field.personal.clone(),
+        kept: kept_for(field),
+        was: was_names(record.was.as_ref()).iter().map(|was| format!("{was}.{}", field.name)).collect(),
         seen: ways.seen(&record.name, &field.name),
     };
     records(prog).flat_map(|record| record.fields.iter().map(|item| field(record, item)).collect::<Vec<_>>()).collect()
@@ -1202,6 +1567,8 @@ pub fn effect_text(effect: &EffectMap) -> Vec<String> {
     if let Some(domain) = &effect.domain {
         out.push(format!("  works in: {domain}"));
     }
+    out.extend(list("holds whole", &effect.locks));
+    out.extend(list("refuses", &effect.refuses));
     let run_by = if effect.from.is_empty() { vec!["a window or skelpy call".to_string()] } else { effect.from.clone() };
     out.extend(list("run by", &run_by));
     out.extend(list("changes", &effect.changes));
@@ -1259,6 +1626,19 @@ pub fn map_text(map: &ProgramMap) -> String {
             out.push(format!("- {} of {}: {}; to {}", view.name, view.of, view.fields.join(", "), view.allow));
         }
     }
+    if !map.enums.is_empty() {
+        out.extend([String::new(), "Enums".into()]);
+        out.extend(map.enums.iter().map(|one| format!("- {}: {}", one.name, one.tags.join(", "))));
+    }
+    let rules: Vec<&PureMap> = map.pures.iter().filter(|pure| pure.rule).collect();
+    if !rules.is_empty() {
+        out.extend([String::new(), "Pures the rules read".into()]);
+        for pure in rules {
+            out.push(format!("- {}({}) -> {}", pure.name, pure.params.join(", "), pure.result));
+            out.push(format!("  read by: {}", pure.read_by.join("; ")));
+            out.push(format!("  gives: {}", pure.gives.replace('\n', "\n  ")));
+        }
+    }
     if !map.records.is_empty() {
         out.extend([String::new(), "Personal data".into()]);
         for record in &map.records {
@@ -1282,11 +1662,12 @@ pub fn map_text(map: &ProgramMap) -> String {
         out.extend(list("calls", &screen.calls));
     }
     for (title, lines) in [
+        ("Migrations", &map.migrations),
         ("The clock", &map.clock),
         ("Gates", &map.gates),
         ("Databases", &map.connections),
         ("Invariants", &map.invariants),
-        ("Guarantees", &map.guarantees),
+        ("Guarantees", &map.guarantees.iter().map(|one| one.text.clone()).collect()),
     ] {
         if !lines.is_empty() {
             out.extend([String::new(), title.into()]);
@@ -1294,88 +1675,6 @@ pub fn map_text(map: &ProgramMap) -> String {
         }
     }
     out.join("\n")
-}
-
-/// What changed between two maps, one line for each change, as a person reviewing a change reads it.
-#[must_use]
-pub fn diff_maps(before: &ProgramMap, after: &ProgramMap) -> Vec<String> {
-    let mut out = Vec::new();
-    compare(
-        &mut out,
-        "effect",
-        &before.effects,
-        &after.effects,
-        &[
-            "allow",
-            "params",
-            "result",
-            "from",
-            "changes",
-            "calls",
-            "schedules",
-            "copies",
-            "reads",
-            "writes",
-            "sends",
-            "forgets",
-            "declassifies",
-            "bounds",
-        ],
-    );
-    compare(&mut out, "state", &before.state, &after.state, &["type", "changedBy", "shownOn"]);
-    compare(&mut out, "record", &before.records, &after.records, &["personal"]);
-    compare(&mut out, "field", &before.fields, &after.fields, &["personal", "seen"]);
-    compare(&mut out, "screen", &before.screens, &after.screens, &["allow", "shows", "calls", "runs"]);
-    compare(&mut out, "flow", &before.flows, &after.flows, &["of", "view", "where", "rows"]);
-    compare(&mut out, "view", &before.views, &after.views, &["of", "fields", "allow"]);
-    for (kind, a, b) in [
-        ("clock", &before.clock, &after.clock),
-        ("gate", &before.gates, &after.gates),
-        ("database", &before.connections, &after.connections),
-        ("invariant", &before.invariants, &after.invariants),
-        ("guarantee", &before.guarantees, &after.guarantees),
-    ] {
-        out.extend(b.iter().filter(|v| !a.contains(v)).map(|v| format!("+ {kind} {v}")));
-        out.extend(a.iter().filter(|v| !b.contains(v)).map(|v| format!("- {kind} {v}")));
-    }
-    out
-}
-
-fn compare<T: Entry>(out: &mut Vec<String>, kind: &str, a: &[T], b: &[T], names: &[&str]) {
-    let field = |entry: &T, name: &str| {
-        entry.fields().into_iter().find(|(held, _)| *held == name).map_or(Val::Missing, |(_, val)| val)
-    };
-    for item in b {
-        let Some(was) = a.iter().find(|one| one.name() == item.name()) else {
-            let allowed = match field(item, "allow") {
-                Val::Missing => String::new(),
-                allow => format!(", allowed when {}", allow.shown()),
-            };
-            out.push(format!("+ {kind} {}{allowed}", item.name()));
-            continue;
-        };
-        for name in names {
-            let (x, y) = (field(was, name), field(item, name));
-            if x == y {
-                continue;
-            }
-            if let (Val::List(old), Val::List(now)) = (&x, &y) {
-                for v in now.iter().filter(|v| !old.contains(v)) {
-                    out.push(format!("~ {kind} {}: {name} + {v}", item.name()));
-                }
-                for v in old.iter().filter(|v| !now.contains(v)) {
-                    out.push(format!("~ {kind} {}: {name} - {v}", item.name()));
-                }
-            } else {
-                out.push(format!("~ {kind} {}: {name} was {}, is {}", item.name(), x.shown(), y.shown()));
-            }
-        }
-    }
-    for was in a {
-        if !b.iter().any(|one| one.name() == was.name()) {
-            out.push(format!("- {kind} {}", was.name()));
-        }
-    }
 }
 
 /// Runs `skelpy map`.
@@ -1394,13 +1693,11 @@ pub fn run(args: &Parsed) -> End {
             Ok(map) => map,
             Err(end) => return end,
         };
-        let changes = diff_maps(&before, &map);
+        let changes = between(&before, &map);
         if json {
             println!("{}", Json::List(changes.into_iter().map(Json::Text).collect()).line());
-        } else if changes.is_empty() {
-            println!("no change to the rules");
         } else {
-            println!("{}", changes.join("\n"));
+            println!("{}", diff_text(&changes));
         }
         return End::Code(0);
     }

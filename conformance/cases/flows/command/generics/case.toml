@@ -31,7 +31,7 @@ stderr = "error: only a record, an enum, and a pure take kinds\n --> views.sky:2
 [[step]]
 run = ["check", "names.sky"]
 exit = 1
-stderr = "error: T is already made here, and a kind taken of that name would hide it\n --> names.sky:1:16\n  |\n1 | record Pair[T, T] { a: T }\n  |                ^\n  = help: use another name for the kind taken\n"
+stderr = "error: T is already made here, and a kind taken of that name would hide it\n --> names.sky:1:16\n  |\n1 | record Pair[T, T] { a: T }\n  |                ^\n  = help: use another name for the kind taken\n  = see: skelpy explain name-taken\n"
 
 [[step]]
 run = ["check", "endless.sky"]

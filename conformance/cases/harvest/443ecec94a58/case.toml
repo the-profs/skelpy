@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":21,\"col\":1,\"reason\":\"notes is already declared as a purpose\",\"help\":\"the first one is on line 1\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":21,\"col\":1,\"reason\":\"notes is already declared as a purpose\",\"help\":\"the first one is on line 1\",\"kind\":\"name-taken\"}]}\n"

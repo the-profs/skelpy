@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n\nState\n- orders: List[Order]\n  changed by: nothing\n  shown on: no screen\n\nFlows\n- mine: rows of orders through the view MyOrder, where every row, 20 at a time\n\nViews\n- MyOrder of Order: id, total; to owner == caller\n\nWho sees each field\n- Order.id: seen by when owner == caller, through view MyOrder and flow mine, which no screen shows\n- Order.owner: no window sees it\n- Order.total: seen by when owner == caller, through view MyOrder and flow mine, which no screen shows\n\nScreens\n- Shop, open to: anyone\n  shows: the count of mine\n\nGuarantees\n- Order.id reaches whoever owner == caller lets in, through flow mine, and no one else\n- Order.owner reaches no window and no other effect\n- Order.total reaches whoever owner == caller lets in, through flow mine, and no one else\n"
+stdout = "Effects\n\nState\n- orders: List[Order]\n  changed by: nothing\n  shown on: no screen\n\nFlows\n- mine: rows of orders through the view MyOrder, where every row, 20 at a time\n\nViews\n- MyOrder of Order: id, total; to owner == caller\n\nWho sees each field\n- Order.id: seen by whoever owner == caller lets in, through view MyOrder and flow mine, which no screen shows\n- Order.owner: no window sees it\n- Order.total: seen by whoever owner == caller lets in, through view MyOrder and flow mine, which no screen shows\n\nScreens\n- Shop, open to: anyone\n  shows: the count of mine\n\nGuarantees\n- Order.id reaches whoever owner == caller lets in, through flow mine, and no one else\n- Order.owner reaches no window and no other effect\n- Order.total reaches whoever owner == caller lets in, through flow mine, and no one else\n"
 
 [[step]]
 run = ["surface","app.sky"]

@@ -105,7 +105,13 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
                 let mut acted: Option<u32> = None;
                 each_stmt(&test.body, &mut |stmt| {
                     first(&mut found, || {
-                        if matches!(stmt.kind, StmtKind::Result(_)) {
+                        if let StmtKind::Result(value) = &stmt.kind {
+                            if let ExprKind::Method { recv, .. } = &value.kind
+                                && let ExprKind::Name(name) = &recv.kind
+                                && let Some(help) = prog.import_of(name)
+                            {
+                                return fail_help(&recv.span, format!("unknown name {name}"), help);
+                            }
                             return fail_help(
                                 &stmt.span,
                                 "a value on a line of its own does nothing in a test",
@@ -332,7 +338,7 @@ fn for_body(item: &str, body: &[Stmt]) -> Result<()> {
                     "a for sends a message for each item, after 0.ms ... key item.id, and writes only the row the effect writes anyway",
                 );
             }
-            if let StmtKind::Let { name, expr } = &stmt.kind
+            if let StmtKind::Let { name, expr, .. } = &stmt.kind
                 && from_row(&row, expr)
             {
                 row.insert(name.clone());

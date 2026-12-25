@@ -875,7 +875,10 @@ impl<'a> Checker<'a> {
         }
         let message = message.into();
         let ours = if message.starts_with("unknown type") { foreign::kind(word) } else { foreign::value(word) };
-        let found = ours.map_or_else(|| slip_in_file(span, word, names), |ours| foreign::written(span, word, ours));
+        let mut found = ours.map_or_else(|| slip_in_file(span, word, names), |ours| foreign::written(span, word, ours));
+        if let Some(module) = self.prog.import_of(word).filter(|_| message.starts_with("unknown name")) {
+            (found.help, found.replace) = (Some(module), Vec::new());
+        }
         self.err_edit(span, message, found.help, found.replace);
     }
 
@@ -2130,7 +2133,7 @@ impl<'a> Checker<'a> {
                     scope.set(name.clone(), Ty::any());
                 }
             }
-            StmtKind::Let { name, expr } => {
+            StmtKind::Let { name, ty, expr } => {
                 // `let x = effect(...)` is a call of an effect on a line of its own, which gives its result; the lines of a
                 // value call none.
                 if let ExprKind::Call { name: called, .. } = &expr.kind
@@ -2139,7 +2142,7 @@ impl<'a> Checker<'a> {
                 {
                     self.let_call = Some(expr.id);
                 }
-                let mut t = self.expr(expr, scope);
+                let mut t = self.named(name, ty.as_ref(), expr, scope);
                 // `let (count, name) = pair` names each thing the tuple holds.
                 if name.starts_with('(') && !is_held(name) {
                     let named = name.split(',').count();
@@ -2161,11 +2164,11 @@ impl<'a> Checker<'a> {
                 scope.set(name.clone(), t);
                 self.let_call = None;
             }
-            StmtKind::Local { name, expr }
-            | StmtKind::Presence { name, expr, .. }
-            | StmtKind::Own { name, expr }
-            | StmtKind::Derived { name, expr } => {
-                let t = self.expr(expr, scope);
+            StmtKind::Local { name, ty, expr }
+            | StmtKind::Presence { name, ty, expr, .. }
+            | StmtKind::Own { name, ty, expr }
+            | StmtKind::Derived { name, ty, expr } => {
+                let t = self.named(name, ty.as_ref(), expr, scope);
                 scope.set(name.clone(), t);
             }
             StmtKind::Assign { name, expr } => {
@@ -3448,7 +3451,16 @@ impl<'a> Checker<'a> {
                 return Ty::any();
             }
         };
-        if matches!(of.kind, TyKind::Rec(_)) || (of.is_any() && shared.is_some()) {
+        // The rows of a list that a program holds by a name of its own stay where they are, and a position reads one too.
+        let placed = shared.is_none() && matches!(key.kind, TyKind::Number(Number::Int));
+        if let TyKind::Rec(row) = &of.kind
+            && shared.is_none()
+            && key.kind == TyKind::Id
+            && self.field_type(row, "id").is_none()
+        {
+            let help = format!("read it by a position, an Int, or give {} an id: Id", row.name);
+            self.err(span, format!("{} has no id, and a list of it is not read by one", row.name), Some(help));
+        } else if !placed && (matches!(of.kind, TyKind::Rec(_)) || (of.is_any() && shared.is_some())) {
             // An `Option[Id]`, as `ids[0]`, is an Id that may be missing: it is named first, and the row read by the name.
             let help = match &key.kind {
                 TyKind::Opt(inner) if matches!(inner.kind, TyKind::Id | TyKind::Any) => {
@@ -3560,11 +3572,31 @@ impl<'a> Checker<'a> {
             return boolean();
         }
         if op == "==" || op == "!=" {
-            if matches!(ka, TyKind::Opt(_)) || matches!(kb, TyKind::Opt(_)) {
+            // Two values that may both be missing are equal when neither is there, which `row.owner == other.owner` does
+            // not mean, so one side says that it is there, `some(x)`. An assertion says what both are.
+            let there = |side: &Expr| matches!(side.kind, ExprKind::Some(_));
+            let both = matches!((ka, kb), (TyKind::Opt(_), TyKind::Opt(_)));
+            let known = is_literal(left) || is_literal(right);
+            let one = matches!(ka, TyKind::Opt(_)) || matches!(kb, TyKind::Opt(_));
+            if one && !(both && (self.asserting || there(left) || there(right))) {
+                let (missing, other) =
+                    if matches!(ka, TyKind::Opt(_)) && !is_literal(left) { (left, right) } else { (right, left) };
+                let help = if matches!(left.kind, ExprKind::None) || matches!(right.kind, ExprKind::None) {
+                    let held = if matches!(left.kind, ExprKind::None) { right } else { left };
+                    format!("{} is {}", show_written(held), if op == "==" { "none" } else { "some" })
+                } else if both && !known {
+                    format!("name one of them first: if {} is some(found)", show_written(missing))
+                } else {
+                    format!(
+                        "{} {op} some({}), or name it first with is some(found)",
+                        show_written(missing),
+                        show_written(other)
+                    )
+                };
                 self.err(
                     &e.span,
                     "an Option is tested with `is some` or `is none`, or named with `is some(found)`",
-                    None,
+                    Some(help),
                 );
                 return boolean();
             }
@@ -4820,8 +4852,8 @@ impl<'a> Checker<'a> {
             scope.set("presence", Ty::any());
             self.owns = Ordered::default();
             for own in &component.own {
-                if let StmtKind::Own { name, expr } = &own.kind {
-                    let t = self.expr(expr, &mut scope);
+                if let StmtKind::Own { name, ty, expr } = &own.kind {
+                    let t = self.named(name, ty.as_ref(), expr, &mut scope);
                     scope.set(name.clone(), t.clone());
                     self.owns.insert(name.clone(), t);
                 }
@@ -5097,7 +5129,7 @@ impl<'a> Checker<'a> {
 fn form_resets(ui: &mut [Ui], locals: &[Stmt], form: Option<&mut Vec<(String, Expr)>>, owns: &HashMap<String, Expr>) {
     fn reset(resets: &mut Vec<(String, Expr)>, name: &str, locals: &[Stmt], owns: &HashMap<String, Expr>) {
         let local = locals.iter().find_map(|stmt| match &stmt.kind {
-            StmtKind::Local { name: one, expr } if one == name => Some(expr),
+            StmtKind::Local { name: one, expr, .. } if one == name => Some(expr),
             _ => None,
         });
         if let Some(init) = local.or_else(|| owns.get(name))

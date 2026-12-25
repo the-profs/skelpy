@@ -1,0 +1,28 @@
+export enum State { Open, Paid, Sent(Text) }
+
+export record Order {
+  id: Id
+  qty: Int
+  state: State
+}
+
+export shared orders: List[Order] = []
+
+export effect place(qty: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, qty: qty, state: Open }
+  id
+}
+
+export effect pay(id: Id) {
+  allow anyone
+  if orders[id] is some(_) { orders[id].state <- Paid }
+}
+
+export pure is_done(state: State) -> Bool {
+  match state {
+    Open -> false
+    Paid | Sent(_) -> true
+  }
+}

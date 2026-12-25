@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- send(k: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: grab(k) after 60000 ms once by k else undo\n- grab(k: Int)\n  allowed when: caller == clock\n  run by: after, from send\n  changes: m\n- undo(k: Int)\n  allowed when: caller == clock\n  run by: else, from send\n  changes nothing\n\nState\n- m: Int\n  changed by: grab\n  shown on: Home\n\nScreens\n- Home, open to: anyone\n  shows: m\n\nGuarantees\n- m reaches the windows of Home, and no other\n"
+stdout = "Effects\n- send(k: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: grab(k) after 1.min once by k else undo\n- grab(k: Int)\n  allowed when: caller == clock\n  run by: after, from send\n  changes: m\n- undo(k: Int)\n  allowed when: caller == clock\n  run by: else, from send\n  changes nothing\n\nState\n- m: Int\n  changed by: grab\n  shown on: Home\n\nScreens\n- Home, open to: anyone\n  shows: m\n\nGuarantees\n- m reaches the windows of Home, and no other\n"
 
 [[step]]
 run = ["surface","app.sky"]

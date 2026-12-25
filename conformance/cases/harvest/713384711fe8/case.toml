@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- stock_up(id: Id, n: Int)\n  allowed when: caller == operator\n  run by: a window or skelpy call\n  changes: products (a row)\n- order(a: Id, b: Id, c: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: asked\n  schedules: take(a) after 0 ms once by a else short; take(b) after 0 ms once by b else short; take(c) after 0 ms once by c else short\n- take(id: Id)\n  allowed when: caller == clock\n  run by: after, from order\n  changes: products (a row)\n- short()\n  allowed when: caller == clock\n  run by: else, from order\n  changes nothing\n\nState\n- products: List[Product]\n  changed by: stock_up, take\n  shown on: no screen\n- asked: Int\n  changed by: order\n  shown on: no screen\n\nWho sees each field\n- Product.id: no window sees it\n- Product.stock: no window sees it\n\nScreens\n\nGuarantees\n- Product.id reaches no window and no other effect\n- Product.stock reaches no window and no other effect\n- asked reaches no window\n"
+stdout = "Effects\n- stock_up(id: Id, n: Int)\n  allowed when: caller == operator\n  run by: a window or skelpy call\n  changes: products (a row)\n- order(a: Id, b: Id, c: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: asked\n  schedules: take(a) after 0.ms once by a else short; take(b) after 0.ms once by b else short; take(c) after 0.ms once by c else short\n- take(id: Id)\n  allowed when: caller == clock\n  run by: after, from order\n  changes: products (a row)\n- short()\n  allowed when: caller == clock\n  refuses: \"short\"\n  run by: else, from order\n  changes nothing\n\nState\n- products: List[Product]\n  changed by: stock_up, take\n  shown on: no screen\n- asked: Int\n  changed by: order\n  shown on: no screen\n\nWho sees each field\n- Product.id: no window sees it\n- Product.stock: no window sees it\n\nScreens\n\nGuarantees\n- Product.id reaches no window and no other effect\n- Product.stock reaches no window and no other effect\n- asked reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]
@@ -22,4 +22,4 @@ stdout = "asked: group asked; a value of the whole program, one domain\nproducts
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"

@@ -1,0 +1,10 @@
+import orders
+import orders { Order, Paid }
+import reports
+
+test "a paid order is counted" {
+  let id = orders.place(3)
+  orders.pay(id)
+  expect reports.paid() == 1
+  expect orders.orders[id] == some(Order { id: id, qty: 3, state: Paid })
+}

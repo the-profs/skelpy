@@ -4,52 +4,88 @@ use crate::End;
 use crate::args::{Parsed, Usage};
 use crate::fix::fix_program;
 use skelpy_core::check::program::Program;
-use skelpy_core::errors::CompileError;
 use skelpy_core::errors::diagnostics::diagnostics;
 use skelpy_core::errors::render::{COMMAND, render_errors};
-use skelpy_core::package::manifest::check_manifest;
-use skelpy_core::package::read::{Reading, resolve_program};
+use skelpy_core::package::manifest::FRONT;
+use skelpy_core::package::read::{Reading, files_of, manifest_in, read_units, resolve_program};
 use skelpy_core::package::{Failure, Tree};
+use skelpy_core::syntax::ast::{Secret, Source};
 use skelpy_core::syntax::lexer::read_source;
-use skelpy_core::value::json::{Json, parse_json};
+use skelpy_core::value::json::Json;
 use skelpy_runtime::disk::DiskTree;
+use skelpy_runtime::outside::Link;
+use skelpy_runtime::outside::check::{Statement, problems_of, statements_of};
 use skelpy_runtime::world::World;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The `.sky` file of a program given by its folder, its sky.json, or one of its views: the `main` of its sky.json.
-/// Written with `/`, as Skelpy writes every path it makes, so a mistake says `app/app.sky` on every system.
+/// The `.sky` file of a program given by its folder, its sky.json, one of its views, or one of the modules it reads: the
+/// `main` of its sky.json, and the front of a package. Written with `/`, as Skelpy writes every path it makes, so a
+/// mistake says `app/app.sky` on every system.
 ///
 /// # Errors
 ///
-/// A folder without a sky.json, or one whose sky.json names no main.
+/// A folder without a sky.json, or one that holds neither a program's file nor a package's front.
 pub fn entry_of(path: &str) -> Result<String, String> {
     let at = Path::new(path);
-    // The manifest or a view of a program names the program of its folder, as agents of the measure gave them.
-    let named = at.file_name().is_some_and(|name| name == "sky.json") || path.ends_with(".skyview");
-    if named && at.is_file() {
-        let folder = at
-            .parent()
-            .map(|dir| dir.to_string_lossy().into_owned())
-            .filter(|dir| !dir.is_empty())
-            .unwrap_or_else(|| ".".into());
-        return entry_of(&folder);
+    // The manifest of a program names the program of its folder, as agents of the measure gave it.
+    if at.file_name().is_some_and(|name| name == "sky.json") && at.is_file() {
+        return entry_of(&folder_of(path).to_string_lossy());
+    }
+    // A view is of the program of its folder, or of the nearest one above, and none is a program by itself.
+    if path.ends_with(".skyview") && at.is_file() {
+        let folder = folder_of(path);
+        let of = program_folder(at).unwrap_or(folder);
+        return entry_of(&of.to_string_lossy());
     }
     if !at.is_dir() {
-        return Ok(path.to_string());
+        return Ok(reader_of(at).unwrap_or_else(|| path.to_string()));
     }
-    let manifest_path = join(path, "sky.json");
-    let Ok(text) = std::fs::read_to_string(at.join("sky.json")) else {
-        return Err(format!(
+    match main_in(at)? {
+        Some(main) => Ok(join(path, &main)),
+        None if at.join("sky.json").exists() => {
+            Err(format!("{} has no main: write \"main\": \"app.sky\", the program's file", join(path, "sky.json")))
+        }
+        None => Err(format!(
             "{path} is a folder without sky.json: give the program's .sky file, or write \"main\" in its sky.json"
-        ));
+        )),
+    }
+}
+
+// The file of the program in a folder: the main its sky.json names, or the front of a package, which names none.
+fn main_in(dir: &Path) -> Result<Option<String>, String> {
+    let manifest = match manifest_in(&DiskTree::new(dir)) {
+        Ok(manifest) => manifest,
+        Err(Failure::Said(why)) => return Err(why),
+        Err(Failure::Mistake(err)) => return Err(err.reason.clone()),
     };
-    let json = parse_json(&read_source(&text)).ok_or_else(|| "sky.json is not JSON".to_string())?;
-    let manifest = check_manifest(&json, true)?;
-    let Some(main) = manifest.main else {
-        return Err(format!("{manifest_path} has no main: write \"main\": \"app.sky\", the program's file"));
+    let front = || dir.join(FRONT).is_file().then(|| FRONT.to_string());
+    Ok(manifest.and_then(|manifest| manifest.main.or_else(front)))
+}
+
+// The folder of the program that a file is in, its own or the nearest one above with a sky.json, as the file is given: by
+// its path from here, and from the root when it is above here.
+fn program_folder(at: &Path) -> Option<PathBuf> {
+    let above = |at: &Path| {
+        let dir = at.parent()?.ancestors().find(|dir| dir.join("sky.json").is_file())?;
+        Some(if dir.as_os_str().is_empty() { PathBuf::from(".") } else { dir.to_path_buf() })
     };
-    Ok(join(path, &main))
+    above(at).or_else(|| if at.is_relative() { above(&std::path::absolute(at).ok()?) } else { None })
+}
+
+// The file of the program that reads a file as one of its modules, or as the test file beside one, so that it is checked
+// as what it is: by itself, its imports of what the program knows would be mistakes. None of a file that is a program's
+// own, or that no program reads. A program that cannot be read to its end is said to have it, since its mistake comes
+// before any of this file.
+fn reader_of(at: &Path) -> Option<String> {
+    let dir = program_folder(at)?;
+    let main = main_in(&dir).ok()??;
+    let from = |at: &Path| std::path::absolute(at).ok();
+    let within = from(at)?.strip_prefix(from(&dir)?).ok()?.to_string_lossy().replace('\\', "/");
+    let text = std::fs::read_to_string(dir.join(&main)).ok().filter(|_| within != main)?;
+    let (units, reading) = read_units(&read_source(&text), &DiskTree::new(&dir), &main, true);
+    let read = units.is_err() || reading.sources.iter().any(|(file, _)| *file == within);
+    read.then(|| join(&dir.to_string_lossy(), &main))
 }
 
 /// Two paths joined with `/`, `.` and empty parts left out and `..` taking the part before it away, as Node's `join`.
@@ -152,140 +188,286 @@ pub fn compiled_from(tree: &dyn Tree, file: &str, tests: bool) -> Result<Program
 
 /// Runs `skelpy check`.
 pub fn run(args: &Parsed) -> End {
-    let file = match entry_of(&args.pos[0]) {
-        Ok(file) => file,
-        Err(why) => return End::Failed(why),
-    };
-    if args.has("--fix") {
-        let (made, _, notes) = match fix_program(&file) {
-            Ok(fixed) => fixed,
-            Err(why) => return End::Failed(why),
-        };
-        for item in &made {
-            println!("{}:{}:{}: {}", item.file, item.line, item.col, item.title);
+    if let Some(log) = args.value("--log").filter(|log| !Path::new(log).exists()) {
+        return End::Usage(Usage(format!("{log} is not there")));
+    }
+    let mut report = Report { json: args.has("--json"), ..Report::default() };
+    let done = check(args, &mut report);
+    if report.json {
+        // What stopped the check is one more mistake, of no file: whoever reads this reads one JSON document whatever
+        // was wrong.
+        if let Err(why) = done {
+            report.errors.push(Json::Object(vec![("reason".into(), Json::Text(why))]));
         }
-        for note in &notes {
-            println!("note: {note}");
+        println!("{}", report.json().line());
+        return End::Code(u8::from(!report.is_ok()));
+    }
+    match done {
+        Ok(()) => End::Code(u8::from(!report.is_ok())),
+        Err(why) => End::Failed(why),
+    }
+}
+
+// What a check found, each part when it was asked for: said on the terminal as it is found, and as one JSON document at
+// the end when that is asked.
+#[derive(Default)]
+struct Report {
+    json: bool,
+    errors: Vec<Json>,
+    fixed: Option<Vec<Json>>,
+    notes: Vec<String>,
+    log: Option<LogRead>,
+    databases: Option<Vec<DatabaseRead>>,
+}
+
+// A log the program was read against: how many events, or what of it the program would lose.
+struct LogRead {
+    file: String,
+    read: Result<usize, Vec<String>>,
+}
+
+// A database the statements of the program were asked of: how many, what is wrong with each, or why it was not asked.
+struct DatabaseRead {
+    name: String,
+    statements: usize,
+    problems: Vec<Json>,
+    unchecked: Option<String>,
+}
+
+impl Report {
+    fn is_ok(&self) -> bool {
+        self.errors.is_empty()
+            && self.log.as_ref().is_none_or(|log| log.read.is_ok())
+            && self.databases.iter().flatten().all(DatabaseRead::is_ok)
+    }
+
+    // A line for the terminal, which JSON says in a part of its own.
+    fn say(&self, line: &str) {
+        if !self.json {
+            println!("{line}");
+        }
+    }
+
+    fn warn(&self, line: &str) {
+        if !self.json {
+            eprintln!("{line}");
+        }
+    }
+
+    fn note(&mut self, note: String) {
+        self.say(&format!("note: {note}"));
+        self.notes.push(note);
+    }
+
+    fn json(&self) -> Json {
+        let texts = |all: &[String]| Json::List(all.iter().cloned().map(Json::Text).collect());
+        let mut fields =
+            vec![("ok".to_string(), Json::Bool(self.is_ok())), ("errors".into(), Json::List(self.errors.clone()))];
+        if let Some(fixed) = &self.fixed {
+            fields.push(("fixed".into(), Json::List(fixed.clone())));
+        }
+        if !self.notes.is_empty() {
+            fields.push(("notes".into(), texts(&self.notes)));
+        }
+        if let Some(log) = &self.log {
+            let mut said = vec![("file".to_string(), Json::Text(log.file.clone()))];
+            said.push(("ok".into(), Json::Bool(log.read.is_ok())));
+            said.push(match &log.read {
+                Ok(events) => ("events".into(), whole(*events)),
+                Err(problems) => ("problems".into(), texts(problems)),
+            });
+            fields.push(("log".into(), Json::Object(said)));
+        }
+        if let Some(databases) = &self.databases {
+            fields.push(("databases".into(), Json::List(databases.iter().map(DatabaseRead::json).collect())));
+        }
+        Json::Object(fields)
+    }
+}
+
+impl DatabaseRead {
+    fn is_ok(&self) -> bool {
+        self.problems.is_empty() && self.unchecked.is_none()
+    }
+
+    fn json(&self) -> Json {
+        let mut fields = vec![("name".to_string(), Json::Text(self.name.clone()))];
+        fields.push(("ok".into(), Json::Bool(self.is_ok())));
+        fields.push(("statements".into(), whole(self.statements)));
+        fields.push(("problems".into(), Json::List(self.problems.clone())));
+        if let Some(why) = &self.unchecked {
+            fields.push(("unchecked".into(), Json::Text(why.clone())));
+        }
+        Json::Object(fields)
+    }
+}
+
+fn whole(n: usize) -> Json {
+    Json::Int(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+fn count(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
+// A place of a file of the program with what is said of it, as JSON.
+fn placed(file: &str, line: u32, col: u32, said: (&str, &str)) -> Json {
+    Json::Object(vec![
+        ("file".into(), Json::Text(file.into())),
+        ("line".into(), Json::Int(i64::from(line))),
+        ("col".into(), Json::Int(i64::from(col))),
+        (said.0.into(), Json::Text(said.1.into())),
+    ])
+}
+
+fn check(args: &Parsed, report: &mut Report) -> Result<(), String> {
+    let file = entry_of(&args.pos[0])?;
+    if args.has("--fix") {
+        let (made, _, notes) = fix_program(&file)?;
+        for item in &made {
+            report.say(&format!("{}:{}:{}: {}", item.file, item.line, item.col, item.title));
         }
         if made.is_empty() {
-            println!("nothing the compiler is sure how to mend");
+            report.say("nothing the compiler is sure how to mend");
+        }
+        report.fixed =
+            Some(made.iter().map(|one| placed(&one.file, one.line, one.col, ("title", &one.title))).collect());
+        for note in notes {
+            report.note(note);
         }
     }
-    let (source, result, reading) = match read_program(&file, false) {
-        Ok(read) => read,
-        Err(why) => return End::Failed(why),
-    };
-    let mistake = |err: &CompileError| -> String { render_errors(err, &file, &lines_of(&source, &reading), &COMMAND) };
-    if args.has("--json") {
-        let errors = match result {
-            Ok(_) => Vec::new(),
-            Err(Failure::Said(why)) => return End::Failed(why),
-            Err(Failure::Mistake(err)) => match diagnostics(&err, &file, &lines_of(&source, &reading)) {
-                Json::List(all) => all,
-                _ => unreachable!(),
-            },
-        };
-        let ok = errors.is_empty();
-        println!("{}", Json::Object(vec![("ok".into(), Json::Bool(ok)), ("errors".into(), Json::List(errors))]).line());
-        return End::Code(u8::from(!ok));
-    }
+    let (source, result, reading) = read_program(&file, false)?;
     let prog = match result {
         Ok(prog) => prog,
-        Err(Failure::Said(why)) => return End::Failed(why),
+        Err(Failure::Said(why)) => return Err(why),
         Err(Failure::Mistake(err)) => {
-            eprintln!("{}", mistake(&err));
-            return End::Code(1);
+            report.warn(&render_errors(&err, &file, &lines_of(&source, &reading), &COMMAND));
+            let Json::List(all) = diagnostics(&err, &file, &lines_of(&source, &reading)) else { unreachable!() };
+            report.errors = all;
+            return Ok(());
         }
     };
-    let count = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
-    println!("{file}: ok ({}, {})", count(prog.screens.len(), "screen"), count(prog.effects.len() - 1, "effect"));
+    report.say(&format!(
+        "{file}: ok ({}, {})",
+        count(prog.screens.len(), "screen"),
+        count(prog.effects.len() - 1, "effect")
+    ));
+    for left in left_out(&file, &reading) {
+        report.note(left);
+    }
     let prog = Arc::new(prog);
     if let Some(log) = args.value("--log") {
-        if !Path::new(log).exists() {
-            return End::Usage(Usage(format!("{log} is not there")));
+        check_log(&prog, log, report);
+    }
+    if args.has("--db") {
+        check_databases(&prog, &file, report);
+    }
+    Ok(())
+}
+
+// `--log`: the log read as a server opens it, without its lock and without running what waits in it: what it refuses,
+// this says.
+fn check_log(prog: &Arc<Program>, log: &str, report: &mut Report) {
+    let read = match World::reading(prog, Path::new(log)) {
+        Ok(world) => {
+            let events = world.log().len();
+            report.say(&format!("{log}: the program reads it whole ({})", count(events, "event")));
+            let plain = world.held_plain();
+            if plain > 0 {
+                report.note(format!(
+                    "{log}: {} of an earlier version hold what a call was given as it was, where forget cannot clear it: the server that opens it next seals them, and a copy made before is to be made again",
+                    count(plain, "event")
+                ));
+            }
+            Ok(events)
         }
-        // Read as a server opens it, without its lock and without running what waits in it: what it refuses, this
-        // says.
-        match World::reading(&prog, Path::new(log)) {
-            Ok(world) => {
-                println!("{log}: the program reads it whole ({})", count(world.log().len(), "event"));
-                let plain = world.held_plain();
-                if plain > 0 {
-                    println!(
-                        "{log}: {} of an earlier version hold what a call was given as it was, where forget cannot clear it: the server that opens it next seals them, and a copy made before is to be made again",
-                        count(plain, "event")
-                    );
-                }
+        Err(problems) => {
+            let lines: Vec<String> = problems.iter().flat_map(|line| line.split('\n')).map(str::to_string).collect();
+            for line in &lines {
+                report.warn(&format!("{log}: {line}"));
             }
-            Err(lines) => {
-                for line in lines.iter().flat_map(|line| line.split('\n')) {
-                    eprintln!("{log}: {line}");
-                }
-                return End::Code(1);
-            }
+            Err(lines)
+        }
+    };
+    report.log = Some(LogRead { file: log.to_string(), read });
+}
+
+// The files of code beside a program that are no part of it, of a folder that is one program's: a module that no file
+// imports, and the tests of one that is not there. Of a file that is not the program of its folder, that it is not.
+fn left_out(file: &str, reading: &Reading) -> Vec<String> {
+    let dir = folder_of(file);
+    let Ok(Some(main)) = main_in(&dir) else { return Vec::new() };
+    let entry = Path::new(file).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    if entry != main {
+        return vec![format!("{entry} is checked by itself: {main}, the program of its folder, does not import it")];
+    }
+    let read = |path: &str| path == entry || reading.own.iter().any(|one| one == path);
+    let mut out = Vec::new();
+    for path in files_of(&DiskTree::new(&dir), ".sky") {
+        match path.strip_suffix(".test.sky") {
+            Some(of) if read(&format!("{of}.sky")) => {}
+            Some(of) => out.push(format!("{path} is not run: {of}.sky is no part of the program")),
+            None if read(&path) => {}
+            None => out.push(format!("{path} is no part of the program: no file imports it")),
         }
     }
-    if !args.has("--db") {
-        return End::Code(0);
-    }
-    End::Code(u8::from(check_databases(&prog, &file) > 0))
+    out
 }
 
 // `--db`: each statement asked of the database it names, as the server would reach it, the address read from the
-// environment and a file of SQLite beside the program; how many mistakes there were, a database not reached among them,
-// said once, as one, with none of its statements asked.
-fn check_databases(prog: &Program, file: &str) -> usize {
-    use skelpy_core::syntax::ast::Source;
-    use skelpy_runtime::outside::Link;
-    use skelpy_runtime::outside::check::{problems_of, statements_of};
+// environment and a file of SQLite beside the program. A database not reached is said once, with none of its statements
+// asked.
+fn check_databases(prog: &Program, file: &str, report: &mut Report) {
     let statements = statements_of(prog);
-    let mut problems = 0;
+    let mut all = Vec::new();
     for secret in prog.secrets() {
         if !matches!(secret.source, Source::Postgres | Source::Mysql | Source::Sqlite) {
             continue;
         }
-        let mine: Vec<_> = statements.iter().filter(|statement| statement.db == secret.name).collect();
-        let address =
-            secret.file.clone().or_else(|| std::env::var(&secret.env).ok()).filter(|address| !address.is_empty());
-        let Some(address) = address else {
-            eprintln!("{}: not checked, since {} is not set", secret.name, secret.env);
-            problems += 1;
-            continue;
-        };
-        let folder = Path::new(file).parent().map_or_else(|| Path::new(".").to_path_buf(), Path::to_path_buf);
-        // A file of SQLite that is not there is not made by a check.
-        if secret.source == Source::Sqlite && !folder.join(&address).exists() {
-            eprintln!("{}: not checked, since {address} is not there", secret.name);
-            problems += 1;
-            continue;
-        }
-        let reached =
-            Link::open(secret, &address, &folder).and_then(|mut link| link.describe("select 1", false).map(|_| link));
-        let mut link = match reached {
+        let mine: Vec<&Statement> = statements.iter().filter(|statement| statement.db == secret.name).collect();
+        let (name, statements) = (secret.name.clone(), mine.len());
+        let mut link = match reach(secret, file) {
             Ok(link) => link,
             Err(why) => {
-                eprintln!("{}: not checked, since {why}", secret.name);
-                problems += 1;
+                report.warn(&format!("{name}: not checked, since {why}"));
+                all.push(DatabaseRead { name, statements, problems: Vec::new(), unchecked: Some(why) });
                 continue;
             }
         };
-        let mut wrong = 0;
+        let mut problems = Vec::new();
         for statement in &mine {
             let found = match link.describe(&statement.sql, statement.write) {
                 Ok(description) => problems_of(prog, statement, &description),
                 Err(why) => vec![why],
             };
             let at = statement.at.file().unwrap_or(file);
+            let (row, col) = (statement.at.line, statement.at.col);
             for problem in &found {
-                eprintln!("{at}:{}:{}: {}: {problem}", statement.at.line, statement.at.col, secret.name);
+                report.warn(&format!("{at}:{row}:{col}: {name}: {problem}"));
+                problems.push(placed(at, row, col, ("reason", problem)));
             }
-            wrong += found.len();
         }
-        let plural = if mine.len() == 1 { "" } else { "s" };
-        let said =
-            if wrong == 0 { "ok".to_string() } else { format!("{wrong} mistake{}", if wrong == 1 { "" } else { "s" }) };
-        println!("{}: {} statement{plural}, {said}", secret.name, mine.len());
-        problems += wrong;
+        let said = if problems.is_empty() { "ok".to_string() } else { count(problems.len(), "mistake") };
+        report.say(&format!("{name}: {}, {said}", count(statements, "statement")));
+        all.push(DatabaseRead { name, statements, problems, unchecked: None });
     }
-    problems
+    report.databases = Some(all);
+}
+
+// A connection to a database, once it answers.
+fn reach(secret: &Secret, file: &str) -> Result<Link, String> {
+    let address = secret
+        .file
+        .clone()
+        .or_else(|| std::env::var(&secret.env).ok())
+        .filter(|address| !address.is_empty())
+        .ok_or_else(|| format!("{} is not set", secret.env))?;
+    let folder = folder_of(file);
+    // A file of SQLite that is not there is not made by a check.
+    if secret.source == Source::Sqlite && !folder.join(&address).exists() {
+        return Err(format!("{address} is not there"));
+    }
+    let mut link = Link::open(secret, &address, &folder)?;
+    link.describe("select 1", false)?;
+    Ok(link)
 }

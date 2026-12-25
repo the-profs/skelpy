@@ -6,7 +6,7 @@
 
 use super::expr::makes_id;
 use super::program::{Domains, Mode, Program, QueueNeed};
-use super::pure::pure_reads;
+use super::pure::{Rows, pure_rows};
 use super::walk::{each_stmt, each_stmt_mut, stmt_exprs, stmt_exprs_mut, walk_expr, walk_expr_mut};
 use crate::errors::{Found, Result, Span};
 use crate::ordered::Ordered;
@@ -136,7 +136,7 @@ pub fn settle_domains(prog: &mut Program) -> Result<()> {
 pub(super) fn fresh_names(body: &[ast::Stmt]) -> HashSet<String> {
     let mut out = HashSet::new();
     each_stmt(body, &mut |stmt| {
-        if let StmtKind::Let { name, expr } = &stmt.kind
+        if let StmtKind::Let { name, expr, .. } = &stmt.kind
             && makes_id(expr)
         {
             out.insert(name.clone());
@@ -243,13 +243,17 @@ pub fn check_reached(prog: &Program) -> Result<()> {
         each_stmt(&effect.body, &mut |stmt| {
             for e in stmt_exprs(stmt) {
                 walk_expr(e, &mut |e| {
-                    let ExprKind::Call { name: called, .. } = &e.kind else { return };
+                    let ExprKind::Call { name: called, args, .. } = &e.kind else { return };
                     if !prog.pures.contains(called) {
                         return;
                     }
-                    let read =
-                        |read: &String| reach.of(&Expr::new(e.span.clone(), ExprKind::Name(read.clone())), None, false);
-                    if let Some((at, message, help)) = pure_reads(prog, called).iter().find_map(read) {
+                    // A row that the pure finds by what it is given is read by that name.
+                    let read = |(list, rows): (&String, &Rows)| {
+                        let list = Expr::new(e.span.clone(), ExprKind::Name(list.clone()));
+                        let Rows::Given(rows) = rows else { return reach.of(&list, None, false) };
+                        rows.iter().find_map(|at| reach.of(&list, args.get(*at), false))
+                    };
+                    if let Some((at, message, help)) = pure_rows(prog, called).iter().find_map(read) {
                         found.err(&at, message, help);
                     }
                 });
@@ -267,7 +271,6 @@ fn check_effects(prog: &mut Program) -> Result<()> {
     let domains = prog.domains.clone();
     let effects: Vec<usize> = prog.effects.values().copied().collect();
     for &at in &effects {
-        let span = prog.items[at].span.clone();
         let ItemKind::Effect(effect) = &prog.items[at].kind else { continue };
         let name = effect.name.clone();
         // The domain it says, held to a collection of roots and a parameter that is an Id.
@@ -297,11 +300,11 @@ fn check_effects(prog: &mut Program) -> Result<()> {
                 ),
             }
         }
-        for lock in &effect.locks {
+        for ast::Named { name: lock, span } in &effect.locks {
             let kept = domains.kept.contains(lock) || domains.roots.contains(lock);
             if kept {
                 found.err(
-                    &span,
+                    span,
                     format!(
                         "{lock} is kept in domains, each with its node, so no effect holds it whole; a replica of it is read whole"
                     ),
@@ -400,7 +403,7 @@ fn check_effects(prog: &mut Program) -> Result<()> {
 fn built_rows(body: &[ast::Stmt]) -> HashMap<String, String> {
     let mut out = HashMap::new();
     each_stmt(body, &mut |stmt| {
-        if let StmtKind::Let { name, expr } = &stmt.kind
+        if let StmtKind::Let { name, expr, .. } = &stmt.kind
             && let ExprKind::Record { name: record, .. } = &expr.kind
         {
             out.insert(name.clone(), record.clone());

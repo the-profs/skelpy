@@ -17,7 +17,7 @@ use crate::bounds::written_count;
 use crate::errors::kinds::in_version;
 use crate::errors::{CompileError, Found, Result, Span, fail_help};
 use crate::ordered::Ordered;
-use crate::syntax::ast::{Expr, ExprKind, Item, ItemKind, KindParam, SType, StmtKind};
+use crate::syntax::ast::{Expr, ExprKind, Item, ItemKind, KindParam, SType};
 use crate::syntax::show::{AGAIN, written_name};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::OnceLock;
@@ -122,6 +122,7 @@ pub(super) fn write_versions(prog: &mut Program, uses: &HashMap<u32, Use>) -> Re
     // What was found of the pures as they are written is not of these.
     prog.pure_rounds = OnceLock::new();
     prog.pure_reads = OnceLock::new();
+    prog.pure_rows = OnceLock::new();
     prog.pure_publishes = OnceLock::new();
     prog.pure_fields = OnceLock::new();
     prog.pure_people = OnceLock::new();
@@ -309,7 +310,7 @@ fn kinds_of(e: &mut Expr, visit: &mut impl FnMut(&mut SType)) {
         ExprKind::Method { kind: Some(kind), .. } => visit(kind),
         ExprKind::Lambda(it) => it.params.iter_mut().filter_map(|param| param.ty.as_mut()).for_each(visit),
         ExprKind::Block(lines) => each_stmt_mut(lines, &mut |line| {
-            if let StmtKind::Var { ty: Some(ty), .. } = &mut line.kind {
+            if let Some(ty) = line.said_kind_mut() {
                 visit(ty);
             }
         }),

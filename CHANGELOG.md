@@ -6,6 +6,15 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Added
 
+- A registry keeps every version of a package ([reference](docs/reference.md#files)): `skelpy publish` puts the version in the folder `SKELPY_REGISTRY` names, where nothing changes it after, `skelpy add tax@1.0.0` asks for one, and `skelpy install` fetches the one the lock says, which a newer one took the place of before. `add` says what another major changed of what the package exports.
+- A `let`, a `local`, a `presence`, and a value of a view may say its kind, `let first: Option[Text] = none`, as a `var` may.
+- A list that is not shared is read by a position whatever it holds, `parts[0]`, records too.
+- `==` and `!=` of an `Option` with `some(x)`, `orders[id].owner == some(caller)`. Two that may both be missing are still not compared, and the mistake says what to write; an `expect` compares any two.
+- An effect that holds a collection whole, `effect move(from: Id, to: Id, amount: Int) locks accounts`, writes as many of its rows as it needs, in one transaction ([two-rows](docs/errors.md#two-rows), design limits rule 1).
+- A relation is exported, and used by the files that import its module; `record Line of orders.Order` and `locks orders.orders` name what another file declares.
+- `skelpy map` says of each effect what it holds whole and each refusal with when it happens, and lists the enums, the pures the rules read with what they give, and the migrations; `--json` has them too.
+- `skelpy check --json` is one document whatever it is asked: `log`, `databases`, and `notes` beside `errors`.
+
 - Interfaces ([reference](docs/reference.md#interfaces), [design](docs/design/generics.md#interfaces)): `interface Shape { pure area(self) -> Float }` says what a kind can do, `implement Shape for Circle { ... }` how one does it, and `pure total[T: Shape](all: List[T]) -> Float` takes any kind that has it, and calls `one.area()`. `T: Ordered`, `T: Key`, `T: Shown`, and `T: Number` are of the language's own kinds. A pure that asks for something is one pure for each kind it is used with, so a call through an interface costs what a call does, and what the compiler knows of a person's data is known of each kind. A method is of an interface that the file declares or imports. A package exports them, and publishing one holds it to those it had ([interface](docs/errors.md#interface), [lacks-interface](docs/errors.md#lacks-interface)).
 - Two `Text`s are compared with `<`, `>`, `<=`, and `>=`, by their characters, as `min` and `max` compare them.
 - Records, enums, and pures take kinds ([reference](docs/reference.md#kinds-that-are-taken), [design](docs/design/generics.md#kinds-that-are-taken)): `record Page[T] { rows: List[T] }`, `enum Tree[T] { Leaf, Node(Tree[T], T, Tree[T]) }`, `pure best[T](rows: List[T], by: pure(T) -> Int) -> Option[T]`. A use says them, `Page[Item]`, and a value or a call does not: they are found from what it is given. A value of a kind taken is kept, given, and compared with `==`, and what only some kinds do is taken as a function ([any-kind](docs/errors.md#any-kind)). A view and a message are of a record with its kinds, `view PageView(Page[Item])`, one `migrate` moves a record whatever its kinds, and nothing of them is there when the program runs.
@@ -49,6 +58,12 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A page has a title and a language: the `<title>` of its view, or its first heading, or the program's name; and the language of its texts, or the `"language"` of `sky.json`. Every page was titled `skelpy`, in no language.
 
 ### Changed
+
+- `skelpy map --diff` says what changed as a reader reviews it: the refusals, the times, the lines of an effect, what a pure gives, the tags of an enum, and a name that `was` renames as one name. It said "no change to the rules" when a `reject` was taken away or a pure that an `allow` reads changed, and said one new module in forty lines.
+- A command given a module, a test file, or a view works on the program it is of, and given a package, on its front, where it took the file for a program and found mistakes that are not there. `skelpy check` says which `.sky` files of the folder are no part of the program.
+- The parameters of a flow do not take the name of a field of its rows: `flow named(jobs, title: Text) as Card where title == title` kept every row ([name-taken](docs/errors.md#name-taken)).
+- An import of a module that does something by being in the program, a `shared`, an effect, an `every`, a gate, or an `implement`, is used without being named. `skelpy check --fix` took away the import of a module of jobs, and the jobs with it.
+- `skelpy check --fix` does not change a name for one of another kind, `List[b.Tool]` for `List[b.tools]`, nor a short word whose letter differs, `Tool` for `Bool`: the mistake asks.
 
 - A flow sorted by a field that has no order, a list, a map, a set, a `Result`, a tuple, a record, or an enum whose tags hold values, does not compile. Its rows came in an order that nothing said.
 - The tags of an enum are written with one comma between two, or none: `enum State { , Open,, Paid }` was read.
@@ -126,6 +141,15 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - What the first write of a name began from is kept in the log ([a write](docs/spec/log.md#a-write)): a program that gave a map, a set, or a collection another start changed what the log held of it, and one that gave the name another kind lost it without a word.
 
 ### Fixed
+
+- `skelpy check --log log --json` said `"ok":true`, and ended well, of a log the program does not read.
+- A row that an effect finds through a pure, `price_of(id)`, is that row, and not the whole collection, so the effect needs no `locks`; and an effect that finds two through pures is told so.
+- `locks`, a flow, and a replica that name a collection the program does not have are refused; `locks nosuch` compiled.
+- In a module, a parameter or a local spelled as a name of the program's file was taken for it: `lines` of a pure for the `shared lines` of `app.sky`.
+- An `Id` that finds a row is not taken for a person's value when what it finds is one, and the help no longer goes in circles.
+- `skelpy move` carries an enum whose tag a file imports by its name, what a front exports of the file it leaves, and a name of the module's own spelling; takes away the file it empties; writes `was` as a package's names are kept; and says that a program did not compile before the move, where it blamed the move.
+- `skelpy why` finds a value by the name its file writes, `m` of `b.m`, asks which when more than one module has it, and says when a path names nothing.
+- A test file that imports the module it is beside, and a file that names a module it does not import, are told so, where they read "the modules import each other: orders -> orders" and `unknown name`.
 
 - A value given to a component lost the kind of its prop: `:rate="3"` of a `Float` was an `Int`, and `1` of an `Option[Int]` was no `Option`, so what the component worked out of it was refused or wrong. It has the kind that `props` says.
 - A record made in a view, or by a pure that runs in the window, showed nothing, and the console said `unknown name`. The window makes records as the server does.

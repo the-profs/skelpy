@@ -149,7 +149,7 @@ pub fn check_crossings(effect: &ast::Effect, prog: &Program) -> Result<()> {
 // delivery that is repeated carries the same key.
 fn fresh_id(stmts: &[Stmt], name: &str) -> bool {
     any_stmt(stmts, &|stmt| match &stmt.kind {
-        StmtKind::Let { name: bound, expr } => bound == name && makes_id(expr),
+        StmtKind::Let { name: bound, expr, .. } => bound == name && makes_id(expr),
         _ => false,
     })
 }

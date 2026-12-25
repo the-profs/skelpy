@@ -12,7 +12,7 @@ use super::super::through::{Adds, Through};
 use super::super::walk::{any_stmt, each_stmt, stmt_exprs, values_of, walk_expr};
 use super::{Checker, Ctx, Scope, more_known, refine, turned};
 use crate::check::types::{Marks, Ty, TyKind, fits, join, show};
-use crate::syntax::ast::{Expr, ExprKind, KindParam, Lambda, Stmt, StmtKind};
+use crate::syntax::ast::{Expr, ExprKind, KindParam, Lambda, SType, Stmt, StmtKind};
 use crate::syntax::show::show_expr;
 use std::collections::HashMap;
 
@@ -240,6 +240,19 @@ impl<'a> Checker<'a> {
     /// The end of what is under a condition.
     pub(super) fn past(&mut self) {
         self.lines.through.past();
+    }
+
+    /// The value of a line that makes a name, of the kind the line says when it says one.
+    pub(super) fn named(&mut self, name: &str, ty: Option<&SType>, expr: &'a Expr, scope: &mut Scope) -> Ty {
+        let Some(ty) = ty else { return self.expr(expr, scope) };
+        let said = self.taken(ty);
+        self.ask(expr, &said);
+        let got = self.expr(expr, scope);
+        let got = self.settle(expr, got, &said);
+        if !fits(&got, &said) {
+            self.err(&expr.span, format!("{name} is {}, found {}", show(&said), show(&got)), turned(&got, &said));
+        }
+        said.with_marks([&got.marks])
     }
 
     /// What a `var` that starts from a value holds, or what a `fold` that does carries, of the kind it says when it says

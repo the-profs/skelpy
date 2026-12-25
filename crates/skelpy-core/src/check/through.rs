@@ -167,7 +167,7 @@ pub(super) trait Reads<'e> {
 pub(super) fn read<'e, R: Reads<'e>>(by: &mut R, lines: &'e [Stmt], known: &mut R::Known) {
     for line in lines {
         match &line.kind {
-            StmtKind::Let { name, expr } => {
+            StmtKind::Let { name, expr, .. } => {
                 let from = by.value(expr, known);
                 by.named(name, expr, from, known);
             }

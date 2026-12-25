@@ -362,7 +362,7 @@ fn line_value(line: &Stmt) -> Option<Value> {
         Some(rec(fields))
     };
     match &line.kind {
-        StmtKind::Let { name, expr } => node("let", vec![("name", text(name)), ("value", expr_value(expr))]),
+        StmtKind::Let { name, expr, .. } => node("let", vec![("name", text(name)), ("value", expr_value(expr))]),
         StmtKind::Var { name, expr, .. } => node("var", vec![("name", text(name)), ("value", expr_value(expr))]),
         StmtKind::Assign { name, expr } => node("set", vec![("name", text(name)), ("value", expr_value(expr))]),
         StmtKind::If { cond, then, els } => {
@@ -561,7 +561,7 @@ fn line_of(v: &Value) -> Option<StmtKind> {
     let at = |name: &str| v.field(name).map_or_else(|| expr_of(&Value::None), expr_of);
     let lines = |name: &str| lines_of(v.field(name));
     Some(match text_at("k").as_str() {
-        "let" => StmtKind::Let { name: text_at("name"), expr: at("value") },
+        "let" => StmtKind::Let { name: text_at("name"), ty: None, expr: at("value") },
         "var" => StmtKind::Var { name: text_at("name"), ty: None, expr: at("value") },
         "set" => StmtKind::Assign { name: text_at("name"), expr: at("value") },
         "if" => StmtKind::If { cond: at("cond"), then: lines("then"), els: lines("else") },

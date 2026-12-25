@@ -107,7 +107,7 @@ fn block(lines: &[Stmt], gives: bool, at: &Span, around: &mut Around) -> Result<
 // The last line of a loop, or of a branch that gives no value, is no `let` and no `var`: nothing would read it,
 // and one of the name of a `var` around them was to change that one. One whose value may leave the lines does that.
 fn read_by_none(line: &Stmt, around: &Around) -> Result<()> {
-    let (StmtKind::Let { name, expr } | StmtKind::Var { name, expr, .. }) = &line.kind else { return Ok(()) };
+    let (StmtKind::Let { name, expr, .. } | StmtKind::Var { name, expr, .. }) = &line.kind else { return Ok(()) };
     if ends_by(expr, &|line| matches!(line.kind, StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue)) {
         return Ok(());
     }

@@ -2,7 +2,7 @@ about = "a log the build 0.6.0 wrote, which kept what a call was given, gave bac
 
 [[step]]
 run = ["check", "app.sky", "--log", "app.sky.log"]
-stdout = "app.sky: ok (0 screens, 9 effects)\napp.sky.log: the program reads it whole (9 events)\napp.sky.log: 7 events of an earlier version hold what a call was given as it was, where forget cannot clear it: the server that opens it next seals them, and a copy made before is to be made again\n"
+stdout = "app.sky: ok (0 screens, 9 effects)\napp.sky.log: the program reads it whole (9 events)\nnote: app.sky.log: 7 events of an earlier version hold what a call was given as it was, where forget cannot clear it: the server that opens it next seals them, and a copy made before is to be made again\n"
 
 [[step]]
 run = ["person", "cccccccccccccccccccccccccccccccc", "app.sky"]

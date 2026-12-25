@@ -1,0 +1,3 @@
+test "a rate" {
+  expect rate(4) == 3
+}

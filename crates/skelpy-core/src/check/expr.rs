@@ -61,10 +61,6 @@ pub fn waits_on<'a>(prog: &'a Program, e: &Expr) -> Option<&'a Secret> {
     is_outside(secret.source).then_some(secret)
 }
 
-fn is_option_expr(e: &Expr) -> bool {
-    matches!(e.kind, ExprKind::None | ExprKind::Some(_) | ExprKind::Index { .. })
-}
-
 pub(super) fn unknown_tag(prog: &Program, at: &Span, name: &str) -> CompileError {
     let near = foreign::value(name)
         .map_or_else(|| slip_in_file(at, name, prog.tags.keys()), |ours| foreign::written(at, name, ours));
@@ -88,9 +84,6 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
     let fail = |reason: String| Err(CompileError::new(e.span.clone(), reason));
     match &e.kind {
         ExprKind::Text(s) if s.len() > TEXT_BYTES_MOST => return fail(Stop::too_long()),
-        ExprKind::Binop { op, a, b } if (op == "==" || op == "!=") && (is_option_expr(a) || is_option_expr(b)) => {
-            return fail("== is not defined on Option".into());
-        }
         ExprKind::Call { name, args, .. } => {
             if prog.views.contains(name) {
                 return fail(format!("{name} is a view, not a message"));

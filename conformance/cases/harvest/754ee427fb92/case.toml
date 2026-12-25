@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- e()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: n\n- ok()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: n\n\nState\n- n: Int\n  changed by: e, ok\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n- Other, open to: anyone\n\nGuarantees\n- n reaches no window\n"
+stdout = "Effects\n- e()\n  allowed when: anyone\n  refuses: \"no\"\n  run by: a window or skelpy call\n  changes: n\n- ok()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: n\n\nState\n- n: Int\n  changed by: e, ok\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n- Other, open to: anyone\n\nGuarantees\n- n reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]

@@ -24,7 +24,7 @@ pub fn check_reads(prog: &Program, effect: &ast::Effect) -> Result<()> {
     let replica = |name: &str| prog.shared_of(name).is_some_and(|shared| shared.replica_of.is_some());
     for read in &effect.reads {
         let Some(shared) = prog.shared_of(&read.name) else {
-            return fail(&read.span, format!("unknown shared {}", read.name));
+            return Err(prog.unknown_shared(&read.name, &read.span));
         };
         if shared.replica_of.is_none() {
             return fail_help(
@@ -396,7 +396,7 @@ pub fn check_lookups(prog: &Program, view: &ast::View) -> Result<()> {
     for lookup in &view.lookups {
         let span = &lookup.span;
         let Some(shared) = prog.shared_of(&lookup.replica) else {
-            return fail(span, format!("unknown shared {}", lookup.replica));
+            return Err(prog.unknown_shared(&lookup.replica, span));
         };
         let Some(source) = &shared.replica_of else {
             return fail_help(

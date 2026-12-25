@@ -6,12 +6,12 @@ stdout = "app.sky: ok (0 screens, 2 effects)\n"
 
 [[step]]
 run = ["test", "app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"
 
 [[step]]
 run = ["check", "wrong.sky"]
 exit = 1
-stderr = "error: caller is the identity of whoever is calling, and a variable cannot take its name\n --> wrong.sky:6:3\n  |\n6 |   let caller = n\n  |   ^^^\n  = help: use another name\n"
+stderr = "error: caller is the identity of whoever is calling, and a variable cannot take its name\n --> wrong.sky:6:3\n  |\n6 |   let caller = n\n  |   ^^^\n  = help: use another name\n  = see: skelpy explain name-taken\n"
 
 [[step]]
 run = ["check", "key.sky"]

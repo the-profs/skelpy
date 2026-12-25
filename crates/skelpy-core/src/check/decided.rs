@@ -7,7 +7,7 @@
 use super::program::Program;
 use crate::syntax::ast::{Enum, Expr, Field, Flow, ItemKind, Migrate, Param, Pure, Record, Screen, Shared};
 use crate::syntax::ast::{Stmt, StmtKind, View, WasName};
-use crate::syntax::show::{quoted, show_expr, show_kinds, show_param, show_type};
+use crate::syntax::show::{quoted, show_expr, show_kinds, show_param, show_said, show_type};
 use crate::value::codec;
 use crate::wire::ui_value;
 use std::fmt::Write as _;
@@ -32,8 +32,10 @@ fn field(field: &Field) -> String {
 // The start of a name a screen keeps.
 fn start(stmt: &Stmt) -> String {
     match &stmt.kind {
-        StmtKind::Local { name, expr } => format!("local {name} = {}", show_expr(expr)),
-        StmtKind::Presence { name, expr, across } => format!("presence {name} = {} {across}", show_expr(expr)),
+        StmtKind::Local { name, ty, expr } => format!("local {name}{} = {}", show_said(ty.as_ref()), show_expr(expr)),
+        StmtKind::Presence { name, ty, expr, across } => {
+            format!("presence {name}{} = {} {across}", show_said(ty.as_ref()), show_expr(expr))
+        }
         _ => String::new(),
     }
 }

@@ -9,7 +9,7 @@ use crate::dev::{Taking, opened};
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::log::event::record;
-use skelpy_core::syntax::show::show_type;
+use skelpy_core::syntax::show::{show_type, written_name};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Rec, Value, codec, hex};
 use skelpy_runtime::log::lock::{holder, serving};
@@ -347,7 +347,7 @@ pub fn call(args: &Parsed) -> End {
                 .params
                 .iter()
                 .filter(|param| !param.secret)
-                .map(|param| format!(" <{}: {}>", param.name, show_type(&param.ty)))
+                .map(|param| format!(" <{}: {}>", written_name(&param.name), show_type(&param.ty)))
                 .collect();
             // Its own usage, with what this effect takes, in place of the command's.
             eprintln!("skelpy: {why}. usage: skelpy call {effect} <file.sky>{}", params.concat());

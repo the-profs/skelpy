@@ -12,7 +12,7 @@ stderr = "error: cannot + Int and Text\n --> packages/tags/Tag.skyview:6:9\n  |\
 
 [[step]]
 run = ["publish", "mended"]
-stdout = "published 2 exports\n"
+stdout = "published 2 exports\nset SKELPY_REGISTRY to a folder and publish puts it there for others to add\n"
 
 [[step]]
 run = ["check", "shop"]

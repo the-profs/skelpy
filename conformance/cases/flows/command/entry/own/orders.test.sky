@@ -1,0 +1,5 @@
+import orders
+
+test "n" {
+  expect n() == 1
+}

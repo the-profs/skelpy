@@ -3,7 +3,7 @@
 
 use super::expr::makes_id;
 use super::program::{Mode, Program, QueueNeed};
-use super::pure::pure_reads;
+use super::pure::{Rows, pure_reads, pure_rows};
 use super::walk::{children, inner_blocks, stmt_exprs, walk_expr, walk_ui};
 use crate::errors::Span;
 use crate::syntax::ast::{self, Expr, ExprKind, Step, Stmt, StmtKind};
@@ -76,10 +76,6 @@ fn add(list: &mut Vec<String>, name: &str) {
     if !list.iter().any(|one| one == name) {
         list.push(name.to_string());
     }
-}
-
-fn is_collection(prog: &Program, name: &str) -> bool {
-    prog.shared_of(name).is_some_and(|shared| matches!(shared.init.kind, ExprKind::List(_)))
 }
 
 fn origin_of(e: &Expr, origin: &HashMap<String, Origin>) -> Origin {
@@ -209,14 +205,15 @@ impl Walk<'_, '_> {
         self.prog.shared_of(name).is_some_and(|shared| shared.replica_of.is_some())
     }
 
+    // A row of a collection that the effect holds whole is held with it, however many of them it touches.
     fn row(&mut self, collection: &str, index: &Expr, origin: &HashMap<String, Origin>, span: &Span) {
-        if self.in_domain(collection) {
+        if self.in_domain(collection) || self.locked.contains(collection) {
             return;
         }
         let indexed = index_param(index, origin);
         self.note_row(collection, index, origin);
         match indexed {
-            Some(param) if !self.locked.contains(collection) => {
+            Some(param) => {
                 let key = format!("{collection}:{param}");
                 match self.rows.iter_mut().find(|(one, _)| *one == key) {
                     Some(slot) => slot.1 = param,
@@ -245,25 +242,34 @@ impl Walk<'_, '_> {
             self.expr(i, names, false);
             return;
         }
-        if let ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } = &e.kind
+        if let ExprKind::Call { name, args, .. } | ExprKind::Preview { name, args, .. } = &e.kind
             && prog.pures.contains(name)
             && !prog.effects.contains(name)
         {
-            for read in pure_reads(prog, name) {
-                if self.replica(read) {
+            for read in pure_reads(prog, name).iter().filter(|read| !prog.is_collection(read)) {
+                add(&mut self.scalars, read);
+            }
+            // A row that a pure finds by what it is given is a row of the effect's, as if it read it here.
+            for (list, rows) in pure_rows(prog, name) {
+                if self.replica(list) {
                     continue;
                 }
-                if is_collection(prog, read) {
-                    self.demand(read, &e.span);
-                } else {
-                    add(&mut self.scalars, read);
+                let Rows::Given(rows) = rows else {
+                    self.demand(list, &e.span);
+                    continue;
+                };
+                for at in rows {
+                    match args.get(*at) {
+                        Some(key) => self.row(list, key, &names.origin, &e.span),
+                        None => self.demand(list, &e.span),
+                    }
                 }
             }
         }
         if let ExprKind::Name(n) = &e.kind
             && !as_index_base
         {
-            if is_collection(prog, n) {
+            if prog.is_collection(n) {
                 self.demand(n, &e.span);
             } else if prog.shared.contains(n) {
                 add(&mut self.scalars, n);
@@ -271,7 +277,7 @@ impl Walk<'_, '_> {
         }
         if let ExprKind::Index { a, i } = &e.kind
             && let ExprKind::Name(n) = &a.kind
-            && is_collection(prog, n)
+            && prog.is_collection(n)
         {
             self.row(n, i, &names.origin, &e.span);
             self.expr(a, names, true);
@@ -295,7 +301,7 @@ impl Walk<'_, '_> {
             let root = &path.root;
             let write = matches!(stmt.kind, StmtKind::Write { .. });
             match index {
-                None if write && is_collection(prog, root) => self.demand(root, &stmt.span),
+                None if write && prog.is_collection(root) => self.demand(root, &stmt.span),
                 None if write && prog.shared.contains(root) => add(&mut self.scalars, root),
                 Some(i) if prog.shared.contains(root) => self.row(root, i, &names.origin, &stmt.span),
                 _ => {}
@@ -306,7 +312,7 @@ impl Walk<'_, '_> {
         }
         // A `let` is fresh when its value is `Id.new()` or a fresh local, and is not otherwise, whatever a local of its
         // name was before.
-        if let StmtKind::Let { name, expr } = &stmt.kind {
+        if let StmtKind::Let { name, expr, .. } = &stmt.kind {
             if origin_of(expr, &names.origin) == Origin::Fresh {
                 names.origin.insert(name.clone(), Origin::Fresh);
             } else {
@@ -356,15 +362,16 @@ impl<'p> Touched<'p> {
 
     fn read(&mut self, effect: &'p ast::Effect) -> Analysis {
         let prog = self.prog;
+        let whole: Vec<String> = effect.locks.iter().map(|lock| lock.name.clone()).collect();
         let mut walk = Walk {
             touched: self,
             prog,
             effect,
-            locked: effect.locks.iter().cloned().collect(),
+            locked: whole.iter().cloned().collect(),
             scalars: Vec::new(),
             rows: Vec::new(),
             identities: BTreeSet::new(),
-            whole: effect.locks.clone(),
+            whole,
             missing: Vec::new(),
             seen_missing: HashSet::new(),
         };
@@ -388,7 +395,7 @@ impl<'p> Touched<'p> {
                 param: None,
             });
         }
-        for name in &effect.locks {
+        for ast::Named { name, .. } in &effect.locks {
             needs.push(QueueNeed {
                 level: 2,
                 key: format!("2:{name}"),
@@ -402,7 +409,7 @@ impl<'p> Touched<'p> {
         let mut intents: HashSet<String> = HashSet::new();
         for (key, param) in &walk.rows {
             let collection = &key[..key.rfind(':').expect("a colon")];
-            if !effect.locks.iter().any(|one| one == collection) && intents.insert(collection.to_string()) {
+            if !effect.locks.iter().any(|one| one.name == collection) && intents.insert(collection.to_string()) {
                 needs.push(QueueNeed {
                     level: 2,
                     key: format!("2:{collection}"),
@@ -437,6 +444,9 @@ impl<'p> Touched<'p> {
         for name in &scalars {
             add(&mut walk.whole, name);
         }
-        Analysis { needs, missing: walk.missing, identities: walk.identities, whole: walk.whole }
+        // What an effect it calls holds whole is held so by this one too, and no row of it is one apart.
+        let Walk { missing, mut identities, whole, .. } = walk;
+        identities.retain(|key| !whole.iter().any(|held| key.split('\0').next() == Some(held.as_str())));
+        Analysis { needs, missing, identities, whole }
     }
 }

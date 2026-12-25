@@ -1,0 +1,58 @@
+enum State { Open, Lent(Id), Lost }
+
+record Book {
+  id: Id
+  title: Text
+  state: State
+  price: Money[eur]
+}
+
+record Count {
+  id: Id
+  n: Int
+}
+
+shared books: List[Book] = []
+shared total = 0
+shared counts: List[Count] = []
+
+pure limit() -> Int { 3 }
+
+pure may_lend(n: Int) -> Bool { n < limit() }
+
+effect add(title: Text, price: Money[eur]) -> Id {
+  allow caller == operator
+  if title == "" { reject "a book has a title" }
+  let id = Id.new()
+  books[id] <- Book { id: id, title: title, state: Open, price: price }
+  id
+}
+
+effect lend(id: Id, to: Id, n: Int) {
+  allow caller == operator and may_lend(n)
+  if books[id] is some(book) {
+    if book.state is Lost { reject "it is lost" }
+    books[id].state <- Lent(to)
+    after 30.day remind(id)
+  }
+}
+
+effect remind(id: Id) {
+  allow caller == clock
+  if books[id] is some(book) and book.state is Lent(_) {
+    books[id].state <- Lost
+  }
+}
+
+effect recount() locks books {
+  allow caller == operator
+  total <- books.length()
+}
+
+view BookCard(Book) {
+  allow anyone
+  id
+  title
+}
+
+flow shelf(books) as BookCard sort title

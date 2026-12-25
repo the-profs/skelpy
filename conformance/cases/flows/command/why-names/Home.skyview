@@ -1,0 +1,8 @@
+<skelpy setup screen home>
+  import a { n }
+  import b
+</skelpy>
+
+<template>
+  <p>{b.n} {n} {b.fees.fee}</p>
+</template>

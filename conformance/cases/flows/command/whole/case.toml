@@ -1,0 +1,13 @@
+about = "an effect that holds a collection whole writes two of its rows in one transaction, a transfer, and is refused as one; each other effect is held to one row, and place says where the collection is kept"
+
+[[step]]
+run = ["test","app.sky"]
+stdout = "app.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["test","app.sky","--simulate","--runs","60","--seed","7"]
+stdout = "app.sky: \"an amount leaves one account and is in the other\" holds with seed 7\n1 test in 1 program\n"
+
+[[step]]
+run = ["place","app.sky","--nodes","a,b,c"]
+stdout = "accounts: group accounts, on c; effect move locks it\nmoves: group accounts, on c; effect move keeps it with accounts\n"

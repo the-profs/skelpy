@@ -372,11 +372,10 @@ fn lines_json<S: std::hash::BuildHasher>(
     };
     let named = |name: &str| ("name", Json::Text(before_again(name).to_string()));
     let line = |line: &Stmt| match &line.kind {
-        StmtKind::Let { name, expr } => node("let", vec![named(name), ("value", sub(expr))]),
-        StmtKind::Var { name, ty, expr } => {
+        StmtKind::Let { name, ty, expr } | StmtKind::Var { name, ty, expr } => {
             let mut fields = vec![named(name), ("value", sub(expr))];
             fields.extend(ty.as_ref().map(|ty| ("type", type_json(ty))));
-            node("var", fields)
+            node(if matches!(line.kind, StmtKind::Let { .. }) { "let" } else { "var" }, fields)
         }
         StmtKind::Assign { name, expr } => node("set", vec![named(name), ("value", sub(expr))]),
         StmtKind::If { cond, then, els } => {

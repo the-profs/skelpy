@@ -27,6 +27,11 @@ fn distance(a: &str, b: &str) -> usize {
     table[a.len()][b.len()]
 }
 
+// Whether a name, the last part of a module's, starts with a capital, as a kind does.
+fn has_capital(name: &str) -> bool {
+    name.rsplit('.').next().is_some_and(|last| last.starts_with(char::is_uppercase))
+}
+
 /// The nearest of `names` when it is close enough to be a slip of the keys and not another word, as the program wrote
 /// it: a local bound again is its name as written (`show::written_name`), one name with the local it was bound again
 /// over, so `t` and the `t` bound again are one name and not two as near.
@@ -43,6 +48,11 @@ pub fn nearest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Opti
             continue;
         }
         let apart = distance(&lower, &name.to_lowercase());
+        // A kind is written with a capital and a value without: `Tool` is no slip of `tools`, though `tool` is one of
+        // `Tool`.
+        if apart > 0 && has_capital(word) != has_capital(name) {
+            continue;
+        }
         if apart < best_distance {
             best = Some(name);
             best_distance = apart;
@@ -66,9 +76,17 @@ pub struct Slip {
 }
 
 // Whether a word is a name with one slip, or with two in one place of it. Letters that differ here and there are another
-// word: `plus_days` is not `plus_years`, though it is near enough to ask.
+// word: `plus_days` is not `plus_years`, though it is near enough to ask. So is a word whose first letter is another, and
+// a short one with any letter changed: `Tool` is not `Bool`, nor `rate` `date`.
 fn is_a_slip(word: &str, name: &str, apart: usize) -> bool {
     let (word, name): (Vec<char>, Vec<char>) = (word.chars().collect(), name.chars().collect());
+    let (mut letters, mut others) = (word.clone(), name.clone());
+    letters.sort_unstable();
+    others.sort_unstable();
+    let changed = apart == 1 && word.len() == name.len() && letters != others;
+    if changed && (word.len() < 5 || word.first() != name.first()) {
+        return false;
+    }
     let start = word.iter().zip(&name).take_while(|(a, b)| a == b).count();
     let end = word[start..].iter().rev().zip(name[start..].iter().rev()).take_while(|(a, b)| a == b).count();
     apart < 2 || apart == 2 && word.len().max(name.len()) - start - end < 4
@@ -127,6 +145,8 @@ mod tests {
         assert_eq!(nearest("stokc", ["stock"]), Some("stock"));
         assert_eq!(nearest("b", ["a"]), None);
         assert_eq!(nearest("A", ["a"]), Some("a"));
+        assert_eq!(nearest("b.Tool", ["b.tools"]), None, "a kind and a value");
+        assert_eq!(nearest("b.tool", ["b.Tool"]), Some("b.Tool"));
         let span = Span::default();
         assert_eq!(slip(&span, "lable", ["label"]).replace.len(), 1);
         assert!(slip(&span, "cat", ["bat", "rat"]).replace.is_empty());
@@ -137,7 +157,8 @@ mod tests {
     #[test]
     fn a_word_near_a_name_that_is_no_slip_of_it_is_asked_and_not_changed() {
         let span = Span::default();
-        for (word, name) in [("plus_days", "plus_years"), ("open_orders", "own_order")] {
+        let pairs = [("plus_days", "plus_years"), ("open_orders", "own_order"), ("Tool", "Bool"), ("rate", "date")];
+        for (word, name) in pairs {
             let found = slip(&span, word, [name]);
             assert_eq!(found.help, Some(format!("did you mean `{name}`?")));
             assert_eq!(found.replace, Vec::new(), "{word}");

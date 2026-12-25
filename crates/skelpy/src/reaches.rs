@@ -217,7 +217,7 @@ impl<'p> Ways<'p> {
         let prog = self.prog;
         let within = way.within.as_ref().map(|place| format!(", in {place}")).unwrap_or_default();
         let to = |allow: Option<&Expr>| match &way.to {
-            To::Allowed => format!("{}{within}", who(allow)),
+            To::Allowed => format!("{}{within}", reader_of(allow)),
             To::Only(people) => format!("only {}{within}", people.join(" and ")),
         };
         match way.by {
@@ -255,9 +255,9 @@ impl<'p> Ways<'p> {
             |screen: &&ast::Screen| self.prog.reads.get(&screen.name).is_some_and(|reads| reads.contains(&flow.name));
         let shown: Vec<String> = screens(self.prog)
             .filter(reads)
-            .map(|screen| match who(screen.allow.as_ref()).as_str() {
+            .map(|screen| match reader_of(screen.allow.as_ref()).as_str() {
                 "anyone" => screen.name.clone(),
-                open => format!("{}, open {open}", screen.name),
+                open => format!("{}, open to {open}", screen.name),
             })
             .collect();
         if shown.is_empty() { ", which no screen shows".into() } else { format!(" on {}", shown.join(", ")) }
@@ -361,17 +361,7 @@ fn total_reads(
     }
 }
 
-// Whom a condition lets in, as the map says it: anyone, or when the condition holds.
-fn who(allow: Option<&Expr>) -> String {
-    match allow {
-        Some(allow) if !matches!(&allow.kind, ExprKind::Name(name) if name == "anyone") => {
-            format!("when {}", show_written(allow))
-        }
-        _ => "anyone".into(),
-    }
-}
-
-// Whom a condition lets in, as a reader of a field: anyone, or whoever it lets in.
+// Whom a condition lets in: anyone, or whoever it lets in.
 fn reader_of(allow: Option<&Expr>) -> String {
     match allow {
         Some(allow) if !matches!(&allow.kind, ExprKind::Name(name) if name == "anyone") => {

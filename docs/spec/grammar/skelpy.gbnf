@@ -9,8 +9,8 @@ bom ::= "\uFEFF"
 space ::= ([\t-\n\r ] | comment)+
 comment ::= "//" [^\n\r]* [\n\r]
 items ::= item (new-line item)*
-item ::= "export" space declaration | declaration | "export" space import | import | use | test | migrate | every | tenant | relation | retired | invariant | log-keep | implement
-declaration ::= shared | replica | record-declaration | enum | interface | view-declaration | message | pure | effect | flow | secret | gate | purpose
+item ::= "export" space declaration | declaration | "export" space import | import | use | test | migrate | every | tenant | retired | invariant | log-keep | implement
+declaration ::= shared | replica | record-declaration | enum | interface | view-declaration | message | pure | effect | flow | secret | gate | purpose | relation
 shared ::= "shared" space name (space? ":" space? type)? space? "=" space? value (space was)?
 name ::= [A-Z_j-kqx-z] name-1 | [a] name-2 | [b] name-3 | [c] name-4 | [d] name-5 | [e] name-6 | [f] name-7 | [g] name-8 | [h] name-9 | [i] name-10 | [l] name-11 | [m] name-12 | [n] name-13 | [o] name-14 | [p] name-15 | [r] name-16 | [s] name-17 | [t] name-18 | [u] name-19 | [v] name-20 | [w] name-21
 name-1 ::= ([0-9A-Z_a-z] name-1)?
@@ -678,7 +678,7 @@ maybe-block-hole-text-inline ::= "{" (inline-space? lines-hole-text-inline)? inl
 # first_line(hole_text, NOTHING), inline
 first-line-hole-text-nothing-inline ::= function-hole-text-record-bare-aggregate-inline | range-hole-text-record-bare-aggregate-operand-inline | line-hole-text-name-for-line-nothing-inline
 # line(hole_text, name, for_line(hole_text), NOTHING), inline
-line-hole-text-name-for-line-nothing-inline ::= range-hole-text-record-bare-aggregate-match-expression-inline | if-line-hole-text-nothing-inline | name inline-space? "=" inline-space? full-hole-text-inline | "let" (inline-space name | inline-space? "(" inline-space? name inline-space? "," inline-space? name (inline-space? "," inline-space? name)* inline-space? ")") inline-space? "=" inline-space? full-hole-text-inline | "var" inline-space name (inline-space? ":" inline-space? type-inline)? inline-space? "=" inline-space? full-hole-text-inline | "return" line-space full-hole-text-inline | "while" (inline-space? function-hole-text-nothing-nothing-inline | inline-space range-hole-text-nothing-nothing-unary-inline) inline-space? maybe-block-hole-text-inline | "break" | "continue" | for-line-hole-text-inline
+line-hole-text-name-for-line-nothing-inline ::= range-hole-text-record-bare-aggregate-match-expression-inline | if-line-hole-text-nothing-inline | name inline-space? "=" inline-space? full-hole-text-inline | "let" inline-space let-name-inline inline-space? "=" inline-space? full-hole-text-inline | "var" inline-space name (inline-space? ":" inline-space? type-inline)? inline-space? "=" inline-space? full-hole-text-inline | "return" line-space full-hole-text-inline | "while" (inline-space? function-hole-text-nothing-nothing-inline | inline-space range-hole-text-nothing-nothing-unary-inline) inline-space? maybe-block-hole-text-inline | "break" | "continue" | for-line-hole-text-inline
 # range(hole_text, record(hole_text), bare_aggregate(hole_text), match_expression(hole_text)), inline
 range-hole-text-record-bare-aggregate-match-expression-inline ::= or-hole-text-record-bare-aggregate-match-expression-inline (line-space? ".." inline-space? or-hole-text-record-bare-aggregate-unary-inline)?
 # or(hole_text, record(hole_text), bare_aggregate(hole_text), match_expression(hole_text)), inline
@@ -746,6 +746,8 @@ shift-hole-text-record-bare-aggregate-maybe-block-inline ::= sum-hole-text-recor
 sum-hole-text-record-bare-aggregate-maybe-block-inline ::= product-hole-text-record-bare-aggregate-maybe-block-inline (inline-space? "+" inline-space? product-hole-text-record-bare-aggregate-unary-inline | line-space? "-" inline-space? product-hole-text-record-bare-aggregate-unary-inline | inline-new-line spaced-minus inline-space? product-hole-text-record-bare-aggregate-unary-inline)*
 # product(hole_text, record(hole_text), bare_aggregate(hole_text), maybe_block(hole_text)), inline
 product-hole-text-record-bare-aggregate-maybe-block-inline ::= maybe-block-hole-text-inline (inline-space? ("*" | "/" | "%") inline-space? unary-hole-text-record-bare-aggregate-inline)*
+# let_name, inline
+let-name-inline ::= item-name-inline | name inline-space? ":" inline-space? type-inline
 # for_line(hole_text), inline
 for-line-hole-text-inline ::= "for" (inline-space name inline-space | inline-space? "(" inline-space? name inline-space? "," inline-space? name (inline-space? "," inline-space? name)* inline-space? ")" inline-space?) "in" (inline-space? function-hole-text-nothing-nothing-inline | inline-space range-hole-text-nothing-nothing-unary-inline) inline-space? maybe-block-hole-text-inline
 # prefixed(hole_text, record(hole_text), bare_aggregate(hole_text)), inline
@@ -768,7 +770,7 @@ record-field-hole-text-inline ::= name inline-space? ":" inline-space? full-hole
 bare-aggregate-hole-text-inline ::= aggregate-name line-space? arguments-hole-text-inline
 aggregate-name ::= "fold" | "map" | "sum" | "count" | "mean" | "first" | "last"
 # line(hole_text, name, for_line(hole_text), on_line(hole_text)), inline
-line-hole-text-name-for-line-on-line-inline ::= range-hole-text-record-bare-aggregate-match-expression-inline | if-line-hole-text-on-line-inline | (name inline-space? "=" inline-space? full-hole-text-inline | "let" (inline-space name | inline-space? "(" inline-space? name inline-space? "," inline-space? name (inline-space? "," inline-space? name)* inline-space? ")") inline-space? "=" inline-space? full-hole-text-inline | "var" inline-space name (inline-space? ":" inline-space? type-inline)? inline-space? "=" inline-space? full-hole-text-inline | "return" line-space full-hole-text-inline | "while" (inline-space? function-hole-text-nothing-nothing-inline | inline-space range-hole-text-nothing-nothing-unary-inline) inline-space? maybe-block-hole-text-inline | "break" | "continue" | for-line-hole-text-inline) (line-space on-line-hole-text-inline)?
+line-hole-text-name-for-line-on-line-inline ::= range-hole-text-record-bare-aggregate-match-expression-inline | if-line-hole-text-on-line-inline | (name inline-space? "=" inline-space? full-hole-text-inline | "let" inline-space let-name-inline inline-space? "=" inline-space? full-hole-text-inline | "var" inline-space name (inline-space? ":" inline-space? type-inline)? inline-space? "=" inline-space? full-hole-text-inline | "return" line-space full-hole-text-inline | "while" (inline-space? function-hole-text-nothing-nothing-inline | inline-space range-hole-text-nothing-nothing-unary-inline) inline-space? maybe-block-hole-text-inline | "break" | "continue" | for-line-hole-text-inline) (line-space on-line-hole-text-inline)?
 # if_line(hole_text, on_line(hole_text)), inline
 if-line-hole-text-on-line-inline ::= "if" (inline-space? function-hole-text-nothing-nothing-inline | inline-space range-hole-text-nothing-nothing-unary-inline) inline-space? maybe-block-hole-text-inline (inline-space? "else" (inline-space? range-hole-text-record-bare-aggregate-maybe-block-inline | inline-space if-line-hole-text-on-line-inline) | line-space? on-line-hole-text-inline)?
 # on_line(hole_text), inline
@@ -957,7 +959,7 @@ line-name-on-line-60 ::= ([0-9A-Z_] line-name-on-line-1 | [a-df-hj-z] line-name-
 line-name-on-line-98 ::= [0-9A-Z_a-qs-z] line-name-on-line-1 | [r] line-name-on-line-104
 line-name-on-line-99 ::= [0-9A-Z_a-km-z] line-name-on-line-1 | [l] line-name-on-line-104
 # line(hole_text, line_name_on_line, NOTHING, on_line(hole_text)), inline
-line-hole-text-line-name-on-line-nothing-on-line-inline ::= range-hole-text-record-bare-aggregate-match-expression-inline | if-line-hole-text-on-line-inline | (line-name-on-line inline-space? "=" inline-space? full-hole-text-inline | "let" (inline-space name | inline-space? "(" inline-space? name inline-space? "," inline-space? name (inline-space? "," inline-space? name)* inline-space? ")") inline-space? "=" inline-space? full-hole-text-inline | "var" inline-space name (inline-space? ":" inline-space? type-inline)? inline-space? "=" inline-space? full-hole-text-inline | "return" line-space full-hole-text-inline | "while" (inline-space? function-hole-text-nothing-nothing-inline | inline-space range-hole-text-nothing-nothing-unary-inline) inline-space? maybe-block-hole-text-inline | "break" | "continue") (line-space on-line-hole-text-inline)?
+line-hole-text-line-name-on-line-nothing-on-line-inline ::= range-hole-text-record-bare-aggregate-match-expression-inline | if-line-hole-text-on-line-inline | (line-name-on-line inline-space? "=" inline-space? full-hole-text-inline | "let" inline-space let-name-inline inline-space? "=" inline-space? full-hole-text-inline | "var" inline-space name (inline-space? ":" inline-space? type-inline)? inline-space? "=" inline-space? full-hole-text-inline | "return" line-space full-hole-text-inline | "while" (inline-space? function-hole-text-nothing-nothing-inline | inline-space range-hole-text-nothing-nothing-unary-inline) inline-space? maybe-block-hole-text-inline | "break" | "continue") (line-space on-line-hole-text-inline)?
 # next_line(hole_text), inline
 next-line-hole-text-inline ::= (bar-name | "|(" inline-space? name inline-space? "," inline-space? name (inline-space? "," inline-space? name)* inline-space? ")") inline-space? after-given-hole-text-record-bare-aggregate-inline | starting-hole-text-record-bare-aggregate-line-name-line-start-inline | line-hole-text-line-name-for-line-on-line-inline
 bar-name ::= "|" name
@@ -1129,7 +1131,7 @@ line-name-21 ::= ([0-9A-Z_a-gi-z] line-name-1 | [h] line-name-60)?
 line-name-60 ::= ([0-9A-Z_a-df-hj-z] line-name-1 | [e] line-name-50 | [i] line-name-93)?
 line-name-93 ::= ([0-9A-Z_a-km-z] line-name-1 | [l] line-name-58)?
 # line(hole_text, line_name, for_line(hole_text), on_line(hole_text)), inline
-line-hole-text-line-name-for-line-on-line-inline ::= range-hole-text-record-bare-aggregate-match-expression-inline | if-line-hole-text-on-line-inline | (line-name inline-space? "=" inline-space? full-hole-text-inline | "let" (inline-space name | inline-space? "(" inline-space? name inline-space? "," inline-space? name (inline-space? "," inline-space? name)* inline-space? ")") inline-space? "=" inline-space? full-hole-text-inline | "var" inline-space name (inline-space? ":" inline-space? type-inline)? inline-space? "=" inline-space? full-hole-text-inline | "return" line-space full-hole-text-inline | "while" (inline-space? function-hole-text-nothing-nothing-inline | inline-space range-hole-text-nothing-nothing-unary-inline) inline-space? maybe-block-hole-text-inline | "break" | "continue" | for-line-hole-text-inline) (line-space on-line-hole-text-inline)?
+line-hole-text-line-name-for-line-on-line-inline ::= range-hole-text-record-bare-aggregate-match-expression-inline | if-line-hole-text-on-line-inline | (line-name inline-space? "=" inline-space? full-hole-text-inline | "let" inline-space let-name-inline inline-space? "=" inline-space? full-hole-text-inline | "var" inline-space name (inline-space? ":" inline-space? type-inline)? inline-space? "=" inline-space? full-hole-text-inline | "return" line-space full-hole-text-inline | "while" (inline-space? function-hole-text-nothing-nothing-inline | inline-space range-hole-text-nothing-nothing-unary-inline) inline-space? maybe-block-hole-text-inline | "break" | "continue" | for-line-hole-text-inline) (line-space on-line-hole-text-inline)?
 # range(hole_text, record(hole_text), bare_aggregate(hole_text), unary(hole_text, record(hole_text), bare_aggregate(hole_text))), inline
 range-hole-text-record-bare-aggregate-unary-inline ::= or-hole-text-record-bare-aggregate-unary-inline (line-space? ".." inline-space? or-hole-text-record-bare-aggregate-unary-inline)?
 # literal(text, NOTHING, NOTHING)
@@ -1162,7 +1164,7 @@ maybe-block-text ::= "{" (space? lines-text)? space? "}"
 # first_line(text, NOTHING)
 first-line-text-nothing ::= function-text-record-bare-aggregate | range-text-record-bare-aggregate-operand | line-text-name-for-line-nothing
 # line(text, name, for_line(text), NOTHING)
-line-text-name-for-line-nothing ::= range-text-record-bare-aggregate-match-expression | if-line-text-nothing | name space? "=" space? full-text | "let" (space name | space? "(" space? name space? "," space? name (space? "," space? name)* space? ")") space? "=" space? full-text | "var" space name (space? ":" space? type)? space? "=" space? full-text | "return" line-space full-text | "while" (space? function-text-nothing-nothing | space range-text-nothing-nothing-unary) space? maybe-block-text | "break" | "continue" | for-line-text
+line-text-name-for-line-nothing ::= range-text-record-bare-aggregate-match-expression | if-line-text-nothing | name space? "=" space? full-text | "let" space let-name space? "=" space? full-text | "var" space name (space? ":" space? type)? space? "=" space? full-text | "return" line-space full-text | "while" (space? function-text-nothing-nothing | space range-text-nothing-nothing-unary) space? maybe-block-text | "break" | "continue" | for-line-text
 # range(text, record(text), bare_aggregate(text), match_expression(text))
 range-text-record-bare-aggregate-match-expression ::= or-text-record-bare-aggregate-match-expression (line-space? ".." space? or-text-record-bare-aggregate-unary)?
 # or(text, record(text), bare_aggregate(text), match_expression(text))
@@ -1228,6 +1230,7 @@ shift-text-record-bare-aggregate-maybe-block ::= sum-text-record-bare-aggregate-
 sum-text-record-bare-aggregate-maybe-block ::= product-text-record-bare-aggregate-maybe-block (space? "+" space? product-text-record-bare-aggregate-unary | line-space? "-" space? product-text-record-bare-aggregate-unary | new-line spaced-minus space? product-text-record-bare-aggregate-unary)*
 # product(text, record(text), bare_aggregate(text), maybe_block(text))
 product-text-record-bare-aggregate-maybe-block ::= maybe-block-text (space? ("*" | "/" | "%") space-after-slash? unary-text-record-bare-aggregate)*
+let-name ::= item-name | name space? ":" space? type
 # for_line(text)
 for-line-text ::= "for" (space name space | space? "(" space? name space? "," space? name (space? "," space? name)* space? ")" space?) "in" (space? function-text-nothing-nothing | space range-text-nothing-nothing-unary) space? maybe-block-text
 # prefixed(text, record(text), bare_aggregate(text))
@@ -1249,7 +1252,7 @@ record-field-text ::= name space? ":" space? full-text
 # bare_aggregate(text)
 bare-aggregate-text ::= aggregate-name line-space? arguments-text
 # line(text, name, for_line(text), on_line(text))
-line-text-name-for-line-on-line ::= range-text-record-bare-aggregate-match-expression | if-line-text-on-line | (name space? "=" space? full-text | "let" (space name | space? "(" space? name space? "," space? name (space? "," space? name)* space? ")") space? "=" space? full-text | "var" space name (space? ":" space? type)? space? "=" space? full-text | "return" line-space full-text | "while" (space? function-text-nothing-nothing | space range-text-nothing-nothing-unary) space? maybe-block-text | "break" | "continue" | for-line-text) (line-space on-line-text)?
+line-text-name-for-line-on-line ::= range-text-record-bare-aggregate-match-expression | if-line-text-on-line | (name space? "=" space? full-text | "let" space let-name space? "=" space? full-text | "var" space name (space? ":" space? type)? space? "=" space? full-text | "return" line-space full-text | "while" (space? function-text-nothing-nothing | space range-text-nothing-nothing-unary) space? maybe-block-text | "break" | "continue" | for-line-text) (line-space on-line-text)?
 # if_line(text, on_line(text))
 if-line-text-on-line ::= "if" (space? function-text-nothing-nothing | space range-text-nothing-nothing-unary) space? maybe-block-text (space? "else" (space? range-text-record-bare-aggregate-maybe-block | space if-line-text-on-line) | line-space? on-line-text)?
 # on_line(text)
@@ -1281,7 +1284,7 @@ leading-text-record-bare-aggregate-line-name-on-line-nothing ::= "not" space una
 # leading_atom(text, record(text), bare_aggregate(text), line_name_on_line, NOTHING)
 leading-atom-text-record-bare-aggregate-line-name-on-line-nothing ::= literal-text-record-bare-aggregate | record-text | line-name-on-line | "history" | "presence" | call-text | bare-aggregate-text | aggregate-text
 # line(text, line_name_on_line, NOTHING, on_line(text))
-line-text-line-name-on-line-nothing-on-line ::= range-text-record-bare-aggregate-match-expression | if-line-text-on-line | (line-name-on-line space? "=" space? full-text | "let" (space name | space? "(" space? name space? "," space? name (space? "," space? name)* space? ")") space? "=" space? full-text | "var" space name (space? ":" space? type)? space? "=" space? full-text | "return" line-space full-text | "while" (space? function-text-nothing-nothing | space range-text-nothing-nothing-unary) space? maybe-block-text | "break" | "continue") (line-space on-line-text)?
+line-text-line-name-on-line-nothing-on-line ::= range-text-record-bare-aggregate-match-expression | if-line-text-on-line | (line-name-on-line space? "=" space? full-text | "let" space let-name space? "=" space? full-text | "var" space name (space? ":" space? type)? space? "=" space? full-text | "return" line-space full-text | "while" (space? function-text-nothing-nothing | space range-text-nothing-nothing-unary) space? maybe-block-text | "break" | "continue") (line-space on-line-text)?
 # next_line(text)
 next-line-text ::= (bar-name | "|(" space? name space? "," space? name (space? "," space? name)* space? ")") space? after-given-text-record-bare-aggregate | starting-text-record-bare-aggregate-line-name-line-start | line-text-line-name-for-line-on-line
 # starting(text, record(text), bare_aggregate(text), line_name, line_start(text))
@@ -1313,7 +1316,7 @@ leading-atom-text-record-bare-aggregate-line-name-line-start ::= line-start-text
 # line_start(text)
 line-start-text ::= text | bracketed-text
 # line(text, line_name, for_line(text), on_line(text))
-line-text-line-name-for-line-on-line ::= range-text-record-bare-aggregate-match-expression | if-line-text-on-line | (line-name space? "=" space? full-text | "let" (space name | space? "(" space? name space? "," space? name (space? "," space? name)* space? ")") space? "=" space? full-text | "var" space name (space? ":" space? type)? space? "=" space? full-text | "return" line-space full-text | "while" (space? function-text-nothing-nothing | space range-text-nothing-nothing-unary) space? maybe-block-text | "break" | "continue" | for-line-text) (line-space on-line-text)?
+line-text-line-name-for-line-on-line ::= range-text-record-bare-aggregate-match-expression | if-line-text-on-line | (line-name space? "=" space? full-text | "let" space let-name space? "=" space? full-text | "var" space name (space? ":" space? type)? space? "=" space? full-text | "return" line-space full-text | "while" (space? function-text-nothing-nothing | space range-text-nothing-nothing-unary) space? maybe-block-text | "break" | "continue" | for-line-text) (line-space on-line-text)?
 # range(text, record(text), bare_aggregate(text), unary(text, record(text), bare_aggregate(text)))
 range-text-record-bare-aggregate-unary ::= or-text-record-bare-aggregate-unary (line-space? ".." space? or-text-record-bare-aggregate-unary)?
 was ::= "was" space qname (space? "," space? qname)*
@@ -1796,7 +1799,7 @@ effect-clause ::= "locks" space qname (space? "[" space? name space? "]")? | "re
 size ::= int "." ("kib" | "mib")
 statements ::= "{" (space? statement (new-line statement | line-space statement-on-line)*)? space? "}"
 statement ::= keyword-statement | for-statement | named-statement-statement-name-line-start
-keyword-statement ::= "allow" space value | "reject" space? text | "forget" space value | after | "stop" space qname space? arguments-text | "drop" space path-statement-name | "at" space duration space? statements | "gate" space name space "key" space? plain space? statements | "queue" space name space "full" space? statements | "let" (space name | space? "(" space? name space? "," space? name (space? "," space? name)* space? ")") space? "=" space? (value | acting-name) | if-statement | match-statement | "session" space name | "close" space "session" space name | "database" line-space qname (space "from" space? plain | space? plain) | tell | "expect" space ("failure" space qname | "reject" space? plain | value)
+keyword-statement ::= "allow" space value | "reject" space? text | "forget" space value | after | "stop" space qname space? arguments-text | "drop" space path-statement-name | "at" space duration space? statements | "gate" space name space "key" space? plain space? statements | "queue" space name space "full" space? statements | "let" space let-name space? "=" space? (value | acting-name) | if-statement | match-statement | "session" space name | "close" space "session" space name | "database" line-space qname (space "from" space? plain | space? plain) | tell | "expect" space ("failure" space qname | "reject" space? plain | value)
 after ::= "after" (space duration space | space? "(" space? value space? ")" space?) qname space? arguments-text (space? "in" space postfix-text-record-bare-aggregate)? (space "key" space starting-text-record-bare-aggregate-statement-name-text)? (space "then" space qname space? arguments-text)? (space "else" space qname space? arguments-text)?
 # starting(text, record(text), bare_aggregate(text), statement_name, text)
 starting-text-record-bare-aggregate-statement-name-text ::= range-text-record-bare-aggregate-leading-4
@@ -2232,6 +2235,7 @@ forget-path ::= "\"/" path-char* "{" inline-space? "id" inline-space? "}" path-c
 path-char ::= [^"-#?\\{}]
 gate ::= "gate" space name space "secret" space name space "key" space name space? ":" space? type (space "keep" space duration)? (space was)? space? "{" (space? name space? parameters)* space? "}"
 purpose ::= "purpose" line-space name space? plain
+relation ::= "relation" line-space name space "of" space qname space "in" space qname space "by" space name (space "across" space "tenants")?
 import ::= "import" space module-path (space "as" space name | space? "{" space? import-names space? "}")?
 module-path ::= lower-name ("." lower-name)*
 lower-name ::= [a] lower-name-1 | [b] lower-name-2 | [c] lower-name-3 | [d] lower-name-4 | [e] lower-name-5 | [f] lower-name-6 | [g] lower-name-7 | [h] lower-name-8 | [i] lower-name-9 | [j-kqx-z] lower-name-10 | [l] lower-name-11 | [m] lower-name-12 | [n] lower-name-13 | [o] lower-name-14 | [p] lower-name-15 | [r] lower-name-16 | [s] lower-name-17 | [t] lower-name-18 | [u] lower-name-19 | [v] lower-name-20 | [w] lower-name-21
@@ -2381,7 +2385,6 @@ migrate ::= "migrate" space qname space int space? "->" space? int (space? param
 every ::= "every" space duration (space "at" space? time-of-day (space? "in" space? plain)?)? space? "{" space? qname (space? arguments-text)? space? "}"
 time-of-day ::= "\"" ([0-1] [0-9] | "2" [0-3]) ":" [0-5] [0-9] "\""
 tenant ::= "tenant" line-space capital-name (space? "." space? name)* space "members" space qname
-relation ::= "relation" line-space name space "of" space qname space "in" space qname space "by" space name (space "across" space "tenants")?
 retired ::= "retired" line-space qname (space? "," space? qname)*
 invariant ::= "invariant" line-space value
 log-keep ::= "log" line-space "keep" space duration

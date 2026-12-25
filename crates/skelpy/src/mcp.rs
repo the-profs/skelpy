@@ -13,7 +13,7 @@ use crate::args::{Parsed, Usage};
 use crate::check::{entry_of, lines_of};
 use crate::confirm::{Confirmations, Refused, call_key};
 use crate::explain::error_pages;
-use crate::map::{diff_maps, effect_text, field_line, map_text, program_map};
+use crate::map::{between, diff_text, effect_text, field_line, map_text, program_map};
 use crate::operate::{
     Answered, Running, Signed, Unasked, ask_operator, ask_running, forgotten_text, id_from_hex, operator_call_of,
 };
@@ -30,6 +30,7 @@ use skelpy_core::log::why::why_history;
 use skelpy_core::package::Failure;
 use skelpy_core::package::read::{Reading, resolve_program};
 use skelpy_core::syntax::lexer::read_source;
+use skelpy_core::syntax::show::written_name;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, js_number, parse_json};
 use skelpy_runtime::disk::DiskTree;
@@ -510,7 +511,7 @@ impl McpServer {
             .iter()
             .filter(|param| !param.secret)
             .zip(&words)
-            .map(|(param, word)| format!("{} = {}", param.name, Json::Text(word.clone()).line()))
+            .map(|(param, word)| format!("{} = {}", written_name(&param.name), Json::Text(word.clone()).line()))
             .collect();
         let organisation = if called.tenant.is_some() {
             format!(", in the organisation {}", within.unwrap_or("").to_lowercase())
@@ -713,10 +714,8 @@ impl McpServer {
                 }
                 if let Some(other) = get(args, "diff_from") {
                     let before = program_map(&*self.compiled(&self.inside(Some(other), false)?, false)?);
-                    let changes = diff_maps(&before, &map);
-                    let said =
-                        if changes.is_empty() { "no change to the rules".to_string() } else { changes.join("\n") };
-                    return Ok((said, Some(obj(vec![("changes", texts(&changes))]))));
+                    let changes = between(&before, &map);
+                    return Ok((diff_text(&changes), Some(obj(vec![("changes", texts(&changes))]))));
                 }
                 Ok((map_text(&map), Some(map.json())))
             }

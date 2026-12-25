@@ -1,0 +1,59 @@
+record Account {
+  id: Id
+  owner: Id
+  held: Money[eur]
+}
+
+record Move {
+  id: Id
+  from: Id
+  to: Id
+  amount: Money[eur]
+}
+
+shared accounts: List[Account] = []
+shared moves: List[Move] = []
+
+pure held_by(account: Id) -> Money[eur] {
+  if accounts[account] is some(found) { found.held } else { 0 eur }
+}
+
+effect open(first: Money[eur]) -> Id {
+  allow anyone
+  let id = Id.new()
+  accounts[id] <- Account { id: id, owner: caller, held: first }
+  id
+}
+
+// Both rows are written, or neither: the calls that hold the accounts take turns.
+effect move(from: Id, to: Id, amount: Money[eur]) locks accounts {
+  allow accounts[from].owner == some(caller)
+  if amount <= 0 eur { reject "an amount is more than nothing" }
+  if accounts[to] is none { reject "no such account" }
+  if accounts[from] is some(one) and accounts[to] is some(_) {
+    if one.held < amount { reject "not enough" }
+    accounts[from].held <- one.held - amount
+    accounts[to].held <- held_by(to) + amount
+    let id: Id = Id.new()
+    moves[id] <- Move { id: id, from: from, to: to, amount: amount }
+  }
+}
+
+invariant count(accounts) { account in account.held < 0 eur } == 0
+
+test "an amount leaves one account and is in the other" {
+  session anna
+  session bruno
+  let hers = open(10 eur) as anna
+  let his = open(0 eur) as bruno
+  move(hers, his, 4 eur) as anna
+  expect held_by(hers) == 6 eur
+  expect held_by(his) == 4 eur
+  move(hers, his, 7 eur) as anna
+  expect reject "not enough"
+  move(hers, his, 1 eur) as bruno
+  expect failure forbidden
+  move(hers, hers, 6 eur) as anna
+  expect sum(accounts, 0 eur) { account in account.held } == 10 eur
+  expect moves.length() == 2
+}

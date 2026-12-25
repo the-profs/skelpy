@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- bump()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: lines; total\n\nState\n- lines: a list\n  changed by: bump\n  shown on: no screen\n- total: Int\n  changed by: bump\n  shown on: Page\n\nScreens\n- Page, open to: anyone\n  shows: total\n\nGuarantees\n- total reaches the windows of Page, and no other\n"
+stdout = "Effects\n- bump()\n  allowed when: anyone\n  holds whole: lines\n  run by: a window or skelpy call\n  changes: lines; total\n\nState\n- lines: List[Int]\n  changed by: bump\n  shown on: no screen\n- total: Int\n  changed by: bump\n  shown on: Page\n\nScreens\n- Page, open to: anyone\n  shows: total\n\nGuarantees\n- total reaches the windows of Page, and no other\n"
 
 [[step]]
 run = ["surface","app.sky"]
@@ -22,4 +22,4 @@ stdout = "lines: group lines; effect bump locks it\ntotal: group lines; a value 
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"

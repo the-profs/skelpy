@@ -27,13 +27,9 @@ fn has_order(prog: &Program, said: Said) -> bool {
     }
 }
 
-fn is_collection(prog: &Program, name: &str) -> bool {
-    prog.shared_of(name).is_some_and(|shared| matches!(shared.init.kind, ExprKind::List(_)))
-}
-
 fn bound_name(stmt: &Stmt) -> Option<&str> {
     match &stmt.kind {
-        StmtKind::Local { name, expr: _ } | StmtKind::Presence { name, .. } | StmtKind::Own { name, .. } => Some(name),
+        StmtKind::Local { name, .. } | StmtKind::Presence { name, .. } | StmtKind::Own { name, .. } => Some(name),
         _ => None,
     }
 }
@@ -145,13 +141,13 @@ fn read_in_screen(prog: &Program, e: &Expr, own: &HashSet<String>, hidden: &Hash
                 "say it in the screen's allow, which the server checks, or in the allow of a view",
             )
         }
-        ExprKind::Name(n) if !own.contains(n) && is_collection(prog, n) => fail_help(
+        ExprKind::Name(n) if !own.contains(n) && prog.is_collection(n) => fail_help(
             &e.span,
             format!("{n} is a collection, and a screen reads its rows through a flow"),
             format!("flow ... ({n}) of a view, or a total that an effect keeps in a shared value"),
         ),
         ExprKind::Call { name, .. } if prog.pures.contains(name) => {
-            match pure_reads(prog, name).iter().find(|read| is_collection(prog, read)) {
+            match pure_reads(prog, name).iter().find(|read| prog.is_collection(read)) {
                 Some(read) => fail_help(
                     &e.span,
                     format!("{name} reads {read}, a collection, and a screen reads its rows through a flow"),
@@ -202,7 +198,7 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
         ));
     }
     if !prog.shared.contains(&flow.collection) {
-        return fail(span, format!("unknown collection {}", flow.collection));
+        return Err(prog.unknown_shared(&flow.collection, span));
     }
     let Some(view) = prog.view(&flow.view) else {
         if prog.messages.contains(&flow.view) {
@@ -214,6 +210,17 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
     let fields: HashSet<&str> =
         record.map(|record| record.fields.iter().map(|field| field.name.as_str()).collect()).unwrap_or_default();
     let param = |name: &str| flow.params.iter().any(|param| param.name == name);
+    // `where` reads the fields of a row by their names, so a parameter of one of those names would stand before it, and
+    // `where title == title` would keep every row.
+    if let Some(taken) = (flow.params.iter())
+        .find(|param| fields.contains(param.name.as_str()) || view.lookups.iter().any(|one| one.name == param.name))
+    {
+        return fail_help(
+            &taken.span,
+            format!("{} is a field of the rows, and a parameter of that name would hide it", taken.name),
+            format!("use another name for the parameter: where {} == wanted", taken.name),
+        );
+    }
     // A window learns which rows it is sent and in what order, so `where` and `sort` read what the view shows and
     // nothing it hides. A filter on hidden data is an effect's, behind its `allow`.
     let shown: HashSet<&str> = view.fields.iter().map(String::as_str).collect();

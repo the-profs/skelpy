@@ -1,0 +1,64 @@
+enum State { Open, Lent(Id, Time), Lost }
+
+record Book {
+  id: Id
+  title: Text
+  state: State
+  price: Money[eur]
+  copies: Int
+}
+
+migrate Book 1 -> 2 (id: Id, title: Text, state: State, price: Money[eur]) {
+  Book { id: id, title: title, state: state, price: price, copies: 1 }
+}
+
+record Count {
+  id: Id
+  n: Int
+}
+
+shared books: List[Book] = []
+shared all = 0 was total
+shared counts: List[Count] = []
+
+pure limit() -> Int { 5 }
+
+pure may_lend(n: Int) -> Bool { n < limit() }
+
+effect add(title: Text, price: Money[eur]) -> Id {
+  allow caller == operator
+  let id = Id.new()
+  books[id] <- Book { id: id, title: title, state: Open, price: price, copies: 1 }
+  id
+}
+
+effect give(id: Id, to: Id, n: Int) was lend {
+  allow caller == operator and may_lend(n)
+  if books[id] is some(book) {
+    if book.state is Lost { reject "it is lost" }
+    if book.copies < 1 { reject "none is left" }
+    books[id].state <- Lent(to, now + 15.day)
+    after 15.day remind(id)
+  }
+}
+
+effect remind(id: Id) {
+  allow caller == clock
+  if books[id] is some(book) and book.state is Lent(_, _) {
+    books[id].state <- Lost
+  }
+}
+
+effect recount() locks books {
+  allow anyone
+  all <- books.length()
+}
+
+view BookCard(Book) {
+  allow anyone
+  id
+  title
+  copies
+}
+
+flow shelf(books) as BookCard limit 20 sort title

@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- pay()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n\nState\n- orders: a list\n  changed by: pay\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n- Order.state: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Order.id reaches no window and no other effect\n- Order.state reaches no window and no other effect\n"
+stdout = "Effects\n- pay()\n  allowed when: anyone\n  refuses: \"already paid\", when orders[caller] is some(found) and (found.state is Held or found.state is Paid)\n  run by: a window or skelpy call\n  changes: orders (a row)\n\nState\n- orders: List[Order]\n  changed by: pay\n  shown on: no screen\n\nEnums\n- State: Held, Paid\n\nWho sees each field\n- Order.id: no window sees it\n- Order.state: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Order.id reaches no window and no other effect\n- Order.state reaches no window and no other effect\n"
 
 [[step]]
 run = ["surface","app.sky"]

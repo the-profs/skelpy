@@ -11,19 +11,12 @@ use crate::surface::{open_to, screen_surface};
 use skelpy_core::check::given::Said;
 use skelpy_core::check::program::{Program, Relation};
 use skelpy_core::check::walk::{each_ui, walk_expr, walk_ui};
-use skelpy_core::log::why::held_field;
+use skelpy_core::log::why::{declared, declared_start, held_field};
 use skelpy_core::syntax::ast::{Expr, ExprKind, ForHead, SType, Screen, UiKind};
 use skelpy_core::syntax::show::{show_written, written_name};
 use skelpy_core::text::own_name;
 use skelpy_runtime::world::World;
 use std::path::Path;
-
-// The name of the program a person writes, `stock`, as the program holds it: itself, or a module's, `shop.stock`.
-fn declared<'a>(names: impl Iterator<Item = &'a str>, written: &str) -> Option<&'a str> {
-    let all: Vec<&str> = names.collect();
-    let suffix = format!(".{written}");
-    all.iter().find(|name| **name == written).or_else(|| all.iter().find(|name| name.ends_with(&suffix))).copied()
-}
 
 /// Through what a name a screen reads reaches its window: each step one line.
 ///
@@ -62,8 +55,10 @@ pub fn why_reaches(prog: &Program, screen_name: &str, path: &str) -> Result<Vec<
     }
     let map = program_map(prog);
     let Some(surface) = screen_surface(prog, screen_name, &map) else { return Ok(Vec::new()) };
-    let flow = declared(prog.flows.keys(), path);
-    let shared = declared(prog.shared.keys(), head);
+    let flow = declared(prog.flows.keys(), path)?;
+    let start = declared_start(prog, path)?;
+    let shared = start.map(|(name, _)| name);
+    let fields: Vec<&str> = start.map_or(fields, |(_, end)| path[end..].split('.').skip(1).collect());
     let read = surface.reads.iter().find(|one| {
         one.name == path || Some(one.name.as_str()) == flow || shared.is_some_and(|shared| one.name == shared)
     });

@@ -11,8 +11,8 @@ _module_3: (items _module_2)?
 _module_4: END_COMMENT?
 items: item _items_1
 _items_1: (NEW_LINE item)*
-item: "export" SPACE declaration | declaration | "export" SPACE import | import | use | test | migrate | every | tenant | relation | retired | invariant | log_keep | implement
-declaration: shared | replica | record_declaration | enum | interface | view_declaration | message | pure | effect | flow | secret | gate | purpose
+item: "export" SPACE declaration | declaration | "export" SPACE import | import | use | test | migrate | every | tenant | retired | invariant | log_keep | implement
+declaration: shared | replica | record_declaration | enum | interface | view_declaration | message | pure | effect | flow | secret | gate | purpose | relation
 shared: "shared" SPACE NAME _shared_1 _module_2 "=" _module_2 value _shared_2
 _shared_1: (_module_2 ":" _module_2 type)?
 _shared_2: (SPACE was)?
@@ -350,8 +350,7 @@ _maybe_block_hole_text_inline_1: (_hole_1 lines_hole_text_inline)?
 # first_line(hole_text, NOTHING), inline
 first_line_hole_text_nothing_inline: function_hole_text_record_bare_aggregate_inline | range_hole_text_record_bare_aggregate_operand_inline | line_hole_text_name_for_line_nothing_inline
 # line(hole_text, name, for_line(hole_text), NOTHING), inline
-line_hole_text_name_for_line_nothing_inline: range_hole_text_record_bare_aggregate_match_expression_inline | if_line_hole_text_nothing_inline | NAME _hole_1 "=" _hole_1 full_hole_text_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "return" LINE_SPACE full_hole_text_inline | "while" _if_expression_hole_text_inline_1 _hole_1 maybe_block_hole_text_inline | "break" | "continue" | for_line_hole_text_inline
-_line_hole_text_name_for_line_nothing_inline_1: INLINE_SPACE NAME | _hole_1 "(" _hole_1 NAME _hole_1 "," _hole_1 NAME _item_name_inline_1 _hole_1 ")"
+line_hole_text_name_for_line_nothing_inline: range_hole_text_record_bare_aggregate_match_expression_inline | if_line_hole_text_nothing_inline | NAME _hole_1 "=" _hole_1 full_hole_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_hole_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "return" LINE_SPACE full_hole_text_inline | "while" _if_expression_hole_text_inline_1 _hole_1 maybe_block_hole_text_inline | "break" | "continue" | for_line_hole_text_inline
 # range(hole_text, record(hole_text), bare_aggregate(hole_text), match_expression(hole_text)), inline
 range_hole_text_record_bare_aggregate_match_expression_inline: or_hole_text_record_bare_aggregate_match_expression_inline _range_hole_text_record_bare_aggregate_operand_inline_1
 # or(hole_text, record(hole_text), bare_aggregate(hole_text), match_expression(hole_text)), inline
@@ -420,6 +419,8 @@ shift_hole_text_record_bare_aggregate_maybe_block_inline: sum_hole_text_record_b
 sum_hole_text_record_bare_aggregate_maybe_block_inline: product_hole_text_record_bare_aggregate_maybe_block_inline _sum_hole_text_record_bare_aggregate_operand_inline_1
 # product(hole_text, record(hole_text), bare_aggregate(hole_text), maybe_block(hole_text)), inline
 product_hole_text_record_bare_aggregate_maybe_block_inline: maybe_block_hole_text_inline _product_hole_text_record_bare_aggregate_operand_inline_1
+# let_name, inline
+let_name_inline: item_name_inline | NAME _hole_1 ":" _hole_1 type_inline
 # for_line(hole_text), inline
 for_line_hole_text_inline: "for" _for_line_hole_text_inline_1 "in" _if_expression_hole_text_inline_1 _hole_1 maybe_block_hole_text_inline
 _for_line_hole_text_inline_1: INLINE_SPACE NAME INLINE_SPACE | _hole_1 "(" _hole_1 NAME _hole_1 "," _hole_1 NAME _item_name_inline_1 _hole_1 ")" _hole_1
@@ -448,7 +449,7 @@ record_field_hole_text_inline: NAME _hole_1 ":" _hole_1 full_hole_text_inline
 bare_aggregate_hole_text_inline: AGGREGATE_NAME _range_text_record_bare_aggregate_operand_1 arguments_hole_text_inline
 # line(hole_text, name, for_line(hole_text), on_line(hole_text)), inline
 line_hole_text_name_for_line_on_line_inline: range_hole_text_record_bare_aggregate_match_expression_inline | if_line_hole_text_on_line_inline | _line_hole_text_name_for_line_on_line_inline_1 _line_hole_text_name_for_line_on_line_inline_2
-_line_hole_text_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_hole_text_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "return" LINE_SPACE full_hole_text_inline | "while" _if_expression_hole_text_inline_1 _hole_1 maybe_block_hole_text_inline | "break" | "continue" | for_line_hole_text_inline
+_line_hole_text_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_hole_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_hole_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "return" LINE_SPACE full_hole_text_inline | "while" _if_expression_hole_text_inline_1 _hole_1 maybe_block_hole_text_inline | "break" | "continue" | for_line_hole_text_inline
 _line_hole_text_name_for_line_on_line_inline_2: (LINE_SPACE on_line_hole_text_inline)?
 # if_line(hole_text, on_line(hole_text)), inline
 if_line_hole_text_on_line_inline: "if" _if_expression_hole_text_inline_1 _hole_1 maybe_block_hole_text_inline _if_line_hole_text_on_line_inline_2
@@ -484,7 +485,7 @@ leading_hole_text_record_bare_aggregate_line_name_on_line_nothing_inline: "not" 
 leading_atom_hole_text_record_bare_aggregate_line_name_on_line_nothing_inline: literal_hole_text_record_bare_aggregate_inline | record_hole_text_inline | LINE_NAME_ON_LINE | "history" | "presence" | call_hole_text_inline | bare_aggregate_hole_text_inline | aggregate_hole_text_inline
 # line(hole_text, line_name_on_line, NOTHING, on_line(hole_text)), inline
 line_hole_text_line_name_on_line_nothing_on_line_inline: range_hole_text_record_bare_aggregate_match_expression_inline | if_line_hole_text_on_line_inline | _line_hole_text_line_name_on_line_nothing_on_line_inline_1 _line_hole_text_name_for_line_on_line_inline_2
-_line_hole_text_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_hole_text_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "return" LINE_SPACE full_hole_text_inline | "while" _if_expression_hole_text_inline_1 _hole_1 maybe_block_hole_text_inline | "break" | "continue"
+_line_hole_text_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_hole_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_hole_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "return" LINE_SPACE full_hole_text_inline | "while" _if_expression_hole_text_inline_1 _hole_1 maybe_block_hole_text_inline | "break" | "continue"
 # next_line(hole_text), inline
 next_line_hole_text_inline: _next_line_hole_text_inline_1 _hole_1 after_given_hole_text_record_bare_aggregate_inline | starting_hole_text_record_bare_aggregate_line_name_line_start_inline | line_hole_text_line_name_for_line_on_line_inline
 _next_line_hole_text_inline_1: BAR_NAME | "|(" _hole_1 NAME _hole_1 "," _hole_1 NAME _item_name_inline_1 _hole_1 ")"
@@ -518,7 +519,7 @@ leading_atom_hole_text_record_bare_aggregate_line_name_line_start_inline: line_s
 line_start_hole_text_inline: HOLE_TEXT | bracketed_hole_text_inline
 # line(hole_text, line_name, for_line(hole_text), on_line(hole_text)), inline
 line_hole_text_line_name_for_line_on_line_inline: range_hole_text_record_bare_aggregate_match_expression_inline | if_line_hole_text_on_line_inline | _line_hole_text_line_name_for_line_on_line_inline_1 _line_hole_text_name_for_line_on_line_inline_2
-_line_hole_text_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_hole_text_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "return" LINE_SPACE full_hole_text_inline | "while" _if_expression_hole_text_inline_1 _hole_1 maybe_block_hole_text_inline | "break" | "continue" | for_line_hole_text_inline
+_line_hole_text_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_hole_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_hole_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_hole_text_inline | "return" LINE_SPACE full_hole_text_inline | "while" _if_expression_hole_text_inline_1 _hole_1 maybe_block_hole_text_inline | "break" | "continue" | for_line_hole_text_inline
 # range(hole_text, record(hole_text), bare_aggregate(hole_text), unary(hole_text, record(hole_text), bare_aggregate(hole_text))), inline
 range_hole_text_record_bare_aggregate_unary_inline: or_hole_text_record_bare_aggregate_unary_inline _range_hole_text_record_bare_aggregate_operand_inline_1
 # literal(text, NOTHING, NOTHING)
@@ -568,8 +569,7 @@ _maybe_block_text_1: (_module_2 lines_text)?
 # first_line(text, NOTHING)
 first_line_text_nothing: function_text_record_bare_aggregate | range_text_record_bare_aggregate_operand | line_text_name_for_line_nothing
 # line(text, name, for_line(text), NOTHING)
-line_text_name_for_line_nothing: range_text_record_bare_aggregate_match_expression | if_line_text_nothing | NAME _module_2 "=" _module_2 full_text | "let" _line_text_name_for_line_nothing_1 _module_2 "=" _module_2 full_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue" | for_line_text
-_line_text_name_for_line_nothing_1: SPACE NAME | _module_2 "(" _module_2 NAME _module_2 "," _module_2 NAME _item_name_1 _module_2 ")"
+line_text_name_for_line_nothing: range_text_record_bare_aggregate_match_expression | if_line_text_nothing | NAME _module_2 "=" _module_2 full_text | "let" SPACE let_name _module_2 "=" _module_2 full_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue" | for_line_text
 # range(text, record(text), bare_aggregate(text), match_expression(text))
 range_text_record_bare_aggregate_match_expression: or_text_record_bare_aggregate_match_expression _range_text_record_bare_aggregate_operand_2
 # or(text, record(text), bare_aggregate(text), match_expression(text))
@@ -637,6 +637,7 @@ shift_text_record_bare_aggregate_maybe_block: sum_text_record_bare_aggregate_may
 sum_text_record_bare_aggregate_maybe_block: product_text_record_bare_aggregate_maybe_block _sum_text_record_bare_aggregate_operand_1
 # product(text, record(text), bare_aggregate(text), maybe_block(text))
 product_text_record_bare_aggregate_maybe_block: maybe_block_text _product_text_record_bare_aggregate_operand_3
+let_name: item_name | NAME _module_2 ":" _module_2 type
 # for_line(text)
 for_line_text: "for" _for_line_text_1 "in" _if_expression_text_1 _module_2 maybe_block_text
 _for_line_text_1: SPACE NAME SPACE | _module_2 "(" _module_2 NAME _module_2 "," _module_2 NAME _item_name_1 _module_2 ")" _module_2
@@ -665,7 +666,7 @@ record_field_text: NAME _module_2 ":" _module_2 full_text
 bare_aggregate_text: AGGREGATE_NAME _range_text_record_bare_aggregate_operand_1 arguments_text
 # line(text, name, for_line(text), on_line(text))
 line_text_name_for_line_on_line: range_text_record_bare_aggregate_match_expression | if_line_text_on_line | _line_text_name_for_line_on_line_1 _line_text_name_for_line_on_line_2
-_line_text_name_for_line_on_line_1: NAME _module_2 "=" _module_2 full_text | "let" _line_text_name_for_line_nothing_1 _module_2 "=" _module_2 full_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue" | for_line_text
+_line_text_name_for_line_on_line_1: NAME _module_2 "=" _module_2 full_text | "let" SPACE let_name _module_2 "=" _module_2 full_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue" | for_line_text
 _line_text_name_for_line_on_line_2: (LINE_SPACE on_line_text)?
 # if_line(text, on_line(text))
 if_line_text_on_line: "if" _if_expression_text_1 _module_2 maybe_block_text _if_line_text_on_line_2
@@ -701,7 +702,7 @@ leading_text_record_bare_aggregate_line_name_on_line_nothing: "not" SPACE unary_
 leading_atom_text_record_bare_aggregate_line_name_on_line_nothing: literal_text_record_bare_aggregate | record_text | LINE_NAME_ON_LINE | "history" | "presence" | call_text | bare_aggregate_text | aggregate_text
 # line(text, line_name_on_line, NOTHING, on_line(text))
 line_text_line_name_on_line_nothing_on_line: range_text_record_bare_aggregate_match_expression | if_line_text_on_line | _line_text_line_name_on_line_nothing_on_line_1 _line_text_name_for_line_on_line_2
-_line_text_line_name_on_line_nothing_on_line_1: LINE_NAME_ON_LINE _module_2 "=" _module_2 full_text | "let" _line_text_name_for_line_nothing_1 _module_2 "=" _module_2 full_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue"
+_line_text_line_name_on_line_nothing_on_line_1: LINE_NAME_ON_LINE _module_2 "=" _module_2 full_text | "let" SPACE let_name _module_2 "=" _module_2 full_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue"
 # next_line(text)
 next_line_text: _next_line_text_1 _module_2 after_given_text_record_bare_aggregate | starting_text_record_bare_aggregate_line_name_line_start | line_text_line_name_for_line_on_line
 _next_line_text_1: BAR_NAME | "|(" _module_2 NAME _module_2 "," _module_2 NAME _item_name_1 _module_2 ")"
@@ -735,7 +736,7 @@ leading_atom_text_record_bare_aggregate_line_name_line_start: line_start_text | 
 line_start_text: text | bracketed_text
 # line(text, line_name, for_line(text), on_line(text))
 line_text_line_name_for_line_on_line: range_text_record_bare_aggregate_match_expression | if_line_text_on_line | _line_text_line_name_for_line_on_line_1 _line_text_name_for_line_on_line_2
-_line_text_line_name_for_line_on_line_1: LINE_NAME _module_2 "=" _module_2 full_text | "let" _line_text_name_for_line_nothing_1 _module_2 "=" _module_2 full_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue" | for_line_text
+_line_text_line_name_for_line_on_line_1: LINE_NAME _module_2 "=" _module_2 full_text | "let" SPACE let_name _module_2 "=" _module_2 full_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue" | for_line_text
 # range(text, record(text), bare_aggregate(text), unary(text, record(text), bare_aggregate(text)))
 range_text_record_bare_aggregate_unary: or_text_record_bare_aggregate_unary _range_text_record_bare_aggregate_operand_2
 was: "was" SPACE qname _was_1
@@ -814,7 +815,7 @@ statements: "{" _statements_2 _module_2 "}"
 _statements_1: (NEW_LINE statement | LINE_SPACE statement_on_line)*
 _statements_2: (_module_2 statement _statements_1)?
 statement: keyword_statement | for_statement | named_statement_statement_name_line_start
-keyword_statement: "allow" SPACE value | "reject" _module_2 text | "forget" SPACE value | after | "stop" SPACE qname _module_2 arguments_text | "drop" SPACE path_statement_name | "at" SPACE DURATION _module_2 statements | "gate" SPACE NAME SPACE "key" _module_2 PLAIN _module_2 statements | "queue" SPACE NAME SPACE "full" _module_2 statements | "let" _line_text_name_for_line_nothing_1 _module_2 "=" _module_2 _keyword_statement_1 | if_statement | match_statement | "session" SPACE NAME | "close" SPACE "session" SPACE NAME | "database" LINE_SPACE qname _keyword_statement_2 | tell | "expect" SPACE _keyword_statement_3
+keyword_statement: "allow" SPACE value | "reject" _module_2 text | "forget" SPACE value | after | "stop" SPACE qname _module_2 arguments_text | "drop" SPACE path_statement_name | "at" SPACE DURATION _module_2 statements | "gate" SPACE NAME SPACE "key" _module_2 PLAIN _module_2 statements | "queue" SPACE NAME SPACE "full" _module_2 statements | "let" SPACE let_name _module_2 "=" _module_2 _keyword_statement_1 | if_statement | match_statement | "session" SPACE NAME | "close" SPACE "session" SPACE NAME | "database" LINE_SPACE qname _keyword_statement_2 | tell | "expect" SPACE _keyword_statement_3
 _keyword_statement_1: value | acting_name
 _keyword_statement_2: SPACE "from" _module_2 PLAIN | _module_2 PLAIN
 _keyword_statement_3: "failure" SPACE qname | "reject" _module_2 PLAIN | value
@@ -965,6 +966,8 @@ gate: "gate" SPACE NAME SPACE "secret" SPACE NAME SPACE "key" SPACE NAME _module
 _gate_1: (SPACE "keep" SPACE DURATION)?
 _gate_2: (_module_2 NAME _module_2 parameters)*
 purpose: "purpose" LINE_SPACE NAME _module_2 PLAIN
+relation: "relation" LINE_SPACE NAME SPACE "of" SPACE qname SPACE "in" SPACE qname SPACE "by" SPACE NAME _relation_1
+_relation_1: (SPACE "across" SPACE "tenants")?
 import: "import" SPACE module_path _import_1
 _import_1: (SPACE "as" SPACE NAME | _module_2 "{" _module_2 import_names _module_2 "}")?
 module_path: LOWER_NAME _module_path_1
@@ -983,8 +986,6 @@ every: "every" SPACE DURATION _every_2 _module_2 "{" _module_2 qname _prefixed_t
 _every_1: (_module_2 "in" _module_2 PLAIN)?
 _every_2: (SPACE "at" _module_2 TIME_OF_DAY _every_1)?
 tenant: "tenant" LINE_SPACE CAPITAL_NAME _qname_1 SPACE "members" SPACE qname
-relation: "relation" LINE_SPACE NAME SPACE "of" SPACE qname SPACE "in" SPACE qname SPACE "by" SPACE NAME _relation_1
-_relation_1: (SPACE "across" SPACE "tenants")?
 retired: "retired" LINE_SPACE qname _was_1
 invariant: "invariant" LINE_SPACE value
 log_keep: "log" LINE_SPACE "keep" SPACE DURATION
@@ -1001,7 +1002,7 @@ _setup_2: (component_items _module_2)?
 component_items: component_item _component_items_1
 _component_items_1: (NEW_LINE component_item)*
 component_item: setup_item | "props" _module_2 parameters
-setup_item: "import" SPACE _setup_item_1 _import_1 | widget | use | pure | "own" SPACE NAME _module_2 "=" _module_2 value | "derived" SPACE NAME _module_2 "=" _module_2 value | "asset" SPACE NAME _module_2 "=" _module_2 PLAIN | _setup_item_2 _module_2 PLAIN | "texts" _module_2 PLAIN _setup_item_3
+setup_item: "import" SPACE _setup_item_1 _import_1 | widget | use | pure | "own" SPACE NAME _shared_1 _module_2 "=" _module_2 value | "derived" SPACE NAME _shared_1 _module_2 "=" _module_2 value | "asset" SPACE NAME _module_2 "=" _module_2 PLAIN | _setup_item_2 _module_2 PLAIN | "texts" _module_2 PLAIN _setup_item_3
 _setup_item_1: setup_item_word | VIEW_PATH
 _setup_item_2: "style" | "font"
 _setup_item_3: (_module_2 "," _module_2 PLAIN)*
@@ -1474,7 +1475,7 @@ _maybe_block_nothing_inline_1: (_hole_1 lines_nothing_inline)?
 # first_line(NOTHING, NOTHING), inline
 first_line_nothing_nothing_inline: function_nothing_record_bare_aggregate_inline | range_nothing_record_bare_aggregate_operand_inline | line_nothing_name_for_line_nothing_inline
 # line(NOTHING, name, for_line(NOTHING), NOTHING), inline
-line_nothing_name_for_line_nothing_inline: range_nothing_record_bare_aggregate_match_expression_inline | if_line_nothing_nothing_inline | NAME _hole_1 "=" _hole_1 full_nothing_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "return" LINE_SPACE full_nothing_inline | "while" _if_expression_nothing_inline_1 _hole_1 maybe_block_nothing_inline | "break" | "continue" | for_line_nothing_inline
+line_nothing_name_for_line_nothing_inline: range_nothing_record_bare_aggregate_match_expression_inline | if_line_nothing_nothing_inline | NAME _hole_1 "=" _hole_1 full_nothing_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_nothing_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "return" LINE_SPACE full_nothing_inline | "while" _if_expression_nothing_inline_1 _hole_1 maybe_block_nothing_inline | "break" | "continue" | for_line_nothing_inline
 # range(NOTHING, record(NOTHING), bare_aggregate(NOTHING), match_expression(NOTHING)), inline
 range_nothing_record_bare_aggregate_match_expression_inline: or_nothing_record_bare_aggregate_match_expression_inline _range_nothing_record_bare_aggregate_operand_inline_1
 # or(NOTHING, record(NOTHING), bare_aggregate(NOTHING), match_expression(NOTHING)), inline
@@ -1566,7 +1567,7 @@ record_field_nothing_inline: NAME _hole_1 ":" _hole_1 full_nothing_inline
 bare_aggregate_nothing_inline: AGGREGATE_NAME _range_text_record_bare_aggregate_operand_1 arguments_nothing_inline
 # line(NOTHING, name, for_line(NOTHING), on_line(NOTHING)), inline
 line_nothing_name_for_line_on_line_inline: range_nothing_record_bare_aggregate_match_expression_inline | if_line_nothing_on_line_inline | _line_nothing_name_for_line_on_line_inline_1 _line_nothing_name_for_line_on_line_inline_2
-_line_nothing_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_nothing_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "return" LINE_SPACE full_nothing_inline | "while" _if_expression_nothing_inline_1 _hole_1 maybe_block_nothing_inline | "break" | "continue" | for_line_nothing_inline
+_line_nothing_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_nothing_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_nothing_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "return" LINE_SPACE full_nothing_inline | "while" _if_expression_nothing_inline_1 _hole_1 maybe_block_nothing_inline | "break" | "continue" | for_line_nothing_inline
 _line_nothing_name_for_line_on_line_inline_2: (LINE_SPACE on_line_nothing_inline)?
 # if_line(NOTHING, on_line(NOTHING)), inline
 if_line_nothing_on_line_inline: "if" _if_expression_nothing_inline_1 _hole_1 maybe_block_nothing_inline _if_line_nothing_on_line_inline_2
@@ -1602,7 +1603,7 @@ leading_nothing_record_bare_aggregate_line_name_on_line_nothing_inline: "not" IN
 leading_atom_nothing_record_bare_aggregate_line_name_on_line_nothing_inline: literal_nothing_record_bare_aggregate_inline | record_nothing_inline | LINE_NAME_ON_LINE | "history" | "presence" | call_nothing_inline | bare_aggregate_nothing_inline | aggregate_nothing_inline
 # line(NOTHING, line_name_on_line, NOTHING, on_line(NOTHING)), inline
 line_nothing_line_name_on_line_nothing_on_line_inline: range_nothing_record_bare_aggregate_match_expression_inline | if_line_nothing_on_line_inline | _line_nothing_line_name_on_line_nothing_on_line_inline_1 _line_nothing_name_for_line_on_line_inline_2
-_line_nothing_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_nothing_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "return" LINE_SPACE full_nothing_inline | "while" _if_expression_nothing_inline_1 _hole_1 maybe_block_nothing_inline | "break" | "continue"
+_line_nothing_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_nothing_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_nothing_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "return" LINE_SPACE full_nothing_inline | "while" _if_expression_nothing_inline_1 _hole_1 maybe_block_nothing_inline | "break" | "continue"
 # next_line(NOTHING), inline
 next_line_nothing_inline: _next_line_hole_text_inline_1 _hole_1 after_given_nothing_record_bare_aggregate_inline | starting_nothing_record_bare_aggregate_line_name_line_start_inline | line_nothing_line_name_for_line_on_line_inline
 # starting(NOTHING, record(NOTHING), bare_aggregate(NOTHING), line_name, line_start(NOTHING)), inline
@@ -1635,7 +1636,7 @@ leading_atom_nothing_record_bare_aggregate_line_name_line_start_inline: line_sta
 line_start_nothing_inline: bracketed_nothing_inline
 # line(NOTHING, line_name, for_line(NOTHING), on_line(NOTHING)), inline
 line_nothing_line_name_for_line_on_line_inline: range_nothing_record_bare_aggregate_match_expression_inline | if_line_nothing_on_line_inline | _line_nothing_line_name_for_line_on_line_inline_1 _line_nothing_name_for_line_on_line_inline_2
-_line_nothing_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_nothing_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "return" LINE_SPACE full_nothing_inline | "while" _if_expression_nothing_inline_1 _hole_1 maybe_block_nothing_inline | "break" | "continue" | for_line_nothing_inline
+_line_nothing_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_nothing_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_nothing_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_nothing_inline | "return" LINE_SPACE full_nothing_inline | "while" _if_expression_nothing_inline_1 _hole_1 maybe_block_nothing_inline | "break" | "continue" | for_line_nothing_inline
 # range(NOTHING, record(NOTHING), bare_aggregate(NOTHING), unary(NOTHING, record(NOTHING), bare_aggregate(NOTHING))), inline
 range_nothing_record_bare_aggregate_unary_inline: or_nothing_record_bare_aggregate_unary_inline _range_nothing_record_bare_aggregate_operand_inline_1
 # value_case(single_quoted), inline
@@ -1646,7 +1647,7 @@ _maybe_block_single_quoted_inline_1: (_hole_1 lines_single_quoted_inline)?
 # first_line(single_quoted, NOTHING), inline
 first_line_single_quoted_nothing_inline: function_single_quoted_record_bare_aggregate_inline | range_single_quoted_record_bare_aggregate_operand_inline | line_single_quoted_name_for_line_nothing_inline
 # line(single_quoted, name, for_line(single_quoted), NOTHING), inline
-line_single_quoted_name_for_line_nothing_inline: range_single_quoted_record_bare_aggregate_match_expression_inline | if_line_single_quoted_nothing_inline | NAME _hole_1 "=" _hole_1 full_single_quoted_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue" | for_line_single_quoted_inline
+line_single_quoted_name_for_line_nothing_inline: range_single_quoted_record_bare_aggregate_match_expression_inline | if_line_single_quoted_nothing_inline | NAME _hole_1 "=" _hole_1 full_single_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue" | for_line_single_quoted_inline
 # range(single_quoted, record(single_quoted), bare_aggregate(single_quoted), match_expression(single_quoted)), inline
 range_single_quoted_record_bare_aggregate_match_expression_inline: or_single_quoted_record_bare_aggregate_match_expression_inline _range_single_quoted_record_bare_aggregate_operand_inline_1
 # or(single_quoted, record(single_quoted), bare_aggregate(single_quoted), match_expression(single_quoted)), inline
@@ -1751,7 +1752,7 @@ _bracketed_single_quoted_inline_3: (_hole_1 _bracketed_single_quoted_inline_2)?
 entry_single_quoted_inline: full_single_quoted_inline _hole_1 ":" _hole_1 full_single_quoted_inline
 # line(single_quoted, name, for_line(single_quoted), on_line(single_quoted)), inline
 line_single_quoted_name_for_line_on_line_inline: range_single_quoted_record_bare_aggregate_match_expression_inline | if_line_single_quoted_on_line_inline | _line_single_quoted_name_for_line_on_line_inline_1 _line_single_quoted_name_for_line_on_line_inline_2
-_line_single_quoted_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_single_quoted_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue" | for_line_single_quoted_inline
+_line_single_quoted_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_single_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue" | for_line_single_quoted_inline
 _line_single_quoted_name_for_line_on_line_inline_2: (LINE_SPACE on_line_single_quoted_inline)?
 # if_line(single_quoted, on_line(single_quoted)), inline
 if_line_single_quoted_on_line_inline: "if" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline _if_line_single_quoted_on_line_inline_2
@@ -1787,7 +1788,7 @@ leading_single_quoted_record_bare_aggregate_line_name_on_line_nothing_inline: "n
 leading_atom_single_quoted_record_bare_aggregate_line_name_on_line_nothing_inline: literal_single_quoted_record_bare_aggregate_inline | record_single_quoted_inline | LINE_NAME_ON_LINE | "history" | "presence" | call_single_quoted_inline | bare_aggregate_single_quoted_inline | aggregate_single_quoted_inline
 # line(single_quoted, line_name_on_line, NOTHING, on_line(single_quoted)), inline
 line_single_quoted_line_name_on_line_nothing_on_line_inline: range_single_quoted_record_bare_aggregate_match_expression_inline | if_line_single_quoted_on_line_inline | _line_single_quoted_line_name_on_line_nothing_on_line_inline_1 _line_single_quoted_name_for_line_on_line_inline_2
-_line_single_quoted_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_single_quoted_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue"
+_line_single_quoted_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_single_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue"
 # next_line(single_quoted), inline
 next_line_single_quoted_inline: _next_line_hole_text_inline_1 _hole_1 after_given_single_quoted_record_bare_aggregate_inline | starting_single_quoted_record_bare_aggregate_line_name_line_start_inline | line_single_quoted_line_name_for_line_on_line_inline
 # starting(single_quoted, record(single_quoted), bare_aggregate(single_quoted), line_name, line_start(single_quoted)), inline
@@ -1820,7 +1821,7 @@ leading_atom_single_quoted_record_bare_aggregate_line_name_line_start_inline: li
 line_start_single_quoted_inline: single_quoted | bracketed_single_quoted_inline
 # line(single_quoted, line_name, for_line(single_quoted), on_line(single_quoted)), inline
 line_single_quoted_line_name_for_line_on_line_inline: range_single_quoted_record_bare_aggregate_match_expression_inline | if_line_single_quoted_on_line_inline | _line_single_quoted_line_name_for_line_on_line_inline_1 _line_single_quoted_name_for_line_on_line_inline_2
-_line_single_quoted_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_single_quoted_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue" | for_line_single_quoted_inline
+_line_single_quoted_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_single_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue" | for_line_single_quoted_inline
 # range(single_quoted, record(single_quoted), bare_aggregate(single_quoted), unary(single_quoted, record(single_quoted), bare_aggregate(single_quoted))), inline
 range_single_quoted_record_bare_aggregate_unary_inline: or_single_quoted_record_bare_aggregate_unary_inline _range_single_quoted_record_bare_aggregate_operand_inline_1
 # after_int(single_quoted, NOTHING, NOTHING), inline
@@ -2157,7 +2158,7 @@ _maybe_block_quoted_in_hole_inline_1: (_hole_1 lines_quoted_in_hole_inline)?
 # first_line(quoted_in_hole, NOTHING), inline
 first_line_quoted_in_hole_nothing_inline: function_quoted_in_hole_record_bare_aggregate_inline | range_quoted_in_hole_record_bare_aggregate_operand_inline | line_quoted_in_hole_name_for_line_nothing_inline
 # line(quoted_in_hole, name, for_line(quoted_in_hole), NOTHING), inline
-line_quoted_in_hole_name_for_line_nothing_inline: range_quoted_in_hole_record_bare_aggregate_match_expression_inline | if_line_quoted_in_hole_nothing_inline | NAME _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "return" LINE_SPACE full_quoted_in_hole_inline | "while" _if_expression_quoted_in_hole_inline_1 _hole_1 maybe_block_quoted_in_hole_inline | "break" | "continue" | for_line_quoted_in_hole_inline
+line_quoted_in_hole_name_for_line_nothing_inline: range_quoted_in_hole_record_bare_aggregate_match_expression_inline | if_line_quoted_in_hole_nothing_inline | NAME _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "return" LINE_SPACE full_quoted_in_hole_inline | "while" _if_expression_quoted_in_hole_inline_1 _hole_1 maybe_block_quoted_in_hole_inline | "break" | "continue" | for_line_quoted_in_hole_inline
 # range(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole), match_expression(quoted_in_hole)), inline
 range_quoted_in_hole_record_bare_aggregate_match_expression_inline: or_quoted_in_hole_record_bare_aggregate_match_expression_inline _range_quoted_in_hole_record_bare_aggregate_operand_inline_1
 # or(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole), match_expression(quoted_in_hole)), inline
@@ -2249,7 +2250,7 @@ record_field_quoted_in_hole_inline: NAME _hole_1 ":" _hole_1 full_quoted_in_hole
 bare_aggregate_quoted_in_hole_inline: AGGREGATE_NAME _range_text_record_bare_aggregate_operand_1 arguments_quoted_in_hole_inline
 # line(quoted_in_hole, name, for_line(quoted_in_hole), on_line(quoted_in_hole)), inline
 line_quoted_in_hole_name_for_line_on_line_inline: range_quoted_in_hole_record_bare_aggregate_match_expression_inline | if_line_quoted_in_hole_on_line_inline | _line_quoted_in_hole_name_for_line_on_line_inline_1 _line_quoted_in_hole_name_for_line_on_line_inline_2
-_line_quoted_in_hole_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "return" LINE_SPACE full_quoted_in_hole_inline | "while" _if_expression_quoted_in_hole_inline_1 _hole_1 maybe_block_quoted_in_hole_inline | "break" | "continue" | for_line_quoted_in_hole_inline
+_line_quoted_in_hole_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "return" LINE_SPACE full_quoted_in_hole_inline | "while" _if_expression_quoted_in_hole_inline_1 _hole_1 maybe_block_quoted_in_hole_inline | "break" | "continue" | for_line_quoted_in_hole_inline
 _line_quoted_in_hole_name_for_line_on_line_inline_2: (LINE_SPACE on_line_quoted_in_hole_inline)?
 # if_line(quoted_in_hole, on_line(quoted_in_hole)), inline
 if_line_quoted_in_hole_on_line_inline: "if" _if_expression_quoted_in_hole_inline_1 _hole_1 maybe_block_quoted_in_hole_inline _if_line_quoted_in_hole_on_line_inline_2
@@ -2285,7 +2286,7 @@ leading_quoted_in_hole_record_bare_aggregate_line_name_on_line_nothing_inline: "
 leading_atom_quoted_in_hole_record_bare_aggregate_line_name_on_line_nothing_inline: literal_quoted_in_hole_record_bare_aggregate_inline | record_quoted_in_hole_inline | LINE_NAME_ON_LINE | "history" | "presence" | call_quoted_in_hole_inline | bare_aggregate_quoted_in_hole_inline | aggregate_quoted_in_hole_inline
 # line(quoted_in_hole, line_name_on_line, NOTHING, on_line(quoted_in_hole)), inline
 line_quoted_in_hole_line_name_on_line_nothing_on_line_inline: range_quoted_in_hole_record_bare_aggregate_match_expression_inline | if_line_quoted_in_hole_on_line_inline | _line_quoted_in_hole_line_name_on_line_nothing_on_line_inline_1 _line_quoted_in_hole_name_for_line_on_line_inline_2
-_line_quoted_in_hole_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "return" LINE_SPACE full_quoted_in_hole_inline | "while" _if_expression_quoted_in_hole_inline_1 _hole_1 maybe_block_quoted_in_hole_inline | "break" | "continue"
+_line_quoted_in_hole_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "return" LINE_SPACE full_quoted_in_hole_inline | "while" _if_expression_quoted_in_hole_inline_1 _hole_1 maybe_block_quoted_in_hole_inline | "break" | "continue"
 # next_line(quoted_in_hole), inline
 next_line_quoted_in_hole_inline: _next_line_hole_text_inline_1 _hole_1 after_given_quoted_in_hole_record_bare_aggregate_inline | starting_quoted_in_hole_record_bare_aggregate_line_name_line_start_inline | line_quoted_in_hole_line_name_for_line_on_line_inline
 # starting(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole), line_name, line_start(quoted_in_hole)), inline
@@ -2318,7 +2319,7 @@ leading_atom_quoted_in_hole_record_bare_aggregate_line_name_line_start_inline: l
 line_start_quoted_in_hole_inline: QUOTED_IN_HOLE | bracketed_quoted_in_hole_inline
 # line(quoted_in_hole, line_name, for_line(quoted_in_hole), on_line(quoted_in_hole)), inline
 line_quoted_in_hole_line_name_for_line_on_line_inline: range_quoted_in_hole_record_bare_aggregate_match_expression_inline | if_line_quoted_in_hole_on_line_inline | _line_quoted_in_hole_line_name_for_line_on_line_inline_1 _line_quoted_in_hole_name_for_line_on_line_inline_2
-_line_quoted_in_hole_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "return" LINE_SPACE full_quoted_in_hole_inline | "while" _if_expression_quoted_in_hole_inline_1 _hole_1 maybe_block_quoted_in_hole_inline | "break" | "continue" | for_line_quoted_in_hole_inline
+_line_quoted_in_hole_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_quoted_in_hole_inline | "return" LINE_SPACE full_quoted_in_hole_inline | "while" _if_expression_quoted_in_hole_inline_1 _hole_1 maybe_block_quoted_in_hole_inline | "break" | "continue" | for_line_quoted_in_hole_inline
 # range(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole), unary(quoted_in_hole, record(quoted_in_hole), bare_aggregate(quoted_in_hole))), inline
 range_quoted_in_hole_record_bare_aggregate_unary_inline: or_quoted_in_hole_record_bare_aggregate_unary_inline _range_quoted_in_hole_record_bare_aggregate_operand_inline_1
 # value_case(double_quoted), inline
@@ -2329,7 +2330,7 @@ _maybe_block_double_quoted_inline_1: (_hole_1 lines_double_quoted_inline)?
 # first_line(double_quoted, NOTHING), inline
 first_line_double_quoted_nothing_inline: function_double_quoted_record_bare_aggregate_inline | range_double_quoted_record_bare_aggregate_operand_inline | line_double_quoted_name_for_line_nothing_inline
 # line(double_quoted, name, for_line(double_quoted), NOTHING), inline
-line_double_quoted_name_for_line_nothing_inline: range_double_quoted_record_bare_aggregate_match_expression_inline | if_line_double_quoted_nothing_inline | NAME _hole_1 "=" _hole_1 full_double_quoted_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue" | for_line_double_quoted_inline
+line_double_quoted_name_for_line_nothing_inline: range_double_quoted_record_bare_aggregate_match_expression_inline | if_line_double_quoted_nothing_inline | NAME _hole_1 "=" _hole_1 full_double_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue" | for_line_double_quoted_inline
 # range(double_quoted, record(double_quoted), bare_aggregate(double_quoted), match_expression(double_quoted)), inline
 range_double_quoted_record_bare_aggregate_match_expression_inline: or_double_quoted_record_bare_aggregate_match_expression_inline _range_double_quoted_record_bare_aggregate_operand_inline_1
 # or(double_quoted, record(double_quoted), bare_aggregate(double_quoted), match_expression(double_quoted)), inline
@@ -2434,7 +2435,7 @@ _bracketed_double_quoted_inline_3: (_hole_1 _bracketed_double_quoted_inline_2)?
 entry_double_quoted_inline: full_double_quoted_inline _hole_1 ":" _hole_1 full_double_quoted_inline
 # line(double_quoted, name, for_line(double_quoted), on_line(double_quoted)), inline
 line_double_quoted_name_for_line_on_line_inline: range_double_quoted_record_bare_aggregate_match_expression_inline | if_line_double_quoted_on_line_inline | _line_double_quoted_name_for_line_on_line_inline_1 _line_double_quoted_name_for_line_on_line_inline_2
-_line_double_quoted_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_double_quoted_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue" | for_line_double_quoted_inline
+_line_double_quoted_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_double_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue" | for_line_double_quoted_inline
 _line_double_quoted_name_for_line_on_line_inline_2: (LINE_SPACE on_line_double_quoted_inline)?
 # if_line(double_quoted, on_line(double_quoted)), inline
 if_line_double_quoted_on_line_inline: "if" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline _if_line_double_quoted_on_line_inline_2
@@ -2470,7 +2471,7 @@ leading_double_quoted_record_bare_aggregate_line_name_on_line_nothing_inline: "n
 leading_atom_double_quoted_record_bare_aggregate_line_name_on_line_nothing_inline: literal_double_quoted_record_bare_aggregate_inline | record_double_quoted_inline | LINE_NAME_ON_LINE | "history" | "presence" | call_double_quoted_inline | bare_aggregate_double_quoted_inline | aggregate_double_quoted_inline
 # line(double_quoted, line_name_on_line, NOTHING, on_line(double_quoted)), inline
 line_double_quoted_line_name_on_line_nothing_on_line_inline: range_double_quoted_record_bare_aggregate_match_expression_inline | if_line_double_quoted_on_line_inline | _line_double_quoted_line_name_on_line_nothing_on_line_inline_1 _line_double_quoted_name_for_line_on_line_inline_2
-_line_double_quoted_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_double_quoted_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue"
+_line_double_quoted_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_double_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue"
 # next_line(double_quoted), inline
 next_line_double_quoted_inline: _next_line_hole_text_inline_1 _hole_1 after_given_double_quoted_record_bare_aggregate_inline | starting_double_quoted_record_bare_aggregate_line_name_line_start_inline | line_double_quoted_line_name_for_line_on_line_inline
 # starting(double_quoted, record(double_quoted), bare_aggregate(double_quoted), line_name, line_start(double_quoted)), inline
@@ -2503,7 +2504,7 @@ leading_atom_double_quoted_record_bare_aggregate_line_name_line_start_inline: li
 line_start_double_quoted_inline: double_quoted | bracketed_double_quoted_inline
 # line(double_quoted, line_name, for_line(double_quoted), on_line(double_quoted)), inline
 line_double_quoted_line_name_for_line_on_line_inline: range_double_quoted_record_bare_aggregate_match_expression_inline | if_line_double_quoted_on_line_inline | _line_double_quoted_line_name_for_line_on_line_inline_1 _line_double_quoted_name_for_line_on_line_inline_2
-_line_double_quoted_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_double_quoted_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue" | for_line_double_quoted_inline
+_line_double_quoted_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_double_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue" | for_line_double_quoted_inline
 # range(double_quoted, record(double_quoted), bare_aggregate(double_quoted), unary(double_quoted, record(double_quoted), bare_aggregate(double_quoted))), inline
 range_double_quoted_record_bare_aggregate_unary_inline: or_double_quoted_record_bare_aggregate_unary_inline _range_double_quoted_record_bare_aggregate_operand_inline_1
 # after_int(double_quoted, NOTHING, NOTHING), inline
@@ -2792,7 +2793,7 @@ _maybe_block_view_text_inline_1: (_hole_1 lines_view_text_inline)?
 # first_line(view_text, NOTHING), inline
 first_line_view_text_nothing_inline: function_view_text_record_bare_aggregate_inline | range_view_text_record_bare_aggregate_operand_inline | line_view_text_name_for_line_nothing_inline
 # line(view_text, name, for_line(view_text), NOTHING), inline
-line_view_text_name_for_line_nothing_inline: range_view_text_record_bare_aggregate_match_expression_inline | if_line_view_text_nothing_inline | NAME _hole_1 "=" _hole_1 full_view_text_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue" | for_line_view_text_inline
+line_view_text_name_for_line_nothing_inline: range_view_text_record_bare_aggregate_match_expression_inline | if_line_view_text_nothing_inline | NAME _hole_1 "=" _hole_1 full_view_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_view_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue" | for_line_view_text_inline
 # range(view_text, record(view_text), bare_aggregate(view_text), match_expression(view_text)), inline
 range_view_text_record_bare_aggregate_match_expression_inline: or_view_text_record_bare_aggregate_match_expression_inline _range_view_text_record_bare_aggregate_operand_inline_1
 # or(view_text, record(view_text), bare_aggregate(view_text), match_expression(view_text)), inline
@@ -2884,7 +2885,7 @@ record_field_view_text_inline: NAME _hole_1 ":" _hole_1 full_view_text_inline
 bare_aggregate_view_text_inline: AGGREGATE_NAME _range_text_record_bare_aggregate_operand_1 arguments_view_text_inline
 # line(view_text, name, for_line(view_text), on_line(view_text)), inline
 line_view_text_name_for_line_on_line_inline: range_view_text_record_bare_aggregate_match_expression_inline | if_line_view_text_on_line_inline | _line_view_text_name_for_line_on_line_inline_1 _line_view_text_name_for_line_on_line_inline_2
-_line_view_text_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_view_text_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue" | for_line_view_text_inline
+_line_view_text_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_view_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_view_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue" | for_line_view_text_inline
 _line_view_text_name_for_line_on_line_inline_2: (LINE_SPACE on_line_view_text_inline)?
 # if_line(view_text, on_line(view_text)), inline
 if_line_view_text_on_line_inline: "if" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline _if_line_view_text_on_line_inline_2
@@ -2920,7 +2921,7 @@ leading_view_text_record_bare_aggregate_line_name_on_line_nothing_inline: "not" 
 leading_atom_view_text_record_bare_aggregate_line_name_on_line_nothing_inline: literal_view_text_record_bare_aggregate_inline | record_view_text_inline | LINE_NAME_ON_LINE | "history" | "presence" | call_view_text_inline | bare_aggregate_view_text_inline | aggregate_view_text_inline
 # line(view_text, line_name_on_line, NOTHING, on_line(view_text)), inline
 line_view_text_line_name_on_line_nothing_on_line_inline: range_view_text_record_bare_aggregate_match_expression_inline | if_line_view_text_on_line_inline | _line_view_text_line_name_on_line_nothing_on_line_inline_1 _line_view_text_name_for_line_on_line_inline_2
-_line_view_text_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_view_text_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue"
+_line_view_text_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_view_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_view_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue"
 # next_line(view_text), inline
 next_line_view_text_inline: _next_line_hole_text_inline_1 _hole_1 after_given_view_text_record_bare_aggregate_inline | starting_view_text_record_bare_aggregate_line_name_line_start_inline | line_view_text_line_name_for_line_on_line_inline
 # starting(view_text, record(view_text), bare_aggregate(view_text), line_name, line_start(view_text)), inline
@@ -2953,7 +2954,7 @@ leading_atom_view_text_record_bare_aggregate_line_name_line_start_inline: line_s
 line_start_view_text_inline: view_text | bracketed_view_text_inline
 # line(view_text, line_name, for_line(view_text), on_line(view_text)), inline
 line_view_text_line_name_for_line_on_line_inline: range_view_text_record_bare_aggregate_match_expression_inline | if_line_view_text_on_line_inline | _line_view_text_line_name_for_line_on_line_inline_1 _line_view_text_name_for_line_on_line_inline_2
-_line_view_text_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_view_text_inline | "let" _line_hole_text_name_for_line_nothing_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue" | for_line_view_text_inline
+_line_view_text_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_view_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_view_text_inline | "var" INLINE_SPACE NAME _after_given_hole_text_record_bare_aggregate_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue" | for_line_view_text_inline
 # range(view_text, record(view_text), bare_aggregate(view_text), unary(view_text, record(view_text), bare_aggregate(view_text))), inline
 range_view_text_record_bare_aggregate_unary_inline: or_view_text_record_bare_aggregate_unary_inline _range_view_text_record_bare_aggregate_operand_inline_1
 slot: "<slot" _slot_2 _setup_1 _slot_3
@@ -3050,7 +3051,7 @@ _screen_setup_1: (MARKUP_SPACE "home")?
 _screen_setup_2: (screen_items _module_2)?
 screen_items: screen_item _screen_items_1
 _screen_items_1: (NEW_LINE screen_item)*
-screen_item: setup_item | "params" _module_2 parameters | "outside" SPACE "tenant" | "allow" SPACE value | was | "local" SPACE NAME _module_2 "=" _module_2 value | "presence" SPACE NAME _module_2 "=" _module_2 value _screen_item_1
+screen_item: setup_item | "params" _module_2 parameters | "outside" SPACE "tenant" | "allow" SPACE value | was | "local" SPACE NAME _shared_1 _module_2 "=" _module_2 value | "presence" SPACE NAME _shared_1 _module_2 "=" _module_2 value _screen_item_1
 _screen_item_1: (SPACE "across")?
 # template(NOTHING)
 template_nothing: "<template" _setup_1 ">" _view_1 element_nothing_attributes _view_1 "</template" _setup_1 ">"

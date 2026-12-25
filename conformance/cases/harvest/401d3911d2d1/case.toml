@@ -6,11 +6,11 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- pay()\n  allowed when: state is Held\n  run by: a window or skelpy call\n  changes: state\n- put(id: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n- take(id: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: seen\n\nState\n- state: Held\n  changed by: pay\n  shown on: Page\n- orders: a list\n  changed by: put\n  shown on: no screen\n- seen: Int\n  changed by: take\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n\nScreens\n- Page, open to: anyone\n  shows: state\n\nGuarantees\n- Order.id reaches no window and no other effect\n- state reaches the windows of Page, and no other\n- seen reaches no window\n"
+stdout = "Effects\n- pay()\n  allowed when: state is Held\n  run by: a window or skelpy call\n  changes: state\n- put(id: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n- take(id: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: seen\n\nState\n- state: OrderState\n  changed by: pay\n  shown on: Page\n- orders: List[Order]\n  changed by: put\n  shown on: no screen\n- seen: Int\n  changed by: take\n  shown on: no screen\n\nEnums\n- OrderState: Held, Paid\n\nWho sees each field\n- Order.id: no window sees it\n\nScreens\n- Page, open to: anyone\n  shows: state\n\nGuarantees\n- Order.id reaches no window and no other effect\n- state reaches the windows of Page, and no other\n- seen reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- state: on the server, of kind Held; the window receives it whole, kept current, changed by pay\n\nCalls\n- nothing\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- state: on the server, of kind OrderState; the window receives it whole, kept current, changed by pay\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]
@@ -22,4 +22,4 @@ stdout = "orders: group orders; effect take keeps it with seen\nseen: group orde
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"

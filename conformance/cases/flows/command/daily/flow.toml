@@ -1,7 +1,0 @@
-about = "a job at a time of day runs once a day at that hour of its zone, through the changes of the clocks, the same on every system"
-
-[[step]]
-run = ["test", "app.sky"]
-
-[[step]]
-run = ["test", "app.sky", "--simulate", "--runs", "20"]

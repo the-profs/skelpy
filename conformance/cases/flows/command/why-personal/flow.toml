@@ -1,8 +1,0 @@
-about = "why with a screen says that a person's value reaches only the window of the person it is of, and every other window receives it sealed"
-from = "examples/bistro"
-
-[[step]]
-run = ["why", ".", "Home", "b.note"]
-
-[[step]]
-run = ["why", ".", "Home", "tonight"]

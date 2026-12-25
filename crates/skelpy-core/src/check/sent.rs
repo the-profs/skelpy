@@ -9,6 +9,7 @@ use super::personal::personal_of;
 use super::program::Program;
 use super::pure::{comes_back, rounds};
 use super::through::{Adds, Reads, Through, leaving, picks, read};
+use super::types::TyKind;
 use super::walk::children;
 use super::whose::shown;
 use crate::errors::{Result, Span, fail_help};
@@ -191,6 +192,16 @@ type Names = Tree<String, Made>;
 // What each parameter is given, where a pure or an effect is called.
 type Given = HashMap<String, Made>;
 
+// What to write where an effect takes a value that is a person's.
+fn said_whose(effect: &str, param: &str, kind: &str) -> String {
+    if kind == "Id" {
+        return format!(
+            "an Id says whose a value is, and is no one's value itself: write {param} in a field, and take it in a parameter, that is not personal"
+        );
+    }
+    format!("say whose it is where {effect} takes it: {effect}(who: Id, personal {param} of who: {kind})")
+}
+
 /// What each effect of a program sends, read once for every call of it.
 pub(super) struct Sent<'a> {
     prog: &'a Program,
@@ -269,9 +280,7 @@ impl<'a> Sent<'a> {
                     fail_help(
                         span,
                         format!("{written}, and goes to {callee} in a message, which the log keeps as it is"),
-                        format!(
-                            "say whose it is where {callee} takes it: {callee}(who: Id, personal {param} of who: {kind})"
-                        ),
+                        said_whose(callee, param, &kind),
                     )
                 }
                 Kept::Key => fail_help(
@@ -313,11 +322,7 @@ impl<'a> Sent<'a> {
                                 "{name} writes {} as a person's, and takes it in a message, which the log keeps as it is",
                                 param.name
                             ),
-                            format!(
-                                "say whose it is where {name} takes it: {name}(who: Id, personal {} of who: {})",
-                                param.name,
-                                show_type(&param.ty)
-                            ),
+                            said_whose(name, &param.name, &show_type(&param.ty)),
                         );
                     }
                 }
@@ -381,7 +386,7 @@ impl<'a> Sent<'a> {
             }
         }
         match &stmt.kind {
-            StmtKind::Let { name, expr } => {
+            StmtKind::Let { name, expr, .. } => {
                 let made = match &expr.kind {
                     ExprKind::Call { name, args, .. } if self.prog.effects.contains(name) => {
                         self.call(name, args, &stmt.span, names, does)
@@ -549,6 +554,10 @@ impl<'a> Sent<'a> {
             }
             ExprKind::Index { a, i } => {
                 let (of, at) = (self.made(a, names).part(ITEM), self.made(i, names));
+                // A row that an Id finds is what the program keeps of it, and not the Id, which the log says anyway.
+                if self.prog.types.get(&i.id).is_some_and(|key| key.kind == TyKind::Id) {
+                    return of;
+                }
                 if at == Made::default() { of } else { Made::of([of, at]) }
             }
             ExprKind::Record { name, fields } => {

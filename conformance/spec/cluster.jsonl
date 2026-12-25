@@ -334,6 +334,12 @@
 {"file":"flows/command/move-interfaces/app.sky","test":"the total","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"7ace700b1d24910a021d7625"}
 {"file":"flows/command/move-interfaces/app.sky","test":"the total","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"0f2e00ebdd0d2b9256e52228"}
 {"file":"flows/command/move-interfaces/app.sky","test":"the total","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"77601d213f397e43fb6eea6e"}
+{"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":2,"seed":1,"broken":null,"steps":15,"trace":"c95d0b98c2d16e00bf129db8"}
+{"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"e6d3c1bce83b0a6a79e32ad1"}
+{"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":2,"seed":3,"broken":null,"steps":11,"trace":"5bcb561ae3c13d4a3aeacc83"}
+{"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":1,"broken":null,"steps":19,"trace":"fd3810a3ec69d82bc20ffb89"}
+{"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"3799b20ef4f8c6686b8cb44d"}
+{"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"652a34185d89b9bb082c8fc0"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"cf46f42e84433f00355af736"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"153a685e7ea2bab49abc1542"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"153a685e7ea2bab49abc1542"}
@@ -532,6 +538,12 @@
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":3,"seed":1,"broken":"expected found == 2 at seq 1","steps":23,"trace":"7b33dea2691ed79ecaeddafc"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":3,"seed":2,"broken":"expected found == 2 at seq 5","steps":26,"trace":"2237a49374c588df629af9b4"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":3,"seed":3,"broken":"expected found == 2 at seq 2","steps":32,"trace":"2089e284489efa6872e8db8f"}
+{"file":"flows/command/whole/app.sky","test":"an amount leaves one account and is in the other","nodes":2,"seed":1,"broken":null,"steps":40,"trace":"f6ff86b5be8a62da27b2f8ae"}
+{"file":"flows/command/whole/app.sky","test":"an amount leaves one account and is in the other","nodes":2,"seed":2,"broken":null,"steps":30,"trace":"6a03e7282d643936218ac973"}
+{"file":"flows/command/whole/app.sky","test":"an amount leaves one account and is in the other","nodes":2,"seed":3,"broken":null,"steps":27,"trace":"5616aa08f23906a0fa63941d"}
+{"file":"flows/command/whole/app.sky","test":"an amount leaves one account and is in the other","nodes":3,"seed":1,"broken":null,"steps":41,"trace":"a3b6d7ea14d7537c06df5dd6"}
+{"file":"flows/command/whole/app.sky","test":"an amount leaves one account and is in the other","nodes":3,"seed":2,"broken":null,"steps":41,"trace":"2b57ba85d97620e4213d2ab0"}
+{"file":"flows/command/whole/app.sky","test":"an amount leaves one account and is in the other","nodes":3,"seed":3,"broken":null,"steps":36,"trace":"797464ff3507f25955662201"}
 {"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"dcb56404f55983cf1a59d513"}
 {"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"2d24bad6b2fb06045fc873ac"}
 {"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"6b84500828e1d99ecffa1750"}

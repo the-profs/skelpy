@@ -2,30 +2,30 @@ about = "test --simulate finds the seed that breaks a rule the plain tests pass,
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"
 
 [[step]]
 run = ["test","app.sky","--simulate","--runs","1000"]
 timeout = 300
 exit = 1
-stdout = "1 tests in 1 program, 1 failed\n"
+stdout = "1 test in 1 program, 1 failed\n"
 stderr = "app.sky: \"a person claims and releases\" breaks with seed 1: invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold, after delivering give_back\n  the last steps:\n    the clock moves on 867 ms\n    line 89\n    the server stops and starts again from its log\n    the clock moves on 261 ms\n    line 90\n    line 91\n    the clock moves on 29 ms\n    line 92\n    deliver give_back (give_back|d:a46d5bc7eda235edc8e7cc221d1106f3)\n  replay it: skelpy test app.sky --simulate --seed 1\n"
 
 [[step]]
 run = ["test","app.sky","--simulate","--seed","1"]
 exit = 1
-stdout = "1 tests in 1 program, 1 failed\n"
+stdout = "1 test in 1 program, 1 failed\n"
 stderr = "app.sky: \"a person claims and releases\" breaks with seed 1: invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold, after delivering give_back\n  the clock moves on 867 ms\n  line 89\n  the server stops and starts again from its log\n  the clock moves on 261 ms\n  line 90\n  line 91\n  the clock moves on 29 ms\n  line 92\n  deliver give_back (give_back|d:a46d5bc7eda235edc8e7cc221d1106f3)\n"
 
 [[step]]
 run = ["test","app.sky","--simulate","--nodes","3","--runs","20"]
 timeout = 300
 exit = 1
-stdout = "1 tests in 1 program, 1 failed\n"
+stdout = "1 test in 1 program, 1 failed\n"
 stderr = "app.sky: \"a person claims and releases\" breaks with seed 1: invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93\n  the last steps:\n    copy a to b: 1\n    line 91 at node a\n    line 92 at node a\n    deliver take (take|d:94ef2bdb431a113126ba044fa0493d96) at a: done\n    copy a to c: 4\n    deliver what a sent itself: 2\n    copy c to a: 0\n    copy b to c: 0\n    copy a to b: 6\n    copy c to b: 0\n    copy b to a: 0\n    copy a to c: 6\n  replay it: skelpy test app.sky --simulate --nodes 3 --seed 1\n"
 
 [[step]]
 run = ["test","app.sky","--simulate","--nodes","2","--seed","3"]
 exit = 1
-stdout = "1 tests in 1 program, 1 failed\n"
+stdout = "1 test in 1 program, 1 failed\n"
 stderr = "app.sky: \"a person claims and releases\" breaks with seed 3: invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93\n  copy a to b: 0\n  lose the copy of b to a\n  copy b to a: 0\n  line 89 at node b\n  copy b to a: up to date\n  line 90 at node a\n  copy a to b: 1\n  line 91 at node b\n  restart a\n  copy a to b: 1\n  copy b to a: 1\n  line 92 at node b\n  copy b to a: 2\n  deliver give_back (give_back|d:170d018e50afd810de1c35064f27f258) from b to a: done\n  deliver take (take|d:14a115faf5d79055fc7b44db08edbbcb) from b to a: done\n  deliver hold (hold|d:a22141c6c9215d8ab09df482cfbbc304) from a to b: done\n  deliver give_back (else|hold|d:a22141c6c9215d8ab09df482cfbbc304) from b to a: done\n  copy a to b: 5\n  copy b to a: 6\n"

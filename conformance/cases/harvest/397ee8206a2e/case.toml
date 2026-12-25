@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- add(product: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: carts (a row)\n  reads a copy that may be old: catalog[product]\n\nState\n- products: List[Product]\n  changed by: nothing\n  shown on: no screen\n- catalog: a list\n  changed by: nothing\n  shown on: no screen\n- carts: List[Cart]\n  changed by: add\n  shown on: no screen\n\nWho sees each field\n- Product.id: no window sees it\n- Product.price: no window sees it\n- Cart.id: no window sees it\n- Cart.total: no window sees it\n\nScreens\n\nGuarantees\n- Product.id reaches no window and no other effect\n- Product.price reaches no window and no other effect\n- Cart.id reaches no window and no other effect\n- Cart.total reaches no window and no other effect\n"
+stdout = "Effects\n- add(product: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: carts (a row)\n  reads a copy that may be old: catalog[product]\n\nState\n- products: List[Product]\n  changed by: nothing\n  shown on: no screen\n- catalog: List[Product]\n  changed by: nothing\n  shown on: no screen\n- carts: List[Cart]\n  changed by: add\n  shown on: no screen\n\nWho sees each field\n- Product.id: no window sees it\n- Product.price: no window sees it\n- Cart.id: no window sees it\n- Cart.total: no window sees it\n\nScreens\n\nGuarantees\n- Product.id reaches no window and no other effect\n- Product.price reaches no window and no other effect\n- Cart.id reaches no window and no other effect\n- Cart.total reaches no window and no other effect\n"
 
 [[step]]
 run = ["surface","app.sky"]

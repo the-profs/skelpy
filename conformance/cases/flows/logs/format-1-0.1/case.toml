@@ -14,7 +14,7 @@ stdout = "{\n  \"person\": \"00000000000000000000000001000000\",\n  \"forgotten\
 
 [[step]]
 run = ["check","app.sky","--log","app.sky.log"]
-stdout = "app.sky: ok (0 screens, 2 effects)\napp.sky.log: the program reads it whole (6 events)\napp.sky.log: 2 events of an earlier version hold what a call was given as it was, where forget cannot clear it: the server that opens it next seals them, and a copy made before is to be made again\n"
+stdout = "app.sky: ok (0 screens, 2 effects)\napp.sky.log: the program reads it whole (6 events)\nnote: app.sky.log: 2 events of an earlier version hold what a call was given as it was, where forget cannot clear it: the server that opens it next seals them, and a copy made before is to be made again\n"
 
 [[step]]
 run = ["call","bump","app.sky"]

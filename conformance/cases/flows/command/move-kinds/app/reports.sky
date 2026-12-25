@@ -1,0 +1,7 @@
+import limits
+import orders
+import orders { is_done }
+
+export pure paid() -> Int {
+  min(limits.most(), count(orders.orders) { order in is_done(order.state) })
+}

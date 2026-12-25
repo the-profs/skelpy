@@ -4,7 +4,7 @@
 use super::rows::{answer_value, json_form};
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::{Param, SType};
-use skelpy_core::syntax::show::show_type;
+use skelpy_core::syntax::show::{show_type, written_name};
 use skelpy_core::value::number::Number;
 use skelpy_core::value::{Currency, Value};
 use std::sync::Arc;
@@ -30,7 +30,9 @@ pub fn words_args(prog: &Program, effect: &str, all: &[Param], words: &[String])
     if words.len() != params.len() {
         return Err(format!("{effect} takes {} arguments, {} given", params.len(), words.len()));
     }
-    params.iter().zip(words).map(|(param, word)| word_value(prog, effect, &param.name, &param.ty, word)).collect()
+    (params.iter().zip(words))
+        .map(|(param, word)| word_value(prog, effect, written_name(&param.name), &param.ty, word))
+        .collect()
 }
 
 fn word_value(prog: &Program, effect: &str, name: &str, ty: &SType, word: &str) -> Result<Value, String> {

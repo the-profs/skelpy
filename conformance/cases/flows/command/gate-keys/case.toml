@@ -2,11 +2,11 @@ about = "a gate keeps the keys of the messages it took thirty days, or as long a
 
 [[step]]
 run = ["test", "app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"
 
 [[step]]
 run = ["test", "app.sky", "--simulate", "--runs", "50"]
-stdout = "app.sky: \"a key is kept thirty days, unless its gate says\" holds in 50 runs\n1 tests in 1 program\n"
+stdout = "app.sky: \"a key is kept thirty days, unless its gate says\" holds in 50 runs\n1 test in 1 program\n"
 
 [[step]]
 run = ["check", "short.sky"]
@@ -20,4 +20,4 @@ stderr = "error: gate bank keeps its keys a year at most, as a server holds each
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- paid(id: Id)\n  allowed when: caller == stripe or caller == bank\n  run by: gate bank; gate stripe\n  changes: settled\n\nState\n- settled: Int\n  changed by: paid\n  shown on: no screen\n\nScreens\n\nGates\n- stripe: a message signed with stripe_key, key event, kept for 30.days, runs paid\n- bank: a message signed with bank_key, key transfer, kept for 90.days, runs paid\n\nGuarantees\n- settled reaches no window\n- secret stripe_key reaches no window and no log\n- secret bank_key reaches no window and no log\n"
+stdout = "Effects\n- paid(id: Id)\n  allowed when: caller == stripe or caller == bank\n  run by: gate bank; gate stripe\n  changes: settled\n\nState\n- settled: Int\n  changed by: paid\n  shown on: no screen\n\nScreens\n\nGates\n- stripe: a message signed with stripe_key, key event, kept for 30.days, runs paid\n- bank: a message signed with bank_key, key transfer, kept for 90.days, runs paid\n\nGuarantees\n- secret stripe_key reaches no window and no log\n- secret bank_key reaches no window and no log\n- settled reaches no window\n"

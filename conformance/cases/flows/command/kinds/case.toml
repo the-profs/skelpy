@@ -21,4 +21,4 @@ stdout = "app.sky: ok (0 screens, 2 effects)\n"
 
 [[step]]
 run = ["test", "app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"

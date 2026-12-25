@@ -28,7 +28,7 @@ effect buy() {
 }
 ```
 
-A name of another module is reached through it, `orders.place`, and must be exported there: see `private`.
+A name of another module is reached through it, `orders.place`, and must be exported there: see `private`. What `locks` names is a `shared`, and so is what a flow or a relation is of.
 
 A kind has the methods of [the library](reference.md#forms) and no others, and the mistake lists them, and says the kind that has the one asked for: a `Time` has no `hour()`, since an hour is of a zone, `now.in_zone("Europe/Rome").hour()`. A kind is asked only what it has, `Date.of(...)` and `Date.parse(...)`, and its name alone is not a value. The units of a length of time are `ms`, `s`, `min`, `hour`, `hours`, `day`, `days`, `year`, and `years`.
 
@@ -250,6 +250,44 @@ shared booked: Map[(Id, Date), Int] = [:]
 shared prices = ["tea": 300, "cocoa": 400]
 ```
 
+## name-taken
+
+A name says one thing wherever it can be seen. A parameter, a row of a `for`, or a name of a flow, that is spelled as something seen from there would hide it, and a rule read from names, who may call an effect or which rows a flow keeps, would say something else than it looks to. In a flow, a parameter named as a field of its rows would make `where status == status` true of every row. A `let` may take the place of a local before it, `let total = total + 1`, and of nothing else.
+
+```sky wrong
+record Job {
+  id: Id
+  status: Text
+}
+
+shared jobs: List[Job] = []
+
+view JobRow(Job) {
+  allow anyone
+  id
+  status
+}
+
+flow by_status(jobs, status: Text) as JobRow where status == status
+```
+
+```sky
+record Job {
+  id: Id
+  status: Text
+}
+
+shared jobs: List[Job] = []
+
+view JobRow(Job) {
+  allow anyone
+  id
+  status
+}
+
+flow by_status(jobs, wanted: Text) as JobRow where status == wanted
+```
+
 ## kind-unknown
 
 A value whose kind nothing says. Every kind is known before the program runs: a shared value takes its kind from its start and from what its effects and tests write into it, `shared totals = []` from `totals <- [5 eur]`, and `orders = []` from `orders[id] <- Order { ... }`. A collection that nothing writes says its kind, `shared items: List[Item] = []`; a kind written in the program says what it holds, `List[Item]` and not `List`, `Map[Text, Int]` and not `Map[Text]`; and a query names the kind of its rows, `db.query[Row]("select ...")`, since what it gives is whatever the SQL selects, and its rows are checked against it. When the compiler knows the kind, `check --fix` writes it: the result of an effect or a pure as its body gives it, `List[Int]` for `List` and `Option[List[Int]]` for `Option[List]`, and the record of a query whose fields are the columns it selects.
@@ -461,7 +499,7 @@ shared orders: List[Order] = []
 
 ## row-key
 
-A collection is read and written by the id of a row, and a row is a record with an `id`. A list of anything else is read by a position, and a shared one never, since a position moves when someone else writes it. So a value kept by an `Id` is a field of a record. A table that stays small may be a map instead, `shared seen: Map[Id, Time] = [:]`, which is one value, written whole: `seen <- seen.with(caller, now)`.
+A collection is read and written by the id of a row, and a row is a record with an `id`. A list that is not shared is read by a position too, `steps[0]`, and a shared one never, since a position moves when someone else writes it. So a value kept by an `Id` is a field of a record. A table that stays small may be a map instead, `shared seen: Map[Id, Time] = [:]`, which is one value, written whole: `seen <- seen.with(caller, now)`.
 
 ```sky wrong
 shared seen = []
@@ -491,6 +529,8 @@ effect visit() {
 A row read by its id may not be there, `orders[id]`, and so may a field of it: the value is an `Option`. It is tested with `is some` before it is used, and `is some(found)` names what is there. `orders[id].total.default(0)` gives another value in its place, `match` says what to do in each case, and `?` ends a pure that gives an `Option` too ([question-mark](#question-mark)).
 
 A condition does not take an `Option` either, `allow admins[caller]` of a `Map[Id, Bool]`: `some(false)` is there, and would let in whom the program keeps out. `admins[caller] is some(held) and held` asks for what it holds, and `admins[caller] is some` whether there is one.
+
+Two `Option`s are not compared, `order.owner == orders[id].owner`: two that are missing would be equal, and a rule would hold of nothing. One side says what is there, `orders[id].owner == some(caller)`, or `is some` tests it first. An `expect` compares two, since a test says what it expects, `none` included.
 
 ```sky wrong
 record Order {
@@ -826,6 +866,8 @@ flow recent(orders) as Card limit 10 sort total
 ## two-rows
 
 An effect is one transaction on one row. One that writes two rows, or reads one and writes another, is two transactions, and does not compile. The second becomes a message with `after`, a key, and an `else` that undoes the first if the second is refused; `then` says what follows when it is taken.
+
+Two rows may be one transaction when the effect holds the collection of one of them whole, `effect move(from: Id, to: Id, amount: Int) locks accounts`: a transfer that must never be seen half done. The calls that hold a collection run one after another, and on many nodes it is kept on one of them with what it is written with, so this is for a collection that is written seldom, or whose sum is the point.
 
 ```sky wrong
 record Slot {
@@ -1665,7 +1707,7 @@ effect start() {
 
 ## unused-import
 
-An import that nothing in the file uses says something false about the file, so it does not compile. The compiler takes it away when it is a line of its own: `skelpy check --fix`. An import is used without being named when the file calls a method of the interface it imports, `room.price()`, and when it is what brings an `implement` to the program, `import prices`. A program of many files is shown in the [modules](reference.md#modules) section of the reference; these pages are one file each, so this one shows the form only.
+An import that nothing in the file uses says something false about the file, so it does not compile. The compiler takes it away when it is a line of its own: `skelpy check --fix`. An import is used without being named when the file calls a method of the interface it imports, `room.price()`, and when the module does something by being in the program, `import reminders`: it declares a `shared`, an effect, an `every`, a gate, an invariant, or an `implement`. An import of names of such a module, none of which is used, has no sure edit: it becomes `import reminders`, or goes when another file imports it. A program of many files is shown in the [modules](reference.md#modules) section of the reference; these pages are one file each, so this one shows the form only.
 
 ```sky fragment
 import billing          // nothing in the file says billing.
@@ -1684,6 +1726,8 @@ export pure doubled(n: Int) -> Int { n * 2 }  // reached as orders.doubled(2)
 ## import-cycle
 
 Modules do not import each other, directly or through others. What they share goes in a third module that both import; two modules that answer each other do it with `then` on a message, so the one asked imports nothing of the one asking.
+
+A file does not import itself, and nor does a test file the module it is beside: `orders.test.sky` is read as part of `orders.sky`, and has its names as that file does.
 
 ```sky fragment
 // enrolments.sky imports seats, and seats does not import enrolments:

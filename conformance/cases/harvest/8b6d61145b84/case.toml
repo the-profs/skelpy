@@ -23,5 +23,5 @@ stdout = "\n"
 [[step]]
 run = ["test","app.sky"]
 exit = 1
-stdout = "1 tests in 1 program, 1 failed\n"
+stdout = "1 test in 1 program, 1 failed\n"
 stderr = "app.sky: an order is open: expected shop.orders[id].state is shop.Paid at seq 1\n"

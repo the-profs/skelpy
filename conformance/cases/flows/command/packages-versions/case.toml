@@ -16,13 +16,13 @@ files = { "app/sky.lock.json" = "{\n  \"format\": 2,\n  \"packages\": {\n    \"s
 [[step]]
 run = ["add","../shop.c"]
 cwd = "app"
-stdout = "shop 2.0.0 (was 1.0.0, a new major: read what changed) a8a1bf86e8d4754fdc1c8f3d8d6d383bd0664828f59c10d14eb128830751f4be\n"
+stdout = "shop 2.0.0 (was 1.0.0, another major) a8a1bf86e8d4754fdc1c8f3d8d6d383bd0664828f59c10d14eb128830751f4be\n"
 files = { "app/sky.json" = "{\n  \"name\": \"app\",\n  \"version\": \"0.1.0\",\n  \"main\": \"app.sky\",\n  \"require\": {\n    \"shop\": \"2.0.0\"\n  }\n}\n", "app/packages/shop/lib.sky" = "export pure hello() -> Text {\n  \"three\"\n}\n" }
 
 [[step]]
 run = ["add","../shop.a"]
 cwd = "app"
-stdout = "shop 1.0.0 (was 2.0.0, a new major: read what changed) 34fe0cbbfa58657bc43bcb7829184d20995ee3834fc95b87247f54d81769da9c\n"
+stdout = "shop 1.0.0 (was 2.0.0, another major) 34fe0cbbfa58657bc43bcb7829184d20995ee3834fc95b87247f54d81769da9c\n"
 
 [[step]]
 run = ["add","../bad"]

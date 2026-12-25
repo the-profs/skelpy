@@ -22,4 +22,4 @@ stdout = "opened: group opened; a value of the whole program, one domain\n"
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"

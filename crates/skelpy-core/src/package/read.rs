@@ -99,6 +99,16 @@ pub fn resolve_program(source: &str, tree: &dyn Tree, entry: &str, tests: bool) 
     (result, reading)
 }
 
+/// The `sky.json` of the program or the package in a folder, if it has one.
+///
+/// # Errors
+///
+/// One that is no manifest, saying why.
+pub fn manifest_in(tree: &dyn Tree) -> Out<Option<Manifest>> {
+    let Some(text) = tree.read("sky.json").map_err(Failure::Said)? else { return Ok(None) };
+    check_manifest(&json_of(&text, "sky.json")?, true).map(Some).map_err(Failure::Said)
+}
+
 fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mut Reading) -> Out<Program> {
     check_skelpy_version(tree)?;
     let mut units = program_units(source, tree, entry, tests, reading)?;
@@ -112,10 +122,7 @@ fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mu
         .collect();
     let mut packages: Vec<Unit> = Vec::new();
     if !uses.is_empty() {
-        let required = match tree.read("sky.json").map_err(Failure::Said)? {
-            Some(text) => check_manifest(&json_of(&text, "sky.json")?, true).map_err(Failure::Said)?.require,
-            None => Vec::new(),
-        };
+        let required = manifest_in(tree)?.map(|manifest| manifest.require).unwrap_or_default();
         let lock_text = tree.read("sky.lock.json").map_err(Failure::Said)?;
         let lock = match &lock_text {
             Some(text) => check_lock(&json_of(text, "sky.lock.json")?).map_err(Failure::Said)?,
@@ -145,8 +152,7 @@ fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mu
     for (name, style) in &reading.styles {
         prog.styles.insert(name.clone(), style.clone());
     }
-    if let Some(text) = tree.read("sky.json").map_err(Failure::Said)? {
-        let manifest = check_manifest(&json_of(&text, "sky.json")?, true).map_err(Failure::Said)?;
+    if let Some(manifest) = manifest_in(tree)? {
         (prog.name, prog.language) = (manifest.name, manifest.language);
     }
     Ok(prog)
@@ -847,14 +853,7 @@ fn program_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool, readin
     let mut view_units: Vec<Unit> = Vec::new();
     let mut icon_units: Vec<Unit> = Vec::new();
     // The entry is named as its sky.json names it, which a built server, carrying it under another name, keeps.
-    let main = if views.is_empty() {
-        None
-    } else {
-        match tree.read("sky.json").map_err(Failure::Said)? {
-            Some(text) => check_manifest(&json_of(&text, "sky.json")?, true).map_err(Failure::Said)?.main,
-            None => None,
-        }
-    };
+    let main = if views.is_empty() { None } else { manifest_in(tree)?.and_then(|manifest| manifest.main) };
     let entry_name = main.map_or(entry_module, |main| main[..main.len() - ".sky".len()].replace('/', "."));
     for file in &views {
         let body = read_source(&tree.read(file).map_err(Failure::Said)?.unwrap_or_default());
@@ -1051,6 +1050,13 @@ impl Modules<'_> {
             })
             .collect();
         for (module, span) in imports {
+            let own = if path.is_empty() { self.entry_module.as_str() } else { path };
+            if module == own {
+                let tests = span.file().is_some_and(|file| file.ends_with(".test.sky"));
+                let of = if tests { format!("part of {module}") } else { format!("{module} itself") };
+                let reason = format!("this file is {of}, and has its names without an import");
+                return fail_help(&span, reason, "remove the import");
+            }
             let parts: Vec<&str> = module.split('.').collect();
             if let Some(internal) = parts.iter().position(|part| *part == "internal") {
                 let owner = parts[..internal].join(".");
@@ -1380,18 +1386,18 @@ fn asset_address(tree: &dyn Tree, path: &str, span: &Span, role: &str) -> Out<St
     Ok(format!("/assets/{stem}.{}{lower}", &sha256_hex(&bytes)[..12]))
 }
 
-// The `.skyview` files of a program, in the order of their paths. A program with views is a folder with a `sky.json`,
-// and its views are every `.skyview` under it but in a folder of packages, of what a build wrote, of another program
-// (one with a `sky.json` of its own), or one whose name starts with a dot. A folder of programs of one file each, as
-// `examples/` is, has none, since a view there would be every program's.
-fn view_files(tree: &dyn Tree) -> Out<Vec<String>> {
-    fn walk(tree: &dyn Tree, dir: &str) -> Vec<String> {
+/// The files of a program's folder whose names end with `ending`, in the order of their paths: every one under it but in
+/// a folder of packages, of what a build wrote, of another program (one with a `sky.json` of its own), or one whose name
+/// starts with a dot.
+#[must_use]
+pub fn files_of(tree: &dyn Tree, ending: &str) -> Vec<String> {
+    fn walk(tree: &dyn Tree, dir: &str, ending: &str) -> Vec<String> {
         let mut out = Vec::new();
         let mut names = tree.list(dir);
         names.sort_by(|a, b| order(a, b));
         for name in names {
             let path = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
-            if name.ends_with(".skyview") {
+            if name.ends_with(ending) {
                 out.push(path);
             } else if !name.contains('.')
                 && (!dir.is_empty() || !["packages", "dist", "node_modules"].contains(&name.as_str()))
@@ -1399,12 +1405,18 @@ fn view_files(tree: &dyn Tree) -> Out<Vec<String>> {
                 // A name without a dot that lists something is a folder; a name that starts with a dot has one.
                 let inner = tree.list(&path);
                 if !inner.is_empty() && !inner.iter().any(|one| one == "sky.json") {
-                    out.extend(walk(tree, &path));
+                    out.extend(walk(tree, &path, ending));
                 }
             }
         }
         out
     }
+    walk(tree, "", ending)
+}
+
+// The views of a program. A program with views is a folder with a `sky.json`. A folder of programs of one file each, as
+// `examples/` is, has none, since a view there would be every program's.
+fn view_files(tree: &dyn Tree) -> Out<Vec<String>> {
     let top = tree.list("");
     if !top.iter().any(|name| name == "sky.json") {
         if let Some(loose) = top.iter().find(|name| name.ends_with(".skyview")) {
@@ -1416,15 +1428,13 @@ fn view_files(tree: &dyn Tree) -> Out<Vec<String>> {
         }
         return Ok(Vec::new());
     }
-    Ok(walk(tree, ""))
+    Ok(files_of(tree, ".skyview"))
 }
 
 /// The oldest skelpy a program says it needs, against this one. A program that needs a newer one stops here, before
 /// anything of it is read as this version would read it.
 fn check_skelpy_version(tree: &dyn Tree) -> Out<()> {
-    let Some(text) = tree.read("sky.json").map_err(Failure::Said)? else { return Ok(()) };
-    let manifest = check_manifest(&json_of(&text, "sky.json")?, true).map_err(Failure::Said)?;
-    let Some(needed) = manifest.skelpy else { return Ok(()) };
+    let Some(needed) = manifest_in(tree)?.and_then(|manifest| manifest.skelpy) else { return Ok(()) };
     let needed = needed.strip_prefix(">=").unwrap_or(&needed).to_string();
     let running = env!("CARGO_PKG_VERSION");
     let parts = |text: &str| -> Vec<u64> { text.split('.').map(|part| part.parse().unwrap_or(0)).collect() };

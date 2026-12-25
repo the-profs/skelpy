@@ -129,10 +129,10 @@ A `.sky` file is a module: its declarations, each on a line of its own.
 ```ebnf
 module := bom? space? (items space?)? end_comment?
 items = item (/ item)*
-item = "export"? declaration | "export"? import | use | test | migrate | every | tenant | relation | retired
-  | invariant | log_keep | implement
+item = "export"? declaration | "export"? import | use | test | migrate | every | tenant | retired | invariant
+  | log_keep | implement
 declaration = shared | replica | record_declaration | enum | interface | view_declaration | message | pure | effect
-  | flow | secret | gate | purpose
+  | flow | secret | gate | purpose | relation
 import = "import" module_path imported?
 imported = "as" name | "{" import_names "}"
 import_names = import_name ("," import_name)*
@@ -235,7 +235,7 @@ keyword_statement = "allow" value
   | "at" duration statements
   | "gate" name "key" plain statements
   | "queue" name "full" statements
-  | "let" item_name "=" (value | acting(name))
+  | "let" let_name "=" (value | acting(name))
   | if_statement
   | match_statement
   | "session" name
@@ -244,6 +244,7 @@ keyword_statement = "allow" value
   | tell
   | "expect" ("failure" qname | "reject" plain | value)
 item_name = name | "(" name ("," name)+ ")"
+let_name = item_name | name ":" type
 for_statement = "for" item_name "in" condition "limit" int statements
 named_statement(n, s) = path(n) "<-" value | n "=" value
   | starting(text, record(text), bare_aggregate(text), n, s) | acting(n)
@@ -303,7 +304,7 @@ next_line(t) = (bar_name | "|(" name ("," name)+ ")") after_given(t, record(t), 
 on_line(t) = starting(t, record(t), bare_aggregate(t), line_name_on_line, NOTHING)
   | line(t, line_name_on_line, NOTHING, on_line(t))
 line(t, n, f, m) = range(t, record(t), bare_aggregate(t), match_expression(t)) | if_line(t, m)
-  | (n "=" full(t) | "let" item_name "=" full(t) | "var" name (":" type)? "=" full(t) | "return" ~ full(t)
+  | (n "=" full(t) | "let" let_name "=" full(t) | "var" name (":" type)? "=" full(t) | "return" ~ full(t)
   | "while" expr(t, NOTHING, NOTHING) maybe_block(t) | "break" | "continue" | f) (~ m)?
 for_line(t) = "for" item_name "in" expr(t, NOTHING, NOTHING) maybe_block(t)
 if_line(t, m) = "if" expr(t, NOTHING, NOTHING) maybe_block(t) ("else" else_line(t, m) | ~ m)?
@@ -440,10 +441,10 @@ component_items = component_item (/ component_item)*
 component_item = setup_item | "props" parameters
 screen_items = screen_item (/ screen_item)*
 screen_item = setup_item | "params" parameters | "outside" "tenant" | "allow" value | was
-  | "local" name "=" value | "presence" name "=" value "across"?
+  | "local" name (":" type)? "=" value | "presence" name (":" type)? "=" value "across"?
 setup_item = "import" (module_path - ("widget" | "widget."...) | view_path) imported? | widget | use | pure
-  | "own" name "=" value
-  | "derived" name "=" value | "asset" name "=" plain | ("style" | "font") plain | "texts" plain ("," plain)*
+  | "own" name (":" type)? "=" value
+  | "derived" name (":" type)? "=" value | "asset" name "=" plain | ("style" | "font") plain | "texts" plain ("," plain)*
 widget = "import" "widget" capital_name "from" script_path ("{" (widget_part (","? widget_part)* ","?)? "}")?
 widget_part = "on" name parameters? | (name - "on") ":" type
 script_path := "\"" (text_char | escape)* ".js\""

@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- find(id: Int) -> List[Product]\n  allowed when: anyone\n  run by: a window or skelpy call\n  reads from a database: shop: select id, name, price, note from products where id = $1\n  changes nothing\n\nState\n\nWho sees each field\n- Product.id: no window sees it\n- Product.name: no window sees it\n- Product.price: no window sees it\n- Product.note: no window sees it\n\nScreens\n- Page, open to: anyone\n\nDatabases\n- shop: postgres, address in SHOP_URL\n\nGuarantees\n- Product.id reaches no window and no other effect\n- Product.name reaches no window and no other effect\n- Product.price reaches no window and no other effect\n- Product.note reaches no window and no other effect\n- secret shop reaches no window and no log\n"
+stdout = "Effects\n- find(id: Int) -> List[Product]\n  allowed when: anyone\n  run by: a window or skelpy call\n  reads from a database: shop: select id, name, price, note from products where id = $1\n  changes nothing\n\nState\n\nWho sees each field\n- Product.id: no window sees it\n- Product.name: no window sees it\n- Product.price: no window sees it\n- Product.note: no window sees it\n\nScreens\n- Page, open to: anyone\n\nDatabases\n- shop: postgres, address in SHOP_URL\n\nGuarantees\n- secret shop reaches no window and no log\n- Product.id reaches no window and no other effect\n- Product.name reaches no window and no other effect\n- Product.price reaches no window and no other effect\n- Product.note reaches no window and no other effect\n"
 
 [[step]]
 run = ["surface","app.sky"]

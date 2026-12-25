@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- save(personal text of caller: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: notes (a row)\n\nState\n- notes: List[Note]\n  changed by: save\n  shown on: no screen\n\nPersonal data\n- Note: body of id\n\nWho sees each field\n- Note.id: no window sees it\n- Note.body: personal data of id; no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Note.id reaches no window and no other effect\n- Note.body is personal data of id, which forget clears; it reaches no window and no other effect\n"
+stdout = "Effects\n- save(personal text of caller: Text)\n  allowed when: anyone\n  refuses: \"write something\", when text == \"\"\n  run by: a window or skelpy call\n  changes: notes (a row)\n\nState\n- notes: List[Note]\n  changed by: save\n  shown on: no screen\n\nPersonal data\n- Note: body of id\n\nWho sees each field\n- Note.id: no window sees it\n- Note.body: personal data of id; no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Note.id reaches no window and no other effect\n- Note.body is personal data of id, which forget clears; it reaches no window and no other effect\n"
 
 [[step]]
 run = ["surface","app.sky"]

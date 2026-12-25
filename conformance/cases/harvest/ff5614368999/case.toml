@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- add(turn: Int, name: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: line (a row)\n- pick(least: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: out\n\nState\n- line: List[W]\n  changed by: add\n  shown on: no screen\n- out: Text\n  changed by: pick\n  shown on: no screen\n\nWho sees each field\n- W.id: no window sees it\n- W.turn: no window sees it\n- W.name: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- W.id reaches no window and no other effect\n- W.turn reaches no window and no other effect\n- W.name reaches no window and no other effect\n- out reaches no window\n"
+stdout = "Effects\n- add(turn: Int, name: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: line (a row)\n- pick(least: Int)\n  allowed when: anyone\n  holds whole: line\n  run by: a window or skelpy call\n  changes: out\n\nState\n- line: List[W]\n  changed by: add\n  shown on: no screen\n- out: Text\n  changed by: pick\n  shown on: no screen\n\nWho sees each field\n- W.id: no window sees it\n- W.turn: no window sees it\n- W.name: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- W.id reaches no window and no other effect\n- W.turn reaches no window and no other effect\n- W.name reaches no window and no other effect\n- out reaches no window\n"
 
 [[step]]
 run = ["surface","app.sky"]

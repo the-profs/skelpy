@@ -4,10 +4,10 @@
 use super::expr::reject_id_new;
 use super::personal::personal_of;
 use super::program::Program;
-use super::walk::{idents, walk_expr};
+use super::walk::{children, idents, walk_expr};
 use crate::errors::{CompileError, Found, Result};
 use crate::syntax::ast::{Expr, ExprKind, ItemKind, Pure, StmtKind};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Checks each pure, and says which read what only the server holds: a field of a record that a view of it does not
 /// show, themselves or through a pure they call.
@@ -66,6 +66,88 @@ pub fn check_pures(prog: &mut Program) -> Result<()> {
 pub fn pure_reads<'p>(prog: &'p Program, name: &str) -> &'p BTreeSet<String> {
     let own = |pure: &Pure| idents(&pure.body).into_iter().filter(|ident| prog.shared.contains(ident)).collect();
     prog.pure_reads.get_or_init(|| with_called(prog, own)).get(name).expect("a pure")
+}
+
+/// The rows of a collection that a pure reads, itself or through the pures it calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rows {
+    /// Those it finds by an `Id` it is given, each by the place of the parameter.
+    Given(BTreeSet<usize>),
+    /// Any of them.
+    Any,
+}
+
+/// How a pure reads each shared list it reads: an effect that calls it touches the rows it names, or the whole of the
+/// list. What each reads is worked out once, for all of them.
+///
+/// # Panics
+///
+/// When the program has no pure of this name.
+#[must_use]
+pub fn pure_rows<'p>(prog: &'p Program, name: &str) -> &'p BTreeMap<String, Rows> {
+    prog.pure_rows.get_or_init(|| rows_of_all(prog)).get(name).expect("a pure")
+}
+
+fn rows_of_all(prog: &Program) -> HashMap<String, BTreeMap<String, Rows>> {
+    let mut all: HashMap<String, BTreeMap<String, Rows>> = HashMap::with_capacity(prog.pures.len());
+    for round in rounds(prog) {
+        // One that comes back to itself may be given another `Id` each time.
+        if comes_back(prog, round) {
+            for name in round {
+                let lists = pure_reads(prog, name).iter().filter(|read| prog.is_collection(read));
+                all.insert(name.clone(), lists.map(|read| (read.clone(), Rows::Any)).collect());
+            }
+            continue;
+        }
+        for name in round {
+            let pure = prog.pure(name).expect("a pure");
+            let mut found = BTreeMap::new();
+            read_rows(prog, pure, &pure.body, &all, &mut found);
+            all.insert(name.clone(), found);
+        }
+    }
+    all
+}
+
+fn read_rows(
+    prog: &Program,
+    pure: &Pure,
+    e: &Expr,
+    all: &HashMap<String, BTreeMap<String, Rows>>,
+    found: &mut BTreeMap<String, Rows>,
+) {
+    // A parameter is one name in the whole pure: a local of its spelling has a name of its own (`fresh.rs`).
+    let named = |key: &Expr| match &key.kind {
+        ExprKind::Name(n) => pure.params.iter().position(|param| param.name == *n),
+        _ => None,
+    };
+    let mut add = |list: &str, row: Option<usize>| match (found.get_mut(list), row) {
+        (_, None) => _ = found.insert(list.to_string(), Rows::Any),
+        (None, Some(row)) => _ = found.insert(list.to_string(), Rows::Given(BTreeSet::from([row]))),
+        (Some(Rows::Given(rows)), Some(row)) => _ = rows.insert(row),
+        (Some(Rows::Any), Some(_)) => {}
+    };
+    match &e.kind {
+        ExprKind::Index { a, i } if matches!(&a.kind, ExprKind::Name(n) if prog.is_collection(n)) => {
+            let ExprKind::Name(list) = &a.kind else { unreachable!() };
+            add(list, named(i));
+            read_rows(prog, pure, i, all, found);
+            return;
+        }
+        ExprKind::Name(n) if prog.is_collection(n) => add(n, None),
+        ExprKind::Call { name, args, .. } | ExprKind::Preview { name, args, .. } if prog.pures.contains(name) => {
+            for (list, rows) in all.get(name).into_iter().flatten() {
+                match rows {
+                    Rows::Any => add(list, None),
+                    Rows::Given(rows) => rows.iter().for_each(|at| add(list, args.get(*at).and_then(named))),
+                }
+            }
+        }
+        _ => {}
+    }
+    for child in children(e) {
+        read_rows(prog, pure, child, all, found);
+    }
 }
 
 /// The shared names that the pures an expression calls read: what it is worked out from besides what it says itself.

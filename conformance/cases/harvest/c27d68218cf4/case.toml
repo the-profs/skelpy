@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- bump()\n  allowed when: anyone\n  run by: screen Page\n  changes: n\n\nState\n- xs: List[Int]\n  changed by: nothing\n  shown on: no screen\n- n: Int\n  changed by: bump\n  shown on: Page\n\nScreens\n- Page, open to: anyone\n  shows: n\n  calls: bump\n\nGuarantees\n- n reaches the windows of Page, and no other\n- secret key reaches no window and no log\n"
+stdout = "Effects\n- bump()\n  allowed when: anyone\n  run by: screen Page\n  changes: n\n\nState\n- xs: List[Int]\n  changed by: nothing\n  shown on: no screen\n- n: Int\n  changed by: bump\n  shown on: Page\n\nScreens\n- Page, open to: anyone\n  shows: n\n  calls: bump\n\nGuarantees\n- secret key reaches no window and no log\n- n reaches the windows of Page, and no other\n"
 
 [[step]]
 run = ["surface","app.sky"]

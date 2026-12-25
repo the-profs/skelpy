@@ -10,7 +10,7 @@ stdout = "options.sky: \"a field of a row that is there is some\" holds in 20 ru
 
 [[step]]
 run = ["test", "forgotten.sky"]
-stdout = "forgotten.sky: ok\n1 tests in 1 program\n"
+stdout = "forgotten.sky: ok\n1 test in 1 program\n"
 
 [[step]]
 run = ["check", "mistakes.sky"]

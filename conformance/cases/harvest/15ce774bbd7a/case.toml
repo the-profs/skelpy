@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- quote(id: Id, title: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: catalog (a row)\n\nState\n- products: List[Product]\n  changed by: nothing\n  shown on: no screen\n- catalog: a list\n  changed by: quote\n  shown on: no screen\n\nWho sees each field\n- Product.id: no window sees it\n- Product.title: no window sees it\n\nScreens\n\nGuarantees\n- Product.id reaches no window and no other effect\n- Product.title reaches no window and no other effect\n"
+stdout = "Effects\n- quote(id: Id, title: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: catalog (a row)\n\nState\n- products: List[Product]\n  changed by: nothing\n  shown on: no screen\n- catalog: List[Product]\n  changed by: quote\n  shown on: no screen\n\nWho sees each field\n- Product.id: no window sees it\n- Product.title: no window sees it\n\nScreens\n\nGuarantees\n- Product.id reaches no window and no other effect\n- Product.title reaches no window and no other effect\n"
 
 [[step]]
 run = ["surface","app.sky"]

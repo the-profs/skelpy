@@ -22,4 +22,4 @@ stdout = "notes: spread by row; nothing keeps it whole, so each row is placed by
 
 [[step]]
 run = ["test","app.sky"]
-stdout = "app.sky: ok\n1 tests in 1 program\n"
+stdout = "app.sky: ok\n1 test in 1 program\n"

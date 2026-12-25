@@ -428,7 +428,7 @@ impl Compiled {
             stmts
                 .iter()
                 .filter_map(|stmt| match &stmt.kind {
-                    StmtKind::Local { name, expr } | StmtKind::Presence { name, expr, .. } => {
+                    StmtKind::Local { name, expr, .. } | StmtKind::Presence { name, expr, .. } => {
                         Some((Arc::from(name.as_str()), constant(code, expr)))
                     }
                     _ => None,
@@ -497,7 +497,7 @@ impl Compiled {
                 | StmtKind::Return(_)
                 | StmtKind::Break
                 | StmtKind::Continue => unreachable!("a line of a pure, which the checker keeps out of an effect"),
-                StmtKind::Let { name, expr } => match &expr.kind {
+                StmtKind::Let { name, expr, .. } => match &expr.kind {
                     ExprKind::Call { name: called, args, as_, in_ } if prog.effects.contains(called) => {
                         let call = self.invoke(called, args, as_.as_ref(), in_.as_deref(), scope);
                         Sk::LetCall { slot: scope.bind(name), call }

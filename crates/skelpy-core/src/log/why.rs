@@ -22,14 +22,46 @@ pub struct ValuePath {
     pub fields: Vec<String>,
 }
 
-// The name of the program a person writes, `stock`, as the program holds it: itself, or a module's, `shop.stock`.
-fn declared(prog: &Program, written: &str) -> Option<String> {
-    let suffix = format!(".{written}");
-    let mut names = prog.shared.keys();
-    names
-        .find(|name| *name == written)
-        .or_else(|| prog.shared.keys().find(|name| name.ends_with(&suffix)))
-        .map(str::to_string)
+/// The name a person writes, `stock`, as the program holds it: itself, or a module's, `shop.stock`; none when it holds
+/// neither.
+///
+/// # Errors
+/// One that more than one module has, saying which.
+pub fn declared<'a>(names: impl Iterator<Item = &'a str>, written: &str) -> Result<Option<&'a str>, String> {
+    let mut found = Vec::new();
+    for name in names {
+        if name == written {
+            return Ok(Some(name));
+        }
+        if name.strip_suffix(written).is_some_and(|module| module.ends_with('.')) {
+            found.push(name);
+        }
+    }
+    match found[..] {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        _ => Err(format!("{written} is a name of more than one module: write one of {}", found.join(", "))),
+    }
+}
+
+/// The shared value that a path without a row starts with, and where in the path its name ends, `config` of `config.fee`:
+/// the longest start of the path that the program holds as it is written, `members.limit`, else the longest that is a
+/// value of one module.
+///
+/// # Errors
+/// One that more than one module has, saying which.
+pub fn declared_start<'p>(prog: &'p Program, path: &str) -> Result<Option<(&'p str, usize)>, String> {
+    let ends = || std::iter::once(path.len()).chain(path.rmatch_indices('.').map(|(at, _)| at));
+    let whole = ends().find_map(|end| Some((prog.shared.keys().find(|name| *name == &path[..end])?, end)));
+    if whole.is_some() {
+        return Ok(whole);
+    }
+    for end in ends() {
+        if let Some(name) = declared(prog.shared.keys(), &path[..end])? {
+            return Ok(Some((name, end)));
+        }
+    }
+    Ok(None)
 }
 
 fn word(text: &str) -> bool {
@@ -67,30 +99,20 @@ pub fn value_path(prog: &Program, path: &str) -> Result<ValuePath, String> {
         return Err(wrong());
     }
     let mut fields = fields_of(rest).ok_or_else(wrong)?;
-    // Without a row, the name is the shortest start of the path that the fields after it leave: `config.fee` is
-    // `config` and its field `fee`, as a person most often means.
-    let mut written = head.to_string();
-    if id.is_none() {
-        let parts: Vec<&str> = head.split('.').collect();
-        let last_plain = parts.iter().rposition(|part| !ident(part)).unwrap_or(0);
-        written = parts[..=last_plain].join(".");
-        let mut more: Vec<String> = parts[last_plain + 1..].iter().map(|part| (*part).to_string()).collect();
-        more.append(&mut fields);
-        fields = more;
-    }
-    let mut name = declared(prog, &written);
-    while name.is_none() && id.is_none() && written.contains('.') {
-        let at = written.rfind('.').unwrap_or(0);
-        fields.insert(0, written[at + 1..].to_string());
-        written.truncate(at);
-        name = declared(prog, &written);
-    }
-    let Some(name) = name else {
+    // Without a row, the path may go on into the fields of a record, `config.fee`.
+    let found = match id {
+        Some(_) => declared(prog.shared.keys(), head)?.map(|name| (name, head.len())),
+        None => declared_start(prog, head)?,
+    };
+    let Some((name, end)) = found else {
         return Err(format!(
-            "the program holds no {written}; what it holds is {}",
+            "the program holds no {head}; what it holds is {}",
             prog.shared.keys().collect::<Vec<_>>().join(", ")
         ));
     };
+    let name = name.to_string();
+    let inside = fields_of(&head[end..]).ok_or_else(wrong)?;
+    fields.splice(0..0, inside);
     let keyed = prog.kept.get(&name).is_some_and(|kind| matches!(kind.name.as_str(), "Map" | "Set"));
     let is_id = |id: &String| id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     if !keyed && !id.as_ref().is_none_or(is_id) {
@@ -178,9 +200,28 @@ pub fn why_history(
         }
     }
     if out.is_empty() {
-        out.push(format!("no event of the log changed {path}"));
+        let missing = missing(prog, &name, id.is_some(), &fields).map(|why| format!(": {why}")).unwrap_or_default();
+        out.push(format!("no event of the log changed {path}{missing}"));
     }
     Ok(out)
+}
+
+// Why a path names nothing that the program holds today, as a slip of the keys does; a field that a record had before is
+// one too, and the events that changed it are said.
+fn missing(prog: &Program, name: &str, keyed: bool, fields: &[String]) -> Option<String> {
+    let mut kind = prog.kept.get(name).cloned();
+    let mut of = name.to_string();
+    for field in fields {
+        let held = kind.as_ref()?;
+        if matches!(held.name.as_str(), "Map" | "Set") && !keyed {
+            return Some(format!("{of} is read by a key, {of}[{field}]"));
+        }
+        let Some((_, next)) = held_field(prog, Said::new(held), field) else {
+            return Some(format!("{of} holds no {field}"));
+        };
+        (kind, of) = (Some(next), format!("{of}.{field}"));
+    }
+    None
 }
 
 type Change = Option<(Value, Value)>;
@@ -236,7 +277,7 @@ fn has_personal(value: &Value) -> bool {
 // Whether the value a path names is a person's by its declaration: a personal field on the way to it, of the record the
 // shared value holds, or of each row of it.
 fn is_personal(prog: &Program, name: &str, fields: &[String]) -> bool {
-    let mut kind = prog.shared_of(name).and_then(|shared| shared.ty.clone());
+    let mut kind = prog.kept.get(name).cloned();
     fields.iter().any(|name| {
         let found = kind.as_ref().and_then(|kind| held_field(prog, Said::new(kind), name));
         let theirs = found.as_ref().is_some_and(|(field, _)| field.personal.is_some());

@@ -128,7 +128,7 @@ fn settle_results(prog: &mut Program) {
             {
                 let name = held_name(&show_expr(expr), 0);
                 let expr = std::mem::replace(expr, ast::Expr::new(stmt.span.clone(), ast::ExprKind::None));
-                stmt.kind = StmtKind::Let { name, expr };
+                stmt.kind = StmtKind::Let { name, ty: None, expr };
             }
             let tail = tail && matches!(stmt.kind, StmtKind::If { .. });
             for block in super::walk::inner_blocks_mut(stmt) {
@@ -309,7 +309,7 @@ fn settled(mut items: Vec<Item>, seen: Seen, found: &mut Found) -> Result<Progra
                     .own
                     .iter()
                     .filter_map(|own| match &own.kind {
-                        StmtKind::Own { name, expr } => Some((name.clone(), expr.clone())),
+                        StmtKind::Own { name, expr, .. } => Some((name.clone(), expr.clone())),
                         _ => None,
                     })
                     .collect();
@@ -893,6 +893,9 @@ fn check_effects(prog: &Program) -> Result<()> {
         if !matches!(effect.body.first().map(|stmt| &stmt.kind), Some(StmtKind::Allow(_))) {
             return fail(span, format!("effect {name} must start with allow"));
         }
+        if let Some(lock) = effect.locks.iter().find(|lock| !prog.shared.contains(&lock.name)) {
+            return Err(prog.unknown_shared(&lock.name, &lock.span));
+        }
         let found = touched.of(effect);
         if found.identities.len() > 1
             && !makes_organisation(prog, effect, &found.identities)
@@ -900,10 +903,26 @@ fn check_effects(prog: &Program) -> Result<()> {
             && !makes_domain(prog, &found.identities)
         {
             let shown: Vec<String> = found.identities.iter().map(|key| show_identity(key)).collect();
-            return fail(span, format!("effect {name} touches {}", shown.join(" and ")));
+            // What it reads is held whole rather than what it writes, which others write too.
+            let mut written: HashSet<&str> = HashSet::new();
+            each_stmt(&effect.body, &mut |stmt| {
+                if let StmtKind::Write { path, .. } | StmtKind::Drop(path) = &stmt.kind {
+                    written.insert(&path.root);
+                }
+            });
+            let mut lists = found.identities.iter().filter_map(|key| key.split('\0').next());
+            let one = lists.clone().find(|list| !written.contains(list)).or_else(|| lists.next()).unwrap_or_default();
+            return fail_help(
+                span,
+                format!("effect {name} touches {}", shown.join(" and ")),
+                format!(
+                    "write the second row in a message, with after, or hold its collection whole, effect {name}(...) locks {one}, so that calls take turns"
+                ),
+            );
         }
         if let Some((missing, at)) = found.missing.first() {
-            let locks: Vec<&str> = effect.locks.iter().map(String::as_str).chain([missing.as_str()]).collect();
+            let locks: Vec<&str> =
+                effect.locks.iter().map(|lock| lock.name.as_str()).chain([missing.as_str()]).collect();
             let write = format!("effect {name}(...) locks {}", locks.join(" locks "));
             let help = if prog.relations.values().any(|one| one.collection == *missing) {
                 format!("a relation's rows are read whole, as a count reads them: {write}")
@@ -924,7 +943,7 @@ fn check_replicas(prog: &Program) -> Result<()> {
         if of == name {
             return fail(span, format!("{name} cannot copy itself"));
         }
-        let Some(source) = prog.shared_of(of) else { return fail(span, format!("unknown shared {of}")) };
+        let Some(source) = prog.shared_of(of) else { return Err(prog.unknown_shared(of, span)) };
         if source.replica_of.is_some() {
             return fail(span, format!("{of} is a replica"));
         }

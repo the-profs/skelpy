@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":3,\"col\":3,\"reason\":\"logo is already an asset, and an own value of that name would hide it\",\"help\":\"use another name for the own value\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":3,\"col\":3,\"reason\":\"logo is already an asset, and an own value of that name would hide it\",\"help\":\"use another name for the own value\",\"kind\":\"name-taken\"}]}\n"

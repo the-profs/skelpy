@@ -1,0 +1,8 @@
+import b
+
+export shared n = 1
+
+export effect up() {
+  allow anyone
+  n <- n + 1
+}

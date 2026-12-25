@@ -70,9 +70,9 @@ fn each_call_of_an_effect_that_makes_a_row_makes_another() {
     assert_eq!(effect("make()  make()"), Some("effect top touches rows[id] and rows[id]".into()));
     assert_eq!(effect("if n == 1 { make() } else { make() }"), None);
     assert_eq!(effect("if n == 1 { make() }  make()"), Some("effect top touches rows[id] and rows[id]".into()));
-    // What is worked out in it may be another row each time it is.
+    // The rows of a collection that an effect holds whole are one, whichever they are, in the effects that call it too.
     assert_eq!(effect("of(n)"), None);
-    assert_eq!(effect("of(n)  of(n)"), Some("effect top touches rows[row.id] and rows[row.id]".into()));
+    assert_eq!(effect("of(n)  of(n)"), None);
 }
 
 #[test]

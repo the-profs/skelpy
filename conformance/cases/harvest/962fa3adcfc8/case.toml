@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- open_room(title: Text, seats: Int)\n  allowed when: anyone\n  run by: screen Rooms\n  changes nothing\n\nState\n\nScreens\n- Rooms, open to: anyone\n  calls: open_room\n"
+stdout = "Effects\n- open_room(title: Text, seats: Int)\n  allowed when: anyone\n  refuses: \"a room has 1 to 40 seats\", when seats < 1 or seats > 40\n  run by: screen Rooms\n  changes nothing\n\nState\n\nScreens\n- Rooms, open to: anyone\n  calls: open_room\n"
 
 [[step]]
 run = ["surface","app.sky"]

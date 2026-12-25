@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- open()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: accts (a row)\n- deposit(who: Id, n: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: accts (a row)\n- sum()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: total\n\nState\n- accts: List[Acct]\n  changed by: open, deposit\n  shown on: no screen\n- total: Int\n  changed by: sum\n  shown on: Page\n\nWho sees each field\n- Acct.id: no window sees it\n- Acct.bal: no window sees it\n\nScreens\n- Page, open to: anyone\n  shows: total\n\nGuarantees\n- Acct.id reaches no window and no other effect\n- Acct.bal reaches no window and no other effect\n- total reaches the windows of Page, and no other\n"
+stdout = "Effects\n- open()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: accts (a row)\n- deposit(who: Id, n: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: accts (a row)\n- sum()\n  allowed when: anyone\n  holds whole: accts\n  run by: a window or skelpy call\n  changes: total\n\nState\n- accts: List[Acct]\n  changed by: open, deposit\n  shown on: no screen\n- total: Int\n  changed by: sum\n  shown on: Page\n\nWho sees each field\n- Acct.id: no window sees it\n- Acct.bal: no window sees it\n\nScreens\n- Page, open to: anyone\n  shows: total\n\nGuarantees\n- Acct.id reaches no window and no other effect\n- Acct.bal reaches no window and no other effect\n- total reaches the windows of Page, and no other\n"
 
 [[step]]
 run = ["surface","app.sky"]

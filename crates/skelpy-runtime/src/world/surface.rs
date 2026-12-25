@@ -490,7 +490,7 @@ impl World {
             .iter()
             .chain(&screen.presence)
             .filter_map(|stmt| match &stmt.kind {
-                ast::StmtKind::Local { name, expr } | ast::StmtKind::Presence { name, expr, .. } => {
+                ast::StmtKind::Local { name, expr, .. } | ast::StmtKind::Presence { name, expr, .. } => {
                     (!free_names(expr, &BTreeSet::new()).is_empty()).then_some(name.as_str())
                 }
                 _ => None,

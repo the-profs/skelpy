@@ -1,0 +1,78 @@
+about = "why finds a name as a file of the program writes it, m for b.m when one module has it, asks which is meant when more than one has it, and reads a key of a map and a field of a record"
+
+[[step]]
+run = ["call","up","a.sky"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","b.up","a.sky"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","b.more","a.sky"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","b.price","a.sky","milk","2"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","b.dearer","a.sky"]
+stdout = "ok\n"
+
+[[step]]
+run = ["why","a.sky","m"]
+stdout = "#3 {{time}} b.more, called by the operator: 1 -> 2\n"
+
+[[step]]
+run = ["why","a.sky","b.m"]
+stdout = "#3 {{time}} b.more, called by the operator: 1 -> 2\n"
+
+[[step]]
+run = ["why","a.sky","n"]
+stdout = "#1 {{time}} up, called by the operator: 1 -> 2\n"
+
+[[step]]
+run = ["why","a.sky","b.n"]
+stdout = "#2 {{time}} b.up, called by the operator: 1 -> 2\n"
+
+[[step]]
+run = ["why","a.sky","prices[milk]"]
+stdout = "#4 {{time}} b.price, called by the operator: nothing -> 2\n"
+
+[[step]]
+run = ["why","a.sky","b.prices.milk"]
+stdout = "no event of the log changed b.prices.milk: b.prices is read by a key, b.prices[milk]\n"
+
+[[step]]
+run = ["why","a.sky","fees"]
+stdout = "#5 {{time}} b.dearer, called by the operator: { fee: 3, gift: 1 } -> { fee: 4, gift: 1 }\n"
+
+[[step]]
+run = ["why","a.sky","b.fees.fee"]
+stdout = "#5 {{time}} b.dearer, called by the operator: 3 -> 4\n"
+
+[[step]]
+run = ["why","a.sky","b.fees.gift"]
+stdout = "no event of the log changed b.fees.gift\n"
+
+[[step]]
+run = ["why","a.sky","b.fees.fea"]
+stdout = "no event of the log changed b.fees.fea: b.fees holds no fea\n"
+
+[[step]]
+run = ["why","a.sky","q"]
+exit = 1
+stderr = "skelpy: the program holds no q; what it holds is n, b.n, b.m, b.prices, b.fees\n"
+
+[[step]]
+run = ["why",".","Home","b.n"]
+stdout = "b.n: on the server, of kind Int; the window receives it whole, kept current, changed by b.up\nscreen Home is open to anyone\n"
+
+[[step]]
+run = ["why",".","Home","n"]
+stdout = "n: on the server, of kind Int; the window receives it whole, kept current, changed by up\nscreen Home is open to anyone\n"
+
+[[step]]
+run = ["why",".","Home","b.fees.fee"]
+stdout = "fee of b.fees: on the server, of kind b.Fees; the window receives the fields fee of it, kept current, changed by b.dearer\nscreen Home is open to anyone\n"
