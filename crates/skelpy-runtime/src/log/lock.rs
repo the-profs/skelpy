@@ -5,7 +5,8 @@
 //! the two.
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +16,8 @@ use std::time::{Duration, Instant};
 const LEAST: Duration = Duration::from_millis(10);
 // How long the words of a holder are waited for: it writes them right after it has the lock.
 const SAYS: Duration = Duration::from_millis(500);
+// How long a server that is there takes at most to answer on this machine: its network is served apart from its calls.
+const ANSWERS: Duration = Duration::from_millis(500);
 // How long between two looks at what is waited for.
 const AGAIN: Duration = Duration::from_millis(1);
 
@@ -48,7 +51,8 @@ fn lock_file(path: &Path) -> io::Result<File> {
 
 impl Lock {
     /// The lock of the store in a folder, taken. One held by a server that answers is not waited for; one a command
-    /// writes to, a server opens, or a server gives to a new version, is, `within` at most.
+    /// writes to, a server opens, or gives to a new version, or a server that was killed has not let go of yet, is,
+    /// `within` at most.
     ///
     /// # Errors
     /// When another process holds it, with what it says of itself, or the disk refuses.
@@ -90,8 +94,8 @@ impl Lock {
             }
             if began.elapsed() >= LEAST {
                 let said = std::fs::read_to_string(dir.join("holder")).ok();
-                let serves = said.as_deref().and_then(read_holder).is_some_and(|held| held.port.is_some());
-                if serves || began.elapsed() >= within {
+                if began.elapsed() >= within || said.as_deref().and_then(read_holder).is_some_and(|held| held.answers())
+                {
                     return Err(Held::By(said));
                 }
             }
@@ -178,6 +182,22 @@ pub struct Holder {
     pub control: Option<u16>,
 }
 
+impl Holder {
+    /// Whether it is a server, and answers. What `holder` says outlives a server that was killed, and the system lets go
+    /// of its lock only once it has let go of its memory, a while in which it answers no one.
+    fn answers(&self) -> bool {
+        // One that says no port of this machine alone is taken at its word.
+        let Some(control) = self.control else { return self.port.is_some() };
+        let asked = || {
+            let mut stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, control)), ANSWERS)?;
+            stream.set_read_timeout(Some(ANSWERS))?;
+            stream.write_all(b"GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")?;
+            stream.read(&mut [0])
+        };
+        asked().is_ok_and(|read| read > 0)
+    }
+}
+
 // Whether a process holds the lock of a file. It is looked at with a lock that others may share, and nothing is
 // written, so those that look do not stand in the way of each other.
 fn is_locked(path: &Path) -> bool {
@@ -208,14 +228,14 @@ pub fn holder(dir: &Path) -> Option<Holder> {
 }
 
 /// Who holds the store in a folder, once it is a server that answers: one that opens its store, takes it back, or gives
-/// it to a new version, does a while after, and a command that writes to it lets go of it. After a time, whoever holds
-/// it.
+/// it to a new version, does a while after, and a command that writes to it, or a server that was killed, lets go of it.
+/// After a time, whoever holds it.
 #[must_use]
 pub fn serving(dir: &Path, within: Duration) -> Option<Holder> {
     let until = Instant::now() + within;
     loop {
         let held = holder(dir)?;
-        if held.port.is_some() || Instant::now() > until {
+        if held.answers() || Instant::now() > until {
             return Some(held);
         }
         std::thread::sleep(AGAIN * 10);

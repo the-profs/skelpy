@@ -717,6 +717,48 @@ fn a_store_that_does_not_say_where_it_answers_is_waited_for() {
     });
 }
 
+// The system lets go of what a killed server held once it has let go of its memory, and `holder` still said where that
+// server answered: one started right after it said the log was open in a process that was gone a moment later.
+#[test]
+fn a_store_held_by_a_server_that_answers_no_more_is_waited_for() {
+    use skelpy_runtime::log::lock::{Held, Lock, serving};
+    use std::io::{Read as _, Write as _};
+    use std::net::{Ipv4Addr, TcpListener};
+    use std::time::Duration;
+    let (dir, long) = (scratch("killed"), Duration::from_secs(20));
+    let port = |listener: &TcpListener| listener.local_addr().expect("its address").port();
+    let says = |control: u16| format!("{{\"pid\":1,\"port\":4000,\"control\":{control}}}");
+    // One whose port is closed already, and one the system still takes connections for, which no one answers.
+    let gone = port(&TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port"));
+    let silent = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    for control in [gone, port(&silent)] {
+        let killed = fs::File::create(dir.join("lock")).expect("the lock's file");
+        killed.lock().expect("the lock");
+        fs::write(dir.join("holder"), says(control)).expect("said");
+        std::thread::scope(|scope| {
+            let (starts, asks) = (scope.spawn(|| Lock::take(&dir, long)), scope.spawn(|| serving(&dir, long)));
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!starts.is_finished() && !asks.is_finished());
+            // The system lets go of its lock, and what it said stays.
+            drop(killed);
+            drop(starts.join().expect("it looked").expect("the lock, once the killed one let go of it"));
+            assert!(asks.join().expect("it looked").is_none_or(|held| held.port.is_none()));
+        });
+    }
+    // One that answers, whatever it says, is there: it is not waited for.
+    let answers = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    let lock = Lock::take(&dir, Duration::ZERO).expect("the lock");
+    lock.announce(&says(port(&answers))).expect("said");
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = answers.accept() {
+            let _ = stream.read(&mut [0; 256]);
+            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+        }
+    });
+    assert!(matches!(Lock::take(&dir, long), Err(Held::By(_))));
+    assert_eq!(serving(&dir, long).and_then(|held| held.port), Some(4000));
+}
+
 #[test]
 fn the_forgets_begun_are_kept_until_they_end() {
     let path = scratch("forgets").join("forgets");

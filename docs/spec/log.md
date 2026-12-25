@@ -537,7 +537,8 @@ process that holds it ends, however it ends; beside it, `holder`, readable by it
 `pid`, the process that writes the log, and, for a server, `port`, where it listens, `token`, which its operator's route
 takes on this machine, and `control`, the port of this machine alone on which it answers that route and gives the log to
 a new version. Another process that wants the log reads `holder` and asks that server; a holder without a `port` opens the
-log, or writes to it, and is waited for, ten seconds at most. A process that only looks whether the log is held takes the
+log, or writes to it, and is waited for, ten seconds at most, and so is a server whose `control` answers no request: it
+was killed, and the system has not let go of its lock yet. A process that only looks whether the log is held takes the
 system's lock shared, a moment, and writes nothing.
 
 A server that gives the log to a new version holds the system's lock of the file `handing` from before it lets go of
