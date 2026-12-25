@@ -1,8 +1,8 @@
 //! Reading a program's files, as `skelpy check` and every command that loads a program reads them.
 
 use super::manifest::{
-    CODE, FILES_MAX, Lock, Manifest, Require, check_lock, check_manifest, is_device, is_language, package_file_error,
-    package_name_error, satisfies,
+    CODE, FILES_MAX, Lock, Manifest, Pinned, Require, check_lock, check_manifest, is_device, is_language,
+    package_file_error, package_name_error, satisfies,
 };
 use super::{ASSET_BYTES, Failure, MANIFEST_BYTES, Tree};
 use crate::check::compile::compile_units;
@@ -152,6 +152,77 @@ fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mu
     Ok(prog)
 }
 
+// The package that a `use` names, and the file of it, if it names one: `use shop.rounding` is the file `rounding` of the
+// package `shop`, unless `shop.rounding` is a package itself.
+fn used(name: &str, is_package: impl Fn(&str) -> bool) -> (&str, Option<&str>) {
+    match name.rsplit_once('.') {
+        Some((package, file)) if !is_package(name) => (package, Some(file)),
+        _ => (name, None),
+    }
+}
+
+// What a package uses is what its own manifest requires, whatever else is installed where it is.
+fn used_by<'n>(
+    package: &str,
+    require: &[(String, Require)],
+    name: &'n str,
+    span: &Span,
+) -> Out<(&'n str, Option<&'n str>)> {
+    let requires = |name: &str| require.iter().any(|(one, _)| one == name);
+    let (pkg, file) = used(name, requires);
+    if requires(pkg) {
+        return Ok((pkg, file));
+    }
+    let reason = format!("{package} uses {name}, which its sky.json does not require");
+    fail_help(span, reason, format!("in the folder of {package}, run {}", to_add(name)))
+}
+
+// The command that adds what a `use` names: nothing says whether the last part is a file until its package is there.
+fn to_add(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((package, file)) => {
+            format!("skelpy add {name}, or skelpy add {package} if {file} is a file of {package}")
+        }
+        None => format!("skelpy add {name}"),
+    }
+}
+
+// A `use` as an import of a file of the package, `units` being the files of the packages that are read.
+fn as_import(item: &Item, pkg: &str, file: Option<&str>, units: &[Unit]) -> Out<Item> {
+    let ItemKind::Use { package, names, as_ } = &item.kind else { return Ok(item.clone()) };
+    if let Some(file) = file {
+        match units.iter().find(|one| one.path == *package) {
+            None => return fail(&item.span, format!("{pkg} has no file {file}.sky")),
+            Some(unit) if unit.internal => {
+                return fail_help(
+                    &item.span,
+                    format!("{package} is internal to the package {pkg}"),
+                    format!("use what {pkg} gives: use {pkg}"),
+                );
+            }
+            Some(_) => {}
+        }
+    }
+    let kind = ItemKind::Import { module: package.clone(), as_: as_.clone(), names: names.clone(), from_use: true };
+    Ok(Item { span: item.span.clone(), kind, exported: false })
+}
+
+/// The files of a package with each `use` as an import, `required` being the files of what it requires.
+///
+/// # Errors
+/// A `use` of what its manifest does not require, or of a file that its package does not give.
+pub fn uses_as_imports(mut units: Vec<Unit>, manifest: &Manifest, required: &[Unit]) -> Out<Vec<Unit>> {
+    for unit in &mut units {
+        for item in &mut unit.items {
+            if let ItemKind::Use { package, .. } = &item.kind {
+                let (pkg, file) = used_by(&manifest.name, &manifest.require, package, &item.span)?;
+                *item = as_import(item, pkg, file, required)?;
+            }
+        }
+    }
+    Ok(units)
+}
+
 // Whose `use` it is: the program, whose sky.json says what it requires, or a package, whose manifest does.
 struct Owner {
     name: String,
@@ -192,24 +263,33 @@ impl Packer<'_> {
         })
     }
 
+    // A package that a file uses, and that nobody added.
+    fn missing<T>(&self, name: &str, span: &Span, help: String) -> Out<T> {
+        if self.has_lock {
+            fail_help(span, format!("{name} is not in sky.lock.json"), help)
+        } else {
+            fail_help(span, "the program uses a package and has no sky.lock.json", help)
+        }
+    }
+
     // Each `use` of a file becomes an import of a module of the package.
     fn resolve_uses(&mut self, items: Vec<Item>, owner: Option<&Owner>) -> Out<Vec<Item>> {
         let mut out = Vec::with_capacity(items.len());
         for item in items {
-            let ItemKind::Use { package, names, as_ } = &item.kind else {
+            let ItemKind::Use { package, .. } = &item.kind else {
                 out.push(item);
                 continue;
             };
             let span = &item.span;
-            // `use shop.rounding` is the module `rounding` of the package `shop`, unless `shop.rounding` is a package.
-            let dot = package.rfind('.');
-            let whole = self.lock.pinned(package).is_some()
-                || self.local(package).is_some()
-                || dot.is_none()
-                || owner.is_some_and(|owner| owner.require.iter().any(|(one, _)| one == package));
-            let pkg = if whole { package.clone() } else { package[..dot.expect("a dot")].to_string() };
+            let (pkg, file) = match owner {
+                Some(owner) => used_by(&owner.name, &owner.require, package, span)?,
+                None => used(package, |name| {
+                    self.lock.pinned(name).is_some() || self.required.iter().any(|(one, _)| one == name)
+                }),
+            };
+            let pkg = &pkg.to_string();
             // The program uses what its sky.json requires; what a package requires is that package's, in the lock only.
-            if owner.is_none() && !self.required.iter().any(|(one, _)| *one == pkg) && self.required_by_another(&pkg) {
+            if owner.is_none() && !self.required.iter().any(|(one, _)| one == pkg) && self.required_by_another(pkg) {
                 return fail_help(
                     span,
                     format!("{pkg} is not required by sky.json"),
@@ -218,10 +298,10 @@ impl Packer<'_> {
             }
             if let Some(owner) = owner {
                 // A package uses what its own manifest requires, at a version the program's lock keeps.
-                let Some((_, Require::Version(wanted))) = owner.require.iter().find(|(one, _)| *one == pkg) else {
-                    return fail(span, format!("{} uses {pkg}, which its sky.json does not require", owner.name));
+                let Some((_, Require::Version(wanted))) = owner.require.iter().find(|(one, _)| one == pkg) else {
+                    return fail(span, format!("{} requires {pkg} by its path, as only a program does", owner.name));
                 };
-                let Some(pinned) = self.lock.pinned(&pkg) else {
+                let Some(pinned) = self.lock.pinned(pkg) else {
                     return fail_help(
                         span,
                         format!("{} requires {pkg} {wanted}, which sky.lock.json does not hold", owner.name),
@@ -236,38 +316,17 @@ impl Packer<'_> {
                     );
                 }
             }
-            if self.read.get(&pkg) == Some(&true) {
+            if self.read.get(pkg) == Some(&true) {
                 let who = owner.map_or("the program", |owner| owner.name.as_str());
                 return fail(span, format!("the packages use each other: {who} and {pkg}"));
             }
-            if !self.read.contains_key(&pkg) {
-                self.load_package(&pkg, span)?;
+            if file.is_some() && self.lock.pinned(pkg).is_none() && self.local(pkg).is_none() {
+                return self.missing(package, span, format!("run {}", to_add(package)));
             }
-            if !whole {
-                let module = self.packages.iter().find(|one| one.path == *package);
-                let file = &package[dot.expect("a dot") + 1..];
-                match module {
-                    None => return fail(span, format!("{pkg} has no file {file}.sky")),
-                    Some(module) if module.internal => {
-                        return fail_help(
-                            span,
-                            format!("{package} is internal to the package {pkg}"),
-                            format!("use what {pkg} gives: use {pkg}"),
-                        );
-                    }
-                    Some(_) => {}
-                }
+            if !self.read.contains_key(pkg) {
+                self.load_package(pkg, span)?;
             }
-            out.push(Item {
-                span: item.span.clone(),
-                kind: ItemKind::Import {
-                    module: package.clone(),
-                    as_: as_.clone(),
-                    names: names.clone(),
-                    from_use: true,
-                },
-                exported: false,
-            });
+            out.push(as_import(&item, pkg, file, &self.packages)?);
         }
         Ok(out)
     }
@@ -287,14 +346,13 @@ impl Packer<'_> {
                 None => package_contents(self.tree, &folder, &folder)?,
             }
         } else {
-            if !self.has_lock {
-                return fail_help(
-                    span,
-                    "the program uses a package and has no sky.lock.json",
-                    format!("run skelpy add {pkg}"),
-                );
+            if let Some(wrong) = package_name_error(Some(&Json::Text(pkg.to_string()))) {
+                return fail(span, wrong);
             }
-            locked_package(self.tree, &self.lock, pkg, span)?
+            let Some(pinned) = self.lock.pinned(pkg) else {
+                return self.missing(pkg, span, format!("run {}", to_add(pkg)));
+            };
+            locked_package(self.tree, &self.lock, pinned, pkg, span)?
         };
         if contents.manifest.name != pkg {
             return fail(span, format!("{folder} holds {}, and sky.json requires it as {pkg}", contents.manifest.name));
@@ -504,13 +562,7 @@ pub fn first_hash(tree: &dyn Tree, dir: &str) -> Out<Option<String>> {
 }
 
 // The package a program uses, read from its folder and held to its lock.
-fn locked_package(tree: &dyn Tree, lock: &Lock, name: &str, span: &Span) -> Out<Contents> {
-    if let Some(wrong) = package_name_error(Some(&Json::Text(name.to_string()))) {
-        return fail(span, wrong);
-    }
-    let Some(pinned) = lock.pinned(name) else {
-        return fail_help(span, format!("{name} is not in sky.lock.json"), format!("run skelpy add {name}"));
-    };
+fn locked_package(tree: &dyn Tree, lock: &Lock, pinned: &Pinned, name: &str, span: &Span) -> Out<Contents> {
     let dir = format!("packages/{name}");
     if tree.read(&format!("{dir}/sky.json")).map_err(Failure::Said)?.is_none() {
         return fail_help(
@@ -629,7 +681,9 @@ fn assert_package(items: &[Item]) -> Out<()> {
                 format!("write it as {name}.skyview, and give its look in the package's style"),
             );
         }
-        if item.exported && !EXPORTABLE.contains(&kind) {
+        // What a file gives again is declared by another file of the package.
+        let again = matches!(item.kind, ItemKind::Import { .. });
+        if item.exported && !again && !EXPORTABLE.contains(&kind) {
             return fail(&item.span, format!("{kind} cannot be exported"));
         }
     }
@@ -708,7 +762,7 @@ pub fn package_units(
             file: Some(file),
             internal: internal.contains(&format!("{stem}.sky")),
             view: false,
-            pkg: None,
+            pkg: Some(name.to_string()),
         });
     }
     let stem_names: Vec<String> = order.clone();
@@ -1393,13 +1447,8 @@ fn read_test_databases(units: &mut [Unit], tree: &dyn Tree, entry: &str) -> Out<
         let unit_file = unit.file.clone();
         for item in &mut unit.items {
             let ItemKind::Test(test) = &mut item.kind else { continue };
-            let own = item
-                .span
-                .file
-                .as_deref()
-                .map(str::to_string)
-                .or_else(|| unit_file.clone())
-                .unwrap_or_else(|| entry.to_string());
+            let own =
+                item.span.file().map(str::to_string).or_else(|| unit_file.clone()).unwrap_or_else(|| entry.to_string());
             let mut found = Ok(());
             each_stmt_mut(&mut test.body, &mut |stmt| {
                 if found.is_err() {

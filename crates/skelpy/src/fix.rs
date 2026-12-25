@@ -135,7 +135,7 @@ fn rounds(path: &str, dir: &Path, entry: &str, made: &mut Vec<Made>) -> Result<b
         // at all, so one with an edit in a file that is not the program's is left.
         for error in all {
             let Some(fix) = fix_of(error, &lines_of, entry) else { continue };
-            let own = error.span.file.as_deref().unwrap_or(entry).to_string();
+            let own = error.span.file().unwrap_or(entry).to_string();
             if !fix.edits.iter().all(|edit| mine(edit.file.as_deref().unwrap_or(&own))) {
                 continue;
             }

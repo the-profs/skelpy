@@ -3,6 +3,7 @@
 
 use crate::errors::Span;
 use crate::value::Value;
+use std::sync::Arc;
 
 /// An expression, at its place. `level` is how deep it nests, counted as it is built: 0 for a form that is not
 /// counted, which a form around it takes as 1. `id` names it among all others, so the checker keeps what it finds of
@@ -18,6 +19,8 @@ pub struct Expr {
     pub level: u32,
     /// Which expression it is.
     pub id: u32,
+    /// The kind of the place that it was given to, a prop of a component, where it is put for what was given.
+    pub said: Option<Arc<SType>>,
 }
 
 impl PartialEq for Expr {
@@ -47,7 +50,7 @@ impl Expr {
     /// An expression at a place, with a name of its own.
     #[must_use]
     pub fn new(span: Span, kind: ExprKind) -> Expr {
-        Expr { span, kind, level: 0, id: next_id() }
+        Expr { span, kind, level: 0, id: next_id(), said: None }
     }
 }
 
@@ -562,6 +565,9 @@ pub const TUPLE: &str = "()";
 /// The name of the kind of a function, which a program writes `pure(Int) -> Bool`: it holds the kind of each value the
 /// function is given, and then the kind of what it gives.
 pub const FUNCTION: &str = "pure";
+
+/// The kind that has an interface, as the interface names it and an implementation of it may: `other: Self`.
+pub const SELF: &str = "Self";
 
 /// What the name of a kind starts with where it is one that the declaration around it takes, the `T` of
 /// `record Page[T]`: the linker writes it there, so the name is told from a declaration's in every module.
@@ -1125,6 +1131,13 @@ pub enum ItemKind {
     Message(Message),
     /// `pure name(params) -> Type for p { body }`.
     Pure(Pure),
+    /// `interface Name { pures }`.
+    Interface(Interface),
+    /// `implement Interface for Kind { pures }`.
+    Implement(Implement),
+    /// A pure that asks something of a kind it takes, once the program holds a pure of its own for each kind it is used
+    /// with (`check/versions.rs`): what the program wrote, which nothing calls.
+    Versioned(Pure),
     /// `effect name(params) -> Type locks a reads b for p outside tenant was old { body }`.
     Effect(Effect),
     /// `tenant Company members Member`.
@@ -1240,13 +1253,59 @@ pub struct Shared {
     pub was: Option<Vec<WasName>>,
 }
 
-/// A kind that a record, an enum, or a pure takes, the `T` of `record Page[T]`: whatever kind it is given stands there.
-#[derive(Clone, Debug, PartialEq)]
+/// A kind that a record, an enum, or a pure takes, the `T` of `record Page[T]`: whatever kind it is given stands there,
+/// or one that has what it asks for, `T: Shape`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KindParam {
     /// Its name.
     pub name: String,
+    /// The interfaces it asks for, `Shape + Ordered`.
+    pub asks: Vec<Named>,
     /// Where it is.
     pub span: Span,
+}
+
+impl KindParam {
+    /// One of which only its name is known.
+    #[must_use]
+    pub fn named(name: &str) -> KindParam {
+        KindParam { name: name.to_string(), asks: Vec::new(), span: Span::default() }
+    }
+}
+
+/// `interface Shape { pure area(self) -> Float }`: what a kind that has it can do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Interface {
+    /// Its name.
+    pub name: String,
+    /// The pures it asks for.
+    pub pures: Vec<Signature>,
+}
+
+/// A pure as an interface asks for it: what it is given, first a value of the kind itself, and what it gives.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Signature {
+    /// Its name.
+    pub name: String,
+    /// Its parameters.
+    pub params: Vec<Param>,
+    /// What it gives.
+    pub ret: SType,
+    /// Where it is.
+    pub span: Span,
+}
+
+/// `implement Shape for Circle { pure area(self) -> Float { ... } }`: how one kind does what an interface asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Implement {
+    /// The interface.
+    pub interface: Named,
+    /// The kind, with the kinds it takes as themselves, `Group[T]`.
+    pub of: SType,
+    /// The kinds it takes, `implement Shape for Group[T: Shape]`.
+    pub kinds: Vec<KindParam>,
+    /// The pures, each an item of its own.
+    pub pures: Vec<Item>,
 }
 
 /// `record Name { fields }`.

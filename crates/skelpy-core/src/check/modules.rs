@@ -3,7 +3,9 @@
 //! to the name of its declaration in the whole program: the module's path, a dot, and its name (`orders.place`), or the
 //! name alone for the program's entry file. The passes after this one see only those names (docs/design/modules.md).
 
-use super::names::{check_names, declared_name};
+use super::interfaces::{Seen, asked_name};
+use super::names::{article, check_names, declared_name};
+use super::types::{Ask, is_kind};
 use super::walk::{
     children_mut, each_stmt_mut, inner_blocks_mut, inner_uis_mut, names_of, stmt_exprs_mut, ui_exprs_mut,
 };
@@ -11,8 +13,8 @@ use crate::errors::suggest::slip;
 use crate::errors::{CompileError, Replace, Result, Span};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    self, Action, Alias, Base, Expr, ExprKind, FUNCTION, Item, ItemKind, KindParam, Lambda, Param, Pattern, SType,
-    Stmt, StmtKind, TAKEN, TUPLE, TextsRead, Ui, UiKind,
+    self, Action, Alias, Base, Expr, ExprKind, FUNCTION, Item, ItemKind, KindParam, Lambda, Param, Pattern, SELF,
+    SType, Stmt, StmtKind, TAKEN, TUPLE, TextsRead, Ui, UiKind,
 };
 use crate::syntax::parser::item_kind;
 use crate::text::own_name;
@@ -21,7 +23,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// A file of the program. `path` is its module name, `orders` or `billing.invoices`, and `""` for the entry; `file` is
 /// where it is read from, for what is said about it; `internal` is a module of a package that only the package's own
 /// files import; `view` is a `.skyview` file, whose screen or component is one name of the whole program; `pkg` is the
-/// package a view of a package is of.
+/// package it is of, none for a file of the program.
 #[derive(Clone, Debug, Default)]
 pub struct Unit {
     /// Its module name.
@@ -34,12 +36,12 @@ pub struct Unit {
     pub internal: bool,
     /// Whether it is a view.
     pub view: bool,
-    /// The package of a view of a package.
+    /// The package it is of.
     pub pkg: Option<String>,
 }
 
-// What a name of a file stands for: a declaration of some module. A tag says the enum it is of, and a record the kinds
-// it takes, which a migration of it names.
+// What a name of a file stands for: a declaration of some module. A tag says the enum it is of, a record the kinds it
+// takes, which a migration of it names, and an interface the pures it asks for.
 #[derive(Clone, Debug)]
 struct Decl {
     module: String,
@@ -49,6 +51,7 @@ struct Decl {
     tag: bool,
     of: Option<String>,
     kinds: Vec<KindParam>,
+    pures: Vec<String>,
     span: Option<Span>,
 }
 
@@ -56,7 +59,7 @@ const STORED_FREE: &[&str] = &["test", "migrate", "every", "use", "import", "inv
 
 // The declarations whose kind is the word that starts them.
 const EXPORT_WORDS: &[&str] =
-    &["effect", "pure", "record", "enum", "shared", "view", "message", "flow", "purpose", "component"];
+    &["effect", "pure", "record", "enum", "interface", "shared", "view", "message", "flow", "purpose", "component"];
 
 /// A name of the whole program: the module's path, a dot, and the name, or the name alone for the entry.
 #[must_use]
@@ -102,6 +105,11 @@ fn declared(unit: &Unit) -> Ordered<Decl> {
             tag: false,
             of: None,
             kinds: if let ItemKind::Record(record) = &item.kind { record.kinds.clone() } else { Vec::new() },
+            pures: if let ItemKind::Interface(one) = &item.kind {
+                one.pures.iter().map(|pure| pure.name.clone()).collect()
+            } else {
+                Vec::new()
+            },
             span: Some(item.span.clone()),
         };
         set(key, decl);
@@ -115,6 +123,7 @@ fn declared(unit: &Unit) -> Ordered<Decl> {
                     tag: true,
                     of: Some(e.name.clone()),
                     kinds: Vec::new(),
+                    pures: Vec::new(),
                     span: None,
                 };
                 set(tag.to_string(), decl);
@@ -165,7 +174,7 @@ impl Linker {
 fn export_edit(decl: &Decl) -> Vec<Replace> {
     match &decl.span {
         Some(span) if !decl.tag && EXPORT_WORDS.contains(&decl.kind.as_str()) => vec![Replace::Text {
-            span: Span { col: 1, ..span.clone() },
+            span: span.to(span.line, 1),
             old: decl.kind.clone(),
             text: format!("export {}", decl.kind),
             short: None,
@@ -204,13 +213,13 @@ fn get<'a>(list: &'a Ordered<Decl>, key: &str) -> Option<&'a Decl> {
 }
 
 /// The files of a program linked into one: every name resolved to its declaration in the whole program, the entry's
-/// declarations first.
+/// declarations first; and the interfaces that each file sees.
 ///
 /// # Errors
 ///
 /// Every mistake of the names of the files: one alone, or all of them.
 #[allow(clippy::too_many_lines)]
-pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
+pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
     // A local declared again takes a name of its own before any name is read.
     for unit in &mut units {
         super::fresh::declare_again(&mut unit.items);
@@ -224,6 +233,14 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
             linker.files.insert(unit.path.clone(), file.clone());
         }
     }
+    // The package of each module that is of one, and the modules that say how a kind has an interface, which every file
+    // of the program reads: an import of one is used by itself.
+    let packages: HashMap<String, String> =
+        units.iter().filter_map(|unit| Some((unit.path.clone(), unit.pkg.clone()?))).collect();
+    let implementing: HashSet<String> = (units.iter())
+        .filter(|unit| unit.items.iter().any(|item| matches!(item.kind, ItemKind::Implement(_))))
+        .map(|unit| unit.path.clone())
+        .collect();
     let owns: HashMap<String, Ordered<Decl>> = units.iter().map(|unit| (unit.path.clone(), declared(unit))).collect();
     let mut exports: Exports = HashMap::new();
     // A view's screen or component is one name of the whole program, as the address of a screen is.
@@ -302,6 +319,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
     // The units come with what they import before them, so the exports of a module are known when a file that imports
     // it is read, re-exports included.
     let mut out: Vec<Item> = Vec::new();
+    let mut seen = Seen::new();
     for mut unit in units {
         let own = &owns[&unit.path];
         let mut names = FileNames::default();
@@ -478,10 +496,12 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
         }
         drop(checked);
 
+        let interfaces = seen_interfaces(&names, &aliases, &exports);
         let mut resolver = Resolver {
             module: unit.path.clone(),
             names: &names,
             aliases: &aliases,
+            interfaces: &interfaces,
             exports: &exports,
             owns: &owns,
             used_from: BTreeSet::new(),
@@ -492,7 +512,9 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
             addresses: &addresses,
             texts: texts.as_ref(),
             pkg: unit.pkg.clone(),
+            packages: &packages,
             kinds: Vec::new(),
+            whose: None,
             fields: HashSet::new(),
             linker: &mut linker,
         };
@@ -510,6 +532,10 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
         }
         let used_from = std::mem::take(&mut resolver.used_from);
         let used_alias = std::mem::take(&mut resolver.used_alias);
+        if let Some(first) = items.first() {
+            let of = interfaces.into_iter().map(|(of, one)| (of, one.name)).collect();
+            seen.insert(first.span.file().map(str::to_string), of);
+        }
         let first = unit.path.is_empty()
             || items.iter().any(|item| matches!(&item.kind, ItemKind::Screen(screen) if screen.home));
         if first {
@@ -589,7 +615,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
                 }
             } else {
                 let alias = as_.clone().unwrap_or_else(|| own_name(module).to_string());
-                if !used_alias.contains(&alias) {
+                if !used_alias.contains(&alias) && !implementing.contains(module) {
                     linker.err(
                         &import.span,
                         format!("nothing in this file uses {alias}"),
@@ -601,16 +627,42 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
         }
     }
     match linker.errors.len() {
-        0 => Ok(out),
+        0 => Ok((out, seen)),
         1 => Err(linker.errors.remove(0)),
         _ => Err(CompileError::many(linker.errors)),
     }
+}
+
+// An interface that a file sees: the name the file has for it, and the pures it asks for, which the file calls on the
+// values that have it.
+struct SeenInterface {
+    name: String,
+    pures: Vec<String>,
+}
+
+// The interfaces that a file sees, by their names in the program: its own, those it imports by their names, and those of
+// the modules it imports.
+fn seen_interfaces(
+    names: &FileNames,
+    aliases: &[(String, String, Span)],
+    exports: &Exports,
+) -> HashMap<String, SeenInterface> {
+    let through = aliases.iter().flat_map(|(alias, module, _)| {
+        let theirs = exports.get(module).into_iter().flat_map(Ordered::iter);
+        theirs.map(move |(name, decl)| (format!("{alias}.{name}"), decl))
+    });
+    let own = names.names.iter().map(|(name, decl)| (name.to_string(), decl));
+    (through.chain(own))
+        .filter(|(_, decl)| decl.kind == "interface")
+        .map(|(name, decl)| (full(decl), SeenInterface { name, pures: decl.pures.clone() }))
+        .collect()
 }
 
 struct Resolver<'a> {
     module: String,
     names: &'a FileNames,
     aliases: &'a [(String, String, Span)],
+    interfaces: &'a HashMap<String, SeenInterface>,
     exports: &'a Exports,
     owns: &'a HashMap<String, Ordered<Decl>>,
     used_from: BTreeSet<String>,
@@ -625,8 +677,12 @@ struct Resolver<'a> {
     texts: Option<&'a (Vec<String>, Option<TextsRead>)>,
     // The package whose view this is, which names its component.
     pkg: Option<String>,
+    // The package of each module that is of one.
+    packages: &'a HashMap<String, String>,
     // The kinds that the declaration being read takes.
     kinds: Vec<KindParam>,
+    // The kind that the implementation being read is for, which `Self` names there.
+    whose: Option<SType>,
     // The fields that the migration being read reads, each of a row as it was. A record had a field before the file had
     // another thing of its name, so within the migration the name is the field's.
     fields: HashSet<String>,
@@ -642,6 +698,17 @@ impl Resolver<'_> {
         if self.names.origin.get(local).is_some_and(Option::is_some) {
             let used = self.tag_of.get(local).cloned().unwrap_or_else(|| local.to_string());
             self.used_from.insert(used);
+        }
+    }
+
+    // A method that an interface this file sees asks for, `x.area()`, uses what brought the interface.
+    fn method(&mut self, pure: &str) {
+        let interfaces = self.interfaces;
+        for one in interfaces.values().filter(|one| one.pures.iter().any(|asked| asked == pure)) {
+            match one.name.split_once('.') {
+                Some((alias, _)) => _ = self.used_alias.insert(alias.to_string()),
+                None => self.note(&one.name),
+            }
         }
     }
 
@@ -752,6 +819,11 @@ impl Resolver<'_> {
     }
 
     fn ty(&mut self, t: &mut SType) {
+        if let Some(of) = self.whose.as_ref().filter(|_| t.name == SELF && t.args.is_empty()) {
+            // With its place, as what is wrong with the kind is wrong there, and not at each value of it.
+            *t = of.clone();
+            return;
+        }
         if self.kinds.iter().any(|kind| kind.name == t.name) {
             t.name.insert(0, TAKEN);
         } else if t.name != TUPLE && t.name != FUNCTION {
@@ -761,6 +833,49 @@ impl Resolver<'_> {
         for arg in &mut t.args {
             self.ty(arg);
         }
+    }
+
+    // What each kind that a declaration takes asks for: an interface of the language, which no file declares, or one that
+    // this file sees.
+    fn asks(&mut self, kinds: &mut [KindParam]) {
+        for one in kinds.iter_mut().flat_map(|kind| &mut kind.asks) {
+            self.interface(one);
+        }
+    }
+
+    fn interface(&mut self, one: &mut ast::Named) {
+        if Ask::of(&one.name).is_none() {
+            let of_the_language = || is_kind(&one.name).then(|| "kind".to_string());
+            let kind = self.declaration(&one.name).map(|decl| decl.kind.clone()).or_else(of_the_language);
+            one.name = self.reference(&one.name.clone(), &one.span);
+            if let Some(kind) = kind.filter(|kind| kind != "interface") {
+                let all = Ask::ALL.map(Ask::name).join(", ");
+                let help = format!("an interface of the program, or one of the language: {all}");
+                let reason = format!("{} is {} {kind}, and not an interface", one.name, article(&kind));
+                self.linker.err(&one.span, reason, Some(help), Vec::new());
+            }
+        }
+    }
+
+    fn pure(&mut self, pure: &mut ast::Pure, span: &Span) {
+        self.purposes(&mut pure.purposes, span);
+        self.params(&mut pure.params);
+        self.ty(&mut pure.ret);
+        self.expr(&mut pure.body);
+    }
+
+    // In a package, how a kind has an interface is said where the one or the other is declared, so no two packages that
+    // a program uses say it both.
+    fn at_home(&mut self, one: &ast::Implement) {
+        let Some(package) = self.packages.get(&self.module) else { return };
+        let of = |name: &str| name.rsplit_once('.').and_then(|(module, _)| self.packages.get(module));
+        if [&one.interface.name, &one.of.name].into_iter().any(|name| of(name) == Some(package)) {
+            return;
+        }
+        let (interface, kind) = (own_name(&one.interface.name), own_name(&one.of.name));
+        let reason = format!("{package} declares neither {interface} nor {kind}, and says how {kind} has {interface}");
+        let help = "a package says it of a kind or of an interface of its own: another package could say it too";
+        self.linker.err(&one.interface.span, reason, Some(help.into()), Vec::new());
     }
 
     fn params(&mut self, params: &mut [Param]) {
@@ -788,12 +903,21 @@ impl Resolver<'_> {
         self.kinds = match &item.kind {
             ItemKind::Record(ast::Record { kinds, .. })
             | ItemKind::Enum(ast::Enum { kinds, .. })
-            | ItemKind::Pure(ast::Pure { kinds, .. }) => kinds.clone(),
+            | ItemKind::Pure(ast::Pure { kinds, .. })
+            | ItemKind::Implement(ast::Implement { kinds, .. }) => kinds.clone(),
+            ItemKind::Interface(_) => vec![KindParam::named(SELF)],
             ItemKind::Migrate(migrate) => {
                 self.declaration(&migrate.record).map(|decl| decl.kinds.clone()).unwrap_or_default()
             }
             _ => Vec::new(),
         };
+        if let ItemKind::Record(ast::Record { kinds, .. })
+        | ItemKind::Enum(ast::Enum { kinds, .. })
+        | ItemKind::Pure(ast::Pure { kinds, .. })
+        | ItemKind::Implement(ast::Implement { kinds, .. }) = &mut item.kind
+        {
+            self.asks(kinds);
+        }
         self.fields = if let ItemKind::Migrate(step) = &item.kind { self.reads(step) } else { HashSet::new() };
         match &mut item.kind {
             ItemKind::Shared(shared) => {
@@ -845,12 +969,33 @@ impl Resolver<'_> {
                 }
                 self.purposes(&mut message.purposes, &span);
             }
-            ItemKind::Pure(pure) => {
+            ItemKind::Pure(pure) | ItemKind::Versioned(pure) => {
                 pure.name = canonical(&module, &pure.name);
-                self.purposes(&mut pure.purposes, &span);
-                self.params(&mut pure.params);
-                self.ty(&mut pure.ret);
-                self.expr(&mut pure.body);
+                self.pure(pure, &span);
+            }
+            ItemKind::Interface(one) => {
+                one.name = canonical(&module, &one.name);
+                for pure in &mut one.pures {
+                    self.params(&mut pure.params);
+                    self.ty(&mut pure.ret);
+                }
+            }
+            ItemKind::Implement(one) => {
+                if Ask::of(&one.interface.name).is_none() {
+                    self.interface(&mut one.interface);
+                }
+                // The currency of an amount names no declaration.
+                if one.of.name != "Money" {
+                    self.ty(&mut one.of);
+                }
+                self.at_home(one);
+                self.whose = Some(one.of.clone());
+                for item in &mut one.pures {
+                    if let ItemKind::Pure(pure) = &mut item.kind {
+                        self.pure(pure, &item.span);
+                    }
+                }
+                self.whose = None;
             }
             ItemKind::Effect(effect) => {
                 effect.name = canonical(&module, &effect.name);
@@ -1048,9 +1193,11 @@ impl Resolver<'_> {
                 s.kind = StmtKind::Result(Expr::new(span.clone(), call));
             }
             StmtKind::Call { name, args, as_, in_ } => {
-                // `db.query(...)` on a line is a value, the result of the effect: only a module makes a dotted call.
+                // `db.query(...)` on a line is a value, the result of the effect, and so is `Shape.area(x)`: only a module
+                // makes a dotted call.
+                let of_interface = name.rsplit_once('.').is_some_and(|(of, _)| self.is_interface(of));
                 if let Some(dot) = name.find('.').filter(|dot| *dot > 0)
-                    && !self.is_module(&name[..dot])
+                    && (of_interface || !self.is_module(&name[..dot]))
                 {
                     let parts: Vec<&str> = name.split('.').collect();
                     let mut recv = Expr::new(span.clone(), ExprKind::Name(parts[0].to_string()));
@@ -1134,6 +1281,32 @@ impl Resolver<'_> {
         self.declaration(name).is_some_and(|decl| decl.tag)
     }
 
+    fn is_interface(&self, name: &str) -> bool {
+        self.declaration(name).is_some_and(|decl| decl.kind == "interface")
+    }
+
+    // `Shape.area`, or `shapes.Shape.area`: a pure by the interface that asks for it, when `of` names one.
+    fn asked(&mut self, of: &Expr, pure: &str, span: &Span) -> Option<String> {
+        let name = match &of.kind {
+            ExprKind::Name(name) => name.clone(),
+            ExprKind::Field { a, name, .. } => {
+                let ExprKind::Name(module) = &a.kind else { return None };
+                format!("{module}.{name}")
+            }
+            _ => return None,
+        };
+        let decl = self.declaration(&name).filter(|decl| decl.kind == "interface")?.clone();
+        let interface = self.reference(&name, span);
+        if !decl.pures.iter().any(|one| one == pure) {
+            let near = slip(span, pure, decl.pures.iter().map(String::as_str));
+            let all = || format!("{} asks for {}", decl.name, decl.pures.join(", "));
+            let help = near.help.or_else(|| Some(all()));
+            self.linker.err(span, format!("{} asks for no pure {pure}", decl.name), help, near.replace);
+            return Some(asked_name(&interface, &decl.pures[0]));
+        }
+        Some(asked_name(&interface, pure))
+    }
+
     // `t.key(...)`: a text of the files `texts` names, with an argument for each of its holes.
     fn phrase(&mut self, key: &str, args: Vec<Expr>, span: &Span) -> ExprKind {
         let (paths, read) = self.texts.expect("texts");
@@ -1212,6 +1385,15 @@ impl Resolver<'_> {
         if word == "ok" { ExprKind::Ok(of) } else { ExprKind::Err(of) }
     }
 
+    // What a call is given, with each name resolved.
+    fn given(&mut self, args: &mut Vec<Expr>) -> Vec<Expr> {
+        let mut args = std::mem::take(args);
+        for arg in &mut args {
+            self.expr(arg);
+        }
+        args
+    }
+
     // An expression, with each name resolved: the names it holds here, and then its children.
     fn expr(&mut self, e: &mut Expr) {
         let span = e.span.clone();
@@ -1240,6 +1422,10 @@ impl Resolver<'_> {
                 *name = self.reference(&name.clone(), &span);
             }
             ExprKind::Field { a, name, .. } => {
+                if let Some(pure) = self.asked(a, name, &span) {
+                    e.kind = named_pure(pure, &span);
+                    return;
+                }
                 if let ExprKind::Name(root) = &a.kind {
                     if root == "t" && self.texts.is_some() {
                         e.kind = self.phrase(&name.clone(), Vec::new(), &span);
@@ -1253,36 +1439,35 @@ impl Resolver<'_> {
                 }
             }
             ExprKind::Method { recv, name, args, kind, as_, in_, purpose } => {
-                if let ExprKind::Name(root) = &recv.kind {
-                    if root == "t" && self.texts.is_some() {
-                        let mut args = std::mem::take(args);
-                        for arg in &mut args {
-                            self.expr(arg);
-                        }
+                // `Shape.area(x)` is a call of what `Shape` asks of a kind, and `orders.place(3)` one of the exported
+                // effect `place` of the module `orders`.
+                let asked = self.asked(recv, name, &span);
+                let module = match &recv.kind {
+                    ExprKind::Name(root) if asked.is_none() && root == "t" && self.texts.is_some() => {
+                        let args = self.given(args);
                         e.kind = self.phrase(&name.clone(), args, &span);
                         return;
                     }
-                    // `orders.place(3)` is a call of the exported effect `place` of the module `orders`.
-                    if self.is_module(root) {
-                        let (root, member) = (root.clone(), name.clone());
-                        let tag = as_.is_none() && in_.is_none() && self.is_tag(&format!("{root}.{member}"));
-                        let found = self.through(&root, &member, &span).unwrap_or(member);
-                        let mut args = std::mem::take(args);
-                        for arg in &mut args {
-                            self.expr(arg);
-                        }
-                        let mut place = in_.take();
-                        if let Some(place) = &mut place {
-                            self.expr(place);
-                        }
-                        e.kind = if tag {
-                            ExprKind::Tag { name: found, args }
-                        } else {
-                            ExprKind::Call { name: found, args, as_: as_.take(), in_: place }
-                        };
-                        return;
+                    ExprKind::Name(root) if asked.is_none() && self.is_module(root) => Some(root),
+                    _ => None,
+                };
+                if asked.is_some() || module.is_some() {
+                    let tag = as_.is_none()
+                        && in_.is_none()
+                        && module.is_some_and(|root| self.is_tag(&format!("{root}.{name}")));
+                    let of = asked.or_else(|| self.through(module?, name, &span)).unwrap_or_else(|| name.clone());
+                    let (args, as_, mut in_) = (self.given(args), as_.take(), in_.take());
+                    if let Some(place) = &mut in_ {
+                        self.expr(place);
                     }
+                    e.kind = if tag {
+                        ExprKind::Tag { name: of, args }
+                    } else {
+                        ExprKind::Call { name: of, args, as_, in_ }
+                    };
+                    return;
                 }
+                self.method(name);
                 if let Some(kind) = kind {
                     self.ty(kind);
                 }

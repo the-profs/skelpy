@@ -17,7 +17,7 @@ pub fn diagnostics(err: &CompileError, entry: &str, lines_of: &dyn Fn(Option<&st
         all.iter()
             .map(|item| {
                 let mut fields = vec![
-                    ("file".to_string(), Json::Text(place(entry, item.span.file.as_deref()))),
+                    ("file".to_string(), Json::Text(place(entry, item.span.file()))),
                     ("line".to_string(), Json::Int(i64::from(item.span.line))),
                     ("col".to_string(), Json::Int(i64::from(item.span.col))),
                     ("reason".to_string(), Json::Text(item.reason.clone())),

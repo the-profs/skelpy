@@ -1,0 +1,3 @@
+import shapes { Circle, Shape }
+
+implement Shape for Circle { pure area(self) -> Int { self.r } }

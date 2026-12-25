@@ -11,8 +11,8 @@ _module_3: (items _module_2)?
 _module_4: END_COMMENT?
 items: item _items_1
 _items_1: (NEW_LINE item)*
-item: "export" SPACE declaration | declaration | "export" SPACE import | import | use | test | migrate | every | tenant | relation | retired | invariant | log_keep
-declaration: shared | replica | record_declaration | enum | view_declaration | message | pure | effect | flow | secret | gate | purpose
+item: "export" SPACE declaration | declaration | "export" SPACE import | import | use | test | migrate | every | tenant | relation | retired | invariant | log_keep | implement
+declaration: shared | replica | record_declaration | enum | interface | view_declaration | message | pure | effect | flow | secret | gate | purpose
 shared: "shared" SPACE NAME _shared_1 _module_2 "=" _module_2 value _shared_2
 _shared_1: (_module_2 ":" _module_2 type)?
 _shared_2: (SPACE was)?
@@ -745,7 +745,11 @@ record_declaration: "record" SPACE NAME _record_declaration_1 _record_declaratio
 _record_declaration_1: (_module_2 kinds)?
 _record_declaration_2: (SPACE "of" SPACE qname)?
 _record_declaration_3: (_module_2 fields)?
-kinds: "[" _module_2 NAME _item_name_1 _module_2 "]"
+kinds: "[" _module_2 kind_taken _kinds_1 _module_2 "]"
+_kinds_1: (_module_2 "," _module_2 kind_taken)*
+kind_taken: NAME _kind_taken_2
+_kind_taken_1: (_module_2 "+" _module_2 qname)*
+_kind_taken_2: (_module_2 ":" _module_2 qname _kind_taken_1)?
 fields: field_name _fields_1 _cases_text_name_value_case_2
 _fields_1: (NEW_LINE field_name | _module_2 "," _module_2 field_name | SPACE field_unkept)*
 # field(name)
@@ -762,6 +766,13 @@ _enum_1: (_module_2 "," _module_2 tag | SPACE tag)*
 _enum_2: (_module_2 tag _enum_1 _cases_text_name_value_case_2)?
 tag: NAME _tag_1
 _tag_1: (_range_text_record_bare_aggregate_operand_1 "(" _module_2 type _type_1 _module_2 ")")?
+interface: "interface" LINE_SPACE NAME _module_2 "{" _module_2 asked_pure _interface_1 _module_2 "}"
+_interface_1: (SPACE asked_pure)*
+asked_pure: "pure" SPACE NAME _module_2 self_parameters _module_2 "->" _module_2 type
+self_parameters: "(" _module_2 "self" _self_parameters_1 _module_2 ")"
+_self_parameters_1: (_module_2 "," _module_2 parameter)*
+parameter: _field_name_1 _module_2 ":" _module_2 _parameter_1
+_parameter_1: "secret" | type
 view_declaration: "view" SPACE NAME _module_2 "(" _module_2 type _module_2 ")" _view_declaration_1 _module_2 "{" _view_declaration_2 _module_2 "}"
 _view_declaration_1: (_module_2 purposes)?
 _view_declaration_2: (_module_2 view_body)?
@@ -791,11 +802,8 @@ _message_fields_name_1: (_module_2 "," _module_2 NAME | SPACE NAME)*
 message_fields_after_value: AFTER_VALUE _message_fields_name_1 _cases_text_name_value_case_2
 pure: "pure" SPACE NAME _record_declaration_1 _module_2 parameters _module_2 "->" _module_2 type _pure_1 _module_2 block_text
 _pure_1: (SPACE purposes)?
-parameters: "(" _parameters_2 _module_2 ")"
-_parameters_1: (_module_2 "," _module_2 parameter)*
-_parameters_2: (_module_2 parameter _parameters_1)?
-parameter: _field_name_1 _module_2 ":" _module_2 _parameter_1
-_parameter_1: "secret" | type
+parameters: "(" _parameters_1 _module_2 ")"
+_parameters_1: (_module_2 parameter _self_parameters_1)?
 effect: "effect" SPACE NAME _module_2 parameters _effect_1 _effect_2 _shared_2 _module_2 statements
 _effect_1: (_module_2 "->" _module_2 type)?
 _effect_2: (SPACE effect_clause)*
@@ -980,6 +988,9 @@ _relation_1: (SPACE "across" SPACE "tenants")?
 retired: "retired" LINE_SPACE qname _was_1
 invariant: "invariant" LINE_SPACE value
 log_keep: "log" LINE_SPACE "keep" SPACE DURATION
+implement: "implement" LINE_SPACE qname SPACE "for" SPACE qname _record_declaration_1 _module_2 "{" _implement_1 _module_2 "}"
+_implement_1: (_module_2 given_pure)*
+given_pure: "pure" SPACE NAME _module_2 self_parameters _module_2 "->" _module_2 type _pure_1 _module_2 block_text
 view: _module_1 _view_1 _view_2 _view_1
 _view_1: view_space?
 _view_2: setup _view_1 template_slot | screen_setup _view_1 template_nothing | template_slot _view_1 setup | template_nothing _view_1 screen_setup

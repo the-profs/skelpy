@@ -730,10 +730,12 @@ pub fn item_exprs<'a>(item: &'a Item, visit: &mut impl FnMut(&'a Expr)) {
     match &item.kind {
         ItemKind::Shared(ast::Shared { init, .. }) => visit(init),
         ItemKind::Pure(ast::Pure { body, .. }) | ItemKind::Migrate(ast::Migrate { body, .. }) => visit(body),
+        ItemKind::Implement(ast::Implement { pures, .. }) => pures.iter().for_each(|pure| item_exprs(pure, visit)),
         ItemKind::View(ast::View { allow: Some(allow), .. })
         | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => visit(allow),
         ItemKind::Flow(ast::Flow { where_: Some(where_), .. }) => visit(where_),
         ItemKind::Invariant(ast::Invariant { expr, .. }) => visit(expr),
+        ItemKind::Every(ast::Every { args, .. }) => args.iter().for_each(visit),
         ItemKind::Effect(ast::Effect { reads, body, .. }) => {
             reads.iter().filter_map(|read| read.key.as_ref()).for_each(&mut *visit);
             each_stmt(body, &mut |stmt| stmt_exprs(stmt).into_iter().for_each(&mut *visit));
@@ -780,10 +782,16 @@ pub fn item_exprs_mut(item: &mut Item, visit: &mut impl FnMut(&mut Expr)) {
     match &mut item.kind {
         ItemKind::Shared(ast::Shared { init, .. }) => visit(init),
         ItemKind::Pure(ast::Pure { body, .. }) | ItemKind::Migrate(ast::Migrate { body, .. }) => visit(body),
+        ItemKind::Implement(ast::Implement { pures, .. }) => {
+            for pure in pures {
+                item_exprs_mut(pure, visit);
+            }
+        }
         ItemKind::View(ast::View { allow: Some(allow), .. })
         | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => visit(allow),
         ItemKind::Flow(ast::Flow { where_: Some(where_), .. }) => visit(where_),
         ItemKind::Invariant(ast::Invariant { expr, .. }) => visit(expr),
+        ItemKind::Every(ast::Every { args, .. }) => args.iter_mut().for_each(visit),
         ItemKind::Effect(ast::Effect { reads, body, .. }) => {
             reads.iter_mut().filter_map(|read| read.key.as_mut()).for_each(&mut *visit);
             each_stmt_mut(body, &mut |stmt| stmt_exprs_mut(stmt).into_iter().for_each(&mut *visit));

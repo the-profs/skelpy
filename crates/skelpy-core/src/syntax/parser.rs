@@ -8,9 +8,9 @@ use super::ast::{
     Part, Path, Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName,
     WidgetEvent,
 };
-use super::ast::{FUNCTION, NO_NAME, TUPLE, next_id};
+use super::ast::{FUNCTION, NO_NAME, SELF, Signature, TUPLE};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read_source};
-use super::show::{held_name, quoted, show_expr, show_shape, show_type};
+use super::show::{held_name, quoted, show_expr, show_kind, show_shape, show_type};
 use crate::check::walk::{children, children_mut, inner_blocks, inner_blocks_mut, stmt_exprs, stmt_exprs_mut};
 use crate::errors::{CompileError, Replace, Result, Span, foreign};
 use crate::text::own_name;
@@ -29,12 +29,13 @@ pub const AGGREGATES: &[&str] = &["fold", "map", "sum", "count", "mean", "first"
 pub const NOT_CURRENCIES: &[&str] = &["was", "key"];
 
 /// What a package gives a program: kinds that are named and stand on their own.
-pub const EXPORTABLE: &[&str] = &["record", "enum", "view", "message", "pure", "effect", "component"];
+pub const EXPORTABLE: &[&str] = &["record", "enum", "interface", "view", "message", "pure", "effect", "component"];
 
 /// What a file of a program may give the other files: every declaration with a name.
 pub const MODULE_EXPORTABLE: &[&str] = &[
     "record",
     "enum",
+    "interface",
     "view",
     "message",
     "pure",
@@ -68,7 +69,7 @@ pub fn parse(source: &str, file: Option<&Arc<str>>) -> Result<Vec<Item>> {
     on_stack(|| {
         let source = read_source(source);
         check_order(&source, file)?;
-        let mut parser = Parser::new(lex(&source, file, None)?);
+        let mut parser = Parser::new(lex(&source, &Span::at(1, 1, file))?);
         parser.finish(Parser::program)
     })
 }
@@ -102,14 +103,14 @@ pub fn on_stack<T: Send>(read: impl FnOnce() -> T + Send) -> T {
 /// # Errors
 ///
 /// The mistakes of its syntax.
-pub fn parse_setup(source: &str, file: &Arc<str>, at: &Span, view: &ViewHead) -> Result<Vec<Item>> {
-    whole(source, file, at, |p| p.setup(view))
+pub fn parse_setup(source: &str, at: &Span, view: &ViewHead) -> Result<Vec<Item>> {
+    whole(source, at, |p| p.setup(view))
 }
 
 /// A kind as the header of a log writes it, `Map[Text, shop.Order]`; none of a text that is not one.
 #[must_use]
 pub fn parse_kind(text: &str) -> Option<SType> {
-    whole(text, &"".into(), &Span::at(1, 1, None), Parser::ty).ok()
+    whole(text, &Span::at(1, 1, None), Parser::ty).ok()
 }
 
 /// An expression of a view, read from its place.
@@ -117,8 +118,8 @@ pub fn parse_kind(text: &str) -> Option<SType> {
 /// # Errors
 ///
 /// The mistakes of its syntax, and anything after it.
-pub fn parse_expr_at(source: &str, file: &Arc<str>, at: &Span) -> Result<Expr> {
-    whole(source, file, at, Parser::expr)
+pub fn parse_expr_at(source: &str, at: &Span) -> Result<Expr> {
+    whole(source, at, Parser::expr)
 }
 
 /// A condition of a view, read from its place.
@@ -126,8 +127,8 @@ pub fn parse_expr_at(source: &str, file: &Arc<str>, at: &Span) -> Result<Expr> {
 /// # Errors
 ///
 /// The mistakes of its syntax, and anything after it.
-pub fn parse_condition_at(source: &str, file: &Arc<str>, at: &Span) -> Result<Expr> {
-    whole(source, file, at, Parser::condition)
+pub fn parse_condition_at(source: &str, at: &Span) -> Result<Expr> {
+    whole(source, at, Parser::condition)
 }
 
 /// An action of a view, read from its place.
@@ -135,8 +136,8 @@ pub fn parse_condition_at(source: &str, file: &Arc<str>, at: &Span) -> Result<Ex
 /// # Errors
 ///
 /// The mistakes of its syntax, and anything after it.
-pub fn parse_action_at(source: &str, file: &Arc<str>, at: &Span) -> Result<Action> {
-    whole(source, file, at, Parser::action)
+pub fn parse_action_at(source: &str, at: &Span) -> Result<Action> {
+    whole(source, at, Parser::action)
 }
 
 /// An action of an event of a view, with the condition after `when` that it waits on.
@@ -144,8 +145,8 @@ pub fn parse_action_at(source: &str, file: &Arc<str>, at: &Span) -> Result<Actio
 /// # Errors
 ///
 /// The mistakes of its syntax, and anything after it.
-pub fn parse_on_at(source: &str, file: &Arc<str>, at: &Span) -> Result<(Action, Option<Expr>)> {
-    whole(source, file, at, |p| {
+pub fn parse_on_at(source: &str, at: &Span) -> Result<(Action, Option<Expr>)> {
+    whole(source, at, |p| {
         let action = p.action()?;
         if !p.is_word("when") {
             return Ok((action, None));
@@ -160,8 +161,8 @@ pub fn parse_on_at(source: &str, file: &Arc<str>, at: &Span) -> Result<(Action, 
 /// # Errors
 ///
 /// The mistakes of its syntax, and anything after it.
-pub fn parse_for_at(source: &str, file: &Arc<str>, at: &Span) -> Result<ForHead> {
-    whole(source, file, at, Parser::for_head)
+pub fn parse_for_at(source: &str, at: &Span) -> Result<ForHead> {
+    whole(source, at, Parser::for_head)
 }
 
 /// What a view's setup is of: its name, whether it is a screen, and its place.
@@ -176,8 +177,8 @@ pub struct ViewHead {
 }
 
 // A piece read whole: what follows it in its text is a mistake.
-fn whole<T>(source: &str, file: &Arc<str>, at: &Span, read: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
-    let mut parser = Parser::new(lex(source, Some(file), Some(at))?);
+fn whole<T>(source: &str, at: &Span, read: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
+    let mut parser = Parser::new(lex(source, at)?);
     parser.finish(|p| {
         let out = read(p)?;
         p.done()?;
@@ -187,7 +188,7 @@ fn whole<T>(source: &str, file: &Arc<str>, at: &Span, read: impl FnOnce(&mut Par
 
 // A hole of a text, lexed where it stands, so a mistake in it is placed in the file.
 fn parse_expr_only(source: &str, at: &Span) -> Result<Expr> {
-    let mut parser = Parser::new(lex(source, at.file.as_ref(), Some(at))?);
+    let mut parser = Parser::new(lex(source, at)?);
     let e = parser.expr()?;
     if !parser.eof() {
         return Err(CompileError::new(parser.peek().span.clone(), "extra tokens in interpolation"));
@@ -553,7 +554,7 @@ fn place_of(whole: &str, place: usize, at: &Span) -> ExprKind {
 }
 
 fn plain(span: Span, kind: ExprKind) -> Expr {
-    Expr { span, kind, level: 0, id: next_id() }
+    Expr::new(span, kind)
 }
 
 // The name a chain of fields of a name writes, `orders.all`; none of any other expression.
@@ -571,6 +572,14 @@ fn item(span: Span, kind: ItemKind) -> Item {
 
 fn stmt(span: Span, kind: StmtKind) -> Stmt {
     Stmt { span, kind }
+}
+
+// A pure up to its parameters: where it is named, its name, the kinds it takes, and what it is given.
+struct PureHead {
+    span: Span,
+    name: String,
+    kinds: Vec<KindParam>,
+    params: Vec<Param>,
 }
 
 // What an effect's header says: what it holds, what it reads that may be old, what it uses a person's data for, where
@@ -599,7 +608,9 @@ pub fn item_kind(item: &ItemKind) -> &'static str {
         ItemKind::Migrate(ast::Migrate { .. }) => "migrate",
         ItemKind::View(ast::View { .. }) => "view",
         ItemKind::Message(ast::Message { .. }) => "message",
-        ItemKind::Pure(ast::Pure { .. }) => "pure",
+        ItemKind::Pure(ast::Pure { .. }) | ItemKind::Versioned(_) => "pure",
+        ItemKind::Interface(_) => "interface",
+        ItemKind::Implement(_) => "implement",
         ItemKind::Effect(ast::Effect { .. }) => "effect",
         ItemKind::Tenant { .. } => "tenant",
         ItemKind::Relation { .. } => "relation",
@@ -1094,6 +1105,11 @@ impl Parser {
             let text = parts.iter().map(|part| if let StrPart::Lit(s) = part { s.as_str() } else { "" }).collect();
             return Ok(item(t.span, ItemKind::Purpose(ast::Purpose { name, text })));
         }
+        // `interface Shape { ... }` and `implement Shape for Circle { ... }`: words only where an item starts.
+        if matches!(word.as_deref(), Some("interface" | "implement")) && self.is_id_tok(1) && self.on_line_at(1) {
+            self.i += 1;
+            return if word.as_deref() == Some("interface") { self.interface() } else { self.implement(t.span) };
+        }
         // `import` and `invariant` are words only where an item starts.
         if word.as_deref() == Some("import") {
             return self.import_item(false);
@@ -1466,12 +1482,130 @@ impl Parser {
         Ok(item(span, ItemKind::View(ast::View { name, of, fields, lookups, owned, allow, purposes })))
     }
 
+    // `interface Shape { pure area(self) -> Float }`, after its word: what each pure is given and gives, without a body.
+    fn interface(&mut self) -> Result<Item> {
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        if self.is_sym("[") || self.is_sym("<") {
+            return fail_help(
+                &self.peek().span,
+                "an interface takes no kinds",
+                format!(
+                    "Self stands in it for the kind that has it: interface {name} {{ pure same(self, other: Self) -> Bool }}"
+                ),
+            );
+        }
+        self.eat_sym("{")?;
+        let mut pures = Vec::new();
+        while !self.is_sym("}") {
+            let PureHead { span, name: pure, params, .. } = self.pure_of(&format!("interface {name}"))?;
+            self.eat_sym("->")?;
+            let ret = self.ty()?;
+            if self.is_sym("{") {
+                return fail_help(
+                    &self.peek().span,
+                    format!("{name} says what {pure} is given and gives, and not how it is worked out"),
+                    format!(
+                        "each kind that has it says how: implement {name} for Kind {{ pure {pure}(self) -> {} {{ ... }} }}",
+                        show_type(&ret)
+                    ),
+                );
+            }
+            pures.push(Signature { name: pure, params, ret, span });
+        }
+        self.eat_sym("}")?;
+        if pures.is_empty() {
+            return fail_help(
+                &span,
+                format!("interface {name} asks for nothing"),
+                format!("interface {name} {{ pure area(self) -> Float }}"),
+            );
+        }
+        Ok(item(span, ItemKind::Interface(ast::Interface { name, pures })))
+    }
+
+    // `implement Shape for Circle { ... }`, after its word, and `implement Shape for Group[T: Shape] { ... }`, of every
+    // `Group`.
+    fn implement(&mut self, span: Span) -> Result<Item> {
+        let interface = self.interface_name()?;
+        self.eat_kw("for")?;
+        let at = self.peek().span.clone();
+        if !self.is_id_tok(0) {
+            return fail_help(
+                &at,
+                format!("an interface is implemented for a kind with a name, found {}", Parser::desc(self.peek())),
+                format!("implement {} for Kind {{ ... }}", interface.name),
+            );
+        }
+        let name = self.qname()?;
+        let mut kinds = self.kind_params(&name)?;
+        let args = kinds.iter().map(|kind| SType { span: kind.span.clone(), ..SType::named(&kind.name) }).collect();
+        // The currency of an amount is a name of its own, and no kind that is taken.
+        if name == "Money" {
+            kinds.clear();
+        }
+        let mut pures = Vec::new();
+        self.eat_sym("{")?;
+        while !self.is_sym("}") {
+            let head = self.pure_of("an implementation")?;
+            pures.push(self.pure_body(head)?);
+        }
+        self.eat_sym("}")?;
+        let of = SType { name, args, span: at };
+        Ok(item(span, ItemKind::Implement(ast::Implement { interface, of, kinds, pures })))
+    }
+
+    // A pure of an interface or of an implementation, to its parameters: the first is the value itself, `self`.
+    fn pure_of(&mut self, whose: &str) -> Result<PureHead> {
+        if !self.is_kw("pure") {
+            let found = Parser::desc(self.peek());
+            return fail_help(
+                &self.peek().span,
+                format!("{whose} holds pures, found {found}"),
+                "pure area(self) -> Float",
+            );
+        }
+        self.eat_kw("pure")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        if self.is_sym("[") || self.is_sym("<") {
+            return fail_help(
+                &self.peek().span,
+                "a pure of an interface takes no kinds of its own",
+                "write it with the kinds it is given, or as a pure of the program that takes them",
+            );
+        }
+        self.open_params()?;
+        let at = self.peek().span.clone();
+        if !self.is_id("self") || self.sym_at(1, ":") {
+            return fail_help(
+                &at,
+                format!("{name} is a pure of a value, which it is given first, by the name self"),
+                format!("pure {name}(self)"),
+            );
+        }
+        self.i += 1;
+        let own = SType { span: at.clone(), ..SType::named(SELF) };
+        let mut params = vec![Param { name: "self".into(), ty: own, span: at, personal: None, secret: false }];
+        if self.is_sym(",") {
+            self.eat_sym(",")?;
+            params.extend(self.listed_params()?);
+        }
+        self.eat_sym(")")?;
+        Ok(PureHead { span, name, kinds: Vec::new(), params })
+    }
+
     fn pure(&mut self) -> Result<Item> {
         self.eat_kw("pure")?;
         let span = self.peek().span.clone();
         let name = self.eat_id()?;
         let kinds = self.kind_params(&name)?;
         let params = self.params()?;
+        self.pure_body(PureHead { span, name, kinds, params })
+    }
+
+    // What a pure gives, what for, and how, after its parameters.
+    fn pure_body(&mut self, PureHead { span, name, kinds, params }: PureHead) -> Result<Item> {
         self.eat_sym("->")?;
         let ret = self.ty()?;
         let purposes = if self.is_kw("for") { Some(self.purposes()?) } else { None };
@@ -3219,30 +3353,38 @@ impl Parser {
 
     fn params(&mut self) -> Result<Vec<Param>> {
         self.open_params()?;
-        let mut params = Vec::new();
-        if !self.is_sym(")") {
-            loop {
-                if !params.is_empty() {
-                    self.eat_sym(",")?;
-                }
-                let span = self.peek().span.clone();
-                let (name, personal) = self.personal_mark()?;
-                self.eat_sym(":")?;
-                let secret = self.is_kw("secret");
-                let ty = if secret {
-                    let at = self.eat_kw("secret")?;
-                    SType { name: "secret".into(), args: Vec::new(), span: at }
-                } else {
-                    self.ty()?
-                };
-                params.push(Param { name, ty, span, personal, secret });
-                if !self.is_sym(",") {
-                    break;
-                }
-            }
-        }
+        let params = if self.is_sym(")") { Vec::new() } else { self.listed_params()? };
         self.eat_sym(")")?;
         Ok(params)
+    }
+
+    // Parameters with commas between them, one at least.
+    fn listed_params(&mut self) -> Result<Vec<Param>> {
+        let mut params = Vec::new();
+        loop {
+            let span = self.peek().span.clone();
+            if self.is_id("self") && (self.sym_at(1, ",") || self.sym_at(1, ")")) {
+                return fail_help(
+                    &span,
+                    "self is the value that a pure of an interface is given, and is its first parameter",
+                    "give this one a name and a kind, shape: Circle",
+                );
+            }
+            let (name, personal) = self.personal_mark()?;
+            self.eat_sym(":")?;
+            let secret = self.is_kw("secret");
+            let ty = if secret {
+                let at = self.eat_kw("secret")?;
+                SType { name: "secret".into(), args: Vec::new(), span: at }
+            } else {
+                self.ty()?
+            };
+            params.push(Param { name, ty, span, personal, secret });
+            if !self.is_sym(",") {
+                return Ok(params);
+            }
+            self.eat_sym(",")?;
+        }
     }
 
     // The condition of an `if` is followed by its block, so `if state == Paid {` opens the block and is not a record.
@@ -3339,10 +3481,27 @@ impl Parser {
         Ok(SType { name, args, span })
     }
 
-    // The kinds a record, an enum, or a pure takes, the `[T]` after its name.
+    // The kinds a record, an enum, or a pure takes, the `[T]` after its name, each with what it asks for, `[T: Shape]`.
     fn kind_params(&mut self, name: &str) -> Result<Vec<KindParam>> {
-        let one = |p: &mut Parser| Ok(KindParam { span: p.peek().span.clone(), name: p.eat_id()? });
-        self.kinds_after(name, one, |kind| kind.name.clone())
+        let one = |p: &mut Parser| {
+            let (span, name) = (p.peek().span.clone(), p.eat_id()?);
+            let mut asks = Vec::new();
+            if p.is_sym(":") {
+                p.eat_sym(":")?;
+                asks.push(p.interface_name()?);
+                while p.is_sym("+") {
+                    p.eat_sym("+")?;
+                    asks.push(p.interface_name()?);
+                }
+            }
+            Ok(KindParam { name, asks, span })
+        };
+        self.kinds_after(name, one, show_kind)
+    }
+
+    fn interface_name(&mut self) -> Result<Named> {
+        let span = self.peek().span.clone();
+        Ok(Named { name: self.qname()?, span })
     }
 
     // What is between the brackets after a name, the kinds it is given or the ones it takes: `List[Order]`, and

@@ -161,7 +161,105 @@ fn made_roots(domains: &Domains, body: &[ast::Stmt], fresh: &HashSet<String>) ->
     out
 }
 
-// What each effect reaches of the domains: its own domain's rows, filled; the first rows of a domain it makes; and
+// What an effect does wrong to a domain: where, what, and what to write.
+type Wrong = (Span, String, Option<String>);
+
+// What an effect reaches of the domains.
+struct Reach<'a> {
+    domains: &'a Domains,
+    effect: &'a str,
+    // The domain it works in: its roots, and the parameter that names one.
+    own: Option<&'a (String, String)>,
+    // The roots it makes, by the name of each.
+    made: &'a Ordered<String>,
+}
+
+impl Reach<'_> {
+    // What is wrong with a collection it names, read or written at a row when it says one.
+    fn of(&self, e: &Expr, index: Option<&Expr>, writes: bool) -> Option<Wrong> {
+        let ExprKind::Name(collection) = &e.kind else { return None };
+        let name = self.effect;
+        if let Some((roots, field)) = self.domains.of(collection) {
+            // Its rows are read in their domain, or written as the first rows of a root the effect makes.
+            if self.own.is_some_and(|(mine, _)| mine == roots) || writes && self.made.values().any(|one| one == roots) {
+                return None;
+            }
+            return Some((
+                e.span.clone(),
+                format!(
+                    "{collection} are kept in the domains of {roots}, and effect {name} reaches them in one: locks {roots}[...]"
+                ),
+                Some(format!("effect {name}({field}: Id, ...) locks {roots}[{field}]")),
+            ));
+        }
+        if !self.domains.roots.contains(collection) {
+            return None;
+        }
+        // A root: its own, by the parameter that names it, or one the effect makes.
+        let key = index.and_then(|key| match &key.kind {
+            ExprKind::Name(key) => Some(key.as_str()),
+            _ => None,
+        });
+        if let Some((mine, param)) = self.own
+            && mine == collection
+        {
+            return (key != Some(param.as_str())).then(|| {
+                (
+                    e.span.clone(),
+                    format!("effect {name} works in the domain of {collection}[{param}], and reads no other row of {collection}"),
+                    Some(format!("{collection}[{param}]")),
+                )
+            });
+        }
+        // One read or written by its Id, or made here, is a row as any.
+        key.is_none().then(|| {
+            (
+                e.span.clone(),
+                format!(
+                    "{collection} is the roots of domains, and effect {name} reaches one row of it in its domain: locks {collection}[...]"
+                ),
+                None,
+            )
+        })
+    }
+}
+
+/// What each effect reaches of the domains through the pures it calls: a pure reads what it reads where it is called.
+/// It is known once each call is one of the pure that runs (`versions.rs`).
+///
+/// # Errors
+///
+/// A row of a domain that the effect does not work in.
+pub fn check_reached(prog: &Program) -> Result<()> {
+    let mut found = Found::default();
+    if prog.domains.records.is_empty() {
+        return Ok(());
+    }
+    for name in prog.effects.keys() {
+        let effect = prog.effect(name).expect("an effect");
+        let own = effect.domain.as_ref().map(|domain| (domain.collection.clone(), domain.param.clone()));
+        let made = made_roots(&prog.domains, &effect.body, &fresh_names(&effect.body));
+        let reach = Reach { domains: &prog.domains, effect: name, own: own.as_ref(), made: &made };
+        each_stmt(&effect.body, &mut |stmt| {
+            for e in stmt_exprs(stmt) {
+                walk_expr(e, &mut |e| {
+                    let ExprKind::Call { name: called, .. } = &e.kind else { return };
+                    if !prog.pures.contains(called) {
+                        return;
+                    }
+                    let read =
+                        |read: &String| reach.of(&Expr::new(e.span.clone(), ExprKind::Name(read.clone())), None, false);
+                    if let Some((at, message, help)) = pure_reads(prog, called).iter().find_map(read) {
+                        found.err(&at, message, help);
+                    }
+                });
+            }
+        });
+    }
+    found.settle()
+}
+
+// What each effect reaches of the domains itself: its own domain's rows, filled; the first rows of a domain it makes; and
 // nothing of another.
 #[allow(clippy::too_many_lines)]
 fn check_effects(prog: &mut Program) -> Result<()> {
@@ -216,70 +314,8 @@ fn check_effects(prog: &mut Program) -> Result<()> {
         let fresh = fresh_names(&effect.body);
         let made = made_roots(&domains, &effect.body, &fresh);
         // What it reads and writes of the domains' collections.
-        let mut wrong: Vec<(Span, String, Option<String>)> = Vec::new();
-        let reach = |collection: &str| -> String {
-            match domains.of(collection) {
-                Some((roots, _)) => format!(
-                    "{collection} are kept in the domains of {roots}, and effect {name} reaches them in one: locks {roots}[...]"
-                ),
-                None => format!(
-                    "{collection} is the roots of domains, and effect {name} reaches one row of it in its domain: locks {collection}[...]"
-                ),
-            }
-        };
-        let look = |e: &Expr,
-                    index_of: Option<&Expr>,
-                    writes: bool,
-                    wrong: &mut Vec<(Span, String, Option<String>)>| {
-            let ExprKind::Name(collection) = &e.kind else { return };
-            let kept = domains.of(collection);
-            let root = domains.roots.contains(collection);
-            if kept.is_none() && !root {
-                return;
-            }
-            let in_own = |roots: &str| own.as_ref().is_some_and(|(mine, _)| mine == roots);
-            if let Some((roots, _)) = kept {
-                // Its rows are read in their domain, or written as the first rows of a root the effect makes.
-                if in_own(roots) {
-                    return;
-                }
-                if writes && made.values().any(|one| one == roots) {
-                    return;
-                }
-                let field = kept.map_or("", |(_, field)| field);
-                let help = format!("effect {name}({field}: Id, ...) locks {roots}[{field}]");
-                wrong.push((e.span.clone(), reach(collection), Some(help)));
-                return;
-            }
-            // A root: its own, by the parameter that names it, or one the effect makes.
-            let key = index_of.and_then(|key| match &key.kind {
-                ExprKind::Name(key) => Some(key.as_str()),
-                _ => None,
-            });
-            if let Some((mine, param)) = &own
-                && mine == collection
-            {
-                if key == Some(param.as_str()) {
-                    return;
-                }
-                wrong.push((
-                    e.span.clone(),
-                    format!("effect {name} works in the domain of {collection}[{param}], and reads no other row of {collection}"),
-                    Some(format!("{collection}[{param}]")),
-                ));
-                return;
-            }
-            if key.is_some_and(|key| made.contains(key)) {
-                return;
-            }
-            if key.is_some() && own.is_none() && made.is_empty() {
-                // One root read or written by its Id, alone, is a row as any.
-                return;
-            }
-            if key.is_none() {
-                wrong.push((e.span.clone(), reach(collection), None));
-            }
-        };
+        let mut wrong: Vec<Wrong> = Vec::new();
+        let reach = Reach { domains: &domains, effect: &name, own: own.as_ref(), made: &made };
         let body = &effect.body;
         let built = built_rows(body);
         let mut checked = HashSet::new();
@@ -298,23 +334,10 @@ fn check_effects(prog: &mut Program) -> Result<()> {
                     Step::Field { .. } => None,
                 });
                 let root = Expr::new(path.span.clone(), ExprKind::Name(path.root.clone()));
-                look(&root, index, matches!(stmt.kind, StmtKind::Write { .. }), &mut wrong);
+                wrong.extend(reach.of(&root, index, matches!(stmt.kind, StmtKind::Write { .. })));
             }
             for e in stmt_exprs(stmt) {
-                visit(e, &mut |e, index| look(e, index, false, &mut wrong));
-            }
-            // A pure reads what it reads where it is called.
-            for e in stmt_exprs(stmt) {
-                walk_expr(e, &mut |e| {
-                    if let ExprKind::Call { name: called, .. } = &e.kind
-                        && prog.pures.contains(called)
-                    {
-                        for read in pure_reads(prog, called) {
-                            let name_expr = Expr::new(e.span.clone(), ExprKind::Name(read.clone()));
-                            look(&name_expr, None, false, &mut wrong);
-                        }
-                    }
-                });
+                visit(e, &mut |e, index| wrong.extend(reach.of(e, index, false)));
             }
         });
         let mut said = HashSet::new();
@@ -397,7 +420,7 @@ fn written_wrong(
     fresh: &HashSet<String>,
     built: &HashMap<String, String>,
     stmt: &ast::Stmt,
-) -> Option<(Span, String, Option<String>)> {
+) -> Option<Wrong> {
     let (path, value) = match &stmt.kind {
         StmtKind::Write { path, expr, .. } => (path, Some(expr)),
         StmtKind::Drop(path) => (path, None),

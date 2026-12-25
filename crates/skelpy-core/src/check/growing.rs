@@ -34,8 +34,8 @@ impl Turns {
     /// The kind `with`, which the pure `from` gives to the kind that `to` takes by a name.
     pub(super) fn given(&mut self, from: &str, to: &str, name: &str, with: &Ty, at: &Span) {
         fn taken<'t>(of: &'t Ty, longer: bool, out: &mut Vec<(&'t str, bool)>) {
-            if let TyKind::Taken(name) = &of.kind {
-                out.push((name, longer));
+            if let TyKind::Taken(kind) = &of.kind {
+                out.push((&kind.name, longer));
             }
             of.holds().into_iter().for_each(|of| taken(of, true, out));
         }

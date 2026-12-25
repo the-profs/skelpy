@@ -1,0 +1,9 @@
+export interface Named {
+  pure label(self) -> Text
+}
+
+interface Rounded {
+  pure whole(self) -> Int
+}
+
+implement Rounded for Float { pure whole(self) -> Int { Int.of(self.round()) } }

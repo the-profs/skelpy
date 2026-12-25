@@ -106,7 +106,7 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
                 )
                 .help(format!("{name} {{ {}: ... }}", first.unwrap_or("id"))));
             }
-            if starts_upper(name) && !prog.messages.contains(name) {
+            if starts_upper(name) && !prog.messages.contains(name) && !prog.pures.contains(name) {
                 return Err(unknown_tag(prog, &e.span, name));
             }
         }

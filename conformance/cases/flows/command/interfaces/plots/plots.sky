@@ -1,0 +1,134 @@
+import shapes as geo
+import shapes { Shape, Named, Group, total }
+
+record Plot {
+  id: Id
+  name: Text
+  side: Float
+}
+
+enum Figure {
+  Dot
+  Square(Float)
+  Many(List[Figure])
+}
+
+implement Shape for Plot {
+  pure area(self) -> Float { self.side * self.side }
+  pure scaled(self, by: Float) -> Self { Plot { id: self.id, name: self.name, side: self.side * by } }
+}
+
+implement Named for Plot {
+  pure label(self, unit: Text) -> Text { "{self.name}, {self.area()} {unit}" }
+}
+
+implement Shape for Figure {
+  pure area(self) -> Float {
+    match self {
+      Dot -> 0.0
+      Square(side) -> side * side
+      Many(all) -> total(all)
+    }
+  }
+  pure scaled(self, by: Float) -> Figure {
+    match self {
+      Dot -> Dot
+      Square(side) -> Square(side * by)
+      Many(all) -> Many(map(all) { one in one.scaled(by) })
+    }
+  }
+}
+
+implement Named for Text {
+  pure label(self, unit: Text) -> Text { "{self} {unit}" }
+}
+
+shared plots: List[Plot] = []
+shared drawn: List[Figure] = []
+
+invariant count(plots) { plot in plot.area() > 100 } == 0
+
+pure is_wide[T: Shape](side: T) -> Bool { side.area() > 1 }
+
+implement Shape for Float {
+  pure area(self) -> Float { self * self }
+  pure scaled(self, by: Float) -> Self { self * by }
+}
+
+pure most[T: Ordered](all: List[T]) -> Option[T] {
+  var found: Option[T] = none
+  for one in all {
+    if found is some(held) and held >= one { continue }
+    found = some(one)
+  }
+  found
+}
+
+pure counted[K: Key](all: List[K]) -> Map[K, Int] {
+  fold(all, [:]) { out, one in out.with(one, out[one].default(0) + 1) }
+}
+
+pure shown[T: Shown](all: List[T]) -> Text {
+  var out = ""
+  for one in all { out = "{out}[{one}]" }
+  out
+}
+
+pure dot[T: Number](a: List[T], b: List[T]) -> T {
+  sum(0..a.length()) { at in a[at].default(0) * b[at].default(0) }
+}
+
+view PlotView(Plot) {
+  allow anyone
+  id
+  name
+  side
+}
+
+export flow wide(plots) as PlotView limit 10 where is_wide(side)
+
+export effect add(name: Text, side: Float) {
+  allow anyone
+  if not is_wide(side) and geo.whole(side) == 0 { reject "a plot has an area" }
+  let id = Id.new()
+  plots[id] <- Plot { id: id, name: name, side: side }
+}
+
+export effect draw(figure: Figure) locks drawn {
+  allow anyone
+  drawn <- drawn + [figure.scaled(2)]
+}
+
+export effect areas() -> List[Float] locks plots locks drawn {
+  allow anyone
+  [total(plots), total(drawn), Group { items: drawn }.scaled(0.5).area()]
+}
+
+test "a pure of an interface is that of the kind it is given" {
+  session anna
+  add("yard", 3) as anna
+  add("field", 5) as anna
+  draw(Many([Square(1), Dot])) as anna
+  expect total(plots) == 34
+  expect plots.filter(is_wide).length() == 2
+  expect geo.largest(map(plots) { plot in plot }) is some(plot) and plot.name == "field"
+  expect map(plots) { plot in geo.titled(plot) } == ["large yard, 9 m2", "large field, 25 m2"]
+  expect drawn == [Many([Square(2), Dot])]
+  expect Shape.area(Square(3)) == geo.Shape.area(Many([Square(3)]))
+  expect Named.label("tea", "each") == "tea each"
+  add("nothing", 0) as anna
+  expect reject "a plot has an area"
+}
+
+test "a kind asks for what the language says of its own" {
+  expect most([3, 9, 4]) is some(number) and number == 9
+  expect most(["pear", "apple", "Zoe"]) is some(fruit) and fruit == "pear"
+  expect most([1.min, 90.s]) is some(time) and time == 90.s
+  expect most([1 eur, 3 eur]) is some(price) and price == 3 eur
+  expect counted(["a", "b", "a"]) == ["a": 2, "b": 1]
+  expect counted([(1, true), (1, true)]) == [(1, true): 2]
+  expect shown([1, 2]) == "[1][2]"
+  expect dot([1, 2, 3], [4, 5, 6]) == 32
+  expect dot([1.5], [2.25]) == 3.375
+  expect "Z" < "a" and "a" <= "a" and not ("ab" > "b")
+}

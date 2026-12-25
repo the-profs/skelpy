@@ -9,7 +9,7 @@ use crate::args::Parsed;
 use crate::check::entry_of;
 use regex::Regex;
 use skelpy_core::check::names::declared_name;
-use skelpy_core::errors::CompileError;
+use skelpy_core::errors::{CompileError, Span};
 use skelpy_core::package::read::{read_units, resolve_program};
 use skelpy_core::package::{Failure, Tree};
 use skelpy_core::syntax::ast::{Alias, Item, ItemKind};
@@ -60,7 +60,7 @@ fn said<T>(why: impl Into<String>) -> Out<T> {
 }
 
 fn shown(err: &CompileError, entry: &str) -> String {
-    format!("{}:{}:{}: {}", err.span.file.as_deref().unwrap_or(entry), err.span.line, err.span.col, err.reason)
+    format!("{}:{}:{}: {}", err.span.file().unwrap_or(entry), err.span.line, err.span.col, err.reason)
 }
 
 fn file_of(module: &str, entry: &str) -> String {
@@ -106,7 +106,7 @@ fn tokens(text: &str, file: &str) -> Out<Vec<Tok>> {
             };
             out.push(tok);
             for (src, span) in holes {
-                walk(lex(&src, None, Some(&span)).map_err(|err| MoveError::Said(err.reason))?, out)?;
+                walk(lex(&src, &span).map_err(|err| MoveError::Said(err.reason))?, out)?;
             }
         }
         Ok(())
@@ -115,10 +115,10 @@ fn tokens(text: &str, file: &str) -> Out<Vec<Tok>> {
     if is_view(file) {
         let name: Arc<str> = file.into();
         for (src, at) in view_code(text, &name).map_err(|err| MoveError::Said(shown(&err, file)))? {
-            walk(lex(&src, None, Some(&at)).map_err(|err| MoveError::Said(err.reason))?, &mut out)?;
+            walk(lex(&src, &at).map_err(|err| MoveError::Said(err.reason))?, &mut out)?;
         }
     } else {
-        walk(lex(text, None, None).map_err(|err| MoveError::Said(err.reason))?, &mut out)?;
+        walk(lex(text, &Span::at(1, 1, None)).map_err(|err| MoveError::Said(err.reason))?, &mut out)?;
     }
     Ok(out)
 }
@@ -207,13 +207,16 @@ fn item_lines(lines: &[&str], items: &[Item], item: &Item) -> Out<(usize, usize)
         return said(format!("line {} holds more than one declaration; write each on its own line first", start + 1));
     }
     let mut last = later.iter().min().copied().unwrap_or(lines.len()) - 1;
-    while last > start && lines[last].trim().is_empty() {
-        last -= 1;
-    }
+    let without = |mut last: usize, gone: fn(&str) -> bool| {
+        while last > start && gone(lines[last].trim()) {
+            last -= 1;
+        }
+        last
+    };
     // A comment just above the next declaration is that one's, not this one's.
-    while last > start && lines[last].trim().starts_with("//") {
-        last -= 1;
-    }
+    last = without(last, str::is_empty);
+    last = without(last, |line| line.starts_with("//"));
+    last = without(last, str::is_empty);
     let mut first = start;
     while first > 0 && lines[first - 1].trim().starts_with("//") {
         first -= 1;
@@ -282,12 +285,37 @@ fn import_text(item: &Import<'_>) -> String {
     }
 }
 
-fn plain(name: &str) -> Alias {
-    Alias { name: name.to_string(), as_: name.to_string() }
+// An import that a file needs of what moved, or that what moved needs where it goes.
+#[derive(Clone, PartialEq)]
+struct Needed {
+    module: String,
+    as_: Option<String>,
+    names: Option<Vec<Alias>>,
 }
 
-fn by_names(module: &str, names: &[Alias]) -> String {
-    import_text(&Import { module, as_: None, names: Some(names), exported: false })
+impl Needed {
+    fn names(module: &str, names: Vec<Alias>) -> Needed {
+        Needed { module: module.to_string(), as_: None, names: Some(names) }
+    }
+
+    // Each under its own name.
+    fn plain<S: AsRef<str>>(module: &str, names: &[S]) -> Needed {
+        let plain = |name: &S| Alias { name: name.as_ref().to_string(), as_: name.as_ref().to_string() };
+        Needed::names(module, names.iter().map(plain).collect())
+    }
+
+    fn whole(module: &str, as_: Option<&str>) -> Needed {
+        Needed { module: module.to_string(), as_: as_.map(str::to_string), names: None }
+    }
+
+    fn text(&self) -> String {
+        import_text(&Import {
+            module: &self.module,
+            as_: self.as_.as_deref(),
+            names: self.names.as_deref(),
+            exported: false,
+        })
+    }
 }
 
 fn import_of(item: &Item) -> Option<Import<'_>> {
@@ -335,23 +363,61 @@ fn import_range(text: &str, toks: &[Tok], item: &Item, module: &str) -> Out<(usi
     Ok((places.of(&toks[start]), places.of(last) + length))
 }
 
-// Where a new import goes: after the last import or use of the file, or at its top; in a view, inside its setup.
-fn add_imports(text: &str, items: &[Item], adds: &[String], file: &str) -> String {
-    if adds.is_empty() {
-        return text.to_string();
+// A file with the imports it needs. Names of a module that it imports names of already join them; an import that it has
+// is not written again; a new one goes after its last import or use, or at its top; in a view, inside its setup.
+fn add_imports(text: &str, file: &str, needed: &[Needed]) -> Out<String> {
+    let items = items_of(text, file)?;
+    let toks = tokens(text, file)?;
+    let mut edits: Vec<Edit> = Vec::new();
+    let mut adds: Vec<Needed> = Vec::new();
+    for one in needed {
+        let same = |other: &Needed| other.module == one.module && other.names.is_some() == one.names.is_some();
+        match (&one.names, adds.iter_mut().find(|other| same(other))) {
+            (Some(names), Some(add)) => {
+                let has = add.names.get_or_insert_default();
+                let more: Vec<Alias> = names.iter().filter(|name| !has.contains(name)).cloned().collect();
+                has.extend(more);
+            }
+            (None, Some(add)) if add == one => {}
+            _ => adds.push(one.clone()),
+        }
     }
+    for item in &items {
+        let Some(import) = import_of(item).filter(|one| !one.exported) else { continue };
+        let Some(at) = adds.iter().position(|add| {
+            add.module == import.module
+                && add.names.is_some() == import.names.is_some()
+                && (add.names.is_some() || add.as_.as_deref() == import.as_)
+        }) else {
+            continue;
+        };
+        let add = adds.remove(at);
+        let (Some(has), Some(names)) = (import.names, add.names) else { continue };
+        let more: Vec<Alias> = names.into_iter().filter(|name| !has.contains(name)).collect();
+        if !more.is_empty() {
+            let (from, to) = import_range(text, &toks, item, import.module)?;
+            let all = [has, &more].concat();
+            edits.push(Edit { from, to, text: import_text(&Import { names: Some(&all), ..import }) });
+        }
+    }
+    let text = &apply(text, &edits);
+    if adds.is_empty() {
+        return Ok(text.clone());
+    }
+    // The names that joined an import may have written it again on fewer lines.
+    let items = items_of(text, file)?;
     let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
     let heads: Vec<&Item> =
         items.iter().filter(|item| matches!(item.kind, ItemKind::Import { .. } | ItemKind::Use { .. })).collect();
-    let adds: Vec<String> =
-        if is_view(file) { adds.iter().map(|add| format!("  {add}")).collect() } else { adds.to_vec() };
+    let indent = if is_view(file) { "  " } else { "" };
+    let adds: Vec<String> = adds.iter().map(|add| format!("{indent}{}", add.text())).collect();
     if heads.is_empty() && is_view(file) {
         let at = lines.iter().position(|line| SETUP.is_match(line)).map_or(0, |at| at + 1);
         lines.splice(at..at, adds);
-        return lines.join("\n");
+        return Ok(lines.join("\n"));
     }
     if heads.is_empty() {
-        return format!("{}\n\n{text}", adds.join("\n"));
+        return Ok(format!("{}\n\n{text}", adds.join("\n")));
     }
     let after = heads.iter().map(|item| item.span.line as usize).max().unwrap_or(1);
     // An import may take more than one line: the new ones go after the line that closes it.
@@ -360,12 +426,12 @@ fn add_imports(text: &str, items: &[Item], adds: &[String], file: &str) -> Strin
         line += 1;
     }
     lines.splice(line + 1..=line, adds);
-    lines.join("\n")
+    Ok(lines.join("\n"))
 }
 
-// An import taken away from a view takes its line with it, which its setup indents; one written again keeps it.
-fn line_of(text: &str, file: &str, (from, to): (usize, usize), kept: bool) -> (usize, usize) {
-    if kept || !is_view(file) {
+// An import taken away takes its line with it, with what indents it in the setup of a view; one written again keeps it.
+fn line_of(text: &str, (from, to): (usize, usize), kept: bool) -> (usize, usize) {
+    if kept {
         return (from, to);
     }
     let start = text[..from].rfind('\n').map_or(0, |at| at + 1);
@@ -446,6 +512,20 @@ impl Texts {
             None => self.0.push((file.to_string(), text)),
         }
     }
+}
+
+// The interfaces among the items of a file whose pures a text calls on a value, `x.area()`, which needs an interface as
+// its name does, and does not write it.
+fn called<'a>(toks: &[Tok], items: impl IntoIterator<Item = &'a Item>) -> Vec<&'a str> {
+    let calls = |pure: &str| {
+        toks.windows(3)
+            .any(|three| is_sym(three.first(), ".") && is_id(&three[1]) == Some(pure) && is_sym(three.get(2), "("))
+    };
+    let of = |item: &'a Item| match &item.kind {
+        ItemKind::Interface(one) if one.pures.iter().any(|pure| calls(&pure.name)) => Some(one.name.as_str()),
+        _ => None,
+    };
+    items.into_iter().filter_map(of).collect()
 }
 
 /// `from` is one declaration or several of one module, `orders.place,orders.Order`; `to` is the module they go to,
@@ -542,7 +622,7 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
         let toks = tokens(text, file)?;
         let places = Places::new(text);
         let mut edits: Vec<Edit> = Vec::new();
-        let mut adds: Vec<String> = Vec::new();
+        let mut adds: Vec<Needed> = Vec::new();
         for imp in &file_items {
             let Some(import) = import_of(imp) else { continue };
             if module_of(file, import.module) != old_module {
@@ -554,16 +634,16 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
                     continue;
                 }
                 let left: Vec<Alias> = listed.iter().filter(|n| !names.contains(&n.name)).cloned().collect();
-                let range = line_of(text, file, import_range(text, &toks, imp, import.module)?, !left.is_empty());
+                let range = line_of(text, import_range(text, &toks, imp, import.module)?, !left.is_empty());
                 let again =
                     if left.is_empty() { String::new() } else { import_text(&Import { names: Some(&left), ..import }) };
                 edits.push(Edit { from: range.0, to: range.1, text: again });
-                adds.push(by_names(&written(file, &now_module), &taken));
                 for n in &taken {
                     if !needed_by.contains(&n.name) {
                         needed_by.push(n.name.clone());
                     }
                 }
+                adds.push(Needed::names(&written(file, &now_module), taken));
             } else {
                 let alias = import.as_.unwrap_or_else(|| own_name(import.module)).to_string();
                 let (mut uses, mut others) = (0, 0);
@@ -593,6 +673,11 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
                     }
                     edits.push(Edit { from: at, to: at + alias.len(), text: new_alias.clone() });
                 }
+                let by_method = called(&toks, items.iter().copied());
+                if !by_method.is_empty() {
+                    adds.push(Needed::plain(&written(file, &now_module), &by_method));
+                    needed_by.extend(by_method.into_iter().map(str::to_string));
+                }
                 if uses == 0 {
                     continue;
                 }
@@ -602,23 +687,16 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
                         && one.as_.unwrap_or(&new_alias) == new_alias
                 });
                 if !imported {
-                    adds.push(import_text(&Import {
-                        module: &written(file, &now_module),
-                        as_: None,
-                        names: None,
-                        exported: false,
-                    }));
+                    adds.push(Needed::whole(&written(file, &now_module), None));
                 }
                 if others == 0 {
-                    let range = line_of(text, file, import_range(text, &toks, imp, import.module)?, false);
+                    let range = line_of(text, import_range(text, &toks, imp, import.module)?, false);
                     edits.push(Edit { from: range.0, to: range.1, text: String::new() });
                 }
             }
         }
         if !edits.is_empty() || !adds.is_empty() {
-            let next = tidy(&apply(text, &edits));
-            let next_items = items_of(&next, file)?;
-            changed.set(file, add_imports(&next, &next_items, &adds, file));
+            changed.set(file, add_imports(&tidy(&apply(text, &edits)), file, &adds)?);
             said_lines.push(format!("{file}: names them in {new_file}"));
         }
     }
@@ -632,12 +710,15 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
     // The file they leave still names them, if anything there does; so may its test file.
     let uses_of = |text: &str| -> Out<Vec<String>> {
         let toks = tokens(text, "")?;
+        let by_method = called(&toks, items.iter().copied());
         Ok(names
             .iter()
             .filter(|name| {
-                toks.iter()
+                let written = toks
+                    .iter()
                     .enumerate()
-                    .any(|(i, tok)| is_id(tok) == Some(name.as_str()) && !(i > 0 && is_sym(toks.get(i - 1), ".")))
+                    .any(|(i, tok)| is_id(tok) == Some(name.as_str()) && !(i > 0 && is_sym(toks.get(i - 1), ".")));
+                written || by_method.contains(&name.as_str())
             })
             .cloned()
             .collect())
@@ -668,16 +749,13 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
             carried[i] = LEAD.replace(&carried[i], "${1}export ").into_owned();
         }
     }
-    let to_import = |used: &[String]| by_names(&now_module, &used.iter().map(|name| plain(name)).collect::<Vec<_>>());
     if !still_used.is_empty() {
-        let rest_items = items_of(&rest, &old_file)?;
-        rest = add_imports(&rest, &rest_items, &[to_import(&still_used)], "");
+        rest = add_imports(&rest, &old_file, &[Needed::plain(&now_module, &still_used)])?;
     }
     if let Some(test_text) = &test_text
         && !test_uses.is_empty()
     {
-        let test_items = items_of(test_text, &test_file)?;
-        changed.set(&test_file, add_imports(test_text, &test_items, &[to_import(&test_uses)], ""));
+        changed.set(&test_file, add_imports(test_text, &test_file, &[Needed::plain(&now_module, &test_uses)])?);
     }
 
     // What the moved text names of the file it left comes with it, by an import of that file or of what it imported.
@@ -692,7 +770,7 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
         .filter(|(i, _)| is_sym(carried_toks.get(i + 1), "."))
         .filter_map(|(_, tok)| is_id(tok))
         .collect();
-    let mut brought: Vec<String> = Vec::new();
+    let mut brought: Vec<Needed> = Vec::new();
     let own: Vec<&Item> = old_items
         .iter()
         .filter(|one| {
@@ -732,20 +810,39 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
                 hidden.join(", ")
             ));
         }
-        brought.push(by_names(&old_module, &from_old.iter().map(|name| plain(name)).collect::<Vec<_>>()));
     }
+    // An interface that the moved text needs for its pures alone comes with it when it can: the text may call a method
+    // of the same name that is none of its.
+    if !old_module.is_empty() {
+        for name in called(&carried_toks, own.iter().copied().filter(|one| one.exported)) {
+            if !from_old.iter().any(|one| one == name) {
+                from_old.push(name.to_string());
+            }
+        }
+    }
+    if !from_old.is_empty() {
+        brought.push(Needed::plain(&old_module, &from_old));
+    }
+    let given_by = |module: &str| -> Out<Vec<Item>> {
+        let file = file_of(module, entry);
+        let given = texts.get(&file).map(|text| items_of(text, &file)).transpose()?.unwrap_or_default();
+        Ok(given.into_iter().filter(|one| one.exported).collect())
+    };
     for imp in old_items.iter().filter_map(import_of) {
         // What the file imported of the module the declarations go to is that module's own.
         if imp.module == now_module {
             continue;
         }
+        let given = given_by(imp.module)?;
+        let by_method = called(&carried_toks, &given);
         if let Some(listed) = imp.names {
-            let taken: Vec<Alias> = listed.iter().filter(|n| words.contains(n.as_.as_str())).cloned().collect();
+            let needed = |n: &&Alias| words.contains(n.as_.as_str()) || by_method.contains(&n.name.as_str());
+            let taken: Vec<Alias> = listed.iter().filter(needed).cloned().collect();
             if !taken.is_empty() {
-                brought.push(by_names(imp.module, &taken));
+                brought.push(Needed::names(imp.module, taken));
             }
-        } else if qualified.contains(imp.as_.unwrap_or_else(|| own_name(imp.module))) {
-            brought.push(import_text(&Import { module: imp.module, as_: imp.as_, names: None, exported: false }));
+        } else if !by_method.is_empty() || qualified.contains(imp.as_.unwrap_or_else(|| own_name(imp.module))) {
+            brought.push(Needed::whole(imp.module, imp.as_));
         }
     }
     for one in &old_items {
@@ -763,14 +860,10 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
         None => tree.read(&new_file).map_err(MoveError::Failed)?,
     };
     let new_text = match there {
-        None => {
-            let head = if brought.is_empty() { String::new() } else { format!("{}\n\n", brought.join("\n")) };
-            format!("{head}{}\n", carried.join("\n\n"))
-        }
+        None => add_imports(&format!("{}\n", carried.join("\n\n")), &new_file, &brought)?,
         Some(there) => {
             let mut there_text = there.clone();
             let mut carried_text = carried.join("\n\n");
-            let mut wanted = brought.clone();
             // The file they go to may import the module they leave whole, `import seats`: what it named through it,
             // `seats.give_back`, is now its own and named bare, and what the moved text names of the file it left is
             // named through that import, `seats.seats`, and not imported again by name, where it would hide the
@@ -803,14 +896,28 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
                         })
                         .collect();
                     carried_text = apply(&carried_text, &edits);
-                    let by_name = by_names(&old_module, &from_old.iter().map(|name| plain(name)).collect::<Vec<_>>());
-                    wanted.retain(|line| *line != by_name);
+                    brought.retain(|one| one.module != old_module);
                 }
             }
+            // What it took by name of the module they leave is its own now.
             let there_items = items_of(&there_text, &new_file)?;
-            let present: Vec<String> = there_items.iter().filter_map(import_of).map(|one| import_text(&one)).collect();
-            let missing: Vec<String> = wanted.into_iter().filter(|line| !present.contains(line)).collect();
-            format!("{}\n\n{carried_text}\n", add_imports(&there_text, &there_items, &missing, "").trim_end())
+            let toks = tokens(&there_text, &new_file)?;
+            let mut edits: Vec<Edit> = Vec::new();
+            for imp in &there_items {
+                let Some(import) = import_of(imp).filter(|one| one.module == old_module) else { continue };
+                let Some(listed) = import.names else { continue };
+                let left: Vec<Alias> =
+                    listed.iter().filter(|n| !(names.contains(&n.name) && n.as_ == n.name)).cloned().collect();
+                if left.len() < listed.len() {
+                    let range = import_range(&there_text, &toks, imp, import.module)?;
+                    let range = line_of(&there_text, range, !left.is_empty());
+                    let again = Import { names: Some(&left), ..import };
+                    let text = if left.is_empty() { String::new() } else { import_text(&again) };
+                    edits.push(Edit { from: range.0, to: range.1, text });
+                }
+            }
+            there_text = add_imports(&tidy(&apply(&there_text, &edits)), &new_file, &brought)?;
+            format!("{}\n\n{carried_text}\n", there_text.trim_end())
         }
     };
     // The file they leave ends as a file ends, also when what moved was its last declaration.
@@ -855,7 +962,7 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
             ));
         }
         for one in unused {
-            let file = one.span.file.as_deref().unwrap_or(entry).to_string();
+            let file = one.span.file().unwrap_or(entry).to_string();
             let Some(text) = all.get(&file).cloned() else { continue };
             let dropped = drop_unused(&text, &file, one)?;
             all.insert(file.clone(), dropped.clone());
@@ -882,12 +989,12 @@ fn drop_unused(text: &str, file: &str, error: &CompileError) -> Out<String> {
     let (Some(names), Some(listed)) =
         (import.names, listed.filter(|_| !error.reason.starts_with("nothing in this file uses what")))
     else {
-        let (from, to) = line_of(text, file, range, false);
+        let (from, to) = line_of(text, range, false);
         return Ok(tidy(&apply(text, &[Edit { from, to, text: String::new() }])));
     };
     let unused: Vec<&str> = listed.split(", ").collect();
     let left: Vec<Alias> = names.iter().filter(|n| !unused.contains(&n.as_.as_str())).cloned().collect();
-    let (from, to) = line_of(text, file, range, !left.is_empty());
+    let (from, to) = line_of(text, range, !left.is_empty());
     let again = if left.is_empty() { String::new() } else { import_text(&Import { names: Some(&left), ..import }) };
     Ok(BLANK_RUNS.replace_all(&apply(text, &[Edit { from, to, text: again }]), "\n\n").into_owned())
 }

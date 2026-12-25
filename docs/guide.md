@@ -436,6 +436,52 @@ test "one podium, of rooms and of words" {
 
 `podium` never names a field of a `T`, since some kind has none: what it needs to know of one it is given, `by`. Its lines are read once, where they are written, so whoever calls it is told of a mistake in what they give and never of one in its lines. The kind is said where a kind is written, `Podium[Room]`, and not where a value is: `podium(rooms, ...)` finds it from the rooms ([the reference](reference.md#kinds-that-are-taken)).
 
+When many pures need the same of a kind, it is said once, by an `interface`:
+
+```sky
+interface Priced {
+  pure price(self) -> Int
+}
+
+record Room {
+  name: Text
+  nightly: Int
+}
+
+record Course {
+  title: Text
+  hours: Int
+}
+
+implement Priced for Room {
+  pure price(self) -> Int { self.nightly }
+}
+
+implement Priced for Course {
+  pure price(self) -> Int { self.hours * 20 }
+}
+
+pure bill[T: Priced](all: List[T]) -> Int { sum(all) { one in one.price() } }
+
+pure cheapest[T: Priced](all: List[T]) -> Option[T] {
+  var found: Option[T] = none
+  for one in all {
+    if found is some(held) and held.price() <= one.price() { continue }
+    found = some(one)
+  }
+  found
+}
+
+test "a bill of rooms, and one of courses" {
+  let rooms = [Room { name: "Hall", nightly: 90 }, Room { name: "Attic", nightly: 40 }]
+  expect bill(rooms) == 130
+  expect bill([Course { title: "Bread", hours: 3 }]) == 60
+  expect cheapest(rooms) is some(room) and room.name == "Attic"
+}
+```
+
+`T: Priced` is any kind that says how it is `Priced`, so no caller of `bill` or `cheapest` gives it a function, and a list of what has no price does not compile. The language has four of its own: `T: Ordered` is compared with `<`, `T: Number` is added, `T: Shown` goes in a text, and `T: Key` is a key of a map ([the reference](reference.md#interfaces)).
+
 ## Forms
 
 A form gathers what a person types and sends it once:

@@ -106,7 +106,11 @@ pub fn decided(prog: &Program) -> String {
             ItemKind::Screen(one) => screen(one),
             // What changes the state, and what is asked and sent elsewhere, is known by the commits it makes. The texts
             // of a view and its look are sent and loaded anew, and a component is in the screens that show it.
-            ItemKind::Effect(_)
+            // An interface is in what the pures of its implementations are, each a pure of the program.
+            ItemKind::Interface(_)
+            | ItemKind::Implement(_)
+            | ItemKind::Versioned(_)
+            | ItemKind::Effect(_)
             | ItemKind::Every(_)
             | ItemKind::Gate(_)
             | ItemKind::Message(_)

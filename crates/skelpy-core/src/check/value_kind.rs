@@ -200,7 +200,7 @@ pub fn type_of(ty: &Ty, span: &crate::errors::Span) -> Option<SType> {
             span: span.clone(),
         }),
         TyKind::Tag(None) => plain("a tag"),
-        TyKind::Taken(name) => plain(&format!("{TAKEN}{name}")),
+        TyKind::Taken(kind) => plain(&format!("{TAKEN}{}", kind.name)),
         TyKind::Rec(_)
         | TyKind::Tag(Some(_))
         | TyKind::List(_)

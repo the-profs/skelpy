@@ -1,0 +1,43 @@
+export interface Shape {
+  pure area(self) -> Float
+  pure scaled(self, by: Float) -> Self
+}
+
+export interface Named {
+  pure label(self, unit: Text) -> Text
+}
+
+interface Rounded {
+  pure whole(self) -> Int
+}
+
+export record Group[T] { items: List[T] }
+
+implement Shape for Group[T: Shape] {
+  pure area(self) -> Float { total(self.items) }
+  pure scaled(self, by: Float) -> Self { Group { items: map(self.items) { item in item.scaled(by) } } }
+}
+
+implement Rounded for Float {
+  pure whole(self) -> Int { Int.of(self.round()) }
+}
+
+export pure total[T: Shape](shapes: List[T]) -> Float {
+  sum(shapes) { shape in shape.area() }
+}
+
+export pure whole[T: Shape](shape: T) -> Int { shape.area().whole() }
+
+export pure largest[T: Shape](shapes: List[T]) -> Option[T] {
+  var found: Option[T] = none
+  for shape in shapes {
+    if found is some(held) and held.area() >= shape.area() { continue }
+    found = some(shape)
+  }
+  found
+}
+
+export pure titled[T: Shape + Named](shape: T) -> Text {
+  let label = shape.label("m2")
+  if shape.area() > 5 { "large {label}" } else { label }
+}

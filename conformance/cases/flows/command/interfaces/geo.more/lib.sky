@@ -1,0 +1,6 @@
+use geo.shapes { Shape, Circle }
+implement Shape for Int {
+  pure area(self) -> Float { 1.0 }
+  pure scaled(self, by: Float) -> Self { self }
+}
+export pure x() -> Float { Circle { r: 1.0 }.area() }

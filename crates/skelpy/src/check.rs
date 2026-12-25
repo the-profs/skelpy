@@ -275,7 +275,7 @@ fn check_databases(prog: &Program, file: &str) -> usize {
                 Ok(description) => problems_of(prog, statement, &description),
                 Err(why) => vec![why],
             };
-            let at = statement.at.file.as_deref().unwrap_or(file);
+            let at = statement.at.file().unwrap_or(file);
             for problem in &found {
                 eprintln!("{at}:{}:{}: {}: {problem}", statement.at.line, statement.at.col, secret.name);
             }

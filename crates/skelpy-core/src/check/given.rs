@@ -50,8 +50,8 @@ impl<'k> Given<'k> {
         if self.kinds.is_empty() {
             return place.clone();
         }
-        if let TyKind::Taken(name) = &place.kind {
-            let known = self.at(name).and_then(|at| self.with[at].as_ref()).unwrap_or(open);
+        if let TyKind::Taken(kind) = &place.kind {
+            let known = self.at(&kind.name).and_then(|at| self.with[at].as_ref()).unwrap_or(open);
             return known.with_marks([&place.marks]);
         }
         place.each_held(|of| self.put(of, open))
@@ -61,8 +61,8 @@ impl<'k> Given<'k> {
     /// was known and is said again is then. A value that does not fit there teaches nothing.
     pub fn learn(&mut self, place: &Ty, got: &Ty, both: fn(&Ty, &Ty) -> Option<Ty>) {
         match (&place.kind, &got.kind) {
-            (TyKind::Taken(name), _) => {
-                let Some(at) = self.at(name) else { return };
+            (TyKind::Taken(kind), _) => {
+                let Some(at) = self.at(&kind.name) else { return };
                 let known = &mut self.with[at];
                 if let Some(now) = known.as_ref().map_or_else(|| Some(got.clone()), |known| both(known, got)) {
                     *known = Some(now);
@@ -100,7 +100,7 @@ pub struct Used<'a> {
 }
 
 // A kind of which nothing is said, which every value is of: its name is no kind's.
-static ANY: SType = SType { name: String::new(), args: Vec::new(), span: Span { line: 0, col: 0, file: None } };
+static ANY: SType = SType { name: String::new(), args: Vec::new(), span: Span::NONE };
 
 impl<'a> Said<'a> {
     /// A kind written where no declaration takes one.

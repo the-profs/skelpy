@@ -8,12 +8,12 @@ files = { "shop.round/sky.json" = "{\n  \"name\": \"shop.round\",\n  \"version\"
 [[step]]
 run = ["publish","shop.tax"]
 stdout = "published 1 exports\n"
-files = { "shop.tax/sky.published.json" = "{\n  \"version\": \"0.1.0\",\n  \"exports\": [\n    {\n      \"kind\": \"pure\",\n      \"name\": \"tax\",\n      \"signature\": \"pure tax(n: Int) -> Int\"\n    }\n  ]\n}\n" }
+files = { "shop.tax/sky.published.json" = "{\n  \"format\": 2,\n  \"version\": \"0.1.0\",\n  \"exports\": [\n    {\n      \"kind\": \"pure\",\n      \"name\": \"tax\",\n      \"signature\": \"pure tax(n: Int) -> Int\"\n    }\n  ]\n}\n" }
 
 [[step]]
 run = ["check","app"]
 exit = 1
-stderr = "error: the program uses a package and has no sky.lock.json\n --> app/app.sky:1:1\n  |\n1 | use shop.tax { tax }\n  | ^^^\n  = help: run skelpy add shop\n"
+stderr = "error: the program uses a package and has no sky.lock.json\n --> app/app.sky:1:1\n  |\n1 | use shop.tax { tax }\n  | ^^^\n  = help: run skelpy add shop.tax, or skelpy add shop if tax is a file of shop\n"
 
 [[step]]
 run = ["add","../shop.tax"]

@@ -1,8 +1,10 @@
 //! Types, checked before a program runs. A name whose kind the program does not fix is `any`, and `any` fits wherever
 //! it is put, so a program that is right is never refused for what the checker could not tell.
 
+use crate::syntax::ast::KindParam;
 use crate::value::number::Number;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// The kinds of the language besides the numbers, as a program names them.
 pub const KINDS: [&str; 16] = [
@@ -14,6 +16,48 @@ pub const KINDS: [&str; 16] = [
 #[must_use]
 pub fn is_kind(name: &str) -> bool {
     KINDS.contains(&name) || Number::of(name).is_some()
+}
+
+/// An interface of the language: what its own kinds do, or some of them, which a declaration asks of a kind it takes,
+/// `T: Ordered`, and a program implements for none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Two values are put in order, with `<` and what sorts.
+    Ordered,
+    /// A value is a key of a map, and what a set holds.
+    Key,
+    /// A value is shown in a text, `"{x}"`.
+    Shown,
+    /// A number of any kind, which is all of these and is added, taken away, and multiplied.
+    Number,
+}
+
+impl Ask {
+    /// Every one of them.
+    pub const ALL: [Ask; 4] = [Ask::Ordered, Ask::Key, Ask::Shown, Ask::Number];
+
+    /// Its name, as a program writes it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Ask::Ordered => "Ordered",
+            Ask::Key => "Key",
+            Ask::Shown => "Shown",
+            Ask::Number => "Number",
+        }
+    }
+
+    /// The one of a name, when it is one of the language.
+    #[must_use]
+    pub fn of(name: &str) -> Option<Ask> {
+        Ask::ALL.into_iter().find(|ask| ask.name() == name)
+    }
+
+    /// Whether a kind that a declaration takes is asked for it, by its name or as part of `Number`.
+    #[must_use]
+    pub fn is_asked(self, kind: &KindParam) -> bool {
+        kind.asks.iter().filter_map(|one| Ask::of(&one.name)).any(|one| one == self || one == Ask::Number)
+    }
 }
 
 /// A copy whose source is not known: what an effect takes as `Replica[T]`.
@@ -103,8 +147,8 @@ pub enum TyKind {
     /// A record.
     Rec(Named),
     /// A kind that the declaration around it takes, the `T` of `pure first[T](xs: List[T])`: one not known there, and the
-    /// same one wherever it is named.
-    Taken(String),
+    /// same one wherever it is named, of which what the declaration asks for is known.
+    Taken(Arc<KindParam>),
     /// `List[T]`.
     List(Box<Ty>),
     /// `Option[T]`.
@@ -211,8 +255,9 @@ impl Ty {
         }
     }
 
-    // The kind with each kind it holds put for the next of these; none when there are not enough.
-    fn holding(&self, mut with: impl Iterator<Item = Ty>) -> Option<Ty> {
+    /// The kind with each kind it holds put for the next of these; none when there are not enough.
+    #[must_use]
+    pub fn holding(&self, mut with: impl Iterator<Item = Ty>) -> Option<Ty> {
         let mut next = || with.next().map(Box::new);
         let kind = match &self.kind {
             TyKind::List(_) => TyKind::List(next()?),
@@ -243,6 +288,18 @@ impl Ty {
     #[must_use]
     pub fn each_held(&self, one: impl Fn(&Ty) -> Ty) -> Ty {
         self.holding(self.holds().into_iter().map(one)).expect("as many kinds as it holds")
+    }
+
+    /// A kind that the declaration around it takes.
+    #[must_use]
+    pub fn taken(kind: &KindParam) -> Ty {
+        Ty::of(TyKind::Taken(Arc::new(kind.clone())))
+    }
+
+    /// Whether it is a kind that the declaration around it takes, and asks this of.
+    #[must_use]
+    pub fn is_asked(&self, ask: Ask) -> bool {
+        matches!(&self.kind, TyKind::Taken(kind) if ask.is_asked(kind))
     }
 
     /// Whether it is any kind.
@@ -296,7 +353,7 @@ pub fn show(t: &Ty) -> String {
         TyKind::Rec(of) | TyKind::Tag(Some(of)) => {
             format!("{}[{}]", of.name, of.args.iter().map(show).collect::<Vec<_>>().join(", "))
         }
-        TyKind::Taken(name) => name.clone(),
+        TyKind::Taken(kind) => kind.name.clone(),
         TyKind::List(of) => {
             if of.is_any() {
                 "List".into()
@@ -364,7 +421,7 @@ pub fn fits(got: &Ty, want: &Ty) -> bool {
         (K::Tag(Some(a)), K::Tag(Some(b))) | (K::Rec(a), K::Rec(b)) => {
             a.name == b.name && a.args.iter().zip(&b.args).all(|(a, b)| fits(a, b))
         }
-        (K::Taken(a), K::Taken(b)) => a == b,
+        (K::Taken(a), K::Taken(b)) => a.name == b.name,
         (K::Number(a), K::Number(b)) => a == b,
         (K::List(a), K::List(b)) | (K::Set(a), K::Set(b)) | (K::Opt(a), K::Opt(b)) => fits(a, b),
         (K::Map(a, x), K::Map(b, y)) | (K::Result(a, x), K::Result(b, y)) => fits(a, b) && fits(x, y),

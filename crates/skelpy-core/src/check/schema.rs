@@ -4,7 +4,7 @@ use super::program::Program;
 use super::types::{Named, Ty, TyKind, fits, is_kind, show};
 use super::walk::free_names;
 use crate::errors::{Result, Span, fail};
-use crate::syntax::ast::{ExprKind, ItemKind, Migrate, Param, SType, Stmt, StmtKind, TAKEN, TUPLE};
+use crate::syntax::ast::{ExprKind, ItemKind, KindParam, Migrate, Param, SType, Stmt, StmtKind, TAKEN, TUPLE};
 use crate::syntax::parser::parse_kind;
 use crate::syntax::show::{before_again, show_type};
 use crate::value::json::Json;
@@ -172,7 +172,7 @@ pub fn expr_json<S: std::hash::BuildHasher>(
     let span = |s: &crate::errors::Span| {
         let mut fields =
             vec![("line".to_string(), Json::Int(i64::from(s.line))), ("col".to_string(), Json::Int(i64::from(s.col)))];
-        if let Some(file) = &s.file {
+        if let Some(file) = s.file() {
             fields.push(("file".to_string(), Json::Text(file.to_string())));
         }
         Json::Object(fields)
@@ -580,8 +580,8 @@ fn resolved(prog: &Program, takes: Takes, kind: &SType) -> SType {
     SType { name, args, span: Span::default() }
 }
 
-// Whether two kinds as a program writes them are one, a currency in capitals or not.
-fn same_kind(a: &SType, b: &SType) -> bool {
+/// Whether two kinds as a program writes them are one, a currency in capitals or not.
+pub(super) fn same_kind(a: &SType, b: &SType) -> bool {
     let one = if a.name == "Money" { |a: &SType, b: &SType| a.name.eq_ignore_ascii_case(&b.name) } else { same_kind };
     a.name == b.name && a.args.len() == b.args.len() && a.args.iter().zip(&b.args).all(|(a, b)| one(a, b))
 }
@@ -596,7 +596,7 @@ fn kind_said(prog: &Program, kind: &SType) -> Ty {
         return Ty::of(TyKind::Number(number));
     }
     if let Some(name) = kind.taken() {
-        return Ty::of(TyKind::Taken(name.to_string()));
+        return Ty::taken(&KindParam::named(name));
     }
     let arg = |at: usize| kind.args.get(at).map_or_else(Ty::any, |arg| kind_said(prog, arg));
     match kind.name.as_str() {

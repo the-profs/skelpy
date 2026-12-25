@@ -32,3 +32,19 @@ run = ["publish", "wrong"]
 [[step]]
 run = ["publish", "wrong"]
 cwd = "wrong"
+
+# A record that no file exports, and that an export gives, is a part of what a version promises.
+[[step]]
+run = ["publish", "reached"]
+
+# A package that uses another is read with what it requires.
+[[step]]
+run = ["publish", "rounds"]
+
+[[step]]
+run = ["add", "../rounds"]
+cwd = "user"
+
+[[step]]
+run = ["publish", "user"]
+files = ["user/sky.published.json"]

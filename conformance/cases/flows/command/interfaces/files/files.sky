@@ -1,0 +1,7 @@
+import shapes { Named }
+
+record Plot { side: Float }
+
+implement Named for Plot { pure label(self) -> Text { "a plot" } }
+
+pure whole(x: Float) -> Int { x.whole() }

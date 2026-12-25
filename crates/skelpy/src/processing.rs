@@ -11,7 +11,7 @@ use crate::map::{program_map, system_text};
 use crate::reaches::Ways;
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::{self, ItemKind, Source};
-use skelpy_core::syntax::show::show_duration;
+use skelpy_core::syntax::show::{show_duration, written_name};
 use skelpy_core::value::json::Json;
 use std::collections::HashSet;
 
@@ -132,19 +132,20 @@ pub fn processing_of(prog: &Program) -> Processing {
         })
         .collect();
     // What uses a purpose: an effect, a pure, a view, or a message, each kind in turn.
-    let mut users: Vec<(&str, &str, Option<&Vec<String>>)> = Vec::new();
-    for (kind, names) in
-        [("effect", &prog.effects), ("pure", &prog.pures), ("view", &prog.views), ("message", &prog.messages)]
-    {
-        for at in names.values() {
-            let (name, purposes) = match &prog.items[*at].kind {
-                ItemKind::Effect(item) => (item.name.as_str(), item.purposes.as_ref()),
-                ItemKind::Pure(item) => (item.name.as_str(), item.purposes.as_ref()),
-                ItemKind::View(item) => (item.name.as_str(), item.purposes.as_ref()),
-                ItemKind::Message(item) => (item.name.as_str(), item.purposes.as_ref()),
+    let mut users: Vec<(&str, &str, &Vec<String>)> = Vec::new();
+    for kind in ["effect", "pure", "view", "message"] {
+        for item in &prog.items {
+            let (is, name, purposes) = match &item.kind {
+                ItemKind::Effect(item) => ("effect", &item.name, &item.purposes),
+                // A pure that asks something of a kind is there as it is written too, whatever uses it.
+                ItemKind::Pure(item) | ItemKind::Versioned(item) => ("pure", &item.name, &item.purposes),
+                ItemKind::View(item) => ("view", &item.name, &item.purposes),
+                ItemKind::Message(item) => ("message", &item.name, &item.purposes),
                 _ => continue,
             };
-            users.push((kind, name, purposes));
+            if let Some(purposes) = purposes.as_ref().filter(|_| is == kind) {
+                users.push((kind, written_name(name), purposes));
+            }
         }
     }
     let purposes = prog
@@ -152,10 +153,13 @@ pub fn processing_of(prog: &Program) -> Processing {
         .values()
         .filter_map(|at| if let ItemKind::Purpose(purpose) = &prog.items[*at].kind { Some(purpose) } else { None })
         .map(|purpose| {
-            let using: Vec<&(&str, &str, Option<&Vec<String>>)> = users
-                .iter()
-                .filter(|(_, _, purposes)| purposes.is_some_and(|list| list.contains(&purpose.name)))
-                .collect();
+            // A pure is one for each kind it is used with, or one of each kind that has an interface, and is said once.
+            let mut using: Vec<(&str, &str)> = Vec::new();
+            for (kind, name, _) in users.iter().filter(|(_, _, purposes)| purposes.contains(&purpose.name)) {
+                if !using.contains(&(kind, name)) {
+                    using.push((kind, name));
+                }
+            }
             PurposeRecord {
                 purpose: purpose.name.clone(),
                 text: purpose.text.clone(),
@@ -164,11 +168,11 @@ pub fn processing_of(prog: &Program) -> Processing {
                     .filter(|(_, field)| field.purposes.as_ref().is_some_and(|list| list.contains(&purpose.name)))
                     .map(|(record, field)| kept(record, field))
                     .collect(),
-                used_by: using.iter().map(|(kind, name, _)| format!("{kind} {name}")).collect(),
+                used_by: using.iter().map(|(kind, name)| format!("{kind} {name}")).collect(),
                 writes: using
                     .iter()
-                    .filter(|(kind, _, _)| *kind == "effect")
-                    .flat_map(|(_, name, _)| {
+                    .filter(|(kind, _)| *kind == "effect")
+                    .flat_map(|(_, name)| {
                         map.effects
                             .iter()
                             .find(|effect| effect.name == *name)

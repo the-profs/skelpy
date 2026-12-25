@@ -3,6 +3,7 @@
 //! the same rule where a pure or a function is given one of them, what an effect says it reads of one, and what a view
 //! reads of one.
 
+use super::interfaces::asks;
 use super::program::Program;
 use super::pure::{pure_reads, rounds};
 use super::types::{ANY_SOURCE, TyKind};
@@ -111,7 +112,7 @@ pub fn check_reads(prog: &Program, effect: &ast::Effect) -> Result<()> {
         used.insert(read);
     }
     for (index, read) in effect.reads.iter().enumerate() {
-        if !used.contains(&index) {
+        if !used.contains(&index) && !asks(prog) {
             let key = read.key.as_ref().map(|key| format!("[{}]", show_expr(key))).unwrap_or_default();
             return fail_help(
                 &read.span,

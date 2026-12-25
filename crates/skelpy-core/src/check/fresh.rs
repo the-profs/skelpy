@@ -314,6 +314,7 @@ pub fn declare_again(items: &mut [Item]) {
             ItemKind::Pure(pure) => {
                 alone(&Around::new(pure.params.iter().map(|param| &param.name)), &mut pure.body);
             }
+            ItemKind::Implement(one) => declare_again(&mut one.pures),
             ItemKind::Component(Component { params, own, ui, .. }) => {
                 let given = Around::new(&names_of(params, own.iter()));
                 own.iter_mut().flat_map(stmt_exprs_mut).for_each(|e| alone(&given, e));

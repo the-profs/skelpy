@@ -102,8 +102,7 @@ pub fn slip<'a>(span: &Span, word: &str, names: impl IntoIterator<Item = &'a str
 /// module a short name is held to the module's own names too, written short.
 pub fn slip_in_file<'a>(span: &Span, word: &str, names: impl IntoIterator<Item = &'a str>) -> Slip {
     let module = span
-        .file
-        .as_deref()
+        .file()
         .and_then(|file| file.strip_suffix(".sky"))
         .map(|path| path.split('/').collect::<Vec<_>>().join("."))
         .unwrap_or_default();

@@ -1,0 +1,9 @@
+import impls
+import shapes { Circle, Shape }
+
+export pure of(c: Circle) -> Int { c.area() }
+
+// Reads a method, so it needs the interface where it goes.
+export pure doubled(c: Circle) -> Int { c.area() * 2 }
+
+export pure unit() -> Int { 1 }

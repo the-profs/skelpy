@@ -1,6 +1,7 @@
 //! A program as the checker knows it: its items, and each kind of declaration by its name, in the order they are
 //! written, with what the checks find of it.
 
+use super::interfaces::Interfaces;
 use super::types::{Ty, TyKind};
 use super::whose::Gives;
 use crate::errors::Span;
@@ -144,8 +145,17 @@ pub struct Texts {
     pub table: TextTable,
 }
 
+/// What a use of a declaration gives to the kinds it takes, where the declaration asks something of one.
+#[derive(Clone, Debug)]
+pub struct Use {
+    /// The declaration: of a method of an interface, `x.area()`, the pure that the interface asks for.
+    pub of: String,
+    /// The kinds, in order.
+    pub with: Vec<Ty>,
+}
+
 /// A program as the checker knows it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Program {
     /// Its items, the ones of every file of it.
     pub items: Vec<Item>,
@@ -169,6 +179,8 @@ pub struct Program {
     pub enums: Ordered<usize>,
     /// The enum of each tag.
     pub tags: Ordered<String>,
+    /// The interfaces, and the kinds that have each.
+    pub interfaces: Interfaces,
     /// The migrations, in order.
     pub migrates: Vec<usize>,
     /// What runs on a schedule.
@@ -224,6 +236,8 @@ pub struct Program {
     pub totals: Ordered<Total>,
     /// The kind the checker found for each expression, by its name.
     pub types: HashMap<u32, Ty>,
+    /// The kinds that each use of a declaration that asks something of the kinds it takes gives them, by its expression.
+    pub uses: HashMap<u32, Use>,
     /// The kind of each shared value, said or found, but for one of any kind.
     pub kept: HashMap<String, SType>,
     /// The kind of what each effect gives, said or found, but for one of any kind.

@@ -1,0 +1,3 @@
+import shapes { Circle, Shape }
+
+export pure two() -> Int { Circle { r: 2 }.area() }

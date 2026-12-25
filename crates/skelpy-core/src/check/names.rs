@@ -3,10 +3,13 @@
 //! there: not a declared one, not one made before it, and not one the language binds. So `caller` is always the caller,
 //! and `n <- n + 1` is always the shared `n`.
 
-use super::types::is_kind;
+use super::interfaces::{taking, without};
+use super::types::{Ask, is_kind};
 use super::walk::{children, holds_lines, inner_blocks, inner_uis, stmt_exprs, ui_exprs};
 use crate::errors::{CompileError, Result, Span};
-use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, KindParam, NO_NAME, Param, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{
+    self, Expr, ExprKind, Implement, Item, ItemKind, KindParam, NO_NAME, Param, SELF, Stmt, StmtKind, Ui, UiKind,
+};
 use crate::syntax::parser::item_kind;
 use crate::syntax::show::{is_held, written_name};
 use std::collections::{HashMap, HashSet};
@@ -49,7 +52,8 @@ fn fail_help<T>(span: &Span, reason: impl Into<String>, help: impl Into<String>)
     Err(CompileError::new(span.clone(), reason).help(help))
 }
 
-fn article(word: &str) -> &'static str {
+/// The article of a word, as a mistake says it: `an effect`, `a pure`.
+pub(super) fn article(word: &str) -> &'static str {
     if word.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }
 }
 
@@ -62,6 +66,8 @@ pub fn declared_name(item: &ItemKind) -> Option<&str> {
         | ItemKind::View(ast::View { name, .. })
         | ItemKind::Message(ast::Message { name, .. })
         | ItemKind::Pure(ast::Pure { name, .. })
+        | ItemKind::Versioned(ast::Pure { name, .. })
+        | ItemKind::Interface(ast::Interface { name, .. })
         | ItemKind::Effect(ast::Effect { name, .. })
         | ItemKind::Flow(ast::Flow { name, .. })
         | ItemKind::Enum(ast::Enum { name, .. })
@@ -107,6 +113,23 @@ pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -
             scope.kinds(kinds)?;
         }
         match &item.kind {
+            ItemKind::Interface(one) => {
+                scope.make(SELF, &item.span, "kind taken", true, false)?;
+                for pure in &one.pures {
+                    scope.inner(|inner| inner.params(&pure.params))?;
+                }
+            }
+            ItemKind::Implement(one) => {
+                scope.whole(one)?;
+                scope.make(SELF, &one.of.span, "kind taken", true, false)?;
+                for pure in &one.pures {
+                    let ItemKind::Pure(pure) = &pure.kind else { continue };
+                    scope.inner(|inner| {
+                        inner.params(&pure.params)?;
+                        inner.expr(&pure.body)
+                    })?;
+                }
+            }
             ItemKind::Pure(pure) => {
                 scope.params(&pure.params)?;
                 scope.expr(&pure.body)?;
@@ -149,45 +172,50 @@ pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -
             | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => {
                 scope.expr(allow)?;
             }
-            ItemKind::Gate(gate) => {
-                // The log keeps the keys of the messages between effects under `cross`, beside the keys of the gates.
-                if gate.name == "cross" {
-                    return fail_help(
-                        &item.span,
-                        "cross names the keys of the messages between effects in the log, and is not a gate's name",
-                        "gate payments ...",
-                    );
-                }
-                // Another system sends a message again for days, so a gate keeps its keys a day at least; and a server
-                // holds them as long as they are kept, so a year at most.
-                let keep = gate.keep.map(crate::bounds::whole_ms);
-                if keep.is_some_and(|keep| keep < crate::bounds::GATE_KEEP_MS_LEAST) {
-                    return fail_help(
-                        &item.span,
-                        format!(
-                            "gate {} keeps its keys a day at least, as another system sends a message again for days",
-                            gate.name
-                        ),
-                        format!("gate {} ... keep 30.days", gate.name),
-                    );
-                }
-                if keep.is_some_and(|keep| keep > crate::bounds::GATE_KEEP_MS_MOST) {
-                    return fail_help(
-                        &item.span,
-                        format!(
-                            "gate {} keeps its keys a year at most, as a server holds each key as long as it is kept",
-                            gate.name
-                        ),
-                        format!("gate {} ... keep 365.days", gate.name),
-                    );
-                }
-                for call in &gate.calls {
-                    let params: Vec<(&str, &Span)> = call.params.iter().map(|p| (p.name.as_str(), &p.span)).collect();
-                    once(&params, "parameter", "")?;
-                }
-            }
+            ItemKind::Gate(gate) => names_of_a_gate(gate, &item.span)?,
             _ => {}
         }
+    }
+    Ok(())
+}
+
+// A gate has a name the log can hold beside its keys, keeps those as long as another system may send a message again,
+// and names each parameter of a call once.
+fn names_of_a_gate(gate: &ast::Gate, span: &Span) -> Result<()> {
+    // The log keeps the keys of the messages between effects under `cross`, beside the keys of the gates.
+    if gate.name == "cross" {
+        return fail_help(
+            span,
+            "cross names the keys of the messages between effects in the log, and is not a gate's name",
+            "gate payments ...",
+        );
+    }
+    // Another system sends a message again for days, so a gate keeps its keys a day at least; and a server
+    // holds them as long as they are kept, so a year at most.
+    let keep = gate.keep.map(crate::bounds::whole_ms);
+    if keep.is_some_and(|keep| keep < crate::bounds::GATE_KEEP_MS_LEAST) {
+        return fail_help(
+            span,
+            format!(
+                "gate {} keeps its keys a day at least, as another system sends a message again for days",
+                gate.name
+            ),
+            format!("gate {} ... keep 30.days", gate.name),
+        );
+    }
+    if keep.is_some_and(|keep| keep > crate::bounds::GATE_KEEP_MS_MOST) {
+        return fail_help(
+            span,
+            format!(
+                "gate {} keeps its keys a year at most, as a server holds each key as long as it is kept",
+                gate.name
+            ),
+            format!("gate {} ... keep 365.days", gate.name),
+        );
+    }
+    for call in &gate.calls {
+        let params: Vec<(&str, &Span)> = call.params.iter().map(|p| (p.name.as_str(), &p.span)).collect();
+        once(&params, "parameter", "")?;
     }
     Ok(())
 }
@@ -211,6 +239,7 @@ fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
             }
             ItemKind::Use { .. }
             | ItemKind::Import { .. }
+            | ItemKind::Implement(_)
             | ItemKind::Migrate(_)
             | ItemKind::Every(_)
             | ItemKind::Invariant(_)
@@ -242,6 +271,10 @@ fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
                 for tag in &e.tags {
                     add(names, &tag.name, "tag", &tag.span)?;
                 }
+            }
+            ItemKind::Interface(one) => {
+                let pures: Vec<(&str, &Span)> = one.pures.iter().map(|pure| (pure.name.as_str(), &pure.span)).collect();
+                once(&pures, "pure", &format!(" of {}", one.name))?;
             }
             ItemKind::Record(record) => {
                 let fields: Vec<(&str, &Span)> = record.fields.iter().map(|f| (f.name.as_str(), &item.span)).collect();
@@ -285,10 +318,17 @@ fn add(names: &mut Names, name: &str, kind: &str, span: &Span) -> Result<()> {
             "choose another name",
         );
     }
-    if matches!(kind, "record" | "enum" | "view" | "message") && is_kind(name) {
+    if matches!(kind, "record" | "enum" | "interface" | "view" | "message") && is_kind(name) {
         return fail_help(
             span,
             format!("{name} is a kind of the language, and no {kind} takes its name"),
+            "choose another name",
+        );
+    }
+    if kind == "interface" && Ask::of(name).is_some() {
+        return fail_help(
+            span,
+            format!("{name} is an interface of the language, and no other takes its name"),
             "choose another name",
         );
     }
@@ -404,7 +444,7 @@ impl Scoped<'_, '_> {
 
     // The kinds a declaration takes, each a name of its own beside the kinds that can be seen from there.
     fn kinds(&mut self, kinds: &[KindParam]) -> Result<()> {
-        for KindParam { name, span } in kinds {
+        for KindParam { name, span, .. } in kinds {
             if is_kind(name) {
                 return fail_help(
                     span,
@@ -415,6 +455,31 @@ impl Scoped<'_, '_> {
             self.make(name, span, "kind taken", true, false)?;
         }
         Ok(())
+    }
+
+    // The kinds an implementation takes, which are those of the kind it is for, whatever each is.
+    fn whole(&mut self, one: &Implement) -> Result<()> {
+        let is = |name: &str| is_kind(name) || self.names.globals.contains_key(name);
+        if let Some(said) = one.kinds.iter().find(|kind| is(&kind.name)) {
+            let (of, interface) = (&one.of.name, &one.interface.name);
+            if let Some((reason, help)) = without(of, interface) {
+                return fail_help(&one.of.span, reason, help);
+            }
+            let kinds = |also| taking(of, one.kinds.len(), also);
+            return fail_help(
+                &said.span,
+                format!(
+                    "{interface} is implemented for every {of}, whatever it holds, and not for one of {}",
+                    said.name
+                ),
+                format!(
+                    "implement {interface} for {of}{}, or for {of}{} where what it holds has it",
+                    kinds(None),
+                    kinds(Some(interface))
+                ),
+            );
+        }
+        self.kinds(&one.kinds)
     }
 
     fn params(&mut self, params: &[Param]) -> Result<()> {

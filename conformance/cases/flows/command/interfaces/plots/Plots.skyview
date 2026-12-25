@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import plots { add, wide }
+  import shapes { Shape, titled }
+</skelpy>
+
+<template>
+  <main>
+    <ul>
+      <li s-for="plot in wide" :key="plot.id">{titled(plot)}, {plot.area()}</li>
+    </ul>
+    <button type="button" @click="add('one', 2.0)">add</button>
+  </main>
+</template>

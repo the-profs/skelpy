@@ -124,20 +124,19 @@ pub const KEYWORDS: &[&str] = &[
 /// The words of a screen of nodes, which are names everywhere else.
 pub const UI_WORDS: &[&str] = &["column", "row", "text", "button", "input", "scroll", "table", "cell", "layer", "form"];
 
-/// The words of a program from `source`, from the place `at`, in `file` when it is not the program's own.
+/// The words of a text that starts at the place `at`.
 ///
 /// # Errors
 ///
 /// A text that is not closed, an escape that is not one, a brace of a text that does not pair, or a number larger
 /// than any kind of whole number holds.
 #[allow(clippy::too_many_lines)]
-pub fn lex(source: &str, file: Option<&Arc<str>>, at: Option<&Span>) -> Result<Vec<Tok>> {
+pub fn lex(source: &str, at: &Span) -> Result<Vec<Tok>> {
     let chars: Vec<char> = source.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
-    let mut line = at.map_or(1, |at| at.line);
-    let mut col = at.map_or(1, |at| at.col);
-    let span = |line: u32, col: u32| Span::at(line, col, file);
+    let (mut line, mut col) = (at.line, at.col);
+    let span = |line: u32, col: u32| at.to(line, col);
     // A column is counted in UTF-16 units, as JavaScript counts one.
     let bump = |ch: char, line: &mut u32, col: &mut u32| {
         if ch == '\n' {
@@ -432,12 +431,12 @@ pub const PREC: &[(&str, u8)] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::{TokKind, lex};
+    use super::{Span, TokKind, lex};
     use crate::syntax::ast::Form;
 
     // The tokens of a text, each number by its digits and its form.
     fn read(text: &str) -> Vec<String> {
-        let toks = lex(text, None, None).expect("it reads");
+        let toks = lex(text, &Span::at(1, 1, None)).expect("it reads");
         toks.iter()
             .filter_map(|tok| match &tok.kind {
                 TokKind::Num(n) => Some(n.to_string()),
@@ -480,7 +479,7 @@ mod tests {
                 "340282366920938463463374607431768211456 is larger than any whole number holds, 340282366920938463463374607431768211455",
             ),
         ] {
-            assert_eq!(lex(text, None, None).expect_err("no number").reason, said);
+            assert_eq!(lex(text, &Span::at(1, 1, None)).expect_err("no number").reason, said);
         }
     }
 }

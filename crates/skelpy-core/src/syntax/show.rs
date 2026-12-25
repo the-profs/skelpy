@@ -3,8 +3,8 @@
 //! operation, so what is shown reads as it is evaluated.
 
 use super::ast::{
-    Case, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Param, Part, Path, Pattern, SType, Shape, ShapeKind, Step,
-    Stmt, StmtKind, TUPLE, Tag, Unop,
+    Case, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Param, Part, Path, Pattern, SType, Shape, ShapeKind, Signature,
+    Step, Stmt, StmtKind, TUPLE, Tag, Unop,
 };
 use super::lexer::prec;
 use crate::text::own_name;
@@ -215,11 +215,17 @@ fn show(expr: &Expr, written: bool) -> String {
             None => format!("{}.{name}", operand(a, VALUE)),
         },
         ExprKind::Index { a, i } => format!("{}[{}]", operand(a, VALUE), show_expr(i)),
-        ExprKind::Call { name, args, as_, in_ } => {
+        ExprKind::Call { name: called, args, as_, in_ } => {
             let by = as_.as_ref().map_or_else(String::new, |who| {
                 format!(" as {who}{}", in_.as_ref().map_or_else(String::new, |org| format!(" in {}", show_expr(org))))
             });
-            format!("{name}({}){by}", all(args))
+            // A pure of an interface that a method is, `x.area()`, starts where its value does.
+            match (called.split_once(AGAIN).and_then(|(called, _)| called.rsplit_once('.')), args.as_slice()) {
+                (Some((_, method)), [of, rest @ ..]) if written && of.span == expr.span => {
+                    format!("{}.{method}({}){by}", operand(of, VALUE), all(rest))
+                }
+                _ => format!("{}({}){by}", name(called), all(args)),
+            }
         }
         ExprKind::Preview { name, args } => format!("preview {name}({})", all(args)),
         ExprKind::Method { recv, name, args, kind, purpose, .. } => format!(
@@ -557,13 +563,38 @@ pub fn show_type(ty: &SType) -> String {
     if ty.name == TUPLE { format!("({args})") } else { format!("{}[{args}]", ty.name) }
 }
 
-/// The kinds a declaration takes, as it writes them after its name, `[T]`; nothing of one that takes none.
+/// The kinds a declaration takes, by their names, after its own, `[T]`; nothing of one that takes none.
 #[must_use]
 pub fn show_kinds(kinds: &[KindParam]) -> String {
+    in_brackets(kinds, |kind| kind.name.clone())
+}
+
+/// The kinds a declaration takes as it writes them, each with what it asks for, `[T: Shape]`.
+#[must_use]
+pub fn show_asked(kinds: &[KindParam]) -> String {
+    in_brackets(kinds, show_kind)
+}
+
+fn in_brackets(kinds: &[KindParam], one: impl Fn(&KindParam) -> String) -> String {
     if kinds.is_empty() {
         return String::new();
     }
-    format!("[{}]", kinds.iter().map(|kind| kind.name.as_str()).collect::<Vec<_>>().join(", "))
+    format!("[{}]", kinds.iter().map(one).collect::<Vec<_>>().join(", "))
+}
+
+/// A kind that a declaration takes, with what it asks for, `T: Shape + Ordered`.
+#[must_use]
+pub fn show_kind(kind: &KindParam) -> String {
+    let asks = kind.asks.iter().map(|one| one.name.as_str()).collect::<Vec<_>>().join(" + ");
+    if asks.is_empty() { kind.name.clone() } else { format!("{}: {asks}", kind.name) }
+}
+
+/// A pure as an interface asks for it, `pure scaled(self, by: Float) -> Self`.
+#[must_use]
+pub fn show_signature(one: &Signature) -> String {
+    let rest = one.params.iter().skip(1).map(show_param);
+    let params = std::iter::once("self".to_string()).chain(rest).collect::<Vec<_>>().join(", ");
+    format!("pure {}({params}) -> {}", one.name, show_type(&one.ret))
 }
 
 /// How many values a tag holds, as a mistake says it: `nothing`, `one value`, `2 values`.
@@ -638,12 +669,12 @@ mod tests {
     #[test]
     fn an_expression_is_shown_with_its_names_as_written_and_its_texts_as_they_are() {
         let a = AGAIN;
-        let file: std::sync::Arc<str> = "app.sky".into();
-        let source = "total == \"5'11\" and sum(xs) { x in x } > 0";
-        let mut expr = parse_expr_at(source, &file, &crate::errors::Span::default()).expect("it parses");
+        let source = "most(total) == \"5'11\" and sum(xs) { x in x } > 0";
+        let mut expr = parse_expr_at(source, &crate::errors::Span::default()).expect("it parses");
         crate::check::walk::walk_expr_mut(&mut expr, &mut |e| {
-            if let crate::syntax::ast::ExprKind::Name(name) = &mut e.kind
-                && name == "total"
+            if let crate::syntax::ast::ExprKind::Name(name) | crate::syntax::ast::ExprKind::Call { name, .. } =
+                &mut e.kind
+                && (name == "total" || name == "most")
             {
                 name.push(a);
                 name.push('1');
@@ -653,14 +684,13 @@ mod tests {
                 item.push('4');
             }
         });
-        assert_eq!(show_written(&expr), "total == \"5'11\" and sum(xs) { x in x } > 0");
-        assert!(show_expr(&expr).contains(&format!("total{a}1")));
+        assert_eq!(show_written(&expr), "most(total) == \"5'11\" and sum(xs) { x in x } > 0");
+        assert!(show_expr(&expr).contains(&format!("most{a}1(total{a}1)")));
     }
 
     // The names of what a tuple holds are lines that read its places, and a program that names them wrote none of those.
     #[test]
     fn what_a_tuple_holds_is_shown_by_the_names_the_program_gave_it() {
-        let file: std::sync::Arc<str> = "app.sky".into();
         for source in [
             "sum(xs) { (x, y) in x + y }",
             "sum(xs) { (x, _) in x.0 }",
@@ -668,7 +698,7 @@ mod tests {
             "if a { let (x, y) = pair\n x + y } else { pair.0 }",
             "if a { for (x, y) in xs { if x > y { return x } }\n 1 } else { 2 }",
         ] {
-            let expr = parse_expr_at(source, &file, &crate::errors::Span::default()).expect("it parses");
+            let expr = parse_expr_at(source, &crate::errors::Span::default()).expect("it parses");
             let shown: String = show_written(&expr).split_whitespace().collect::<Vec<_>>().join(" ");
             assert_eq!(shown, source.replace('\n', ""));
         }

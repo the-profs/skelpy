@@ -1264,7 +1264,7 @@ pure all(xs: List[Int]) -> Text {{
     }
 
     fn expr(kind: ExprKind) -> Expr {
-        Expr { span: Span::default(), kind, level: 0, id: 0 }
+        Expr { span: Span::default(), kind, level: 0, id: 0, said: None }
     }
 
     fn name(name: &str) -> Expr {

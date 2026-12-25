@@ -1,0 +1,18 @@
+interface Deep {
+  pure depth(self) -> Int
+}
+
+record Leaf { value: Int }
+record Nest[T] { inner: T }
+
+implement Deep for Leaf { pure depth(self) -> Int { 1 } }
+
+implement Deep for Nest[T: Deep] { pure depth(self) -> Int { 1 + self.inner.depth() } }
+
+pure nested[T: Deep](x: T, times: Int) -> Int {
+  if times == 0 { x.depth() } else { nested(Nest { inner: x }, times - 1) }
+}
+
+test "a kind longer each time" {
+  expect nested(Leaf { value: 1 }, 3) == 4
+}

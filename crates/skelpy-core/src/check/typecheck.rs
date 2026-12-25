@@ -14,6 +14,7 @@ use super::control::control_kind;
 use super::expr::{is_database, second_statement};
 use super::given::{Given, Said};
 use super::growing::Turns;
+use super::interfaces::{asked_name, asks};
 use super::library::{Method, Takes, asked, gives, is_asked, kinds_with, library};
 use super::personal::{personal_access, personal_of};
 use super::program::{Program, WindowName};
@@ -21,7 +22,7 @@ use super::pure::{comes_back, pure_reads, rounds};
 use super::replica::replica_record;
 use super::through::{leaving, picks};
 use super::types::{
-    ANY_SOURCE, KINDS, Marks, Named, Ty, TyKind, Whose, alike, each, fits, is_kind, join, mixed_source, show,
+    ANY_SOURCE, Ask, KINDS, Marks, Named, Ty, TyKind, Whose, alike, each, fits, is_kind, join, mixed_source, show,
     show_marked, unnumbered, unpersonal,
 };
 use super::value_kind::type_of;
@@ -42,10 +43,12 @@ use crate::value::Value;
 use crate::value::number::{DIGITS, NUMBERS, Number, ROUNDINGS, Width, an};
 use crate::value::time::{Date, UNITS};
 use crate::zones::Zone;
+use asks::{Unknown, Use};
 use lines::{Gives, Lines, Wanted};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
+mod asks;
 mod lines;
 mod uses;
 
@@ -74,19 +77,20 @@ fn rec(name: &str) -> Ty {
     Ty::of(TyKind::Rec(Named::plain(name)))
 }
 
-// The kinds a row is ordered by, in `first ... by` and `min` and `max`.
+// The kinds whose values are put in order: by `<`, by `min` and `max`, and by a field of a row, `first ... by`.
 fn ordered(t: &Ty) -> bool {
-    matches!(
-        t.kind,
+    match &t.kind {
         TyKind::Number(_)
-            | TyKind::Money(_)
-            | TyKind::Time
-            | TyKind::Duration
-            | TyKind::Date
-            | TyKind::Zoned
-            | TyKind::Text
-            | TyKind::Any
-    )
+        | TyKind::Money(_)
+        | TyKind::Time
+        | TyKind::Duration
+        | TyKind::Date
+        | TyKind::Zoned
+        | TyKind::Text
+        | TyKind::Any => true,
+        TyKind::Taken(kind) => Ask::Ordered.is_asked(kind),
+        _ => false,
+    }
 }
 
 // The operators that order two values.
@@ -131,8 +135,13 @@ fn blank_of(ty: &Ty, span: &Span) -> Option<Expr> {
     Some(Expr::new(span.clone(), kind))
 }
 
-// Whether an expression is numbers written in the program, whose kind the place they are in says, or holds some.
+// Whether an expression is numbers written in the program, whose kind the place they are in says, or holds some. What a
+// component was given is of the kind its prop said, and no other place says another.
 fn is_literal(e: &Expr) -> bool {
+    e.said.is_none() && is_written(e)
+}
+
+fn is_written(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Literal(_) | ExprKind::None | ExprKind::Unmatched => true,
         ExprKind::Unop { op, a } => *op != Unop::Not && is_literal(a),
@@ -205,12 +214,31 @@ fn of_time(name: &str) -> bool {
         || ["milli", "millisecond", "sec", "second", "minute", "h", "hr", "d", "week", "month"].contains(&one)
 }
 
-// What can be done with a value of a kind that a pure takes, which is any.
-fn any_kind(name: &str) -> String {
+// What can be done with a value of a kind that a pure takes: with one of any kind, or of any that has what it asks for.
+fn any_kind(KindParam { name, asks, .. }: &KindParam) -> String {
+    let all = Ask::ALL.map(Ask::name).join(", ");
+    if asks.is_empty() {
+        return format!(
+            "{name} stands for any kind, and a value of any kind is kept, given, and compared with ==: ask it for what \
+             only some kinds do, {name}: Shape, an interface, or one of the language, {all}"
+        );
+    }
+    let said = asks.iter().map(|one| one.name.as_str()).collect::<Vec<_>>().join(" + ");
     format!(
-        "{name} stands for any kind, and a value of any kind is kept, given, and compared with ==: take what only some \
-         kinds do as a function, by: pure({name}) -> Int"
+        "{name} stands for any kind that has {said}, and does what is said of these: ask it for more, or take what else it \
+         does as a function, by: pure({name}) -> {name}"
     )
+}
+
+// What stands beside a value of a kind that a pure takes, in an operator that is not of the two.
+fn beside_taken(kind: &KindParam, left: &Expr, right: &Expr) -> String {
+    if Ask::Number.is_asked(kind) && (is_literal(left) || is_literal(right)) {
+        return format!(
+            "a number written where {} is wanted is whole, from 0 to 127, which every Number holds",
+            kind.name
+        );
+    }
+    any_kind(kind)
 }
 
 // A record or an enum that takes kinds as one says them, `Page[Kind]`, and what stands there.
@@ -388,13 +416,6 @@ impl Scope<'_> {
     }
 }
 
-// Where a written kind is, which says it once.
-type Place = (u32, u32, Option<std::sync::Arc<str>>);
-
-fn place(span: &Span) -> Place {
-    (span.line, span.col, span.file.clone())
-}
-
 /// A mistake of kinds: where, what, what to try, and the declaration it was found in.
 #[derive(Clone, Debug)]
 pub struct TypeError {
@@ -492,6 +513,14 @@ struct Checker<'a> {
     // The pure being read, when one is, and what each gives the kinds that others take.
     within: Option<&'a str>,
     turns: Turns,
+    // The kinds that the declaration being read takes.
+    kinds: &'a [KindParam],
+    // What each use of a declaration that asks something of the kinds it takes gives them, by its expression.
+    uses: HashMap<u32, Use<'a>>,
+    // Whether a pure of the program asks something of the kinds it takes.
+    asking: bool,
+    // The methods that an interface of the program asks for, of a value whose kind is not known, by their expression.
+    unknown: HashMap<u32, Unknown<'a>>,
     // What each step of a migration made, by its place among the items.
     shapes: HashMap<usize, Option<Ordered<Ty>>>,
     types: HashMap<u32, Ty>,
@@ -501,9 +530,9 @@ struct Checker<'a> {
     // such value's kind, as what is written says it.
     learning: Option<Ordered<Ty>>,
     // The places of written kinds that do not say what they hold, each said once.
-    bare: HashSet<Place>,
+    bare: HashSet<Span>,
     // The places of the kinds a pure or an effect says it gives, said with the kind its body gives, where it is read.
-    result_places: HashSet<Place>,
+    result_places: HashSet<Span>,
     // The shared values some effect or test writes.
     written: HashSet<String>,
     // Whether this reads the program only to learn kinds, and says nothing.
@@ -574,6 +603,10 @@ impl<'a> Checker<'a> {
             case_ifs: HashSet::new(),
             within: None,
             turns: Turns::default(),
+            kinds: &[],
+            asking: asks(prog),
+            uses: HashMap::new(),
+            unknown: HashMap::new(),
             probing: false,
         }
     }
@@ -620,12 +653,15 @@ impl<'a> Checker<'a> {
                     self.need(allow, &mut scope, &boolean());
                 }
                 ItemKind::Every(every) => self.every(every, &item.span),
-                ItemKind::Migrate(migrate) => self.migrate(index, migrate),
+                ItemKind::Migrate(migrate) => {
+                    self.with_kinds(prog.kinds_of(&migrate.record), |checker| checker.migrate(index, migrate));
+                }
                 ItemKind::Invariant(invariant) => self.invariant(invariant, &item.span),
                 _ => {}
             }
         }
         self.components();
+        self.check_uses();
         self.window_assigns();
         self.rows_kept();
         self.open_shared();
@@ -849,16 +885,21 @@ impl<'a> Checker<'a> {
         let prog = self.prog;
         for name in prog.records.keys() {
             let record = prog.record(name).expect("a record");
-            for field in &record.fields {
-                self.unmarked(&field.ty, &format!("{} of {}", field.name, record.name));
-            }
+            self.with_kinds(&record.kinds, |checker| {
+                for field in &record.fields {
+                    checker.unmarked(&field.ty, &format!("{} of {}", field.name, record.name));
+                }
+            });
         }
         for name in prog.enums.keys() {
-            for tag in &prog.enum_of(name).expect("an enum").tags {
-                for ty in &tag.holds {
-                    self.unmarked(ty, &format!("what {} holds", tag.name));
+            let one = prog.enum_of(name).expect("an enum");
+            self.with_kinds(&one.kinds, |checker| {
+                for tag in &one.tags {
+                    for ty in &tag.holds {
+                        checker.unmarked(ty, &format!("what {} holds", tag.name));
+                    }
                 }
-            }
+            });
         }
     }
 
@@ -894,8 +935,8 @@ impl<'a> Checker<'a> {
     fn says_nothing(&mut self, ty: &SType) -> bool {
         is_bare(self.prog, ty)
             && !self.silent()
-            && !self.result_places.contains(&place(&ty.span))
-            && self.bare.insert(place(&ty.span))
+            && !self.result_places.contains(&ty.span)
+            && self.bare.insert(ty.span.clone())
     }
 
     /// The kind that a written type stands for.
@@ -958,7 +999,7 @@ impl<'a> Checker<'a> {
             "Bytes" => return Ty::of(TyKind::Bytes),
             TUPLE => return Ty::of(TyKind::Tuple(ty.args.iter().map(|arg| self.declared(arg)).collect())),
             FUNCTION => {
-                if !self.silent() && self.bare.insert(place(&ty.span)) {
+                if !self.silent() && self.bare.insert(ty.span.clone()) {
                     self.err(
                         &ty.span,
                         "a function is not kept, and is not sent",
@@ -1011,13 +1052,16 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         if let Some(name) = ty.taken() {
-            return Ty::of(TyKind::Taken(name.to_string()));
+            let kind = self.kinds.iter().find(|kind| kind.name == name);
+            return kind.map_or_else(|| Ty::taken(&KindParam::named(name)), Ty::taken);
         }
         let prog = self.prog;
         let kinds = prog.kinds_of(&ty.name);
         let used = |checker: &mut Self| {
             let args = (0..kinds.len()).map(|at| ty.args.get(at).map_or_else(Ty::any, |arg| checker.declared(arg)));
-            Named { name: ty.name.clone(), args: args.collect() }
+            let args: Vec<Ty> = args.collect();
+            checker.held_to(&ty.name, kinds, &args, &ty.span);
+            Named { name: ty.name.clone(), args }
         };
         if prog.enums.contains(&ty.name) {
             return Ty::of(TyKind::Tag(Some(used(self))));
@@ -1033,6 +1077,14 @@ impl<'a> Checker<'a> {
             let edit = Replace::Text { span: ty.span.clone(), old: ty.name.clone(), text: same.into(), short: None };
             self.err_edit(&ty.span, format!("{} is {same}", ty.name), Some(format!("write {same}")), vec![edit]);
             return number(if same == "Int" { Number::Int } else { Number::Float });
+        }
+        if prog.interfaces.get(&ty.name).is_some() || Ask::of(&ty.name).is_some() {
+            self.err(
+                &ty.span,
+                format!("{} is an interface, what a kind can do, and no kind itself", ty.name),
+                Some(format!("take any kind that has it: pure name[T: {0}](x: T)", ty.name)),
+            );
+            return Ty::any();
         }
         let names =
             prog.records.keys().chain(prog.enums.keys()).chain(prog.messages.keys()).chain(KINDS).chain(NUMBERS);
@@ -1072,8 +1124,17 @@ impl<'a> Checker<'a> {
 
     // The kind of a place of a record or an enum, in the use of it that `of` is.
     fn place_of(&mut self, of: &Named, ty: &SType) -> Ty {
-        let place = self.declared(ty);
-        Given::said(self.prog.kinds_of(&of.name), &of.args).put(&place, &Ty::any())
+        let kinds = self.prog.kinds_of(&of.name);
+        let place = self.with_kinds(kinds, |checker| checker.declared(ty));
+        Given::said(kinds, &of.args).put(&place, &Ty::any())
+    }
+
+    // What `read` finds of a declaration that takes these kinds, which its places name.
+    fn with_kinds<T>(&mut self, kinds: &'a [KindParam], read: impl FnOnce(&mut Self) -> T) -> T {
+        let around = std::mem::replace(&mut self.kinds, kinds);
+        let out = read(self);
+        self.kinds = around;
+        out
     }
 
     // The record a view or a message is of.
@@ -1095,11 +1156,8 @@ impl<'a> Checker<'a> {
     // A key of a map, and what a set holds, is a value equal or not to another whole.
     fn key_kind(&mut self, of: &Ty, span: &Span) {
         if !self.is_key(of, &mut HashSet::new()) {
-            self.err(
-                span,
-                format!("{} is not a key", show(of)),
-                Some("a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, an amount, Bytes, or a tuple or a tag of these".into()),
-            );
+            let help = self.how(of, Ask::Key.name(), span);
+            self.err(span, format!("{} is not a key", show(of)), Some(help));
         }
     }
 
@@ -1241,6 +1299,7 @@ impl<'a> Checker<'a> {
             | TyKind::Money(_)
             | TyKind::Bytes
             | TyKind::Tag(None) => true,
+            TyKind::Taken(kind) => Ask::Key.is_asked(kind),
             TyKind::Tuple(all) => all.iter().all(|of| self.is_key(of, met)),
             TyKind::Tag(Some(of)) => {
                 let prog = self.prog;
@@ -1462,9 +1521,9 @@ fn globals_of(prog: &Program) -> Ordered<Ty> {
 }
 
 // The places of the kinds the pures and the effects say they give, and of every kind inside them.
-fn result_places(prog: &Program) -> HashSet<Place> {
-    fn add(ty: &SType, out: &mut HashSet<Place>) {
-        out.insert(place(&ty.span));
+fn result_places(prog: &Program) -> HashSet<Span> {
+    fn add(ty: &SType, out: &mut HashSet<Span>) {
+        out.insert(ty.span.clone());
         for arg in &ty.args {
             add(arg, out);
         }
@@ -1660,6 +1719,7 @@ impl<'a> Checker<'a> {
     fn pure(&mut self, pure: &'a ast::Pure) {
         // A pure reads its arguments and the shared state, wherever it is called: what a call or a window has besides,
         // the caller, the clock, a secret, is given to it as an argument.
+        let kinds = std::mem::replace(&mut self.kinds, &pure.kinds);
         let mut scope = self.params_in(&pure.params, self.state(), true);
         let want = self.taken(&pure.ret);
         let around = self.within.replace(&pure.name);
@@ -1669,7 +1729,7 @@ impl<'a> Checker<'a> {
         self.gives = None;
         let got = self.given(&pure.name, &pure.body, got, &want);
         self.bare_result(&pure.ret, Some(&got));
-        self.within = around;
+        (self.within, self.kinds) = (around, kinds);
     }
 
     // What a pure's body is made from, the pure typed first when it has not been, with those it calls back.
@@ -1766,7 +1826,7 @@ impl<'a> Checker<'a> {
     fn bare_result(&mut self, ret: &SType, got: Option<&Ty>) {
         let mut places = Vec::new();
         bare_places(self.prog, ret, got, &mut places);
-        if places.is_empty() || self.silent() || !self.bare.insert(place(&ret.span)) {
+        if places.is_empty() || self.silent() || !self.bare.insert(ret.span.clone()) {
             return;
         }
         let whole = filled(self.prog, ret, got).map(|ret| show_type(&ret));
@@ -1821,7 +1881,7 @@ impl<'a> Checker<'a> {
         self.migrating = false;
         self.step_said(index, item);
         // The row it makes is of the kinds the row it reads was of.
-        let kinds = self.prog.kinds_of(&item.record).iter().map(|kind| Ty::of(TyKind::Taken(kind.name.clone())));
+        let kinds = self.prog.kinds_of(&item.record).iter().map(Ty::taken);
         let want = Ty::of(TyKind::Rec(Named { name: item.record.clone(), args: kinds.collect() }));
         let got = self.settle(&item.body, got, &want);
         if !fits(&got, &want) {
@@ -2553,7 +2613,7 @@ impl<'a> Checker<'a> {
     }
 
     // Whether a call gives as many arguments as it takes; what it gives is read when it does not, and that is said.
-    fn as_many(&mut self, name: &str, takes: usize, args: &'a [Expr], scope: &mut Scope, span: &Span) -> bool {
+    fn as_many(&mut self, name: &str, takes: usize, args: &[&'a Expr], scope: &mut Scope, span: &Span) -> bool {
         if args.len() == takes {
             return true;
         }
@@ -2569,7 +2629,7 @@ impl<'a> Checker<'a> {
     fn call_args(&mut self, name: &str, all: &[Param], args: &'a [Expr], scope: &mut Scope, span: &Span) {
         // A secret parameter is given by the server, so a call does not pass it.
         let params: Vec<&Param> = all.iter().filter(|param| !param.secret).collect();
-        if !self.as_many(name, params.len(), args, scope, span) {
+        if !self.as_many(name, params.len(), &args.iter().collect::<Vec<_>>(), scope, span) {
             return;
         }
         let effect = self.prog.effects.contains(name);
@@ -2699,46 +2759,55 @@ impl<'a> Checker<'a> {
             t = unpersonal(&t);
         }
         self.types.insert(e.id, t.clone());
+        let Some(said) = &e.said else { return t };
+        let said = self.declared(said);
+        let t = self.settle_open(e, t, &said, true);
+        if !fits(&t, &said) {
+            return t;
+        }
+        let t = refine(&t, &said).map_or(t.clone(), |all| Ty { kind: all.kind, marks: t.marks });
+        self.types.insert(e.id, t.clone());
         t
     }
 
-    // A hole of a text shows one value as words. A value that may be missing is tested first, and a list or a record is
-    // shown field by field.
+    // A hole of a text shows one value as words.
     fn shown(&mut self, e: &'a Expr, scope: &mut Scope) {
         let t = self.expr(e, scope);
+        if let Some((message, help)) = self.not_shown(&t) {
+            self.err(&e.span, message, help);
+        }
+    }
+
+    // Why a text does not show a value of a kind, and what to do. A value that may be missing is tested first, and a list
+    // or a record is shown field by field.
+    fn not_shown(&self, t: &Ty) -> Option<(String, Option<String>)> {
+        let said = |message: String, help: &str| Some((message, Some(help.to_string())));
         match &t.kind {
-            TyKind::Opt(_) => self.err(
-                &e.span,
-                format!("{} may be missing, and a text shows a value", show(&t)),
-                Some("test it with is some(name), and show the name".into()),
+            TyKind::Opt(_) => said(
+                format!("{} may be missing, and a text shows a value", show(t)),
+                "test it with is some(name), and show the name",
             ),
-            TyKind::Result(..) => self.err(
-                &e.span,
-                format!("{} is one of two, and a text shows a value", show(&t)),
-                Some("match it, and show what each holds".into()),
+            TyKind::Result(..) => said(
+                format!("{} is one of two, and a text shows a value", show(t)),
+                "match it, and show what each holds",
             ),
-            TyKind::Tag(Some(of)) if !self.prog.is_plain(&of.name) => self.err(
-                &e.span,
+            TyKind::Tag(Some(of)) if !self.prog.is_plain(&of.name) => said(
                 format!("{} may hold others, and a text shows a value", of.name),
-                Some("match it, and show what each holds".into()),
+                "match it, and show what each holds",
             ),
-            TyKind::List(_) | TyKind::Rec(_) | TyKind::Map(..) | TyKind::Set(_) | TyKind::Tuple(_) => {
-                let help =
-                    if matches!(t.kind, TyKind::Rec(_)) { "show one of its fields" } else { "show one of its values" };
-                self.err(&e.span, format!("a text shows a value, and this is {}", show(&t)), Some(help.into()));
+            TyKind::Rec(_) => said(format!("a text shows a value, and this is {}", show(t)), "show one of its fields"),
+            TyKind::List(_) | TyKind::Map(..) | TyKind::Set(_) | TyKind::Tuple(_) => {
+                said(format!("a text shows a value, and this is {}", show(t)), "show one of its values")
             }
-            TyKind::Func(..) => self.err(
-                &e.span,
-                format!("a text shows a value, and this is {}", show(&t)),
-                Some("call it, and show what it gives".into()),
+            TyKind::Func(..) => {
+                said(format!("a text shows a value, and this is {}", show(t)), "call it, and show what it gives")
+            }
+            TyKind::Taken(kind) if !Ask::Shown.is_asked(kind) => said(
+                format!("a text shows a value, and {} may be a kind that is none, as a List is", kind.name),
+                &format!("ask {0} for what a text shows, {0}: Shown", kind.name),
             ),
-            TyKind::Taken(kind) => self.err(
-                &e.span,
-                format!("a text shows a value, and {kind} may be a kind that is none, as a List is"),
-                Some(format!("ask the caller for its words, as a function: pure({kind}) -> Text")),
-            ),
-            TyKind::Secret => self.err(&e.span, "a secret is never shown", None),
-            _ => {}
+            TyKind::Secret => Some(("a secret is never shown".into(), None)),
+            _ => None,
         }
     }
 
@@ -2887,8 +2956,16 @@ impl<'a> Checker<'a> {
                         } else {
                             "a minus wants a number or an amount"
                         };
-                        self.err(&a.span, format!("{wants}, found {}", show(&t)), None);
-                        int()
+                        let help = match &t.kind {
+                            TyKind::Taken(kind) if *op == Unop::Neg && Ask::Number.is_asked(kind) => Some(format!(
+                                "a Number may be of a kind without a sign, as a u8 is: 0 - {}, which stops on one below zero",
+                                show_written(a)
+                            )),
+                            TyKind::Taken(kind) => Some(any_kind(kind)),
+                            _ => None,
+                        };
+                        self.err(&a.span, format!("{wants}, found {}", show(&t)), help);
+                        Ty::any()
                     }
                 }
             }
@@ -2996,7 +3073,9 @@ impl<'a> Checker<'a> {
                     if written && !is_literal(body) {
                         start = self.settle(init, start, &goes);
                     }
-                    start = start.with_marks([&goes.marks]);
+                    // An empty start says less than what it goes on with, which is what the body is given.
+                    let marks = start.marks.clone();
+                    start = refine(&start, &goes).unwrap_or(start).with_marks([&marks, &goes.marks]);
                     // Read for a fold around this one, which only asks what it goes on with, so folds in folds are read
                     // as often as they are deep and not twice for each.
                     if probing {
@@ -3014,7 +3093,6 @@ impl<'a> Checker<'a> {
                         None,
                     );
                 }
-                // An empty start says less than what it goes on with.
                 refine(&start, &got).unwrap_or(start)
             }
             ExprKind::Map { list, item, body, agg, init, by, where_ } => {
@@ -3022,7 +3100,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Record { name, fields } => self.record(e, name, fields, scope),
             ExprKind::Call { name, args, in_, .. } => self.call(e, name, args, in_.as_deref(), scope),
-            ExprKind::Preview { name, args } => self.pure_call(name, args, scope, &e.span),
+            ExprKind::Preview { name, args } => self.pure_call(e, name, &args.iter().collect::<Vec<_>>(), None, scope),
             ExprKind::Method { .. } => self.method(e, scope),
             ExprKind::Block(lines) => self.block(lines, scope),
             ExprKind::Lambda(it) => self.function(e, it, scope),
@@ -3187,9 +3265,13 @@ impl<'a> Checker<'a> {
                         self.found.number.insert(e.id, Value::Duration(0));
                         (duration(), got)
                     }
+                    // The version of the pure for each kind has the zero of its own.
+                    (None, _) if got.is_asked(Ask::Number) => (Ty::of(got.kind.clone()), got),
                     (None, _) => (int(), got),
                 };
-                if !matches!(got.kind, TyKind::Any | TyKind::Number(_) | TyKind::Money(_) | TyKind::Duration) {
+                let adds = got.is_asked(Ask::Number)
+                    || matches!(got.kind, TyKind::Any | TyKind::Number(_) | TyKind::Money(_) | TyKind::Duration);
+                if !adds {
                     self.err(
                         &body.span,
                         format!("sum adds numbers, Money, or Durations, and this is {}", show(&got)),
@@ -3507,6 +3589,7 @@ impl<'a> Checker<'a> {
                 // A number written beside a value of a kind that is not known is of that kind.
                 TyKind::Number(_) if is_literal(if a.is_any() { right } else { left }) => Ty::any(),
                 TyKind::Number(_) | TyKind::Text | TyKind::Money(_) => known.clone(),
+                TyKind::Taken(kind) if Ask::Number.is_asked(kind) => known.clone(),
                 _ => Ty::any(),
             };
         }
@@ -3516,18 +3599,13 @@ impl<'a> Checker<'a> {
             return if order(op) { boolean() } else { Ty::any() };
         }
         if order(op) {
-            match (ka, kb) {
-                (TyKind::Number(kind), TyKind::Number(other)) if kind == other => return boolean(),
-                (TyKind::Time, TyKind::Time)
-                | (TyKind::Duration, TyKind::Duration)
-                | (TyKind::Date, TyKind::Date)
-                | (TyKind::Zoned, TyKind::Zoned) => return boolean(),
-                (TyKind::Money(_), TyKind::Money(_)) if fits(&a, &b) => return boolean(),
-                _ => {}
+            if ordered(&a) && fits(&a, &b) {
+                return boolean();
             }
             let help = match (ka, kb) {
                 (TyKind::Number(kind), TyKind::Number(other)) => Some(into_one(*kind, *other)),
-                (TyKind::Taken(kind), _) | (_, TyKind::Taken(kind)) => Some(any_kind(kind)),
+                (TyKind::Taken(_), TyKind::Taken(_)) if a == b => Some(self.how(&a, Ask::Ordered.name(), &e.span)),
+                (TyKind::Taken(kind), _) | (_, TyKind::Taken(kind)) => Some(beside_taken(kind, left, right)),
                 _ => time_help(ka, kb),
             };
             self.err(&e.span, format!("cannot order {} and {}", show(&a), show(&b)), help);
@@ -3535,6 +3613,10 @@ impl<'a> Checker<'a> {
         }
         match (ka, kb, op) {
             (TyKind::Number(kind), TyKind::Number(other), _) => return self.arithmetic(e, op, *kind, *other),
+            // Two numbers of the one kind that a pure takes, whatever it is: what every kind of number does.
+            (TyKind::Taken(kind), TyKind::Taken(_), "+" | "-" | "*") if Ask::Number.is_asked(kind) && fits(&a, &b) => {
+                return a;
+            }
             // A Time moves by a Duration, and so do the clocks of a zone; two of them are a Duration apart. A day of the
             // calendar moves by a count of days, and two are that many days apart. How many times one Duration goes in
             // another is an Int, and what is left of it a Duration.
@@ -3604,7 +3686,13 @@ impl<'a> Checker<'a> {
             (TyKind::Money(_), TyKind::Number(Number::Float)) | (TyKind::Number(Number::Float), TyKind::Money(_)) => {
                 Some("an amount is exact and a Float is not: a rate is a Decimal, a.times(rate, \"half_even\")".into())
             }
-            (TyKind::Taken(kind), _) | (_, TyKind::Taken(kind)) => Some(any_kind(kind)),
+            (TyKind::Taken(kind), _) | (_, TyKind::Taken(kind)) => Some(match &kind.name {
+                name if a == b && Ask::Number.is_asked(kind) => format!(
+                    "what a division gives is of its kind, whole or rounded: take it as a function, by: pure({name}, {name}) -> {name}"
+                ),
+                _ if a == b && matches!(op, "+" | "-" | "*") => self.how(&a, Ask::Number.name(), &e.span),
+                _ => beside_taken(kind, left, right),
+            }),
             _ => time_help(ka, kb),
         };
         self.err(&e.span, format!("cannot {op} {} and {}", show(&a), show(&b)), help);
@@ -3669,15 +3757,22 @@ impl<'a> Checker<'a> {
     // The kind of a value put where `want` is asked for. Numbers written in the program are of the kind asked for, and a
     // value put where an Option of it is asked for is put there as `some(value)`, in a branch of an `if` and an item of
     // a list, a tuple, or a map as well. Any other value is of the kind it is, whatever the place asks for.
-    #[allow(clippy::too_many_lines)]
     fn settle(&mut self, e: &'a Expr, got: Ty, want: &Ty) -> Ty {
-        if fits(&got, want) {
+        self.settle_open(e, got, want, e.said.is_none())
+    }
+
+    // The same, of an expression whose kind this place still says when it is `open`.
+    #[allow(clippy::too_many_lines)]
+    fn settle_open(&mut self, e: &'a Expr, got: Ty, want: &Ty, open: bool) -> Ty {
+        // A use that says less than the place it is put in asks for learns it there, when it is of a pure that asks
+        // something of what it is given.
+        if fits(&got, want) && !(self.asking && holds_any(&got)) {
             return got;
         }
         if let TyKind::Opt(of) = &want.kind
             && !matches!(got.kind, TyKind::Opt(_) | TyKind::Secret)
         {
-            let inner = self.settle(e, got.clone(), of);
+            let inner = self.settle_open(e, got.clone(), of, open);
             if !fits(&inner, of) {
                 return got;
             }
@@ -3700,8 +3795,8 @@ impl<'a> Checker<'a> {
                 | ExprKind::If { .. }
                 | ExprKind::Match(_)
                 | ExprKind::Block(_)
-        );
-        if !holds && !is_literal(e) {
+        ) || self.uses.contains_key(&e.id);
+        if !open || !holds && !is_written(e) {
             return got;
         }
         let kind = match (&e.kind, &want.kind) {
@@ -3766,6 +3861,10 @@ impl<'a> Checker<'a> {
                 let Some(kind) = self.settled_use(e, want) else { return got };
                 kind
             }
+            (ExprKind::Method { .. }, _) if self.uses.contains_key(&e.id) => {
+                let Some(kind) = self.settled_use(e, want) else { return got };
+                kind
+            }
             // What a map or a set is made of, of the kind it is to hold.
             (ExprKind::Method { args, .. }, TyKind::Map(..) | TyKind::Set(_)) => {
                 let [arg] = args.as_slice() else { return got };
@@ -3783,6 +3882,11 @@ impl<'a> Checker<'a> {
                     return got;
                 }
                 self.literal(e, false, &text, *kind);
+                want.kind.clone()
+            }
+            // A number that every kind holds, where a pure takes a number of any.
+            (ExprKind::Int(0..=127), TyKind::Taken(kind)) if Ask::Number.is_asked(kind) => {
+                self.found.number.remove(&e.id);
                 want.kind.clone()
             }
             (ExprKind::Unop { op, a }, TyKind::Number(kind)) => {
@@ -3809,6 +3913,17 @@ impl<'a> Checker<'a> {
                     return got;
                 }
                 self.arithmetic(e, op, *kind, if shift { Number::Int } else { *kind }).kind
+            }
+            (ExprKind::Binop { op, a, b }, TyKind::Taken(kind))
+                if Ask::Number.is_asked(kind) && matches!(op.as_str(), "+" | "-" | "*") =>
+            {
+                for side in [a, b] {
+                    let of = self.types.get(&side.id).cloned().unwrap_or_else(Ty::any);
+                    if !fits(&self.settle(side, of, want), want) {
+                        return got;
+                    }
+                }
+                want.kind.clone()
             }
             (ExprKind::If { then, els, .. }, _) => {
                 let of = |checker: &Self, e: &Expr| checker.types.get(&e.id).cloned().unwrap_or_else(Ty::any);
@@ -4111,7 +4226,7 @@ impl<'a> Checker<'a> {
             self.call_args(name, &effect.params, args, scope, &e.span);
             return self.results.get(name).cloned().unwrap_or_else(Ty::any);
         }
-        self.pure_call(name, args, scope, &e.span)
+        self.pure_call(e, name, &args.iter().collect::<Vec<_>>(), None, scope)
     }
 }
 
@@ -4119,8 +4234,8 @@ impl<'a> Checker<'a> {
 // taken by the pure around it does, which each call of the pure knows.
 fn compared(prog: &Program, t: &Ty) -> Marks {
     fn taken(t: &Ty, out: &mut BTreeSet<String>) {
-        if let TyKind::Taken(name) = &t.kind {
-            out.insert(name.clone());
+        if let TyKind::Taken(kind) = &t.kind {
+            out.insert(kind.name.clone());
         }
         t.holds().into_iter().for_each(|of| taken(of, out));
     }
@@ -4470,6 +4585,11 @@ impl<'a> Checker<'a> {
             return self.of_itself(e, asked, name, args, scope);
         }
         let t = self.expr(recv, scope);
+        self.is_known(e, recv, name, &t);
+        if let Some(interface) = self.of_interface(e, name, &t) {
+            let args: Vec<&Expr> = std::iter::once(&**recv).chain(args).collect();
+            return self.pure_call(e, &asked_name(interface, name), &args, Some(recv.id), scope);
+        }
         let secret = t.kind == TyKind::Secret;
         let query = secret && (name == "query" || name == "one");
         if query && let Some((sql, params)) = args.split_first() {
@@ -4569,7 +4689,8 @@ impl<'a> Checker<'a> {
         if t.is_any() {
             return Ty::any();
         }
-        let names: Vec<&str> = methods.map(|all| all.iter().map(|(one, _, _)| *one).collect()).unwrap_or_default();
+        let mut names: Vec<&str> = methods.map(|all| all.iter().map(|(one, _, _)| *one).collect()).unwrap_or_default();
+        names.extend(self.by_interfaces(&t, &e.span));
         let shown = show(&t);
         // What another kind has is no slip of the keys, and one of those has the edit; otherwise the help lists the methods
         // of the kind.
@@ -4583,13 +4704,17 @@ impl<'a> Checker<'a> {
         let ours = foreign::method(name).filter(|_| !names.contains(&name.as_str()));
         if names.is_empty() {
             let help = if let TyKind::Taken(kind) = &t.kind { Some(any_kind(kind)) } else { ours.map(str::to_string) };
-            self.err(&e.span, format!("{shown} has no methods"), help);
+            self.err(&e.span, format!("{shown} has no methods"), self.not_had(&t, name, &e.span).or(help));
         } else if near.replace.is_empty() {
             let mut has = format!("the methods of {shown} are {}", names.join(", "));
             if !others.is_empty() {
                 has = format!("{name} is a method of {}; {has}", others.join(", "));
             }
+            if let TyKind::Taken(kind) = &t.kind {
+                has = format!("{has}; {}", any_kind(kind));
+            }
             let help = ours.map_or_else(|| has.clone(), |ours| format!("{ours}; {has}"));
+            let help = self.not_had(&t, name, &e.span).unwrap_or(help);
             self.err(&e.span, format!("{shown} has no method {name}"), Some(help));
         } else {
             self.err_edit(&e.span, format!("{shown} has no method {name}"), near.help, near.replace);
@@ -5023,7 +5148,8 @@ fn form_resets(ui: &mut [Ui], locals: &[Stmt], form: Option<&mut Vec<(String, Ex
 pub fn check_types(prog: &mut Program) -> Result<()> {
     let mut checker = Checker::new(prog);
     checker.run();
-    let Checker { errors, mut types, windows, found: mut notes, shared, results, shapes, .. } = checker;
+    let Checker { errors, mut types, windows, found: mut notes, shared, results, shapes, uses, .. } = checker;
+    let uses = uses.into_iter().map(|(id, Use { of, with, .. })| (id, super::program::Use { of, with })).collect();
     let said = |ty: &Ty| type_of(ty, &Span::default());
     let kept = shared.iter().filter_map(|(name, ty)| Some((name.to_string(), said(ty)?))).collect();
     let gives = results.iter().filter_map(|(name, ty)| Some((name.clone(), said(ty)?))).collect();
@@ -5039,7 +5165,7 @@ pub fn check_types(prog: &mut Program) -> Result<()> {
             made.insert((step.record.clone(), step.to), fields);
         }
     }
-    (prog.kept, prog.gives, prog.made) = (kept, gives, made);
+    (prog.kept, prog.gives, prog.made, prog.uses) = (kept, gives, made, uses);
     prog.windows = windows;
     for item in &mut prog.items {
         super::walk::walk_item_mut(item, &mut |e| note(e, &mut notes, &mut types));

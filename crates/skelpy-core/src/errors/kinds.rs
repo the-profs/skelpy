@@ -1,8 +1,9 @@
 //! The kinds of mistakes, each with a name and a page in docs/errors.md that says what it means and shows it mended.
 //! A mistake is of the first kind whose pattern its reason matches; one of none has no page yet.
 
+use crate::errors::Span;
 use regex::Regex;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 // Each kind's pattern, in order. A pattern that refuses what follows a word, as `(?!field )` would, is written as an
 // entry of its own with what it refuses, since the patterns here look at no more than they match.
@@ -10,12 +11,22 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("keyword", r"is a word of the language, and not a name|^\S+ is a kind of the language, and no ", None),
     (
         "kind-unknown",
-        r"^nothing says what \S+ holds: |^\S+ says what it holds, \S+\[\.\.\.\]$|^a query of \S+ names the kind of its rows, |^a Map says the kind of its keys and of its values$|^a Result says the kind it holds |^nothing here says the kind of \S+$|^\S+ holds one kind, |^\S+ holds no other kind, and is written alone$|^\S+ takes (one kind|\d+ kinds), and is given \d+$",
+        r"^nothing says what \S+ holds: |^\S+ says what it holds, \S+\[\.\.\.\]$|^a query of \S+ names the kind of its rows, |^a Map says the kind of its keys and of its values$|^a Result says the kind it holds |^nothing here says the kind of \S+$|^\S+ holds one kind, |^\S+ holds no other kind, and is written alone$|^\S+ takes (one kind|\d+ kinds), and is given \d+$|^nothing says which kind |^Money names its currency$",
         None,
     ),
     (
         "any-kind",
-        r"^\S+ is the kind of a value, and here it would be |^a text shows a value, and \S+ may be a kind that is none|^a call does not say the kinds that |^only a record, an enum, and a pure take kinds$| comes back to itself with ",
+        r"^\S+ is the kind of a value, and here it would be |^a text shows a value, and \S+ may be a kind that is none|^a call does not say the kinds that |^only a record, an enum, and a pure take kinds$| comes back to itself with | would be for a kind made of more than | is one too many: a pure that asks ",
+        None,
+    ),
+    (
+        "interface",
+        r"^unknown interface |, and not an interface$|, and no kind itself$| asks for \S+ twice$| asks for nothing$| asks for no pure |^\S+ asks \S+ for .+ too$| is implemented for |^\S+ is given twice in | is not as \S+ asks for it$| so x\.\S+\(\) would be one of two$| has no interface of its own$| says where a value came from, and is no kind of its own$|^\S+ takes no kind$| of the language, (which says the kinds that have it|and no other takes its name)$| declares neither |^an interface takes no kinds$|, and not how it is worked out$|^(interface \S+|an implementation) holds pures, |^a pure of an interface takes no kinds | is a pure of a value, which it is given first, |^self is the value that a pure of an interface is given",
+        None,
+    ),
+    (
+        "lacks-interface",
+        r"(is a kind that has|is of a value that has) .+ has none(, for .+ in it)?$| by .+, and this says neither$",
         None,
     ),
     (
@@ -209,9 +220,25 @@ fn compiled() -> &'static Compiled {
     })
 }
 
+/// A mistake in a pure for one of the kinds it is used with, said where it is used: the pure as it is called, the kinds,
+/// and the line that is wrong for them.
+#[must_use]
+pub fn in_version(pure: &str, wrong: &Span, used: &Span, reason: &str) -> String {
+    format!("in {pure}, {}: {reason}", wrong.said_from(used))
+}
+
+// The reason alone, of one said where a pure is used.
+fn without_version(reason: &str) -> &str {
+    static IN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^in \S+ of .+?, line \d+(?: of (?:the program's file|\S+))?: ").expect("a pattern")
+    });
+    IN.find(reason).map_or(reason, |found| &reason[found.end()..])
+}
+
 /// The kind of a mistake by its reason, or none when no page says it yet.
 #[must_use]
 pub fn kind_of(reason: &str) -> Option<&'static str> {
+    let reason = without_version(reason);
     compiled()
         .iter()
         .find(|(_, pattern, unless)| {
@@ -279,6 +306,12 @@ mod tests {
             ("a Map says the kind of its keys and of its values", "kind-unknown"),
             ("Text holds no other kind, and is written alone", "kind-unknown"),
             ("Pair takes 2 kinds, and is given 3", "kind-unknown"),
+            ("Money names its currency", "kind-unknown"),
+            ("nothing says which kind T of total is here, which is to have Shape", "kind-unknown"),
+            ("Shape is an interface, what a kind can do, and no kind itself", "interface"),
+            ("Shape asks Circle for scaled too", "interface"),
+            ("T of total is a kind that has Shape, and Group[Int] has none, for Int in it", "lacks-interface"),
+            ("Sheet has area by Shape and by Sided, and this says neither", "lacks-interface"),
             ("T is the kind of a value, and here it would be Secret", "any-kind"),
             ("Nest comes back to itself with List[T] as T, longer each time", "any-kind"),
             ("(Int, Text) has no 2", "no-field"),

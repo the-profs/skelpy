@@ -196,6 +196,18 @@
 {"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":3,"seed":1,"broken":null,"steps":22,"trace":"411de12c4121754a46443c7a"}
 {"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":3,"seed":2,"broken":null,"steps":20,"trace":"abd5bd63d4d56d0264960d2f"}
 {"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"47e8547f3cda5dffb1d69551"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":2,"seed":1,"broken":null,"steps":32,"trace":"c61a48c34c8c4363e4a22af7"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":2,"seed":2,"broken":null,"steps":27,"trace":"ca09813bd951bcbbd0c83369"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":2,"seed":3,"broken":null,"steps":19,"trace":"eb191531d9dbf77cf06b62ed"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":3,"seed":1,"broken":null,"steps":36,"trace":"9bf5a5fbaf891a1ddbb1feee"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":3,"seed":2,"broken":null,"steps":34,"trace":"d7a321c4d6c934405b9f6a8a"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":3,"seed":3,"broken":null,"steps":30,"trace":"1aafc29107d79fbd0faaf250"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":2,"seed":1,"broken":null,"steps":12,"trace":"adb62b53270c2cc1e51999c1"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"142cb238c1733206ef34e6bd"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"142cb238c1733206ef34e6bd"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"64b90874e3b09d7aa89fd68d"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"4634df37dbb4a9e62c92cfb2"}
+{"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"a0177860bc3cc1a7614dc63f"}
 {"file":"flows/command/lines/lines.sky","test":"min and max are what an effect gives on its last line","nodes":2,"seed":1,"broken":null,"steps":15,"trace":"2a0a97967acc301eb586ec1f"}
 {"file":"flows/command/lines/lines.sky","test":"min and max are what an effect gives on its last line","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"6cdd3e81608b15be47418f77"}
 {"file":"flows/command/lines/lines.sky","test":"min and max are what an effect gives on its last line","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"020bc044ec092045f04f348e"}
@@ -316,6 +328,12 @@
 {"file":"flows/command/missing-rows/missing.sky","test":"a line that stops","nodes":3,"seed":1,"broken":"expected 12 / parts == 1: division by zero","steps":7,"trace":"73f963247595f1074891127c"}
 {"file":"flows/command/missing-rows/missing.sky","test":"a line that stops","nodes":3,"seed":2,"broken":"expected 12 / parts == 1: division by zero","steps":7,"trace":"fd3920add8ec7b827e30e112"}
 {"file":"flows/command/missing-rows/missing.sky","test":"a line that stops","nodes":3,"seed":3,"broken":"expected 12 / parts == 1: division by zero","steps":7,"trace":"a5fbd99c008030732bacb53b"}
+{"file":"flows/command/move-interfaces/app.sky","test":"the total","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"4dd78650205f1e6990a04519"}
+{"file":"flows/command/move-interfaces/app.sky","test":"the total","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"4100bbff5b2ba3e4e2506614"}
+{"file":"flows/command/move-interfaces/app.sky","test":"the total","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"5dcb7be7e243a0eb1eed2a97"}
+{"file":"flows/command/move-interfaces/app.sky","test":"the total","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"7ace700b1d24910a021d7625"}
+{"file":"flows/command/move-interfaces/app.sky","test":"the total","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"0f2e00ebdd0d2b9256e52228"}
+{"file":"flows/command/move-interfaces/app.sky","test":"the total","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"77601d213f397e43fb6eea6e"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"cf46f42e84433f00355af736"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"153a685e7ea2bab49abc1542"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"153a685e7ea2bab49abc1542"}

@@ -3,12 +3,14 @@
 //! together; a phase runs only on what the phases before it accepted, so a later pass never reads a program that an
 //! earlier one refused.
 
+use super::domain::check_reached;
 use super::effects::{Touched, show_identity};
 use super::endless::check_made;
 use super::expand::{Made, check_components, derive, expand_ui};
 use super::expr::{check_value_expr, is_database, waits_on};
 use super::functions::{check_functions, settle_functions};
 use super::growing::check_turns;
+use super::interfaces::{Seen, asks, settle_interfaces};
 use super::lines::check_lines;
 use super::markup::check_markup;
 use super::modules::{Unit, link_modules};
@@ -24,6 +26,7 @@ use super::screen::{check_flow, check_screen};
 use super::shapes::{check_shapes, table_of};
 use super::tenant::{check_tenant_screens, settle_tenant};
 use super::typecheck::check_types;
+use super::versions::{call_pures, write_versions};
 use super::walk::{each_stmt, inner_blocks, item_exprs, stmt_exprs, walk_expr, walk_item, walk_stmts};
 use crate::bounds;
 use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
@@ -225,9 +228,22 @@ fn written(mut err: CompileError) -> CompileError {
     err
 }
 
-#[allow(clippy::too_many_lines)]
-fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
+// A program whose pures ask something of the kinds they take is read as it is written, which finds the kinds that each
+// use of one gives, and then with a pure of its own for each of those kinds (`versions.rs`).
+fn compile_linked((items, seen): (Vec<Item>, Seen)) -> Result<Program> {
     let mut found = Found::default();
+    let mut prog = settled(items, seen, &mut found)?;
+    if asks(&prog) {
+        let written = checked(prog.clone(), &mut found)?;
+        let made = write_versions(&mut prog, &written.uses)?;
+        return checked(prog, &mut found).map_err(|err| made.told(err));
+    }
+    checked(prog, &mut found)
+}
+
+// The items of a program, each name of them known, and what a line or a node says made what it stands for.
+#[allow(clippy::too_many_lines)]
+fn settled(mut items: Vec<Item>, seen: Seen, found: &mut Found) -> Result<Program> {
     // A screen or a component of a `.sky` file is written with the nodes of before 3.9, which a view replaces.
     for item in &items {
         let (word, name) = match &item.kind {
@@ -247,7 +263,8 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     }
     found.settle()?;
     items.push(operator_forget());
-    let mut prog = index_items(items)?;
+    let interfaces = settle_interfaces(&mut items, seen)?;
+    let mut prog = Program { interfaces, ..index_items(items)? };
     settle_results(&mut prog);
     settle_entries(&mut prog);
     settle_walks(&mut prog);
@@ -307,6 +324,18 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
             Err(err) => found.push(err),
         }
     }
+    Ok(prog)
+}
+
+// A program checked, with what the checks find of it, and what was found of it before. What is known only of the program
+// that runs, where a call of a pure of an interface is of one pure, is checked in the second reading of a program that
+// is read twice.
+fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
+    let runs = !asks(&prog);
+    if runs && let Err(wrong) = check_reached(&prog) {
+        found.push(wrong);
+        found.settle()?;
+    }
     found.attempt(check_turns(&prog));
     found.attempt(check_made(&prog));
     found.attempt(check_shapes(&prog));
@@ -350,8 +379,11 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     }
     found.settle()?;
     check_types(&mut prog)?;
+    call_pures(&mut prog);
     check_functions(&prog)?;
-    check_starts(&prog)?;
+    if runs {
+        check_starts(&prog)?;
+    }
     // What an effect says it reads of a copy is checked once a copy mixed with what it copies has been refused.
     for name in prog.effects.keys() {
         let effect = prog.effect(name).expect("an effect");

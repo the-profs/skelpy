@@ -1,29 +1,28 @@
 //! The packages of a program: `skelpy package` makes one, `skelpy publish` writes what it exports, `skelpy add`
 //! installs one from a folder, a URL, or the registry, with what it requires, and `skelpy install` puts back every one
 //! the lock holds. Everything is decided before anything is written, and what is written is written whole: a package's
-//! folder beside its place and then moved there, the manifest and the lock each replaced. See docs/design/packages.md.
+//! folder beside its place and then moved there, the manifest and the lock each replaced. See docs/reference.md#files.
 
 use crate::End;
 use crate::args::Parsed;
 use crate::check::lines_of;
 use crate::paths::{relative, resolve};
+use crate::promise::{Signature, promised};
 use regex::Regex;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use skelpy_core::check::compile::compile_units;
-use skelpy_core::check::modules::Unit;
+use skelpy_core::check::modules::{Unit, link_modules};
+use skelpy_core::errors::Span;
 use skelpy_core::errors::render::{COMMAND, render_errors};
-use skelpy_core::errors::{CompileError, Span};
 use skelpy_core::package::manifest::{
     Manifest, Require, check_lock, check_manifest, is_version, package_name_error, satisfies,
 };
 use skelpy_core::package::read::{
     Contents, File, Reading, canonical_manifest, first_hash, package_contents, package_hash, package_units,
+    uses_as_imports,
 };
 use skelpy_core::package::{FILE_BYTES, Failure, MANIFEST_BYTES, Tree};
-use skelpy_core::syntax::ast::{Item, ItemKind};
 use skelpy_core::syntax::lexer::read_source;
-use skelpy_core::syntax::parser::item_kind;
-use skelpy_core::syntax::show::{show_kinds, show_param, show_tag, show_type};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::disk::{DiskTree, replace_file};
 use skelpy_runtime::outside::http::get;
@@ -36,10 +35,6 @@ type Out<T> = Result<T, Failure>;
 
 fn said<T>(why: impl Into<String>) -> Out<T> {
     Err(Failure::Said(why.into()))
-}
-
-fn mistake<T>(span: &Span, reason: impl Into<String>) -> Out<T> {
-    Err(Failure::Mistake(CompileError::new(span.clone(), reason)))
 }
 
 /// How long a file of a package is waited for.
@@ -309,18 +304,6 @@ fn locked_version(app: &Path, name: &str) -> Out<Option<String>> {
     Ok(check_lock(&lock).map_err(Failure::Said)?.pinned(name).map(|pinned| pinned.version.clone()))
 }
 
-// Whether a folder's `.sky` files export something, as a package's do.
-fn exports_something(dir: &Path) -> bool {
-    static EXPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?mR)^export\s").expect("a pattern"));
-    let Ok(entries) = std::fs::read_dir(dir) else { return false };
-    entries.flatten().any(|entry| {
-        let path = entry.path();
-        path.extension().is_some_and(|ext| ext == "sky")
-            && path.is_file()
-            && std::fs::read(&path).is_ok_and(|bytes| EXPORT.is_match(&String::from_utf8_lossy(&bytes)))
-    })
-}
-
 fn sky_json_span(folder: &str) -> Span {
     Span::at(1, 1, Some(&Arc::from(format!("{folder}/sky.json"))))
 }
@@ -334,7 +317,8 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
     // The package is compiled as a program would compile it, with what it requires as it is installed, so a mistake in
     // it is found before it is installed.
     let folder = format!("packages/{name}");
-    let mut units = required_units(app, manifest, std::slice::from_ref(name), &mut Vec::new(), reading)?;
+    let mut units = Vec::new();
+    required_units(app, manifest, std::slice::from_ref(name), &mut units, reading)?;
     let given = package_units(
         name,
         files,
@@ -343,7 +327,8 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
         manifest.internal.as_deref().unwrap_or_default(),
         reading,
     )?;
-    units.extend(uses_as_imports(given, manifest)?);
+    let given = uses_as_imports(given, manifest, &units)?;
+    units.extend(given);
     compile_units(units).map_err(Failure::Mistake)?;
     let hash = package_hash(manifest, files);
     let manifest_path = app.join("sky.json");
@@ -353,16 +338,6 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
         Some(json) => Some(check_manifest(json, true).map_err(Failure::Said)?),
         None => None,
     };
-    // A package's own folder is not a program: its manifest is a package's, requires nothing, and its files export.
-    if let (Some(json), Some(_)) = (&app_json, &app_manifest) {
-        let Json::Object(fields) = json else { return said("sky.json: it is not an object") };
-        if field(fields, "require").is_none() && check_manifest(json, false).is_ok() && exports_something(app) {
-            return said(format!(
-                "{} is a package: a package says what it requires in its sky.json, and skelpy add is run in the folder of a program",
-                shown(app)
-            ));
-        }
-    }
     let lock_json = read_json(&lock_path, "sky.lock.json")?;
     let mut packages: Vec<(String, Json)> = match &lock_json {
         Some(json) => current_lock(app, json, name)?,
@@ -516,52 +491,26 @@ fn write_package_folder(app: &Path, contents: &Contents) -> Out<()> {
     Ok(())
 }
 
-// The `use` of a package's files as imports of the modules of what it requires, for a check before it is installed.
-fn uses_as_imports(mut units: Vec<Unit>, manifest: &Manifest) -> Out<Vec<Unit>> {
-    for unit in &mut units {
-        for item in &mut unit.items {
-            let ItemKind::Use { package, names, as_ } = &item.kind else { continue };
-            let pkg = if manifest.requires(package).is_some() {
-                package.clone()
-            } else {
-                package.split('.').next().unwrap_or(package).to_string()
-            };
-            if manifest.requires(&pkg).is_none() {
-                return mistake(
-                    &item.span,
-                    format!("{} uses {pkg}, which its sky.json does not require", manifest.name),
-                );
-            }
-            item.kind =
-                ItemKind::Import { module: package.clone(), as_: as_.clone(), names: names.clone(), from_use: true };
-        }
-    }
-    Ok(units)
-}
-
 // What a package requires, as it is installed in the program, and what that requires, each before what uses it. Two
 // packages that require the same one read it once.
 fn required_units(
     app: &Path,
     manifest: &Manifest,
-    seen: &[String],
-    done: &mut Vec<String>,
+    chain: &[String],
+    out: &mut Vec<Unit>,
     reading: &mut Reading,
-) -> Out<Vec<Unit>> {
+) -> Out<()> {
     let tree = DiskTree::new(app);
-    let mut out = Vec::new();
     for (dep, _) in &manifest.require {
-        if seen.contains(dep) {
-            return said(format!("the packages require each other: {} -> {dep}", seen.join(" -> ")));
+        if chain.contains(dep) {
+            return said(format!("the packages require each other: {} -> {dep}", chain.join(" -> ")));
         }
-        if done.contains(dep) {
+        if out.iter().any(|unit| unit.pkg.as_deref() == Some(dep)) {
             continue;
         }
         let folder = format!("packages/{dep}");
         let contents = package_contents(&tree, &folder, &folder)?;
-        let mut chain = seen.to_vec();
-        chain.push(dep.clone());
-        out.extend(required_units(app, &contents.manifest, &chain, done, reading)?);
+        required_units(app, &contents.manifest, &[chain, std::slice::from_ref(dep)].concat(), out, reading)?;
         let given = package_units(
             dep,
             &contents.files,
@@ -570,10 +519,10 @@ fn required_units(
             contents.manifest.internal.as_deref().unwrap_or_default(),
             reading,
         )?;
-        out.extend(uses_as_imports(given, &contents.manifest)?);
-        done.push(dep.clone());
+        let given = uses_as_imports(given, &contents.manifest, out)?;
+        out.extend(given);
     }
-    Ok(out)
+    Ok(())
 }
 
 // The packages of a lock, as it is written. One written before the hash covered the manifest is checked against the
@@ -692,98 +641,62 @@ fn install_locked(app: &Path, registry: Option<&str>) -> Out<Vec<(String, String
 
 // ---- publishing
 
-/// What a package exports, by its kind and its name, with its signature, the shape a program that uses it relies on.
-struct Signature {
-    kind: String,
-    name: String,
-    shape: String,
+fn signature_json(one: &Signature) -> Json {
+    Json::Object(vec![
+        ("kind".into(), Json::Text(one.kind.clone())),
+        ("name".into(), Json::Text(one.name.clone())),
+        ("signature".into(), Json::Text(one.shape.clone())),
+    ])
 }
 
-impl Signature {
-    fn json(&self) -> Json {
-        Json::Object(vec![
-            ("kind".into(), Json::Text(self.kind.clone())),
-            ("name".into(), Json::Text(self.name.clone())),
-            ("signature".into(), Json::Text(self.shape.clone())),
-        ])
-    }
+// What a version changes of what the one before it promised, a line for each.
+#[derive(Default)]
+struct Changes {
+    broken: Vec<String>,
+    added: Vec<String>,
 }
 
-// The signature of every kind a package can export.
-fn signature_of(item: &Item) -> Out<String> {
-    let params =
-        |params: &[skelpy_core::syntax::ast::Param]| params.iter().map(show_param).collect::<Vec<_>>().join(", ");
-    Ok(match &item.kind {
-        ItemKind::Pure(pure) => {
-            let kinds = show_kinds(&pure.kinds);
-            format!("pure {}{kinds}({}) -> {}", pure.name, params(&pure.params), show_type(&pure.ret))
-        }
-        ItemKind::Effect(effect) => format!(
-            "effect {}({}){}",
-            effect.name,
-            params(&effect.params),
-            effect.ret.as_ref().map(|ret| format!(" -> {}", show_type(ret))).unwrap_or_default()
-        ),
-        ItemKind::Component(component) => format!("component {}({})", component.name, params(&component.params)),
-        ItemKind::Record(record) => {
-            let fields: Vec<String> = record
-                .fields
-                .iter()
-                .map(|field| {
-                    let name = match &field.personal {
-                        Some(whose) => format!("personal {} of {whose}", field.name),
-                        None => field.name.clone(),
-                    };
-                    format!("{name}: {}", show_type(&field.ty))
-                })
-                .collect();
-            format!("record {}{} {{ {} }}", record.name, show_kinds(&record.kinds), fields.join(", "))
-        }
-        ItemKind::Enum(found) => {
-            let tags: Vec<String> = found.tags.iter().map(show_tag).collect();
-            format!("enum {}{} {{ {} }}", found.name, show_kinds(&found.kinds), tags.join(", "))
-        }
-        ItemKind::View(view) => format!("view {}({}) {{ {} }}", view.name, show_type(&view.of), view.fields.join(", ")),
-        ItemKind::Message(message) => {
-            format!("message {}({}) {{ {} }}", message.name, show_type(&message.of), message.fields.join(", "))
-        }
-        other => return said(format!("{} cannot be exported", item_kind(other))),
-    })
-}
-
-fn signatures_of(items: &[Item]) -> Out<Vec<Signature>> {
-    let mut out = Vec::new();
-    for item in items.iter().filter(|item| item.exported) {
-        let name = skelpy_core::check::names::declared_name(&item.kind).unwrap_or("").to_string();
-        out.push(Signature { kind: item_kind(&item.kind).to_string(), name, shape: signature_of(item)? });
-    }
-    Ok(out)
-}
-
-#[derive(PartialEq, Eq)]
-enum Diff {
-    Same,
-    Add,
-    Break,
-}
-
-fn signature_diff(previous: &[Signature], next: &[Signature]) -> Diff {
-    let key = |one: &Signature| format!("{} {}", one.kind, one.name);
-    let find = |list: &[Signature], wanted: &str| {
-        list.iter().rev().find(|one| key(one) == wanted).map(|one| one.shape.clone())
+// Up to 0.6.0 a kind was written with the name its file had for it, and what is promised without being exported was not
+// written, so neither is a change from one of those.
+fn changes(previous: &Published, next: &[Signature]) -> Changes {
+    static MODULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:\w+\.)+").expect("a pattern"));
+    let first = previous.format < FORMAT;
+    let shape = |one: &Signature| if first { MODULE.replace_all(&one.shape, "").into() } else { one.shape.clone() };
+    let find = |list: &'_ [Signature], one: &Signature| {
+        list.iter().position(|other| other.kind == one.kind && other.name == one.name)
     };
-    let mut prior: Vec<String> = Vec::new();
-    for one in previous {
-        if !prior.contains(&key(one)) {
-            prior.push(key(one));
+    let mut out = Changes::default();
+    for was in &previous.exports {
+        match find(next, was).map(|at| &next[at]) {
+            None => out.broken.push(format!("{}, which is gone", was.shape)),
+            Some(is) if shape(is) != shape(was) => out.broken.push(format!("{}, now {}", was.shape, is.shape)),
+            Some(_) => {}
         }
     }
-    for name in &prior {
-        if find(next, name) != find(previous, name) {
-            return Diff::Break;
-        }
+    for is in next.iter().filter(|is| (!first || is.exported) && find(&previous.exports, is).is_none()) {
+        out.added.push(format!("{}, which is new", is.shape));
     }
-    if next.iter().any(|one| !prior.contains(&key(one))) { Diff::Add } else { Diff::Same }
+    out
+}
+
+// Why a version may not be the next one, if it may not: a patch changes nothing of what is promised, a minor version
+// only adds to it.
+fn refused(previous: &Published, version: &str, next: &[Signature]) -> Option<String> {
+    let before = &previous.version;
+    let step = version_step(before, version);
+    let Changes { broken, added } = changes(previous, next);
+    let [major, minor, _] = parts(before);
+    let (rule, lines, least) = match step {
+        Step::Down | Step::Same => return Some(format!("version {version} does not increase {before}")),
+        Step::Patch | Step::Minor if !broken.is_empty() => {
+            ("only a major version changes what a package promised", broken, format!("{}.0.0", major + 1))
+        }
+        Step::Patch if !added.is_empty() => {
+            ("a patch adds nothing to what a package promises", added, format!("{major}.{}.0", minor + 1))
+        }
+        _ => return None,
+    };
+    Some(format!("{rule}, and {version} does, so it is {least} at least:\n  {}", lines.join("\n  ")))
 }
 
 fn parts(version: &str) -> [u64; 3] {
@@ -814,8 +727,17 @@ fn version_step(previous: &str, next: &str) -> Step {
     }
 }
 
+// The form of `sky.published.json`. The first has no number.
+const FORMAT: i64 = 2;
+
 // What a package published before, as `sky.published.json` holds it.
-fn published(json: &Json) -> Out<(String, Vec<Signature>)> {
+struct Published {
+    format: i64,
+    version: String,
+    exports: Vec<Signature>,
+}
+
+fn published(json: &Json) -> Out<Published> {
     let wrong = || Failure::Said("sky.published.json is not what skelpy publish writes".into());
     let Json::Object(top) = json else { return Err(wrong()) };
     let Some(Json::Text(version)) =
@@ -834,9 +756,14 @@ fn published(json: &Json) -> Out<(String, Vec<Signature>)> {
         let (Some(kind), Some(name), Some(signature)) = (text("kind"), text("name"), text("signature")) else {
             return Err(wrong());
         };
-        out.push(Signature { kind, name, shape: signature });
+        out.push(Signature { kind, name, shape: signature, exported: true });
     }
-    Ok((version.clone(), out))
+    let format = match field(top, "format") {
+        None => 1,
+        Some(Json::Int(FORMAT)) => FORMAT,
+        Some(_) => return said("sky.published.json was written by a later skelpy"),
+    };
+    Ok(Published { format, version: version.clone(), exports: out })
 }
 
 // What a package exports, checked as a program would compile it, with the signature of each export.
@@ -851,42 +778,32 @@ fn publish_package(dir: &Path, reading: &mut Reading) -> Out<usize> {
         manifest.internal.as_deref().unwrap_or_default(),
         reading,
     )?;
-    // What a program gets is what the front exports, and what each module it may `use` exports; an internal module is
-    // the package's own, and is not promised. The signatures are read before the units are linked.
-    let mut next: Vec<Signature> = Vec::new();
-    for unit in units.iter().filter(|unit| !unit.internal) {
-        // A component is named by its file, which is its name.
-        let prefix = if unit.path == manifest.name || unit.view {
-            String::new()
-        } else {
-            format!("{}.", &unit.path[manifest.name.len() + 1..])
-        };
-        for one in signatures_of(&unit.items)? {
-            next.push(Signature { name: format!("{prefix}{}", one.name), ..one });
+    // What it requires is read as `skelpy add` installed it in the package's own folder.
+    for (dep, _) in &manifest.require {
+        if !dir.join("packages").join(dep).join("sky.json").exists() {
+            return said(format!("{} requires {dep}: run skelpy add {dep} in {} first", manifest.name, shown(dir)));
         }
     }
-    compile_units(units).map_err(Failure::Mistake)?;
+    let mut all = Vec::new();
+    required_units(dir, &manifest, std::slice::from_ref(&manifest.name), &mut all, reading)?;
+    let units = uses_as_imports(units, &manifest, &all)?;
+    all.extend(units);
+    compile_units(all.clone()).map_err(Failure::Mistake)?;
+    let (items, _) = link_modules(all.clone()).map_err(Failure::Mistake)?;
+    let next = promised(&manifest.name, &all, &items);
     let published_path = dir.join("sky.published.json");
-    if let Some(json) = read_json(&published_path, "sky.published.json")? {
-        let (version, exports) = published(&json)?;
-        let step = version_step(&version, &manifest.version);
-        let diff = signature_diff(&exports, &next);
-        if step == Step::Down || step == Step::Same {
-            return said(format!("version {} does not increase {version}", manifest.version));
-        }
-        if step == Step::Patch && diff != Diff::Same {
-            return said("a patch cannot change exported signatures");
-        }
-        if step == Step::Minor && diff == Diff::Break {
-            return said("a minor version can only add exports");
-        }
+    if let Some(json) = read_json(&published_path, "sky.published.json")?
+        && let Some(why) = refused(&published(&json)?, &manifest.version, &next)
+    {
+        return said(why);
     }
     let written = Json::Object(vec![
+        ("format".into(), Json::Int(FORMAT)),
         ("version".into(), Json::Text(manifest.version.clone())),
-        ("exports".into(), Json::List(next.iter().map(Signature::json).collect())),
+        ("exports".into(), Json::List(next.iter().map(signature_json).collect())),
     ]);
     std::fs::write(&published_path, pretty(&written)).map_err(|err| disk(&err, &published_path))?;
-    Ok(next.len())
+    Ok(next.iter().filter(|one| one.exported).count())
 }
 
 // ---- the commands
@@ -981,10 +898,14 @@ pub fn publish(args: &Parsed) -> End {
 
 #[cfg(test)]
 mod tests {
-    use super::{Diff, Signature, Step, signature_diff, version_step};
+    use super::{FORMAT, Published, Signature, Step, changes, refused, version_step};
 
     fn sig(kind: &str, name: &str, signature: &str) -> Signature {
-        Signature { kind: kind.into(), name: name.into(), shape: signature.into() }
+        Signature { kind: kind.into(), name: name.into(), shape: signature.into(), exported: true }
+    }
+
+    fn before(format: i64, exports: Vec<Signature>) -> Published {
+        Published { format, version: "1.4.2".into(), exports }
     }
 
     #[test]
@@ -998,12 +919,42 @@ mod tests {
 
     #[test]
     fn what_a_version_changes_of_its_exports() {
-        let a = [sig("pure", "tax", "pure tax(n: Int) -> Int")];
-        let b = [sig("pure", "tax", "pure tax(n: Int) -> Int"), sig("pure", "vat", "pure vat() -> Int")];
-        let c = [sig("pure", "tax", "pure tax(n: Dec) -> Dec")];
-        assert!(signature_diff(&a, &a) == Diff::Same);
-        assert!(signature_diff(&a, &b) == Diff::Add);
-        assert!(signature_diff(&b, &a) == Diff::Break);
-        assert!(signature_diff(&a, &c) == Diff::Break);
+        let tax = || sig("pure", "tax", "pure tax(n: Int) -> Int");
+        let vat = || sig("pure", "vat", "pure vat() -> Int");
+        let other = || sig("pure", "tax", "pure tax(n: Dec) -> Dec");
+        let why = |was: Vec<Signature>, version: &str, is: &[Signature]| refused(&before(FORMAT, was), version, is);
+        assert_eq!(why(vec![tax()], "1.4.3", &[tax()]), None);
+        assert_eq!(why(vec![tax()], "1.5.0", &[tax(), vat()]), None);
+        assert_eq!(why(vec![tax(), vat()], "2.0.0", &[other()]), None);
+        assert_eq!(why(vec![tax()], "1.4.2", &[tax()]).unwrap(), "version 1.4.2 does not increase 1.4.2");
+        assert_eq!(
+            why(vec![tax()], "1.4.3", &[tax(), vat()]).unwrap(),
+            "a patch adds nothing to what a package promises, and 1.4.3 does, so it is 1.5.0 at least:\n  \
+             pure vat() -> Int, which is new"
+        );
+        for version in ["1.4.3", "1.5.0"] {
+            assert_eq!(
+                why(vec![tax(), vat()], version, &[other()]).unwrap(),
+                format!(
+                    "only a major version changes what a package promised, and {version} does, so it is 2.0.0 at \
+                     least:\n  pure tax(n: Int) -> Int, now pure tax(n: Dec) -> Dec\n  pure vat() -> Int, which is gone"
+                )
+            );
+        }
+    }
+
+    // Up to 0.6.0 a kind was written as its file named it, and what no file exports was not written.
+    #[test]
+    fn what_the_first_form_said_otherwise_is_no_change() {
+        let was = || vec![sig("pure", "made", "pure made(at: s.Place) -> Circle")];
+        let circle = Signature { exported: false, ..sig("record", "shapes.Circle", "record Circle { r: Int }") };
+        let is = [sig("pure", "made", "pure made(at: shapes.Place) -> shapes.Circle"), circle];
+        let many = |format: i64, is: &[Signature]| {
+            let changes = changes(&before(format, was()), is);
+            (changes.broken.len(), changes.added.len())
+        };
+        assert_eq!(many(1, &is), (0, 0));
+        assert_eq!(many(FORMAT, &is), (1, 1));
+        assert_eq!(many(1, &[sig("pure", "made", "pure made(at: shapes.Place) -> Int")]), (1, 0));
     }
 }

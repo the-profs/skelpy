@@ -509,6 +509,41 @@ fn a_window_works_out_a_match_and_a_question_mark_as_the_server_does() {
     }
 }
 
+// The window makes a record as the server does, one written in a view and one that a pure gives, and a value given to a
+// component is of the kind its `props` say.
+#[test]
+fn a_window_makes_records_and_gives_a_component_values_of_its_kinds() {
+    let prog = written(
+        "made",
+        &[
+            (
+                "app.sky",
+                "export record Fig {\n  n: Int\n}\nexport interface Shape {\n  pure area(self) -> Int\n}\nimplement Shape for Fig {\n  pure area(self) -> Int { self.n * self.n }\n}\nexport pure grown(one: Fig) -> Fig { Fig { n: one.n + 1 } }\nexport pure total[T: Shape](all: List[T]) -> Int { sum(all) { one in one.area() } }\n",
+            ),
+            (
+                "Page.skyview",
+                "<skelpy setup screen home>\n  import app { Fig, Shape, grown, total }\n  import ui.Rate\n  own f = Fig { n: 4 }\n</skelpy>\n\n<template>\n  <main>\n    <p>{Fig { n: 2 }.area()}</p>\n    <b>{grown(f).n}</b>\n    <i>{total([f, Fig { n: 3 }, grown(f)])}</i>\n    <button type=\"button\" @click=\"f = grown(f)\">grow</button>\n    <Rate :rate=\"3\" :most=\"1\" :all=\"[]\" />\n  </main>\n</template>\n",
+            ),
+            (
+                "ui/Rate.skyview",
+                "<skelpy setup>\n  props(rate: Float, most: Option[Int], all: List[Int])\n</skelpy>\n\n<template>\n  <u>{rate / 2} {most.default(0)} {all.length()}</u>\n</template>\n",
+            ),
+        ],
+    );
+    let mut browser = Browser::open(prog);
+    let html = browser.html();
+    for part in ["<p>4</p>", "<b>5</b>", "<i>50</i>", "<u>1.5 1 0</u>"] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    let grow = browser.page.find("button");
+    browser.fire(grow, "click");
+    let html = browser.html();
+    for part in ["<p>4</p>", "<b>6</b>", "<i>70</i>"] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    assert_eq!(browser.page.logs, Vec::<String>::new());
+}
+
 // What the condition of an `s-if` finds is read by its first branch, whatever else the screen names: a `derived` value,
 // which takes its place wherever it is read, a function that calls what it is given the same, and the row and the value
 // of a component around it.

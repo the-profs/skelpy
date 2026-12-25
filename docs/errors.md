@@ -278,17 +278,19 @@ shared items: List[Item] = []
 pure listed(id: Id) -> Bool { items[id] is some }
 ```
 
-A record or an enum that takes kinds is written with one for each, `Page[Item]`: `Page` alone does not say what it holds, and `Page[Int, Text]` says a kind too many.
+A record or an enum that takes kinds is written with one for each, `Page[Item]`: `Page` alone does not say what it holds, and `Page[Int, Text]` says a kind too many; an amount is of a currency, `Money[eur]`. A pure that asks its kind for something, `total[T: Shape]`, is that of the kind it is given, so `total([])`, a list of nothing in particular, says which: `var none_yet: List[Circle] = []` before it.
 
 ## any-kind
 
 A kind that a declaration takes, the `T` of `pure best[T](rows: List[T])`, asked for more than every kind has, or given what is none ([kinds that are taken](reference.md#kinds-that-are-taken)). A value of any kind is kept, given, put in a list, and compared with `==`. It has no field, no method, no order, and no words of its own, since some kind has none: `T has no field price` and `cannot order T and T` are the same mistake.
 
 - **`a text shows a value, and T may be a kind that is none`.** Take what only some kinds do as a function, `words: pure(T) -> Text`, and whoever calls says it: `line("price", cents, |n| "{n} cents")`.
+- **`cannot order T and T`.** A kind asks for what the language says of some of them, `T: Ordered`, `T: Number`, `T: Shown`, `T: Key`, and is then used only with those ([interfaces](reference.md#interfaces)).
 - **`T is the kind of a value, and here it would be pure(Int) -> Int`.** A kind taken stands for the kind of a value. A function and a secret are none, and a pure that is given one says so: `f: pure(T) -> Int`.
-- **`a call does not say the kinds that best takes`.** What it is given says them, and so does the kind asked for where it is: `let none_yet: List[Int] = []` before it, and not `best[Int]([])`.
+- **`a call does not say the kinds that best takes`.** What it is given says them, and so does the kind asked for where it is: `var none_yet: List[Int] = []` before it, and not `best[Int]([])`.
 - **`only a record, an enum, and a pure take kinds`.** What an effect is given comes from outside, and is read by the kind it says.
-- **`Nest comes back to itself with List[T] as T, longer each time`.** Each `Nest[T]` would hold a `Nest[List[T]]`, and that one a `Nest[List[List[T]]]`, with no end to the kinds. What grows is a value: hold a `List[Nest[T]]`, or a value of an enum that holds itself.
+- **`Nest comes back to itself with List[T] as T, longer each time`.** Each `Nest[T]` would hold a `Nest[List[T]]`, and that one a `Nest[List[List[T]]]`, with no end to the kinds. What grows is a value: hold a `List[Nest[T]]`, or a value of an enum that holds itself. A pure that asks its kinds for something is one pure for each, so it comes back to itself with the kind it has, in its own lines and through an implementation's: with a longer one each time, `total would be for a kind made of more than 256 kinds`.
+- **`total is one too many`.** A program has 10,000 pures at most that are made for a kind each. Pures that call one another, each with a few more kinds, multiply them: ask nothing of a kind where a function given says it.
 
 ```sky wrong
 pure line[T](name: Text, value: T) -> Text { "{name}: {value}" }
@@ -298,6 +300,84 @@ pure line[T](name: Text, value: T) -> Text { "{name}: {value}" }
 pure line[T](name: Text, value: T, words: pure(T) -> Text) -> Text { "{name}: {words(value)}" }
 
 pure price(cents: Int) -> Text { line("price", cents, |n| "{n} cents") }
+```
+
+## interface
+
+An interface that is not said as one, or a kind that is said to have one and does not do what it asks for ([interfaces](reference.md#interfaces)). An interface is a name and the pures it asks for, each given the value itself first, `self`. An implementation gives each of them once, for one kind, as the interface asks for it, and a kind has an interface in one way in the whole program.
+
+- **`area of Circle is not as Shape asks for it`.** What it is given and gives is the interface's to say, with `Self` for the kind: the help writes it for this kind. Its parameters may have other names.
+- **`Shape asks Circle for scaled too`, `Shape asks for no pure size`.** Each pure asked for is given, and nothing else: a pure that no interface asks for is written beside the implementation, `pure size(circle: Circle)`.
+- **`Shape is implemented for Circle twice`.** Another module of the program, or a package it uses, says it already, on the line the help names.
+- **`Group takes one kind, and Shape is implemented for every Group, whatever it holds`.** Say the kinds, `implement Shape for Group[T]`, and what is asked of them, `Group[T: Shape]`.
+- **`Option holds a value or none, and has no interface of its own`.** Test it first, and use what it holds.
+- **`Text has a method length already, so x.length() would be one of two`.** Give the pure of the interface another name.
+- **`Shape is an interface, what a kind can do, and no kind itself`.** Take any kind that has it, `pure name[T: Shape](x: T)`. A list of values of several kinds is a list of an enum, `enum Figure { Round(Circle), Square(Float) }`.
+- **`Key is of the language, which says the kinds that have it`.** `Ordered`, `Key`, `Shown`, and `Number` are of the language's own kinds. A record is put in order by one of its fields, which a function says, `|item| item.price`.
+
+```sky wrong
+interface Shape {
+  pure area(self) -> Float
+  pure scaled(self, by: Float) -> Self
+}
+
+record Circle { radius: Float }
+
+implement Shape for Circle {
+  pure area(self) -> Float { self.radius * self.radius * 3.14159 }
+}
+```
+
+```sky
+interface Shape {
+  pure area(self) -> Float
+  pure scaled(self, by: Float) -> Self
+}
+
+record Circle { radius: Float }
+
+implement Shape for Circle {
+  pure area(self) -> Float { self.radius * self.radius * 3.14159 }
+  pure scaled(self, by: Float) -> Self { Circle { radius: self.radius * by } }
+}
+```
+
+## lacks-interface
+
+A kind given where one that has an interface is asked for ([interfaces](reference.md#interfaces)). `pure total[T: Shape](all: List[T])` is of the kinds that say how they are a `Shape`, and the help writes what this one would say. When the kind given holds others, the mistake names the one in it that has none: a `Group[Int]` is a `Shape` when an `Int` is.
+
+- **`T of total is a kind that has Shape, and T has none`.** The pure that calls takes any kind too: ask it for the same, `pure both[T: Shape](...)`.
+- **`T of largest is a kind that has Ordered, and Item has none`.** An interface of the language is of its own kinds only: give what sorts a function, `|item| item.price`, or a list of what is put in order.
+- **`Plot has area by Shape and by Land, and this says neither`.** Two interfaces that the file has ask for one name: write the one that is meant, `Shape.area(plot)`.
+- **`Shape is private to its file, so these have it and no other kind: Circle, Square`.** A pure that is exported and asks for an interface that is not is of the kinds its file chose. `export interface Shape` lets another file say how a kind of its own has it.
+- **`nothing says which kind T of total is here, which is to have Shape`.** A list that holds nothing yet is of no kind, and which pure to call is known by the kind: say it, `var all: List[Circle] = []`.
+
+```sky wrong
+interface Priced {
+  pure price(self) -> Int
+}
+
+record Room { nightly: Int }
+
+pure total[T: Priced](all: List[T]) -> Int { sum(all) { one in one.price() } }
+
+pure stay(rooms: List[Room]) -> Int { total(rooms) }
+```
+
+```sky
+interface Priced {
+  pure price(self) -> Int
+}
+
+record Room { nightly: Int }
+
+implement Priced for Room {
+  pure price(self) -> Int { self.nightly }
+}
+
+pure total[T: Priced](all: List[T]) -> Int { sum(all) { one in one.price() } }
+
+pure stay(rooms: List[Room]) -> Int { total(rooms) }
 ```
 
 ## domain
@@ -1585,7 +1665,7 @@ effect start() {
 
 ## unused-import
 
-An import that nothing in the file uses says something false about the file, so it does not compile. The compiler takes it away when it is a line of its own: `skelpy check --fix`. A program of many files is shown in the [modules](reference.md#modules) section of the reference; these pages are one file each, so this one shows the form only.
+An import that nothing in the file uses says something false about the file, so it does not compile. The compiler takes it away when it is a line of its own: `skelpy check --fix`. An import is used without being named when the file calls a method of the interface it imports, `room.price()`, and when it is what brings an `implement` to the program, `import prices`. A program of many files is shown in the [modules](reference.md#modules) section of the reference; these pages are one file each, so this one shows the form only.
 
 ```sky fragment
 import billing          // nothing in the file says billing.

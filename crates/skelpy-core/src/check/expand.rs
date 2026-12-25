@@ -13,6 +13,7 @@ use crate::syntax::ast::{
 use crate::text::own_name;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 /// The names a program's components and setups make for what they copy, and its functions for what they are given,
 /// numbered in the order the program is read, so a program gives the same names each time it is compiled, whatever
@@ -349,7 +350,8 @@ fn bind_component(component: &ast::Component, given: Vec<Arg>, attrs: &[Attr], s
             return fail(span, format!("{} is not an action", param.name));
         }
         let Some(expr) = &arg.expr else { return fail(span, format!("missing {}", param.name)) };
-        subst.exprs.insert(param.name.clone(), expr.clone());
+        // It is of the kind of its prop wherever the component reads it, `[]` or `3` as well.
+        subst.exprs.insert(param.name.clone(), Expr { said: Some(Arc::new(param.ty.clone())), ..expr.clone() });
     }
     Ok(subst)
 }

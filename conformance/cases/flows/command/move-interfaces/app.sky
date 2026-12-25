@@ -1,0 +1,15 @@
+import areas { doubled, of, unit }
+import geo { two }
+import impls
+import shapes { Circle }
+
+export effect total() -> Int {
+  allow anyone
+  of(Circle { r: 1 }) + doubled(Circle { r: 1 }) + unit() + two()
+}
+
+test "the total" {
+  session anna
+  let sum = total() as anna
+  expect sum == 6
+}

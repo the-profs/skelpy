@@ -175,21 +175,30 @@ fn a_use_says_a_kind_for_each_that_is_taken_and_is_held_to_it() {
 
 #[test]
 fn a_value_of_a_kind_taken_is_asked_for_nothing_that_some_kind_has_not() {
-    const ANY: &str = "T stands for any kind, and a value of any kind is kept, given, and compared with ==: take what \
-                       only some kinds do as a function, by: pure(T) -> Int";
+    const ANY: &str = "T stands for any kind, and a value of any kind is kept, given, and compared with ==: ask it for \
+                       what only some kinds do, T: Shape, an interface, or one of the language, Ordered, Key, Shown, \
+                       Number";
     each_says(&[
-        ("pure f[T](x: T, y: T) -> Bool { x < y }", "cannot order T and T", ANY),
-        ("pure f[T](x: T, y: T) -> T { x + y }", "cannot + T and T", ANY),
+        (
+            "pure f[T](x: T, y: T) -> Bool { x < y }",
+            "cannot order T and T",
+            "ask it of T where it is taken: T: Ordered",
+        ),
+        ("pure f[T](x: T, y: T) -> T { x + y }", "cannot + T and T", "ask it of T where it is taken: T: Number"),
         ("pure f[T](x: T) -> Text { x.name }", "T has no field name", ANY),
         ("pure f[T](x: T) -> Int { x.length() }", "T has no methods", ANY),
         ("pure f[T, U](x: T, y: U) -> Bool { x == y }", "cannot compare T with U", ""),
         (
             "pure f[T](x: T) -> Text { \"{x}\" }",
             "a text shows a value, and T may be a kind that is none, as a List is",
-            "ask the caller for its words, as a function: pure(T) -> Text",
+            "ask T for what a text shows, T: Shown",
         ),
         ("pure f[T](x: T) -> Bool { not x }", "not wants a Bool, found T", ""),
-        ("shared seen: Set[Tree[Int]] = Set.of([])\npure f[T](x: T) -> List[Set[T]] { [] }", "T is not a key", ""),
+        (
+            "shared seen: Set[Tree[Int]] = Set.of([])\npure f[T](x: T) -> List[Set[T]] { [] }",
+            "T is not a key",
+            "ask it of T where it is taken: T: Key",
+        ),
     ]);
 }
 

@@ -1,0 +1,14 @@
+use geo.shapes as geo
+use geo.shapes { Shape, Circle, Group }
+
+record Field { side: Float }
+
+implement Shape for Field {
+  pure area(self) -> Float { self.side * self.side }
+  pure scaled(self, by: Float) -> Self { Field { side: self.side * by } }
+}
+
+export effect show() -> List[Float] {
+  allow anyone
+  [geo.total([1.5e0]), geo.all_of([Field { side: 2.0 }]), Group { items: [Circle { r: 1.0 }] }.scaled(2.0).area(), geo.Shape.area(2.5e0)]
+}

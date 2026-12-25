@@ -15,7 +15,7 @@ use skelpy_core::check::relation::reads_guests;
 use skelpy_core::check::types::show_marked;
 use skelpy_core::check::walk::{each_ui, ui_actions, walk_expr, walk_ui};
 use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, StmtKind, UiKind};
-use skelpy_core::syntax::show::{show_type, show_written};
+use skelpy_core::syntax::show::{show_type, show_written, written_name};
 use skelpy_core::value::json::Json;
 use std::collections::BTreeSet;
 
@@ -160,7 +160,7 @@ pub fn screen_surface(prog: &Program, name: &str, map: &ProgramMap) -> Option<Su
         address: address_text(prog, screen),
         allow,
         reads: reads.0,
-        runs: runs.iter().map(|pure| pure_text(prog, pure)).collect(),
+        runs: pures_text(prog, &runs),
         calls: calls
             .iter()
             .flat_map(|call| map.effects.iter().filter(move |effect| effect.name == *call).cloned())
@@ -177,7 +177,7 @@ fn window_reads(prog: &Program, screen: &ast::Screen, reads: &mut Reads) -> BTre
         let UiKind::Given { component, owns, .. } = &node.kind else { return };
         let each = if component == name { "window of the screen".to_string() } else { format!("{component} it shows") };
         for (own, _) in owns {
-            let bare = skelpy_core::syntax::show::written_name(own);
+            let bare = written_name(own);
             let says = format!("on the device only, for each {each}; the server never receives it");
             reads.add(Reached { name: bare.to_string(), lives: "device", says });
         }
@@ -354,10 +354,18 @@ fn relations_in(expr: Option<&Expr>) -> Vec<String> {
     found.into_iter().collect()
 }
 
-fn pure_text(prog: &Program, name: &str) -> String {
-    let reads: Vec<&str> = pure_reads(prog, name).iter().map(String::as_str).collect();
-    let reading = if reads.is_empty() { String::new() } else { format!(", reading {}", reads.join(", ")) };
-    format!("{name}, run in the window{reading}")
+// The pures a window runs, each with what it reads. One that is written once for each kind it is used with is said once.
+fn pures_text(prog: &Program, runs: &BTreeSet<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(runs.len());
+    for name in runs {
+        let reads: Vec<&str> = pure_reads(prog, name).iter().map(String::as_str).collect();
+        let reading = if reads.is_empty() { String::new() } else { format!(", reading {}", reads.join(", ")) };
+        let text = format!("{}, run in the window{reading}", written_name(name));
+        if out.last() != Some(&text) {
+            out.push(text);
+        }
+    }
+    out
 }
 
 /// The surfaces of a program as `skelpy surface` and the agent's tool say them; a program with no screen says so.

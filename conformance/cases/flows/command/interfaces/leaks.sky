@@ -1,0 +1,36 @@
+purpose help "Helping"
+
+interface Labelled {
+  pure label(self) -> Text
+}
+
+record Note {
+  id: Id
+  owner: Id
+  title: Text
+  personal body of owner: Text for help
+}
+
+record Topic {
+  id: Id
+  name: Text
+}
+
+implement Labelled for Note { pure label(self) -> Text for help { self.body } }
+implement Labelled for Topic { pure label(self) -> Text { self.name } }
+
+pure labels[T: Labelled](all: List[T]) -> List[Text] { map(all) { one in one.label() } }
+
+shared notes: List[Note] = []
+shared topics: List[Topic] = []
+shared shown: List[Text] = []
+
+export effect show_topics() locks shown locks topics {
+  allow anyone
+  shown <- labels(topics)
+}
+
+export effect show_notes() locks shown locks notes {
+  allow anyone
+  shown <- labels(notes)
+}

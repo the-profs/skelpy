@@ -1,0 +1,7 @@
+{
+  "name": "geo.more",
+  "version": "0.1.0",
+  "require": {
+    "geo.shapes": "0.1.0"
+  }
+}

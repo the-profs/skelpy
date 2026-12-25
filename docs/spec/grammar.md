@@ -130,9 +130,9 @@ A `.sky` file is a module: its declarations, each on a line of its own.
 module := bom? space? (items space?)? end_comment?
 items = item (/ item)*
 item = "export"? declaration | "export"? import | use | test | migrate | every | tenant | relation | retired
-  | invariant | log_keep
-declaration = shared | replica | record_declaration | enum | view_declaration | message | pure | effect | flow | secret
-  | gate | purpose
+  | invariant | log_keep | implement
+declaration = shared | replica | record_declaration | enum | interface | view_declaration | message | pure | effect
+  | flow | secret | gate | purpose
 import = "import" module_path imported?
 imported = "as" name | "{" import_names "}"
 import_names = import_name ("," import_name)*
@@ -152,9 +152,15 @@ fields = field(name) (/ field(name) | "," field(name) | field(unkept))* ","?
 field(n) = (n | "personal" name "of" name) ":" type (~ field_clause)*
 unkept := name - "keep"
 field_clause = "keep" duration | purposes
-kinds = "[" name ("," name)* "]"
+kinds = "[" kind_taken ("," kind_taken)* "]"
+kind_taken = name (":" qname ("+" qname)*)?
 enum = "enum" name kinds? was? "{" (tag (","? tag)* ","?)? "}"
 tag = name (~ "(" type ("," type)* ")")?
+interface = "interface" ~ name "{" asked_pure asked_pure* "}"
+asked_pure = "pure" name self_parameters "->" type
+implement = "implement" ~ qname "for" qname kinds? "{" given_pure* "}"
+given_pure = "pure" name self_parameters "->" type purposes? block(text)
+self_parameters = "(" "self" ("," parameter)* ")"
 view_declaration = "view" name "(" type ")" purposes? "{" view_body? "}"
 view_body = allow_line (/ view_fields(name) | "," view_fields(name) | view_fields(after_value))? | view_fields(name)
 allow_line = "allow" value

@@ -23,7 +23,7 @@ type Placed<'a> = (&'a Expr, Ty);
 // place.
 fn no_value<'t>(place: &'t Ty, got: &'t Ty) -> Option<(&'t str, &'t Ty)> {
     match (&place.kind, &got.kind) {
-        (TyKind::Taken(name), TyKind::Func(..) | TyKind::Secret) => Some((name, got)),
+        (TyKind::Taken(kind), TyKind::Func(..) | TyKind::Secret) => Some((&kind.name, got)),
         (TyKind::Opt(of), kind) if !matches!(kind, TyKind::Opt(_) | TyKind::Any) => no_value(of, got),
         _ if alike(place, got) => place.holds().into_iter().zip(got.holds()).find_map(|(of, got)| no_value(of, got)),
         _ => None,
@@ -34,16 +34,22 @@ fn no_value<'t>(place: &'t Ty, got: &'t Ty) -> Option<(&'t str, &'t Ty)> {
 // that the declaration takes, of the one kind that it stands for in this use of it.
 fn mended(got: &Ty, want: &Ty, place: &Ty, said: &str, each: &str) -> Option<String> {
     fn taken(ty: &Ty) -> Option<&str> {
-        if let TyKind::Taken(name) = &ty.kind { Some(name) } else { ty.holds().into_iter().find_map(taken) }
+        if let TyKind::Taken(kind) = &ty.kind { Some(&kind.name) } else { ty.holds().into_iter().find_map(taken) }
     }
     let one = || taken(place).map(|kind| format!("{said} {}, and {kind} is one kind in each {each}", show(place)));
     turned(got, want).or_else(one)
 }
 
 impl<'a> Checker<'a> {
-    // What the kinds a declaration takes stand for where these values are put in its places, which are read; none of a
-    // declaration that takes no kind.
-    fn find(&mut self, kinds: &'a [KindParam], places: &[Placed<'a>], scope: &mut Scope) -> Option<Given<'a>> {
+    // What the kinds a declaration takes stand for where these values are put in its places, which are read, but for the
+    // one that was, by its expression; none of a declaration that takes no kind.
+    fn find(
+        &mut self,
+        kinds: &'a [KindParam],
+        places: &[Placed<'a>],
+        read: Option<u32>,
+        scope: &mut Scope,
+    ) -> Option<Given<'a>> {
         if kinds.is_empty() {
             return None;
         }
@@ -51,8 +57,12 @@ impl<'a> Checker<'a> {
             places.iter().partition(|(_, place)| matches!(place.kind, TyKind::Func(..)));
         let (mut given, mut written) = (Given::open(kinds), Given::open(kinds));
         for (value, place) in &values {
-            self.ask(value, &Ty::any());
-            let got = self.expr(value, scope);
+            let got = if read == Some(value.id) {
+                self.types[&value.id].clone()
+            } else {
+                self.ask(value, &Ty::any());
+                self.expr(value, scope)
+            };
             if self.is_no_value(&value.span, place, &got) {
                 continue;
             }
@@ -133,7 +143,12 @@ impl<'a> Checker<'a> {
     // A value put in a place of a declaration: the kind it is of there, and the kind the place asks for.
     fn placed(&mut self, given: Option<&Given>, (value, place): Placed<'a>, scope: &mut Scope) -> (Ty, Ty) {
         let (got, want) = if let Some(given) = given {
-            (self.types[&value.id].clone(), given.put(&place, &Ty::any()))
+            let got = self.types[&value.id].clone();
+            // What stands for no kind has its mistake already.
+            if no_value(&place, &got).is_some() {
+                return (got.clone(), got);
+            }
+            (got, given.put(&place, &Ty::any()))
         } else {
             self.ask(value, &place);
             (self.expr(value, scope), place)
@@ -165,21 +180,36 @@ impl<'a> Checker<'a> {
         match (&e.kind, &want.kind) {
             (ExprKind::Tag { name, args }, TyKind::Tag(Some(of))) if self.prog.tags.get(name) == Some(&of.name) => {
                 let places = args.iter().zip(self.places_of(name)).collect();
-                let args = self.settled(self.prog.kinds_of(&of.name), places, &of.args)?;
+                let kinds = self.prog.kinds_of(&of.name);
+                let args = self.settled(kinds, places, &of.args)?;
+                self.used(e, &of.name, kinds, &args);
                 Some(TyKind::Tag(Some(Named { name: of.name.clone(), args })))
             }
             (ExprKind::Record { name, fields }, TyKind::Rec(of)) if *name == of.name => {
                 let places = self.fields_put(name, fields);
-                let args = self.settled(self.prog.kinds_of(name), places, &of.args)?;
+                let kinds = self.prog.kinds_of(name);
+                let args = self.settled(kinds, places, &of.args)?;
+                self.used(e, name, kinds, &args);
                 Some(TyKind::Rec(Named { name: name.clone(), args }))
             }
-            (ExprKind::Call { name, args, .. }, _) => {
-                let pure = self.prog.pure(name).filter(|pure| !pure.kinds.is_empty())?;
-                let gives = self.taken(&pure.ret);
+            (ExprKind::Call { .. } | ExprKind::Method { .. }, _) => {
+                let (name, args) = match &e.kind {
+                    ExprKind::Call { name, args, .. } => (name.clone(), args.iter().collect()),
+                    ExprKind::Method { recv, args, .. } => {
+                        (self.uses.get(&e.id)?.of.clone(), std::iter::once(&**recv).chain(args).collect::<Vec<_>>())
+                    }
+                    _ => return None,
+                };
+                let pure = self.prog.pure(&name).filter(|pure| !pure.kinds.is_empty())?;
+                let gives = self.with_kinds(&pure.kinds, |checker| checker.taken(&pure.ret));
                 let mut asked = Given::open(&pure.kinds);
                 asked.learn(&gives, want, join);
-                let places = args.iter().zip(&pure.params).map(|(arg, param)| (arg, self.taken(&param.ty))).collect();
+                let places = args.into_iter().zip(&pure.params);
+                let places = places
+                    .map(|(arg, param)| (arg, self.with_kinds(&pure.kinds, |checker| checker.taken(&param.ty))))
+                    .collect();
                 let args = self.settled(&pure.kinds, places, &asked.args())?;
+                self.used(e, &name, &pure.kinds, &args);
                 Some(Given::said(&pure.kinds, &args).put(&gives, &Ty::any()).kind)
             }
             _ => None,
@@ -189,16 +219,20 @@ impl<'a> Checker<'a> {
     // The kind of each place of a tag, as its enum says them.
     fn places_of(&mut self, tag: &str) -> Vec<Ty> {
         let prog = self.prog;
-        let holds = prog.tags.get(tag).and_then(|of| prog.enum_of(of)?.tag(tag)).map(|tag| tag.holds.as_slice());
-        holds.unwrap_or_default().iter().map(|ty| self.declared(ty)).collect()
+        let Some(of) = prog.tags.get(tag).and_then(|of| prog.enum_of(of)) else { return Vec::new() };
+        let holds = of.tag(tag).map(|tag| tag.holds.as_slice()).unwrap_or_default();
+        holds.iter().map(|ty| self.with_kinds(&of.kinds, |checker| checker.declared(ty))).collect()
     }
 
     // The values given to the fields that a record has, each with the kind the record says.
     fn fields_put(&mut self, record: &str, fields: &'a [ast::FieldValue]) -> Vec<Placed<'a>> {
         let prog = self.prog;
-        let said = prog.record(record).map(|record| record.fields.as_slice()).unwrap_or_default();
-        let place = |field: &'a ast::FieldValue| Some((field, said.iter().find(|said| said.name == field.name)?));
-        fields.iter().filter_map(place).map(|(field, said)| (&field.value, self.declared(&said.ty))).collect()
+        let Some(record) = prog.record(record) else { return Vec::new() };
+        let said = |field: &'a ast::FieldValue| Some((field, record.fields.iter().find(|one| one.name == field.name)?));
+        let fields = fields.iter().filter_map(said);
+        fields
+            .map(|(field, said)| (&field.value, self.with_kinds(&record.kinds, |checker| checker.declared(&said.ty))))
+            .collect()
     }
 
     /// `Rect(3.0, 4.0)`: a tag with a value of each kind it holds. It holds what they came from, so it is a person's, or
@@ -208,7 +242,8 @@ impl<'a> Checker<'a> {
         let of = prog.tags.get(name).expect("a tag, as the linker found it");
         let holds = self.places_of(name);
         let places: Vec<Placed> = args.iter().zip(holds.iter().cloned()).collect();
-        let given = self.find(prog.kinds_of(of), &places, scope);
+        let kinds = prog.kinds_of(of);
+        let given = self.find(kinds, &places, None, scope);
         let mut marks = Marks::default();
         for (arg, place) in places {
             let (got, want) = self.placed(given.as_ref(), (arg, place.clone()), scope);
@@ -228,6 +263,7 @@ impl<'a> Checker<'a> {
             self.err(&e.span, reason, Some(show_tag(tag)));
         }
         let args = given.map(|given| given.args()).unwrap_or_default();
+        self.used(e, of, kinds, &args);
         Ty { kind: TyKind::Tag(Some(Named { name: of.clone(), args })), marks }
     }
 
@@ -245,7 +281,7 @@ impl<'a> Checker<'a> {
             None
         } else {
             let places = self.fields_put(name, fields);
-            self.find(&record.kinds, &places, scope)
+            self.find(&record.kinds, &places, None, scope)
         };
         let mut seen: HashSet<&str> = HashSet::new();
         for field in fields {
@@ -260,7 +296,7 @@ impl<'a> Checker<'a> {
                 );
                 continue;
             };
-            let place = self.declared(&declared.ty);
+            let place = self.with_kinds(&record.kinds, |checker| checker.declared(&declared.ty));
             let (got, want) = self.placed(given.as_ref(), (&field.value, place.clone()), scope);
             if !seen.insert(&field.name) {
                 self.err(&field.value.span, format!("{} is given twice", field.name), None);
@@ -284,30 +320,46 @@ impl<'a> Checker<'a> {
             self.err(&e.span, format!("{name} needs {}", missing.join(", ")), None);
         }
         let args = given.map(|given| given.args()).unwrap_or_default();
+        self.used(e, name, &record.kinds, &args);
         Ty::of(TyKind::Rec(Named { name: name.to_string(), args }))
     }
 
-    /// `first(lines)`, a call of a pure, which gives what the pure says it does.
-    pub(super) fn pure_call(&mut self, name: &str, args: &'a [Expr], scope: &mut Scope, span: &Span) -> Ty {
-        let prog = self.prog;
+    /// `first(lines)`, a call of a pure, which gives what the pure says it does. `read` is the value that was read
+    /// already, by its expression, the `x` of `x.area()`.
+    pub(super) fn pure_call(
+        &mut self,
+        e: &'a Expr,
+        name: &str,
+        args: &[&'a Expr],
+        read: Option<u32>,
+        scope: &mut Scope,
+    ) -> Ty {
+        let (prog, span) = (self.prog, &e.span);
         let Some(pure) = prog.pure(name) else {
             for arg in args {
                 self.ask(arg, &Ty::any());
                 self.expr(arg, scope);
             }
-            if let Some(help) = foreign::method(name) {
-                self.err(span, format!("unknown pure {name}"), Some(help.into()));
+            let of_a_value = prog.interfaces.asking(name).iter().find_map(|one| prog.interfaces.seen(one, span));
+            let help = of_a_value
+                .map(|one| format!("{name} is asked of a value that has {one}: x.{name}(), or {one}.{name}(x)"));
+            if let Some(help) = help.or_else(|| foreign::method(name).map(str::to_string)) {
+                self.err(span, format!("unknown pure {name}"), Some(help));
                 return Ty::any();
             }
             self.err_name(span, format!("unknown pure {name}"), name, prog.pures.keys());
             return Ty::any();
         };
-        let ret = self.taken(&pure.ret);
-        if !self.as_many(name, pure.params.len(), args, scope, span) {
+        let ret = self.with_kinds(&pure.kinds, |checker| checker.taken(&pure.ret));
+        // What a method is asked of is no argument of it.
+        let own = usize::from(read.is_some());
+        if !self.as_many(name, pure.params.len() - own, &args[own..], scope, span) {
             return Given::open(&pure.kinds).put(&ret, &Ty::any());
         }
-        let places: Vec<Placed> = args.iter().zip(&pure.params).map(|(arg, one)| (arg, self.taken(&one.ty))).collect();
-        let given = self.find(&pure.kinds, &places, scope);
+        let places = args.iter().zip(&pure.params);
+        let places: Vec<Placed> =
+            places.map(|(arg, one)| (*arg, self.with_kinds(&pure.kinds, |checker| checker.taken(&one.ty)))).collect();
+        let given = self.find(&pure.kinds, &places, read, scope);
         let mut fit = true;
         for (placed, Param { name: param, .. }) in places.into_iter().zip(&pure.params) {
             let (at, place) = (&placed.0.span, placed.1.clone());
@@ -321,7 +373,9 @@ impl<'a> Checker<'a> {
         }
         let Some(mut given) = given else { return ret };
         // The mistake is said once: what the kinds stand for is not known.
-        if !fit {
+        if fit {
+            self.used(e, name, &pure.kinds, &given.args());
+        } else {
             given = Given::open(&pure.kinds);
         }
         if let Some(from) = self.within.filter(|_| !self.silent()) {

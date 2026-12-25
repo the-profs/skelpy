@@ -12,7 +12,7 @@ use super::super::through::{Adds, Through};
 use super::super::walk::{any_stmt, each_stmt, stmt_exprs, values_of, walk_expr};
 use super::{Checker, Ctx, Scope, more_known, refine, turned};
 use crate::check::types::{Marks, Ty, TyKind, fits, join, show};
-use crate::syntax::ast::{Expr, ExprKind, Lambda, Stmt, StmtKind};
+use crate::syntax::ast::{Expr, ExprKind, KindParam, Lambda, Stmt, StmtKind};
 use crate::syntax::show::show_expr;
 use std::collections::HashMap;
 
@@ -95,7 +95,7 @@ impl Adds for Marks {
 
 /// What a function is asked to be given where nothing said so far says it: the kind of no value.
 pub(super) fn unsaid() -> Ty {
-    Ty::of(TyKind::Taken(String::new()))
+    Ty::taken(&KindParam::named(""))
 }
 
 fn is_unsaid(t: &Ty) -> bool {

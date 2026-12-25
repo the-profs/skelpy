@@ -591,7 +591,8 @@ widget-part-word-61 ::= ([0-9A-Z_a-hj-z] widget-part-word-1 | [i] widget-part-wo
 widget-part-word-94 ::= ([0-9A-Z_a-km-z] widget-part-word-1 | [l] widget-part-word-58)?
 use ::= "use" space qname (space "as" space name | space? "{" (space? import-names)? space? "}")?
 pure ::= "pure" space name (space? kinds)? space? parameters space? "->" space? type (space purposes)? space? block-text
-kinds ::= "[" space? name (space? "," space? name)* space? "]"
+kinds ::= "[" space? kind-taken (space? "," space? kind-taken)* space? "]"
+kind-taken ::= name (space? ":" space? qname (space? "+" space? qname)*)?
 purposes ::= "for" space qname (space? "," space? qname)*
 # block(text)
 block-text ::= "{" space? lines-text space? "}"

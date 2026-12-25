@@ -125,8 +125,8 @@ pub fn fix_of(
         let place = match replace {
             Replace::Text { span, .. } | Replace::Line(span) => span,
         };
-        let file = place.file.as_deref();
-        let other = if file == error.span.file.as_deref() { None } else { Some(file.unwrap_or(entry).to_string()) };
+        let file = place.file();
+        let other = if file == error.span.file() { None } else { Some(file.unwrap_or(entry).to_string()) };
         made.push(edit_of(replace, lines_of(file).as_deref(), other.as_ref())?);
     }
     let title = made.iter().map(|(_, title)| title.as_str()).collect::<Vec<_>>().join(", ");

@@ -1,0 +1,5 @@
+export import rates { base }
+
+record Line { price: Int, vat: Int }
+
+export pure line(price: Int) -> Line { Line { price: price, vat: price * base() } }

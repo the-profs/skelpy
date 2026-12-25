@@ -1,0 +1,86 @@
+about = "interfaces: what a kind can do, how a kind of a program, of the language, or one that holds others does it, and a pure that asks a kind for it, across the files of a program and its packages; a screen, a flow, an invariant, and an effect that use one; the interfaces of the language; what the program says of itself with them; and what the compiler says of an implementation that is not as asked, of a kind that has none, of one private to its file, of a kind that is longer each time, of a person's value that goes through one, and of a package that says it of what is not its own"
+
+[[step]]
+run = ["test", "plots"]
+stdout = "plots/plots.sky: ok\n2 tests in 1 program\n"
+
+[[step]]
+run = ["test", "plots", "--simulate", "--runs", "20"]
+stdout = "plots/plots.sky: \"a pure of an interface is that of the kind it is given\" holds in 20 runs\nplots/plots.sky: \"a kind asks for what the language says of its own\" holds in 20 runs\n2 tests in 1 program\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: Shape asks Circle for scaled too\n --> mistakes.sky:8:1\n  |\n8 | implement Shape for Circle {\n  | ^^^^^^^^^\n  = help: pure scaled(self, by: Float) -> Self\n  = see: skelpy explain interface\n\nerror: area of Circle is not as Shape asks for it\n --> mistakes.sky:9:8\n  |\n9 |   pure area(self) -> Int { 1 }\n  |        ^^^^\n  = help: pure area(self) -> Float\n  = see: skelpy explain interface\n\nerror: Shape asks for no pure round\n  --> mistakes.sky:10:8\n   |\n10 |   pure round(self) -> Float { self.r }\n   |        ^^^^^\n   = help: Shape asks for area, scaled; a pure of its own is written beside it\n   = see: skelpy explain interface\n\nerror: Shape is implemented for Int twice\n  --> mistakes.sky:18:1\n   |\n18 | implement Shape for Int {\n   | ^^^^^^^^^\n   = help: the first is on line 13, and a kind has an interface in one way\n   = see: skelpy explain interface\n\n4 errors\n"
+
+[[step]]
+run = ["check", "asked.sky"]
+exit = 1
+stderr = "error: T has no methods\n  --> asked.sky:21:35\n   |\n21 | pure any_area[T](x: T) -> Float { x.area() }\n   |                                   ^\n   = help: area is of the interface Shape: ask it of T where it is taken: T: Shape\n   = see: skelpy explain unknown-name\n\nerror: T of total is a kind that has Shape, and Note has none\n  --> asked.sky:22:43\n   |\n22 | pure of_notes(all: List[Note]) -> Float { total(all) }\n   |                                           ^^^^^\n   = help: implement Shape for Note { pure area(self) -> Float { ... } }\n   = see: skelpy explain lacks-interface\n\nerror: Shape is an interface, what a kind can do, and no kind itself\n  --> asked.sky:23:27\n   |\n23 | pure of_a_shape(all: List[Shape]) -> Float { total(all) }\n   |                           ^^^^^\n   = help: take any kind that has it: pure name[T: Shape](x: T)\n   = see: skelpy explain interface\n\nerror: Sheet has area by Shape and by Sided, and this says neither\n  --> asked.sky:24:37\n   |\n24 | pure which(sheet: Sheet) -> Float { sheet.area() }\n   |                                     ^^^^^\n   = help: write which: Shape.area(...), or Sided.area(...)\n   = see: skelpy explain lacks-interface\n\nerror: nothing says which kind T of total is here, which is to have Shape\n  --> asked.sky:25:30\n   |\n25 | pure of_nothing() -> Float { total([]) }\n   |                              ^^^^^\n   = help: a value says it, or the kind of what it is put in: var all: List[Int] = []\n   = see: skelpy explain kind-unknown\n\nerror: T of first_of is a kind that has Ordered, and Note has none\n  --> asked.sky:27:45\n   |\n27 | pure first_note(a: Note, b: Note) -> Note { first_of(a, b) }\n   |                                             ^^^^^^^^\n   = help: what is put in order is a number, an amount, a time of any kind, and a Text\n   = see: skelpy explain lacks-interface\n\nerror: T of first_of is a kind that has Ordered, and T has none\n  --> asked.sky:28:34\n   |\n28 | pure asked[T](a: T, b: T) -> T { first_of(a, b) }\n   |                                  ^^^^^^^^\n   = help: ask it of T where it is taken: T: Ordered\n   = see: skelpy explain lacks-interface\n\n7 errors\n"
+
+[[step]]
+run = ["check", "files"]
+exit = 1
+stderr = "error: Float has no method whole\n --> files/files.sky:7:31\n  |\n7 | pure whole(x: Float) -> Int { x.whole() }\n  |                               ^\n  = help: whole is of the interface shapes.Rounded, which this file does not import: its file exports it first, export interface Rounded\n  = see: skelpy explain unknown-name\n"
+
+[[step]]
+run = ["check", "nested.sky"]
+exit = 1
+stderr = "error: nested comes back to itself with Nest[T] as T, longer each time\n  --> nested.sky:13:38\n   |\n13 |   if times == 0 { x.depth() } else { nested(Nest { inner: x }, times - 1) }\n   |                                      ^^^^^^\n   = help: give it T as it is: what grows is a value, such as a List, and not its kind\n   = see: skelpy explain any-kind\n"
+
+[[step]]
+run = ["check", "leaks.sky"]
+exit = 1
+stderr = "error: a personal value needs a personal field\n  --> leaks.sky:35:9\n   |\n35 |   shown <- labels(notes)\n   |         ^\n   = see: skelpy explain personal-leak\n"
+
+[[step]]
+run = ["map", "plots"]
+stdout = "Effects\n- add(name: Text, side: Float)\n  allowed when: anyone\n  run by: screen Plots\n  changes: plots (a row)\n- draw(figure: Figure)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: drawn\n- areas() -> List[Float]\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes nothing\n\nState\n- plots: List[Plot]\n  changed by: add\n  shown on: Plots, through wide\n- drawn: List[Figure]\n  changed by: draw\n  shown on: no screen\n\nFlows\n- wide: rows of plots through the view PlotView, where is_wide(side), 10 at a time\n\nViews\n- PlotView of Plot: id, name, side; to anyone\n\nWho sees each field\n- Plot.id: seen by anyone, through view PlotView and flow wide, rows where is_wide(side) on Plots\n- Plot.name: seen by anyone, through view PlotView and flow wide, rows where is_wide(side) on Plots\n- Plot.side: seen by anyone, through view PlotView and flow wide, rows where is_wide(side) on Plots\n- shapes.Group.items: no window sees it\n\nScreens\n- Plots, open to: anyone\n  shows: wide\n  calls: add\n\nInvariants\n- count(plots) { plot in plot.area() > 100 } == 0\n\nGuarantees\n- Plot.id reaches anyone, through flow wide (rows where is_wide(side)), and no one else\n- Plot.name reaches anyone, through flow wide (rows where is_wide(side)), and no one else\n- Plot.side reaches anyone, through flow wide (rows where is_wide(side)), and no one else\n- shapes.Group.items reaches no window and no other effect\n"
+
+[[step]]
+run = ["surface", "plots"]
+stdout = "Screen Plots, at /, open to anyone\n\nReads\n- wide: rows of plots through view PlotView: id, name, side; open to anyone; rows where is_wide(side), at most 10, kept current\n\nRuns\n- shapes.Shape.area, run in the window\n- shapes.titled, run in the window\n\nCalls\n- add(name: Text, side: Float), allowed to anyone\n  changes plots (a row)\n"
+
+[[step]]
+run = ["call", "add", "plots", "yard", "3"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "draw", "plots", '{"Many": [{"Square": 2}, "Dot"]}']
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "areas", "plots"]
+stdout = "ok\n[9, 16, 4]\n"
+
+[[step]]
+run = ["call", "add", "plots", "nothing", "0"]
+exit = 1
+stderr = "a plot has an area\n"
+
+[[step]]
+run = ["publish", "geo.shapes"]
+stdout = "published 8 exports\n"
+
+[[step]]
+run = ["add", "../geo.shapes"]
+cwd = "app"
+stdout = "geo.shapes 0.1.0 8cc82990f913c275d64813e9f2db2f92a19651c0ca0eedf71828fa1c4f8a9d8e\n"
+
+[[step]]
+run = ["check", "app"]
+stdout = "app/app.sky: ok (0 screens, 1 effect)\n"
+
+[[step]]
+run = ["call", "show", "app"]
+stdout = "ok\n[1.5, 5, 4, 2.5]\n"
+
+[[step]]
+run = ["add", "../geo.shapes"]
+cwd = "geo.more"
+stdout = "geo.shapes 0.1.0 8cc82990f913c275d64813e9f2db2f92a19651c0ca0eedf71828fa1c4f8a9d8e\n"
+
+[[step]]
+run = ["publish", "geo.more"]
+exit = 1
+stderr = "error: geo.more declares neither Shape nor Int, and says how Int has Shape\n --> geo.more/lib.sky:2:11\n  |\n2 | implement Shape for Int {\n  |           ^^^^^\n  = help: a package says it of a kind or of an interface of its own: another package could say it too\n  = see: skelpy explain interface\n"

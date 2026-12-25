@@ -6,8 +6,8 @@
 use crate::check::draws::{Draw, Draws};
 use crate::errors::Span;
 use crate::syntax::ast::{
-    Action, Attr, Base, El, Expr, ExprKind, Lambda, LambdaParam, Match, ModelKind, Part, Pattern, Stmt, StmtKind, Ui,
-    UiKind, Unop,
+    Action, Attr, Base, El, Expr, ExprKind, FieldValue, Lambda, LambdaParam, Match, ModelKind, Part, Pattern, Stmt,
+    StmtKind, Ui, UiKind, Unop,
 };
 use crate::value::{Rec, Value, codec, hex};
 use std::sync::Arc;
@@ -341,9 +341,13 @@ pub fn expr_value(e: &Expr) -> Value {
         }
         ExprKind::Apply { of, args } => node("apply", vec![("of", expr_value(of)), ("args", exprs(args))]),
         ExprKind::Range { from, to } => node("range", vec![("from", expr_value(from)), ("to", expr_value(to))]),
+        ExprKind::Record { name, fields } => {
+            let fields =
+                fields.iter().map(|one| rec(vec![("name", text(&one.name)), ("value", expr_value(&one.value))]));
+            node("record", vec![("name", text(name)), ("fields", list(fields))])
+        }
         // What a window never evaluates is sent as what it is.
         ExprKind::Declassify { .. } => node("declassify", Vec::new()),
-        ExprKind::Record { .. } => node("record", Vec::new()),
     }
 }
 
@@ -382,7 +386,7 @@ fn line_value(line: &Stmt) -> Option<Value> {
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn expr_of(v: &Value) -> Expr {
-    let make = |kind: ExprKind| Expr { span: Span::at(1, 1, None), kind, level: 0, id: 0 };
+    let make = |kind: ExprKind| Expr { span: Span::at(1, 1, None), kind, level: 0, id: 0, said: None };
     let boxed = |name: &str| Box::new(v.field(name).map_or_else(|| expr_of(&Value::None), expr_of));
     let text_at = |name: &str, or: &str| match v.field(name) {
         Some(Value::Text(s)) => s.to_string(),
@@ -442,6 +446,13 @@ pub fn expr_of(v: &Value) -> Expr {
         "ok" => ExprKind::Ok(boxed("value")),
         "err" => ExprKind::Err(boxed("value")),
         "tag" => ExprKind::Tag { name: text_at("name", ""), args: args("args") },
+        "record" => {
+            let fields = match v.field("fields") {
+                Some(Value::List(fields)) => fields.iter().map(field_of).collect(),
+                _ => Vec::new(),
+            };
+            ExprKind::Record { name: text_at("name", ""), fields }
+        }
         "try" => ExprKind::Try(boxed("value")),
         // Its cases are for the checker alone.
         "match" => ExprKind::Match(Box::new(Match {
@@ -525,6 +536,11 @@ pub fn expr_of(v: &Value) -> Expr {
 
 fn name_of(name: &Value) -> String {
     if let Value::Text(name) = name { name.to_string() } else { String::new() }
+}
+
+fn field_of(field: &Value) -> FieldValue {
+    let name = field.field("name").map(name_of).unwrap_or_default();
+    FieldValue { name, value: expr_of(field.field("value").unwrap_or(&Value::None)), at: None }
 }
 
 fn param_of(name: &Value) -> LambdaParam {

@@ -1,0 +1,3 @@
+use shop.rounds { round_up }
+
+export pure priced(n: Int) -> Int { round_up(n) }

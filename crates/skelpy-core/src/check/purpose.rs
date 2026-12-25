@@ -8,6 +8,7 @@
 //! made from, however many lets and pures it went through.
 
 use super::expr::{is_database, waits_on};
+use super::interfaces::asks;
 use super::personal::whose;
 use super::program::{Program, Send};
 use super::pure::{pure_fields, read_of_a_person};
@@ -17,7 +18,8 @@ use super::types::Ty;
 use super::walk::{children, each_stmt, expr_names, inner_blocks, line_names, stmt_exprs, walk_expr, walk_stmts};
 use crate::errors::{Found, Result, Span};
 use crate::syntax::ast::{self, Expr, ExprKind, SType, Source, Step, Stmt, StmtKind};
-use crate::syntax::show::{show_expr, show_kinds, show_type};
+use crate::syntax::show::{show_asked, show_expr, show_type, written_name};
+use crate::text::own_name;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 // A declaration that uses a person's field: an effect, a pure, a view, or a message.
@@ -64,8 +66,13 @@ impl User<'_> {
             User::View(one) => format!("view {}({})", one.name, show_type(&one.of)),
             User::Message(one) => format!("message {}({})", one.name, show_type(&one.of)),
             User::Effect(one) => format!("effect {}(...){}", one.name, ret(one.ret.as_ref())),
+            // A pure of an interface is written by its own name, where the kind has it.
+            User::Pure(one) if one.params.first().is_some_and(|param| param.name == "self") => {
+                let params = if one.params.len() == 1 { "self" } else { "self, ..." };
+                format!("pure {}({params}){}", own_name(written_name(&one.name)), ret(Some(&one.ret)))
+            }
             User::Pure(one) => {
-                format!("pure {}{}(...){}", one.name, show_kinds(&one.kinds), ret(Some(&one.ret)))
+                format!("pure {}{}(...){}", one.name, show_asked(&one.kinds), ret(Some(&one.ret)))
             }
         }
     }
@@ -210,7 +217,7 @@ pub fn check_purposes(prog: &mut Program) -> Result<()> {
             }
         }
         for (name, at) in prog.purposes.iter() {
-            if !used.contains(name) {
+            if !used.contains(name) && !asks(prog) {
                 found.err(
                     prog.span(*at),
                     format!("nothing is kept for {name}"),
@@ -306,6 +313,9 @@ fn check_sends(
         };
         let wanted = &purpose.name;
         if personal.is_empty() && !decided {
+            if asks(prog) {
+                return;
+            }
             found.err(
                 &purpose.span,
                 format!("{call} sends nothing of a person's, and needs no purpose"),

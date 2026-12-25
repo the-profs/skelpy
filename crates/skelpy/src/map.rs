@@ -12,12 +12,13 @@ use skelpy_core::check::program::Program;
 use skelpy_core::check::pure::pure_publishes;
 use skelpy_core::check::relation::{allow_of, reads_guests};
 use skelpy_core::check::walk::{each_ui, inner_blocks, ui_actions, walk_expr, walk_stmts};
+use skelpy_core::errors::Span;
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, ItemKind, Place, Source, Stmt, StmtKind, UiKind};
 use skelpy_core::syntax::show::{show_duration, show_type, show_written, written_name};
 use skelpy_core::text::own_name;
 use skelpy_core::value::json::{Json, js_number};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// A value of an entry of the map, as `--diff` compares it and the JSON says it: a text, a truth, a list, or none.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -594,18 +595,22 @@ fn statements(stmts: &[Stmt], each: &str, done: &mut Statements) {
     }
 }
 
+// What a `declassify` is written to, where it is, and the rows it counts at least.
+type Released = (Option<String>, Span, i64);
+
 // Each `declassify` of an effect, in the order it is written, named by what it is written to, `the declassify written to
 // total`, or by the pure it is in, `the declassify in payroll`, or by its place among them when it is written to nothing
 // the effect names, and when two have one name; with the rows it counts at least.
 fn declassify_names(prog: &Program, body: &[Stmt]) -> Vec<(String, i64)> {
-    fn of(expr: &Expr, target: Option<&String>, out: &mut Vec<(Option<String>, i64)>) {
+    fn of(expr: &Expr, target: Option<&String>, out: &mut Vec<Released>) {
         walk_expr(expr, &mut |e| {
             if let ExprKind::Declassify { rows, .. } = &e.kind {
-                out.push((target.cloned(), rows.unwrap_or(skelpy_core::bounds::DECLASSIFY_ROWS)));
+                let rows = rows.unwrap_or(skelpy_core::bounds::DECLASSIFY_ROWS);
+                out.push((target.cloned(), e.span.clone(), rows));
             }
         });
     }
-    fn walk(stmts: &[Stmt], out: &mut Vec<(Option<String>, i64)>) {
+    fn walk(stmts: &[Stmt], out: &mut Vec<Released>) {
         for stmt in stmts {
             let target = match &stmt.kind {
                 StmtKind::Write { path, .. } => {
@@ -632,8 +637,13 @@ fn declassify_names(prog: &Program, body: &[Stmt]) -> Vec<(String, i64)> {
             called.extend(pure_publishes(prog, name).iter().map(String::as_str));
         }
     });
+    // A pure written once for each kind it is used with has each of its lines once.
+    let mut met: HashSet<Span> = HashSet::new();
     for name in called {
-        of(&prog.pure(name).expect("a pure").body, Some(&format!("in {name}")), &mut found);
+        let mut inside = Vec::new();
+        of(&prog.pure(name).expect("a pure").body, Some(&format!("in {}", written_name(name))), &mut inside);
+        let first = inside.into_iter().filter(|(_, at, _)| met.insert(at.in_version(0)));
+        found.extend(first);
     }
     let named = |at: usize| found[at].0.as_ref();
     (0..found.len())
@@ -648,7 +658,7 @@ fn declassify_names(prog: &Program, body: &[Stmt]) -> Vec<(String, i64)> {
                 }
                 None => format!("declassify {} of the effect", at + 1),
             };
-            (name, found[at].1)
+            (name, found[at].2)
         })
         .collect()
 }

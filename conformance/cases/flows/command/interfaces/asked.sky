@@ -1,0 +1,28 @@
+interface Shape {
+  pure area(self) -> Float
+}
+
+interface Sided {
+  pure sides(self) -> Int
+  pure area(self) -> Float
+}
+
+record Sheet { w: Float, h: Float }
+record Note { text: Text }
+
+implement Shape for Sheet { pure area(self) -> Float { self.w * self.h } }
+
+implement Sided for Sheet {
+  pure sides(self) -> Int { 4 }
+  pure area(self) -> Float { self.w * self.h }
+}
+
+pure total[T: Shape](all: List[T]) -> Float { sum(all) { one in one.area() } }
+pure any_area[T](x: T) -> Float { x.area() }
+pure of_notes(all: List[Note]) -> Float { total(all) }
+pure of_a_shape(all: List[Shape]) -> Float { total(all) }
+pure which(sheet: Sheet) -> Float { sheet.area() }
+pure of_nothing() -> Float { total([]) }
+pure first_of[T: Ordered](a: T, b: T) -> T { if a < b { a } else { b } }
+pure first_note(a: Note, b: Note) -> Note { first_of(a, b) }
+pure asked[T](a: T, b: T) -> T { first_of(a, b) }

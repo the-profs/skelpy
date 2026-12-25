@@ -499,6 +499,7 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
             held_bytes(x.len() + y.len())?;
             steps_of(x.len() + y.len())
         }
+        (Value::Text(_), Value::Text(_)) if op.order(Ordering::Equal).is_some() => compared(a, b),
         (Value::List(_), _) => whole(b),
         _ => 0,
     };
@@ -532,7 +533,7 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
         (Value::Money { .. }, _, Bin::Div | Bin::Rem) | (_, Value::Money { .. }, Bin::Div | Bin::Rem) => {
             return Err(Stop::said("money cannot be divided"));
         }
-        (Value::Time(_) | Value::Duration(_) | Value::Date(_) | Value::Zoned(_), _, op)
+        (Value::Time(_) | Value::Duration(_) | Value::Date(_) | Value::Zoned(_) | Value::Text(_), _, op)
             if op.order(Ordering::Equal).is_some() =>
         {
             return Ok(Value::Bool(op.order(order(a, b)?).unwrap_or_default()));

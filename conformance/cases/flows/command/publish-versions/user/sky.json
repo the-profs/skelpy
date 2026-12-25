@@ -1,0 +1,1 @@
+{ "name": "shop.user", "version": "1.0.0", "require": { "shop.rounds": "1.0.0" } }

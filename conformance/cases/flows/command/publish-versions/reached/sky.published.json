@@ -1,0 +1,26 @@
+{
+  "format": 2,
+  "version": "1.0.0",
+  "exports": [
+    {
+      "kind": "pure",
+      "name": "base",
+      "signature": "pure base() -> Int"
+    },
+    {
+      "kind": "pure",
+      "name": "line",
+      "signature": "pure line(price: Int) -> Line"
+    },
+    {
+      "kind": "pure",
+      "name": "rates.base",
+      "signature": "pure base() -> Int"
+    },
+    {
+      "kind": "record",
+      "name": "Line",
+      "signature": "record Line { price: Int }"
+    }
+  ]
+}

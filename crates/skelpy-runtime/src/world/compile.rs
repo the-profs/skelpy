@@ -550,7 +550,7 @@ impl Compiled {
                 // Only what a `forget` cleared is of none of the shapes of its kind.
                 StmtKind::Unmatched => {
                     let said = ExprKind::Text("what is asked about was forgotten".into());
-                    Sk::Reject(self.ex(&Expr { span: stmt.span.clone(), kind: said, level: 0, id: 0 }, scope))
+                    Sk::Reject(self.ex(&Expr { span: stmt.span.clone(), kind: said, level: 0, id: 0, said: None }, scope))
                 }
                 StmtKind::Reject(expr) => Sk::Reject(self.ex(expr, scope)),
                 StmtKind::Result(expr) => Sk::Result(self.ex(expr, scope)),

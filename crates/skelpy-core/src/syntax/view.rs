@@ -48,7 +48,7 @@ fn fail_help<T>(span: &Span, reason: impl Into<String>, help: impl Into<String>)
 }
 
 fn first_line(file: &Arc<str>) -> Span {
-    Span { line: 1, col: 1, file: Some(file.clone()) }
+    Span::at(1, 1, Some(file))
 }
 
 // The name of a view or an icon: its file's, without its folder and its ending.
@@ -83,7 +83,7 @@ fn read_view(text: &str, file: &Arc<str>, pieces: Option<&Pieces>) -> Result<Vec
     check_order(&source, Some(file))?;
     let source: Vec<char> = source.chars().collect();
     let name = base_name(file, ".skyview").to_string();
-    let mut reader = Reader { src: &source, i: 0, line: 1, col: 1, file: file.clone() };
+    let mut reader = Reader { src: &source, i: 0, line: 1, col: 1, first: first_line(file) };
     let mut blocks = reader.blocks()?;
     let Some(setup_at) = blocks.iter().position(|block| block.tag == "skelpy") else {
         return fail_help(&first_line(file), format!("{file} has no <skelpy setup>"), "<skelpy setup> ... </skelpy>");
@@ -117,7 +117,7 @@ fn read_view(text: &str, file: &Arc<str>, pieces: Option<&Pieces>) -> Result<Vec
     if let Some(mut pieces) = pieces.and_then(|pieces| pieces.lock().ok()) {
         pieces.push((setup.body.clone(), setup.body_at.clone()));
     }
-    let mut items = parse_setup(&setup.body, file, &setup.body_at, &head)?;
+    let mut items = parse_setup(&setup.body, &setup.body_at, &head)?;
     let template = blocks.swap_remove(template_at);
     let roots = template.children.iter().filter(|node| matches!(node, RawNode::El(_))).count();
     let loose = template.children.iter().any(|node| matches!(node, RawNode::Text { s, .. } if !js_trim(s).is_empty()));
@@ -128,7 +128,7 @@ fn read_view(text: &str, file: &Arc<str>, pieces: Option<&Pieces>) -> Result<Vec
             "put what it shows inside one element",
         );
     }
-    let ui = Template { file: file.clone(), screen, pieces }.nodes(template.children)?;
+    let ui = Template { screen, pieces }.nodes(template.children)?;
     match items.last_mut().map(|view| &mut view.kind) {
         Some(ItemKind::Screen(view)) => {
             view.ui = ui;
@@ -152,8 +152,8 @@ pub fn parse_icon(text: &str, file: &Arc<str>) -> Result<Item> {
 fn read_icon(text: &str, file: &Arc<str>) -> Result<Item> {
     let source: Vec<char> = read_source(text).chars().collect();
     let name = base_name(file, ".svg").to_string();
-    let root = Reader { src: &source, i: 0, line: 1, col: 1, file: file.clone() }.svg()?;
-    let ui = Template { file: file.clone(), screen: false, pieces: None }.nodes(vec![root])?;
+    let root = Reader { src: &source, i: 0, line: 1, col: 1, first: first_line(file) }.svg()?;
+    let ui = Template { screen: false, pieces: None }.nodes(vec![root])?;
     let kind = ItemKind::Component(ast::Component { name, params: Vec::new(), own: Vec::new(), ui });
     Ok(Item { span: first_line(file), kind, exported: false })
 }
@@ -180,7 +180,6 @@ enum RawNode {
 
 // The markup of a template, as the tree a screen has.
 struct Template<'p> {
-    file: Arc<str>,
     screen: bool,
     /// Each piece of code read, with its place, while `view_code` asks for them.
     pieces: Option<&'p Pieces>,
@@ -191,11 +190,11 @@ type Pieces = std::sync::Mutex<Vec<(String, Span)>>;
 
 impl Template<'_> {
     // A piece of code read at its place, and kept when the pieces are asked for.
-    fn read<T>(&self, source: &str, at: &Span, parse: impl FnOnce(&str, &Arc<str>, &Span) -> Result<T>) -> Result<T> {
+    fn read<T>(&self, source: &str, at: &Span, parse: impl FnOnce(&str, &Span) -> Result<T>) -> Result<T> {
         if let Some(mut pieces) = self.pieces.and_then(|pieces| pieces.lock().ok()) {
             pieces.push((source.to_string(), at.clone()));
         }
-        parse(source, &self.file, at)
+        parse(source, at)
     }
 
     fn nodes(&self, raw: Vec<RawNode>) -> Result<Vec<Ui>> {
@@ -804,7 +803,7 @@ fn advance(at: &Span, text: &str) -> Span {
             col += 1;
         }
     }
-    Span { line, col, file: at.file.clone() }
+    at.to(line, col)
 }
 
 // The index of the `}` that closes the hole at `start`, over the strings and the braces inside it.
@@ -864,12 +863,13 @@ struct Reader<'a> {
     i: usize,
     line: u32,
     col: u32,
-    file: Arc<str>,
+    // The first place of the file, whose text every other is of.
+    first: Span,
 }
 
 impl Reader<'_> {
     fn span(&self) -> Span {
-        Span { line: self.line, col: self.col, file: Some(self.file.clone()) }
+        self.first.to(self.line, self.col)
     }
 
     fn step(&mut self, n: usize) {

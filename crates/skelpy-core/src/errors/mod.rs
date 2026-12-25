@@ -12,21 +12,70 @@ use std::sync::Arc;
 
 /// A place in a file: its line and its column, from 1, the column counted as JavaScript counts a text, in UTF-16 units,
 /// so a place is the same in every build; and the file, when it is not the program's own.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Span {
     /// The line, from 1.
     pub line: u32,
     /// The column, from 1.
     pub col: u32,
-    /// The file the place is in, when it is named.
-    pub file: Option<Arc<str>>,
+    // Each expression of a program has its place, so what the places of a text have alike is kept once for all of them.
+    text: Option<Arc<Text>>,
+}
+
+// The text that a place is in: its file, when it is named, and which version of a pure that is written once for each
+// kind, from 1; 0 in the program as it is written.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct Text {
+    file: Option<Arc<str>>,
+    version: u32,
 }
 
 impl Span {
+    /// No place.
+    pub const NONE: Span = Span { line: 0, col: 0, text: None };
+
     /// A place in the file named, or in the program's own.
     #[must_use]
     pub fn at(line: u32, col: u32, file: Option<&Arc<str>>) -> Span {
-        Span { line, col, file: file.cloned() }
+        let text = file.map(|file| Arc::new(Text { file: Some(file.clone()), version: 0 }));
+        Span { line, col, text }
+    }
+
+    /// Another place of the same text.
+    #[must_use]
+    pub fn to(&self, line: u32, col: u32) -> Span {
+        Span { line, col, text: self.text.clone() }
+    }
+
+    /// The file the place is in, when it is named.
+    #[must_use]
+    pub fn file(&self) -> Option<&str> {
+        self.text.as_ref()?.file.as_deref()
+    }
+
+    /// Which version of a pure that is written once for each kind the place is in, from 1; 0 in the program as it is
+    /// written.
+    #[must_use]
+    pub fn version(&self) -> u32 {
+        self.text.as_ref().map_or(0, |text| text.version)
+    }
+
+    /// The same place in a version of the pure that it is in, or, with 0, as it is written.
+    #[must_use]
+    pub fn in_version(&self, version: u32) -> Span {
+        let file = self.text.as_ref().and_then(|text| text.file.clone());
+        let named = version > 0 || file.is_some();
+        Span { line: self.line, col: self.col, text: named.then(|| Arc::new(Text { file, version })) }
+    }
+
+    /// The line of the place, as a mistake at another says it: `line 4`, with its file when it is not the same.
+    #[must_use]
+    pub fn said_from(&self, from: &Span) -> String {
+        match self.file() {
+            file if file == from.file() => format!("line {}", self.line),
+            Some(file) => format!("line {} of {file}", self.line),
+            None => format!("line {} of the program's file", self.line),
+        }
     }
 }
 
@@ -89,7 +138,7 @@ impl CompileError {
 
 impl fmt::Display for CompileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(file) = &self.span.file {
+        if let Some(file) = self.span.file() {
             write!(f, "{file}:")?;
         }
         write!(f, "{}:{}: {}", self.span.line, self.span.col, self.reason)
@@ -132,7 +181,8 @@ impl Found {
         self.0.is_empty()
     }
 
-    /// Every mistake found, each once, as one: the first, holding them all.
+    /// Every mistake found, each once, as one: the first, holding them all, those of a file together and in the order
+    /// of its lines, and those of a line as they were found: what a mistake leaves unknown is said after it.
     ///
     /// # Errors
     ///
@@ -144,8 +194,15 @@ impl Found {
         let mut seen = std::collections::HashSet::new();
         let mut all: Vec<CompileError> = std::mem::take(&mut self.0)
             .into_iter()
-            .filter(|err| seen.insert((err.span.file.clone(), err.span.line, err.span.col, err.reason.clone())))
+            .filter(|err| seen.insert((err.span.clone(), err.reason.clone())))
             .collect();
+        let mut files: Vec<Option<String>> = Vec::new();
+        for err in &all {
+            if !files.iter().any(|file| file.as_deref() == err.span.file()) {
+                files.push(err.span.file().map(str::to_string));
+            }
+        }
+        all.sort_by_key(|err| (files.iter().position(|file| file.as_deref() == err.span.file()), err.span.line));
         Err(if all.len() == 1 { all.remove(0) } else { CompileError::many(all) })
     }
 }

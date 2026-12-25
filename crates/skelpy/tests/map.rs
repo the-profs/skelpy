@@ -123,3 +123,34 @@ fn the_security_report_says_what_the_program_declares() {
     assert!(!waits.contains("answers ask_help is kept"), "an answer to a person's question is not kept:\n{waits}");
     assert!(waits.contains("for support: it keeps nothing of it, as the program says"), "{waits}");
 }
+
+// A pure that asks something of a kind is one for each kind it is used with, and is written once: the map says once what
+// it publishes, and the record of processing names it once, as it is written.
+#[test]
+fn a_pure_for_many_kinds_is_said_once() {
+    let app = "purpose support \"Answering a person's questions\"
+record Note { id: Id, owner: Id, personal pay of owner: Int for support }
+record Topic { id: Id, votes: Int }
+interface Counted { pure times(self) -> Int }
+implement Counted for Int { pure times(self) -> Int { self } }
+implement Counted for Text { pure times(self) -> Int { self.length() } }
+shared notes: List[Note] = []
+pure paid[T: Counted](by: T) -> Int for support { by.times() * declassify(sum(notes) { one in one.pay }, 10) }
+effect add(personal pay of caller: Int) for support {
+  allow anyone
+  notes[caller] <- Note { id: caller, owner: caller, pay: pay }
+}
+effect totals() -> Int locks notes for support {
+  allow anyone
+  paid(2) + paid(\"two\")
+}
+";
+    let dir = folder("kinds", app);
+    let (ok, said) = skelpy(&dir, &["map", "app.sky"]);
+    assert!(ok, "{said}");
+    assert_eq!(said.matches("the declassify in paid counts 10 rows at least").count(), 1, "{said}");
+    let (ok, said) = skelpy(&dir, &["processing", "app.sky"]);
+    assert!(ok, "{said}");
+    assert_eq!(said.matches("pure paid").count(), 1, "{said}");
+    assert!(!said.contains("paid["), "{said}");
+}

@@ -8,7 +8,7 @@ use skelpy_core::errors::CompileError;
 use skelpy_core::syntax::ast;
 use skelpy_core::syntax::ast::{Item, ItemKind};
 use skelpy_core::syntax::parser::{item_kind, parse};
-use skelpy_core::syntax::show::show_expr;
+use skelpy_core::syntax::show::{show_expr, show_type};
 use skelpy_core::syntax::view::{parse_icon, parse_view};
 use skelpy_core::value::json::Json;
 use std::path::Path;
@@ -26,6 +26,8 @@ fn name_of(item: &ItemKind) -> String {
         | ItemKind::View(ast::View { name, .. })
         | ItemKind::Message(ast::Message { name, .. })
         | ItemKind::Pure(ast::Pure { name, .. })
+        | ItemKind::Versioned(ast::Pure { name, .. })
+        | ItemKind::Interface(ast::Interface { name, .. })
         | ItemKind::Effect(ast::Effect { name, .. })
         | ItemKind::Relation { name, .. }
         | ItemKind::Flow(ast::Flow { name, .. })
@@ -41,6 +43,9 @@ fn name_of(item: &ItemKind) -> String {
         ItemKind::OldScreen(screen) => screen.name.clone(),
         ItemKind::Secret(secret) => secret.name.clone(),
         ItemKind::Migrate(ast::Migrate { record, .. }) | ItemKind::Tenant { record, .. } => record.clone(),
+        ItemKind::Implement(ast::Implement { interface, of, .. }) => {
+            format!("{} for {}", interface.name, show_type(of))
+        }
         ItemKind::Use { package, .. } => package.clone(),
         ItemKind::Import { module, .. } => module.clone(),
         ItemKind::Retired(_)

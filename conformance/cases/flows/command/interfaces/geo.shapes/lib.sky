@@ -1,0 +1,31 @@
+export interface Shape {
+  pure area(self) -> Float
+  pure scaled(self, by: Float) -> Self
+}
+
+export record Circle { r: Float }
+record Hidden { r: Float }
+export record Group[T] { items: List[T] }
+
+implement Shape for Circle {
+  pure area(self) -> Float { self.r * self.r }
+  pure scaled(self, by: Float) -> Self { Circle { r: self.r * by } }
+}
+
+implement Shape for Hidden {
+  pure area(self) -> Float { self.r }
+  pure scaled(self, by: Float) -> Self { self }
+}
+
+implement Shape for Group[T: Shape] {
+  pure area(self) -> Float { sum(self.items) { one in one.area() } }
+  pure scaled(self, by: Float) -> Self { Group { items: map(self.items) { one in one.scaled(by) } } }
+}
+
+implement Shape for Float {
+  pure area(self) -> Float { self }
+  pure scaled(self, by: Float) -> Self { self * by }
+}
+
+export pure total[T: Shape + Ordered](all: List[T]) -> Float { sum(all) { one in one.area() } }
+export pure all_of[T: Shape](all: List[T]) -> Float { sum(all) { one in one.area() } + Hidden { r: 1.0 }.area() }

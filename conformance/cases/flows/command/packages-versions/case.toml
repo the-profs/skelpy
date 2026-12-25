@@ -1,4 +1,4 @@
-about = "add keeps a version's promise, says when a package goes to a new major, refuses a package that does not compile or uses what it does not require, and is run in a program and not in a package; package makes a new package only in an empty folder"
+about = "add keeps a version's promise, says when a package goes to a new major, refuses a package that does not compile or uses what it does not require, and is run in a program or in a package that uses another; package makes a new package only in an empty folder"
 
 [[step]]
 run = ["add","../shop.a"]
@@ -34,13 +34,13 @@ stderr = "error: a package cannot declare shared\n --> packages/bad/lib.sky:5:8\
 run = ["add","../user"]
 cwd = "app"
 exit = 1
-stderr = "error: user uses shop, which its sky.json does not require\n --> packages/user/lib.sky:1:1\n  |\n1 | use shop { hello }\n  | ^^^\n"
+stderr = "error: user uses shop, which its sky.json does not require\n --> packages/user/lib.sky:1:1\n  |\n1 | use shop { hello }\n  | ^^^\n  = help: in the folder of user, run skelpy add shop\n"
 
 [[step]]
 run = ["add","../shop.a"]
 cwd = "lib.only"
-exit = 1
-stderr = "skelpy: {{dir}}/lib.only is a package: a package says what it requires in its sky.json, and skelpy add is run in the folder of a program\n"
+files = { "lib.only/sky.json" = "{\n  \"name\": \"lib.only\",\n  \"version\": \"0.1.0\",\n  \"require\": {\n    \"shop\": \"1.0.0\"\n  }\n}\n" }
+stdout = "shop 1.0.0 34fe0cbbfa58657bc43bcb7829184d20995ee3834fc95b87247f54d81769da9c\n"
 
 [[step]]
 run = ["package","shop.a"]

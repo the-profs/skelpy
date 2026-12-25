@@ -55,8 +55,8 @@ fn one(
     lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
     pointers: &Pointers,
 ) -> String {
-    let file = place(program_file, error.span.file.as_deref());
-    let lines = lines_of(error.span.file.as_deref());
+    let file = place(program_file, error.span.file());
+    let lines = lines_of(error.span.file());
     let pad = " ".repeat(error.span.line.to_string().len());
     let mut out =
         vec![format!("error: {}", error.reason), format!("{pad}--> {file}:{}:{}", error.span.line, error.span.col)];
