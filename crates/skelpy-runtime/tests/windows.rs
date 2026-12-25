@@ -28,12 +28,16 @@ const SOURCE: &str = "record Item {
   id: Id
   label: Text
   n: Int
+  odd: Bool
+  part: Option[Text]
 }
 view Card(Item) {
   allow anyone
   id
   label
   n
+  odd
+  part
 }
 shared items: List[Item] = []
 export flow by_label(items) as Card limit 7 sort label
@@ -43,14 +47,21 @@ export flow odd_down(items) as Card limit 4 where n % 3 != 0 sort n desc
 export flow plain(items) as Card limit 5 where n % 2 == 0
 export flow last(items) as Card limit 5 from end
 export flow sevens(items) as Card limit 3 where n == 7 sort label desc
+export flow ours(items) as Card limit 6 where part == some(\"b\") sort label
+export flow ours_last(items) as Card limit 5 from end where part == some(\"b\")
+export flow both(items) as Card limit 5 where part == some(\"b\") and n > 2 and odd == true sort n desc
+export flow both_last(items) as Card limit 5 from end where n > 2 and part == some(\"b\")
+pure made(id: Id, label: Text, n: Int) -> Item {
+  Item { id: id, label: label, n: n, odd: n % 2 == 1, part: if n % 4 == 0 { none } else if n % 4 == 1 { some(\"a\") } else { some(\"b\") } }
+}
 effect add(label: Text, n: Int) {
   allow anyone
   let id = Id.new()
-  items[id] <- Item { id: id, label: label, n: n }
+  items[id] <- made(id, label, n)
 }
 effect change(id: Id, label: Text, n: Int) {
   allow anyone
-  items[id] <- Item { id: id, label: label, n: n }
+  items[id] <- made(id, label, n)
 }
 effect take_out(id: Id) {
   allow anyone
@@ -71,9 +82,19 @@ const PAGE: &str = "<skelpy setup screen home>
   <p s-for=\"c in app.plain key c.id\">{c.label}</p>
   <p s-for=\"c in app.last key c.id\">{c.label}</p>
   <p s-for=\"c in app.sevens key c.id\">{c.label}</p>
+  <p s-for=\"c in app.ours key c.id\">{c.label}</p>
+  <p s-for=\"c in app.ours_last key c.id\">{c.label}</p>
+  <p s-for=\"c in app.both key c.id\">{c.label}</p>
+  <p s-for=\"c in app.both_last key c.id\">{c.label}</p>
+  <p>{sum(app.by_label) { c in c.n }} {count(app.ours) { c in true }} {sum(app.both) { c in c.n * c.n }}</p>
+  <p s-if=\"mean(app.odd) { c in c.n * 100 } is some(m)\">{m}</p>
+  <p>{count(app.plain) { c in true where c.n > 4 }}</p>
   </main>
 </template>
 ";
+
+const SHOWN: [&str; 11] =
+    ["by_label", "by_n_down", "odd", "odd_down", "plain", "last", "sevens", "ours", "ours_last", "both", "both_last"];
 
 // A generator of numbers from a seed, the same on every machine.
 struct Seed(u64);
@@ -178,7 +199,7 @@ fn a_window_of_a_long_collection_is_the_window_read_row_by_row() {
         // A scroll is kept where the window was put, which is no further than its last rows.
         for (name, scroll) in windows.iter().zip(scrolls) {
             if let Some(at) = scroll {
-                for flow in ["by_label", "by_n_down", "odd", "odd_down", "plain", "last", "sevens"] {
+                for flow in SHOWN {
                     world.set_scroll(name, flow, at).unwrap();
                 }
             }
@@ -203,6 +224,36 @@ fn a_window_of_a_long_collection_is_the_window_read_row_by_row() {
             check("plain", &|n| n % 2 == 0, None, 5, false);
             check("last", &|_| true, None, 5, true);
             check("sevens", &|n| n == 7, Some(("label", true)), 3, false);
+            // Those a plan finds, of a condition that is the plan alone, and of one with another plan and more.
+            let ours = |n: i64| n % 4 > 1;
+            check("ours", &ours, Some(("label", false)), 6, false);
+            check("ours_last", &ours, None, 5, true);
+            check("both", &|n| ours(n) && n > 2 && n % 2 == 1, Some(("n", true)), 5, false);
+            check("both_last", &|n| ours(n) && n > 2, None, 5, true);
+            // The totals follow the rows that changed, and are what every row gives.
+            let of =
+                |keep: &dyn Fn(i64) -> bool| -> Vec<i64> { all.iter().map(|(_, n)| *n).filter(|n| keep(*n)).collect() };
+            let odd = of(&|n| n % 3 != 0);
+            let totals = [
+                ("by_label#Page.1", of(&|_| true).iter().sum()),
+                ("ours#Page.2", i64::try_from(of(&ours).len()).unwrap()),
+                ("both#Page.3", of(&|n| ours(n) && n > 2 && n % 2 == 1).iter().map(|n| n * n).sum()),
+                ("plain#Page.5", i64::try_from(of(&|n| n % 2 == 0 && n > 4).len()).unwrap()),
+            ];
+            let env = snapshot.field("env").expect("the names of a window");
+            for (name, total) in totals {
+                assert_eq!(env.field(name), Some(&Value::Int(total)), "{name} after step {step}");
+            }
+            // A mean is the whole number nearest to it, so its sum is within half of one for each.
+            let mean = match env.field("odd#Page.4") {
+                Some(Value::Some(mean)) => match **mean {
+                    Value::Int(mean) => mean,
+                    _ => panic!("a mean of whole numbers is one: {mean:?}"),
+                },
+                other => panic!("there is a mean of {odd:?}: {other:?}"),
+            };
+            let many = i64::try_from(odd.len()).unwrap();
+            assert!((mean * many - odd.iter().sum::<i64>() * 100).abs() * 2 <= many, "{mean} of {odd:?}");
         }
     }
 }
@@ -1028,6 +1079,80 @@ fn a_window_sees_who_is_on_its_screen_in_its_own_organisation_alone() {
     let presence = env.field("presence").unwrap();
     assert_eq!(presence.field("count"), Some(&Value::Int(1)));
     assert_eq!(presence.field("at").map(|at| at.items().len()), Some(0));
+}
+
+// A call inside an organisation is nothing to the windows of the others, which are sent no frame and stay right after;
+// and a row it writes again stays where it is among the organisation's.
+#[test]
+fn a_window_is_told_nothing_of_what_a_call_wrote_in_another_organisation() {
+    let app = format!(
+        "{COMPANIES}record Line {{
+  id: Id
+  text: Text
+  n: Int
+}}
+view Shown(Line) {{
+  allow anyone
+  id
+  text
+  n
+}}
+export shared lines: List[Line] = []
+export flow all(lines) as Shown limit 100
+export effect write(text: Text, n: Int) -> Id {{
+  allow anyone
+  let id = Id.new()
+  lines[id] <- Line {{ id: id, text: text, n: n }}
+  id
+}}
+export effect again(id: Id, n: Int) {{
+  allow anyone
+  lines[id].n <- n
+}}
+"
+    );
+    let home =
+        "<skelpy setup screen home>\n  outside tenant\n</skelpy>\n\n<template>\n  <main>home</main>\n</template>\n";
+    let screen = "<skelpy setup screen>\n  import app\n</skelpy>\n\n<template>\n  <main><p s-for=\"l in app.all key l.id\">{l.text} {l.n}</p>{sum(app.all) { l in l.n }}</main>\n</template>\n";
+    let mut world = World::new(compiled_views("apart", &app, &[("Home", home), ("Page", screen)]), Ids::Seeded(5));
+    world.logs.echo = false;
+    let mut firsts: Vec<Value> = Vec::new();
+    let done = |outcome: Outcome| match outcome {
+        Outcome::Done(value) => value,
+        other => panic!("{other:?}"),
+    };
+    for name in ["anna", "bruno"] {
+        world.session(name, None);
+        let company = done(world.call("found", name, vec![Value::text(name)], None));
+        assert!(world.go(name, "Page", Vec::new(), true, Some(company)).unwrap());
+        for n in 1..=80 {
+            let id = done(world.call("write", name, vec![Value::text(format!("{name} {n}")), Value::Int(1)], None));
+            if n == 1 {
+                firsts.push(id);
+            }
+        }
+        world.snapshot(name, true).unwrap();
+    }
+    let news = |world: &mut World, name: &str| world.fanout(|world| world.news(name)).unwrap();
+    news(&mut world, "anna");
+    // Anna's company writes: Bruno's window is sent nothing, and Anna's the row where it was and the total.
+    done(world.call("again", "anna", vec![firsts[0].clone(), Value::Int(5)], None));
+    assert_eq!(news(&mut world, "bruno"), None);
+    let sent = news(&mut world, "anna").expect("a patch");
+    assert_eq!(sent.field("changed").and_then(|changed| changed.field("all#Page.1")), Some(&Value::Int(84)));
+    let held = |world: &mut World, name: &str| {
+        let whole = world.snapshot(name, true).unwrap();
+        let env = whole.field("env").expect("the names of a window");
+        let first = env.field("all").and_then(|rows| rows.items().first().cloned()).expect("a row");
+        (field_text(&first, "text"), field_int(&first, "n"), env.field("all#Page.1").cloned())
+    };
+    assert_eq!(held(&mut world, "anna"), ("anna 1".to_string(), 5, Some(Value::Int(84))));
+    // Bruno's own is sent after, as if the other had not been.
+    done(world.call("again", "bruno", vec![firsts[1].clone(), Value::Int(3)], None));
+    assert_eq!(news(&mut world, "anna"), None);
+    let sent = news(&mut world, "bruno").expect("a patch");
+    assert_eq!(sent.field("changed").and_then(|changed| changed.field("all#Page.1")), Some(&Value::Int(82)));
+    assert_eq!(held(&mut world, "bruno"), ("bruno 1".to_string(), 3, Some(Value::Int(82))));
 }
 
 #[test]

@@ -247,6 +247,18 @@ pub(crate) struct Answers {
     id: Option<String>,
 }
 
+impl Answers {
+    /// The answers kept for the calls that made no event, which no event clears, each changed as what is a person's in it
+    /// is cleared.
+    pub(crate) fn change(&mut self, change: &impl Fn(&Value) -> Value) {
+        for (_, outcome) in self.memo.values_mut() {
+            if let Outcome::Done(value) = outcome {
+                *value = change(value);
+            }
+        }
+    }
+}
+
 // An answer of another system as it came, and not as a program read it.
 fn as_it_came(answer: &mut Result<crate::outside::Answer, Fault>) {
     if let Ok(crate::outside::Answer::Read { answer: came, .. }) = answer {
@@ -1532,6 +1544,9 @@ impl World {
             answers,
         };
         self.st.log.push(event);
+        if let Some(super::tenant::Place::Inside(organisation)) = &self.st.place {
+            self.surf.inside.note(self.st.seq, organisation);
+        }
         if let Some(key) = self.answers.key.clone() {
             self.answers.answered.insert(key.clone(), self.st.seq);
             self.answers.answered_at.push_back((self.st.time, key, self.st.seq));
@@ -1692,13 +1707,8 @@ impl World {
             }
             self.ended.calls.push(Ending { origin, window: call.as_, asked: call.asked });
         }
-        // The answers kept for the calls that made no event, which no event clears.
-        for (_, outcome) in self.answers.memo.values_mut() {
-            if let Outcome::Done(value) = outcome {
-                for person in people {
-                    *value = redact(std::mem::take(value), person);
-                }
-            }
+        for person in people {
+            self.answers.change(&|value| redact(value.clone(), person));
         }
     }
 

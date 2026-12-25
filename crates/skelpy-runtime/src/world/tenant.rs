@@ -6,9 +6,10 @@
 use super::{Thrown, Touched, World};
 use skelpy_core::check::program::Tenant;
 use skelpy_core::check::relation::{allow_of, reads_guests};
+use skelpy_core::map::{Map, Set};
 use skelpy_core::syntax::ast;
-use skelpy_core::value::list::{List, Slot};
-use skelpy_core::value::{Rec, Value};
+use skelpy_core::value::Value;
+use skelpy_core::value::list::{List, RowKey, Slot};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -66,35 +67,19 @@ pub(crate) fn view_of(by: &str, value: &Value, place: &Place) -> Value {
     }
 }
 
-// A row as itself: the record it is, by where it is kept, so two rows that hold the same are told apart as the first
-// build tells two objects apart; a row that is not a record by its value.
-fn same_row_held(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Rec(a), Value::Rec(b)) => Rec::ptr_eq(a, b),
-        _ => a == b,
-    }
+// What a row answers to, its `id`.
+fn id_of(row: &Value) -> Option<&Value> {
+    row.field("id").map(Value::reveal)
 }
 
-fn holds(rows: &List, row: &Value, pointers: &HashSet<usize>) -> bool {
-    match row {
-        Value::Rec(rec) => pointers.contains(&rec.addr()),
-        _ => rows.iter().any(|held| same_row_held(held, row)),
-    }
+// Whether a row is the one kept there, not written again.
+fn is_same(row: &Value, held: Option<&Value>) -> bool {
+    matches!((row, held), (Value::Rec(row), Some(Value::Rec(held))) if row.addr() == held.addr())
 }
 
-fn pointers(rows: &List) -> HashSet<usize> {
-    let mut out = HashSet::with_capacity(rows.len());
-    out.extend(rows.iter().filter_map(|row| match row {
-        Value::Rec(rec) => Some(rec.addr()),
-        _ => None,
-    }));
-    out
-}
-
-/// What a call in this place wrote of a collection, put back among the rows it did not see: each row it changed or made
-/// where it is, or at the end, and each it dropped gone; with the slots of the whole it touched. `before` is the
-/// collection as the call read it, and `fresh` the organisations a call outside any makes. A reason when it wrote a row
-/// that is not its own to write.
+/// What a call in this place wrote of a collection, put back among the rows it did not see, so a call in the same place
+/// reads what it wrote, with the slots of the whole it touched. `before` is the collection as the call read it, and
+/// `fresh` the organisations a call outside any makes. A reason when it wrote a row that is not its own to write.
 pub(crate) fn merge_into(
     tenant: &Tenant,
     name: &str,
@@ -120,11 +105,8 @@ pub(crate) fn merge_into(
             _ => Ok(()),
         }
     };
-    let ours = |held: &Value| match place {
-        Place::Inside(id) => belongs(by, held, id),
-        _ => false,
-    };
-    merge_rows(whole, before, after, &own, &ours).map(|(merged, slots)| (merged, Touched::Rows(slots))).map_err(|why| {
+    let ours = if let Place::Inside(id) = place { Some((by, id)) } else { None };
+    merge_rows(whole, before, after, &own, ours).map(|(merged, slots)| (merged, Touched::Rows(slots))).map_err(|why| {
         if why.is_empty() { format!("{name} has a row of that Id in another organisation") } else { why }
     })
 }
@@ -143,69 +125,117 @@ pub(crate) fn merge_domain(
     let own = |row: &Value| -> Result<(), String> {
         if belongs(by, row, key) { Ok(()) } else { Err(format!("a row of {name} of another domain")) }
     };
-    merge_rows(whole, before, after, &own, &|held: &Value| belongs(by, held, key))
+    merge_rows(whole, before, after, &own, Some((by, key)))
         .map_err(|why| if why.is_empty() { format!("{name} has a row of that Id in another domain") } else { why })
 }
 
-// The rows a call wrote of the part of a collection it read, put back in the whole: each row it dropped gone, each it
-// changed where it is, each it made at the end, when it is one it may write (`own`), over a row of that Id only when
-// that one was its to see (`ours`), and an empty reason when it was not; with the slots it touched.
+// What a call wrote of the part of a collection it read, whose rows belong by a field to a key, `ours`, and of which it
+// read none when there is no key: put back in the whole, where each row it read has the slot it has there, with the slots
+// it touched. A row it changed stays where it is, one it dropped is gone, and one it made is at the end, so it costs what
+// it wrote and not the rows it read; a list made anew, whose rows have slots of their own, is put back by the ids of its
+// rows and then in its order, among the slots of the part. Each row is one it may write, which `own` says, and an empty
+// reason when one of its id is there that is not of the part.
 fn merge_rows(
     whole: &Value,
     before: &Value,
     after: &Value,
     own: &dyn Fn(&Value) -> Result<(), String>,
-    ours: &dyn Fn(&Value) -> bool,
+    ours: Option<(&str, &Value)>,
 ) -> Result<(Value, Vec<Slot>), String> {
-    let read = before.items().clone();
-    let wrote = after.items().clone();
-    let (read_at, wrote_at) = (pointers(&read), pointers(&wrote));
-    let mut rows = whole.items().clone();
-    let mut touched: Vec<Slot> = Vec::new();
-    let at = |rows: &List, row: &Value| row.field("id").and_then(|id| rows.find_to_write(id.reveal()));
-    for row in read.iter() {
-        if holds(&wrote, row, &wrote_at) {
-            continue;
+    let (read, wrote) = (before.items(), after.items());
+    let mut merge = Merge { rows: whole.items().clone(), touched: Vec::new() };
+    let mut gone: Vec<(Slot, Value)> = Vec::new();
+    let mut came: Vec<(Slot, Value)> = Vec::new();
+    for (slot, was, now) in wrote.changes_from(read, usize::MAX).unwrap_or_default() {
+        if let Some(row) = &now {
+            own(row)?;
         }
-        if let Some(slot) = at(&rows, row) {
-            rows = rows.remove(slot);
-            touched.push(slot);
-        }
-    }
-    for row in wrote.iter() {
-        if holds(&read, row, &read_at) {
-            continue;
-        }
-        own(row)?;
-        if let Some(slot) = at(&rows, row) {
-            if !rows.row(slot).is_some_and(ours) {
-                return Err(String::new());
+        match (was, now) {
+            (Some(was), Some(now)) if id_of(&was) == id_of(&now) => merge.set(slot, now),
+            (was, now) => {
+                gone.extend(was.map(|row| (slot, row)));
+                came.extend(now.map(|row| (slot, row)));
             }
-            rows = rows.set(slot, row.clone());
-            touched.push(slot);
-        } else {
-            rows = rows.push(row.clone());
-            touched.push(rows.slot_at(rows.len() - 1).expect("the row just put in"));
         }
     }
-    Ok((Value::List(rows), touched))
+    let end = |rows: &List| rows.len().checked_sub(1).and_then(|last| rows.slot_at(last));
+    // The rows of a list made anew that the call read, each where it was.
+    let mut placed: Set<Slot> = Set::default();
+    if let Some(last) = end(read) {
+        let left: Map<RowKey, (Slot, &Value)> =
+            gone.iter().filter_map(|(slot, row)| Some((RowKey::of_row(row)?, (*slot, row)))).collect();
+        came.retain(|(slot, row)| {
+            let there = RowKey::of_row(row).filter(|_| *slot <= last).and_then(|key| left.get(&key));
+            let Some((at, _)) = there.filter(|(at, was)| id_of(was) == id_of(row) && placed.insert(*at)) else {
+                return true;
+            };
+            merge.set(*at, row.clone());
+            false
+        });
+    }
+    for (slot, _) in gone.iter().filter(|(slot, _)| !placed.contains(slot)) {
+        merge.remove(*slot);
+    }
+    // The last row the call read that is where it was: what is before it and was not read is of a list made anew too.
+    let stays = |slot: &Slot| {
+        read.row(*slot).zip(wrote.row(*slot)).is_some_and(|(was, now)| id_of(was).is_some() && id_of(was) == id_of(now))
+    };
+    let kept = (0..wrote.len()).rev().filter_map(|at| wrote.slot_at(at)).find(stays);
+    let anew = !placed.is_empty() || came.first().zip(kept).is_some_and(|((first, _), kept)| *first < kept);
+    for (_, row) in came {
+        let held = id_of(&row).and_then(|id| merge.rows.find_to_write(id)).and_then(|slot| merge.rows.row(slot));
+        if held.is_some_and(|held| !ours.is_some_and(|(by, key)| belongs(by, held, key))) {
+            return Err(String::new());
+        }
+        merge.push(row);
+    }
+    if let Some((by, key)) = ours.filter(|_| anew) {
+        merge.order(&merge.rows.holding(by, key), wrote);
+    }
+    Ok((Value::List(merge.rows), merge.touched))
 }
 
-/// The organisations a call outside any made: those it wrote that were not there before it.
-pub(crate) fn made(written: &[(usize, Value)], at: usize, before: &Value) -> Vec<Value> {
-    let there = before.items();
-    let mut fresh: Vec<Value> = Vec::new();
-    for (_, value) in written.iter().filter(|(name, _)| *name == at) {
-        for row in value.items().iter() {
-            if let Some(id) = row.field("id")
-                && there.find(id).is_none()
-                && !fresh.contains(id)
-            {
-                fresh.push(id.clone());
+// The whole of a collection, as what a call wrote is put back in it, with the slots it touched.
+struct Merge {
+    rows: List,
+    touched: Vec<Slot>,
+}
+
+impl Merge {
+    fn set(&mut self, slot: Slot, row: Value) {
+        if !is_same(&row, self.rows.row(slot)) {
+            self.rows = self.rows.set(slot, row);
+            self.touched.push(slot);
+        }
+    }
+
+    fn remove(&mut self, slot: Slot) {
+        self.rows = self.rows.remove(slot);
+        self.touched.push(slot);
+    }
+
+    fn push(&mut self, row: Value) {
+        self.rows = std::mem::take(&mut self.rows).pushed(row);
+        self.touched.push(self.rows.slot_at(self.rows.len() - 1).expect("the row just put in"));
+    }
+
+    // The rows of a part put in the order of the list written, among the slots the part has.
+    fn order(&mut self, part: &List, wrote: &List) {
+        for at in 0..part.len().max(wrote.len()) {
+            match (part.slot_at(at), wrote.get(at)) {
+                (Some(slot), Some(row)) => self.set(slot, row.clone()),
+                (Some(slot), None) => self.remove(slot),
+                (None, Some(row)) => self.push(row.clone()),
+                (None, None) => {}
             }
         }
     }
-    fresh
+}
+
+/// The organisations a call outside any made: each it wrote, as it read none.
+fn made(written: &[(usize, Value)], at: usize) -> Vec<Value> {
+    let rows = written.iter().filter(|(name, _)| *name == at).flat_map(|(_, value)| value.items().iter());
+    rows.filter_map(id_of).cloned().collect()
 }
 
 impl World {
@@ -233,8 +263,7 @@ impl World {
     // that person's memberships and not every organisation's.
     fn names_member(&self, members: &Value, org: &Value, person: &Value) -> bool {
         let Some(tenant) = self.tenant() else { return false };
-        let rows = members.items();
-        rows.rows_with("person", person).into_iter().filter_map(|slot| rows.row(slot)).any(|row| {
+        members.items().found("person", person).rows.iter().any(|row| {
             row.field(&tenant.field).unwrap_or(&Value::None) == org
                 && row.field("person").unwrap_or(&Value::None) == person
         })
@@ -291,8 +320,12 @@ impl World {
             Place::Inside(id) => Some(id.clone()),
             Place::Outside => {
                 let at = self.c.shared_at.get(tenant.collection.as_str()).copied();
-                let fresh = at.map(|at| made(written, at, &self.st.shared[at])).unwrap_or_default();
-                if fresh.len() == 1 { fresh.into_iter().next() } else { None }
+                at.and_then(|at| match (&self.touched[at], written.iter().find(|(name, _)| *name == at)) {
+                    (Some(Touched::Rows(slots)), Some((_, rows))) if slots.len() == 1 => {
+                        rows.items().row(slots[0]).and_then(id_of).cloned()
+                    }
+                    _ => None,
+                })
             }
             Place::Across => None,
         };
@@ -316,16 +349,9 @@ impl World {
         self.put_back_domain()?;
         let (Some(tenant), Some(place)) = (self.prog.tenant.clone(), self.st.place.clone()) else { return Ok(()) };
         let Some(mut writes) = self.writes.take() else { return Ok(()) };
-        let fresh = match place {
-            Place::Outside => self
-                .c
-                .shared_at
-                .get(tenant.collection.as_str())
-                .map(|at| made(&writes, *at, &self.st.shared[*at]))
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        };
         last_of_each(&mut writes);
+        let organisations = self.c.shared_at.get(tenant.collection.as_str()).filter(|_| place == Place::Outside);
+        let fresh = organisations.map(|at| made(&writes, *at)).unwrap_or_default();
         for (at, value) in &mut writes {
             let name = self.c.shared[*at].clone();
             let whole = &self.st.shared[*at];
@@ -753,5 +779,108 @@ impl World {
             self.clock_event("close", vec![id], after);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{belongs, merge_rows};
+    use skelpy_core::value::list::{List, Slot};
+    use skelpy_core::value::{Rec, Value};
+
+    fn number(n: usize) -> Value {
+        Value::Int(i64::try_from(n).expect("a number"))
+    }
+
+    fn row(id: usize, org: usize, n: usize) -> Value {
+        Value::Rec(Rec::sorted(vec![("id".into(), number(id)), ("n".into(), number(n)), ("org".into(), number(org))]))
+    }
+
+    // What a call wrote of the part it read: some rows changed, dropped, and made, and now and then the list made anew,
+    // each of its rows as it was or written again, fewer of them, or in another order.
+    fn written(read: &List, draw: &mut dyn FnMut(usize) -> usize, next: &mut usize) -> List {
+        let mut list = read.clone();
+        for _ in 0..draw(5) {
+            let at = draw(list.len().max(1));
+            list = match (draw(5), list.slot_at(at)) {
+                (0, Some(slot)) => list.remove(slot),
+                (1, Some(_)) => {
+                    let end = list.slot_at(list.len() - 1).expect("a row");
+                    list.remove(end)
+                }
+                (2 | 3, Some(slot)) => {
+                    let held = list.row(slot).and_then(|row| row.field("id")).cloned().expect("a row has an id");
+                    let Value::Int(id) = held else { unreachable!("an id is a number here") };
+                    list.set(slot, row(usize::try_from(id).expect("a number"), 1, draw(1000)))
+                }
+                _ => {
+                    *next += 1;
+                    list.push(row(*next, 1, 0))
+                }
+            };
+        }
+        match draw(8) {
+            0 => list.to_vec().into_iter().rev().collect(),
+            1 => list.iter().filter(|_| draw(3) > 0).cloned().collect(),
+            2 => list
+                .iter()
+                .map(|held| match held.field("id") {
+                    Some(Value::Int(id)) => row(usize::try_from(*id).expect("a number"), 1, 7),
+                    _ => unreachable!("an id is a number here"),
+                })
+                .collect(),
+            _ => list,
+        }
+    }
+
+    // A call reads what it wrote, in its order, and the rows of the others are what they were, in theirs; and the slots
+    // it touched are all of those that changed.
+    #[test]
+    fn what_a_call_wrote_of_a_part_is_what_the_part_holds_after_it() {
+        let mut state = 11_u64;
+        let mut draw = move |below: usize| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from((state >> 33) % below as u64).expect("a number")
+        };
+        let mut next = 0;
+        for size in [0, 3, 12, 60, 400] {
+            let mut whole: List = (0..size)
+                .map(|_| {
+                    next += 1;
+                    row(next, draw(3), 0)
+                })
+                .collect();
+            for step in 0..600 {
+                let read = whole.holding("org", &number(1));
+                let wrote = written(&read, &mut draw, &mut next);
+                let own =
+                    |row: &Value| if belongs("org", row, &number(1)) { Ok(()) } else { Err("not its own".into()) };
+                let part = |list: &List| Value::List(list.clone());
+                let (merged, touched) =
+                    merge_rows(&part(&whole), &part(&read), &part(&wrote), &own, Some(("org", &number(1))))
+                        .expect("the rows are its own");
+                let merged = merged.items().clone();
+                assert_eq!(merged.holding("org", &number(1)), wrote, "size {size}, step {step}");
+                for other in [0, 2] {
+                    assert_eq!(merged.holding("org", &number(other)), whole.holding("org", &number(other)));
+                }
+                let mut changed: Vec<Slot> = Vec::new();
+                for (slot, _, _) in merged.changes_from(&whole, usize::MAX).expect("no more than every one") {
+                    changed.push(slot);
+                }
+                assert!(changed.iter().all(|slot| touched.contains(slot)), "size {size}, step {step}");
+                whole = merged;
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_of_an_id_another_part_holds_is_refused() {
+        let whole: List = (0..30).map(|id| row(id, id % 2, 0)).collect();
+        let read = whole.holding("org", &number(1));
+        let wrote = read.push(row(4, 1, 0));
+        let part = |list: &List| Value::List(list.clone());
+        let merged = merge_rows(&part(&whole), &part(&read), &part(&wrote), &|_| Ok(()), Some(("org", &number(1))));
+        assert_eq!(merged.map(|_| ()), Err(String::new()));
     }
 }

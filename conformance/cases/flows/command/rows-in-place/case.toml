@@ -1,0 +1,9 @@
+about = "the rows of an organisation, and those of a domain, stay where they are when one is written again, and take the order the list is written in, whatever is between them of the others"
+
+[[step]]
+run = ["test", "teams.sky"]
+stdout = "teams.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["test", "lines.sky"]
+stdout = "lines.sky: ok\n1 test in 1 program\n"

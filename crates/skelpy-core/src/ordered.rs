@@ -1,18 +1,18 @@
 //! A map that keeps the order its keys were first given.
 
-use std::collections::HashMap;
+use crate::map::Map;
 
 /// A map that keeps the order its keys were first given, as JavaScript's `Map` does: what the checks say in that order
 /// is said the same in every build.
 #[derive(Clone, Debug)]
 pub struct Ordered<V> {
     entries: Vec<(String, V)>,
-    at: HashMap<String, usize>,
+    at: Map<String, usize>,
 }
 
 impl<V> Default for Ordered<V> {
     fn default() -> Self {
-        Ordered { entries: Vec::new(), at: HashMap::new() }
+        Ordered { entries: Vec::new(), at: Map::default() }
     }
 }
 

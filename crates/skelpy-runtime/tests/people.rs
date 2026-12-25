@@ -367,7 +367,12 @@ fn what_a_call_or_a_message_carries_of_a_value_kept_for_a_time_is_kept_no_longer
     world.advance(1).expect("the clock moves");
     world.advance(3 * DAY).expect("the clock moves");
     let anna = world.log()[0].caller.key();
+    // Nor does the server that runs hold them any longer: its events are those that one that opens the log reads.
+    let held = |world: &World| world.log().iter().map(event_value).collect::<Vec<Value>>();
+    let running = held(&world);
+    assert!(!format!("{running:?}").contains("Annabella") && !format!("{running:?}").contains("Brunello"));
     drop(world);
+    assert_eq!(running, held(&World::open(&prog, &path, Ids::Seeded(5)).expect("opened")));
     let keys = skelpy_runtime::log::keyfile::KeyFile::open(&path.join("keys")).expect("the keys");
     // What is left is the key of what the caller of `send` was given, which no field it writes keeps for a time.
     let left = keys.keys().subjects();

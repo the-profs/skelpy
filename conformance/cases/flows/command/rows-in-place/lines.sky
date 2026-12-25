@@ -1,0 +1,69 @@
+record Order {
+  id: Id
+  name: Text
+}
+
+record Line of Order {
+  id: Id
+  label: Text
+  n: Int
+}
+
+shared orders: List[Order] = []
+shared lines: List[Line] = []
+
+effect open(name: Text) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, name: name }
+  id
+}
+
+effect add(order: Id, label: Text) locks orders[order] {
+  allow anyone
+  let id = Id.new()
+  lines[id] <- Line { id: id, label: label, n: 0 }
+  id
+}
+
+pure turned(rows: List[Line]) -> List[Line] {
+  var out: List[Line] = []
+  for row in rows {
+    out = [row] + out
+  }
+  out
+}
+
+effect turn(order: Id) locks orders[order] {
+  allow anyone
+  lines <- turned(lines)
+}
+
+effect bump(order: Id, line: Id) locks orders[order] {
+  allow anyone
+  lines <- lines.filter(|l| l.id == line or l.n < 5)
+  lines[line].n <- 1
+}
+
+effect labels(order: Id) -> Text locks orders[order] {
+  allow anyone
+  fold(lines, "") { text, l in text + l.label }
+}
+
+test "the lines of an order keep the order it wrote them in" {
+  session anna
+  let one = open("one") as anna
+  let two = open("two") as anna
+  let a = add(one, "a") as anna
+  let x = add(two, "x") as anna
+  let b = add(one, "b") as anna
+  let y = add(two, "y") as anna
+  bump(one, a) as anna
+  let after_a_write = labels(one) as anna
+  expect after_a_write == "ab"
+  turn(one) as anna
+  let turned_round = labels(one) as anna
+  expect turned_round == "ba"
+  let others = labels(two) as anna
+  expect others == "xy"
+}

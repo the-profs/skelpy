@@ -59,8 +59,18 @@ impl RowKey {
             Value::Bytes(bytes) => hashed(12, bytes),
             Value::Bool(b) => hashed(4, &[u8::from(*b)]),
             Value::Tag(name) => hashed(5, name.as_bytes()),
+            Value::Some(held) => hashed(13, &RowKey::of(held.reveal())?.0.to_le_bytes()),
             _ => return None,
         }))
+    }
+
+    /// The key of what a field of a row holds: that of a value, and one of its own for an `Option` that is empty.
+    #[must_use]
+    pub fn of_field(value: &Value) -> Option<RowKey> {
+        match value.reveal() {
+            Value::None => Some(RowKey(hashed(14, &[]))),
+            held => RowKey::of(held),
+        }
     }
 
     /// The key a row answers to: its `id`, or itself.
@@ -200,7 +210,7 @@ struct Inner {
 // What a field of a row holds, as a key.
 fn field_key(row: &Value, field: &str) -> Option<RowKey> {
     match row {
-        Value::Rec(_) => RowKey::of(row.field(field)?.reveal()),
+        Value::Rec(_) => RowKey::of_field(row.field(field)?),
         _ => None,
     }
 }
@@ -208,6 +218,19 @@ fn field_key(row: &Value, field: &str) -> Option<RowKey> {
 /// A list of values.
 #[derive(Clone, Debug)]
 pub struct List(Arc<Inner>);
+
+/// A row that differs between two versions of a list: its slot, and what it was and is, none where it was not there.
+pub type Changed = (Slot, Option<Value>, Option<Value>);
+
+/// Rows of a list, in the slots they have there, among which is every one whose field holds a key.
+#[derive(Clone, Debug)]
+pub struct Found {
+    /// The rows.
+    pub rows: List,
+    /// Whether the field of each holds the same as that of the others: then it holds what was asked for in all, or in
+    /// none, whose key shares its hash.
+    pub alike: bool,
+}
 
 static EMPTY: LazyLock<List> = LazyLock::new(List::new);
 
@@ -309,42 +332,35 @@ impl List {
         )
     }
 
-    /// The rows whose field holds a key, with the rows whose field is not one key and any whose field shares its hash,
-    /// which a reader tests itself, in their order: through an index of the field, made the first time a long list is
-    /// asked and carried by each change.
+    /// The rows whose field holds a key, with those whose field is not one key and any whose field shares its hash, which
+    /// a reader tests itself: of a long list through an index of the field, made the first time it is asked and carried by
+    /// each change, so they are shared and not copied; and every row of a short one, or when it is not one key.
     #[must_use]
-    pub fn rows_with(&self, field: &str, key: &Value) -> Vec<Slot> {
-        let wanted = RowKey::of(key);
-        if self.len() < SMALL || wanted.is_none() {
-            return self
-                .0
-                .rows
-                .iter()
-                .filter(|(_, row)| {
-                    let held = field_key(row, field);
-                    held.is_none() || held == wanted
-                })
-                .map(|(number, _)| Slot(*number))
-                .collect();
-        }
-        let by = self.field_index(field);
-        let numbers = |key: Option<RowKey>| -> Vec<u64> {
-            by.get(&key).map(|under| under.rows.iter().map(|(number, _)| *number).collect()).unwrap_or_default()
+    pub fn found(&self, field: &str, key: &Value) -> Found {
+        let Some(wanted) = RowKey::of_field(key).filter(|_| self.len() >= SMALL) else {
+            return Found { rows: self.clone(), alike: false };
         };
-        let hit = numbers(wanted);
-        let loose = numbers(None);
-        // The two in the order of the rows, as their numbers are.
-        let mut all: Vec<u64> = Vec::with_capacity(hit.len() + loose.len());
-        let (mut a, mut b) = (hit.into_iter().peekable(), loose.into_iter().peekable());
-        loop {
-            match (a.peek(), b.peek()) {
-                (Some(x), Some(y)) if x <= y => all.extend(a.next()),
-                (Some(_) | None, Some(_)) => all.extend(b.next()),
-                (Some(_), None) => all.extend(a.next()),
-                (None, None) => break,
+        let by = self.field_index(field);
+        match (by.get(&Some(wanted)), by.get(&None)) {
+            (Some(hit), None) => Found { rows: List::of(hit.rows.clone(), None), alike: !hit.mixed },
+            (None, Some(loose)) => Found { rows: List::of(loose.rows.clone(), None), alike: false },
+            (None, None) => Found { rows: List::new(), alike: true },
+            // The two in the order of the rows, as their numbers are.
+            (Some(hit), Some(loose)) => {
+                let mut both: Vec<(u64, Value)> =
+                    hit.rows.iter().chain(loose.rows.iter()).map(|(number, row)| (*number, row.clone())).collect();
+                both.sort_by_key(|(number, _)| *number);
+                Found { rows: List::of(Tree::from_sorted(both), None), alike: false }
             }
         }
-        all.into_iter().map(Slot).collect()
+    }
+
+    /// How many rows `found` finds.
+    #[must_use]
+    pub fn many(&self, field: &str, key: &Value) -> usize {
+        let Some(wanted) = RowKey::of_field(key).filter(|_| self.len() >= SMALL) else { return self.len() };
+        let by = self.field_index(field);
+        [Some(wanted), None].iter().filter_map(|key| by.get(key)).map(|under| under.rows.len()).sum()
     }
 
     // The index of a field, made the first time the list is asked by it.
@@ -372,25 +388,37 @@ impl List {
         by
     }
 
-    /// The rows whose field holds a value, in their order, as a list of their own: of a long list, the rows its index
-    /// of the field keeps under the value, shared and not copied, so the rows of an organisation or of a domain cost
-    /// the finding of their key and not the rows there are; of a short one, each row tested.
+    /// The rows whose field holds a value, in their order and in the slots they have here, as a list of their own: of a
+    /// long list, the rows its index of the field keeps under the value, shared and not copied, so the rows of an
+    /// organisation or of a domain cost the finding of their key and not the rows there are; of a short one, each row
+    /// tested.
     #[must_use]
     pub fn holding(&self, field: &str, value: &Value) -> List {
         let holds = |row: &Value| row.field(field).unwrap_or(&Value::None) == value;
-        let Some(wanted) = RowKey::of(value).filter(|_| self.len() >= SMALL) else {
-            return self.iter().filter(|row| holds(row)).cloned().collect();
+        let tested = |rows: &Tree<u64, Value>| {
+            let held = rows.iter().filter(|(_, row)| holds(row)).map(|(number, row)| (*number, row.clone()));
+            List::of(Tree::from_sorted(held), None)
         };
+        let Some(wanted) = RowKey::of(value).filter(|_| self.len() >= SMALL) else { return tested(&self.0.rows) };
         let by = self.field_index(field);
         let Some(under) = by.get(&Some(wanted)) else { return List::new() };
         if under.mixed {
-            return under.rows.iter().map(|(_, row)| row).filter(|row| holds(row)).cloned().collect();
+            return tested(&under.rows);
         }
-        // Every row here holds what the first holds.
+        // Every row here holds what the first holds. An index of every row says where each of these is: a row it has under
+        // a key is read back, and one that is not here is none.
         match under.rows.nth(0) {
-            Some((_, first)) if holds(first) => List::of(under.rows.clone(), None),
+            Some((_, first)) if holds(first) => List::of(under.rows.clone(), self.0.index.get().cloned()),
             _ => List::new(),
         }
+    }
+
+    /// The rows that are not what they were in an earlier version of this list, by their slots, each as it was and as it
+    /// is, at the cost of what changed and not of the rows there are: none when there are more than `most`.
+    #[must_use]
+    pub fn changes_from(&self, earlier: &List, most: usize) -> Option<Vec<Changed>> {
+        let changed = self.0.rows.changes_from(&earlier.0.rows, most, |a, b| a == b)?;
+        Some(changed.into_iter().map(|(number, was, now)| (Slot(number), was, now)).collect())
     }
 
     /// The first rows, at most `most`, whose field holds a value, in their order: of a long list through its index of
@@ -407,10 +435,10 @@ impl List {
     }
 
     /// What the rows whose field holds a key are at, with the rows whose field is not one key: none until the list was
-    /// asked for them by `rows_with`, which makes the index the stamp is read from.
+    /// asked for them by `found`, which makes the index the stamp is read from.
     #[must_use]
     pub fn stamp(&self, field: &str, key: &Value) -> Option<Stamp> {
-        let wanted = RowKey::of(key)?;
+        let wanted = RowKey::of_field(key)?;
         let fields = self.0.fields.get()?.lock().unwrap_or_else(PoisonError::into_inner);
         let (_, index) = fields.iter().find(|(name, _)| **name == *field)?;
         let mark = |key: Option<RowKey>| index.marks.get(&key).copied().unwrap_or(index.made);
@@ -911,36 +939,47 @@ mod tests {
     #[test]
     fn the_rows_of_a_field_are_found_as_a_scan_finds_them_through_every_change() {
         let mut draw = numbers(7);
-        let made = |id: i64, org: Option<i64>| {
+        // A row holds a number in the field, the nothing of an `Option`, a list, which is no key, or has no such field.
+        let made = |id: i64, org: i64| {
+            let held = match org {
+                0..6 => Some(Value::Int(org)),
+                6 => Some(Value::None),
+                7 => Some(Value::List(vec![Value::Int(1)].into())),
+                _ => None,
+            };
             let mut fields = vec![("id".into(), Value::Int(id))];
-            if let Some(org) = org {
-                fields.push(("org".into(), Value::Int(org)));
-            }
+            fields.extend(held.map(|held| ("org".into(), held)));
             Value::Rec(Rec::sorted(fields))
         };
-        let mut list: List = (0..100).map(|n| made(n, Some(n % 5))).collect();
+        let mut list: List = (0..100).map(|n| made(n, n % 5)).collect();
         for step in 0..3_000 {
-            let org = Value::Int(i64::try_from(draw(6)).expect("a number"));
-            let found: Vec<usize> = list.rows_with("org", &org).into_iter().map(|slot| list.place(slot)).collect();
-            let scan: Vec<usize> = list
-                .iter()
-                .enumerate()
-                .filter(|(_, row)| row.field("org").is_none_or(|held| *held == org))
-                .map(|(at, _)| at)
-                .collect();
-            assert_eq!(found, scan, "step {step}");
+            // Now and then no row is one that every reader tests.
+            let kinds = if step / 500 % 2 == 0 { 7 } else { 9 };
+            let org = match draw(7) {
+                6 => Value::None,
+                org => Value::Int(i64::try_from(org).expect("a number")),
+            };
+            let found = list.found("org", &org);
+            let loose = |row: &Value| matches!(row.field("org"), None | Some(Value::List(_)));
+            let scan = list.iter().filter(|row| loose(row) || row.field("org") == Some(&org));
+            assert!(found.rows.iter().eq(scan), "step {step}");
+            assert_eq!(found.alike, !list.iter().any(loose), "step {step}");
+            // Each in the slot it has in the list.
+            let slot = |list: &List, at: usize| list.slot_at(at).and_then(|slot| list.row(slot).cloned());
+            for at in 0..found.rows.len() {
+                assert_eq!(slot(&found.rows, at), found.rows.slot_at(at).and_then(|slot| list.row(slot).cloned()));
+            }
             // The rows that hold the key, as a list of their own and the first of them, as a scan finds them.
-            let holding: Vec<Value> = list.iter().filter(|row| row.field("org") == Some(&org)).cloned().collect();
+            let holds = |row: &&Value| row.field("org").unwrap_or(&Value::None) == &org;
+            let holding: Vec<Value> = list.iter().filter(holds).cloned().collect();
             assert_eq!(list.holding("org", &org).to_vec(), holding, "step {step}");
             let first: Vec<Value> =
                 list.slots_holding("org", &org, 3).into_iter().filter_map(|slot| list.row(slot).cloned()).collect();
             assert_eq!(first, holding.iter().take(3).cloned().collect::<Vec<_>>(), "step {step}");
             let at = usize::try_from(draw(u64::try_from(list.len()).expect("a length"))).expect("a place");
             let slot = list.slot_at(at).expect("a slot");
-            let next = made(
-                i64::try_from(draw(1000)).expect("a number"),
-                (draw(7) > 0).then(|| i64::try_from(draw(6)).expect("a number")),
-            );
+            let next =
+                made(i64::try_from(draw(1000)).expect("a number"), i64::try_from(draw(kinds)).expect("a number"));
             list = match draw(3) {
                 0 => list.remove(slot),
                 1 => list.set(slot, next),

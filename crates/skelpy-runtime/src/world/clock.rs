@@ -536,6 +536,7 @@ impl World {
             return;
         }
         self.keys.expire(self.st.time);
+        self.let_go_of_ended();
         if self.holding || self.disk_failed.is_some() {
             return;
         }

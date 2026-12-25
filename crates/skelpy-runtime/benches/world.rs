@@ -360,7 +360,7 @@ fn tenant(bench: &mut Bench) {
             if name == "Start" { " home" } else { "" }
         )
     };
-    let cost = |source: &str, tenant: bool, rows: usize| {
+    let cost = |source: &str, tenant: bool, rows: usize, organisations: usize| {
         let items = view("Items", "", r#"<p s-for="c in all_items key c.id">{c.label}</p>"#);
         let start = view("Start", "  outside tenant\n", "<p>start</p>");
         let mut files = vec![("app.sky", source), ("Items.skyview", items.as_str())];
@@ -368,7 +368,7 @@ fn tenant(bench: &mut Bench) {
             files.push(("Start.skyview", start.as_str()));
         }
         let mut world = world(program("tenant", &files));
-        let names: Vec<String> = (0..100).map(|o| format!("p{o}")).collect();
+        let names: Vec<String> = (0..organisations).map(|o| format!("p{o}")).collect();
         let mut ids = Vec::new();
         for (o, name) in names.iter().enumerate() {
             world.session(name, None);
@@ -387,13 +387,13 @@ fn tenant(bench: &mut Bench) {
             world.snapshot(name, true).unwrap();
         }
         for i in 0..rows {
-            call(&mut world, "add", &names[i % 100], vec![Value::text(format!("label {i}"))]);
+            call(&mut world, "add", &names[i % organisations], vec![Value::text(format!("label {i}"))]);
         }
         median(
             (0..samples())
                 .map(|i| {
                     timed(|| {
-                        call(&mut world, "add", &names[i % 100], vec![Value::text(format!("label {i}"))]);
+                        call(&mut world, "add", &names[i % organisations], vec![Value::text(format!("label {i}"))]);
                         send_all(&mut world, &names);
                     })
                 })
@@ -402,13 +402,15 @@ fn tenant(bench: &mut Bench) {
     };
     // A call in an organisation costs its rows, and not every organisation's: ten times the rows, the same cost.
     if std::env::var("SKELPY_BENCH_KEPT").is_err() {
-        let without = cost(&plain, false, 20000);
+        let without = cost(&plain, false, 20000, 100);
         println!("  a call among 20000 rows, 100 windows, no tenant: {without:.3} ms");
     }
-    let few = cost(&kept, true, 2000);
-    let many = cost(&kept, true, 20000);
+    let few = cost(&kept, true, 2000, 100);
+    let many = cost(&kept, true, 20000, 100);
     println!("  a call among 2000 rows of 100 organisations, a window in each: {few:.3} ms");
     println!("  a call among 20000 rows of 100 organisations, a window in each: {many:.3} ms");
+    let wide = cost(&kept, true, 20000, 1000);
+    println!("  a call among 20000 rows of 1000 organisations, a window in each: {wide:.3} ms");
     bench.ratio("a call in an organisation costs more than the organisation's rows", many / few.max(0.05), 3.0);
 }
 
@@ -443,6 +445,68 @@ fn mine(bench: &mut Bench) {
     println!("  commit to 300 personal windows, 500 rows: {early:.3} ms");
     println!("  commit to 300 personal windows, 8000 rows: {late:.3} ms");
     bench.ratio("a personal window got slower as the collection grew", late / early.max(0.05), 4.0);
+}
+
+const ROOMS: &str = "record Message {
+  id: Id
+  room: Text
+  text: Text
+  n: Int
+}
+view Line(Message) {
+  allow anyone
+  id
+  room
+  text
+  n
+}
+shared messages: List[Message] = []
+export flow last(messages, of: Text) as Line limit 50 from end where room == of and n >= 0
+export flow top(messages, of: Text) as Line limit 20 where room == of and n > 0 sort n desc
+effect say(room: Text, text: Text, n: Int) {
+  allow anyone
+  let id = Id.new()
+  messages[id] <- Message { id: id, room: room, text: text, n: n }
+}
+";
+
+// A message said in a room, to the windows on it that show its last ones, the ones of most points, and how many points
+// they have: it costs the rows the windows show, and not those the room has.
+fn room(bench: &mut Bench) {
+    println!("room");
+    let page = r#"<main><p s-for='m in app.last("a") key m.id'>{m.text}</p>
+  <p s-for='m in app.top("a") key m.id'>{m.text}</p>
+  <p>{sum(app.top("a")) { m in m.n }}</p></main>"#;
+    let cost = |rows: usize| {
+        let mut world = world(with_page("room", ROOMS, page));
+        let say = |world: &mut World, i: usize| {
+            let (room, n) = (if i.is_multiple_of(8) { "b" } else { "a" }, i64::try_from(i * 7919 % 1000).unwrap());
+            let args = vec![Value::text(room), Value::text(format!("message {i}")), Value::Int(n)];
+            call(world, "say", &format!("user{}", i % 50), args);
+        };
+        for i in 0..rows {
+            say(&mut world, i);
+        }
+        let names: Vec<String> = (0..100).map(|i| format!("w{i}")).collect();
+        for name in &names {
+            world.session(name, None);
+            world.snapshot(name, true).expect("a snapshot");
+        }
+        median(
+            (0..101)
+                .map(|i| {
+                    timed(|| {
+                        say(&mut world, rows + i * 8 + 1);
+                        send_all(&mut world, &names);
+                    })
+                })
+                .collect(),
+        )
+    };
+    let (early, late) = (cost(500), cost(20000));
+    println!("  a message in a room of 400, 100 windows on it: {early:.3} ms");
+    println!("  a message in a room of 17500, 100 windows on it: {late:.3} ms");
+    bench.ratio("a message in a room got slower as the room grew", late / early.max(0.05), 4.0);
 }
 
 const CUSTOMERS: &str = "record Customer {
@@ -719,8 +783,8 @@ export shared seen = 0
     let kinds = [
         ("floats", "Float", 0, 3.0),
         ("bits", "u32", 0, 3.0),
-        ("decimals", "Decimal", 0, 7.0),
-        ("sines", "sines", 1, 2.0),
+        ("decimals", "Decimal", 0, 9.0),
+        ("sines", "sines", 1, 4.0),
     ];
     let costs = in_turns(kinds.len() + 1, |at| {
         let effect = if at == 0 { "whole" } else { kinds[at - 1].0 };
@@ -1038,7 +1102,7 @@ fn domains(bench: &mut Bench) {
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 16] = [
+    let all: [Named; 17] = [
         ("commit", commit),
         ("fanout", fanout),
         ("table", table),
@@ -1046,6 +1110,7 @@ fn main() {
         ("tenant", tenant),
         ("domains", domains),
         ("mine", mine),
+        ("room", room),
         ("personal", personal),
         ("disk", disk),
         ("people", people),

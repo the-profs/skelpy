@@ -2,12 +2,11 @@
 //! away, by its `id`, and applied to the rows as they are, each found by its `id`.
 
 use super::event::record;
-use crate::map::Map;
+use crate::map::{Map, Set};
 use crate::text;
 use crate::value::list::{List, Slot};
 use crate::value::{Text, Value};
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
 
 /// Whether a write is of rows.
 #[must_use]
@@ -140,7 +139,7 @@ fn by_id(rows: &[Value]) -> Option<Vec<(&Value, &Value)>> {
         }
         return Some(out);
     }
-    let mut seen: HashSet<String> = HashSet::with_capacity(rows.len());
+    let mut seen: Set<String> = Set::default();
     for row in rows {
         let id = written_id(row)?;
         if !seen.insert(id.key()) {
@@ -167,7 +166,7 @@ impl<'a> Matched<'a> {
         let pairs = if before.len() <= 16 {
             after.iter().map(|(id, _)| before.iter().position(|(seen, _)| seen == id)).collect()
         } else {
-            let at: HashMap<String, usize> = before.iter().enumerate().map(|(at, (id, _))| (id.key(), at)).collect();
+            let at: Map<String, usize> = before.iter().enumerate().map(|(at, (id, _))| (id.key(), at)).collect();
             after.iter().map(|(id, _)| at.get(&id.key()).copied()).collect()
         };
         Some(Matched { before, after, pairs })

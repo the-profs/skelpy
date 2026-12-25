@@ -26,8 +26,10 @@ pub(crate) enum Src {
     Const(u32),
     /// The row a loop of the function is at, by how deep the loop is among them.
     Row(u16),
-    /// A field of a place of the frame, or of the row a loop is at, by its place among the fields the code reads.
-    Field(u32),
+    /// A field of a place of the frame, by its place among the fields the code reads.
+    Of(u16, u32),
+    /// A field of the row a loop is at, by how deep the loop is, and the field as for a place.
+    OfRow(u16, u32),
 }
 
 /// What a value is asked to be.
@@ -108,6 +110,15 @@ pub(crate) enum Op {
     One { dst: u16, op: OneOp, src: Src },
     /// An operator of two values.
     Bin { dst: u16, op: Bin, a: Src, b: Src },
+    /// The same of two values in places of the frame, the first the operation's to take when `taken`. This, and the three
+    /// after it, are written last, in the place of the others (`direct`).
+    MathOf { dst: u16, op: Bin, a: u16, b: u16, taken: bool },
+    /// The same of a value in a place and a constant.
+    MathBy { dst: u16, op: Bin, a: u16, by: u32, taken: bool },
+    /// On at the place when the operator of two values in places does not hold.
+    UnlessOf { op: Bin, a: u16, b: u16, to: u32 },
+    /// The same of a value in a place and a constant.
+    UnlessBy { op: Bin, a: u16, by: u32, to: u32 },
     /// Stops with the text when the code does not run on the server.
     Server(u32),
     /// `declassify` of a value, worked out at the site, of at least so many rows.
@@ -231,13 +242,6 @@ pub(crate) enum Op {
 /// No field to order by.
 pub(crate) const NO_FIELD: u32 = u32::MAX;
 
-/// A field the code reads somewhere: its name, and the value it is read of when that is a place of the frame or the row
-/// of a loop. Each place in the code that reads one has its own, so the machine keeps where it found it there.
-pub(crate) struct FieldCode {
-    pub(crate) of: Src,
-    pub(crate) name: u32,
-}
-
 /// A function: its operations, and how many places its frame has, the first its parameters.
 pub(crate) struct Func {
     pub(crate) ops: Vec<Op>,
@@ -335,7 +339,9 @@ pub struct Code {
     // The kinds of record whose rows may hold others of their kind, and the tags that may hold others of their enum;
     // none when they are not known, and any may.
     nests: Option<HashSet<String>>,
-    pub(crate) fields: Vec<FieldCode>,
+    // The name of each field the code reads somewhere. Each place in the code that reads one has its own, so the machine
+    // keeps where it found it there.
+    pub(crate) fields: Vec<u32>,
     pub(crate) interps: Vec<Vec<Piece>>,
     pub(crate) phrases: Vec<PhraseCode>,
     pub(crate) relations: Vec<RelationCode>,

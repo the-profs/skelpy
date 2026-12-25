@@ -4,7 +4,9 @@
 
 use super::World;
 use super::checkpoint::{Base, note_runs};
+use super::reach::Reached;
 use super::scope::Mode;
+use super::tenant::kept;
 use crate::log::keyfile::Held as KeysHeld;
 use crate::log::keys::{Keys, Sealed, open_value};
 use crate::log::lost;
@@ -514,31 +516,31 @@ impl World {
         Ok(made)
     }
 
-    /// The names of the state the events after a place in the log wrote or cleared, in the order each was first changed.
-    /// None when the events in memory do not reach back to the place, as for a world opened from a checkpoint after it,
-    /// or when one of them forgot someone before this process opened the log: an event does not say what a forget
-    /// cleared.
-    pub(crate) fn written_since(&self, seq: i64) -> Option<Vec<Arc<str>>> {
+    /// The names of the state the events after a place in the log wrote or cleared, in the order each was first changed,
+    /// and the windows each reaches. None when the events in memory do not reach back to the place, as for a world opened
+    /// from a checkpoint after it, or when one of them forgot someone before this process opened the log: an event does
+    /// not say what a forget cleared.
+    pub(crate) fn written_since(&self, seq: i64) -> Option<Reached> {
         if self.base.as_ref().is_some_and(|base| seq < base.seq) {
             return None;
         }
         // The log is in the order of its numbers, so the events after the place are found by halving, not read whole.
         let from = self.st.log.partition_point(|event| event.seq <= seq);
-        let mut names: Vec<Arc<str>> = Vec::new();
-        let mut add = |name: &Arc<str>| {
-            if !names.contains(name) {
-                names.push(name.clone());
-            }
-        };
+        let mut reached = Reached::default();
         for event in &self.st.log[from..] {
+            let inside = self.prog.tenant.as_ref().zip(self.surf.inside.of(event.seq));
             if let Value::Rec(writes) = &event.writes {
-                writes.iter().for_each(|(name, _)| add(name));
+                for (name, _) in writes.iter() {
+                    // What a call inside an organisation wrote of a collection kept apart is rows of that organisation.
+                    let of = inside.filter(|(tenant, _)| kept(tenant, name)).map(|(_, organisation)| organisation);
+                    reached.wrote(name, of);
+                }
             }
             if !forgotten_by(event).is_empty() {
-                self.cleared_by(event.seq)?.iter().for_each(&mut add);
+                self.cleared_by(event.seq)?.iter().for_each(|name| reached.wrote(name, None));
             }
         }
-        Some(names)
+        Some(reached.settled())
     }
 
     // What an event let out by `declassify`, kept by its collection and what it added up, so a total after a restart still differs

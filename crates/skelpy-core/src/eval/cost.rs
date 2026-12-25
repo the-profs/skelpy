@@ -47,6 +47,10 @@ fn weight(op: &Op, code: &Code) -> u64 {
         | Op::BindHeld { .. }
         | Op::UnlessBin { .. }
         | Op::Bin { .. }
+        | Op::MathOf { .. }
+        | Op::MathBy { .. }
+        | Op::UnlessOf { .. }
+        | Op::UnlessBy { .. }
         | Op::One { .. }
         | Op::FieldOf { .. }
         | Op::FieldOr { .. }

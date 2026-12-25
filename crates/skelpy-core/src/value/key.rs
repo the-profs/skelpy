@@ -43,8 +43,25 @@ impl Key {
         Key::is(&value).then_some(Key(value))
     }
 
-    // Whether a value is one a key is, or holds.
-    fn is(value: &Value) -> bool {
+    /// What a map or a set has at the key a value is.
+    #[must_use]
+    pub fn find<'m, V: Clone>(held: &'m Tree<Key, V>, at: &Value) -> Option<&'m V> {
+        held.find(|key| key.order(at))
+    }
+
+    // The order of the key and a value that is one.
+    #[inline]
+    fn order(&self, at: &Value) -> Ordering {
+        // The keys of most maps, which a search compares many of.
+        if let (Value::Int(x), Value::Int(y)) = (&self.0, at) {
+            return x.cmp(y);
+        }
+        compare(&self.0, at)
+    }
+
+    /// Whether a value is one a key is, or holds.
+    #[must_use]
+    pub fn is(value: &Value) -> bool {
         match value {
             Value::Tuple(items) => items.iter().all(Key::is),
             Value::Held(held) => held.values().iter().all(Key::is),
@@ -107,11 +124,7 @@ impl PartialOrd for Key {
 impl Ord for Key {
     #[inline]
     fn cmp(&self, other: &Key) -> Ordering {
-        // The keys of most maps, which a search compares many of.
-        if let (Value::Int(x), Value::Int(y)) = (&self.0, &other.0) {
-            return x.cmp(y);
-        }
-        compare(&self.0, &other.0)
+        self.order(&other.0)
     }
 }
 

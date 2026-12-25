@@ -4,6 +4,7 @@
 //! window reads is worked out from its names, an environment: the shared state, and what the window keeps.
 
 use super::compile::Compiled;
+use super::rows::{Among, Kept, paged, rows_of, sorted_upto};
 use super::tenant::kept;
 use skelpy_core::bounds::READ_STEPS;
 use skelpy_core::check::draws::{Around, Draw, Draws};
@@ -16,8 +17,7 @@ use skelpy_core::eval::code::Code;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{Global, Hooks, Names, Stop};
 use skelpy_core::map::{Map, Set};
-use skelpy_core::syntax::ast::{self, Expr, ExprKind};
-use skelpy_core::value::order::{SortKey, sort_key};
+use skelpy_core::syntax::ast::{self, Aggregate, Expr, ExprKind};
 use skelpy_core::value::personal::holds_personal;
 use skelpy_core::value::{Personal, Rec, Text, Value};
 use skelpy_core::wire::rows_name;
@@ -97,8 +97,10 @@ pub(crate) struct Condition {
     pub(crate) func: usize,
     /// The fields the condition reads of the row, in the order of its parameters.
     pub(crate) fields: Vec<Arc<str>>,
-    /// How the rows that may meet it are found without reading the others.
-    pub(crate) plan: Option<Plan>,
+    /// How the rows that may meet it are found without reading the others, each on its own.
+    pub(crate) plans: Vec<Plan>,
+    /// Whether it is its one plan and nothing besides.
+    pub(crate) alone: bool,
 }
 
 /// How a condition that holds `field == something` finds its rows through the index of the field: `probe` is what the
@@ -110,10 +112,13 @@ pub(crate) struct Plan {
     pub(crate) probe: usize,
 }
 
-// The plan of a condition: its first part that is a field of the row equal to what reads no field of the row.
-fn plan_of(code: &mut Code, condition: &Expr, row_fields: &[Arc<str>]) -> Option<Plan> {
+// The plans of a condition, each a part of it that is a field of the row equal to what reads no field of the row; and
+// whether it has no other part.
+fn plans_of(code: &mut Code, condition: &Expr, row_fields: &[Arc<str>]) -> (Vec<Plan>, bool) {
     let of_row = |name: &str| row_fields.iter().any(|field| **field == *name);
-    for part in skelpy_core::check::walk::conjuncts(condition) {
+    let parts = skelpy_core::check::walk::conjuncts(condition);
+    let mut plans = Vec::new();
+    for part in &parts {
         let ExprKind::Binop { op, a, b } = &part.kind else { continue };
         if op != "==" {
             continue;
@@ -123,10 +128,12 @@ fn plan_of(code: &mut Code, condition: &Expr, row_fields: &[Arc<str>]) -> Option
             if !of_row(field) || free_names(right, &BTreeSet::new()).iter().any(|name| of_row(name)) {
                 continue;
             }
-            return Some(Plan { field: field.as_str().into(), probe: code.add(right, &[]) });
+            plans.push(Plan { field: field.as_str().into(), probe: code.add(right, &[]) });
+            break;
         }
     }
-    None
+    let alone = parts.len() == 1 && plans.len() == 1;
+    (plans, alone)
 }
 
 /// A flow, as windows read it.
@@ -195,6 +202,8 @@ pub(crate) struct TotalCode {
     pub(crate) func: usize,
     /// The names it reads besides the rows, itself and by the pures it calls.
     pub(crate) reads: Vec<String>,
+    /// Whether it adds up what each row gives, as a sum and a count do, and a mean does not.
+    pub(crate) adds: bool,
 }
 
 /// A name a screen keeps for its window, a `local` or a `presence`, and its start, over the window's names.
@@ -316,8 +325,8 @@ fn flow_code(prog: &Program, code: &mut Code, decl: &ast::Flow) -> FlowCode {
             .collect();
         let names: Vec<&str> = read.iter().map(|field| &**field).collect();
         let func = code.add(&condition, &names);
-        let plan = plan_of(code, &condition, &read);
-        Some(Condition { func, fields: read, plan })
+        let (plans, alone) = plans_of(code, &condition, &read);
+        Some(Condition { func, fields: read, plans, alone })
     };
     let conditions = [compile(code, false), compile(code, true)];
     let mut names: Vec<String> = Vec::new();
@@ -517,6 +526,7 @@ fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &
             args: args.iter().map(|arg| code.add(arg, &[])).collect(),
             func: code.add(&total.expr, &[]),
             reads: own.chain(by_pures).collect(),
+            adds: matches!(&total.expr.kind, ExprKind::Map { agg: Some(Aggregate::Sum | Aggregate::Count), .. }),
         });
     }
     // The shared names the conditions of a screen's flows read, and the rows of a relation its views show a field to.
@@ -618,23 +628,44 @@ pub(crate) fn given(r: &mut Reader, draws: &[DrawCode], at: usize, env: &Env) ->
     Ok(out)
 }
 
+/// What the windows are worked out with, kept from one to the next.
+#[derive(Default)]
+pub(crate) struct Working {
+    machine: Machine,
+    kept: Kept,
+}
+
+impl Working {
+    /// None of the rows it was given is kept, as when a person in them is forgotten.
+    pub(crate) fn let_go_of_rows(&mut self) {
+        self.kept = Kept::default();
+    }
+}
+
 /// What works out what a window reads: a machine, the program with its code, and the steps left of those that one thing
 /// it reads takes, every row of a flow or a total together.
 pub(crate) struct Reader<'r> {
     machine: &'r mut Machine,
+    pub(crate) kept: &'r mut Kept,
     pub(crate) prog: &'r Program,
     pub(crate) c: &'r Compiled,
     left: u64,
 }
 
 impl<'r> Reader<'r> {
-    pub(crate) fn new(machine: &'r mut Machine, prog: &'r Program, c: &'r Compiled) -> Reader<'r> {
-        Reader { machine, prog, c, left: READ_STEPS }
+    pub(crate) fn new(working: &'r mut Working, prog: &'r Program, c: &'r Compiled) -> Reader<'r> {
+        let Working { machine, kept } = working;
+        Reader { machine, kept, prog, c, left: READ_STEPS }
     }
 
     /// Goes on to another thing the window reads, which has steps of its own.
     pub(crate) fn next(&mut self) {
         self.left = READ_STEPS;
+    }
+
+    /// The steps taken since it went on to this thing.
+    pub(crate) fn taken(&self) -> u64 {
+        READ_STEPS - self.left
     }
 
     /// Runs a function of the window's code.
@@ -649,29 +680,21 @@ pub(crate) fn flow_changed(flow: &FlowCode, changed: &[Arc<str>]) -> bool {
     flow.sources.iter().any(|name| changed.contains(name))
 }
 
-/// The rows of a flow a window may see, in the collection's order.
-pub(crate) fn rows_of(
+/// Of these rows of a flow's collection, those a window may see.
+pub(crate) fn seen_of<'v>(
     r: &mut Reader,
     flow: &FlowCode,
     env: &Env,
     over: &[(Arc<str>, Value)],
+    rows: impl Iterator<Item = &'v Value>,
 ) -> Result<Vec<Value>, Stop> {
     let (prog, c) = (r.prog, r.c);
-    let rows = match env.get(c, &flow.decl.collection) {
-        Some(Value::List(rows)) => rows.clone(),
-        _ => return Ok(Vec::new()),
-    };
     let Some(condition) = &flow.conditions[usize::from(outside(prog, c, env))] else {
-        return Ok(rows.iter().cloned().collect());
+        return Ok(rows.cloned().collect());
     };
     let names = Scope { c, env, over };
-    let planned = planned(r, condition, &rows, &names);
-    let pool: Vec<&Value> = match &planned {
-        Some(found) => found.iter().collect(),
-        None => rows.iter().collect(),
-    };
     let mut out = Vec::new();
-    for row in pool {
+    for row in rows {
         if meets(r, condition, row, &names)? {
             out.push(row.clone());
         }
@@ -679,8 +702,8 @@ pub(crate) fn rows_of(
     Ok(out)
 }
 
-// Whether a row meets a condition: the row sets its fields, and what it does not have is read as the window reads it.
-fn meets(r: &mut Reader, condition: &Condition, row: &Value, names: &Scope) -> Result<bool, Stop> {
+/// Whether a row meets a condition: the row sets its fields, and what it does not have is read as the window reads it.
+pub(crate) fn meets(r: &mut Reader, condition: &Condition, row: &Value, names: &Scope) -> Result<bool, Stop> {
     let args: Vec<Value> = condition
         .fields
         .iter()
@@ -690,70 +713,6 @@ fn meets(r: &mut Reader, condition: &Condition, row: &Value, names: &Scope) -> R
         })
         .collect();
     Ok(r.run(condition.func, args, names)?.is_truthy())
-}
-
-/// How many rows of the order a page reads at least, as a window's rows are looked for among a long collection.
-const PAGE: usize = 64;
-
-/// The window of a long collection that a plan does not find, read in the flow's order page by page until it holds
-/// the window, so a window costs the rows before its end and not every row: its rows and where it starts. None when the
-/// collection is short, the condition has a plan, or the window is the last rows of a condition, whose count is every
-/// row's.
-fn paged(
-    r: &mut Reader,
-    flow: &FlowCode,
-    env: &Env,
-    over: &[(Arc<str>, Value)],
-    offset: Option<i64>,
-    take: usize,
-) -> Result<Option<(Vec<Value>, i64)>, Stop> {
-    let (prog, c) = (r.prog, r.c);
-    let Some(Value::List(rows)) = env.get(c, &flow.decl.collection) else { return Ok(None) };
-    if rows.len() < INDEXED {
-        return Ok(None);
-    }
-    let condition = flow.conditions[usize::from(outside(prog, c, env))].as_ref();
-    if condition.is_some_and(|condition| condition.plan.is_some())
-        || (condition.is_some() && offset.is_none() && flow.decl.from_end)
-    {
-        return Ok(None);
-    }
-    let page = |from: usize, count: usize| -> Vec<Value> {
-        let slots = match &flow.decl.sort {
-            Some(sort) => rows.in_order(&sort.name, &flow.tags, flow.decl.desc, from, count),
-            None => (from..from.saturating_add(count).min(rows.len())).filter_map(|at| rows.slot_at(at)).collect(),
-        };
-        slots.into_iter().filter_map(|slot| rows.row(slot).cloned()).collect()
-    };
-    let at = offset.map_or(0, |at| usize::try_from(at.max(0)).unwrap_or(usize::MAX));
-    let Some(condition) = condition else {
-        // Every row is in the window: where it starts is known from how many there are.
-        let total = rows.len();
-        let last = total.saturating_sub(take);
-        let start = match offset {
-            None if flow.decl.from_end => last,
-            None => 0,
-            Some(_) => at.min(last),
-        };
-        return Ok(Some((page(start, take), i64::try_from(start).unwrap_or(i64::MAX))));
-    };
-    let need = at.saturating_add(take);
-    let names = Scope { c, env, over };
-    let mut met: Vec<Value> = Vec::new();
-    let mut from = 0;
-    while met.len() < need && from < rows.len() {
-        let count = (need - met.len()).max(PAGE);
-        for row in page(from, count) {
-            if met.len() < need && meets(r, condition, &row, &names)? {
-                met.push(row);
-            }
-        }
-        from += count;
-    }
-    // Fewer rows met it than the window ends at: they are all of them, and the window is their last.
-    let start = if met.len() < need { at.min(met.len().saturating_sub(take)) } else { at };
-    let shown = met.into_iter().skip(start).take(take).collect();
-    Ok(Some((shown, i64::try_from(start).unwrap_or(i64::MAX))))
 }
 
 /// Whether a window's names are those of a screen outside any organisation: its `tenant` is none.
@@ -775,7 +734,7 @@ pub(crate) enum Print {
     Id([u8; 16]),
 }
 
-fn print(value: Option<&Value>) -> Option<Print> {
+pub(crate) fn print(value: Option<&Value>) -> Option<Print> {
     Some(match value {
         None => Print::Missing,
         Some(Value::None) => Print::None,
@@ -834,39 +793,6 @@ pub(crate) fn window_key(
     Some(WindowKey { flow: at, offset, outside: outside(prog, c, env), inputs })
 }
 
-/// Below this many rows a pass over the list is cheaper than its index.
-const INDEXED: usize = 64;
-
-/// The rows a condition's plan finds among a collection's, in the collection's order, or none when every row must be
-/// read: a short collection, a condition without a plan, or a probe that stops or is no key.
-pub(crate) fn planned(
-    r: &mut Reader,
-    condition: &Condition,
-    rows: &skelpy_core::value::list::List,
-    names: &Scope,
-) -> Option<Vec<Value>> {
-    let plan = condition.plan.as_ref().filter(|_| rows.len() >= INDEXED)?;
-    let probe = r.run(plan.probe, Vec::new(), names).ok()?;
-    skelpy_core::value::list::RowKey::of(probe.reveal())?;
-    Some(rows.rows_with(&plan.field, probe.reveal()).into_iter().filter_map(|slot| rows.row(slot).cloned()).collect())
-}
-
-/// What the rows a flow's plan finds for a window are at, which stays while none of them comes, leaves, or is written:
-/// none when it has no plan, or its collection was not yet asked for them.
-pub(crate) fn plan_stamp(
-    r: &mut Reader,
-    flow: &FlowCode,
-    env: &Env,
-    over: &[(Arc<str>, Value)],
-) -> Option<skelpy_core::value::list::Stamp> {
-    let (prog, c) = (r.prog, r.c);
-    let Some(Value::List(rows)) = env.get(c, &flow.decl.collection) else { return None };
-    let condition = flow.conditions[usize::from(outside(prog, c, env))].as_ref()?;
-    let plan = condition.plan.as_ref().filter(|_| rows.len() >= INDEXED)?;
-    let probe = r.run(plan.probe, Vec::new(), &Scope { c, env, over }).ok()?;
-    rows.stamp(&plan.field, probe.reveal())
-}
-
 /// A window of a flow: its rows, sorted, from the row it scrolled to, at most its limit, each as its view shows it;
 /// and the row it starts at. `offset` is the first row a window scrolled to, or none for one that did not: it shows the
 /// first rows, or the last for a flow `from end`, and goes on showing the last as rows come. A row its view showed
@@ -877,6 +803,7 @@ pub(crate) fn window(
     env: &Env,
     over: &[(Arc<str>, Value)],
     offset: Option<i64>,
+    among: &Among,
     mut shown: Option<&mut Shown>,
 ) -> Result<(Value, i64, bool), Stop> {
     let (prog, c) = (r.prog, r.c);
@@ -894,11 +821,11 @@ pub(crate) fn window(
     };
     // The rows its limit says, which the checker holds to what a window holds at once.
     let take = flow.decl.rows().clamp(0, skelpy_core::bounds::FLOW_ROWS_MOST);
-    if let Some((rows, start)) = paged(r, flow, env, over, offset, usize::try_from(take).unwrap_or(0))? {
+    if let Some((rows, start)) = paged(r, flow, env, over, offset, usize::try_from(take).unwrap_or(0), among)? {
         let rows: Vec<Value> = rows.iter().map(&mut show).collect();
         return Ok((Value::List(rows.into()), start, personal));
     }
-    let rows = rows_of(r, flow, env, over)?;
+    let rows = rows_of(r, flow, env, over, among)?;
     let total = i64::try_from(rows.len()).unwrap_or(i64::MAX);
     let last = (total - take).max(0);
     let start = match offset {
@@ -958,55 +885,6 @@ impl Shown {
         self.now.insert(at, (rec.clone(), shown.clone(), personal));
         (shown, personal)
     }
-}
-
-/// The places of the first `upto` rows in the flow's order: each row's key worked out once, and only the rows that
-/// come first put in order. The order is stable: rows of the same value keep the collection's order, which way it goes.
-fn sorted_upto(rows: &[Value], sort: &str, tags: &[String], desc: bool, upto: usize) -> Vec<usize> {
-    let mut keyed: Vec<(SortKey, usize)> =
-        rows.iter().enumerate().map(|(at, row)| (sort_key(row.field(sort), tags), at)).collect();
-    let order = |a: &(SortKey, usize), b: &(SortKey, usize)| {
-        let by = if desc { b.0.cmp(&a.0) } else { a.0.cmp(&b.0) };
-        by.then(a.1.cmp(&b.1))
-    };
-    if upto == 0 {
-        return Vec::new();
-    }
-    if upto < keyed.len() {
-        keyed.select_nth_unstable_by(upto - 1, order);
-        keyed.truncate(upto);
-    }
-    keyed.sort_unstable_by(order);
-    keyed.into_iter().map(|(_, at)| at).collect()
-}
-
-/// A total of a flow for a window: its expression over every row of the flow the window may see, each as the view shows
-/// it; over none for a guest's of a flow it is sent none of.
-pub(crate) fn total(
-    r: &mut Reader,
-    total: &TotalCode,
-    env: &Env,
-    over: &[(Arc<str>, Value)],
-    none: bool,
-) -> Result<Value, Stop> {
-    let (prog, c) = (r.prog, r.c);
-    let flow = &c.window.flows[total.flow];
-    let view = prog.view(&flow.decl.view);
-    let mut given: Vec<(Arc<str>, Value)> = Vec::with_capacity(total.args.len() + over.len());
-    for (param, arg) in flow.decl.params.iter().zip(&total.args) {
-        given.push((param.name.as_str().into(), r.run(*arg, Vec::new(), &Scope { c, env, over })?));
-    }
-    given.extend_from_slice(over);
-    let found = if none { Vec::new() } else { rows_of(r, flow, env, &given)? };
-    // The checker held the total to fields the view shows each window, so a row is read as it is, unless the view reads a
-    // field from a replica, or shows one to some, an `Option`, which only the view's row holds.
-    let rows: Vec<Value> = if view.is_some_and(|view| !view.lookups.is_empty() || !view.owned.is_empty()) {
-        found.iter().map(|row| project(prog, c, flow, row, env)).collect()
-    } else {
-        found
-    };
-    let names = Scope { c, env, over: &[(flow.name.clone(), Value::List(rows.into()))] };
-    r.run(total.func, Vec::new(), &names)
 }
 
 fn option_of(value: &Value) -> Value {
@@ -1091,8 +969,7 @@ fn tied_to(prog: &Program, c: &Compiled, name: &str, id: Option<&Value>, env: &E
     let Some(Value::List(rows)) = env.get(c, &relation.collection) else { return Vec::new() };
     let Some(row) = id.map(Value::reveal) else { return Vec::new() };
     let mut out = Vec::new();
-    for slot in rows.rows_with(&relation.by, row) {
-        let Some(tie) = rows.row(slot) else { continue };
+    for tie in rows.found(&relation.by, row).rows.iter() {
         let by = tie.field(&relation.by).map(Value::reveal);
         let person = tie.field("person").map(Value::reveal);
         if let (Some(by), Some(person)) = (by, person)

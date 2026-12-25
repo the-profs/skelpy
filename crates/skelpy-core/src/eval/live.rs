@@ -3,7 +3,7 @@
 //! and not on what the program wrote: a place is live where some way on from there reads what it holds, and a read after
 //! which it is not live on any of them takes it.
 
-use super::code::{Code, FieldCode, Op, Piece, Src};
+use super::code::{Code, Op, Piece, Src};
 
 // What an operation does with the places of the frame, and where it goes on.
 struct Does<'o> {
@@ -141,6 +141,9 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         Op::Jump(to) | Op::Loop { top: to, .. } => none().or(*to, On::Both).ends(),
         Op::Return(src) | Op::Gave(src) => Does::of([Some(src), None]).ends(),
         Op::Fail(_) | Op::End => none().ends(),
+        Op::MathOf { .. } | Op::MathBy { .. } | Op::UnlessOf { .. } | Op::UnlessBy { .. } => {
+            unreachable!("written once the reads of the others are settled")
+        }
     }
 }
 
@@ -180,11 +183,10 @@ impl Places {
 }
 
 // The place of the frame an operand reads, itself or a field of what is there.
-fn slot_of(src: Src, fields: &[FieldCode]) -> Option<u16> {
+fn slot_of(src: Src) -> Option<u16> {
     match src {
-        Src::Slot(slot) | Src::Take(slot) => Some(slot),
-        Src::Field(field) => slot_of(fields[field as usize].of, fields),
-        Src::Const(_) | Src::Row(_) => None,
+        Src::Slot(slot) | Src::Take(slot) | Src::Of(slot, _) => Some(slot),
+        Src::Const(_) | Src::Row(_) | Src::OfRow(..) => None,
     }
 }
 
@@ -274,7 +276,7 @@ pub(super) fn settle(code: &Code, ops: &mut [Op], slots: u16, binds: &[u16]) {
                     Op::Interp { at, .. } => code.interps[*at as usize]
                         .iter()
                         .filter_map(|piece| match piece {
-                            Piece::Hole(src) => slot_of(*src, &code.fields),
+                            Piece::Hole(src) => slot_of(*src),
                             Piece::Lit(_) => None,
                         })
                         .collect(),
@@ -290,7 +292,7 @@ pub(super) fn settle(code: &Code, ops: &mut [Op], slots: u16, binds: &[u16]) {
                 } else if let Some((dst, _)) = does.writes {
                     live.take(dst);
                 }
-                let read = does.reads.each_ref().map(|src| src.as_deref().and_then(|src| slot_of(*src, &code.fields)));
+                let read = does.reads.each_ref().map(|src| src.as_deref().and_then(|src| slot_of(*src)));
                 let (first, n) = does.all;
                 if settled {
                     for src in does.reads.iter_mut().flatten() {

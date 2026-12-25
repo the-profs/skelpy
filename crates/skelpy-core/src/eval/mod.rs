@@ -8,9 +8,12 @@ mod build;
 pub mod code;
 mod cost;
 mod data;
+mod direct;
 mod library;
 mod live;
 pub mod machine;
+mod read;
+mod rest;
 
 pub(crate) use build::{places, places_of};
 

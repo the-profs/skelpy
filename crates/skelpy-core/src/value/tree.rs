@@ -4,7 +4,8 @@
 //! under it, so the entry at a place is found as fast as one by its key.
 
 use std::borrow::Borrow;
-use std::sync::Arc;
+use std::cmp::Ordering;
+use triomphe::Arc;
 
 /// The most entries a node holds; a node that would hold more is split in two.
 const B: usize = 32;
@@ -12,8 +13,8 @@ const B: usize = 32;
 #[derive(Clone, Debug)]
 enum Node<K, V> {
     Leaf { keys: Vec<K>, values: Vec<V> },
-    // Each child with the least key under it and how many entries are under it.
-    Branch { children: Vec<Arc<Node<K, V>>>, mins: Vec<K>, counts: Vec<usize> },
+    // Each child with the least key under it and how many entries are under it and those before it.
+    Branch { children: Vec<Arc<Node<K, V>>>, mins: Vec<K>, ends: Vec<usize> },
 }
 
 /// A persistent sorted map.
@@ -33,7 +34,7 @@ impl<K, V> Node<K, V> {
     fn count(&self) -> usize {
         match self {
             Node::Leaf { keys, .. } => keys.len(),
-            Node::Branch { counts, .. } => counts.iter().sum(),
+            Node::Branch { ends, .. } => ends.last().copied().unwrap_or_default(),
         }
     }
 
@@ -61,30 +62,38 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
     where
         K: Borrow<Q>,
     {
-        mins.partition_point(|min| min.borrow() <= key).saturating_sub(1)
-    }
-
-    fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
-    where
-        K: Borrow<Q>,
-    {
-        match self {
-            Node::Leaf { keys, values } => keys.binary_search_by(|k| k.borrow().cmp(key)).ok().map(|at| &values[at]),
-            Node::Branch { children, mins, .. } => children[Self::child_of(mins, key)].get(key),
+        // A list grows at its end, which is looked at first.
+        match mins.last() {
+            Some(last) if last.borrow() <= key => mins.len() - 1,
+            _ => mins.partition_point(|min| min.borrow() <= key).saturating_sub(1),
         }
     }
 
-    fn nth(&self, mut at: usize) -> Option<(&K, &V)> {
+    // The value of the key that stands as equal, by how each key stands to the one looked for.
+    fn find(&self, order: impl Fn(&K) -> Ordering) -> Option<&V> {
+        let mut node = self;
+        loop {
+            match node {
+                Node::Leaf { keys, values } => return keys.binary_search_by(order).ok().map(|at| &values[at]),
+                Node::Branch { children, mins, .. } => {
+                    node = &children[mins.partition_point(|min| order(min).is_le()).saturating_sub(1)];
+                }
+            }
+        }
+    }
+
+    fn nth(&self, at: usize) -> Option<(&K, &V)> {
         match self {
             Node::Leaf { keys, values } => Some((keys.get(at)?, values.get(at)?)),
-            Node::Branch { children, counts, .. } => {
-                for (child, count) in children.iter().zip(counts) {
-                    if at < *count {
-                        return child.nth(at);
-                    }
-                    at -= count;
-                }
-                None
+            Node::Branch { children, ends, .. } => {
+                // Of nodes that hold as many each, as those of a list made in order do, the child is where a division says.
+                let even = at / ends[0];
+                let is_there = |child: usize| {
+                    ends.get(child).is_some_and(|end| at < *end) && (child == 0 || ends[child - 1] <= at)
+                };
+                let child = if is_there(even) { even } else { ends.partition_point(|end| *end <= at) };
+                let before = if child == 0 { 0 } else { ends[child - 1] };
+                children.get(child)?.nth(at - before)
             }
         }
     }
@@ -120,9 +129,9 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
     {
         match self {
             Node::Leaf { keys, .. } => keys.partition_point(|k| k.borrow() < key),
-            Node::Branch { children, mins, counts } => {
+            Node::Branch { children, mins, ends } => {
                 let at = Self::child_of(mins, key);
-                counts[..at].iter().sum::<usize>() + children[at].rank(key)
+                (if at == 0 { 0 } else { ends[at - 1] }) + children[at].rank(key)
             }
         }
     }
@@ -149,29 +158,30 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
                     (split_leaf(grown_keys, grown_values, at == keys.len()), true)
                 }
             },
-            Node::Branch { children, mins, counts } => {
+            Node::Branch { children, mins, ends } => {
                 let at = Self::child_of(mins, &key);
                 let ((child, sibling), added) = children[at].insert(key, value);
                 let room = children.len() + usize::from(sibling.is_some());
                 let mut new_children = Vec::with_capacity(room);
                 let mut new_mins = Vec::with_capacity(room);
-                let mut new_counts = Vec::with_capacity(room);
+                let mut new_ends = Vec::with_capacity(room);
                 new_children.extend_from_slice(&children[..at]);
                 new_mins.extend_from_slice(&mins[..at]);
-                new_counts.extend_from_slice(&counts[..at]);
+                new_ends.extend_from_slice(&ends[..at]);
                 new_mins.push(child.min().clone());
-                new_counts.push(child.count());
-                new_children.push(child);
                 let last = at + 1 == children.len();
                 if let Some(sibling) = sibling {
+                    new_ends.push(ends[at] + usize::from(added) - sibling.count());
+                    new_children.push(child);
                     new_mins.push(sibling.min().clone());
-                    new_counts.push(sibling.count());
                     new_children.push(sibling);
+                } else {
+                    new_children.push(child);
                 }
                 new_children.extend_from_slice(&children[at + 1..]);
                 new_mins.extend_from_slice(&mins[at + 1..]);
-                new_counts.extend_from_slice(&counts[at + 1..]);
-                (split_branch(new_children, new_mins, new_counts, last), added)
+                new_ends.extend(ends[at..].iter().map(|end| end + usize::from(added)));
+                (split_branch(new_children, new_mins, new_ends, last), added)
             }
         }
     }
@@ -210,25 +220,25 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
                     }
                 }
             }
-            Node::Branch { children, mins, counts } => {
+            Node::Branch { children, mins, ends } => {
                 let at = Self::child_of(mins, &key);
                 let (sibling, added) = Self::put(&mut children[at], key, value);
                 if at == 0 {
                     mins[0] = children[0].min().clone();
                 }
-                counts[at] += usize::from(added);
+                if added {
+                    ends[at..].iter_mut().for_each(|end| *end += 1);
+                }
                 let Some(sibling) = sibling else { return (None, added) };
                 let last = at + 1 == children.len();
-                let count = sibling.count();
-                counts[at] -= count;
-                counts.insert(at + 1, count);
+                ends.insert(at, ends[at] - sibling.count());
                 mins.insert(at + 1, sibling.min().clone());
                 children.insert(at + 1, sibling);
                 if children.len() <= B {
                     return (None, added);
                 }
                 let (made, sibling) =
-                    split_branch(std::mem::take(children), std::mem::take(mins), std::mem::take(counts), last);
+                    split_branch(std::mem::take(children), std::mem::take(mins), std::mem::take(ends), last);
                 *node = made;
                 (sibling, added)
             }
@@ -252,30 +262,31 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
                 values.remove(at);
                 Removed::Node(Arc::new(Node::Leaf { keys, values }))
             }
-            Node::Branch { children, mins, counts } => {
+            Node::Branch { children, mins, ends } => {
                 let at = Self::child_of(mins, key);
                 let child = children[at].remove(key);
                 let mut children = children.clone();
                 let mut mins = mins.clone();
-                let mut counts = counts.clone();
+                let mut ends = ends.clone();
                 match child {
                     Removed::Absent => return Removed::Absent,
                     Removed::Node(child) => {
                         mins[at] = child.min().clone();
-                        counts[at] = child.count();
                         children[at] = child;
                     }
                     Removed::Emptied => {
                         children.remove(at);
                         mins.remove(at);
-                        counts.remove(at);
+                        ends.remove(at);
                     }
                 }
+                // One entry less under each from there.
+                ends[at..].iter_mut().for_each(|end| *end -= 1);
                 // A branch of one child is that child, so the tree does not grow tall as it empties.
                 match children.len() {
                     0 => Removed::Emptied,
                     1 => Removed::Node(children.pop().expect("a child")),
-                    _ => Removed::Node(Arc::new(Node::Branch { children, mins, counts })),
+                    _ => Removed::Node(Arc::new(Node::Branch { children, mins, ends })),
                 }
             }
         }
@@ -298,16 +309,17 @@ fn split_leaf<K: Clone, V: Clone>(mut keys: Vec<K>, mut values: Vec<V>, at_end: 
 fn split_branch<K: Clone, V: Clone>(
     mut children: Vec<Arc<Node<K, V>>>,
     mut mins: Vec<K>,
-    mut counts: Vec<usize>,
+    mut ends: Vec<usize>,
     at_end: bool,
 ) -> Grown<K, V> {
     if children.len() <= B {
-        return (Arc::new(Node::Branch { children, mins, counts }), None);
+        return (Arc::new(Node::Branch { children, mins, ends }), None);
     }
     let at = if at_end { B } else { children.len() / 2 };
-    let right =
-        Node::Branch { children: children.split_off(at), mins: mins.split_off(at), counts: counts.split_off(at) };
-    (Arc::new(Node::Branch { children, mins, counts }), Some(Arc::new(right)))
+    let before = ends[at - 1];
+    let after = ends.split_off(at).into_iter().map(|end| end - before).collect();
+    let right = Node::Branch { children: children.split_off(at), mins: mins.split_off(at), ends: after };
+    (Arc::new(Node::Branch { children, mins, ends }), Some(Arc::new(right)))
 }
 
 // The root over a node and the one split off after it, when there is one.
@@ -315,7 +327,7 @@ fn rooted<K: Clone, V>(node: Arc<Node<K, V>>, sibling: Option<Arc<Node<K, V>>>) 
     let Some(sibling) = sibling else { return node };
     Arc::new(Node::Branch {
         mins: vec![node.min().clone(), sibling.min().clone()],
-        counts: vec![node.count(), sibling.count()],
+        ends: vec![node.count(), node.count() + sibling.count()],
         children: vec![node, sibling],
     })
 }
@@ -357,7 +369,13 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
                 .map(|chunk| {
                     Arc::new(Node::Branch {
                         mins: chunk.iter().map(|child| child.min().clone()).collect(),
-                        counts: chunk.iter().map(|child| child.count()).collect(),
+                        ends: chunk
+                            .iter()
+                            .scan(0, |before, child| {
+                                *before += child.count();
+                                Some(*before)
+                            })
+                            .collect(),
                         children: chunk.to_vec(),
                     })
                 })
@@ -384,7 +402,13 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
     where
         K: Borrow<Q>,
     {
-        self.root.as_ref()?.get(key)
+        self.find(|held| held.borrow().cmp(key))
+    }
+
+    /// The value of the key that stands as equal, by how each key stands to the one looked for, in the order of the keys.
+    #[must_use]
+    pub fn find(&self, order: impl Fn(&K) -> Ordering) -> Option<&V> {
+        self.root.as_ref()?.find(order)
     }
 
     /// The first entry whose key is not before the key.
@@ -531,12 +555,12 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
             }
             let order = match (was.min(), now.min()) {
                 (None, None) => return Some(out),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
                 (Some(a), Some(b)) => a.cmp(b),
             };
             match order {
-                std::cmp::Ordering::Equal => {
+                Ordering::Equal => {
                     let shared = match (was.0.last(), now.0.last()) {
                         (Some((a, from)), Some((b, other))) => Arc::ptr_eq(a, b) && from == other,
                         _ => false,
@@ -551,14 +575,14 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
                         out.push((key.clone(), Some(a.clone()), Some(b.clone())));
                     }
                 }
-                std::cmp::Ordering::Less => {
+                Ordering::Less => {
                     if !was.open()
                         && let Some((key, a)) = was.take()
                     {
                         out.push((key.clone(), Some(a.clone()), None));
                     }
                 }
-                std::cmp::Ordering::Greater => {
+                Ordering::Greater => {
                     if !now.open()
                         && let Some((key, b)) = now.take()
                     {
@@ -573,6 +597,10 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
 /// The values of a tree, in the order of their keys, read by a walk that holds the tree it walks, so it may be kept
 /// while the tree it came from is changed or let go of.
 pub struct Cursor<K, V> {
+    // The leaf the walk is in, and how many of its values it came to.
+    leaf: Option<Arc<Node<K, V>>>,
+    at: usize,
+    // The nodes around it, each with the child to go to next.
     stack: Vec<(Arc<Node<K, V>>, usize)>,
 }
 
@@ -580,7 +608,7 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
     /// A walk of the values, holding the tree.
     #[must_use]
     pub fn cursor(&self) -> Cursor<K, V> {
-        Cursor { stack: self.root.iter().map(|root| (Arc::clone(root), 0)).collect() }
+        Cursor { leaf: None, at: 0, stack: self.root.iter().map(|root| (Arc::clone(root), 0)).collect() }
     }
 }
 
@@ -605,42 +633,41 @@ impl<K, V> Cursor<K, V> {
     /// the walk comes to it.
     #[inline]
     pub fn advance(&mut self, ahead: impl Fn(&[V])) -> bool {
-        loop {
-            let Some((node, at)) = self.stack.last_mut() else { return false };
+        self.at += 1;
+        self.current().is_some() || self.next_leaf(ahead)
+    }
+
+    // On to the first value of the next leaf.
+    #[inline(never)]
+    fn next_leaf(&mut self, ahead: impl Fn(&[V])) -> bool {
+        self.leaf = None;
+        while let Some((node, next)) = self.stack.last_mut() {
             let child = match &**node {
                 Node::Leaf { values, .. } => {
-                    if *at < values.len() {
-                        if *at == 0 {
-                            ahead(values);
-                        }
-                        *at += 1;
-                        return true;
-                    }
-                    None
+                    ahead(values);
+                    self.leaf = self.stack.pop().map(|(leaf, _)| leaf);
+                    self.at = 1;
+                    return true;
                 }
-                Node::Branch { children, .. } => children.get(*at).map(|child| {
-                    *at += 1;
-                    Arc::clone(child)
-                }),
+                Node::Branch { children, .. } => children.get(*next).cloned(),
             };
-            if let Some(child) = child {
-                self.stack.push((child, 0));
-            } else {
-                self.stack.pop();
+            *next += 1;
+            match child {
+                Some(child) => self.stack.push((child, 0)),
+                None => {
+                    self.stack.pop();
+                }
             }
         }
+        false
     }
 
     /// The value the walk is at, where the tree keeps it: none before the first and after the last.
     #[must_use]
+    #[inline]
     pub fn current(&self) -> Option<&V> {
-        match self.stack.last() {
-            Some((node, at)) => match &**node {
-                Node::Leaf { values, .. } => values.get(at.checked_sub(1)?),
-                Node::Branch { .. } => None,
-            },
-            None => None,
-        }
+        let Node::Leaf { values, .. } = &**self.leaf.as_ref()? else { return None };
+        values.get(self.at.wrapping_sub(1))
     }
 }
 

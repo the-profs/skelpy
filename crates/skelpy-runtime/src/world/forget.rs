@@ -9,7 +9,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::log::event::{Crossing, ERASE, record};
 use skelpy_core::value::Value;
 use skelpy_core::value::list::List;
-use skelpy_core::value::personal::{holds_personal, index_marks, redact, unindex_marks};
+use skelpy_core::value::personal::{clear_ended, holds_personal, index_marks, redact, unindex_marks};
 use std::collections::BTreeSet;
 
 /// Whether a person is forgotten: their forget is done, nothing of them is left, and no service or other log is still
@@ -259,10 +259,29 @@ impl World {
             self.redact_id(id);
         }
         self.end_calls_of(ids);
+        self.let_go_of_rows();
         // The keys of the people go once the commit is on disk.
         self.keys.drop_people(&subjects);
         self.forgetting.extend(subjects);
         names
+    }
+
+    // What this process holds of the values whose day has ended goes too, as a server that opened the log again would read
+    // them, without their keys: in the events, in the messages and the calls that wait, in the answers kept, and in what
+    // is kept of the rows of windows.
+    pub(crate) fn let_go_of_ended(&mut self) {
+        let now = self.st.time;
+        let clear = |value: &Value| clear_ended(value.clone(), now);
+        for event in &mut self.st.log {
+            event.change(&clear);
+        }
+        let waiting: Vec<_> = self.st.outbox.iter().map(|(id, _)| id).collect();
+        for id in waiting {
+            self.st.outbox.change_args(id, &mut |arg| clear(arg));
+        }
+        self.st.pending.change_args(&mut |arg| holds_personal(arg).then(|| clear(arg)));
+        self.answers.change(&clear);
+        self.let_go_of_rows();
     }
 
     fn redact_id(&mut self, id: &Value) {
@@ -287,13 +306,7 @@ impl World {
                 continue;
             };
             self.redacted.push(seq);
-            let event = &mut self.st.log[at];
-            event.writes = walk(&event.writes);
-            event.args = walk(&event.args);
-            event.result = walk(&event.result);
-            event.declassify = walk(&event.declassify);
-            event.schedule = walk(&event.schedule);
-            event.answers = walk(&event.answers);
+            self.st.log[at].change(&walk);
         }
         // A place in the state is the collection, and the row after it when the marks sit in a row.
         let mut held: Vec<(String, Option<Vec<String>>)> = Vec::new();

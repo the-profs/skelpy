@@ -20,6 +20,8 @@ mod network;
 mod node;
 pub mod operator;
 mod queue;
+mod reach;
+mod rows;
 mod said;
 mod scope;
 pub mod serve;
@@ -29,6 +31,7 @@ mod stmt;
 mod surface;
 mod tenant;
 mod test;
+mod total;
 mod upgrade;
 pub mod window;
 

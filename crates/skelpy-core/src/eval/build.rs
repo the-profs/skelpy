@@ -1,13 +1,13 @@
 //! The compiler of an expression to the operations of a function (`code`).
 
 use super::code::{
-    Code, CopyCode, FieldCode, Func, HeldCode, NO_FIELD, Op, OutsideCode, PhraseCode, Piece, QueryCode, RecordCode,
-    RelationCode, Shape, Src, place,
+    Code, CopyCode, Func, HeldCode, NO_FIELD, Op, OutsideCode, PhraseCode, Piece, QueryCode, RecordCode, RelationCode,
+    Shape, Src, place,
 };
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
 use super::{Read, Site, Stop, Totalled};
-use super::{cost, live};
+use super::{cost, direct, live};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::check::walk::{children, free_names, inner_blocks, stmt_exprs, walk_own};
 use crate::syntax::ast::{
@@ -284,6 +284,7 @@ impl Builder<'_> {
         let read: Vec<u16> = binds.iter().map(|(_, slot)| *slot).collect();
         live::settle(code, &mut ops, slots, &read);
         let enters = cost::settle(code, &mut ops);
+        direct::settle(code, &mut ops);
         Func { ops, params: params.len(), slots: usize::from(slots), enters, binds }
     }
 
@@ -354,9 +355,9 @@ impl Builder<'_> {
         place(self.code.sites.len() - 1)
     }
 
-    fn field(&mut self, of: Src, name: &str) -> u32 {
+    fn field(&mut self, name: &str) -> u32 {
         let name = self.code.str(name);
-        self.code.fields.push(FieldCode { of, name });
+        self.code.fields.push(name);
         place(self.code.fields.len() - 1)
     }
 
@@ -399,10 +400,12 @@ impl Builder<'_> {
             return src;
         }
         if let Some(held) = read_in_place(e).and_then(|name| self.local(name)) {
-            return match &e.kind {
-                ExprKind::Field { name, .. } => Src::Field(self.field(held, name)),
-                _ => held,
-            };
+            match (&e.kind, held) {
+                (ExprKind::Field { name, .. }, Src::Slot(slot)) => return Src::Of(slot, self.field(name)),
+                (ExprKind::Field { name, .. }, Src::Row(depth)) => return Src::OfRow(depth, self.field(name)),
+                (ExprKind::Field { .. }, _) => {}
+                _ => return held,
+            }
         }
         // A part of a tuple that is in a place of its own.
         if let ExprKind::Field { a, name, base: Base::There, .. } = &e.kind
@@ -608,7 +611,7 @@ impl Builder<'_> {
 
     // A field of a value to a place, and what it reads as when it is forgotten.
     fn read_field(&mut self, src: Src, name: &str, blank: Option<&Expr>, dst: u16) {
-        let field = self.field(src, name);
+        let field = self.field(name);
         if let Some(blank) = blank {
             let at = self.op(Op::FieldOr { dst, src, field, to: 0 });
             self.into(blank, dst);
@@ -791,7 +794,7 @@ impl Builder<'_> {
             _ => self.src(e),
         };
         // What is read of a row is read before its loop is left.
-        if (walks > 0 || gathers > 0) && matches!(src, Src::Row(_) | Src::Field(_)) {
+        if (walks > 0 || gathers > 0) && matches!(src, Src::Row(_) | Src::OfRow(..)) {
             let held = self.slot();
             self.op(Op::Move { dst: held, src });
             src = Src::Take(held);
@@ -870,7 +873,7 @@ impl Builder<'_> {
             self.patch_all(from);
             if walks > 0 || gathers > 0 {
                 // What is read of a row is read before its loop is left.
-                if matches!(gives, Src::Row(_) | Src::Field(_)) {
+                if matches!(gives, Src::Row(_) | Src::OfRow(..)) {
                     self.op(Op::Move { dst: spare, src: gives });
                     gives = Src::Take(spare);
                 }
@@ -1214,7 +1217,7 @@ impl Builder<'_> {
             return;
         };
         let of = self.src(of);
-        let rest = copied.iter().map(|field| self.field(of, &field.name)).collect();
+        let rest = copied.iter().map(|field| self.field(&field.name)).collect();
         self.code.copies.push(CopyCode { made, rest });
         self.op(Op::Copy { dst, of, at: place(self.code.copies.len() - 1), first });
     }
@@ -1464,7 +1467,7 @@ impl Builder<'_> {
             let list = self.src(list);
             let text = self.code.str("map expects a list");
             self.op(Op::ListOf { src: list, text });
-            let field = self.field(Src::Row(0), name);
+            let field = self.field(name);
             self.op(Op::FieldsOf { dst, list, field });
             return;
         }
@@ -1535,7 +1538,7 @@ impl Builder<'_> {
             let list = self.src(list);
             let text = self.code.str("map expects a list");
             self.op(Op::ListOf { src: list, text });
-            let field = self.field(Src::Row(0), name);
+            let field = self.field(name);
             self.op(Op::FieldTotal { dst, list, start, field, sum });
             return;
         }
@@ -1543,8 +1546,20 @@ impl Builder<'_> {
         let total = self.slot();
         self.op(Op::Move { dst: total, src: start });
         self.each(item, over, where_, |builder| {
-            let src = builder.src(body);
-            builder.op(if sum { Op::AddTo { total, src } } else { Op::Tally { total, src } });
+            let asks = matches!(body.kind, ExprKind::Binop { .. } | ExprKind::Is { .. } | ExprKind::Unop { .. });
+            if sum || !asks {
+                let src = builder.src(body);
+                builder.op(if sum { Op::AddTo { total, src } } else { Op::Tally { total, src } });
+                return;
+            }
+            // One more when the condition holds, which makes no truth of it first.
+            let names = builder.scope.len();
+            let mut unless = Vec::new();
+            builder.when(body, &mut unless);
+            builder.scope.truncate(names);
+            let src = builder.constant(Value::Bool(true));
+            builder.op(Op::Tally { total, src });
+            builder.patch_all(unless);
         });
         self.op(Op::Move { dst, src: Src::Take(total) });
     }

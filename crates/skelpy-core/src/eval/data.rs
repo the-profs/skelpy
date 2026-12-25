@@ -3,10 +3,11 @@
 //! is worked out and is none, a day past the calendar's end, stops the effect and is said.
 
 use super::Stop;
-use super::library::{Bin, checked};
+use super::library::{Bin, Nothing};
 use crate::value::key::{Key, map_of, set_of};
 use crate::value::number::{Fixed, Width};
 use crate::value::time::{Date, Zoned, parse_clock, parse_duration};
+use crate::value::tree::Tree;
 use crate::value::{Value, base64, hex, unbase64, unhex};
 use crate::zones::{Zone, read_time};
 use std::sync::Arc;
@@ -132,6 +133,12 @@ fn byte(n: u8) -> Value {
 }
 
 // A day a calendar ends before.
+// What an operator of times says when it gives one that is not kept.
+#[cold]
+fn past(op: Bin) -> Stop {
+    Stop::said(format!("{} gives a time outside 64 bits of milliseconds", op.text()))
+}
+
 fn day(date: Option<Date>) -> Result<Date, Stop> {
     date.ok_or_else(|| Stop::said("a Date is from the year 1 to the year 9999, and this is outside them"))
 }
@@ -153,6 +160,15 @@ pub(crate) fn key(value: &Value) -> Result<Key, Stop> {
 // The key a value is, when a program may look for one: what was forgotten is no key, and nothing is found at it.
 fn sought(value: &Value) -> Result<Option<Key>, Stop> {
     if let Value::Forgotten = value { Ok(None) } else { key(value).map(Some) }
+}
+
+// What a map or a set has at a key: nothing at one that was forgotten, which is no key.
+fn found<'m, V: Clone>(held: &'m Tree<Key, V>, at: &Value) -> Result<Option<&'m V>, Stop> {
+    match at {
+        Value::Forgotten => Ok(None),
+        at if Key::is(at) => Ok(Key::find(held, at)),
+        other => Err(Stop::said(format!("{} is not a key", other.kind_name()))),
+    }
 }
 
 /// A value of a kind made of others or read from a text, each revealed; none when they are not what it is made of.
@@ -209,13 +225,13 @@ pub(crate) fn ask(recv: &Value, what: Ask, args: &[Value]) -> Result<Option<Valu
         (Value::Date(date), ..) => return of_date(*date, what, args),
         (Value::Zoned(at), ..) => return of_zoned(*at, what, args),
         (Value::Bytes(bytes), ..) => return Ok(of_bytes(bytes, what, args)),
-        (Value::Map(map), Ask::Has, [at]) => Value::Bool(sought(at)?.is_some_and(|at| map.get(&at).is_some())),
+        (Value::Map(map), Ask::Has, [at]) => Value::Bool(found(map, at)?.is_some()),
         (Value::Map(map), Ask::Keys, []) => Value::List(map.iter().map(|(key, _)| key.value().clone()).collect()),
         (Value::Map(map), Ask::Values, []) => Value::List(map.iter().map(|(_, value)| value.clone()).collect()),
         (Value::Map(map), Ask::Entries, []) => Value::List(
             map.iter().map(|(key, value)| Value::Tuple([key.value().clone(), value.clone()].into())).collect(),
         ),
-        (Value::Set(set), Ask::Has, [item]) => Value::Bool(sought(item)?.is_some_and(|item| set.get(&item).is_some())),
+        (Value::Set(set), Ask::Has, [item]) => Value::Bool(found(set, item)?.is_some()),
         (Value::Set(set), Ask::Within, [Value::Set(other)]) => {
             Value::Bool(set.len() <= other.len() && set.iter().all(|(item, ())| other.get(item).is_some()))
         }
@@ -322,47 +338,62 @@ pub(crate) fn length(value: &Value) -> Option<Value> {
     }))
 }
 
-/// What a map has at a key, or bytes at a place, as an `Option`; none of another kind.
-pub(crate) fn at(value: &Value, index: &Value) -> Option<Result<Value, Stop>> {
-    match (value, index) {
-        (Value::Map(map), at) => Some(sought(at).map(|at| option(at.and_then(|at| map.get(&at).cloned())))),
-        (Value::Bytes(bytes), Value::Int(n)) => {
-            Some(Ok(option(usize::try_from(*n).ok().and_then(|at| bytes.get(at)).map(|n| byte(*n)))))
-        }
+/// What a map has at a key, or bytes at a place; none of another kind.
+pub(crate) fn at(value: &Value, index: &Value) -> Result<Option<Value>, Stop> {
+    Ok(match (value, index) {
+        (Value::Map(map), at) => found(map, at)?.cloned(),
+        (Value::Bytes(bytes), Value::Int(n)) => usize::try_from(*n).ok().and_then(|at| bytes.get(at)).map(|n| byte(*n)),
         _ => None,
+    })
+}
+
+/// An operator of two times, of two lengths of time, or of one and what it is moved by or taken so many times: none when
+/// it is not of them, and `Nothing` when it is and gives none, as `no_moment` says.
+#[inline(always)]
+#[allow(clippy::inline_always)]
+pub(crate) fn moments(op: Bin, a: &Value, b: &Value) -> Option<Result<Value, Nothing>> {
+    use Value as V;
+    let made = match (op, a, b) {
+        (Bin::Sub, V::Time(x), V::Time(y)) | (Bin::Sub, V::Duration(x), V::Duration(y)) => {
+            x.checked_sub(*y).map(V::Duration)
+        }
+        (Bin::Add, V::Time(x), V::Duration(y)) | (Bin::Add, V::Duration(y), V::Time(x)) => {
+            x.checked_add(*y).map(V::Time)
+        }
+        (Bin::Sub, V::Time(x), V::Duration(y)) => x.checked_sub(*y).map(V::Time),
+        (Bin::Add, V::Duration(x), V::Duration(y)) => x.checked_add(*y).map(V::Duration),
+        (Bin::Mul, V::Duration(x), V::Int(y)) | (Bin::Mul, V::Int(y), V::Duration(x)) => {
+            x.checked_mul(*y).map(V::Duration)
+        }
+        (Bin::Div, V::Duration(x), V::Int(y)) => x.checked_div(*y).map(V::Duration),
+        (Bin::Div, V::Duration(x), V::Duration(y)) => x.checked_div(*y).map(V::Int),
+        (Bin::Rem, V::Duration(x), V::Duration(y)) => (*y != 0).then(|| V::Duration(x.wrapping_rem(*y))),
+        (_, V::Time(x), V::Time(y)) | (_, V::Duration(x), V::Duration(y)) => {
+            return op.order(x.cmp(y)).map(|held| Ok(V::Bool(held)));
+        }
+        _ => return None,
+    };
+    Some(made.ok_or(Nothing))
+}
+
+/// What an operator of times says when it gives nothing, by the second of them.
+#[cold]
+pub(crate) fn no_moment(op: Bin, b: &Value) -> Stop {
+    match (op, b) {
+        (Bin::Div | Bin::Rem, Value::Duration(0) | Value::Int(0)) => Stop::said("division by zero"),
+        _ => past(op),
     }
 }
 
-/// An operator of two values that are not both numbers, amounts, texts, or lists; none when it is not of them.
+/// An operator of two values that are not both numbers, amounts, times, texts, or lists; none when it is not of them.
 pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Option<Result<Value, Stop>> {
     use Value as V;
-    let held = |n: Option<i64>, of: fn(i64) -> Value| {
-        Some(
-            checked(n, op.text())
-                .map(of)
-                .map_err(|_| Stop::said(format!("{} gives a time outside 64 bits of milliseconds", op.text()))),
-        )
-    };
+    let held = |n: Option<i64>, of: fn(i64) -> Value| Some(n.map(of).ok_or_else(|| past(op)));
     let days = |day: Date, n: Option<i64>| {
         let made = n.and_then(|n| day.plus_days(n));
         Some(self::day(made).map(V::Date))
     };
     match (op, a, b) {
-        (Bin::Sub, V::Time(x), V::Time(y)) | (Bin::Sub, V::Duration(x), V::Duration(y)) => {
-            held(x.checked_sub(*y), V::Duration)
-        }
-        (Bin::Add, V::Time(x), V::Duration(y)) | (Bin::Add, V::Duration(y), V::Time(x)) => {
-            held(x.checked_add(*y), V::Time)
-        }
-        (Bin::Sub, V::Time(x), V::Duration(y)) => held(x.checked_sub(*y), V::Time),
-        (Bin::Add, V::Duration(x), V::Duration(y)) => held(x.checked_add(*y), V::Duration),
-        (Bin::Mul, V::Duration(x), V::Int(y)) | (Bin::Mul, V::Int(y), V::Duration(x)) => {
-            held(x.checked_mul(*y), V::Duration)
-        }
-        (Bin::Div | Bin::Rem, V::Duration(_), V::Duration(0) | V::Int(0)) => Some(Err(Stop::said("division by zero"))),
-        (Bin::Div, V::Duration(x), V::Int(y)) => held(x.checked_div(*y), V::Duration),
-        (Bin::Div, V::Duration(x), V::Duration(y)) => held(x.checked_div(*y), V::Int),
-        (Bin::Rem, V::Duration(x), V::Duration(y)) => held(Some(x.wrapping_rem(*y)), V::Duration),
         (Bin::Sub, V::Zoned(x), V::Zoned(y)) => held(x.at.checked_sub(y.at), V::Duration),
         (Bin::Add, V::Zoned(x), V::Duration(y)) | (Bin::Add, V::Duration(y), V::Zoned(x)) => {
             let zone = x.zone;

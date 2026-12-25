@@ -556,6 +556,18 @@
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"fcfa10082ce88fe8e38e9df8"}
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":2,"broken":null,"steps":22,"trace":"9e42722b7d5e5c74594dfd4e"}
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":3,"broken":null,"steps":23,"trace":"0f11f837fc50d0d9c34a5fc4"}
+{"file":"flows/command/rows-in-place/lines.sky","test":"the lines of an order keep the order it wrote them in","nodes":2,"seed":1,"broken":null,"steps":42,"trace":"922f0750e5d3221411a62503"}
+{"file":"flows/command/rows-in-place/lines.sky","test":"the lines of an order keep the order it wrote them in","nodes":2,"seed":2,"broken":null,"steps":37,"trace":"ee8973ed7c16c4d89a6aba6e"}
+{"file":"flows/command/rows-in-place/lines.sky","test":"the lines of an order keep the order it wrote them in","nodes":2,"seed":3,"broken":null,"steps":30,"trace":"c39da92a6da5e054b6508670"}
+{"file":"flows/command/rows-in-place/lines.sky","test":"the lines of an order keep the order it wrote them in","nodes":3,"seed":1,"broken":null,"steps":46,"trace":"5c34694d78de614720a9a5f0"}
+{"file":"flows/command/rows-in-place/lines.sky","test":"the lines of an order keep the order it wrote them in","nodes":3,"seed":2,"broken":null,"steps":51,"trace":"ee5deb8ff6ae55ae9899cfc2"}
+{"file":"flows/command/rows-in-place/lines.sky","test":"the lines of an order keep the order it wrote them in","nodes":3,"seed":3,"broken":null,"steps":41,"trace":"dda6a859d0943d1909e734cb"}
+{"file":"flows/command/rows-in-place/teams.sky","test":"the rows of an organisation keep the order it wrote them in","nodes":2,"seed":1,"broken":null,"steps":59,"trace":"9763ab88de7165c6be08f7ab"}
+{"file":"flows/command/rows-in-place/teams.sky","test":"the rows of an organisation keep the order it wrote them in","nodes":2,"seed":2,"broken":null,"steps":49,"trace":"d41977b084f35c51b0ef587f"}
+{"file":"flows/command/rows-in-place/teams.sky","test":"the rows of an organisation keep the order it wrote them in","nodes":2,"seed":3,"broken":null,"steps":47,"trace":"066bfe4fe5f57fc5fae2b610"}
+{"file":"flows/command/rows-in-place/teams.sky","test":"the rows of an organisation keep the order it wrote them in","nodes":3,"seed":1,"broken":null,"steps":64,"trace":"69d2e198846fc5eb66e03121"}
+{"file":"flows/command/rows-in-place/teams.sky","test":"the rows of an organisation keep the order it wrote them in","nodes":3,"seed":2,"broken":null,"steps":60,"trace":"6081c536bee5256860296012"}
+{"file":"flows/command/rows-in-place/teams.sky","test":"the rows of an organisation keep the order it wrote them in","nodes":3,"seed":3,"broken":null,"steps":64,"trace":"f1b60a1e2ffe35d03d62e5b3"}
 {"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"3f29cccd4cccf6196594638e"}
 {"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"c601a9e19e3a4ed1dcc90a60"}
 {"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"c601a9e19e3a4ed1dcc90a60"}

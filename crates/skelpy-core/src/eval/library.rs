@@ -101,7 +101,7 @@ impl Bin {
         })
     }
 
-    fn order(self, ordering: Ordering) -> Option<bool> {
+    pub(crate) fn order(self, ordering: Ordering) -> Option<bool> {
         Some(match self {
             Bin::Lt => ordering.is_lt(),
             Bin::Gt => ordering.is_gt(),
@@ -208,7 +208,12 @@ pub(crate) fn kind(value: &Value) -> &'static str {
 
 /// A number a result that 64 bits cannot hold stops at, with the server's log saying why.
 pub(crate) fn checked(n: Option<i64>, op: &str) -> Result<i64, Stop> {
-    n.ok_or_else(|| Stop::said(format!("{op} gives a number outside 64 bits")))
+    n.ok_or_else(|| past(op))
+}
+
+#[cold]
+fn past(op: &str) -> Stop {
+    Stop::said(format!("{op} gives a number outside 64 bits"))
 }
 
 /// What a kind of number asks and gives of one, `K.of(x)`.
@@ -487,6 +492,30 @@ fn same(a: &Value, b: &Value, left: &mut u64) -> Result<bool, Stop> {
     read(left, |values| a.equal(b, values))
 }
 
+/// What an operator of the kinds asked for gives when what it works out is not kept, or divides by nothing.
+pub(crate) struct Nothing;
+
+/// An operator of two amounts of one currency, or of one and how many times it is taken: none when it is not of them, and
+/// `Nothing` when it gives a number outside 64 bits.
+#[inline(always)]
+#[allow(clippy::inline_always)]
+pub(crate) fn amounts(op: Bin, a: &Value, b: &Value) -> Option<Result<Value, Nothing>> {
+    let (made, currency) = match (op, a, b) {
+        (_, Value::Money { amount: x, currency }, Value::Money { amount: y, currency: other }) if currency == other => {
+            let made = match op {
+                Bin::Add => x.checked_add(*y),
+                Bin::Sub => x.checked_sub(*y),
+                _ => return op.order(x.cmp(y)).map(|held| Ok(Value::Bool(held))),
+            };
+            (made, currency)
+        }
+        (Bin::Mul, Value::Money { amount, currency }, Value::Int(n))
+        | (Bin::Mul, Value::Int(n), Value::Money { amount, currency }) => (amount.checked_mul(*n), currency),
+        _ => return None,
+    };
+    Some(made.map(|amount| Value::Money { amount, currency: *currency }).ok_or(Nothing))
+}
+
 /// An operator of two values, which takes the steps that what it walks of them costs from those left.
 pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value, Stop> {
     let text = op.text();
@@ -500,6 +529,12 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
         Bin::And => return Ok(Value::Bool(a.is_truthy() && b.is_truthy())),
         Bin::Or => return Ok(Value::Bool(a.is_truthy() || b.is_truthy())),
         _ => {}
+    }
+    if let Some(made) = amounts(op, a, b) {
+        return made.map_err(|Nothing| past(text));
+    }
+    if let Some(made) = data::moments(op, a, b) {
+        return made.map_err(|Nothing| data::no_moment(op, b));
     }
     // The digits of two decimals are brought to one point, or taken apart to be multiplied.
     if let (Value::Decimal(_), Value::Decimal(_)) = (a, b) {
@@ -523,32 +558,12 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
     if let Some(result) = data::bin(op, a, b) {
         return result;
     }
-    match (a, b) {
-        (Value::Money { amount: x, currency }, Value::Money { amount: y, currency: other }) if currency == other => {
-            if let Some(held) = op.order(x.cmp(y)) {
-                return Ok(Value::Bool(held));
-            }
-            let currency = *currency;
-            match op {
-                Bin::Add => return Ok(Value::Money { amount: checked(x.checked_add(*y), text)?, currency }),
-                Bin::Sub => return Ok(Value::Money { amount: checked(x.checked_sub(*y), text)?, currency }),
-                _ => {}
-            }
-        }
-        _ => {}
-    }
     // What is worked out of a forgotten value is as unknown as it is, and stands in no order to any other.
     if unknown(&[a, b]) {
         return Ok(if op.order(Ordering::Equal).is_some() { Value::Bool(false) } else { Value::Forgotten });
     }
     match (a, b, op) {
-        (Value::Money { amount, currency }, Value::Int(n), Bin::Mul)
-        | (Value::Int(n), Value::Money { amount, currency }, Bin::Mul) => {
-            return Ok(Value::Money { amount: checked(amount.checked_mul(*n), text)?, currency: *currency });
-        }
-        (Value::Time(_) | Value::Duration(_) | Value::Date(_) | Value::Zoned(_) | Value::Text(_), _, op)
-            if op.order(Ordering::Equal).is_some() =>
-        {
+        (Value::Date(_) | Value::Zoned(_) | Value::Text(_), _, op) if op.order(Ordering::Equal).is_some() => {
             return Ok(Value::Bool(op.order(order(a, b)?).unwrap_or_default()));
         }
         (Value::Text(x), Value::Text(y), Bin::Add) => return joined(x.clone(), y, left),

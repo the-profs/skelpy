@@ -10,7 +10,9 @@ pub fn order(a: &str, b: &str) -> Ordering {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     // The bytes of UTF-8 are in the same order as the units of UTF-16, but for a character of two units, whose bytes
     // start at F0, which goes before one of a single unit from U+E000 on, whose bytes start at EE or EF.
-    match a.iter().zip(b).find(|(x, y)| x != y) {
+    // What they begin with alike is passed eight bytes at a time.
+    let alike = a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0).take_while(|(x, y)| x == y).count() * 8;
+    match a[alike..].iter().zip(&b[alike..]).find(|(x, y)| x != y) {
         Some((x, y)) if *x >= 0xee && *y >= 0xee && (*x >= 0xf0) != (*y >= 0xf0) => y.cmp(x),
         Some((x, y)) => x.cmp(y),
         None => a.len().cmp(&b.len()),

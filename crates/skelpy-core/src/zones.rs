@@ -4,8 +4,8 @@
 //! calendar reads, so an hour of a day is the same instant on every system. They are in the binary of a server; a
 //! window is given them when its program reads a zone in it (`give`), and has none before.
 
+use crate::map::Map;
 use crate::value::time::Date;
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -34,7 +34,7 @@ struct Named {
 /// The names in the order of the file, and the place of each by its small letters.
 struct Table {
     zones: Vec<Named>,
-    places: HashMap<String, u16>,
+    places: Map<String, u16>,
 }
 
 static TABLE: OnceLock<Table> = OnceLock::new();
@@ -57,7 +57,7 @@ pub fn given() -> &'static str {
 // A line for each zone: its name and its offsets, or its name, `=`, and the zone whose offsets are its own.
 fn read_table(text: &'static str) -> Table {
     let mut zones: Vec<Named> = Vec::new();
-    let mut places: HashMap<String, u16> = HashMap::new();
+    let mut places: Map<String, u16> = Map::default();
     let mut links: Vec<(usize, &str)> = Vec::new();
     for line in text.lines().filter(|line| !line.is_empty()) {
         let (name, text) = line.split_once(' ').unwrap_or((line, ""));

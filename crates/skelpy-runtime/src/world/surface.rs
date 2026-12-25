@@ -6,13 +6,15 @@
 use super::compile::Compiled;
 use super::flow::{self, Env, Scope, Start};
 use super::forget::is_forgotten;
-use super::session::{Place as At, Presence};
+use super::reach::{Inside, Names, Reached};
+use super::rows;
+use super::session::{Place as At, Presence, Session};
 use super::tenant::{Place, by_field, kept, view_of};
+use super::total::Totals;
 use super::{Thrown, World};
 use skelpy_core::check::draws::flow_of;
 use skelpy_core::check::effects::reachable_pures;
 use skelpy_core::check::relation::reads_guests;
-use skelpy_core::eval::machine::Machine;
 use skelpy_core::log::entries::{entries, entry_patch};
 use skelpy_core::log::event::record;
 use skelpy_core::map::{Map, Set};
@@ -30,9 +32,6 @@ const CAUSES: usize = 8;
 
 /// Names and their values in the order they were first set, as what changed is kept.
 pub(crate) type Changes = Vec<(Arc<str>, Value)>;
-
-/// The names of what changed, each once, in the order they first did.
-type Names = Arc<[Arc<str>]>;
 
 /// What a window holds of the rows of one draw of its screen, by the names it holds them by, or of one map or set of the
 /// state, by its own name: what it was last sent of them. The windows that were sent the same share it.
@@ -65,7 +64,7 @@ fn texts(names: &[Arc<str>]) -> Value {
 /// A patch worked out once for the windows of a screen that moved the same rows to the same place, are told of the same
 /// names, and hold the same of all it says: what each held of it before and holds after, and where the rows are.
 struct Shared {
-    /// Which patch it is, of those worked out for a change.
+    /// Which patch it is, of those worked out for a change, from 1.
     number: usize,
     names: Names,
     before: Vec<(Arc<str>, Option<Rows>)>,
@@ -73,6 +72,20 @@ struct Shared {
     drawn: Vec<Drawn>,
     changed: Value,
     whole: Vec<Arc<str>>,
+}
+
+impl Default for Shared {
+    fn default() -> Shared {
+        Shared {
+            number: 0,
+            names: Names::default(),
+            before: Vec::new(),
+            after: Vec::new(),
+            drawn: Vec::new(),
+            changed: rec(Vec::new()),
+            whole: Vec::new(),
+        }
+    }
 }
 
 impl Shared {
@@ -115,7 +128,8 @@ struct Drawn {
 struct Held {
     /// Where the window was when it was last sent its screen whole, or connected again: none before.
     at: Option<At>,
-    /// Whether it was a guest's then, which is sent less than a member's.
+    /// Whose it was then, and whether it was a guest's, which is sent less than a member's.
+    who: Value,
     guest: bool,
     /// The last change without a commit it was told of.
     heard: u64,
@@ -134,6 +148,15 @@ struct Held {
     again: Vec<Again>,
     /// What its last frame said besides values: none before it was sent one.
     beside: Option<Beside>,
+}
+
+impl Held {
+    // Whether a window is still where it was when it was last sent its screen whole.
+    fn is_at(&self, state: &Session) -> bool {
+        self.at
+            .as_ref()
+            .is_some_and(|at| at.screen == state.screen && at.args == state.args && at.tenant == state.tenant)
+    }
 }
 
 /// The turn of a value a window set, and whether the window waits to be told that it was taken, as when it said the value
@@ -228,30 +251,36 @@ pub(crate) struct Surface {
     presences: Vec<Arc<str>>,
     /// The names each forget cleared, by its event, which does not say them.
     cleared: Map<i64, Vec<Arc<str>>>,
+    /// The organisation each of the last commits ran inside.
+    pub(crate) inside: Inside,
     /// The names the commits after a place in the log wrote, by the place, up to the commit they were found at.
-    since: (i64, Map<i64, Names>),
+    since: (i64, Map<i64, Arc<Reached>>),
     /// Who is on each screen, worked out for the change being sent.
     places: Map<Arc<str>, Arc<Places>>,
     /// The patches worked out for the change being sent, by the screen and where its rows were moved; how many; and
     /// each as the windows told the rest the same are sent it.
     shared: Map<String, Vec<Arc<Shared>>>,
+    /// The patch of a change of nothing, which every window shares.
+    nothing: Arc<Shared>,
     patches: usize,
     envelopes: Map<(usize, String), Value>,
     /// The deltas of the windows of flows worked out for the change being sent, by the flow, what a window held and
     /// what it is to hold: the windows that held the same and are to hold the same are sent one delta.
     deltas: Vec<(Arc<str>, Value, Value, Value)>,
-    /// The rows each flow's view showed, by the flow's place, for the program, by its address, that showed them.
-    shown: (usize, Map<usize, flow::Shown>),
+    /// The rows each flow's view showed, by the flow's place.
+    shown: Map<usize, flow::Shown>,
     shell: Option<Shell>,
     /// The nodes of each screen, and the pures it runs, as they are sent.
     nodes: Map<Arc<str>, (Value, Value)>,
-    machine: Machine,
+    working: flow::Working,
     /// The windows of flows worked out for the change being sent, by what each is worked out from: the windows that
     /// hold the same share one.
     windows: Map<flow::WindowKey, (Value, i64, bool)>,
     /// Windows kept past a change, with the rows their plan found: a change to the rows of one organisation, or one
     /// person, leaves the windows of the others as they were.
     lasting: Map<flow::WindowKey, Lasting>,
+    /// The totals of flows, kept past a change and brought to what it wrote.
+    totals: Totals,
 }
 
 /// The rows of a flow or a total a window's own change reached: the name, and of rows it scrolled, those worked out.
@@ -355,14 +384,7 @@ struct Lasting {
     value: Value,
     start: i64,
     personal: bool,
-    from: Source,
-}
-
-/// What a window of a flow was worked out from: the rows its plan found, or the whole of its collection.
-#[derive(PartialEq)]
-enum Source {
-    Plan(skelpy_core::value::list::Stamp),
-    Rows(skelpy_core::value::list::Mark),
+    from: rows::Source,
 }
 
 /// The windows kept past a change, at most; past it they are worked out again.
@@ -474,9 +496,7 @@ impl World {
         let (Some(held), Some(state)) = (self.surf.held.get(session), self.st.sessions.get(session)) else {
             return false;
         };
-        held.at
-            .as_ref()
-            .is_some_and(|at| at.screen == state.screen && at.args == state.args && at.tenant == state.tenant)
+        held.is_at(state)
     }
 
     // Whether a window is where it was, and what it was, when it was last sent its screen whole, so that a patch is of
@@ -494,8 +514,10 @@ impl World {
     // What a window holds is of where it is and what it is now.
     fn placed(&mut self, session: &str) {
         let (at, guest) = (self.place(session), self.is_guest(session));
+        let who = self.st.sessions.get(session).map_or(Value::None, |state| state.id.clone());
         let held = self.held(session);
         held.at = at;
+        held.who = who;
         held.guest = guest;
     }
 
@@ -546,7 +568,7 @@ impl World {
         }
         self.surf.cause_caller = None;
         self.surf.cause_before = Vec::new();
-        let names = self.names_since(seq).unwrap_or_default();
+        let names = self.reached_since(seq).map(|reached| reached.every().clone()).unwrap_or_default();
         self.note_changed(&effect, &names);
     }
 
@@ -594,6 +616,18 @@ impl World {
         self.surf.moved.count += 1;
         let count = self.surf.moved.count;
         self.surf.moved.copies.extend(names.map(|name| (name, count)));
+    }
+
+    /// What is kept of the rows the windows were shown goes, as a person in them is forgotten: it is worked out again.
+    pub(crate) fn let_go_of_rows(&mut self) {
+        self.surf.lasting.clear();
+        self.surf.shown.clear();
+        self.surf.totals.clear();
+        self.surf.working.let_go_of_rows();
+        self.surf.windows.clear();
+        self.surf.deltas.clear();
+        self.surf.shared.clear();
+        self.surf.envelopes.clear();
     }
 
     // What an event that forgot cleared, by name, which it does not say.
@@ -823,6 +857,9 @@ impl World {
     /// # Errors
     /// When an expression the screen reads stops.
     pub fn news(&mut self, session: &str) -> Result<Option<Value>, Thrown> {
+        if self.passes_by(session) {
+            return Ok(None);
+        }
         self.session(session, None);
         let on = self.on_screen(session);
         if self.follows(session)
@@ -831,6 +868,31 @@ impl World {
             return self.patch_for(session, &on, Some(names), !self.dev.causes);
         }
         self.whole_for(session, &on).map(Some)
+    }
+
+    // Whether what changed is nothing to a window, which is then as far as it is: the commits after the last it was sent
+    // wrote rows of other organisations alone, nothing changed without a commit, and it did nothing of its own. It is
+    // asked before anything is worked out for the window, as most windows of a server are in another organisation than
+    // the one a call ran in. One that is who it was, where it was, is a guest there still, or a member, since no row of
+    // its organisation changed.
+    fn passes_by(&mut self, session: &str) -> bool {
+        let Some(cursor) = self.st.sessions.get(session).map(|state| state.cursor) else { return false };
+        let Some(reached) = self.reached_since(cursor).filter(|_| !self.dev.causes) else { return false };
+        let (Some(state), Some(held)) = (self.st.sessions.get(session), self.surf.held.get(session)) else {
+            return false;
+        };
+        let nothing = reached.inside(state.tenant.as_ref()).is_empty()
+            && held.heard == self.surf.moved.count
+            && held.extra.is_empty()
+            && held.again.is_empty()
+            && held.is_at(state)
+            && held.who == state.id
+            && self.is_said_beside(session)
+            && (self.prog.texts.is_empty() || !self.is_spoken_to_anew(session, &self.languages_of(session)));
+        if nothing {
+            self.told_all(session);
+        }
+        nothing
     }
 
     /// What a window is sent of what it did of its own, a value it set or where it scrolled: nothing of what others
@@ -853,7 +915,8 @@ impl World {
     // one. None when the events in memory do not reach back to its cursor.
     fn untold(&mut self, session: &str, on: &On) -> Option<Names> {
         let cursor = self.st.sessions.get(session).map_or(0, |state| state.cursor);
-        let names = self.names_since(cursor)?;
+        let reached = self.reached_since(cursor)?;
+        let names = reached.inside(self.st.sessions.get(session).and_then(|state| state.tenant.as_ref())).clone();
         let mut more: Vec<Arc<str>> = Vec::new();
         for name in self.heard_after(session, on) {
             if !names.contains(name) && !more.contains(name) {
@@ -872,17 +935,18 @@ impl World {
         moved.copies.iter().chain(presences).filter(move |(_, at)| **at > heard).map(|(name, _)| name)
     }
 
-    // The names the commits after a place in the log wrote, found once for the windows that were all sent up to there.
-    fn names_since(&mut self, cursor: i64) -> Option<Names> {
+    // The names the commits after a place in the log wrote, by the windows they reach, found once for the windows that were
+    // all sent up to there.
+    fn reached_since(&mut self, cursor: i64) -> Option<Arc<Reached>> {
         if self.surf.since.0 != self.st.seq {
             self.surf.since = (self.st.seq, Map::default());
         }
-        if let Some(names) = self.surf.since.1.get(&cursor) {
-            return Some(names.clone());
+        if let Some(reached) = self.surf.since.1.get(&cursor) {
+            return Some(reached.clone());
         }
-        let names: Names = self.written_since(cursor)?.into();
-        self.surf.since.1.insert(cursor, names.clone());
-        Some(names)
+        let reached = Arc::new(self.written_since(cursor)?);
+        self.surf.since.1.insert(cursor, reached.clone());
+        Some(reached)
     }
 
     // A window's screen whole.
@@ -928,10 +992,18 @@ impl World {
         let names = names.unwrap_or_default();
         let chosen = self.languages_of(session);
         let speaking = self.is_spoken_to_anew(session, &chosen);
-        // What a guest's window is sent, and what a window did of its own, is not what another is sent.
-        let apart = !self.surf.on || !others || speaking || self.has_own(session) || self.is_guest(session);
+        // What a window did of its own, and what a guest's is sent, is not what another is sent; a patch of nothing is.
+        let its_own = !self.surf.on || !others || speaking || self.has_own(session);
+        let apart = its_own || self.is_guest(session);
         let key = if apart { String::new() } else { format!("{}\0{}", on.name, self.scroll_key(session)) };
-        if !apart && let Some(patch) = self.shared_with(session, &key, &names) {
+        let found = if !its_own && names.is_empty() {
+            Some(self.surf.nothing.clone())
+        } else if !apart {
+            self.shared_with(session, &key, &names)
+        } else {
+            None
+        };
+        if let Some(patch) = found {
             self.told_all(session);
             let quiet = self.says_beside(session) && quiet && patch.is_empty();
             return Ok((!quiet).then(|| self.envelope(session, on, &patch)));
@@ -990,19 +1062,29 @@ impl World {
     // Whether a frame says of a window, besides its values, what the last one did, a value it set and was not told was
     // taken being news; the next is held to what this one says.
     fn says_beside(&mut self, session: &str) -> bool {
-        let (open, forgotten) = (self.open_list(session), self.caller_forgotten(session));
-        let none = BTreeMap::new();
-        let state = self.st.sessions.get(session);
-        let scroll = state.map_or(&none, |state| &state.scroll);
-        let Some(held) = self.surf.held.get_mut(session) else { return false };
-        let same = held.beside.as_ref().is_some_and(|said| {
-            said.forgotten == forgotten && said.open == open && said.scroll == *scroll && said.starts == held.starts
-        });
-        if !same {
-            let starts = held.starts.clone();
-            held.beside = Some(Beside { open, forgotten, scroll: scroll.clone(), starts });
+        if self.is_said_beside(session) {
+            return true;
         }
-        same && held.set.is_none_or(|set| !set.awaited)
+        let (open, forgotten) = (self.open_list(session), self.caller_forgotten(session));
+        let scroll = self.st.sessions.get(session).map(|state| state.scroll.clone()).unwrap_or_default();
+        if let Some(held) = self.surf.held.get_mut(session) {
+            held.beside = Some(Beside { open, forgotten, scroll, starts: held.starts.clone() });
+        }
+        false
+    }
+
+    // Whether a frame would say of a window, besides its values, what the last one did.
+    fn is_said_beside(&self, session: &str) -> bool {
+        let (Some(held), Some(state)) = (self.surf.held.get(session), self.st.sessions.get(session)) else {
+            return false;
+        };
+        held.set.is_none_or(|set| !set.awaited)
+            && held.beside.as_ref().is_some_and(|said| {
+                said.scroll == state.scroll
+                    && said.starts == held.starts
+                    && said.forgotten == self.caller_forgotten(session)
+                    && said.open == self.open_list(session)
+            })
     }
 
     // The window was sent every change up to now, by a commit and without one.
@@ -1690,9 +1772,9 @@ impl World {
     fn window_run(&mut self, func: usize, env: &Env) -> Result<Value, Thrown> {
         let c = self.c.clone();
         let prog = self.prog.clone();
-        let mut machine = std::mem::take(&mut self.surf.machine);
-        let value = flow::Reader::new(&mut machine, &prog, &c).run(func, Vec::new(), &Scope { c: &c, env, over: &[] });
-        self.surf.machine = machine;
+        let mut working = std::mem::take(&mut self.surf.working);
+        let value = flow::Reader::new(&mut working, &prog, &c).run(func, Vec::new(), &Scope { c: &c, env, over: &[] });
+        self.surf.working = working;
         value.map_err(Thrown::from)
     }
 
@@ -1711,8 +1793,8 @@ impl World {
         let identities = self.identities();
         let state = self.st.sessions.get(session).cloned();
         let viewer = state.as_ref().map(|state| state.id.clone());
-        let mut machine = std::mem::take(&mut self.surf.machine);
-        let mut r = flow::Reader::new(&mut machine, &prog, &c);
+        let mut working = std::mem::take(&mut self.surf.working);
+        let mut r = flow::Reader::new(&mut working, &prog, &c);
         let result = (|| -> Result<(), Thrown> {
             for (at, draw) in screen.draws.iter().enumerate().filter(|(at, _)| wanted.draw(*at)) {
                 let flow = &c.window.flows[draw.flow];
@@ -1746,12 +1828,12 @@ impl World {
                 }
                 let none = shut(&c.window.flows[total.flow]);
                 r.next();
-                let value = flow::total(&mut r, total, env, &identities, none).map_err(Thrown::from)?;
+                let value = self.surf.totals.of(&mut r, total, env, &identities, none).map_err(Thrown::from)?;
                 env.set(&total.name, value);
             }
             Ok(())
         })();
-        self.surf.machine = machine;
+        self.surf.working = working;
         result.map(|()| out)
     }
 
@@ -1771,52 +1853,39 @@ impl World {
         let view = r.prog.view(&flow.decl.view);
         let apart =
             view.is_none_or(|view| !view.lookups.is_empty() || view.owned.iter().any(|owned| owned.relation.is_some()));
-        // The rows the flow's view showed, kept for the program they were shown by.
-        let program = Arc::as_ptr(&self.prog).addr();
-        if self.surf.shown.0 != program {
-            self.surf.shown = (program, Map::default());
-        }
-        let shown = if apart { None } else { Some(self.surf.shown.1.entry(at).or_default()) };
-        let Some(key) = flow::window_key(r.prog, r.c, at, flow, env, over, offset) else {
-            return flow::window(r, flow, env, over, offset, shown).map_err(Thrown::from);
-        };
+        let mut shown = if apart { None } else { Some(self.surf.shown.entry(at).or_default()) };
+        let key = flow::window_key(r.prog, r.c, at, flow, env, over, offset);
         if self.surf.on
-            && let Some(shared) = self.surf.windows.get(&key)
+            && let Some(shared) = key.as_ref().and_then(|key| self.surf.windows.get(key))
         {
             return Ok(shared.clone());
         }
-        let source = |r: &mut flow::Reader| {
-            if apart {
-                return None;
-            }
-            if let Some(stamp) = flow::plan_stamp(r, flow, env, over) {
-                return Some(Source::Plan(stamp));
-            }
-            match env.get(r.c, &flow.decl.collection) {
-                Some(Value::List(rows)) => Some(Source::Rows(rows.mark())),
-                _ => None,
-            }
+        let planned = rows::planned(r, flow, env, over);
+        let mut work = |r: &mut flow::Reader| -> Result<_, Thrown> {
+            let mut among = rows::among(r, flow, env, over, planned.as_ref())?;
+            among.key = key.as_ref();
+            Ok(flow::window(r, flow, env, over, offset, &among, shown.as_deref_mut())?)
         };
-        let from = source(r);
-        let kept = self.surf.lasting.get(&key).filter(|kept| from.as_ref() == Some(&kept.from));
+        let Some(key) = &key else { return work(r) };
+        let source = |c: &Compiled| if apart { None } else { rows::source(c, flow, env, planned.as_ref()) };
+        let from = source(r.c);
+        let kept = self.surf.lasting.get(key).filter(|kept| from.as_ref() == Some(&kept.from));
         let worked = if let Some(kept) = kept {
             (kept.value.clone(), kept.start, kept.personal)
         } else {
-            let worked = flow::window(r, flow, env, over, offset, shown).map_err(Thrown::from)?;
-            let personal = worked.2;
+            let worked = work(r)?;
             // The rows were asked for by the window, so a collection that is long enough has its index now.
-            if let Some(from) = source(r) {
+            if let Some(from) = source(r.c) {
                 if self.surf.lasting.len() >= LASTING {
                     self.surf.lasting.clear();
                 }
-                self.surf
-                    .lasting
-                    .insert(key.clone(), Lasting { value: worked.0.clone(), start: worked.1, personal, from });
+                let (value, start, personal) = worked.clone();
+                self.surf.lasting.insert(key.clone(), Lasting { value, start, personal, from });
             }
             worked
         };
         if self.surf.on {
-            self.surf.windows.insert(key, worked.clone());
+            self.surf.windows.insert(key.clone(), worked.clone());
         }
         Ok(worked)
     }

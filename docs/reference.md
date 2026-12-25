@@ -953,7 +953,7 @@ pure evens(prices: List[Int]) -> List[Int] { prices.filter(even) }
 
 ### Steps
 
-The runtime counts the steps of what it works out, so that a loop that does not end stops, and holds no other call for longer than a bound. A step is about a tenth of a microsecond of work:
+The runtime counts the steps of what it works out, so that a loop that does not end stops, and holds no other call for longer than a bound. A step is at most about a tenth of a microsecond of work, and most often a quarter of that:
 
 | What | Steps |
 | --- | --- |
@@ -963,7 +963,7 @@ The runtime counts the steps of what it works out, so that a loop that does not 
 
 The lines of a loop inside another are counted at its own turns, and a small pure, which the compiler writes in the place of its call, counts as the operations it is.
 
-- **A call of an effect** takes at most 10,000,000 steps, or as many as its header says, `effect close_month() steps 50_000_000 { ... }`, from 1_000 to 100_000_000. In them no other call runs: 10,000,000 take a tenth of a second when each is a turn that adds, about one as most programs are written, and up to three when each writes out a `Float`, and 100,000,000 ten times that. Its `allow`, its lines, and the effects it calls take them from the same count.
+- **A call of an effect** takes at most 10,000,000 steps, or as many as its header says, `effect close_month() steps 50_000_000 { ... }`, from 1_000 to 100_000_000. In them no other call runs: 10,000,000 take a tenth of a second when each is a turn that adds, a quarter to a half as most programs are written, and up to one and a half when each writes out a `Float`, and 100,000,000 ten times that. Its `allow`, its lines, and the effects it calls take them from the same count.
 - **What a window reads** has as many as a call: each flow with all its rows, each total, each paint and each gesture of the window. So has what a `shared` starts as, which the compiler works out, and an invariant.
 - **One that takes more** stops, `failure unavailable`, with nothing written, and the server's log says which effect it is and how many it had. A slower machine counts the same, where a clock would not. A value that two names share may count less than one that the server has read back from its log, as two lists that are one are equal without a look inside.
 

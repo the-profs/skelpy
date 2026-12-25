@@ -1,0 +1,89 @@
+record Company {
+  id: Id
+  name: Text
+}
+
+tenant Company members Member
+
+record Member {
+  id: Id
+  person: Id
+}
+
+record Item {
+  id: Id
+  label: Text
+  n: Int
+}
+
+shared companies: List[Company] = []
+shared members: List[Member] = []
+shared items: List[Item] = []
+
+pure turned(rows: List[Item]) -> List[Item] {
+  var out: List[Item] = []
+  for row in rows {
+    out = [row] + out
+  }
+  out
+}
+
+effect start(name: Text) outside tenant {
+  allow anyone
+  let id = Id.new()
+  companies[id] <- Company { id: id, name: name }
+  let m = Id.new()
+  members[m] <- Member { id: m, person: caller, company: id }
+  id
+}
+
+effect add(label: Text) {
+  allow anyone
+  let id = Id.new()
+  items[id] <- Item { id: id, label: label, n: 0 }
+  id
+}
+
+effect bump(id: Id) {
+  allow anyone
+  items[id].n <- 1
+}
+
+effect turn() locks items {
+  allow anyone
+  items <- turned(items)
+}
+
+effect keep(label: Text) locks items {
+  allow anyone
+  items <- items.filter(|i| i.label != label)
+}
+
+effect labels() -> Text locks items {
+  allow anyone
+  fold(items, "") { text, i in text + i.label }
+}
+
+test "the rows of an organisation keep the order it wrote them in" {
+  session anna
+  session bruno
+  let one = start("one") as anna
+  let two = start("two") as bruno
+  let a = add("a") as anna in one
+  let x = add("x") as bruno in two
+  let b = add("b") as anna in one
+  let y = add("y") as bruno in two
+  let c = add("c") as anna in one
+  bump(a) as anna in one
+  let after_a_write = labels() as anna in one
+  expect after_a_write == "abc"
+  turn() as anna in one
+  let turned_round = labels() as anna in one
+  expect turned_round == "cba"
+  keep("b") as anna in one
+  let d = add("d") as anna in one
+  let without = labels() as anna in one
+  expect without == "cad"
+  let others = labels() as bruno in two
+  expect others == "xy"
+}

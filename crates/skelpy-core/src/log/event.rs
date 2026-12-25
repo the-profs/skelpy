@@ -140,6 +140,17 @@ pub struct Event {
     pub answers: Value,
 }
 
+impl Event {
+    /// Each value it holds changed, as what is a person's in it is cleared: what it was given, gave back, wrote, sends,
+    /// and let out, and what other systems answered it.
+    pub fn change(&mut self, change: &impl Fn(&Value) -> Value) {
+        let values = [&mut self.writes, &mut self.args, &mut self.result, &mut self.declassify];
+        for value in values.into_iter().chain([&mut self.schedule, &mut self.answers]) {
+            *value = change(value);
+        }
+    }
+}
+
 /// An event read back from its value. Of two fields with one name the first is the one read.
 #[must_use]
 pub fn event_from(value: &Value) -> Event {
