@@ -10,27 +10,12 @@ use skelpy_core::syntax::ast::{ExprKind, Ui, UiKind};
 use skelpy_core::value::Value;
 use std::sync::Arc;
 
-/// Whether a window is bound to a device and has not arrived, or is there, behind, hidden, or brought up to date after
-/// it was behind or hidden.
+/// Whether a window is bound to a device and has not arrived, is there, or is there in a tab that is hidden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Presence {
     Bound,
-    Connected,
-    Late,
-    Suspended,
-    CaughtUp,
-}
-
-impl Presence {
-    /// As a window is told it.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Presence::Bound | Presence::Connected => "connected",
-            Presence::Late => "late",
-            Presence::Suspended => "suspended",
-            Presence::CaughtUp => "caught_up",
-        }
-    }
+    Here,
+    Hidden,
 }
 
 /// A screen a window came from, which `back` returns to.
@@ -53,7 +38,7 @@ pub(crate) struct Session {
     /// The organisation the window works in, on a screen of one, in a program with a tenant.
     pub(crate) tenant: Option<Value>,
     pub(crate) stack: Vec<Place>,
-    pub(crate) mode: Presence,
+    pub(crate) is: Presence,
     /// The row of each flow the window scrolled to.
     pub(crate) scroll: std::collections::BTreeMap<Arc<str>, i64>,
     /// The languages the window's browser prefers, and the languages of the texts it was last sent, one for each set
@@ -173,9 +158,9 @@ impl World {
             if let Some(id) = id {
                 session.id = id;
             }
-            let away = matches!(session.mode, Presence::Suspended | Presence::Bound);
+            let here = session.is == Presence::Here;
             let id = session.id.clone();
-            if window && !away {
+            if window && here {
                 self.st.present.insert(name.into());
             }
             return id;
@@ -192,7 +177,7 @@ impl World {
             args: Vec::new(),
             tenant: None,
             stack: Vec::new(),
-            mode: Presence::Connected,
+            is: Presence::Here,
             scroll: std::collections::BTreeMap::new(),
             languages: Vec::new(),
             said: None,

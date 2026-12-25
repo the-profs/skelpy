@@ -97,19 +97,13 @@ fn place_of_path(prog: &Program, path: &str) -> Option<Named> {
 }
 
 impl World {
-    /// A window arrived, from the last commit it drew: behind when that is before the log's last; and, when its tab is
-    /// hidden, `hidden`, not there for the others, and sent nothing after the screen it opens until it wakes. What it
-    /// holds is not known from before.
-    pub fn arrive(&mut self, name: &str, cursor: i64, hidden: bool) {
+    /// A window arrived: when its tab is hidden, `hidden`, not there for the others, and sent nothing after the screen it
+    /// opens until it wakes. What it holds is not known from before.
+    pub fn arrive(&mut self, name: &str, hidden: bool) {
         self.session(name, None);
         self.let_go_of(name);
-        let seq = self.st.seq;
         if let Some(state) = self.st.sessions.get_mut(name) {
-            state.mode = match hidden {
-                true => Presence::Suspended,
-                false if cursor > 0 && cursor < seq => Presence::Late,
-                false => Presence::CaughtUp,
-            };
+            state.is = if hidden { Presence::Hidden } else { Presence::Here };
         }
         if hidden {
             self.st.present.remove(name);
@@ -121,7 +115,7 @@ impl World {
     // A window of a device that has not said where it is yet.
     pub(crate) fn not_arrived(&mut self, name: &str) {
         if let Some(state) = self.st.sessions.get_mut(name) {
-            state.mode = Presence::Bound;
+            state.is = Presence::Bound;
         }
         self.st.present.remove(name);
     }

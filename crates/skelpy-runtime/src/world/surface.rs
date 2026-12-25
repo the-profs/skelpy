@@ -6,7 +6,7 @@
 use super::compile::Compiled;
 use super::flow::{self, Env, Scope};
 use super::forget::is_forgotten;
-use super::session::{Place as At, Presence as WindowMode};
+use super::session::{Place as At, Presence};
 use super::tenant::{Place, by_field, kept, view_of};
 use super::{Thrown, World};
 use skelpy_core::check::draws::flow_of;
@@ -76,6 +76,12 @@ struct Shared {
     whole: Vec<Arc<str>>,
 }
 
+impl Shared {
+    fn is_empty(&self) -> bool {
+        self.whole.is_empty() && matches!(&self.changed, Value::Rec(changed) if changed.iter().next().is_none())
+    }
+}
+
 /// So many patches of a change are kept for the windows of one screen at one place: they differ only by what the
 /// windows hold, which is the same but for the few that were sent something apart.
 const SHARED: usize = 16;
@@ -126,6 +132,17 @@ struct Held {
     /// The flows and totals its own change reached, a value it keeps or where it scrolled: worked out for its next patch,
     /// and sent as a delta from what it holds; a flow it scrolled with its window worked out.
     again: Vec<Again>,
+    /// What its last frame said besides values: none before it was sent one.
+    beside: Option<Beside>,
+}
+
+/// What a frame says of a window besides its values: its person's messages not delivered yet, whether the person is
+/// forgotten, and where its rows start.
+struct Beside {
+    open: Value,
+    forgotten: bool,
+    scroll: BTreeMap<Arc<str>, i64>,
+    starts: BTreeMap<Arc<str>, i64>,
 }
 
 /// What a patch says: what changed, by name; the draws of which every row is said, since the window may hold others;
@@ -169,8 +186,9 @@ fn place_key(args: Option<&[Value]>, tenant: Option<&Value>) -> Vec<u8> {
         .unwrap_or_default()
 }
 
-/// What a window is told of the last change besides the values: the names and flows it changed, the effect, whether the
-/// server is slow, and its size.
+/// What a window is told of the last change besides the values, under `skelpy dev`: the names and flows it changed, the
+/// effect, whether the server is slow, and its size. A window of a built server is told none of it, since what changed
+/// may be nothing it may see.
 #[derive(Clone)]
 struct Shell {
     fields: Value,
@@ -377,7 +395,7 @@ impl World {
     /// A window hides: it is sent nothing until it wakes, and is no longer there for the others on its screen.
     pub fn suspend(&mut self, name: &str) {
         let Some(state) = self.st.sessions.get_mut(name) else { return };
-        state.mode = WindowMode::Suspended;
+        state.is = Presence::Hidden;
         let screen = state.screen.clone();
         self.st.present.remove(name);
         self.presence_moved(&[screen]);
@@ -390,15 +408,11 @@ impl World {
     /// When an expression the screen reads stops.
     pub fn resume(&mut self, name: &str) -> Result<Option<Value>, Thrown> {
         self.session(name, None);
-        let seq = self.st.seq;
         if let Some(state) = self.st.sessions.get_mut(name) {
-            let behind = state.cursor > 0 && state.cursor < seq;
-            state.mode = if behind { WindowMode::Late } else { WindowMode::CaughtUp };
+            state.is = Presence::Here;
         }
         self.st.present.insert(name.into());
-        let sent = if self.has_untold(name) { Some(self.snapshot(name, false)?) } else { None };
-        self.mark_caught_up(name);
-        Ok(sent)
+        if self.has_untold(name) { self.news(name) } else { Ok(None) }
     }
 
     /// Whether a window is to be told of its own, what its last patch did not say yet.
@@ -510,20 +524,13 @@ impl World {
         let from = self.st.log.partition_point(|event| event.seq <= seq);
         let events = &self.st.log[from..];
         let effect = events.last().map(|event| event.name.clone()).unwrap_or_default();
-        self.surf.last_patch_bytes = events.iter().map(|event| codec::size(&event.writes).unwrap_or(0)).sum();
+        if self.dev.causes {
+            self.surf.last_patch_bytes = events.iter().map(|event| codec::size(&event.writes).unwrap_or(0)).sum();
+        }
         self.surf.cause_caller = None;
         self.surf.cause_before = Vec::new();
         let names = self.names_since(seq).unwrap_or_default();
         self.note_changed(&effect, &names);
-    }
-
-    /// A window brought up to date is no longer behind.
-    pub fn mark_caught_up(&mut self, name: &str) {
-        if let Some(state) = self.st.sessions.get_mut(name)
-            && state.mode != WindowMode::Suspended
-        {
-            state.mode = WindowMode::CaughtUp;
-        }
     }
 
     /// Who is on these screens changed, so what the windows on them show of `presence` is sent again, each window its
@@ -585,7 +592,7 @@ impl World {
     /// Whether a window is awake, and so is sent what changes.
     #[must_use]
     pub fn is_awake(&self, name: &str) -> bool {
-        self.st.sessions.get(name).is_none_or(|state| !matches!(state.mode, WindowMode::Suspended | WindowMode::Bound))
+        self.st.sessions.get(name).is_none_or(|state| state.is == Presence::Here)
     }
 
     /// Whether a window is on a screen.
@@ -785,10 +792,28 @@ impl World {
         if !full
             && self.follows(session)
             && let Some(names) = self.untold(session, &on)
+            && let Some(patch) = self.patch_for(session, &on, Some(names), false)?
         {
-            return self.patch_for(session, &on, Some(names));
+            return Ok(patch);
         }
         self.whole_for(session, &on)
+    }
+
+    /// What a change tells a window, as `snapshot` says it; none when it changed nothing the window is shown, so a commit
+    /// costs the windows it reaches, and the others learn nothing of it. Under `skelpy dev` each is told of each commit,
+    /// with what it cost.
+    ///
+    /// # Errors
+    /// When an expression the screen reads stops.
+    pub fn news(&mut self, session: &str) -> Result<Option<Value>, Thrown> {
+        self.session(session, None);
+        let on = self.on_screen(session);
+        if self.follows(session)
+            && let Some(names) = self.untold(session, &on)
+        {
+            return self.patch_for(session, &on, Some(names), !self.dev.causes);
+        }
+        self.whole_for(session, &on).map(Some)
     }
 
     /// What a window is sent of what it did of its own, a value it set or where it scrolled: nothing of what others
@@ -799,7 +824,12 @@ impl World {
     pub fn own_patch(&mut self, session: &str) -> Result<Value, Thrown> {
         self.session(session, None);
         let on = self.on_screen(session);
-        if self.follows(session) { self.patch_for(session, &on, None) } else { self.whole_for(session, &on) }
+        if self.follows(session)
+            && let Some(patch) = self.patch_for(session, &on, None, false)?
+        {
+            return Ok(patch);
+        }
+        self.whole_for(session, &on)
     }
 
     // The names a window has not been told of: those the commits after its cursor wrote, and those that changed without
@@ -846,6 +876,7 @@ impl World {
         self.put_at(session, drawn.iter().flat_map(|(_, rows)| rows), false);
         let shown = self.shown_values(session, on, &env);
         self.hold_all(session, on, &env, &drawn, &shown);
+        self.says_beside(session);
         let mut body = self.shell_of(session, on, "snap");
         if let Some(own) = self.own_presence(session, &env) {
             body.push(("own".into(), own));
@@ -856,8 +887,14 @@ impl World {
     }
 
     // What changed for a window: of these names, and of its own; of its own alone when no names are given, and then the
-    // window is as far as it was.
-    fn patch_for(&mut self, session: &str, on: &On, names: Option<Names>) -> Result<Value, Thrown> {
+    // window is as far as it was. None when it says nothing the window was not told, if it is to be `quiet` then.
+    fn patch_for(
+        &mut self,
+        session: &str,
+        on: &On,
+        names: Option<Names>,
+        quiet: bool,
+    ) -> Result<Option<Value>, Thrown> {
         let others = names.is_some();
         let names = names.unwrap_or_default();
         let chosen = self.languages_of(session);
@@ -867,7 +904,8 @@ impl World {
         let key = if apart { String::new() } else { format!("{}\0{}", on.name, self.scroll_key(session)) };
         if !apart && let Some(patch) = self.shared_with(session, &key, &names) {
             self.told_all(session);
-            return Ok(self.envelope(session, on, &patch));
+            let quiet = self.says_beside(session) && quiet && patch.is_empty();
+            return Ok((!quiet).then(|| self.envelope(session, on, &patch)));
         }
         let wanted = self.wanted(session, on, &names);
         let with_presence = self.needs_presence(on, &names, &wanted);
@@ -878,6 +916,7 @@ impl World {
         if others {
             self.told_all(session);
         }
+        let quiet = self.says_beside(session) && quiet && said.changed.is_empty() && said.whole.is_empty();
         let changed = rec(said.changed);
         if !apart && !with_presence && self.same_for_all(on, &names) {
             let after: Vec<(Arc<str>, Rows)> = said
@@ -898,7 +937,7 @@ impl World {
                     changed,
                     whole: said.whole,
                 });
-                let sent = self.envelope(session, on, &patch);
+                let sent = (!quiet).then(|| self.envelope(session, on, &patch));
                 let kept = self.surf.shared.entry(key).or_default();
                 if kept.len() < SHARED {
                     kept.push(patch);
@@ -906,13 +945,35 @@ impl World {
                 return Ok(sent);
             }
         }
+        let own = if with_presence { self.own_presence(session, &env) } else { None };
+        if quiet && own.is_none() && !speaking {
+            return Ok(None);
+        }
         let mut body = self.shell_of(session, on, "patch");
-        if with_presence && let Some(own) = self.own_presence(session, &env) {
+        if let Some(own) = own {
             body.push(("own".into(), own));
         }
         self.push_texts(session, &chosen, speaking, &mut body);
         self.push_changed(session, on, changed, &said.whole, &mut body);
-        Ok(rec(body))
+        Ok(Some(rec(body)))
+    }
+
+    // Whether a frame says of a window, besides its values, what the last one did, a value it set and was not told was
+    // taken being news; the next is held to what this one says.
+    fn says_beside(&mut self, session: &str) -> bool {
+        let (open, forgotten) = (self.open_list(session), self.caller_forgotten(session));
+        let none = BTreeMap::new();
+        let state = self.st.sessions.get(session);
+        let scroll = state.map_or(&none, |state| &state.scroll);
+        let Some(held) = self.surf.held.get_mut(session) else { return false };
+        let same = held.beside.as_ref().is_some_and(|said| {
+            said.forgotten == forgotten && said.open == open && said.scroll == *scroll && said.starts == held.starts
+        });
+        if !same {
+            let starts = held.starts.clone();
+            held.beside = Some(Beside { open, forgotten, scroll: scroll.clone(), starts });
+        }
+        same && held.set.is_none()
     }
 
     // The window was sent every change up to now, by a commit and without one.
@@ -1101,6 +1162,9 @@ impl World {
     // What a change changed, said in the shell of the patches: the names that are no flow and no collection, the flows,
     // and the flows whose rows it reached.
     fn note_changed(&mut self, effect: &str, names: &[Arc<str>]) {
+        if !self.dev.causes {
+            return;
+        }
         let c = self.c.clone();
         let is_flow = |name: &str| self.prog.flows.contains(flow_of(name));
         let collection = |name: &str| c.shared_at.get(name).is_some_and(|at| c.collection[*at]);
@@ -1216,21 +1280,24 @@ impl World {
 
     // What every frame of a screen says besides its values.
     fn shell_of(&mut self, session: &str, on: &On, kind: &str) -> Vec<(Arc<str>, Value)> {
-        let shell = self.shell();
         let state = self.st.sessions.get(session);
         let mut body: Vec<(Arc<str>, Value)> = vec![
             ("k".into(), Value::text(kind)),
             ("screen".into(), Value::text(&*on.name)),
             ("seq".into(), Value::Int(state.map_or(0, |state| state.cursor))),
-            ("bytes".into(), shell.bytes),
-            ("slow".into(), shell.slow),
-            ("mode".into(), Value::text(state.map_or("connected", |state| state.mode.name()))),
-            ("fields".into(), shell.fields),
-            ("flows".into(), shell.flows),
-            ("effects".into(), shell.effects),
             ("open".into(), self.open_list(session)),
             ("forgotten".into(), Value::Bool(self.caller_forgotten(session))),
         ];
+        if self.dev.causes {
+            let shell = self.shell();
+            body.extend([
+                ("bytes".into(), shell.bytes),
+                ("slow".into(), shell.slow),
+                ("fields".into(), shell.fields),
+                ("flows".into(), shell.flows),
+                ("effects".into(), shell.effects),
+            ]);
+        }
         if let Some(set) = self.surf.held.get_mut(session).and_then(|held| held.set.take()) {
             body.push(("set".into(), Value::Int(set)));
         }
@@ -1295,13 +1362,12 @@ impl World {
     // A patch windows share, as one of them is sent it: the same for those that are told the rest the same.
     fn envelope(&mut self, session: &str, on: &On, patch: &Shared) -> Value {
         let by = self.caused_by(session).unwrap_or_default();
-        let mode = self.st.sessions.get(session).map_or("connected", |state| state.mode.name());
         let open: Vec<String> = self.open_list(session).items().iter().map(Value::show).collect();
         let held = self.surf.held.get(session);
         let set = held.and_then(|held| held.set);
         let starts = held.map(|held| &held.starts).filter(|starts| !starts.is_empty());
         let rest = format!(
-            "{mode}\0{set:?}\0{}\0{}\0{}\0{by}",
+            "{set:?}\0{}\0{}\0{}\0{by}",
             starts.map(|starts| format!("{starts:?}")).unwrap_or_default(),
             open.join(","),
             u8::from(self.caller_forgotten(session)),

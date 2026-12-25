@@ -37,27 +37,27 @@ drain = true
 [[step]]
 send = { window = "anna", frame = "{k: \"call\", name: \"count_open\", args: [], id: \"c1\"}" }
 frames = [
-  "{bytes: 0, changed: {}, effects: [], fields: [], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"\", scrolls: {}, seq: 0, slow: false}",
+  "{bytes: 0, changed: {}, effects: [], fields: [], flows: [], forgotten: false, k: \"patch\", open: [], screen: \"\", scrolls: {}, seq: 0, slow: false}",
   "{failure: \"\", id: \"c1\", k: \"ok\"}",
 ]
 
 [[step]]
 receive = "bruno"
 frames = [
-  "{bytes: 24, cause: {by: \"another person\", changes: [], effect: \"count_open\"}, changed: {}, effects: [\"count_open\"], fields: [\"opened\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"\", scrolls: {}, seq: 1, slow: false}",
+  "{bytes: 24, cause: {by: \"another person\", changes: [], effect: \"count_open\"}, changed: {}, effects: [\"count_open\"], fields: [\"opened\"], flows: [], forgotten: false, k: \"patch\", open: [], screen: \"\", scrolls: {}, seq: 1, slow: false}",
 ]
 
 [[step]]
 send = { window = "bruno", frame = "{k: \"call\", name: \"count_open\", args: [], id: \"c2\"}" }
 frames = [
-  "{bytes: 24, cause: {by: \"you\", changes: [], effect: \"count_open\"}, changed: {}, effects: [\"count_open\"], fields: [\"opened\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"\", scrolls: {}, seq: 2, slow: false}",
+  "{bytes: 24, cause: {by: \"you\", changes: [], effect: \"count_open\"}, changed: {}, effects: [\"count_open\"], fields: [\"opened\"], flows: [], forgotten: false, k: \"patch\", open: [], screen: \"\", scrolls: {}, seq: 2, slow: false}",
   "{failure: \"\", id: \"c2\", k: \"ok\"}",
 ]
 
 [[step]]
 receive = "anna"
 frames = [
-  "{bytes: 0, changed: {}, effects: [], fields: [], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"\", scrolls: {}, seq: 0, slow: false}",
+  "{bytes: 0, changed: {}, effects: [], fields: [], flows: [], forgotten: false, k: \"patch\", open: [], screen: \"\", scrolls: {}, seq: 0, slow: false}",
 ]
 
 [[step]]

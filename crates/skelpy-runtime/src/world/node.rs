@@ -1067,7 +1067,7 @@ impl World {
                 args: args.iter().cloned().collect(),
                 tenant,
                 stack: Vec::new(),
-                mode: super::session::Presence::Connected,
+                is: super::session::Presence::Here,
                 scroll: BTreeMap::new(),
                 languages: Vec::new(),
                 said: None,

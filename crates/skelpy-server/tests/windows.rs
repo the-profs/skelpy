@@ -168,6 +168,43 @@ fn a_device_signed_out_does_nothing_more_whatever_its_client_does() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// The windows of everyone were sent a frame at each commit: which effect made it, how large it was, and what it changed.
+#[test]
+fn a_window_is_sent_nothing_of_a_change_it_is_not_shown() {
+    let source = "record Note {
+  id: Id
+  owner: Id
+  text: Text
+}
+view Line(Note) {
+  allow anyone
+  id
+  text
+}
+shared notes: List[Note] = []
+export flow mine(notes) as Line limit 10 where owner == caller
+export effect write(text: Text) {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, owner: caller, text: text }
+}
+";
+    let view = "<skelpy setup screen home>\n  import app { mine }\n</skelpy>\n\n<template>\n  <p s-for=\"note in mine key note.id\">{note.text}</p>\n</template>\n";
+    let (port, dir) = served(source, view, Options::default());
+    runtime().block_on(async {
+        let (mut mine, mut theirs) = (Window::open(port, None, None).await, Window::open(port, None, None).await);
+        for _ in 0..3 {
+            assert_eq!(theirs.call("write", vec![Value::text("theirs")]).await, "");
+        }
+        // The first frame it is sent is of its own note, whichever commit that was.
+        mine.start("write", vec![Value::text("mine")]).await;
+        let told = mine.next().await.expect("a frame");
+        assert_eq!((told.field("k"), told.field("seq")), (Some(&Value::text("patch")), Some(&Value::Int(4))));
+        assert!(told.field("effects").is_none() && told.field("bytes").is_none(), "{told:?}");
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn a_window_that_sent_what_no_window_sends_does_nothing_more() {
     let (port, dir) = served(NOTES, VIEW, Options::default());

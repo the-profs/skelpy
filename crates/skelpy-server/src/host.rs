@@ -734,7 +734,7 @@ impl Host {
         let base = flag(msg, "base");
         let drawn = self.drawn_by(name);
         let from: Option<Arc<str>> = self.world.is_awake(name).then(|| self.world.screen_name(name).into());
-        self.world.arrive(name, cursor, flag(msg, "hidden"));
+        self.world.arrive(name, flag(msg, "hidden"));
         if let Some(Value::List(languages)) = msg.field("languages") {
             let languages: Vec<String> = languages
                 .iter()
@@ -781,7 +781,6 @@ impl Host {
         if !self.mistake.is_empty() {
             self.send(name, &mistaken(&self.mistake));
         }
-        self.world.mark_caught_up(name);
         self.flush_tells();
         Ok(())
     }
@@ -1110,8 +1109,9 @@ impl Host {
                     window.missed = true;
                     continue;
                 }
-                match world.snapshot(name, false) {
-                    Ok(sent) => match framed(world, &sent, slow) {
+                match world.news(name) {
+                    Ok(None) => {}
+                    Ok(Some(sent)) => match framed(world, &sent, slow) {
                         Some(bytes) => {
                             window.line.count(bytes.len());
                             *made += bytes.len();

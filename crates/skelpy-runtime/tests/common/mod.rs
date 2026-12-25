@@ -326,7 +326,6 @@ pub fn step(world: &mut World, line: &Json) -> Result<(Option<String>, Vec<Value
     if let Some(who) = text(line, "reconnect") {
         let Some(Json::Int(cursor)) = field(line, "cursor") else { panic!("a place in the log") };
         let sent = world.reconnect(who, *cursor).map_err(said)?;
-        world.mark_caught_up(who);
         return Ok((Some(answered(&sent)), arrived(world, who)?));
     }
     panic!("a step the record does not know")

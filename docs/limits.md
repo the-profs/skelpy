@@ -21,7 +21,7 @@
 
 Measured by the bench of the world, `cargo bench -p skelpy-runtime --bench world`, which CI runs, on the programs of the first build's benches, each at a small and a large state, without a log on disk, so their figures hold no write and no `fsync`; its part `disk` is the one that does. `personal` measures a commit, a drop, and a `forget`; `fanout` a row update that reaches 300 windows; `mine` a commit that reaches 300 windows that each show another person's rows. Each fails when the large state costs more than its bound times the small one.
 
-- A row update reaches 300 windows in about 0.3 ms, with 500 rows or with 8000, each window sent 286 bytes. The patch is built once for the windows that see the same thing.
+- A row update reaches 300 windows in about 0.3 ms, with 500 rows or with 8000, each window sent 236 bytes. The patch is built once for the windows that see the same thing, and a window that is shown nothing of what changed is sent nothing.
 
 - A call that reads every row of a collection costs each row it reads: a report of a sum, a count, and a list of each row of 100,000 takes about 20 ms, and one of 10,000 about 1.3 ms (`compute`).
 
@@ -82,7 +82,7 @@ Measured by the bench of the world, `cargo bench -p skelpy-runtime --bench world
 
 ## Organisations
 
-- A call reads the rows of its organisation through an index, and a window of an organisation is worked out again only after a commit that touched its rows; a call writes its collection as a new version that shares the rows of every other organisation. Among 20,000 rows of 100 organisations with a window in each, a call and the patches of every window take about 0.6 ms, and 0.4 ms among 2,000 (`tenant`, which fails past three times). On many nodes an organisation is one domain, with all its rows on one node ([Many nodes](reference.md#many-nodes)), so a node copies only the organisations it holds.
+- A call reads the rows of its organisation through an index, and a window of an organisation is worked out again only after a commit that touched its rows; a call writes its collection as a new version that shares the rows of every other organisation. Among 20,000 rows of 100 organisations with a window in each, a call and the patches of every window take about 0.4 ms, as among 2,000 (`tenant`, which fails past three times). On many nodes an organisation is one domain, with all its rows on one node ([Many nodes](reference.md#many-nodes)), so a node copies only the organisations it holds.
 
 ## People
 

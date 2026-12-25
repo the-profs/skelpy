@@ -311,6 +311,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A command on the log of a node whose server is stopped wrote to that log alone, so a person it forgot was kept by the other nodes. It runs as the node, with `SKELPY_NODES`, `SKELPY_NODE`, and `SKELPY_CLUSTER_KEY`, and is refused without them.
 - A cookie that is not 32 small hex digits, `skelpy=../../x`, was taken as a device, and became a person.
 - A line of a test that reads a field of a row that is not there fails, whatever it goes on to do with the field. `expect not orders[id].open`, and one that reads the field in a list or in a function, passed. The failure names the row, and one of a line that stops says the line as well as what it met: `expected 12 / parts == 1: division by zero`.
+- A built server sent every window a frame at each commit, whoever's it was: which effect made it, how large it was, and the names it changed, also to the windows of other organisations and of people it was not shown to. A window is sent a frame when something it is shown changes, and what a commit was is said under `skelpy dev` alone ([protocols](docs/spec/protocols.md#what-a-window-is-sent)). A commit costs a server of many windows less: 300 of their own rows each, about 40% less, and nothing on the wire.
 
 ## [0.6.0] - 2026-12-17
 

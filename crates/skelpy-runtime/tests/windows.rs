@@ -656,6 +656,60 @@ fn a_window_that_reads_its_own_rows_in_a_value_alone_is_not_sent_another_s() {
     assert!(sent[1].field("changed").unwrap().field("mine").is_none(), "{:?}", sent[1]);
 }
 
+// A window learns nothing of what others do where it does not see it, nor that they did anything: not from what it is
+// sent, nor from being sent something. Under `skelpy dev` it is told of each commit, and what it cost.
+#[test]
+fn a_change_a_window_is_not_shown_sends_it_nothing() {
+    let alone = |body: &str| page(body).replace("  presence typing = false\n", "");
+    let mine = alone("    <p s-for=\"r in app.mine key r.id\">{r.title}</p>\n");
+    let prog = compiled("news", SLOTS, &mine);
+    let world = |causes: bool| {
+        let mut world = World::new(prog.clone(), Ids::Seeded(5));
+        world.logs.echo = false;
+        world.dev.causes = causes;
+        for name in ["w", "x"] {
+            world.session(name, None);
+            world.snapshot(name, true).unwrap();
+        }
+        world
+    };
+    let put = |world: &mut World, name: &str| {
+        assert!(world.call("put", name, vec![Value::text(name), Value::text("mon")], None).ok());
+        world.fanout(|world| ["w", "x"].map(|name| world.news(name).unwrap()))
+    };
+    let mut built = world(false);
+    for seq in 1..=2 {
+        let [w, x] = put(&mut built, "x");
+        assert_eq!(w, None);
+        let x = x.unwrap();
+        assert!(x.field("changed").unwrap().field("mine").is_some());
+        assert_eq!(x.field("seq"), Some(&Value::Int(seq)));
+        for of_the_commit in ["bytes", "slow", "fields", "flows", "effects", "cause"] {
+            assert_eq!(x.field(of_the_commit), None, "{of_the_commit}");
+        }
+    }
+    // It is up to every commit all the same, and says so when it is told something.
+    assert!(!built.has_untold("w"));
+    let [w, x] = put(&mut built, "w");
+    assert_eq!((w.unwrap().field("seq"), x), (Some(&Value::Int(3)), None));
+    // A window that was hidden meanwhile is sent nothing when it is shown again.
+    built.suspend("w");
+    assert!(built.call("put", "x", vec![Value::text("x"), Value::text("mon")], None).ok());
+    assert!(built.has_untold("w"));
+    assert_eq!(built.resume("w").unwrap(), None);
+    // A value the window set is told to be taken, whatever changed beside it.
+    built.set_local("w", "q", Value::text("typed")).unwrap();
+    built.taken("w", 7);
+    let [w, _] = put(&mut built, "x");
+    assert_eq!(w.unwrap().field("set"), Some(&Value::Int(7)));
+
+    let mut dev = world(true);
+    let [w, _] = put(&mut dev, "x");
+    let w = w.unwrap();
+    assert_eq!(w.field("effects"), Some(&Value::List([Value::text("put")].into_iter().collect())));
+    assert!(w.field("changed").unwrap().field("mine").is_none() && w.field("cause").is_some());
+}
+
 #[test]
 fn a_window_shown_again_is_sent_nothing_when_nothing_changed_and_what_was_set_meanwhile() {
     let body = "    <p s-for=\"r in app.all key r.id\">{r.title}</p>\n";
@@ -1207,8 +1261,9 @@ impl Shop {
                     browser.missed = true;
                     continue;
                 }
-                let patch = world.snapshot(&browser.name, false).unwrap();
-                browser.frames.push(codec::encode(&patch).unwrap());
+                if let Some(patch) = world.news(&browser.name).unwrap() {
+                    browser.frames.push(codec::encode(&patch).unwrap());
+                }
             }
         });
     }
@@ -1265,7 +1320,7 @@ impl Shop {
     fn hello(&mut self, at: usize, name: &str, msg: &Value) {
         let flag = |name: &str| msg.field(name) == Some(&Value::Bool(true));
         self.browsers[at].socket = Socket::Greeted;
-        self.world.arrive(name, field_int(msg, "seq"), flag("hidden"));
+        self.world.arrive(name, flag("hidden"));
         let opened = match msg.field("path") {
             Some(Value::Text(path)) => self.world.visit(name, path, &[], false).unwrap(),
             _ => true,
@@ -1289,7 +1344,6 @@ impl Shop {
         } else {
             self.world.snapshot(name, true).unwrap()
         };
-        self.world.mark_caught_up(name);
         self.send(at, &sent);
     }
 

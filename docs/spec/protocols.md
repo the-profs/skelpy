@@ -134,11 +134,11 @@ Of the calls of an input that calls as it is typed, the server runs only the las
 | `mistake` | `said` | Under `skelpy dev`, what is wrong with the program as it is written now, or nothing once it is mended |
 
 A `snap` and a `patch` say `screen`, its name; `seq`, the commit the window is brought up to; `set`, the turn of the last value it set
-that was taken, when one was since the frame before; `bytes`, the size of the last commit's patch; `slow`,
-whether the server is `--slow`; `mode`; `fields`, `flows`, and `effects`, what the last commit changed and which effect
-made it; `scrolls`, where the rows start of each flow the window moved, and `starts`, of a flow `from end` it did not,
+that was taken, when one was since the frame before; under `skelpy dev`, `bytes`, the size of the last commit's patch,
+`slow`, whether the server is `--slow`, and `fields`, `flows`, and `effects`, what the last commit changed and which
+effect made it; `scrolls`, where the rows start of each flow the window moved, and `starts`, of a flow `from end` it did not,
 which a `patch` says of those the window was sent rows of since its `hello`, any other starting where it did;
-`own`, of each `presence` that reads true since another window's is, what this one holds; `open`, the effects whose `allow` holds for the window; `forgotten`, whether
+`own`, of each `presence` that reads true since another window's is, what this one holds; `open`, the effects whose messages this person sent are not all delivered yet; `forgotten`, whether
 its person is; and `texts`, the texts of its language, with `language`, its tag, when they are new to it: each `t:<set>:<key>` a list of texts and of the places of arguments, or, of a text counted by one, `{by, language, forms}`, the place of the argument, the language whose rule chooses the form, and the list of each form. A `snap` adds `path`, the window's
 address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads, when it reads any; `keeps`, the names of its `local`s and `presence`s; `ui`, the screen's nodes; `pures`, the pures
 the screen runs; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
@@ -156,7 +156,7 @@ outside a longest run of rows that kept their order. When most rows moved, the d
 every row in its order, and a row it does not name goes last. A map and a set of the state are said so too, whole when
 the window holds none of it yet, and else as `{k: "delta", drop, upsert}`: the keys gone, and each entry made or changed, a
 tuple of its key and its value, or what a set holds. One sent after a move says `nav`, how the
-browser's history moves: `push`, `back`, `restore`, or `replace`; a `snap` that answers a `hello` of another `drawn` or of no screen says `page` and `drawn`. A server that says no cause, a built one, sends the commits of a turn, those whose calls came together, as one `patch`, whose `seq` is the last of them and whose `changed`, `fields`, and `flows` are what they changed together; a window is sent the `ok` of its call after the patch that holds what the call committed.
+browser's history moves: `push`, `back`, `restore`, or `replace`; a `snap` that answers a `hello` of another `drawn` or of no screen says `page` and `drawn`. A server that says no cause, a built one, sends the commits of a turn, those whose calls came together, as one `patch`, whose `seq` is the last of them and whose `changed` is what they changed together; a window is sent the `ok` of its call after the patch that holds what the call committed. It sends a window no patch when nothing the window is shown changed: a window learns nothing of the others' commits it does not see, neither what they were nor when, and its `seq` is the last commit it was sent something with.
 
 A window holds the rows of a flow by a name, in `env`, `changed`, `scrolls`, and `scroll`: the flow's; `@2`, `@3`, and so
 on after it for the rows of each other set of arguments the screen draws it with, in the order the screen writes them;

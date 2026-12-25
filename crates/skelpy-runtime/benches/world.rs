@@ -81,13 +81,14 @@ fn timed(body: impl FnOnce()) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
 }
 
-// Every window sent what changed, each patch as its bytes; the bytes of the last.
+// Every window sent what changed, when something it is shown did, each patch as its bytes; the bytes of the last.
 fn send_all(world: &mut World, names: &[String]) -> usize {
     world.fanout(|world| {
         let mut bytes = 0;
         for name in names {
-            let patch = world.snapshot(name, false).expect("a patch");
-            bytes = codec::encode(&patch).expect("its bytes").len();
+            if let Some(patch) = world.news(name).expect("a patch") {
+                bytes = codec::encode(&patch).expect("its bytes").len();
+            }
         }
         bytes
     })
@@ -155,7 +156,7 @@ effect bump() {
 
 fn fanout(bench: &mut Bench) {
     println!("fanout");
-    let cost = |rows: usize| {
+    let cost = |rows: usize, shown: bool| {
         let mut world = world(with_page("fanout", CARDS, r#"<p s-for="c in app.cards key c.id">{c.label} {c.n}</p>"#));
         for i in 0..rows {
             call(&mut world, "add", &format!("row{i}"), vec![Value::text(format!("label {i}"))]);
@@ -169,17 +170,21 @@ fn fanout(bench: &mut Bench) {
         let times = (0..31)
             .map(|i| {
                 timed(|| {
-                    call(&mut world, "bump", &format!("row{}", rows - 1 - i), Vec::new());
+                    let row = if shown { i } else { rows - 1 - i };
+                    call(&mut world, "bump", &format!("row{row}"), Vec::new());
                     bytes = send_all(&mut world, &names);
                 })
             })
             .collect();
         (median(times), bytes)
     };
-    let (early, small) = cost(500);
-    let (late, large) = cost(8000);
+    let (early, small) = cost(500, true);
+    let (late, large) = cost(8000, true);
+    let (unseen, none) = cost(8000, false);
+    assert_eq!(none, 0, "a window is sent a change it is not shown");
     println!("  row update to 300 windows, 500 rows: {early:.3} ms, {small} bytes a patch");
     println!("  row update to 300 windows, 8000 rows: {late:.3} ms, {large} bytes a patch");
+    println!("  row update none of 300 windows is shown, 8000 rows: {unseen:.3} ms");
     bench.ratio("reaching the windows got slower as the collection grew", late / early.max(0.05), 4.0);
 }
 
