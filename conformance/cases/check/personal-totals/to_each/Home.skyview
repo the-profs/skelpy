@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  import app { rows }
+</skelpy>
+
+<template>
+  <main>
+    <p>{sum(rows) { r in if r.mark is some(mark) { mark } else { 0 } where r.days > 0 }}</p>
+  </main>
+</template>

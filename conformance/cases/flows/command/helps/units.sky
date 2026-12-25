@@ -1,0 +1,10 @@
+shared runs = 0
+
+every 1.h effect tick() {
+  allow caller == clock
+  runs <- runs + 1
+}
+effect go() {
+  allow anyone
+  after 5.mins tick()
+}

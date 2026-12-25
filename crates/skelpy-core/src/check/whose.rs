@@ -103,6 +103,8 @@ pub(super) struct Known<'a> {
     // made here, no row of which is there yet.
     written: Rc<HashMap<String, usize>>,
     unused: Rc<BTreeSet<String>>,
+    // The places of the values that whoever looks here is shown, whose ever they are.
+    open: Rc<BTreeSet<String>>,
     reading: Rc<RefCell<Reading>>,
     // Which reading of a body this is, a number of its own.
     body: usize,
@@ -239,6 +241,7 @@ impl<'a> Known<'a> {
             same: Rc::default(),
             written: Rc::default(),
             unused: Rc::default(),
+            open: Rc::default(),
             reading: Rc::new(RefCell::new(reading)),
             body: 1,
             through: None,
@@ -351,6 +354,18 @@ impl<'a> Known<'a> {
             let held = Held { people: Some(BTreeSet::from([whose])), ..held.clone() };
             self.names.put(name.to_string(), held);
         }
+    }
+
+    /// A field of a row that whoever looks is shown: what is made from it tells them nothing of anyone.
+    pub(super) fn opens(&mut self, row: &str, field: &str) {
+        if let Some(place) = self.names.get(row).and_then(|held| held.place.as_ref()) {
+            Rc::make_mut(&mut self.open).insert(place.field(field).text);
+        }
+    }
+
+    /// Whether an expression reads such a field.
+    pub(super) fn is_open(&self, e: &Expr) -> bool {
+        !self.open.is_empty() && self.place(e).is_some_and(|place| self.open.contains(&place.text))
     }
 
     /// Two places are one person from here on.
@@ -501,6 +516,7 @@ impl<'a> Known<'a> {
                     // A field of a value of no known kind may be a person's, and no one says whose.
                     None if self.marked(e) => None,
                     Some(false) | None => of,
+                    Some(true) if self.is_open(e) => of,
                     Some(true) => {
                         let record = self.prog.record(rec.as_deref()?)?;
                         let subject = record.fields.iter().find(|field| field.name == *name)?.personal.as_ref()?;

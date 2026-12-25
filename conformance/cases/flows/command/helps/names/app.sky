@@ -1,0 +1,3 @@
+import parts { two as pair, one, three, four }
+
+pure first() -> Int { one() }

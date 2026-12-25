@@ -533,7 +533,9 @@ effect publish() locks shown locks {of} {{ allow anyone\n shown <- labels({of}) 
         ))
     };
     assert_eq!(labels("topics"), []);
-    assert_eq!(labels("notes"), [("a personal value needs a personal field".to_string(), String::new())]);
+    let help = "say whose the field is in its record, personal note of owner: Text, with owner: Id, or publish a total of \
+                many with declassify";
+    assert_eq!(labels("notes"), [("a personal value needs a personal field".to_string(), help.to_string())]);
 }
 
 // What only one kind makes wrong in a pure is told where that kind is given, with the line it is wrong in.

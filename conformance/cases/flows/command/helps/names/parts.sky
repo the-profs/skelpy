@@ -1,0 +1,4 @@
+export pure one() -> Int { 1 }
+export pure two() -> Int { 2 }
+export pure three() -> Int { 3 }
+export pure four() -> Int { 4 }

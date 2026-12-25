@@ -12,6 +12,7 @@ use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::zones::{Zone, read_instant};
 use skelpy_runtime::disk::DiskTree;
 use skelpy_runtime::log::lock::{Lock, serving};
+use skelpy_runtime::log::restore::restore;
 use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
 use skelpy_runtime::world::{Dev, Ids, World};
@@ -41,6 +42,18 @@ pub fn run(args: &Parsed) -> End {
     let _ = tree.read(LOOK);
     let log = format!("{file}.log");
     let operator_token = new_token();
+    if args.has("--fresh") {
+        if let Some(other) =
+            ["--at", "--take-over"].into_iter().find(|flag| args.has(flag) || args.value(flag).is_some())
+        {
+            return End::Usage(Usage(format!(
+                "--fresh starts with an empty log, and {other} with the one that is there"
+            )));
+        }
+        if let Err(why) = emptied(&prog, &log) {
+            return End::Failed(why);
+        }
+    }
     // `--at`: the state as it was at an instant, read from the log without taking it, and a world that runs nothing.
     if let Some(text) = args.value("--at") {
         let Some(at) = read_instant(text, local_zone()) else {
@@ -90,6 +103,27 @@ pub fn run(args: &Parsed) -> End {
         watched: Some((file, tree.seen())),
     };
     launch(&prog, opts, started)
+}
+
+// An empty log in the place of the one that is there, which is kept beside it, as a restore keeps the log it takes the
+// place of: its people's keys stay the log's.
+fn emptied(prog: &Arc<Program>, log: &str) -> Result<(), String> {
+    if !Path::new(log).exists() {
+        return Ok(());
+    }
+    let empty = format!("{log}.empty");
+    let away = || match std::fs::remove_dir_all(&empty) {
+        Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(format!("{empty}: {why}")),
+        _ => Ok(()),
+    };
+    away()?;
+    drop(opened(prog, &empty, None, Taking::Free, None)?);
+    let replaced = restore(Path::new(log), Path::new(&empty));
+    away()?;
+    if let Some(replaced) = replaced? {
+        eprintln!("skelpy dev: the log is empty; the one that was there is kept in {}", replaced.path.display());
+    }
+    Ok(())
 }
 
 // The stylesheet of a program, beside it.
@@ -225,7 +259,12 @@ pub fn launch(prog: &Arc<Program>, mut opts: Options, started: Started) -> End {
     };
     let (world, old) = match begun {
         Ok(begun) => begun,
-        Err(why) => return End::Failed(why),
+        Err(why) => {
+            // The program does not read the log, which one that is still being written may do without.
+            let unread = started.watched.is_some() && World::reading(prog, Path::new(&log)).is_err();
+            let other = "\nskelpy dev --fresh starts with an empty log, and keeps this one beside it";
+            return End::Failed(why + if unread { other } else { "" });
+        }
     };
     // A built server is embedded, and says no cause: what a patch says of who called is for the one who writes.
     let dev = Dev { causes: !opts.embedded, audits: !opts.embedded, slow: opts.slow };

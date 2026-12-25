@@ -232,6 +232,12 @@
 {"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":3,"seed":1,"broken":null,"steps":22,"trace":"411de12c4121754a46443c7a"}
 {"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":3,"seed":2,"broken":null,"steps":20,"trace":"abd5bd63d4d56d0264960d2f"}
 {"file":"flows/command/generics/generics.sky","test":"a record of any kind is kept, and read by its fields","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"47e8547f3cda5dffb1d69551"}
+{"file":"flows/command/helps/positions.sky","test":"what a list holds, by its position","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"810d1872739d6bc586afbbec"}
+{"file":"flows/command/helps/positions.sky","test":"what a list holds, by its position","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"ea5dd99604ab6a709b3fa019"}
+{"file":"flows/command/helps/positions.sky","test":"what a list holds, by its position","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"215f8ede1553a0e114856ebe"}
+{"file":"flows/command/helps/positions.sky","test":"what a list holds, by its position","nodes":3,"seed":1,"broken":null,"steps":17,"trace":"2724a745f2dc5b6fd16a9fba"}
+{"file":"flows/command/helps/positions.sky","test":"what a list holds, by its position","nodes":3,"seed":2,"broken":null,"steps":17,"trace":"5bf6f1cd338a2d13938c2a58"}
+{"file":"flows/command/helps/positions.sky","test":"what a list holds, by its position","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"c574ecd836b7bf3e1a4e00cd"}
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":2,"seed":1,"broken":null,"steps":32,"trace":"c61a48c34c8c4363e4a22af7"}
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":2,"seed":2,"broken":null,"steps":27,"trace":"ca09813bd951bcbbd0c83369"}
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":2,"seed":3,"broken":null,"steps":19,"trace":"eb191531d9dbf77cf06b62ed"}

@@ -257,10 +257,11 @@ impl Drop for Agent {
 struct Served(std::process::Child);
 
 impl Served {
-    fn start(dir: &std::path::Path) -> Served {
+    fn start(dir: &std::path::Path, more: &[&str]) -> Served {
         use std::io::BufRead as _;
         let mut child = Command::new(env!("CARGO_BIN_EXE_skelpy"))
             .args(["dev", ".", "--port", "0"])
+            .args(more)
             .current_dir(dir)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -279,6 +280,43 @@ impl Drop for Served {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+// A program that is still being written changes its records as it goes, and its log is of a program no longer there.
+#[test]
+fn dev_starts_with_an_empty_log_when_it_is_asked_to_and_keeps_the_one_that_was_there() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("fresh");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let run = |args: &[&str]| skelpy_in(&dir, args);
+    let write = |more: (&str, &str)| {
+        let program = format!(
+            "record Note {{\n  id: Id\n  personal body of id: Text{}\n}}\nshared notes: List[Note] = []\neffect write(personal body of caller: Text) {{\n  allow anyone\n  notes[caller] <- Note {{ id: caller, body: body{} }}\n}}\n",
+            more.0, more.1
+        );
+        std::fs::write(dir.join("app.sky"), program).expect("a program");
+    };
+    std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#).expect("named");
+    write(("", ""));
+    // With no log there, there is nothing to keep.
+    drop(Served::start(&dir, &["--fresh"]));
+    assert!(run(&["call", "write", "a letter"]).0);
+    write(("\n  read: Bool", ", read: false"));
+    let (ok, _, why) = run(&["dev", "--port", "0"]);
+    assert!(!ok && why.contains("migrate Note 1 -> 2"), "{why}");
+    assert!(why.ends_with("skelpy dev --fresh starts with an empty log, and keeps this one beside it\n"), "{why}");
+    let (ok, _, why) = run(&["dev", "--port", "0", "--fresh", "--take-over"]);
+    assert!(!ok && why.starts_with("skelpy: --fresh starts with an empty log, and --take-over with the one"), "{why}");
+    drop(Served::start(&dir, &["--fresh"]));
+    let holds = |log: &str| run(&["check", "--log", log]).1;
+    assert!(holds("app.sky.log").ends_with("(0 events)\n"), "{}", holds("app.sky.log"));
+    assert!(!dir.join("app.sky.log.empty").exists());
+    // The one that was there goes back in its place, with the values of its people.
+    write(("", ""));
+    let (ok, said, why) = run(&["restore", "app.sky.log.replaced"]);
+    assert!(ok && said.starts_with("restored 1 event\n"), "{said}{why}");
+    let (_, said, _) = run(&["person", "01000000000000000000000000000000"]);
+    assert!(said.contains("a letter"), "{said}");
 }
 
 // The state of a question an answer asks, as the client sends it back.
@@ -303,7 +341,7 @@ fn an_agent_changes_a_running_server_only_on_a_persons_yes_and_once() {
     // No server: the person is not asked about a call that cannot run.
     let said = agent.call("server_call", r#"{"path": ".", "effect": "write", "args": ["1", "first"]}"#, "");
     assert!(said.contains("no server holds notes.sky.log on this machine"), "{said}");
-    let _served = Served::start(&dir);
+    let _served = Served::start(&dir, &[]);
     let args = r#"{"path": ".", "effect": "write", "args": ["1", "first"]}"#;
     let asked = agent.call("server_call", args, "");
     assert!(asked.contains(r#""resultType":"input_required""#), "{asked}");

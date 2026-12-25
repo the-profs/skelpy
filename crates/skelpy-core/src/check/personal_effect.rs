@@ -323,7 +323,11 @@ impl<'a> Walk<'a> {
             }
             StmtKind::Tell { args, .. } => {
                 if args.iter().any(|arg| self.personal(arg)) {
-                    return fail(&stmt.span, NEEDS_FIELD);
+                    return fail_help(
+                        &stmt.span,
+                        NEEDS_FIELD,
+                        "tell what happened without the value, which its person's window reads in a view",
+                    );
                 }
                 for arg in args {
                     self.given_to_window(arg, "tell")?;
@@ -399,7 +403,11 @@ impl<'a> Walk<'a> {
     // which is sent it as a text, whoever's it is.
     fn gives(&self, value: &Expr, at: &Span, under: Option<&Under>) -> Result<()> {
         if self.personal(value) {
-            return fail(at, NEEDS_FIELD);
+            return fail_help(
+                at,
+                NEEDS_FIELD,
+                "the last line of an effect is its answer: keep the value in a field of its person, or name it, let answer = ..., when nothing is answered",
+            );
         }
         let through = self.prog.gates().find(|(_, gate)| gate.calls.iter().any(|call| call.name == self.effect.name));
         if let Some((_, gate)) = through.filter(|_| carries(self.prog, value)) {
@@ -521,7 +529,7 @@ impl<'a> Walk<'a> {
             self.runs(&stmt.span, &call.name, &call.args, known, under, true)?;
         }
         if after.key.as_ref().is_some_and(|key| self.personal(key)) {
-            return fail(&stmt.span, NEEDS_FIELD);
+            return fail_help(&stmt.span, NEEDS_FIELD, "a key is kept in the log as it is: key the message by an Id");
         }
         Ok(())
     }
@@ -702,6 +710,10 @@ fn needs_field(prog: &Program, e: &Expr, span: &Span) -> Result<()> {
     };
     match within.into_iter().find(|one| whose(prog, one).is_some()) {
         Some(one) => needs_field(prog, one, &one.span),
-        None => fail(span, NEEDS_FIELD),
+        None => fail_help(
+            span,
+            NEEDS_FIELD,
+            "say whose the field is in its record, personal note of owner: Text, with owner: Id, or publish a total of many with declassify",
+        ),
     }
 }

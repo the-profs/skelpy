@@ -3065,8 +3065,9 @@ impl<'a> Checker<'a> {
                 if let TyKind::Map(of, _) = &base.kind {
                     key = self.settle(i, key, of);
                 }
+                // In a test no one else writes, and a position of a shared list stays where it is.
                 let shared = match &a.kind {
-                    ExprKind::Name(n) if self.is_shared(n, scope) => Some(n.as_str()),
+                    ExprKind::Name(n) if self.is_shared(n, scope) && scope.effects.is_none() => Some(n.as_str()),
                     _ => None,
                 };
                 self.indexed(&base, &key, &i.span, shared)

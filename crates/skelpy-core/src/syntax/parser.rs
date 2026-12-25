@@ -5335,7 +5335,16 @@ impl Parser {
         let unit = self.eat_id()?;
         let Some(ms) = unit_ms(&unit) else {
             let units = UNITS.map(|(unit, _)| unit).join(", ");
-            return fail_help(&at, format!("unknown duration {unit}"), format!("the units are {units}"));
+            // `5.mins` and `1.h` are a unit written longer, or shorter.
+            let near = UNITS.iter().rev().find(|(one, _)| one.starts_with(&unit) || unit.starts_with(one));
+            let help = near.map_or_else(
+                || format!("the units are {units}"),
+                |(many, _)| {
+                    let one = many.strip_suffix('s').filter(|one| n == 1 && unit_ms(one).is_some());
+                    format!("{n}.{}; the units are {units}", one.unwrap_or(many))
+                },
+            );
+            return fail_help(&at, format!("unknown duration {unit}"), help);
         };
         #[allow(clippy::cast_precision_loss)]
         Ok(n as f64 * ms as f64)

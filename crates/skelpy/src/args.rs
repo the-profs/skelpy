@@ -118,6 +118,12 @@ pub const COMMANDS: &[Command<'static>] = &[
                 value: None,
                 help: "take the place of the server that holds the log, once this version is checked against it",
             },
+            Flag {
+                name: "--fresh",
+                kind: Kind::Switch,
+                value: None,
+                help: "start with an empty log, and keep the one that is there beside it",
+            },
         ],
     },
     Command {

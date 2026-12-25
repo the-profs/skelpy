@@ -1677,7 +1677,7 @@ export flow mine(orders) as MyOrder limit 20
 
 ## owned-field
 
-A field a view lists `to` a person, `note to author`, reaches the window of the person that field of the row names, an `Id`, and every other window receives it empty, so a screen reads it as an `Option`. Which rows a window gets, their order, and a total of them would tell the other windows something of it, so a flow does not filter or sort by it and a total does not read it. A `personal` field sorts and filters a flow whose rows are all the window's own person's, `where owner == caller and ...`. A personal field already reaches its subject, and is listed `to` someone else only in a view that says a purpose it is kept for, `name to teacher`; `to` its own subject it is listed as it is.
+A field a view lists `to` a person, `note to author`, reaches the window of the person that field of the row names, an `Id`, and every other window receives it empty, so a screen reads it as an `Option`. Which rows a window gets, their order, and a total of them would tell the other windows something of it, so a flow does not filter or sort by it and a total does not read it. When every window that gets a row reads the field in it, there are no others to tell: `allow caller == author` in the view, or `allow caller in clinic.team` for a field `to clinic.team`, and the flow sorts and searches by it. So does a `personal` field in a flow whose rows are all the window's own person's, `where owner == caller and ...`. A personal field already reaches its subject, and is listed `to` someone else only in a view that says a purpose it is kept for, `name to teacher`; `to` its own subject it is listed as it is.
 
 ```sky wrong
 record Post {

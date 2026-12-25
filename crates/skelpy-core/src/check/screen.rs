@@ -6,7 +6,7 @@ use super::effects::reachable_pures;
 use super::expr::reject_of_an_effect;
 use super::given::Said;
 use super::library::is_asked;
-use super::personal::show_owned;
+use super::personal::{allow_for, reaches_each_window, show_owned};
 use super::program::{Program, Total};
 use super::pure::{pure_reads, read_by_pures};
 use super::walk::{
@@ -251,7 +251,7 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
     // nothing it hides. A filter on hidden data is an effect's, behind its `allow`.
     let shown: HashSet<&str> = view.fields.iter().map(|field| field.name.as_str()).collect();
     if let Some(sort) = &flow.sort {
-        check_sort(prog, view, sort)?;
+        check_sort(prog, flow, view, sort)?;
     }
     let (Some(where_), Some(_)) = (&flow.where_, record) else { return Ok(()) };
     let known = |n: &str| {
@@ -282,7 +282,7 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
         if param(n) {
             continue;
         }
-        if let Err(wrong) = every_window_sees(view, n, at) {
+        if let Err(wrong) = every_window_sees(prog, flow, view, n, at) {
             found.push(wrong);
             continue;
         }
@@ -313,9 +313,9 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
 
 // What a flow sorts by, which the order of its rows tells every window: a field that its view shows to them all, and one
 // that has an order.
-fn check_sort(prog: &Program, view: &ast::View, sort: &Named) -> Result<()> {
+fn check_sort(prog: &Program, flow: &ast::Flow, view: &ast::View, sort: &Named) -> Result<()> {
     let Named { name, span } = sort;
-    every_window_sees(view, name, span)?;
+    every_window_sees(prog, flow, view, name, span)?;
     let Some(record) = prog.record(&view.of.name) else { return Ok(()) };
     let Some(field) = record.fields.iter().find(|field| field.name == *name) else {
         return Err(prog.not_a_field(name, record, span));
@@ -336,16 +336,23 @@ fn check_sort(prog: &Program, view: &ast::View, sort: &Named) -> Result<()> {
 }
 
 // Which rows a window gets, and their order, are not decided by a field read from a replica, a copy that may be old, nor
-// by one that reaches only its owner: it is empty for the others, who would learn something of it from the rows.
-fn every_window_sees(view: &ast::View, name: &str, at: &Span) -> Result<()> {
-    if let Some(owned) = view.owned.iter().find(|owned| owned.name == name) {
+// by one that reaches only its owner: it is empty for the others, who would learn something of it from the rows, when
+// they get any.
+fn every_window_sees(prog: &Program, flow: &ast::Flow, view: &ast::View, name: &str, at: &Span) -> Result<()> {
+    if let Some(owned) = view.owned.iter().find(|owned| owned.name == name)
+        && !reaches_each_window(prog, flow, view, name)
+    {
         return fail_help(
             at,
             format!(
                 "{name} reaches only the window of {}, and which rows a window gets, and their order, would tell the others something of it",
                 show_owned(owned)
             ),
-            "filter and sort by a field every window sees",
+            format!(
+                "filter and sort by a field every window sees, or show the rows to those it reaches alone, {} in view {}",
+                allow_for(owned),
+                view.name
+            ),
         );
     }
     if view.lookups.iter().any(|lookup| lookup.name == name) {
@@ -491,19 +498,26 @@ fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, windo
                 return;
             }
             fielded.insert(a.id);
+            let to_each = reaches_each_window(prog, flow, view, name);
             let tells = "would tell the window something of rows that are not its own";
             if !shown.contains(name.as_str()) {
                 let wrong = format!("{name} is not in view {}, and a {what} reads what the view shows", view.name);
                 found.err(&node.span, wrong, None);
-            } else if personal.contains(name.as_str()) {
+            } else if personal.contains(name.as_str()) && !to_each {
                 found.err(
                     &node.span,
                     format!("{name} is personal, and a {what} {tells}"),
                     Some("count a field that is not personal, or publish it with declassify in an effect".into()),
                 );
-            } else if let Some(owner) = view.owned.iter().find(|one| one.name == *name) {
+            } else if let Some(owner) = view.owned.iter().find(|one| one.name == *name && !to_each) {
                 let whom = show_owned(owner);
-                found.err(&node.span, format!("{name} reaches only the window of {whom}, and a {what} {tells}"), None);
+                let help =
+                    format!("show the rows to those it reaches alone, {} in view {}", allow_for(owner), view.name);
+                found.err(
+                    &node.span,
+                    format!("{name} reaches only the window of {whom}, and a {what} {tells}"),
+                    Some(help),
+                );
             }
         });
         walk_expr(part, &mut |node| {

@@ -9,11 +9,11 @@ use super::typecheck::carries_personal;
 use super::types::Whose;
 use super::walk::{children, inner_blocks, walk_expr, walk_expr_mut, walk_stmts_mut};
 use super::whose::Known;
-use crate::errors::{Result, Span, fail, fail_help};
+use crate::errors::{Found, Result, Span, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, ItemKind, Owned, Step, Stmt, StmtKind};
 use crate::syntax::show::show_type;
 use crate::text::own_name;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Whether the field `name` of the record `rec` is personal. Where the checker could not know the record (a value of
 /// no known kind, as a field of an older record in a migrate), any record that declares a personal field of that name
@@ -147,6 +147,50 @@ pub fn show_owned(owned: &Owned) -> String {
     }
 }
 
+/// What a view's `allow` says when each window that gets its rows is one a field of them reaches.
+#[must_use]
+pub fn allow_for(owned: &Owned) -> String {
+    let whom = show_owned(owned);
+    if owned.relation.is_some() { format!("allow caller in {whom}") } else { format!("allow caller == {whom}") }
+}
+
+/// Whether every window that a row of a flow reaches gets a field of it that its view shows to some, or a person's: the
+/// view's `allow` lets no one else see the row, or the flow's `where` gives it to no one else. Then which rows a window
+/// gets, and their order, tell it nothing that it does not read in them.
+#[must_use]
+pub fn reaches_each_window(prog: &Program, flow: &ast::Flow, view: &ast::View, field: &str) -> bool {
+    let owned = view.owned.iter().find(|owned| owned.name == field);
+    let record = prog.record(&view.of.name);
+    let subject = record.and_then(|record| record.fields.iter().find(|one| one.name == field)?.personal.as_deref());
+    let reaches =
+        |who: &str| subject == Some(who) || owned.is_some_and(|owned| owned.relation.is_none() && owned.to == who);
+    let one = |cond: &Expr| match &cond.kind {
+        ExprKind::Binop { op, a, b } if op == "==" => match (&a.kind, &b.kind) {
+            (ExprKind::Name(who), ExprKind::Name(other)) if other == "caller" => reaches(who),
+            (ExprKind::Name(other), ExprKind::Name(who)) if other == "caller" => reaches(who),
+            _ => false,
+        },
+        ExprKind::Related { who, row, relation, .. } => {
+            matches!(&who.kind, ExprKind::Name(who) if who == "caller")
+                && owned.is_some_and(|owned| {
+                    owned.relation.as_ref() == Some(relation)
+                        && matches!(&row.kind, ExprKind::Name(row) if *row == owned.to)
+                })
+        }
+        _ => false,
+    };
+    [&view.allow, &flow.where_].into_iter().flatten().any(|cond| holds_only_where(cond, &one))
+}
+
+// Whether a condition holds only where one of its parts does of which `one` says so.
+fn holds_only_where(cond: &Expr, one: &dyn Fn(&Expr) -> bool) -> bool {
+    match &cond.kind {
+        ExprKind::Binop { op, a, b } if op == "and" => holds_only_where(a, one) || holds_only_where(b, one),
+        ExprKind::Binop { op, a, b } if op == "or" => holds_only_where(a, one) && holds_only_where(b, one),
+        _ => one(cond),
+    }
+}
+
 /// `note to author` in a view: the field reaches the window of the person the row's `author` names, and every other
 /// window receives it empty, so a screen reads it as an Option. A personal field already reaches only its subject.
 ///
@@ -253,38 +297,42 @@ pub fn check_personal(prog: &mut Program) -> Result<()> {
     let mut published: HashMap<u32, Expr> = HashMap::new();
     {
         let prog = &*prog;
-        check_view_allows(prog)?;
+        let mut found = Found::default();
         for (name, at) in prog.records.iter() {
             let record = prog.record(name).expect("a record");
             for field in &record.fields {
                 if let Some(of) = &field.personal
                     && !record.fields.iter().any(|other| other.name == *of)
                 {
-                    return fail(prog.span(*at), format!("personal of {of} is not a field of {}", record.name));
+                    found.err(prog.span(*at), format!("personal of {of} is not a field of {}", record.name), None);
                 }
             }
         }
+        // Whose each value is follows from the records, so what they say of no one is said first.
+        found.settle()?;
+        // Each declaration is held to it by itself, and the first mistake of each is said.
+        let mut found = Found::default();
+        found.attempt(check_view_allows(prog));
         for (name, at) in prog.flows.iter() {
-            check_flow(prog, prog.flow(name).expect("a flow"), prog.span(*at))?;
+            found.attempt(check_flow(prog, prog.flow(name).expect("a flow"), prog.span(*at)));
         }
         for total in prog.totals.values() {
-            check_total(prog, total)?;
+            found.attempt(check_total(prog, total));
         }
         for name in prog.records.keys() {
-            check_steps(prog, name)?;
+            found.attempt(check_steps(prog, name));
         }
         for name in prog.pures.keys() {
             let pure = prog.pure(name).expect("a pure");
-            check_pure(prog, pure)?;
-            check_declassify_in(prog, pure, &mut published)?;
+            found.attempt(check_pure(prog, pure).and_then(|()| check_declassify_in(prog, pure, &mut published)));
         }
         let mut sent = Sent::new(prog);
         for name in prog.effects.keys() {
             let effect = prog.effect(name).expect("an effect");
-            check_effect(prog, effect)?;
-            sent.check(effect)?;
-            check_declassify(prog, effect, &mut published)?;
+            let held = check_effect(prog, effect).and_then(|()| sent.check(effect));
+            found.attempt(held.and_then(|()| check_declassify(prog, effect, &mut published)));
         }
+        found.settle()?;
     }
     for item in &mut prog.items {
         let mut publish = |e: &mut Expr| {
@@ -303,19 +351,22 @@ pub fn check_personal(prog: &mut Program) -> Result<()> {
     Ok(())
 }
 
-// The first field of a record that an expression reads, in it or in a pure it calls, of which `hidden` holds; and the
-// pure it calls that reads it, when it is not the expression's own.
+// The first field of a record that an expression reads, in it or in a pure it calls, of which `hidden` holds, but for the
+// reads of `known`, which may be made.
 fn reads_field(
     prog: &Program,
     e: &Expr,
     record: &str,
     hidden: &dyn Fn(&str) -> bool,
+    known: &HashSet<u32>,
     seen: &mut BTreeSet<String>,
 ) -> Option<String> {
     let mut found = None;
     let mut called = Vec::new();
     walk_expr(e, &mut |e| match &e.kind {
-        ExprKind::Field { name, rec, .. } if rec.as_deref() == Some(record) && hidden(name) => {
+        ExprKind::Field { name, rec, .. }
+            if rec.as_deref() == Some(record) && hidden(name) && !known.contains(&e.id) =>
+        {
             found.get_or_insert_with(|| name.clone());
         }
         ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } if prog.pures.contains(name) => {
@@ -325,33 +376,29 @@ fn reads_field(
     });
     for name in called {
         if found.is_none() && seen.insert(name.clone()) {
-            found = prog.pure(&name).and_then(|pure| reads_field(prog, &pure.body, record, hidden, seen));
+            found = prog.pure(&name).and_then(|pure| reads_field(prog, &pure.body, record, hidden, known, seen));
         }
     }
     found
 }
 
-// The row of a view or a flow, whose fields are names: each personal one is of the person its field names.
-fn of_row<'a>(prog: &'a Program, record: &ast::Record) -> Known<'a> {
+// Which rows a window gets, and their order, tell it something of what a flow filters and sorts by: so neither reads
+// what is personal, unless each window reads it in the rows it gets, as those of its own person, `where owner == caller`,
+// nor, through a pure, what the view shows only to some.
+fn check_flow(prog: &Program, flow: &ast::Flow, span: &Span) -> Result<()> {
+    let Some(view) = prog.view(&flow.view) else { return Ok(()) };
+    let Some(record) = prog.record(&view.of.name) else { return Ok(()) };
+    // The fields of the row are names, and each personal one is of the person its field names.
+    let personal =
+        |field: &&ast::Field| field.personal.is_some() && !reaches_each_window(prog, flow, view, &field.name);
+    let personal: Vec<&ast::Field> = record.fields.iter().filter(personal).collect();
     let mut known = Known::new(prog);
     for field in &record.fields {
         known.param(&field.name);
     }
-    for field in &record.fields {
-        if let Some(of) = &field.personal {
-            known.personal_param(&field.name, of);
-        }
+    for field in &personal {
+        known.personal_param(&field.name, field.personal.as_deref().unwrap_or_default());
     }
-    known
-}
-
-// Which rows a window gets, and their order, tell it something of what a flow filters and sorts by: so neither reads
-// what is personal, unless the flow gives each window the rows of its own person alone, `where owner == caller`, nor,
-// through a pure, what the view shows only to some.
-fn check_flow(prog: &Program, flow: &ast::Flow, span: &Span) -> Result<()> {
-    let Some(view) = prog.view(&flow.view) else { return Ok(()) };
-    let Some(record) = prog.record(&view.of.name) else { return Ok(()) };
-    let mut known = of_row(prog, record);
     for param in &flow.params {
         known.param(&param.name);
     }
@@ -360,7 +407,7 @@ fn check_flow(prog: &Program, flow: &ast::Flow, span: &Span) -> Result<()> {
     }
     let own = "or, for the rows of the window's own person, filter by them first: where owner == caller and ...";
     if let Some(ast::Named { name: sort, span }) = &flow.sort
-        && let Some(field) = record.fields.iter().find(|field| field.name == *sort && field.personal.is_some())
+        && let Some(field) = personal.iter().find(|field| field.name == *sort)
     {
         let e = Expr::new(span.clone(), ExprKind::Name(field.name.clone()));
         if !known.all_callers(&known.people(&e)) {
@@ -373,7 +420,7 @@ fn check_flow(prog: &Program, flow: &ast::Flow, span: &Span) -> Result<()> {
     }
     let Some(where_) = &flow.where_ else { return Ok(()) };
     if whose(prog, where_).is_some() && !known.all_callers(&known.people(where_)) {
-        let named = record.fields.iter().filter(|field| field.personal.is_some()).map(|field| field.name.as_str());
+        let named = personal.iter().map(|field| field.name.as_str());
         let named: Vec<&str> = named.filter(|name| !flow.params.iter().any(|param| param.name == **name)).collect();
         let mut read = None;
         walk_expr(where_, &mut |e| {
@@ -394,7 +441,8 @@ fn check_flow(prog: &Program, flow: &ast::Flow, span: &Span) -> Result<()> {
         );
     }
     let owned = |name: &str| view.owned.iter().any(|one| one.name == name);
-    if let Some(name) = reads_field(prog, where_, &record.name, &owned, &mut BTreeSet::new()) {
+    // A pure that reads the field finds the row it reads it in, which may be one this window does not get.
+    if let Some(name) = reads_field(prog, where_, &record.name, &owned, &HashSet::new(), &mut BTreeSet::new()) {
         let whom = show_owned(view.owned.iter().find(|one| one.name == name).expect("an owned field"));
         return fail_help(
             span,
@@ -412,10 +460,14 @@ fn check_flow(prog: &Program, flow: &ast::Flow, span: &Span) -> Result<()> {
 // nothing that is a person's but the caller's own, nor what the view shows only to some.
 fn check_total(prog: &Program, total: &Total) -> Result<()> {
     let ExprKind::Map { agg: Some(agg), item, body, where_, .. } = &total.expr.kind else { return Ok(()) };
-    let Some(view) = prog.flow(&total.flow).and_then(|flow| prog.view(&flow.view)) else { return Ok(()) };
+    let Some(flow) = prog.flow(&total.flow) else { return Ok(()) };
+    let Some(view) = prog.view(&flow.view) else { return Ok(()) };
     let what = format!("{} of {}", agg.name(), total.flow);
     let mut known = Known::new(prog);
     known.param(item);
+    for field in view.fields.iter().filter(|field| reaches_each_window(prog, flow, view, &field.name)) {
+        known.opens(item, &field.name);
+    }
     let owned = |name: &str| view.owned.iter().any(|one| one.name == name);
     for part in where_.as_deref().into_iter().chain([&**body]) {
         let asked = known.asked(part);
@@ -430,8 +482,14 @@ fn check_total(prog: &Program, total: &Total) -> Result<()> {
                 "count a field that is not personal, or publish it with declassify in an effect",
             );
         }
+        let mut open: HashSet<u32> = HashSet::new();
+        known.each(part, &mut |e, known| {
+            if known.is_open(e) {
+                open.insert(e.id);
+            }
+        });
         known = asked.yes;
-        if let Some(name) = reads_field(prog, part, &view.of.name, &owned, &mut BTreeSet::new()) {
+        if let Some(name) = reads_field(prog, part, &view.of.name, &owned, &open, &mut BTreeSet::new()) {
             let whom = show_owned(view.owned.iter().find(|one| one.name == name).expect("an owned field"));
             return fail_help(
                 &part.span,
@@ -474,7 +532,7 @@ fn check_view_allows(prog: &Program) -> Result<()> {
             return fail_help(&e.span, format!("the allow of {name} reads {read}, which is personal"), help);
         }
         let hidden = |name: &str| owned.iter().any(|one| one.name == name);
-        let mut read = reads_field(prog, allow, &record.name, &hidden, &mut BTreeSet::new());
+        let mut read = reads_field(prog, allow, &record.name, &hidden, &HashSet::new(), &mut BTreeSet::new());
         walk_expr(allow, &mut |e| {
             if let ExprKind::Name(n) = &e.kind
                 && hidden(n)

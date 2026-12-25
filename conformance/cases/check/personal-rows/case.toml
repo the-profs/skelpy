@@ -1,4 +1,4 @@
-about = "a person's value stays theirs: the field that names whose it is is not written alone, a row given to another does not take it along, which rows a window gets says nothing of it through a pure, and a view's allow does not read what the view shows only to some"
+about = "a person's value stays theirs: the field that names whose it is is not written alone, a row given to another does not take it along, which rows a window gets says nothing of it through a pure, a view's allow does not read what the view shows only to some, and a flow whose rows reach only the windows that a field of them reaches sorts and searches by it"
 
 [[step]]
 run = ["check", "owner.sky"]
@@ -29,3 +29,17 @@ stderr = "error: note reaches only the window of author, and which rows a window
 run = ["check", "shown_allow.sky"]
 exit = 1
 stderr = "error: the allow of Row reads note, which reaches only the window of author\n --> shown_allow.sky:8:14\n  |\n8 |   allow note == \"draft\"\n  |              ^\n  = help: decide who may see a row by its owner, such as owner == caller\n  = see: skelpy explain owned-field\n"
+
+[[step]]
+run = ["check", "team.sky"]
+stdout = "team.sky: ok (0 screens, 2 effects)\n"
+
+[[step]]
+run = ["check", "team_and_others.sky"]
+exit = 1
+stderr = "error: name reaches only the window of clinic.team, and which rows a window gets, and their order, would tell the others something of it\n  --> team_and_others.sky:25:67\n   |\n25 | export flow by_name(patients, q: Text) as PatientRow limit 5 sort name where has(name, q)\n   |                                                                   ^^^^\n   = help: filter and sort by a field every window sees, or show the rows to those it reaches alone, allow caller in clinic.team in view PatientRow\n   = see: skelpy explain owned-field\n\nerror: note reaches only the window of clinic.team, and which rows a window gets, and their order, would tell the others something of it\n  --> team_and_others.sky:26:58\n   |\n26 | export flow by_note(patients) as PatientRow limit 5 sort note where note.length() < 9\n   |                                                          ^^^^\n   = help: filter and sort by a field every window sees, or show the rows to those it reaches alone, allow caller in clinic.team in view PatientRow\n   = see: skelpy explain owned-field\n\n2 errors\n"
+
+[[step]]
+run = ["check", "team_by_another_row.sky"]
+exit = 1
+stderr = "error: what has reads is personal, and which rows a window gets would tell it something of it\n  --> team_by_another_row.sky:25:13\n   |\n25 | export flow by_name(patients, q: Text) as PatientRow limit 5 sort name where has(name, q)\n   |             ^^^^^^^\n   = help: filter by a field that is not personal, or in an effect behind its allow, or, for the rows of the window's own person, filter by them first: where owner == caller and ...\n   = see: skelpy explain personal-leak\n"

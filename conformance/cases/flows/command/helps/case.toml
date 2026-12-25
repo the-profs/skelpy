@@ -1,0 +1,25 @@
+about = "what a mistake says to write: a unit of time by its name, whose a value is, the message a row is sent as; and the names of an import that nothing uses, which check --fix takes away. A test reads what a shared list holds by its position"
+
+[[step]]
+run = ["check", "units.sky"]
+exit = 1
+stderr = "error: unknown duration h\n --> units.sky:3:9\n  |\n3 | every 1.h effect tick() {\n  |         ^\n  = help: 1.hour; the units are ms, s, min, hour, hours, day, days, year, years\n  = see: skelpy explain unknown-name\n\nerror: unknown duration mins\n --> units.sky:9:11\n  |\n9 |   after 5.mins tick()\n  |           ^^^^\n  = help: 5.min; the units are ms, s, min, hour, hours, day, days, year, years\n  = see: skelpy explain unknown-name\n\n2 errors\n"
+
+[[step]]
+run = ["check", "answers.sky"]
+exit = 1
+stderr = "error: a personal value needs a personal field\n  --> answers.sky:15:35\n   |\n15 |   if people[id] is some(person) { person.name } else { \"\" }\n   |                                   ^^^^^^\n   = help: the last line of an effect is its answer: keep the value in a field of its person, or name it, let answer = ..., when nothing is answered\n   = see: skelpy explain personal-leak\n\nerror: a personal value needs a personal field\n  --> answers.sky:19:69\n   |\n19 |   if people[id] is some(person) { notes[id] <- Note { id: id, text: person.name } }\n   |                                                                     ^^^^^^\n   = help: say whose the field is in its record, personal note of owner: Text, with owner: Id, or publish a total of many with declassify\n   = see: skelpy explain personal-leak\n\n2 errors\n"
+
+[[step]]
+run = ["check", "message.sky"]
+exit = 1
+stderr = "error: a row needs a message\n  --> message.sky:14:19\n   |\n14 |   after 0.ms take(all) key id else undo()\n   |                   ^^^\n   = help: say what of it is sent, message LineSent(Line) { allow anyone  id }, and send map(all) { row in LineSent(row) }\n   = see: skelpy explain arguments\n\nerror: a record needs a message\n  --> message.sky:18:19\n   |\n18 |   after 0.ms file(Line { id: id, title: \"a\" }) key id else undo()\n   |                   ^^^^\n   = help: say what of it is sent, message LineSent(Line) { allow anyone  id }, and send LineSent(one)\n   = see: skelpy explain arguments\n\n2 errors\n"
+
+[[step]]
+run = ["test", "positions.sky"]
+stdout = "positions.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["check", "names", "--fix"]
+files = { "names/app.sky" = "import parts { one }\n\npure first() -> Int { one() }\n" }
+stdout = "app.sky:1:16: take away `two as pair`, take away `three, four`\napp.sky:1:32: take away `two as pair`, take away `three, four`\nnames/app.sky: ok (0 screens, 0 effects)\n"

@@ -7,6 +7,8 @@ use super::types::{Ty, TyKind};
 use super::walk::{any_stmt, children, each_stmt, inner_blocks, values_of};
 use crate::errors::{Result, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, Stmt, StmtKind};
+use crate::syntax::show::show_expr;
+use crate::text::own_name;
 use std::collections::HashSet;
 
 /// A message sent with a key carries no row and no record, however the value it is given was made: a message of the
@@ -28,25 +30,32 @@ pub fn check_payload(prog: &Program, effect: &ast::Effect) -> Result<()> {
     found
 }
 
-// Whether a value of a kind has a row in it that no message sends.
-fn has_row(prog: &Program, ty: &Ty) -> bool {
+// The record of a row that a value of a kind has in it and that no message sends.
+fn row_in(prog: &Program, ty: &Ty) -> Option<String> {
     match &ty.kind {
-        TyKind::Rec(of) => prog.records.contains(&of.name),
+        TyKind::Rec(of) => Some(of.name.clone()).filter(|name| prog.records.contains(name)),
         TyKind::Tag(Some(of)) => {
-            prog.reached(prog.parts_of(&of.name)).into_iter().any(|name| prog.records.contains(name))
-                || of.args.iter().any(|of| has_row(prog, of))
+            let held = prog.reached(prog.parts_of(&of.name)).into_iter().find(|name| prog.records.contains(name));
+            held.map(str::to_string).or_else(|| of.args.iter().find_map(|of| row_in(prog, of)))
         }
-        _ => ty.holds().into_iter().any(|of| has_row(prog, of)),
+        _ => ty.holds().into_iter().find_map(|of| row_in(prog, of)),
     }
 }
 
 // What an expression gives holds no record; what is said is the part of it that does.
 fn carries_none(prog: &Program, e: &Expr) -> Result<()> {
-    if !prog.types.get(&e.id).is_some_and(|ty| has_row(prog, ty)) {
-        return Ok(());
-    }
+    let Some(ty) = prog.types.get(&e.id) else { return Ok(()) };
+    let Some(record) = row_in(prog, ty) else { return Ok(()) };
+    let name = own_name(&record);
+    let given = if matches!(e.kind, ExprKind::Name(_)) { show_expr(e) } else { "one".to_string() };
+    let many = if matches!(ty.kind, TyKind::List(_)) {
+        format!("map({given}) {{ row in {name}Sent(row) }}")
+    } else {
+        format!("{name}Sent({given})")
+    };
+    let help = format!("say what of it is sent, message {name}Sent({record}) {{ allow anyone  id }}, and send {many}");
     let parts: Vec<&Expr> = match &e.kind {
-        ExprKind::Record { .. } => return fail(&e.span, "a record needs a message"),
+        ExprKind::Record { .. } => return fail_help(&e.span, "a record needs a message", help),
         ExprKind::Block(lines) => values_of(lines),
         ExprKind::If { then, els, .. } => vec![then, els],
         ExprKind::Match(one) => vec![&one.body],
@@ -60,7 +69,7 @@ fn carries_none(prog: &Program, e: &Expr) -> Result<()> {
         _ => Vec::new(),
     };
     parts.into_iter().try_for_each(|part| carries_none(prog, part))?;
-    fail(&e.span, "a row needs a message")
+    fail_help(&e.span, "a row needs a message", help)
 }
 
 /// A message taken once names a key, and one that may be refused names what runs then; a key names one intention.

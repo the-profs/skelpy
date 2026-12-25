@@ -31,7 +31,7 @@ stderr = "error: nested comes back to itself with Nest[T] as T, longer each time
 [[step]]
 run = ["check", "leaks.sky"]
 exit = 1
-stderr = "error: a personal value needs a personal field\n  --> leaks.sky:35:9\n   |\n35 |   shown <- labels(notes)\n   |         ^\n   = see: skelpy explain personal-leak\n"
+stderr = "error: a personal value needs a personal field\n  --> leaks.sky:35:9\n   |\n35 |   shown <- labels(notes)\n   |         ^\n   = help: say whose the field is in its record, personal note of owner: Text, with owner: Id, or publish a total of many with declassify\n   = see: skelpy explain personal-leak\n"
 
 [[step]]
 run = ["map", "plots"]

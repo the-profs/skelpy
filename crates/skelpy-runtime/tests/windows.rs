@@ -710,6 +710,87 @@ effect take(phone: Text) {
     assert!(!format!("{:?}", world.snapshot("bruno", true).unwrap()).contains("333"));
 }
 
+// A person's name that reaches the team of their clinic sorts and filters the rows of a window whose view is the team's
+// alone, and is counted there: the window reads each name it is told of, and one of another clinic is told of no other.
+#[test]
+fn a_flow_sorts_and_searches_by_a_name_that_reaches_each_window_its_rows_do() {
+    let app = "purpose care \"Caring for the patients of a clinic\"
+record Clinic { id: Id }
+record Staff { id: Id, clinic: Id, person: Id }
+record Patient { id: Id, clinic: Id, personal name of id: Text for care, visits: Int }
+shared clinics: List[Clinic] = []
+shared staff: List[Staff] = []
+shared patients: List[Patient] = []
+relation team of Clinic in staff by clinic
+export pure has(name: Text, q: Text) -> Bool { name.contains(q) }
+view Row(Patient) for care {
+  allow caller in clinic.team
+  id
+  name to clinic.team
+  visits to clinic.team
+}
+export flow by_name(patients, q: Text) as Row limit 3 where has(name, q) sort name
+effect open() -> Id {
+  allow anyone
+  let id = Id.new()
+  clinics[id] <- Clinic { id: id }
+  let tie = Id.new()
+  staff[tie] <- Staff { id: tie, clinic: id, person: caller }
+  id
+}
+effect join(clinic: Id, personal name of caller: Text) for care {
+  allow anyone
+  patients[caller] <- Patient { id: caller, clinic: clinic, name: name, visits: 2 }
+}
+";
+    let home = "<skelpy setup screen home>
+  import app { by_name, has }
+</skelpy>
+<template>
+  <main>
+    <p s-for=\"p in by_name('') key p.id\">{p.name}</p>
+    <p s-for=\"p in by_name('7') key p.id\">{p.name}</p>
+    <b>{count(by_name('')) { p in has(p.name, \"1\") and p.name != \"p001\" }}</b>
+    <i>{sum(by_name('7')) { p in if p.visits is some(visits) { visits } else { 100 } }}</i>
+  </main>
+</template>
+";
+    let mut world = World::new(compiled("clinic", app, home), Ids::Seeded(5));
+    world.logs.echo = false;
+    let clinics = ["ada", "bo"].map(|doctor| {
+        world.session(doctor, None);
+        let Outcome::Done(id) = world.call("open", doctor, vec![], None) else { panic!("the clinic opens") };
+        id
+    });
+    // Enough of them for the collection to be read by its indexes, and the names of one clinic among the other's.
+    for n in (0..180).rev() {
+        let who = format!("patient {n}");
+        world.session(&who, None);
+        let name = Value::text(format!("p{n:03}"));
+        assert!(world.call("join", &who, vec![clinics[n % 2].clone(), name], None).ok());
+    }
+    world.session("cy", None);
+    let seen = ["ada", "bo", "cy"].map(|who| {
+        let sent = world.snapshot(who, true).unwrap();
+        let env = sent.field("env").unwrap();
+        let names = |flow: &str| -> Vec<Value> {
+            env.field(flow).unwrap().items().iter().map(|row| row.field("name").unwrap().reveal().clone()).collect()
+        };
+        let totals = ["by_name#Page.1", "by_name#Page.2"].map(|total| env.field(total).cloned());
+        (names("by_name"), names("by_name@2"), totals)
+    });
+    let shown = |names: &[&str]| -> Vec<Value> { names.iter().map(|name| Value::text(*name)).collect() };
+    let both = |count: i64, visits: i64| [count, visits].map(|total| Some(Value::Int(total)));
+    assert_eq!(
+        seen,
+        [
+            (shown(&["p000", "p002", "p004"]), shown(&["p070", "p072", "p074"]), both(45, 20)),
+            (shown(&["p001", "p003", "p005"]), shown(&["p007", "p017", "p027"]), both(53, 52)),
+            (shown(&[]), shown(&[]), both(0, 0)),
+        ]
+    );
+}
+
 // `back` closed the first dialog of a screen alone, and with a second one open it left the screen.
 #[test]
 fn back_closes_the_last_dialog_that_is_open_before_it_leaves() {

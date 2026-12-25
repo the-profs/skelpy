@@ -1,0 +1,46 @@
+purpose care "Caring for the patients of a clinic"
+
+record Clinic { id: Id  name: Text }
+record Staff { id: Id  clinic: Id  person: Id }
+record Patient {
+  id: Id
+  clinic: Id
+  personal name of id: Text for care
+  note: Text
+  doctor: Id
+}
+shared clinics: List[Clinic] = []
+shared staff: List[Staff] = []
+shared patients: List[Patient] = []
+relation team of Clinic in staff by clinic
+
+pure has(name: Text, q: Text) -> Bool { q == "" or name.contains(q) }
+
+view PatientRow(Patient) for care {
+  allow caller in clinic.team
+  id
+  name to clinic.team
+  note to clinic.team
+}
+export flow by_name(patients, q: Text) as PatientRow limit 5 sort name where has(name, q)
+export flow by_note(patients) as PatientRow limit 5 sort note where note.length() < 9
+
+view NoteRow(Patient) {
+  allow anyone
+  id
+  note to doctor
+}
+export flow my_notes(patients) as NoteRow limit 5 sort note where doctor == caller and note != ""
+
+export effect open() -> Id {
+  allow anyone
+  let id = Id.new()
+  clinics[id] <- Clinic { id: id, name: "c" }
+  let tie = Id.new()
+  staff[tie] <- Staff { id: tie, clinic: id, person: caller }
+  id
+}
+export effect join(clinic: Id, personal name of caller: Text, note: Text) for care {
+  allow anyone
+  patients[caller] <- Patient { id: caller, clinic: clinic, name: name, note: note, doctor: caller }
+}

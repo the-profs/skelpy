@@ -998,9 +998,9 @@ pub(crate) fn total(
     }
     given.extend_from_slice(over);
     let found = if none { Vec::new() } else { rows_of(r, flow, env, &given)? };
-    // The checker held the total to fields the view shows, so a row is read as it is, unless the view reads a field
-    // from a replica, which only the view's row holds.
-    let rows: Vec<Value> = if view.is_some_and(|view| !view.lookups.is_empty()) {
+    // The checker held the total to fields the view shows each window, so a row is read as it is, unless the view reads a
+    // field from a replica, or shows one to some, an `Option`, which only the view's row holds.
+    let rows: Vec<Value> = if view.is_some_and(|view| !view.lookups.is_empty() || !view.owned.is_empty()) {
         found.iter().map(|row| project(prog, c, flow, row, env)).collect()
     } else {
         found

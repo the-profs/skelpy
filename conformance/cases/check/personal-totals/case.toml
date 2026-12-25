@@ -1,4 +1,4 @@
-about = "a total of a flow on a screen counts rows that are not all the window's own: it reads nothing personal of them, nor what a view shows only to some, through a pure or in a row it finds"
+about = "a total of a flow on a screen counts rows that are not all the window's own: it reads nothing personal of them, nor what a view shows only to some, through a pure or in a row it finds, unless each window that gets the rows reads it in them"
 
 [[step]]
 run = ["check", "by_a_pure/app.sky"]
@@ -23,3 +23,12 @@ stderr = "error: mark reaches only the window of teacher, and a sum of rows woul
 [[step]]
 run = ["check", "fine/app.sky"]
 stdout = "fine/app.sky: ok (1 screen, 1 effect)\n"
+
+[[step]]
+run = ["check", "to_each/app.sky"]
+stdout = "to_each/app.sky: ok (1 screen, 1 effect)\n"
+
+[[step]]
+run = ["check", "to_another/app.sky"]
+exit = 1
+stderr = "error: mark reaches only the window of teacher, and a sum of rows would tell the window something of rows that are not its own\n --> to_another/Home.skyview:7:29\n  |\n7 |     <p>{sum(rows) { r in if r.mark is some(mark) { mark } else { 0 } where r.note != 'ill' }}</p>\n  |                             ^\n  = help: show the rows to those it reaches alone, allow caller == teacher in view Row\n  = see: skelpy explain owned-field\n"

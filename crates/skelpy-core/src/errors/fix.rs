@@ -92,10 +92,12 @@ fn edit_of(replace: &Replace, lines: Option<&[String]>, file: Option<&String>) -
                 let Some(at) = word_at(&line, span.col as usize, &wanted) else { continue };
                 let at = u32::try_from(at).ok()?;
                 let width = u32::try_from(wanted.len()).ok()?;
-                let title = format!(
-                    "`{old}` to `{text}`{}",
-                    file.as_ref().map_or_else(String::new, |file| format!(" in {file}"))
-                );
+                let change = if text.is_empty() {
+                    format!("take away `{}`", old.trim_matches([',', ' ']))
+                } else {
+                    format!("`{old}` to `{text}`")
+                };
+                let title = change + &file.as_ref().map_or_else(String::new, |file| format!(" in {file}"));
                 let edit = Edit {
                     line: span.line,
                     col: at + 1,

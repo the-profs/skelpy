@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":17,\"col\":46,\"reason\":\"note reaches only the window of author, and which rows a window gets, and their order, would tell the others something of it\",\"help\":\"filter and sort by a field every window sees\",\"kind\":\"owned-field\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":17,\"col\":46,\"reason\":\"note reaches only the window of author, and which rows a window gets, and their order, would tell the others something of it\",\"help\":\"filter and sort by a field every window sees, or show the rows to those it reaches alone, allow caller == author in view PostRow\",\"kind\":\"owned-field\"}]}\n"

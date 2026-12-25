@@ -1,0 +1,19 @@
+record Line {
+  id: Id
+  title: Text
+}
+
+shared lines: List[Line] = []
+
+effect undo() { allow caller == clock }
+effect take(all: List[Line]) { allow caller == clock }
+effect file(one: Line) { allow caller == clock }
+effect send(id: Id) locks lines {
+  allow anyone
+  let all = lines.filter(|line| line.title != "")
+  after 0.ms take(all) key id else undo()
+}
+effect send_one(id: Id) {
+  allow anyone
+  after 0.ms file(Line { id: id, title: "a" }) key id else undo()
+}

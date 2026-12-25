@@ -51,7 +51,7 @@ stderr = "error: a personal condition cannot reject or tell\n  --> leaks.sky:16:
 [[step]]
 run = ["check", "copied.sky"]
 exit = 1
-stderr = "error: a personal value needs a personal field\n  --> copied.sky:13:34\n   |\n13 |   for one in people limit 10 { n <- held(Box { value: one.name }) }\n   |                                  ^\n   = see: skelpy explain personal-leak\n"
+stderr = "error: a personal value needs a personal field\n  --> copied.sky:13:34\n   |\n13 |   for one in people limit 10 { n <- held(Box { value: one.name }) }\n   |                                  ^\n   = help: say whose the field is in its record, personal note of owner: Text, with owner: Id, or publish a total of many with declassify\n   = see: skelpy explain personal-leak\n"
 
 [[step]]
 run = ["call", "generics.sky", "add", '["tea", "milk"]', '{"Moved": [2, "up"]}']

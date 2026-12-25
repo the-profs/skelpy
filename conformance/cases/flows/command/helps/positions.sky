@@ -1,0 +1,21 @@
+record Item {
+  id: Id
+  title: Text
+}
+
+shared names: List[Text] = ["a"]
+shared items: List[Item] = []
+
+effect add(name: Text) locks names {
+  allow anyone
+  names <- names + [name]
+  let id = Id.new()
+  items[id] <- Item { id: id, title: name }
+}
+test "what a list holds, by its position" {
+  add("b") as anna
+  add("c") as anna
+  expect names[1] == some("b")
+  expect names[3] is none
+  expect items[1].title == "c"
+}

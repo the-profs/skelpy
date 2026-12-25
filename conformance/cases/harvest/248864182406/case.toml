@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":8,\"col\":9,\"reason\":\"a personal value needs a personal field\",\"kind\":\"personal-leak\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":8,\"col\":9,\"reason\":\"a personal value needs a personal field\",\"help\":\"the last line of an effect is its answer: keep the value in a field of its person, or name it, let answer = ..., when nothing is answered\",\"kind\":\"personal-leak\"}]}\n"

@@ -1,0 +1,20 @@
+record Person {
+  id: Id
+  personal name of id: Text
+}
+record Note {
+  id: Id
+  text: Text
+}
+
+shared people: List[Person] = []
+shared notes: List[Note] = []
+
+effect name_of(id: Id) -> Text {
+  allow anyone
+  if people[id] is some(person) { person.name } else { "" }
+}
+effect note_it(id: Id) locks notes {
+  allow anyone
+  if people[id] is some(person) { notes[id] <- Note { id: id, text: person.name } }
+}

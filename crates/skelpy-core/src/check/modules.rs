@@ -250,6 +250,23 @@ impl Linker {
     }
 }
 
+// The edits that take names out of an import that brings others too: those at its end with the comma before them, and each
+// of the rest with the comma after it.
+fn without_names(import: &Item, wanted: &[Alias], unused: &[&str]) -> Vec<Replace> {
+    let written = |one: &Alias| {
+        if one.as_ == one.name { one.name.clone() } else { format!("{} as {}", one.name, one.as_) }
+    };
+    let goes = |one: &Alias| unused.contains(&one.as_.as_str());
+    let kept = wanted.iter().rposition(|one| !goes(one)).map_or(0, |last| last + 1);
+    let (before, end) = wanted.split_at(kept);
+    let mut out: Vec<String> = before.iter().filter(|one| goes(one)).map(|one| format!("{}, ", written(one))).collect();
+    if !end.is_empty() {
+        out.push(format!(", {}", end.iter().map(written).collect::<Vec<_>>().join(", ")));
+    }
+    let taken = |old| Replace::Text { span: import.span.clone(), old, text: String::new(), short: None };
+    out.into_iter().map(taken).collect()
+}
+
 // The edit that exports a declaration: `export` before the word that starts it, on the line where it is named.
 fn export_edit(decl: &Decl) -> Vec<Replace> {
     match &decl.span {
@@ -737,7 +754,8 @@ pub fn link_modules(mut units: Vec<Unit>) -> Linked {
                 } else if !unused.is_empty() {
                     let them = if unused.len() == 1 { "it" } else { "them" };
                     let reason = format!("nothing in this file uses {} from {source}", unused.join(", "));
-                    linker.unused(import, &unused, reason, format!("remove {them} from the {word}"), Vec::new());
+                    let edits = without_names(import, wanted, &unused);
+                    linker.unused(import, &unused, reason, format!("remove {them} from the {word}"), edits);
                 }
             } else {
                 let alias = as_.clone().unwrap_or_else(|| own_name(module).to_string());

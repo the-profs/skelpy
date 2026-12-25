@@ -59,7 +59,7 @@ stdout = "usage: skelpy copy [file.sky | folder] <dest>\n\n  write the log of a 
 
 [[step]]
 run = ["dev","--help"]
-stdout = "usage: skelpy dev [file.sky | folder]\n\n  serve a program while it is written, on this machine\n\n  --port <port>      the port to listen on; PORT, or 4173\n  --host <address>   the address to listen on: 0.0.0.0 for every one; this machine only when not given\n  --slow             send as a slow network would\n  --at <instant>     show the state as it was at that instant, read only\n  --take-over        take the place of the server that holds the log, once this version is checked against it\n"
+stdout = "usage: skelpy dev [file.sky | folder]\n\n  serve a program while it is written, on this machine\n\n  --port <port>      the port to listen on; PORT, or 4173\n  --host <address>   the address to listen on: 0.0.0.0 for every one; this machine only when not given\n  --slow             send as a slow network would\n  --at <instant>     show the state as it was at that instant, read only\n  --take-over        take the place of the server that holds the log, once this version is checked against it\n  --fresh            start with an empty log, and keep the one that is there beside it\n"
 
 [[step]]
 run = ["explain","--help"]
