@@ -194,9 +194,7 @@ impl World {
             return Ok("held");
         }
         // A service is asked to delete a person after what was on its way to it when they were forgotten.
-        if !self.ended.trailing.is_empty()
-            && job.exec.as_ref().is_some_and(|(db, _)| job.name == format!("{db}{}", super::forget::ERASE))
-        {
+        if !self.ended.trailing.is_empty() && job.erases().is_some() {
             return Ok("held");
         }
         // A write that goes off the world leaves its message where it is, first of its intention, until it is answered;
@@ -268,6 +266,10 @@ impl World {
             Ok(Written::Done) => {
                 if job.then_name.is_empty() {
                     self.acknowledge(&job);
+                    if let (Some(service), Some(who)) = (job.erases(), job.args.first()) {
+                        let all = if self.forgotten(who) { ", who is forgotten" } else { "" };
+                        self.server_log(format!("{service} deleted {}{all}", who.short().unwrap_or_default()));
+                    }
                     return Ok("done");
                 }
                 match self.run_follow(&job, &job.then_name, &job.then_args, "then", None)? {
@@ -333,9 +335,7 @@ impl World {
         }
         let prog = self.prog.clone();
         let secret = prog.secret(db);
-        if let Some(secret) =
-            secret.filter(|secret| secret.source == Source::Http && job.name == format!("{db}.forget"))
-        {
+        if let Some(secret) = secret.filter(|secret| secret.source == Source::Http && job.erases().is_some()) {
             let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
             let key = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
             return Some(self.outside.answer(secret, &key, &Asked::Delete(sql.to_string())).map(|_| Written::Done));
@@ -354,7 +354,7 @@ impl World {
         let secret = prog.secret(db)?;
         let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
         let material = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
-        if secret.source == Source::Http && job.name == format!("{db}.forget") {
+        if secret.source == Source::Http && job.erases().is_some() {
             if !crate::outside::Outside::reached(secret) {
                 return None;
             }

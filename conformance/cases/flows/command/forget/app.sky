@@ -1,0 +1,20 @@
+// The service that is told of each note is not there, so it never says that it deleted a person.
+secret mail = http("http://127.0.0.1:9", env("MAIL_KEY")) forget "/people/{id}"
+purpose support "Answering a person's questions"
+
+record Note {
+  id: Id
+  personal body of id: Text for support
+}
+
+shared notes: List[Note] = []
+
+effect write(who: Id, personal body of who: Text) for support {
+  allow caller == operator
+  notes[who] <- Note { id: who, body: body }
+}
+
+effect tell_mail(who: Id) for support {
+  allow caller == operator
+  if notes[who] is some(note) { let said = mail.post("/notes", note.body) for support }
+}

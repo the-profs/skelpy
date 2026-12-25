@@ -65,6 +65,7 @@ pub fn export_person(prog: &Program, world: &World, events: &[Event], held_in: &
     Json::Object(vec![
         ("person".into(), Json::Text(id.key())),
         ("forgotten".into(), Json::Bool(world.forgotten(id))),
+        ("erasing".into(), Json::List(world.erasing(id).into_iter().map(Json::Text).collect())),
         ("values".into(), Json::List(values)),
         ("waiting".into(), Json::List(waiting)),
         ("history".into(), Json::List(history)),

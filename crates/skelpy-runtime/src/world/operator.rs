@@ -4,6 +4,7 @@
 
 use super::tenant::Given;
 use super::{Outcome, World};
+use crate::log::keys::person_of;
 use skelpy_core::log::why::{fields_at, part_of, value_path};
 use skelpy_core::value::json::{Json, json_of};
 use skelpy_core::value::{Value, codec, hex};
@@ -153,29 +154,30 @@ impl World {
         &self.st.operator_id
     }
 
-    /// The services a forget asked to delete a person that have not said they did.
+    /// Whether this log holds something personal of a person, in the state, in its events, or in what waits: their key is
+    /// made with their first value, and kept until they are forgotten.
     #[must_use]
-    pub fn erasing(&self, id: &Value) -> Vec<String> {
+    pub fn holds_data_of(&self, id: &Value) -> bool {
         let key = id.key();
-        self.st
-            .outbox
-            .iter()
-            .filter_map(|(_, job)| {
-                let (db, _) = job.exec.as_ref()?;
-                (job.name == format!("{db}{}", super::forget::ERASE)
-                    && job.args.iter().any(|arg| matches!(arg, Value::Id(_)) && arg.key() == key))
-                .then(|| db.clone())
-            })
-            .collect()
+        self.st.marks.contains_key(&key) || self.keys.subjects().into_iter().any(|subject| person_of(subject) == key)
     }
 
-    /// The other nodes of a cluster that have not said they forgot a person this node forgot, each told until it does.
+    /// Who has not yet said they deleted a person this log forgot: each service that is sent people's data, by its name,
+    /// and each other node of a cluster, `node b`. Each is asked until it says it did.
     #[must_use]
-    pub fn forgetting(&self, id: &Value) -> Vec<String> {
-        let jobs = self.st.outbox.iter().map(|(_, job)| job);
-        jobs.filter(|job| job.kind == "forget" && job.args.first() == Some(id))
-            .filter_map(|job| job.node.clone())
-            .collect()
+    pub fn erasing(&self, id: &Value) -> Vec<String> {
+        let mut who: Vec<String> = Vec::new();
+        for (_, job) in self.st.outbox.iter().filter(|(_, job)| job.args.first() == Some(id)) {
+            let asked = match (job.erases(), &job.node) {
+                (Some(service), _) => service.to_string(),
+                (None, Some(node)) if job.kind == "forget" => format!("node {node}"),
+                _ => continue,
+            };
+            if !who.contains(&asked) {
+                who.push(asked);
+            }
+        }
+        who
     }
 
     /// A shared value as a window reads it: on a node of a cluster, with what the other nodes hold of it.

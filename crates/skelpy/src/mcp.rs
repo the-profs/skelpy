@@ -962,8 +962,9 @@ fn changed(name: &str, outcome: &Answered) -> Out<Changed> {
     }
     if name == "server_forget" {
         let waiting = outcome.texts("erasing");
-        let structured = obj(vec![("ran", Json::Bool(true)), ("waiting", texts(&waiting))]);
-        return Ok(Changed::Done(forgotten_text(&waiting), structured));
+        let held = Json::Bool(outcome.held());
+        let structured = obj(vec![("ran", Json::Bool(true)), ("held", held), ("waiting", texts(&waiting))]);
+        return Ok(Changed::Done(forgotten_text(outcome.held(), &waiting), structured));
     }
     let result = outcome.text("result").filter(|result| !result.is_empty());
     let said = result.map_or_else(|| "ok".to_string(), |result| format!("ok\n{result}"));

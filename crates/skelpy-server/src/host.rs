@@ -173,12 +173,10 @@ type Given = Box<dyn FnOnce(Result<Handing, String>) + Send>;
 /// An answer the turn gives once what it committed is on disk.
 type Reply = Box<dyn FnOnce() + Send>;
 
-/// How a call of the operator, of a gate, or of another node ended: its outcome, the services a forget asked to delete
-/// the person that have not said they did, and how far this server's log was when it did, which another node waits for its
-/// copy to hold.
+/// How a call of the operator, of a gate, or of another node ended: its outcome, and how far this server's log was when
+/// it did, which another node waits for its copy to hold.
 pub(crate) struct Ended {
     pub(crate) outcome: Outcome,
-    pub(crate) erasing: Vec<String>,
     pub(crate) up_to: UpTo,
 }
 type Answered = tokio::sync::oneshot::Sender<Ended>;
@@ -908,7 +906,6 @@ impl Host {
         let (answer, answered) = tokio::sync::oneshot::channel();
         let reply = self.next_reply();
         let before = self.world.seq();
-        let forgets = (effect == "forget").then(|| args.first().cloned()).flatten();
         let outcome = self.world.operator_call(effect, args, place, stamp, Some(reply));
         if matches!(outcome, Outcome::Waiting) {
             self.waits.insert(reply, answer);
@@ -917,13 +914,9 @@ impl Host {
         if self.world.seq() != before {
             self.committed();
         }
-        let erasing = match &forgets {
-            Some(person) if outcome.ok() => self.world.erasing(person),
-            _ => Vec::new(),
-        };
         let up_to = self.world.up_to();
         self.later(move || {
-            let _ = answer.send(Ended { outcome, erasing, up_to });
+            let _ = answer.send(Ended { outcome, up_to });
         });
         answered
     }
@@ -951,7 +944,7 @@ impl Host {
         }
         let up_to = self.world.up_to();
         self.later(move || {
-            let _ = answer.send(Ended { outcome, erasing: Vec::new(), up_to });
+            let _ = answer.send(Ended { outcome, up_to });
         });
         answered
     }
@@ -1003,7 +996,7 @@ impl Host {
         }
         let up_to = self.world.up_to();
         self.later(move || {
-            let ended = Ended { outcome: delivered.outcome, erasing: Vec::new(), up_to };
+            let ended = Ended { outcome: delivered.outcome, up_to };
             let _ = answer.send((ended, delivered.duplicate, delivered.why));
         });
         answered
@@ -1016,7 +1009,7 @@ impl Host {
                 let Some(answer) = self.waits.remove(reply) else { continue };
                 let (outcome, up_to) = (woken.outcome.clone(), self.world.up_to());
                 self.later(move || {
-                    let _ = answer.send(Ended { outcome, erasing: Vec::new(), up_to });
+                    let _ = answer.send(Ended { outcome, up_to });
                 });
             }
             let window = woken.window.clone();

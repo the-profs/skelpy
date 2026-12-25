@@ -3,7 +3,7 @@
 //! build's, byte for byte, with its headers.
 
 use crate::Options;
-use crate::cluster::{self, Link, SignedOut};
+use crate::cluster::{self, Link, OTHERS_WAIT, SignedOut};
 use crate::connection::{Unread, read_whole, source_of};
 use crate::hand::{self, Hand};
 use crate::host::{Ended, Handle};
@@ -28,6 +28,7 @@ use skelpy_runtime::world::serve::{Joined, token_key};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
@@ -383,25 +384,47 @@ async fn operator(shared: &Arc<Shared>, req: &Request<Bytes>, peer: SocketAddr) 
                 );
             }
             let outcome = link.forward(&shared.handle, &effect, away, args, "").await;
-            return operator_answer(&outcome, Vec::new());
+            return operator_answer(&outcome, None);
         }
     }
     let forgets = (effect == "forget").then(|| args.first().cloned()).flatten();
-    let Some(answered) =
-        shared.handle.ask(move |host| host.operator_call(&effect, args, place.as_ref(), stamp.as_ref())).await
+    let person = forgets.clone();
+    let Some((held, answered)) = shared
+        .handle
+        .ask(move |host| {
+            let held = person.is_some_and(|person| host.world.holds_data_of(&person));
+            (held, host.operator_call(&effect, args, place.as_ref(), stamp.as_ref()))
+        })
+        .await
     else {
         return stopped();
     };
-    let Ok(Ended { outcome, mut erasing, .. }) = answered.await else { return stopped() };
-    // On a node of a cluster, a person is forgotten once every node said so.
-    if let (Some(link), Some(person), true) = (&shared.cluster, forgets, outcome.ok()) {
-        erasing.extend(link.forgetting(&shared.handle, person).await.into_iter().map(|node| format!("node {node}")));
-    }
-    operator_answer(&outcome, erasing)
+    let Ok(Ended { outcome, .. }) = answered.await else { return stopped() };
+    let forgot = match forgets {
+        Some(person) if outcome.ok() => Some((held, still_erasing(&shared.handle, person).await)),
+        _ => None,
+    };
+    operator_answer(&outcome, forgot)
 }
 
-// How a call of the operator ended, as JSON.
-fn operator_answer(outcome: &Outcome, erasing: Vec<String>) -> Answer {
+// Who has not said they deleted a person this server forgot, a service or a node, once each that answers had the time
+// to.
+async fn still_erasing(handle: &Handle, id: Value) -> Vec<String> {
+    const LOOK: Duration = Duration::from_millis(20);
+    let until = tokio::time::Instant::now() + OTHERS_WAIT;
+    loop {
+        let id = id.clone();
+        let waiting = handle.ask(move |host| host.world.erasing(&id)).await.unwrap_or_default();
+        if waiting.is_empty() || tokio::time::Instant::now() > until {
+            return waiting;
+        }
+        tokio::time::sleep(LOOK).await;
+    }
+}
+
+// How a call of the operator ended, as JSON. A forget says whether this log held anything of the person, and who has not
+// yet deleted them, which the server asks until they do.
+fn operator_answer(outcome: &Outcome, forgot: Option<(bool, Vec<String>)>) -> Answer {
     let mut body: Vec<(String, Json)> = vec![("ok".into(), Json::Bool(outcome.ok()))];
     match outcome {
         Outcome::Done(result) => body.push(("result".into(), Json::Text(result.result_text()))),
@@ -409,9 +432,8 @@ fn operator_answer(outcome: &Outcome, erasing: Vec<String>) -> Answer {
         Outcome::Rejected(reject) => body.push(("reject".into(), Json::Text(reject.clone()))),
         Outcome::Waiting => body.push(("failure".into(), Json::Text("busy".into()))),
     }
-    // A forget says the services and the nodes that have not yet deleted the person, which the server asks until they
-    // do.
-    if !erasing.is_empty() {
+    if let Some((held, erasing)) = forgot {
+        body.push(("held".into(), Json::Bool(held)));
         body.push(("erasing".into(), Json::List(erasing.into_iter().map(Json::Text).collect())));
     }
     json(StatusCode::OK, &Json::Object(body))

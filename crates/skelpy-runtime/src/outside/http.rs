@@ -114,11 +114,23 @@ impl From<ureq::Error> for Unanswered {
 
 // Why a request failed, in words of whoever runs the program and not of the library that made it.
 fn failed(err: &ureq::Error) -> String {
+    use std::io::ErrorKind::{
+        AddrNotAvailable, BrokenPipe, ConnectionAborted, ConnectionRefused, ConnectionReset, HostUnreachable,
+        NetworkUnreachable, UnexpectedEof,
+    };
     match err {
         ureq::Error::HostNotFound => "no address is known for its name".into(),
         ureq::Error::ConnectionFailed => "it is not reached".into(),
         ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect) => "it is not reached in time".into(),
         ureq::Error::Timeout(_) => "it did not answer in time".into(),
+        ureq::Error::Io(io) => match io.kind() {
+            ConnectionRefused => "nothing answers at its address".into(),
+            HostUnreachable | NetworkUnreachable | AddrNotAvailable => "it is not reached".into(),
+            ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof => {
+                "it closed the connection before it answered".into()
+            }
+            _ => io.to_string(),
+        },
         other => other.to_string(),
     }
 }

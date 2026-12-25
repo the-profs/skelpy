@@ -6,7 +6,7 @@ stdout = "app.sky: ok (0 screens, 9 effects)\napp.sky.log: the program reads it 
 
 [[step]]
 run = ["person", "cccccccccccccccccccccccccccccccc", "app.sky"]
-stdout = "{\n  \"person\": \"cccccccccccccccccccccccccccccccc\",\n  \"forgotten\": false,\n  \"values\": [],\n  \"waiting\": [],\n  \"history\": [],\n  \"rows\": [],\n  \"calls\": []\n}\n"
+stdout = "{\n  \"person\": \"cccccccccccccccccccccccccccccccc\",\n  \"forgotten\": false,\n  \"erasing\": [],\n  \"values\": [],\n  \"waiting\": [],\n  \"history\": [],\n  \"rows\": [],\n  \"calls\": []\n}\n"
 
 [[step]]
 run = ["call", "plain", "app.sky", "eight"]
@@ -23,7 +23,7 @@ stdout = "app.sky: ok (0 screens, 9 effects)\napp.sky.log: the program reads it 
 
 [[step]]
 run = ["person", "cccccccccccccccccccccccccccccccc", "app.sky"]
-stdout = "{\n  \"person\": \"cccccccccccccccccccccccccccccccc\",\n  \"forgotten\": false,\n  \"values\": [],\n  \"waiting\": [\n    {\n      \"effect\": \"save\",\n      \"due\": \"2126-11-29T16:30:46.295Z\",\n      \"values\": [\n        \"Carlissimus\"\n      ]\n    }\n  ],\n  \"history\": [\n    {\n      \"seq\": \"3\",\n      \"time\": \"2026-12-23T16:30:46.295Z\",\n      \"where\": \"what by_msg_later was given\",\n      \"value\": [\n        \"cccccccccccccccccccccccccccccccc\",\n        \"Carlissimus\"\n      ]\n    },\n    {\n      \"seq\": \"3\",\n      \"time\": \"2026-12-23T16:30:46.295Z\",\n      \"where\": \"what by_msg_later sent\",\n      \"value\": [\n        \"cccccccccccccccccccccccccccccccc\",\n        \"Carlissimus\"\n      ]\n    }\n  ],\n  \"rows\": [],\n  \"calls\": []\n}\n"
+stdout = "{\n  \"person\": \"cccccccccccccccccccccccccccccccc\",\n  \"forgotten\": false,\n  \"erasing\": [],\n  \"values\": [],\n  \"waiting\": [\n    {\n      \"effect\": \"save\",\n      \"due\": \"2126-11-29T16:30:46.295Z\",\n      \"values\": [\n        \"Carlissimus\"\n      ]\n    }\n  ],\n  \"history\": [\n    {\n      \"seq\": \"3\",\n      \"time\": \"2026-12-23T16:30:46.295Z\",\n      \"where\": \"what by_msg_later was given\",\n      \"value\": [\n        \"cccccccccccccccccccccccccccccccc\",\n        \"Carlissimus\"\n      ]\n    },\n    {\n      \"seq\": \"3\",\n      \"time\": \"2026-12-23T16:30:46.295Z\",\n      \"where\": \"what by_msg_later sent\",\n      \"value\": [\n        \"cccccccccccccccccccccccccccccccc\",\n        \"Carlissimus\"\n      ]\n    }\n  ],\n  \"rows\": [],\n  \"calls\": []\n}\n"
 
 [[step]]
 run = ["forget", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "app.sky"]

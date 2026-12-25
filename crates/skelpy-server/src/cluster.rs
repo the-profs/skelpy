@@ -52,11 +52,9 @@ const PRESENCE_AGAIN: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_secs(5);
 /// How long a call sent to the node of its domain waits for the copy of what it committed, before it is answered.
 const COPY_WAIT: Duration = Duration::from_secs(2);
-/// How long the other nodes are waited for to sign a person's devices out, or to forget a person, before the operator
-/// or the person is told which did not; those are asked again after it too, until they do.
-const SIGN_OUT_WAIT: Duration = Duration::from_secs(5);
-/// How often a node looks whether the others forgot a person, while it waits for them.
-const FORGOTTEN_LOOK: Duration = Duration::from_millis(20);
+/// How long the other nodes are waited for to sign a person's devices out, or to forget a person, and the services to
+/// delete one, before the operator or the person is told which did not; those are asked again after it too, until they do.
+pub(crate) const OTHERS_WAIT: Duration = Duration::from_secs(5);
 /// How long a message another node took but could not run waits before it is handed to it again, twice as long each
 /// time up to the last: held, as what it writes is by a call, or for an effect that node does not have yet.
 const HELD_MS: u64 = 100;
@@ -611,7 +609,7 @@ impl Link {
             .await;
         let Some((mut gone, told)) = told else { return SignedOut::default() };
         let mut waiting: Vec<String> = told.iter().map(|(node, _)| node.clone()).collect();
-        let until = tokio::time::Instant::now() + SIGN_OUT_WAIT;
+        let until = tokio::time::Instant::now() + OTHERS_WAIT;
         while !waiting.is_empty()
             && let Ok(Some((node, count))) = tokio::time::timeout_at(until, counted.recv()).await
         {
@@ -624,20 +622,6 @@ impl Link {
             }
         }
         SignedOut { gone, waiting }
-    }
-
-    /// The nodes that have not forgotten a person this one forgot, once every node that answers had the time to: each
-    /// is told by a message of this node's log until it does.
-    pub(crate) async fn forgetting(&self, handle: &Handle, id: Value) -> Vec<String> {
-        let until = tokio::time::Instant::now() + SIGN_OUT_WAIT;
-        loop {
-            let id = id.clone();
-            let waiting = handle.ask(move |host| host.world.forgetting(&id)).await.unwrap_or_default();
-            if waiting.is_empty() || tokio::time::Instant::now() > until {
-                return waiting;
-            }
-            tokio::time::sleep(FORGOTTEN_LOOK).await;
-        }
     }
 
     // A request came from a node: one that did not answer before is there again, and what waited to be sent to it goes

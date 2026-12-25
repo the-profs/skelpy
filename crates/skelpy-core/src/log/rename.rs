@@ -2,7 +2,7 @@
 //! not written again (rule 4); each time it is read, what it holds under an old name is read under the new one, and
 //! what is written after uses the new name.
 
-use super::event::{CROSS, Event, text_of};
+use super::event::{CROSS, ERASE, Event, text_of};
 use crate::ordered::Ordered;
 use crate::value::{Held, Rec, Value};
 use std::sync::Arc;
@@ -85,7 +85,7 @@ fn rename_op(renames: &Renames, op: &Value) -> Value {
                 // database holds it, and a write in flight is known there by the key it was sent with.
                 "undo" | "then" | "db" => renamed(renames, text).to_string(),
                 "name" if db.is_empty() => renamed(renames, text).to_string(),
-                "name" => format!("{}.exec", renamed(renames, db)),
+                "name" => rename_sent(renames, db, text_of(op, "key")),
                 "key" if matches!(kind, "after" | "again" | "then") => rename_cross_key(renames, text),
                 "job" if kind == "every" => rename_job_key(renames, text),
                 _ => text.to_string(),
@@ -94,6 +94,15 @@ fn rename_op(renames: &Renames, op: &Value) -> Value {
         })
         .collect();
     Value::Rec(Rec::new(fields, rec.ty().clone()))
+}
+
+/// The name of what is sent to a connection, which may have been renamed: a write, `ledger.exec`, or, when its key says
+/// so, an ask to delete a person, `crm.forget`. The key tells them apart in a log of a build that named both a write once
+/// it was opened again.
+#[must_use]
+pub fn rename_sent(renames: &Renames, connection: &str, key: &str) -> String {
+    let erases = key.split_once('|').is_some_and(|(name, _)| name.ends_with(ERASE));
+    format!("{}{}", renamed(renames, connection), if erases { ERASE } else { ".exec" })
 }
 
 /// The key of a job of `every`, `effect every period` or `effect at minute in zone`, which starts with its effect.

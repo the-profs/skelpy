@@ -7,7 +7,9 @@ use skelpy_core::check::program::Program;
 use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
 use skelpy_core::log::earlier::Earlier;
 use skelpy_core::log::event::{Crossing, Event, LOG_FORMAT, PendingJob, text_of};
-use skelpy_core::log::rename::{rename_answered, rename_cross_key, rename_gate_key, rename_job_key, rename_value};
+use skelpy_core::log::rename::{
+    rename_answered, rename_cross_key, rename_gate_key, rename_job_key, rename_sent, rename_value,
+};
 use skelpy_core::ordered::Ordered;
 use skelpy_core::value::Value;
 use std::collections::HashMap;
@@ -59,7 +61,7 @@ pub(crate) fn renamed(prog: &Program, start: &CheckpointData) -> CheckpointData 
         .map(|job| Crossing {
             // A write keeps its key, which the database holds; its connection may have been renamed.
             name: match &job.exec {
-                Some((db, _)) => format!("{}.exec", name(db)),
+                Some((db, _)) => rename_sent(renames, db, &job.key),
                 None => name(&job.name),
             },
             key: rename_cross_key(renames, &job.key),

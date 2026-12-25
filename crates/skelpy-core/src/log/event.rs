@@ -321,7 +321,18 @@ pub struct Crossing {
     pub node: Option<String>,
 }
 
+/// What an ask of a service to delete a person is named after its connection, `crm.forget`, where a write to a database
+/// is `ledger.exec`.
+pub const ERASE: &str = ".forget";
+
 impl Crossing {
+    /// The service this asks to delete a person, when that is what it asks.
+    #[must_use]
+    pub fn erases(&self) -> Option<&str> {
+        let (service, _) = self.exec.as_ref()?;
+        (self.name.strip_prefix(service.as_str()) == Some(ERASE)).then_some(service)
+    }
+
     /// Whether another node of a cluster does it and no effect: a person forgotten there, or their devices signed out.
     /// Each node does its own, whatever the others do.
     #[must_use]

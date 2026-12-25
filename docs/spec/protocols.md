@@ -253,7 +253,7 @@ JSON:
 
 | Value | What | Answer |
 | --- | --- | --- |
-| `{effect, args, in, stamp}` | A call of an effect as the operator, in an organisation when `in` says one | `{ok, failure, reject, result, erasing}`: `result` as text; `erasing`, after a `forget`, the services that have not yet deleted the person, and the nodes of a cluster, `node b`, that did not within five seconds |
+| `{effect, args, in, stamp}` | A call of an effect as the operator, in an organisation when `in` says one | `{ok, failure, reject, result, held, erasing}`: `result` as text; after a `forget`, `held`, whether this log held anything personal of the person or a key of theirs, and `erasing`, the services, and the nodes of a cluster, `node b`, that did not say within five seconds that they deleted the person |
 | `{read, args, stamp}` | A read of an agent: `state`, `events`, `logs`, `windows`, or `why`, with texts for its arguments | `{ok, value}` |
 | `{op: "operator-link"}` | A code that makes a window the operator, from this machine only | `{ok, code, minutes}` |
 | `{op: "operator-unlink"}` | Every window that is the operator made a stranger, from this machine only | `{ok, gone}`, and `waiting` as above |

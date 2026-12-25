@@ -6,14 +6,11 @@ use super::call::Rewritten;
 use super::checkpoint::log_seq;
 use super::{State, World};
 use skelpy_core::check::program::Program;
-use skelpy_core::log::event::{Crossing, record};
+use skelpy_core::log::event::{Crossing, ERASE, record};
 use skelpy_core::value::Value;
 use skelpy_core::value::list::List;
 use skelpy_core::value::personal::{holds_personal, index_marks, redact, unindex_marks};
 use std::collections::BTreeSet;
-
-/// The name of a service's delete of a person, after the service's name.
-pub(crate) const ERASE: &str = ".forget";
 
 /// Whether a person is forgotten: their forget is done, nothing of them is left, and no service or other log is still
 /// asked to delete them.
@@ -28,10 +25,7 @@ pub(crate) fn is_forgotten(st: &State, who: &Value) -> bool {
     }
     let carries = |job: &Crossing| job.args.iter().any(|arg| matches!(arg, Value::Id(_)) && arg.key() == key);
     // A service still deleting them, or another log asked to.
-    !st.outbox.iter().any(|(_, job)| {
-        let erasing = job.exec.as_ref().is_some_and(|(db, _)| job.name == format!("{db}{ERASE}"));
-        (erasing || job.kind == "forget") && carries(job)
-    })
+    !st.outbox.iter().any(|(_, job)| (job.erases().is_some() || job.kind == "forget") && carries(job))
 }
 
 impl World {

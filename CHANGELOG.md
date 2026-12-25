@@ -155,6 +155,9 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- A service asked to delete a person, `forget "/people/{id}"`, that had not answered when the server stopped was never asked again once the log was opened from a checkpoint, and `skelpy person` said the person was forgotten. It is asked until it answers, also in a log where a build since 0.6.0 lost it ([Models and services](docs/reference.md#models-and-services)).
+- `skelpy forget` said that a service had not yet deleted the person before the service had the time to answer. It waits for the services five seconds, as for the nodes of a cluster, and says so when the log holds nothing personal of the Id it is given; `skelpy person` lists in `erasing` who has not yet said it deleted them.
+- What a server says of a service whose address nothing answers at, or that closes the connection, was the operating system's own text and number.
 - A file of keys kept from before a `forget` and put back gave back that person's key, and with it what a copy or the archive holds of them: the key is deleted again when the log opens ([the keys that are not there](docs/spec/log.md#the-keys-that-are-not-there)).
 - On a cluster, a message whose effect asks a service that is not reached was handed to its node again within two seconds, for as long as the service was down. It waits where it was sent, longer each time, as one that runs there does.
 - `skelpy test --simulate --nodes` read `let t = first(tasks) { ... }` of a test at a node that had not heard of the row yet, and said that the test does not hold.

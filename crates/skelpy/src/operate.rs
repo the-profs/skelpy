@@ -67,6 +67,12 @@ impl Answered {
         self.0.iter().any(|(name, value)| name == "ok" && *value == Json::Bool(true))
     }
 
+    /// Whether a forget found something personal of the person: a server from before it said so is taken to have.
+    #[must_use]
+    pub fn held(&self) -> bool {
+        self.get("held") != Some(&Json::Bool(false))
+    }
+
     /// The texts of a field that is a list.
     #[must_use]
     pub fn texts(&self, name: &str) -> Vec<String> {
@@ -440,16 +446,22 @@ pub fn operator(args: &Parsed) -> End {
     End::Code(0)
 }
 
-/// What a forget says: done, or done here while the services that delete a person have not yet said they did.
+/// What a forget says: done, or done here while who else deletes the person has not yet said they did; and that nothing
+/// was here to delete, as when the Id given is not the one that was meant.
 #[must_use]
-pub fn forgotten_text(waiting: &[String]) -> String {
+pub fn forgotten_text(held: bool, waiting: &[String]) -> String {
+    let here = match (held, waiting) {
+        (true, []) => "forgotten",
+        (true, _) => "forgotten here",
+        (false, _) => "nothing personal of theirs was here",
+    };
     match waiting {
-        [] => "forgotten".into(),
-        [one] => format!(
-            "forgotten here; {one} has not yet said it deleted the person, and the server asks again until it does"
-        ),
+        [] => here.into(),
+        [one] => {
+            format!("{here}; {one} has not yet said it deleted the person, and the server asks again until it does")
+        }
         many => format!(
-            "forgotten here; {} have not yet said they deleted the person, and the server asks again until they do",
+            "{here}; {} have not yet said they deleted the person, and the server asks again until they do",
             many.join(" and ")
         ),
     }
@@ -471,18 +483,17 @@ pub fn forget(args: &Parsed) -> End {
     let log = format!("{sky}.log");
     let asked = record(vec![("effect", Value::text("forget")), ("args", Value::List(vec![id.clone()].into()))]);
     let mut world = match reached(&prog, &log, &asked) {
-        Ok(Reached::Server(answer)) => return said_answer(&answer, &forgotten_text(&answer.texts("erasing"))),
+        Ok(Reached::Server(answer)) => {
+            return said_answer(&answer, &forgotten_text(answer.held(), &answer.texts("erasing")));
+        }
         Ok(Reached::Log(world)) => world,
         Err(end) => return end,
     };
     world.start_clock(wall_clock);
+    let held = world.holds_data_of(&id);
     // A service that deletes a person is asked as the forget commits; a person is forgotten once each has said it did.
     match world.operator_call("forget", vec![id.clone()], None, None, None) {
-        Outcome::Done(_) => {
-            let mut waiting = world.erasing(&id);
-            waiting.extend(world.forgetting(&id).into_iter().map(|node| format!("node {node}")));
-            said(true, None, None, &forgotten_text(&waiting))
-        }
+        Outcome::Done(_) => said(true, None, None, &forgotten_text(held, &world.erasing(&id))),
         Outcome::Failed(why) | Outcome::Rejected(why) => said(false, Some(&why), None, ""),
         Outcome::Waiting => said(false, Some("busy"), None, ""),
     }
