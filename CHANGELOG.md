@@ -91,6 +91,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- `after 0.ms bank.post(...)`, of a model or a service, says that a message runs an effect, which asks it, and a slip in the name a message or a kind is reached by, `shp.exec(...)`, `orers.place(1)`, suggests the one meant, which `skelpy check --fix` writes. Both were told to `import bank`, a module that is not there ([crossing](docs/errors.md#crossing)).
 - A line of a test that did nothing does not compile, and says what does it: `tell`, `after`, `stop`, and `forget` are of a call that commits, and `drop rows[id]` of an effect ([test-line](docs/errors.md#test-line)).
 - A tag that no enum has is told with those its enum has, `Way has In, Out`, and no longer with the cases that the `match` would then miss; a shape of another record, with the names of this one, with the shape to write; and an `if`, a loop, or a body with no brace, that its lines stand between two.
 - A program whose enum gave up a tag that rows of the log hold is told how they are moved: the enum of now takes another name, and a `migrate` says what each tag becomes ([A record that changes](docs/reference.md#a-record-that-changes)).

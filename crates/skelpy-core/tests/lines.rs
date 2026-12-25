@@ -372,3 +372,53 @@ test \"t\" {{
         assert_eq!(mistakes(&with(line)), [(format!("10:3: {says}"), help.to_string())], "{line}");
     }
 }
+
+#[test]
+fn what_after_sends_is_a_call_of_an_effect_or_a_write_to_a_database() {
+    let with = |sent: &str| {
+        format!(
+            "secret bank = http(\"https://bank.example.com\", env(\"KEY\")) keeps nothing
+secret shop = postgres(env(\"SHOP\"))
+effect pay(bank: secret, shop: secret, id: Id) {{
+  allow anyone
+  after 0.ms {sent}
+}}
+effect noted() {{ allow anyone }}"
+        )
+    };
+    let written = "shop.exec(\"insert into t (a) values ($1)\", id) key id else nothing";
+    assert_eq!(mistakes(&with(written)), []);
+    assert_eq!(mistakes(&with("noted()")), []);
+    let neither = "5:3: after runs an effect or writes to a database, and bank is neither";
+    let asks = "after 0.ms send(id) key id, with effect send(id: Id, bank: secret), which asks bank";
+    for (sent, says, help) in [
+        ("bank.post(\"/charges\", id) key id else nothing", neither, asks),
+        ("bank.post(\"/charges\", id)", neither, asks),
+        (
+            "shop.query(\"select 1\") key id else nothing",
+            "5:3: a call writes to shop with exec once it commits, and not with shop.query",
+            "after 0.ms shop.exec(\"insert into t (a) values ($1)\", a) key a else failed(a)",
+        ),
+        (
+            "shp.exec(\"insert into t (a) values ($1)\", id) key id else nothing",
+            "5:3: shp is not a module this file imports",
+            "did you mean `shop`?",
+        ),
+        ("billing.send(id)", "5:3: billing is not a module this file imports", "import billing"),
+    ] {
+        assert_eq!(mistakes(&with(sent)), [(says.to_string(), help.to_string())], "{sent}");
+    }
+}
+
+#[test]
+fn a_slip_in_the_name_of_a_module_is_told_with_the_one_that_gives_what_is_named() {
+    let orders = ("orders.sky", "export effect place(n: Int) { allow anyone }");
+    let entry = |module: &str, name: &str| {
+        format!("import orders\neffect ask() {{\n  allow anyone\n  after 0.ms {module}.{name}(1)\n}}")
+    };
+    assert!(files(&[("s.sky", &entry("orders", "place")), orders]).is_ok());
+    let err = refused(&[("s.sky", &entry("orers", "place")), orders]);
+    assert_eq!(err.reason, "orers is not a module this file imports");
+    assert_eq!(err.help.as_deref(), Some("did you mean `orders`?"));
+    assert!(matches!(&err.replace[..], [Replace::Text { old, text, .. }] if old == "orers" && text == "orders"));
+}

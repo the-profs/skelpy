@@ -948,13 +948,19 @@ impl Resolver<'_> {
         if let Some(found) = self.through(alias, member, span) {
             return found;
         }
-        self.linker.err(
-            span,
-            format!("{alias} is not a module this file imports"),
-            Some(format!("import {alias}")),
-            Vec::new(),
-        );
+        self.no_module(alias, member, span);
         name.to_string()
+    }
+
+    // A name through a module that the file does not import: the one it meant, of those that give what it names, or the
+    // import to write. What is sent to a database, `shop.exec`, is named so by the secret of its connection.
+    fn no_module(&mut self, alias: &str, member: &str, span: &Span) {
+        let gives = |path: &str| self.exports.get(path).is_some_and(|theirs| get(theirs, member).is_some());
+        let modules = self.aliases.iter().filter(|(_, path, _)| gives(path)).map(|(name, _, _)| name.as_str());
+        let secrets = self.names.names.iter().filter(|(_, decl)| member == "exec" && decl.kind == "secret");
+        let near = slip(span, alias, modules.chain(secrets.map(|(name, _)| name)));
+        let help = near.help.unwrap_or_else(|| format!("import {alias}"));
+        self.linker.err(span, format!("{alias} is not a module this file imports"), Some(help), near.replace);
     }
 
     // A purpose, by its name in this file or as `module.name`.
@@ -983,12 +989,7 @@ impl Resolver<'_> {
                 name.to_string()
             }
             (None, _) => {
-                self.linker.err(
-                    span,
-                    format!("{alias} is not a module this file imports"),
-                    Some(format!("import {alias}")),
-                    Vec::new(),
-                );
+                self.no_module(alias, &for_key(&name[dot + 1..]), span);
                 name.to_string()
             }
         }
@@ -1425,13 +1426,15 @@ impl Resolver<'_> {
             StmtKind::After(after) => {
                 // A write to a database names a parameter of the effect, which is named as the secret it asks for; one that
                 // the effect does not ask for is said with every other use of it.
-                let conn = after.name.strip_suffix(".exec").filter(|_| after.exec.is_none());
-                if let Some(conn) = conn.filter(|conn| self.names.get(conn).is_some_and(|decl| decl.kind == "secret")) {
-                    after.exec = Some(conn.to_string());
+                let said = after.name.split_once('.').map(|(conn, method)| (conn.to_string(), method.to_string()));
+                if let Some((conn, _)) = &said
+                    && self.names.get(conn).is_some_and(|decl| decl.kind == "secret")
+                {
+                    after.exec = Some(conn.clone());
                 }
-                if let Some(conn) = &mut after.exec {
+                if let (Some(conn), Some((_, method))) = (&mut after.exec, said) {
                     *conn = self.plain(&conn.clone(), &span);
-                    after.name = format!("{conn}.exec");
+                    after.name = format!("{conn}.{method}");
                 } else {
                     after.name = self.reference(&after.name.clone(), &span);
                 }

@@ -2574,13 +2574,32 @@ impl<'a> Checker<'a> {
 
     // A write to a database: a connection, a statement that is a literal, and parameters a database takes.
     fn exec(&mut self, after: &'a ast::After, conn: &str, span: &Span, scope: &mut Scope) {
-        let secret = self.prog.secret(conn);
-        if !secret.is_some_and(|secret| is_database(secret.source)) {
+        let source = self.prog.secret(conn).map(|secret| secret.source);
+        if !source.is_some_and(is_database) {
+            // A model and a service are asked by an effect, which `after` runs once the call commits.
+            let (said, help) = match source {
+                Some(Source::Env) | None => (
+                    format!("{conn} is a secret, and only a connection to a database is written"),
+                    format!("secret {conn} = postgres(env(\"...\"))"),
+                ),
+                _ => (
+                    format!("after runs an effect or writes to a database, and {conn} is neither"),
+                    format!("after 0.ms send(id) key id, with effect send(id: Id, {conn}: secret), which asks {conn}"),
+                ),
+            };
+            self.err(span, said, Some(help));
+            for arg in &after.args {
+                self.expr(arg, scope);
+            }
+            return;
+        }
+        if after.name != format!("{conn}.exec") {
             self.err(
                 span,
-                format!("{conn} is a secret, and only a connection to a database is written"),
-                Some(format!("secret {conn} = postgres(env(\"...\"))")),
+                format!("a call writes to {conn} with exec once it commits, and not with {}", after.name),
+                Some(format!("after 0.ms {conn}.exec(\"insert into t (a) values ($1)\", a) key a else failed(a)")),
             );
+            return;
         }
         let Some((sql, params)) = after.args.split_first().filter(|(sql, _)| matches!(sql.kind, ExprKind::Text(_)))
         else {

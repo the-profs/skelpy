@@ -156,7 +156,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     ("two-rows", r"^effect \S+ touches ", None),
     ("must-lock", r"^effect \S+ must lock ", None),
-    ("crossing", r"^a crossing (key|names)|^then follows a message|names a key, so it is done once", None),
+    (
+        "crossing",
+        r"^a crossing (key|names)|^then follows a message|names a key, so it is done once|^after runs an effect or writes to a database, and |^a call writes to \S+ with exec once it commits, ",
+        None,
+    ),
     (
         "screen-reads-collection",
         r"a collection, and a screen reads its rows through a flow| reads the rows of \S+, which a window is not sent$|^for over \S+ needs a flow$",
@@ -192,7 +196,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "unknown-name",
-        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag | is not in scope for this flow$| is not a local or (a presence|an own value) of (any )?screen|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
+        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag | is not in scope for this flow$| is not a local or (a presence|an own value) of (any )?screen|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, | is not a module this file imports$",
         None,
     ),
     (
@@ -351,6 +355,9 @@ mod tests {
             ("Nest comes back to itself with List[T] as T, longer each time", "any-kind"),
             ("(Int, Text) has no 2", "no-field"),
             ("(Int, Text) has no methods", "unknown-name"),
+            ("shp is not a module this file imports", "unknown-name"),
+            ("after runs an effect or writes to a database, and bank is neither", "crossing"),
+            ("a call writes to shop with exec once it commits, and not with shop.query", "crossing"),
             ("Time has parse, and not new", "unknown-name"),
             ("Date is a kind, and is not a value", "unknown-name"),
             ("unknown duration minutes", "unknown-name"),

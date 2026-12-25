@@ -1,7 +1,7 @@
 //! What a message carries to another effect, and the crossings: a message taken once by its key, with what runs if
 //! the other side refuses it.
 
-use super::expr::makes_id;
+use super::expr::{is_database, makes_id};
 use super::program::Program;
 use super::types::{Ty, TyKind};
 use super::walk::{any_stmt, children, each_stmt, inner_blocks, values_of};
@@ -99,7 +99,9 @@ pub fn check_crossings(effect: &ast::Effect, prog: &Program) -> Result<()> {
                         format!("after 0.ms {}(...) key k then {1}(...) else {1}_refused(...)", after.name, then.name),
                     );
                 }
+                // What is no database is told as that, with its kind.
                 if let Some(conn) = &after.exec
+                    && prog.secret(conn).is_some_and(|secret| is_database(secret.source))
                     && after.key.is_none()
                 {
                     return fail_help(

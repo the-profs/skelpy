@@ -828,7 +828,7 @@ struct Parser {
     item_col: u32,
     // How many expressions and blocks are being parsed inside one another.
     nest: u32,
-    // The secret parameters of the effect being read: `shop.exec` is a write to a database only when `shop` is one.
+    // The secret parameters of the effect being read: `shop.exec` is sent to a connection only when `shop` is one.
     secret_params: HashSet<String>,
     // Whether a `Name {` here is the block that follows a condition, and not a record.
     no_record: bool,
@@ -3179,12 +3179,8 @@ impl Parser {
                 let args = self.args()?;
                 // `in org`: the organisation the message runs in, said by an effect across them.
                 let in_ = self.organisation()?;
-                let exec = name
-                    .split_once('.')
-                    .filter(|(conn, method)| {
-                        !conn.is_empty() && *method == "exec" && self.secret_params.contains(*conn)
-                    })
-                    .map(|(conn, _)| conn.to_string());
+                let conn = name.split_once('.').map(|(conn, _)| conn);
+                let exec = conn.filter(|conn| self.secret_params.contains(*conn)).map(str::to_string);
                 let key = if self.is_word("key") {
                     self.i += 1;
                     Some(self.expr()?)

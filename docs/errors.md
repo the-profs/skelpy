@@ -1173,7 +1173,7 @@ effect recount() locks seats {
 
 ## crossing
 
-A message to another effect, `after ... key k else undo(k)`, is sent once, by its key, and says what runs if it is refused, or `else nothing` when there is nothing to do then. The key is a literal, `caller`, a parameter, or a fresh `Id` from `let k = Id.new()`. `then` follows a message that is taken, so it needs the key too.
+A message to another effect, `after ... key k else undo(k)`, is sent once, by its key, and says what runs if it is refused, or `else nothing` when there is nothing to do then. The key is a literal, `caller`, a parameter, or a fresh `Id` from `let k = Id.new()`. `then` follows a message that is taken, so it needs the key too. What is sent so is a call of an effect, or a write to a database, `shop.exec("insert ...", a)`: a model or a service is asked by an effect that takes its secret, and the message runs that effect.
 
 ```sky wrong
 shared n = 0
