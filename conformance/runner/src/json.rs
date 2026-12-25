@@ -2,7 +2,7 @@
 //! value in every text that names it. Objects have the same keys, in any order; lists the same items, in the same
 //! order.
 
-use crate::pattern::{self, Pattern};
+use crate::pattern::{self, Pattern, Place};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -13,12 +13,12 @@ pub fn difference(expected: &Value, got: &Value) -> Option<String> {
 
 /// The JSON a command gave, as a case compares it: each of its texts normalized as a text is (`pattern::normalize`),
 /// after it is read, so the folder the case runs in is `{{dir}}` in it however JSON escapes it.
-pub fn normalized(value: Value, dirs: &[String]) -> Value {
+pub fn normalized(value: Value, place: &Place) -> Value {
     match value {
-        Value::String(text) => Value::String(pattern::normalize(&text, dirs)),
-        Value::Array(items) => Value::Array(items.into_iter().map(|item| normalized(item, dirs)).collect()),
+        Value::String(text) => Value::String(pattern::normalize(&text, place)),
+        Value::Array(items) => Value::Array(items.into_iter().map(|item| normalized(item, place)).collect()),
         Value::Object(fields) => {
-            Value::Object(fields.into_iter().map(|(key, item)| (key, normalized(item, dirs))).collect())
+            Value::Object(fields.into_iter().map(|(key, item)| (key, normalized(item, place))).collect())
         }
         other => other,
     }
@@ -85,9 +85,9 @@ mod tests {
 
     #[test]
     fn the_folder_is_dir_in_a_text_of_json() {
-        let dirs = [r"C:\t\case".to_string()];
+        let place = Place { dirs: vec![r"C:\t\case".to_string()], inside: Vec::new() };
         let got: Value = serde_json::from_str(r#"{"file":"C:\\t\\case\\app.sky"}"#).unwrap();
-        assert_eq!(difference(&json!({"file": "{{dir}}/app.sky"}), &normalized(got, &dirs)), None);
+        assert_eq!(difference(&json!({"file": "{{dir}}/app.sky"}), &normalized(got, &place)), None);
     }
 
     #[test]

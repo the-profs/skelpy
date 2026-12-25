@@ -103,15 +103,30 @@ impl Pattern {
     }
 }
 
-/// A text as a case compares it: its lines end in `\n` on every system, and the folder the case runs in is `{{dir}}`,
-/// under each name the system gives it (`dirs`: as made, and as the system resolves it, `/private/var` on macOS for
-/// `/var`), with a path under it written with `/`, as on Windows it is written with `\`.
-pub fn normalize(text: &str, dirs: &[String]) -> String {
+/// Where a case runs, as what a command says names it.
+#[derive(Debug, Default)]
+pub struct Place {
+    /// The names the system gives the folder of the case: as made, and as the system resolves it, `/private/var` on
+    /// macOS for `/var`.
+    pub dirs: Vec<String>,
+    /// What the folders in it hold, each as the system writes the way to it from the folder of the case, where it does
+    /// not write it with `/`: `app.sky.log\before` on Windows.
+    pub inside: Vec<String>,
+}
+
+/// A text as a case compares it: its lines end in `\n` on every system, the folder the case runs in is `{{dir}}`,
+/// under each of its names, and a path under it, or from it to what is in it, is written with `/`, as on Windows it is
+/// written with `\`.
+pub fn normalize(text: &str, place: &Place) -> String {
     let mut text = text.replace("\r\n", "\n");
+    for way in &place.inside {
+        let written = way.replace('\\', "/");
+        text = text.replace(way, &written).replace(&way.replace('\\', "\\\\"), &written);
+    }
     // The longest first, so `/private/var/x` is not seen as `/private` and `/var/x`.
     let mut names: Vec<String> =
         // As JSON writes it, too, where each `\\` of a Windows path is two.
-        dirs.iter().flat_map(|dir| [dir.clone(), dir.replace('\\', "/"), dir.replace('\\', "\\\\")]).filter(|dir| !dir.is_empty()).collect();
+        place.dirs.iter().flat_map(|dir| [dir.clone(), dir.replace('\\', "/"), dir.replace('\\', "\\\\")]).filter(|dir| !dir.is_empty()).collect();
     names.sort_by_key(|name| std::cmp::Reverse(name.len()));
     for name in &names {
         text = text.replace(name, DIR);
@@ -163,6 +178,10 @@ fn shown(line: &str) -> String {
 mod tests {
     use super::*;
 
+    fn at(dirs: &[&str]) -> Place {
+        Place { dirs: dirs.iter().map(ToString::to_string).collect(), inside: Vec::new() }
+    }
+
     #[test]
     fn a_text_without_placeholders_is_itself() {
         let pattern = Pattern::new("ok (1 effect)\n").unwrap();
@@ -192,23 +211,29 @@ mod tests {
     #[test]
     fn any_spans_lines_and_dir_is_the_case_folder() {
         let pattern = Pattern::new("first\n{{any}}\nlast {{dir}}/app.sky").unwrap();
-        let got = normalize("first\r\na\r\nb\r\nlast C:\\tmp\\case\\app.sky", &["C:\\tmp\\case".to_string()]);
+        let got = normalize("first\r\na\r\nb\r\nlast C:\\tmp\\case\\app.sky", &at(&["C:\\tmp\\case"]));
         assert!(pattern.matches(&got));
     }
 
     #[test]
     fn dir_is_the_case_folder_as_json_writes_it() {
-        let dirs = [r"C:\t\case".to_string()];
         assert_eq!(
-            normalize(r#"{"text":"C:\\t\\case is the folder"}"#, &dirs),
+            normalize(r#"{"text":"C:\\t\\case is the folder"}"#, &at(&[r"C:\t\case"])),
             format!("{{\"text\":\"{DIR} is the folder\"}}")
         );
     }
 
     #[test]
     fn dir_is_the_case_folder_under_each_of_its_names() {
-        let dirs = ["/var/t/case".to_string(), "/private/var/t/case".to_string()];
-        assert_eq!(normalize("/private/var/t/case/a and /var/t/case/b", &dirs), format!("{DIR}/a and {DIR}/b"));
+        let place = at(&["/var/t/case", "/private/var/t/case"]);
+        assert_eq!(normalize("/private/var/t/case/a and /var/t/case/b", &place), format!("{DIR}/a and {DIR}/b"));
+    }
+
+    #[test]
+    fn a_path_from_the_case_folder_is_written_with_slashes() {
+        let place = Place { dirs: Vec::new(), inside: vec![r"app.sky.log\before".to_string()] };
+        assert_eq!(normalize(r"kept in app.sky.log\before, which", &place), "kept in app.sky.log/before, which");
+        assert_eq!(normalize(r#"{"log":"app.sky.log\\before\n"}"#, &place), r#"{"log":"app.sky.log/before\n"}"#);
     }
 
     #[test]

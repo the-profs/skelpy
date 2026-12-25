@@ -31,6 +31,7 @@ mod value;
 mod window;
 
 use case::{Case, Step};
+use pattern::Place;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -337,13 +338,12 @@ fn run_step(
 ) -> Result<String, String> {
     let limit = Duration::from_secs(step.timeout.unwrap_or(60));
     let at = step.cwd.as_ref().map_or_else(|| dir.to_path_buf(), |cwd| dir.join(cwd));
-    let dirs = names_of(dir);
     let env: std::collections::BTreeMap<String, String> =
         step.env.iter().map(|(name, value)| (name.clone(), held.filled(value))).collect();
     if let Some(args) = &step.serve {
         let args: Vec<String> = args.iter().map(|arg| held.filled(arg)).collect();
         let started = run::serve(command, &args, &env, &at, limit)?;
-        let said = pattern::normalize(&started.said, &dirs);
+        let said = pattern::normalize(&started.said, &place_of(dir));
         text("stdout", step.stdout.as_deref().unwrap_or("{{any}}"), &said)?;
         held.servers.insert(step.server.clone().unwrap_or_else(|| MAIN.to_string()), started);
         return Ok(said);
@@ -368,7 +368,7 @@ fn run_step(
         return Ok(String::new());
     }
     if step.http.is_some() {
-        return http_step(step, held, &dirs);
+        return http_step(step, held, &place_of(dir));
     }
     if let Some(log) = &step.log {
         let read = log::read(&dir.join(log)).map_err(|why| format!("the log {log} does not read: {why}"))?;
@@ -384,10 +384,11 @@ fn run_step(
     let args: Vec<String> = step.run.as_deref().unwrap_or_default().iter().map(|arg| held.filled(arg)).collect();
     let stdin = step.stdin.as_ref().map(|text| held.filled(text));
     let out = run::run(command, &args, &env, &at, stdin.as_deref(), limit)?;
-    let stdout = pattern::normalize(&out.stdout, &dirs);
-    let stderr = pattern::normalize(&out.stderr, &dirs);
+    let place = place_of(dir);
+    let stdout = pattern::normalize(&out.stdout, &place);
+    let stderr = pattern::normalize(&out.stderr, &place);
     if let Some(given) = given {
-        return write_given(step, dir, &dirs, &out, &stdout, &stderr, given);
+        return write_given(step, dir, &place, &out, &stdout, &stderr, given);
     }
     if out.code != Some(step.exit) {
         let got = out.code.map_or_else(|| "a stop by a signal".to_string(), |code| code.to_string());
@@ -401,7 +402,7 @@ fn run_step(
                     serde_json::from_str(expected).map_err(|err| format!("stdout_json of the case: {err}"))?;
                 let got: serde_json::Value =
                     serde_json::from_str(&out.stdout).map_err(|err| format!("stdout is not JSON ({err})"))?;
-                if let Some(why) = json::difference(&want, &json::normalized(got, &dirs)) {
+                if let Some(why) = json::difference(&want, &json::normalized(got, &place)) {
                     return Err(format!("stdout: {why}"));
                 }
             }
@@ -413,7 +414,7 @@ fn run_step(
     for (name, expected) in &step.files {
         let path = dir.join(name);
         let got = std::fs::read_to_string(&path).map_err(|err| format!("file {name}: {err}"))?;
-        text(&format!("file {name}"), expected, &pattern::normalize(&got, &dirs))?;
+        text(&format!("file {name}"), expected, &pattern::normalize(&got, &place))?;
     }
     if let Some(name) = step.absent.iter().find(|name| dir.join(name).exists()) {
         return Err(format!("file {name} is there, and the case says it is not"));
@@ -425,7 +426,7 @@ fn run_step(
 fn write_given(
     step: &Step,
     dir: &Path,
-    dirs: &[String],
+    place: &Place,
     out: &run::Output,
     stdout: &str,
     stderr: &str,
@@ -439,7 +440,7 @@ fn write_given(
         let want: Result<serde_json::Value, _> = serde_json::from_str(expected);
         let got: Result<serde_json::Value, _> = serde_json::from_str(&out.stdout);
         let same = match (want, got) {
-            (Ok(want), Ok(got)) => json::difference(&want, &json::normalized(got, dirs)).is_none(),
+            (Ok(want), Ok(got)) => json::difference(&want, &json::normalized(got, place)).is_none(),
             _ => false,
         };
         if !same {
@@ -453,7 +454,7 @@ fn write_given(
     }
     for (name, expected) in &step.files {
         let got = std::fs::read_to_string(dir.join(name)).map_err(|err| format!("file {name}: {err}"))?;
-        let got = pattern::normalize(&got, dirs);
+        let got = pattern::normalize(&got, place);
         if text(name, expected, &got).is_err() {
             given.files.push((name.clone(), got));
         }
@@ -521,7 +522,7 @@ fn answer(open: &mut window::Window, sent: &[u8]) -> Result<(), String> {
 }
 
 // A request to the server, as a window's person or as no one.
-fn http_step(step: &Step, held: &mut Held, dirs: &[String]) -> Result<String, String> {
+fn http_step(step: &Step, held: &mut Held, place: &Place) -> Result<String, String> {
     let Some(request) = &step.http else { return Ok(String::new()) };
     let base = held.base(step)?;
     let path = held.filled(&request.path);
@@ -538,13 +539,13 @@ fn http_step(step: &Step, held: &mut Held, dirs: &[String]) -> Result<String, St
     if let (Some(name), Some(cookie)) = (&request.window, window::cookie_of(&got)) {
         held.cookies.insert(name.clone(), cookie);
     }
-    answered(step, &got, dirs)?;
+    answered(step, &got, place)?;
     Ok(String::from_utf8_lossy(&got.body).into_owned())
 }
 
 // What a server answered, against what the step says of it.
-fn answered(step: &Step, got: &http::Answer, dirs: &[String]) -> Result<(), String> {
-    let body = pattern::normalize(&String::from_utf8_lossy(&got.body), dirs);
+fn answered(step: &Step, got: &http::Answer, place: &Place) -> Result<(), String> {
+    let body = pattern::normalize(&String::from_utf8_lossy(&got.body), place);
     if let Some(status) = step.status
         && status != got.status
     {
@@ -562,18 +563,35 @@ fn answered(step: &Step, got: &http::Answer, dirs: &[String]) -> Result<(), Stri
                 serde_json::from_str(expected).map_err(|err| format!("body_json of the case: {err}"))?;
             let have: serde_json::Value =
                 serde_json::from_slice(&got.body).map_err(|err| format!("the body is not JSON ({err}):\n{body}"))?;
-            json::difference(&want, &json::normalized(have, dirs)).map_or(Ok(()), |why| Err(format!("body: {why}")))
+            json::difference(&want, &json::normalized(have, place)).map_or(Ok(()), |why| Err(format!("body: {why}")))
         }
         (expected, None) => text("body", expected.as_deref().unwrap_or(""), &body),
     }
 }
 
-// The names a command may give the case's folder: as it was made, and as the system resolves it.
-fn names_of(dir: &Path) -> Vec<String> {
+// Where a case runs, as a command may name it once it has run.
+fn place_of(dir: &Path) -> Place {
     let made = dir.to_string_lossy().to_string();
     let resolved = std::fs::canonicalize(dir)
         .map_or_else(|_| made.clone(), |full| full.to_string_lossy().trim_start_matches(r"\\?\").to_string());
-    vec![made, resolved]
+    let mut inside = Vec::new();
+    if std::path::MAIN_SEPARATOR != '/' {
+        ways_in(dir, Path::new(""), &mut inside);
+    }
+    Place { dirs: vec![made, resolved], inside }
+}
+
+// The way from a folder to all that the folders in it hold, each after what it holds itself, whose way starts with its.
+fn ways_in(dir: &Path, way: &Path, out: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir.join(way)).into_iter().flatten().flatten() {
+        let way = way.join(entry.file_name());
+        if entry.path().is_dir() {
+            ways_in(dir, &way, out);
+        }
+        if way.components().count() > 1 {
+            out.push(way.to_string_lossy().into_owned());
+        }
+    }
 }
 
 fn text(what: &str, expected: &str, got: &str) -> Result<(), String> {
