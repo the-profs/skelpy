@@ -12,6 +12,7 @@ pub mod map;
 pub mod ordered;
 pub mod package;
 pub mod plural;
+pub mod sentences;
 pub mod syntax;
 pub mod text;
 pub mod url;

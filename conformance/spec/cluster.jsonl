@@ -244,6 +244,18 @@
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"64b90874e3b09d7aa89fd68d"}
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"4634df37dbb4a9e62c92cfb2"}
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"a0177860bc3cc1a7614dc63f"}
+{"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":2,"seed":1,"broken":null,"steps":45,"trace":"981f6598cd0a5c343e28c85a"}
+{"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":2,"seed":2,"broken":null,"steps":32,"trace":"f18b13ea6cdb9eb4f0434b7d"}
+{"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":2,"seed":3,"broken":null,"steps":30,"trace":"047b4bf5cf95e602272ab6a4"}
+{"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":3,"seed":1,"broken":null,"steps":51,"trace":"1e437d9418a5a71c64be5e76"}
+{"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":3,"seed":2,"broken":null,"steps":45,"trace":"a5fbe739fa00d31412164110"}
+{"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":3,"seed":3,"broken":null,"steps":45,"trace":"4370d9c76e7f4b3d2afa07b3"}
+{"file":"flows/command/let-else/app.sky","test":"what a pure leaves out","nodes":2,"seed":1,"broken":null,"steps":4,"trace":"c2b1100b83bec1ba6124d6d1"}
+{"file":"flows/command/let-else/app.sky","test":"what a pure leaves out","nodes":2,"seed":2,"broken":null,"steps":4,"trace":"1ef621f4e8bbfa6c61f9468a"}
+{"file":"flows/command/let-else/app.sky","test":"what a pure leaves out","nodes":2,"seed":3,"broken":null,"steps":4,"trace":"1ef621f4e8bbfa6c61f9468a"}
+{"file":"flows/command/let-else/app.sky","test":"what a pure leaves out","nodes":3,"seed":1,"broken":null,"steps":8,"trace":"eccafd3cce1bd6afa867c417"}
+{"file":"flows/command/let-else/app.sky","test":"what a pure leaves out","nodes":3,"seed":2,"broken":null,"steps":8,"trace":"d084c536f47cb15e391d137b"}
+{"file":"flows/command/let-else/app.sky","test":"what a pure leaves out","nodes":3,"seed":3,"broken":null,"steps":8,"trace":"fc9b351c45c9770a486785d4"}
 {"file":"flows/command/lines/lines.sky","test":"min and max are what an effect gives on its last line","nodes":2,"seed":1,"broken":null,"steps":15,"trace":"2a0a97967acc301eb586ec1f"}
 {"file":"flows/command/lines/lines.sky","test":"min and max are what an effect gives on its last line","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"6cdd3e81608b15be47418f77"}
 {"file":"flows/command/lines/lines.sky","test":"min and max are what an effect gives on its last line","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"020bc044ec092045f04f348e"}

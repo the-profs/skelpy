@@ -170,7 +170,7 @@ pub fn page_html(prog: &Program, sheets: &[Sheet]) -> String {
         let _ = write!(links, "<link rel=\"stylesheet\" href=\"{href}\">");
     }
     format!(
-        "<!doctype html>{lang}<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title>{preload}\n<style>\n@layer skelpy {{\n  #skelpy-note {{ color: #666; }}\n  body:not(.slow) #skelpy-note {{ display: none; }}\n}}\n</style>\n{links}\n<div id=\"app\"></div><p id=\"skelpy-note\"></p>\n<script src=\"{RUNTIME}\"{zones}></script>"
+        "<!doctype html>{lang}<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title>{preload}\n<style>\n@layer skelpy {{\n  #skelpy-note {{ color: #666; }}\n  body:not(.slow) #skelpy-note {{ display: none; }}\n  #skelpy-says {{ position: fixed; inset: auto 1rem 1rem; z-index: 2147483646; box-sizing: border-box; width: fit-content; max-width: 40rem; margin: 0 auto; padding: 0.75rem 1.25rem; border-radius: 0.5rem; background: #2b1111; color: #ffe9e4; font: 1rem/1.4 system-ui, sans-serif; cursor: pointer; }}\n  #skelpy-says:empty {{ display: none; }}\n}}\n</style>\n{links}\n<div id=\"app\"></div><p id=\"skelpy-note\"></p><p id=\"skelpy-says\" role=\"alert\"></p>\n<script src=\"{RUNTIME}\"{zones}></script>"
     )
 }
 

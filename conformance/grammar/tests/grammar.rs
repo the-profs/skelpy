@@ -39,6 +39,10 @@ static RULES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
             "shape",
             r"^\S+ is written twice in a shape$|^a shape takes a text as it is, and this one has a hole$| takes whatever is there, and asks nothing$|^is asks for a shape, and .+ is a value$",
         ),
+        (
+            "let-else",
+            r"^the lines after this let read what it names, |, and this else is never reached$|^a let with an else is for the lines after it, |, and an else of a let leaves them$",
+        ),
         ("after-question", r"^a value follows a \? on its line$"),
         ("two-minuses", r"^-- goes on with nothing on its line$"),
         ("depth", r" is nested deeper than \d+ levels$"),

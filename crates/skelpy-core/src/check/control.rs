@@ -4,8 +4,8 @@
 
 use super::program::Program;
 use super::types::{Ty, TyKind};
-use crate::syntax::ast::{Attr, El, ModelKind, Part, Ui, UiKind};
-use crate::value::Value;
+use crate::syntax::ast::{Attr, El, Model, ModelKind, Part, Ui, UiKind};
+use crate::value::{Currency, Value};
 
 /// What is wrong with a control, and what to write.
 pub type Wrong = (String, Option<String>);
@@ -23,29 +23,44 @@ fn written(el: &El, name: &str) -> Option<String> {
     attr(el, name).filter(|attr| !attr.bound).and_then(|attr| literal(&attr.parts))
 }
 
-/// The kind a control reads what a person gives it as, when the value `name` it is bound to, of the kind `kept`, is one
-/// it may hold.
-///
-/// # Errors
-///
-/// A value the control cannot hold, or a choice that is no value of its kind; `shown` is `kept` as a program writes it.
-pub fn control_kind(prog: &Program, el: &El, name: &str, kept: &Ty, shown: &str) -> Result<ModelKind, Wrong> {
-    let input = if el.tag == "input" { written(el, "type").unwrap_or_default().to_lowercase() } else { String::new() };
-    let kind = match &kept.kind {
+// The kind a control reads a value of a kind of the language as: none of one no control holds.
+fn read_as(prog: &Program, kept: &Ty) -> Option<ModelKind> {
+    Some(match &kept.kind {
         TyKind::Number(kind) => ModelKind::Of(kind.name()),
         TyKind::Date => ModelKind::Of("Date"),
         TyKind::Duration => ModelKind::Of("Duration"),
         TyKind::Bool => ModelKind::Of("Bool"),
+        TyKind::Id => ModelKind::Of("Id"),
         TyKind::Text | TyKind::Any => ModelKind::Of("Text"),
-        TyKind::Tag(Some(of)) if let Some(found) = prog.enum_of(&of.name).filter(|found| found.plain()) => {
+        TyKind::Money(Some(currency)) => ModelKind::Money(Currency::of(&currency.to_uppercase())?),
+        TyKind::Tag(Some(of)) => {
+            let found = prog.enum_of(&of.name).filter(|found| found.plain())?;
             ModelKind::Tags(found.names().map(str::to_string).collect())
         }
-        _ => {
-            let what = "a control holds a Text, a number, a Date, a Duration, a Bool, or a tag that holds nothing";
-            return Err((format!("{name} is {shown}, and {what}"), None));
-        }
+        TyKind::Opt(held) if !matches!(held.kind, TyKind::Opt(_)) => ModelKind::Maybe(Box::new(read_as(prog, held)?)),
+        _ => return None,
+    })
+}
+
+/// The kind a control reads what a person gives it as, when what it is bound to, of the kind `kept`, is one it may hold.
+///
+/// # Errors
+///
+/// A value the control cannot hold, or a choice that is no value of its kind; `shown` is `kept` as a program writes it.
+pub fn control_kind(prog: &Program, el: &El, model: &Model, kept: &Ty, shown: &str) -> Result<ModelKind, Wrong> {
+    let name = &model.written();
+    let input = if el.tag == "input" { written(el, "type").unwrap_or_default().to_lowercase() } else { String::new() };
+    let Some(kind) = read_as(prog, kept) else {
+        let what = "a control holds a Text, a number, an amount, a Date, a Duration, a Bool, an Id, a tag that holds \
+                    nothing, or an Option of one";
+        // One of a record holds a field of it.
+        let first = if let TyKind::Rec(of) = &kept.kind { prog.record(&of.name) } else { None };
+        let first = first.and_then(|record| record.fields.iter().find(|field| field.personal.is_none()));
+        let help = first.map(|field| format!("a control for each field of it, s-model=\"{name}.{}\"", field.name));
+        return Err((format!("{name} is {shown}, and {what}"), help));
     };
-    let typed = !matches!(kind, ModelKind::Of("Bool") | ModelKind::Tags(_));
+    let one = if let ModelKind::Maybe(held) = &kind { held } else { &kind };
+    let typed = !matches!(one, ModelKind::Of("Bool" | "Id") | ModelKind::Tags(_));
     match (el.tag.as_str(), input.as_str()) {
         ("input", "file") => {
             return Err((
@@ -56,7 +71,11 @@ pub fn control_kind(prog: &Program, el: &El, name: &str, kept: &Ty, shown: &str)
         ("input", "checkbox") if kind != ModelKind::Of("Bool") => {
             return Err((
                 format!("{name} is {shown}, and a checkbox holds a Bool"),
-                Some(format!("local {name} = false, or type=\"radio\" with a value for each choice")),
+                Some(if model.fields.is_empty() {
+                    format!("local {name} = false, or type=\"radio\" with a value for each choice")
+                } else {
+                    "type=\"radio\" with a value for each choice, or a field that is a Bool".into()
+                }),
             ));
         }
         ("input", "checkbox") => {}
@@ -81,12 +100,14 @@ pub fn control_kind(prog: &Program, el: &El, name: &str, kept: &Ty, shown: &str)
             options(&el.children, &mut |value| holds(&kind, value, name, shown))?;
         }
         _ if !typed => {
-            let help = if kind == ModelKind::Of("Bool") {
-                format!("<input type=\"checkbox\" s-model=\"{name}\" />")
-            } else {
-                format!(
-                    "<select s-model=\"{name}\"> with an <option> for each tag, or an input of type=\"radio\" for each"
-                )
+            let help = match one {
+                ModelKind::Of("Bool") if *one == kind => format!("<input type=\"checkbox\" s-model=\"{name}\" />"),
+                ModelKind::Of("Id") => {
+                    format!("<select s-model=\"{name}\"> with an <option :value=\"row.id\"> for each row it may name")
+                }
+                _ => format!(
+                    "<select s-model=\"{name}\"> with an <option> for each choice, or an input of type=\"radio\" for each"
+                ),
             };
             return Err((format!("{name} is {shown}, which is not typed in an <{}>", el.tag), Some(help)));
         }
@@ -100,12 +121,12 @@ fn holds(kind: &ModelKind, value: &str, name: &str, shown: &str) -> Result<(), W
     if value.is_empty() || kind.read(value).is_some() {
         return Ok(());
     }
-    let help = match kind {
+    let help = match if let ModelKind::Maybe(held) = kind { held } else { kind } {
         ModelKind::Tags(tags) => {
             Some(tags.iter().map(|tag| Value::Tag(tag.as_str().into()).show()).collect::<Vec<_>>().join(", "))
         }
         ModelKind::Of("Bool") => Some("true, or false".into()),
-        ModelKind::Of(_) => None,
+        ModelKind::Of(_) | ModelKind::Money(_) | ModelKind::Maybe(_) => None,
     };
     Err((format!("the choice \"{value}\" of {name} is not a {shown}"), help))
 }

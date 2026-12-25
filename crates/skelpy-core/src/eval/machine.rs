@@ -19,6 +19,7 @@ use crate::value::list::List;
 use crate::value::number::{Fixed, Float};
 use crate::value::tree::Cursor;
 use crate::value::{Held, Rec, Shape, Value};
+use crate::wire::rows_name;
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -688,6 +689,13 @@ impl Machine {
                     put!(dst, run.names.value(refusal).cloned().unwrap_or(Value::None));
                 }
                 Op::Offline { dst } => put!(dst, Value::Bool(run.hooks.offline())),
+                Op::Rows { dst, name, first, n } => {
+                    let name = rows_name(&code.strs[name as usize], &self.take_all(at, first, n));
+                    step!(steps_of(name.len()));
+                    // A name no place of the code's says, which a window finds what it holds by.
+                    let rows = run.names.value(Global { at: u32::MAX, name: &name });
+                    put!(dst, rows.cloned().unwrap_or_else(|| Value::List(Vec::new().into())));
+                }
                 Op::Phrase { dst, at: phrase } => {
                     let phrase = &code.phrases[phrase as usize];
                     let (mut out, mut shown) = (String::new(), 0);

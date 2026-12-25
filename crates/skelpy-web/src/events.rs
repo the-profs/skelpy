@@ -3,13 +3,15 @@
 //! what; the window does what the element was drawn to do, with the names it was drawn inside.
 
 use crate::ops;
-use crate::paint::shown;
+use crate::paint::{bound_in, write_controlled};
 use crate::window::Window;
 use skelpy_client::holes::Binding;
 use skelpy_client::session::Session;
+use skelpy_core::sentences::{INVALID, sentence};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::number::Number;
 use skelpy_core::value::{Value, unbase64};
+use skelpy_core::wire::model_kind;
 use std::sync::Arc;
 
 fn text_of<'v>(value: Option<&'v Value>, name: &str) -> &'v str {
@@ -52,6 +54,14 @@ fn widget_value(kind: &str, raw: &Json) -> Option<Value> {
     }
 }
 
+// A record with the field a path names changed, through the records that hold it.
+fn with_field(held: &Value, path: &[Value], value: Value) -> Option<Value> {
+    let Some((Value::Text(field), rest)) = path.split_first() else { return Some(value) };
+    let Value::Rec(rec) = held else { return None };
+    let at = rec.names().iter().position(|name| **name == **field)?;
+    Some(Value::Rec(rec.with_value_at(at, with_field(&rec.values()[at], rest, value)?)))
+}
+
 impl Window {
     /// What a control a person changed holds, kept as the local or own value `s-model` binds it to. One that is not a
     /// value of its kind, or is more than a window keeps, is said by the control, and nothing is kept.
@@ -64,30 +74,30 @@ impl Window {
             return;
         };
         let name = text_of(Some(model), "name").to_string();
-        let value = match text_of(Some(model), "kind") {
-            "Text" => Some(Value::text(typed)),
-            "Tag" => {
-                let tags = list_of(Some(model), "tags");
-                Value::tag_of(
-                    tags.iter().filter_map(|tag| if let Value::Text(tag) = tag { Some(&**tag) } else { None }),
-                    typed,
-                )
-            }
-            kind => Value::typed(kind, typed.trim()),
-        };
+        let typed = model_kind(model).read(typed);
         let own = self.own_of(id, &name);
-        let value = value.filter(|value| own.is_some() || Session::keepable(value));
-        // The input shows what was typed until the value it is bound to is another than this.
-        let held = match &own {
+        let kept = match &own {
             Some(own) => self.owns.get(own),
             None => self.session.env.get(&name),
         };
-        let given = value.as_ref().or(held).map(shown);
+        // The input shows what was typed until the value it is bound to is another than this.
+        let given = typed.as_ref().or(kept.and_then(|kept| bound_in(kept, model))).map(|value| {
+            let mut shown = String::new();
+            write_controlled(&mut shown, value);
+            shown
+        });
+        // The window keeps the value whole, a record with its field changed.
+        let value = typed.and_then(|typed| {
+            let fields = list_of(Some(model), "fields");
+            if fields.is_empty() { Some(typed) } else { with_field(kept?, &fields, typed) }
+        });
+        let value = value.filter(|value| own.is_some() || Session::keepable(value));
         let Some(node) = self.page.nodes.get_mut(&id) else { return };
         node.given = given;
         if node.invalid != value.is_none() {
             node.invalid = value.is_none();
-            self.ops.flag(ops::INVALID, id, value.is_none());
+            let said = if value.is_none() { sentence(INVALID, &self.session.language) } else { "" };
+            self.ops.node(ops::INVALID, id, &[said]);
         }
         if let Some(value) = value {
             self.keep(id, &name, value);
@@ -125,7 +135,7 @@ impl Window {
         if event == "submit"
             && let Some(wrong) = self.page.wrong_in(id)
         {
-            self.ops.node(ops::FOCUS, wrong, &[]);
+            self.ops.node(ops::REPORT, wrong, &[]);
             return handled;
         }
         let Some(node) = self.page.nodes.get(&id) else { return handled };
@@ -156,7 +166,7 @@ impl Window {
             }
             // An input of the form that does not hold its kind stops the call, and has the focus, so it is seen.
             if let Some(wrong) = self.page.wrong_in(form) {
-                self.ops.node(ops::FOCUS, wrong, &[]);
+                self.ops.node(ops::REPORT, wrong, &[]);
                 return handled;
             }
             let sent = self.call(&action, None, &captured, Some(form));
@@ -166,7 +176,7 @@ impl Window {
         // What reads the value of an input that does not hold its kind waits for one, wherever it is: the value the window
         // keeps is the one before.
         if let Some(wrong) = self.wrong_read(id, &action) {
-            self.ops.node(ops::FOCUS, wrong, &[]);
+            self.ops.node(ops::REPORT, wrong, &[]);
             return handled;
         }
         let live = if event == "input" { Some(self.typed_name(id)) } else { None };
@@ -246,7 +256,7 @@ impl Window {
             let Some(node) = self.page.nodes.get_mut(&input) else { continue };
             node.given = None;
             if std::mem::take(&mut node.invalid) {
-                self.ops.flag(ops::INVALID, input, false);
+                self.ops.node(ops::INVALID, input, &[""]);
             }
         }
         self.ops.bare(ops::PAINT);

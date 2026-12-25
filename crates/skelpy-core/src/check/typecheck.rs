@@ -34,10 +34,10 @@ use crate::errors::suggest::{did_you_mean, slip};
 use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    self, Action, Aggregate, Base, El, Expr, ExprKind, FUNCTION, Form, ItemKind, KindParam, ModelKind, Param, Part,
-    Path, Pattern, SType, Source, Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
+    self, Action, Aggregate, Base, El, Expr, ExprKind, FUNCTION, Form, ItemKind, KindParam, Model, ModelKind, Param,
+    Part, Path, Pattern, SType, Source, Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
 };
-use crate::syntax::show::{show_expr, show_kinds, show_param, show_tag, show_type, show_written};
+use crate::syntax::show::{show_expr, show_kinds, show_param, show_tag, show_type, show_written, written_name};
 use crate::text::own_name;
 use crate::value::Value;
 use crate::value::number::{DIGITS, NUMBERS, Number, ROUNDINGS, Width, an};
@@ -485,6 +485,8 @@ struct Checker<'a> {
     stood: Known,
     let_call: Option<u32>,
     screen_name: String,
+    // The rows of each flow, while a screen or a component is checked.
+    flow_rows: HashMap<String, Ty>,
     // The own values of the screen being checked, which its actions set as they set a local.
     owns: Ordered<Ty>,
     // The actions the component being checked alone is given, which it calls by their names.
@@ -571,6 +573,7 @@ impl<'a> Checker<'a> {
             stood: HashMap::new(),
             let_call: None,
             screen_name: String::new(),
+            flow_rows: HashMap::new(),
             owns: Ordered::default(),
             given_actions: HashSet::new(),
             assigns: Vec::new(),
@@ -2137,9 +2140,9 @@ impl<'a> Checker<'a> {
                 self.need(expr, scope, &boolean());
                 self.gives = gives;
             }
-            StmtKind::Cases { of, cases } => {
+            StmtKind::Cases { of, cases, goes_on } => {
                 let t = self.expr(of, scope);
-                if !self.cases(&t, cases, &stmt.span)
+                if !self.cases(&t, cases, &stmt.span, *goes_on)
                     && let ExprKind::Name(name) = &of.kind
                 {
                     // What is wrong with a case is said once, and not again by the condition it is.
@@ -2658,11 +2661,15 @@ impl<'a> Checker<'a> {
             self.ask(arg, &Ty::any());
             self.expr(arg, scope);
         }
+        self.not_as_many(name, takes, args.len(), span);
+        false
+    }
+
+    fn not_as_many(&mut self, name: &str, takes: &[&Param], given: usize, span: &Span) {
         let word = if takes.len() == 1 { "argument" } else { "arguments" };
         let params: Vec<String> = takes.iter().map(|param| show_param(param)).collect();
         let help = format!("{name}({})", params.join(", "));
-        self.err(span, format!("{name} takes {} {word}, found {}", takes.len(), args.len()), Some(help));
-        false
+        self.err(span, format!("{name} takes {} {word}, found {given}", takes.len()), Some(help));
     }
 
     fn call_args(&mut self, name: &str, all: &[Param], args: &'a [Expr], scope: &mut Scope, span: &Span) {
@@ -2901,7 +2908,7 @@ impl<'a> Checker<'a> {
             ExprKind::Match(one) => {
                 let t = self.expr(&one.of, scope);
                 let mut inner = scope.inner();
-                let known = self.cases(&t, &one.cases, &e.span);
+                let known = self.cases(&t, &one.cases, &e.span, false);
                 let held = match (&one.held, &one.of.kind) {
                     (Some(held), _) => Some(held),
                     (None, ExprKind::Name(name)) if !known => Some(name),
@@ -2918,6 +2925,12 @@ impl<'a> Checker<'a> {
                     case = els;
                 }
                 self.expr(&one.body, &mut inner)
+            }
+            ExprKind::Rows { flow: name, args, .. } => {
+                if let Some(flow) = prog.flow(name) {
+                    self.call_args(name, &flow.params, args, scope, &e.span);
+                }
+                self.flow_rows.get(name).cloned().unwrap_or_else(Ty::any)
             }
             ExprKind::Refusal(name) => {
                 if !prog.effects.contains(name) {
@@ -3374,6 +3387,10 @@ impl<'a> Checker<'a> {
             return Ty::of(TyKind::Secret);
         }
         if let Some(flow) = prog.flow(n) {
+            if self.flow_rows.contains_key(n) {
+                self.not_as_many(n, &flow.params.iter().collect::<Vec<_>>(), 0, &e.span);
+                return Ty::list(Ty::any());
+            }
             self.err(
                 &e.span,
                 format!("{n} is a flow, which a screen's template reads"),
@@ -4185,10 +4202,10 @@ impl<'a> Checker<'a> {
     }
 
     // What is wrong with the cases of a `match` over a value of a kind, said. Whether they are its cases.
-    fn cases(&mut self, of: &Ty, cases: &[ast::Case], span: &Span) -> bool {
+    fn cases(&mut self, of: &Ty, cases: &[ast::Case], span: &Span, goes_on: bool) -> bool {
         let fit = cases.iter().all(|case| self.is_shape_of(&case.shape, of));
         if fit {
-            for (at, reason, help) in super::cases::wrong_cases(self.prog, of, cases) {
+            for (at, reason, help) in super::cases::wrong_cases(self.prog, of, cases, goes_on) {
                 self.err(at.as_ref().unwrap_or(span), reason, help);
             }
         }
@@ -4942,11 +4959,14 @@ impl<'a> Checker<'a> {
             self.err(&span, format!("{n} is a secret, and a screen cannot read it"), None);
         }
         self.ui(&screen.ui, &mut scope);
+        self.flow_rows.clear();
     }
 
-    // The rows of each flow, by its name, as a view shows them.
+    // The rows of each flow as a view shows them, which a template reads by its name, and one that takes arguments by a
+    // call.
     fn flows_in(&mut self, scope: &mut Scope) {
         let prog = self.prog;
+        self.flow_rows.clear();
         for name in prog.flows.keys() {
             let flow = prog.flow(name).expect("a flow");
             let marks = self.marks_of(&flow.collection);
@@ -4954,7 +4974,11 @@ impl<'a> Checker<'a> {
                 Some(view) if prog.records.contains(&view.of.name) => self.row_of(view),
                 _ => Ty::any(),
             };
-            scope.set(name, Ty::list(row.with_marks([&marks])).with_marks([&marks]));
+            let rows = Ty::list(row.with_marks([&marks])).with_marks([&marks]);
+            if flow.params.is_empty() {
+                scope.set(name, rows.clone());
+            }
+            self.flow_rows.insert(name.to_string(), rows);
         }
     }
 
@@ -4992,6 +5016,7 @@ impl<'a> Checker<'a> {
                 }
             }
             self.ui(&component.ui, &mut scope);
+            self.flow_rows.clear();
             self.given_actions.clear();
         }
     }
@@ -5058,7 +5083,7 @@ impl<'a> Checker<'a> {
                                 }
                             }
                         }
-                        if let Some(listed) = scope.get(&head.flow)
+                        if let Some(listed) = self.flow_rows.get(&head.flow)
                             && let TyKind::List(of) = &listed.kind
                         {
                             item = of.with_marks([&listed.marks]);
@@ -5170,25 +5195,14 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        if let Some((model, at)) = &el.model {
-            let kept = self
-                .windows
-                .get(&self.screen_name)
-                .and_then(|names| names.get(model))
-                .map(|kept| kept.ty.clone())
-                .or_else(|| self.owns.get(model).cloned());
-            match kept {
-                None => self.err(
-                    at,
-                    format!("{model} is not a local or an own value of screen {}", self.screen_name),
-                    Some("s-model binds an input to one of them".into()),
-                ),
-                Some(kept) => match control_kind(prog, el, model, &kept, &show(&kept)) {
-                    Ok(kind) => {
-                        self.found.model_kind.insert(place_of(el), kind);
-                    }
-                    Err((wrong, help)) => self.err(at, wrong, help),
-                },
+        if let Some(model) = &el.model
+            && let Some(kept) = self.modelled(model)
+        {
+            match control_kind(prog, el, model, &kept, &show(&kept)) {
+                Ok(kind) => {
+                    self.found.model_kind.insert(place_of(el), kind);
+                }
+                Err((wrong, help)) => self.err(&model.span, wrong, help),
             }
         }
         if let Some(scroll) = &el.scroll
@@ -5197,6 +5211,44 @@ impl<'a> Checker<'a> {
             self.err_name(span, format!("unknown flow {scroll}"), scroll, prog.flows.keys());
         }
         self.ui(&el.children, scope);
+    }
+
+    // The kind of what a control is bound to: a value the window keeps, or a field of the record it holds, which is there
+    // to be set, and is no person's, since whose it is only an argument of an effect says.
+    fn modelled(&mut self, model: &Model) -> Option<Ty> {
+        let prog = self.prog;
+        let window = self.windows.get(&self.screen_name);
+        let kept = window.and_then(|names| names.get(&model.name)).map(|kept| kept.ty.clone());
+        let Some(mut held) = kept.or_else(|| self.owns.get(&model.name).cloned()) else {
+            let root = written_name(&model.name);
+            let names = window.into_iter().flat_map(Ordered::keys).chain(self.owns.keys());
+            let names: Vec<String> = names.map(|name| written_name(name).to_string()).collect();
+            let wrong = format!("{root} is not a local or an own value of screen {}", self.screen_name);
+            let near = prog.near(&model.span, root, names.iter().map(String::as_str));
+            let help = near.help.unwrap_or_else(|| "s-model binds an input to one of them".into());
+            self.err_edit(&model.span, wrong, Some(help), near.replace);
+            return None;
+        };
+        let mut path = written_name(&model.name).to_string();
+        for field in &model.fields {
+            let TyKind::Rec(of) = &held.kind else {
+                if !held.is_any() {
+                    let wrong = format!("{path} is {}, and a control is bound to a field of a record", show(&held));
+                    self.err(&model.span, wrong, None);
+                }
+                return None;
+            };
+            let declared = prog.record(&of.name).and_then(|record| record.fields.iter().find(|one| one.name == *field));
+            if declared.is_some_and(|one| one.personal.is_some()) {
+                let wrong = format!("{path}.{field} is a person's, and a control is bound to no field of theirs");
+                let given = format!("local {field}, and an effect that takes it as theirs: personal {field} of caller");
+                self.err(&model.span, wrong, Some(given));
+                return None;
+            }
+            held = self.field_of(&held, field, &model.span);
+            path = format!("{path}.{field}");
+        }
+        Some(held)
     }
 
     fn action(&mut self, action: &'a Action, scope: &mut Scope) {
@@ -5279,18 +5331,18 @@ fn form_resets(ui: &mut [Ui], locals: &[Stmt], form: Option<&mut Vec<(String, Ex
             && el.form
         {
             let mut resets = Vec::new();
-            if let Some((model, _)) = &el.model {
-                reset(&mut resets, model, locals, owns);
+            if let Some(model) = &el.model {
+                reset(&mut resets, &model.name, locals, owns);
             }
             form_resets(&mut el.children, locals, Some(&mut resets), owns);
             el.resets = Some(resets);
             continue;
         }
         if let UiKind::El(el) = &node.kind
-            && let Some((model, _)) = &el.model
+            && let Some(model) = &el.model
             && let Some(resets) = form.as_deref_mut()
         {
-            reset(resets, model, locals, owns);
+            reset(resets, &model.name, locals, owns);
         }
         let inside = match &node.kind {
             UiKind::Given { owns: given, .. } => {
@@ -5432,8 +5484,9 @@ fn mark_inputs(ui: &mut [Ui], notes: &Notes) {
     for node in ui {
         if let UiKind::El(el) = &mut node.kind
             && let Some(kind) = notes.model_kind.get(&place_of(&**el))
+            && let Some(model) = &mut el.model
         {
-            el.model_kind = Some(kind.clone());
+            model.kind = Some(kind.clone());
         }
         for inner in inner_uis_mut(node) {
             mark_inputs(inner, notes);

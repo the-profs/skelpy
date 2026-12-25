@@ -1,0 +1,47 @@
+// A shop that takes jobs: the form of a job is one record, and the customer is chosen among its rows.
+enum Rate { Low, High }
+
+export record Customer {
+  id: Id
+  name: Text
+}
+
+export record Draft {
+  item: Text
+  price: Money[eur]
+  due: Date
+  urgent: Bool
+  rate: Option[Rate]
+}
+
+record Job {
+  id: Id
+  customer: Id
+  item: Text
+  price: Money[eur]
+}
+
+export view Named(Customer) {
+  allow anyone
+  id
+  name
+}
+
+shared customers: List[Customer] = []
+shared jobs: List[Job] = []
+
+export flow known(customers) as Named limit 50 sort name
+
+export effect add_customer(name: Text) {
+  allow caller == operator
+  let id = Id.new()
+  customers[id] <- Customer { id: id, name: name }
+}
+
+export effect open_job(chosen: Option[Id], draft: Draft) {
+  allow anyone
+  let some(customer) = chosen else { reject "choose the customer" }
+  let id = Id.new()
+  jobs[id] <- Job { id: id, customer: customer, item: draft.item, price: draft.price }
+  tell focus "draft.item"
+}

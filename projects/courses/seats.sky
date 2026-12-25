@@ -32,14 +32,11 @@ export effect add_seats(course: Id, n: Int) {
 
 export effect take(course: Id) {
   allow caller == clock
-  if seats[course] is some(found) {
-    if found.left < 1 {
-      reject "no seat left"
-    }
-    seats[course].left <- found.left - 1
-  } else {
-    reject "the course has no seats"
+  let some(found) = seats[course] else { reject "the course has no seats" }
+  if found.left < 1 {
+    reject "no seat left"
   }
+  seats[course].left <- found.left - 1
 }
 
 export effect give_back(course: Id) {

@@ -1,0 +1,3 @@
+enum One { Only(Int) }
+
+pure pd(x: One) -> Int { let Only(a) = x else { return 0 }  a }

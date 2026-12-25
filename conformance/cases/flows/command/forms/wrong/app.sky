@@ -1,0 +1,4 @@
+export enum Rate { Low, High }
+export record Draft { item: Text, rate: Rate, price: Money[eur], maybe: Option[Bool], tags: List[Text], who: Id }
+export record Person { id: Id, personal phone of id: Text }
+export effect save(draft: Draft) { allow anyone }

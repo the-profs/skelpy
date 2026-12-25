@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { lines_of }
+  own typed = ""
+</skelpy>
+
+<template>
+  <main>
+    <p>{sum(["a", "b"]) { name in lines_of(name).length() }}</p>
+  </main>
+</template>

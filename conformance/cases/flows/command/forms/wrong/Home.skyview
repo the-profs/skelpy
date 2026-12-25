@@ -1,0 +1,24 @@
+<skelpy setup screen home>
+  import app { save, Draft, Person, Low }
+  local draft = Draft { item: "", rate: Low, price: 0 eur, maybe: none, tags: [], who: caller }
+  local person = Person { id: caller, phone: "" }
+  local name = ""
+</skelpy>
+
+<template>
+  <main>
+    <input aria-label="a" s-model="draft" />
+    <input aria-label="b" s-model="draft.itm" />
+    <input aria-label="c" s-model="draft.item.length" />
+    <input aria-label="d" s-model="name.first" />
+    <input aria-label="e" s-model="draft.tags" />
+    <input aria-label="f" s-model="draft.rate" />
+    <input aria-label="g" s-model="draft.who" />
+    <input aria-label="h" type="checkbox" s-model="draft.maybe" />
+    <select aria-label="i" s-model="draft.rate"><option>Low</option><option>Middle</option></select>
+    <select aria-label="j" s-model="draft.price"><option>free</option></select>
+    <input aria-label="k" s-model="person.phone" />
+    <input aria-label="l" s-model="drft.item" />
+    <button @click="save(draft)">Save</button>
+  </main>
+</template>

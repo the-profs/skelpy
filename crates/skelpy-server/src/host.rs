@@ -15,6 +15,7 @@ use skelpy_runtime::log::lock::{Handing, Lock};
 use skelpy_runtime::outside::{Answer, Ask, Fault};
 use skelpy_runtime::world::operator::Stamp;
 use skelpy_runtime::world::serve::{Delivered, GateAway, wall_clock};
+use skelpy_runtime::world::window::Visit;
 use skelpy_runtime::world::{Elsewhere, Outcome, Thrown, UpTo, World};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -643,16 +644,25 @@ impl Host {
                     self.world.own_patch(name)?
                 };
                 self.send(name, &sent);
+                if !moved {
+                    self.stays(name);
+                }
                 self.moved_from(name, &from, &place);
             }
             "visit" => {
                 // The browser's back or forward, to an address the window was at: checked as a link is.
                 let (from, place) = (self.world.screen_name(name), self.world.place_of(name));
                 let back = flag(msg, "back");
-                let opened = self.world.visit(name, text(msg, "path"), &texts(msg, "trail"), back)?;
+                let visit = self.world.visit(name, text(msg, "path"), &texts(msg, "trail"), back)?;
                 // Refused, the window stays, and the browser is put back where it was: forward again after a back.
                 let snapshot = self.world.snapshot(name, true)?;
-                self.send(name, &navigated(snapshot, if !opened && back { "restore" } else { "replace" }));
+                self.send(
+                    name,
+                    &navigated(snapshot, if visit != Visit::Opened && back { "restore" } else { "replace" }),
+                );
+                if visit == Visit::Refused {
+                    self.stays(name);
+                }
                 self.moved_from(name, &from, &place);
             }
             "back" => {
@@ -748,7 +758,7 @@ impl Host {
         // The address the window is at, as after a reload or a link: it opens there if it may, and at the first
         // screen if not, and then has nothing on screen to bring up to date.
         let opened = match msg.field("path") {
-            Some(Value::Text(path)) => self.world.visit(name, path, &texts(msg, "trail"), false)?,
+            Some(Value::Text(path)) => self.world.visit(name, path, &texts(msg, "trail"), false)? == Visit::Opened,
             _ => true,
         };
         // What the window had set there, when it opens where it was: it connects again, and its inputs still hold it.
@@ -778,6 +788,9 @@ impl Host {
             with(with(snapshot, "page", Value::text(page.as_str())), "drawn", Value::text(drawn.as_str()))
         };
         self.send(name, &first);
+        if !opened {
+            self.stays(name);
+        }
         if !self.mistake.is_empty() {
             self.send(name, &mistaken(&self.mistake));
         }
@@ -881,8 +894,13 @@ impl Host {
         }
     }
 
+    // The window asked for a page it cannot open, and is told so.
+    fn stays(&mut self, name: &Arc<str>) {
+        self.send(name, &record(vec![("k", Value::text("stays"))]));
+    }
+
     fn answer_live(&mut self, name: &Arc<str>, id: &str) {
-        let answer = record(vec![("k", Value::text("ok")), ("id", Value::text(id)), ("failure", Value::text(""))]);
+        let answer = record(vec![("k", Value::text("ok")), ("id", Value::text(id))]);
         self.send(name, &answer);
     }
 
@@ -909,15 +927,14 @@ impl Host {
             let patch = self.world.own_patch(name)?;
             self.send(name, &patch);
         }
-        let failure = match outcome {
-            Outcome::Failed(said) | Outcome::Rejected(said) => said.as_str(),
-            Outcome::Done(_) | Outcome::Waiting => "",
-        };
-        let answer = record(vec![
-            ("k", Value::text(if outcome.ok() { "ok" } else { "fail" })),
-            ("id", Value::text(id)),
-            ("failure", Value::text(failure)),
-        ]);
+        let mut answer = vec![("k", Value::text(if outcome.ok() { "ok" } else { "fail" })), ("id", Value::text(id))];
+        // What a program says when it refuses is for the person, and what a call fails with is a word the window says.
+        match outcome {
+            Outcome::Failed(failure) => answer.push(("failure", Value::text(failure.as_str()))),
+            Outcome::Rejected(reject) => answer.push(("reject", Value::text(reject.as_str()))),
+            Outcome::Done(_) | Outcome::Waiting => {}
+        }
+        let answer = record(answer);
         // When the turn's commits go as one patch at its end, the window is told of its call after it.
         let telling = self.merging.then_some(self.out.len());
         self.send(name, &answer);

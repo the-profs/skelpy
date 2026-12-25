@@ -615,7 +615,7 @@ A shape says what a value holds, and names it, in a case of a `match`, after `is
 
 - **`some(n) is not a shape of State`.** The value never has that shape. The mistake names the kind the value is of; what an `Option` holds is in its `some`, `some(Paid)`.
 - **`(a, b) takes a tuple of 2, and this is (Int, Int, Int)`.** A shape of a tuple says each place, `_` for one that is not wanted.
-- **`some(n) may not be what is there, and a name is given to what always is`.** A `let`, a `for`, and a function go on with what they name, so theirs is a shape that always holds: a tuple or a record of names. What may not be there is asked for, `if found is some(n) { ... }`.
+- **`some(n) may not be what is there, and a name is given to what always is`.** A `let`, a `for`, and a function go on with what they name, so theirs is a shape that always holds: a tuple or a record of names. What may not be there is asked for, `if found is some(n) { ... }`, or is of a `let` that says what is done when it is not, `let some(n) = found else { ... }` ([let-else](#let-else)).
 - **`(a, _) takes whatever is there, and asks nothing`.** The other way round: an `is` asks, so its shape is one that may not hold.
 - **`is asks for a shape, and 3 is a value`.** One value is compared, `n == 3`. In a shape a value is a part, `pair is (3, _)`.
 - **`what is asks of a record is between parentheses`.** `order is (Order { state: Paid })`, since a brace after an `is` opens the block of an `if`.
@@ -653,6 +653,46 @@ pure dues(orders: List[Order]) -> Int {
     if state is Open { sum = sum + total }
   }
   sum
+}
+```
+
+## let-else
+
+A `let` with an `else` names what may not be there, for the lines after it. When it is not, the lines of its `else` are done, and they leave those lines: with a `reject` in an effect, and with a `return`, a `continue`, or a `break` in a pure ([A shape that may not hold](reference.md#a-shape-that-may-not-hold)).
+
+- **`the lines after this let read what it names, and its else goes on to them`.** On some way through them the lines of the `else` come to their end, where the names would be of nothing. A value for that case is a `match`, or `found.default(0)`.
+- **`n is given what is there, whatever it is, and an else is of a shape that may not be`.** `let n = found` names the `Option` itself. `let some(n) = found else { ... }` names what it holds.
+- **`(a, b) is what is always there, and this else is never reached`,** and `no value is left for this else, as Only(n) takes every one`. Nothing else can be there.
+- **`a let with an else is for the lines after it, and this case is one line`.** A case of a `match` that has more lines writes them between braces.
+- **`a test goes through all of its lines, and an else of a let leaves them`.** A test says what it holds true, `expect found is some(n) and n == 3`.
+
+```sky wrong
+record Row {
+  id: Id
+  left: Int
+}
+
+shared rows: List[Row] = []
+
+effect take(id: Id) {
+  allow anyone
+  let some(row) = rows[id] else { rows[id] <- Row { id: id, left: 10 } }
+  rows[id].left <- row.left - 1
+}
+```
+
+```sky
+record Row {
+  id: Id
+  left: Int
+}
+
+shared rows: List[Row] = []
+
+effect take(id: Id) {
+  allow anyone
+  let some(row) = rows[id] else { reject "there is no such row" }
+  rows[id].left <- row.left - 1
 }
 ```
 
@@ -1573,7 +1613,7 @@ flow by_qty(lines) as LineRow limit 50 sort qty
 
 ## screen-total
 
-A sum, a count, or a mean of a flow on a screen is worked out on the server over every row of the flow that the window may see, and the window receives the one value. So it reads what the flow's view shows of a row, and nothing personal, neither itself nor through a pure or in a row it finds, and besides the row only what the window holds: its parameters, its locals, the shared values, and `caller`. A row of a `for` around it is not one of those, since the server works the total out once for the window.
+A sum, a count, or a mean of a flow on a screen is worked out on the server over every row of the flow that the window may see, and the window receives the one value. So it reads what the flow's view shows of a row, and nothing personal, neither itself nor through a pure or in a row it finds, and besides the row, and in the arguments of the flow, only what the window holds: its parameters, its locals, the shared values, and `caller`. A row of a `for` around it is not one of those, since the server works the total out once for the window.
 
 ```skyview wrong
 <!-- app.sky -->
@@ -1967,7 +2007,7 @@ A window calls it as any effect of a module, `<button @click="orders.place(3)">B
 
 ## view-markup
 
-The template of a `.skyview` is HTML with holes, a few attributes Skelpy reads, and nothing that runs code: no `<script>`, no attribute `on...` or `v-...`, and no address in `href` or `src` whose scheme is not `http`, `https`, or `mailto`. Its markup is well made: each element closed by its own tag, one element at the root, an `s-else` after an `s-if`, and only the events `@click`, `@submit`, `@input`, `@change`, and `@enter`. A view acts by its actions, which the server checks; anything else on the page would act on a person's behalf without them. A control bound by `s-model` gives one value: a radio says which one it stands for, `value="Small"`, and a `<select multiple>` and an input of a file, which give none or many, are not bound.
+The template of a `.skyview` is HTML with holes, a few attributes Skelpy reads, and nothing that runs code: no `<script>`, no attribute `on...` or `v-...`, and no address in `href` or `src` whose scheme is not `http`, `https`, or `mailto`. Its markup is well made: each element closed by its own tag, one element at the root, an `s-else` after an `s-if`, and only the events `@click`, `@submit`, `@input`, `@change`, and `@enter`. A view acts by its actions, which the server checks; anything else on the page would act on a person's behalf without them. A control bound by `s-model` names a `local` or an `own` value, or a field of the record one holds, `s-model="draft.item"`, and nothing worked out. It gives one value: a radio says which one it stands for, `value="Small"`, and a `<select multiple>` and an input of a file, which give none or many, are not bound.
 
 ```skyview wrong
 <skelpy setup screen>
@@ -2094,7 +2134,7 @@ A person who does not use a mouse goes through a page with Tab and presses with 
 
 ## flow-rows
 
-A window holds the rows of a flow, and the server keeps them current, so the server finds the arguments a screen gives a flow itself, and what it keeps for a window has a bound. An argument is what the server has: a parameter of the screen, a `local`, a shared value, or a field of a row the flow is drawn inside, and not an `own` value, which stays on the device. A flow drawn inside others is drawn once for each value those rows give it, so they are the rows of a flow, whose `limit` is the bound, or a list the view writes, and not a list of a row, which may hold any number; and together they are at most 10,000 rows. An `s-scroll` is around the rows of one `s-for`, inside the row whose rows it moves; and the name of a flow that takes arguments does not say, alone, which rows it reads when it is drawn with others.
+A window holds the rows of a flow, and the server keeps them current, so the server finds the arguments a screen gives a flow itself, and what it keeps for a window has a bound. An argument is what the server has: a parameter of the screen, a `local`, a shared value, or a field of a row the flow is drawn inside, and not an `own` value, which stays on the device. A flow drawn inside others is drawn once for each value those rows give it, so they are the rows of a flow, whose `limit` is the bound, or a list the view writes, and not a list of a row, which may hold any number; and together they are at most 10,000 rows. The rows a value reads, `lines_of(order.id).length()`, are held to the same, and their arguments do not read a name that the value itself makes, as the row of a `map`: an `s-for` or an `s-if` around it makes one the server finds too. An `s-scroll` is around the rows of one `s-for`, inside the row whose rows it moves.
 
 ```skyview wrong
 <!-- app.sky -->

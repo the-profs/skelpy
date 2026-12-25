@@ -32,7 +32,9 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
             out.extend(args);
             out.extend(in_.as_deref());
         }
-        ExprKind::Preview { args, .. } | ExprKind::Phrase { args, .. } => out.extend(args),
+        ExprKind::Preview { args, .. } | ExprKind::Phrase { args, .. } | ExprKind::Rows { args, .. } => {
+            out.extend(args);
+        }
         ExprKind::Method { recv, args, in_, .. } => {
             out.push(recv);
             out.extend(args);
@@ -96,7 +98,9 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
             out.extend(args.iter_mut());
             out.extend(in_.as_deref_mut());
         }
-        ExprKind::Preview { args, .. } | ExprKind::Phrase { args, .. } => out.extend(args.iter_mut()),
+        ExprKind::Preview { args, .. } | ExprKind::Phrase { args, .. } | ExprKind::Rows { args, .. } => {
+            out.extend(args.iter_mut());
+        }
         ExprKind::Method { recv, args, in_, .. } => {
             out.push(recv);
             out.extend(args.iter_mut());
@@ -513,7 +517,7 @@ pub fn action_exprs_mut(action: &mut Action) -> Vec<&mut Expr> {
     }
 }
 
-fn part_exprs(parts: &[Part]) -> impl Iterator<Item = &Expr> {
+pub(super) fn part_exprs(parts: &[Part]) -> impl Iterator<Item = &Expr> {
     parts.iter().filter_map(|part| if let Part::Expr(e) = part { Some(e) } else { None })
 }
 

@@ -12,7 +12,7 @@ use super::walk::{
 use crate::errors::suggest::{Slip, slip};
 use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
-    self, Action, Arg, Attr, Expr, ExprKind, Given, Part, Stmt, StmtKind, Ui, UiKind, WidgetOn, WidgetUse,
+    self, Action, Arg, Attr, Expr, ExprKind, Given, Model, Part, Stmt, StmtKind, Ui, UiKind, WidgetOn, WidgetUse,
 };
 use crate::syntax::show::{AGAIN, written_name};
 use crate::text::own_name;
@@ -473,10 +473,10 @@ fn subst_ui(node: &mut Ui, subst: &Subst, made: &Made) {
         own_action(action, subst);
     }
     if let UiKind::El(el) = &mut node.kind
-        && let Some((model, _)) = &mut el.model
-        && let Some(new) = subst.owns.get(model.as_str())
+        && let Some(model) = &mut el.model
+        && let Some(new) = subst.owns.get(model.name.as_str())
     {
-        model.clone_from(new);
+        model.name.clone_from(new);
     }
     for children in inner_uis_mut(node) {
         for child in children {
@@ -522,12 +522,12 @@ pub fn derive(own: &[Stmt], ui: &mut [Ui], made: &Made) -> Result<()> {
             }
         }
         if let UiKind::El(el) = &node.kind
-            && let Some((model, span)) = &el.model
-            && exprs.contains_key(model.as_str())
+            && let Some(Model { name, span, .. }) = &el.model
+            && exprs.contains_key(name.as_str())
         {
             found = fail_help(
                 span,
-                format!("{model} is derived: it is worked out from what it reads, and an input does not hold it"),
+                format!("{name} is derived: it is worked out from what it reads, and an input does not hold it"),
                 "bind the input to a local",
             );
         }

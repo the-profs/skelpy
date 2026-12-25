@@ -11,7 +11,7 @@ use skelpy_core::check::given::Said;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::pure::read_by_pures;
 use skelpy_core::check::told;
-use skelpy_core::check::walk::{free_names, walk_ui};
+use skelpy_core::check::walk::{free_names, walk_expr, walk_ui};
 use skelpy_core::eval::code::Code;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{Global, Hooks, Names, Stop};
@@ -189,6 +189,8 @@ pub(crate) struct TotalCode {
     /// The name the screen reads it by.
     pub(crate) name: Arc<str>,
     pub(crate) flow: usize,
+    /// The arguments of the flow.
+    pub(crate) args: Vec<usize>,
     /// Its expression, over the rows of the flow.
     pub(crate) func: usize,
     /// The names it reads besides the rows, itself and by the pures it calls.
@@ -421,11 +423,23 @@ fn draw_code(
         names.retain(|name| **given != **name);
         needs.extend(inside);
     }
+    let made_at = |name: &str| made.iter().position(|held| *held.name == *name);
     names.retain(|name| {
-        let of = made.iter().position(|held| *held.name == **name);
+        let of = made_at(name);
         needs.extend(of);
         of.is_none()
     });
+    let read = draw.around.iter().filter_map(|one| match one {
+        Around::Rows { .. } => None,
+        Around::Items { source: e, .. } | Around::Found { cond: e, .. } => Some(*e),
+    });
+    for e in draw.args.iter().chain(read) {
+        walk_expr(e, &mut |node| {
+            if let ExprKind::Rows { held, .. } = &node.kind {
+                needs.extend(made_at(held));
+            }
+        });
+    }
     names.extend(by_pures.into_iter().map(str::to_string));
     let same = names.is_empty() && needs.iter().all(|at| made[*at].same) && same_for_all(&flows[flow]);
     DrawCode {
@@ -489,10 +503,18 @@ fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &
     for total in prog.totals.values().filter(|total| total.screen == screen.name) {
         let Some(flow) = flows.iter().position(|flow| *flow.name == *total.flow) else { continue };
         let own = free_names(&total.expr, &BTreeSet::new()).into_iter().filter(|name| *name != total.flow);
+        let args: &[Expr] = match &total.expr.kind {
+            ExprKind::Map { list, .. } => match &list.kind {
+                ExprKind::Rows { args, .. } => args,
+                _ => &[],
+            },
+            _ => &[],
+        };
         let by_pures = read_by_pures(prog, &total.expr).into_iter().map(str::to_string);
         out.totals.push(TotalCode {
             name: total.name.as_str().into(),
             flow,
+            args: args.iter().map(|arg| code.add(arg, &[])).collect(),
             func: code.add(&total.expr, &[]),
             reads: own.chain(by_pures).collect(),
         });
@@ -970,7 +992,12 @@ pub(crate) fn total(
     let (prog, c) = (r.prog, r.c);
     let flow = &c.window.flows[total.flow];
     let view = prog.view(&flow.decl.view);
-    let found = if none { Vec::new() } else { rows_of(r, flow, env, over)? };
+    let mut given: Vec<(Arc<str>, Value)> = Vec::with_capacity(total.args.len() + over.len());
+    for (param, arg) in flow.decl.params.iter().zip(&total.args) {
+        given.push((param.name.as_str().into(), r.run(*arg, Vec::new(), &Scope { c, env, over })?));
+    }
+    given.extend_from_slice(over);
+    let found = if none { Vec::new() } else { rows_of(r, flow, env, &given)? };
     // The checker held the total to fields the view shows, so a row is read as it is, unless the view reads a field
     // from a replica, which only the view's row holds.
     let rows: Vec<Value> = if view.is_some_and(|view| !view.lookups.is_empty()) {

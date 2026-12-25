@@ -136,6 +136,8 @@ What a view-model handles by hand elsewhere, a frontend's loading, error, and st
 
 So `<button :disabled="pending book">`, `<p s-if="refusal book is some(why)" role="alert">{why}</p>`, and `<div s-if="offline" class="banner">` are a view's whole handling of them. They are the window's own, and no effect reads them.
 
+A button whose call is refused and does nothing that a person can see is the worst answer a page gives, and the easiest to write: nothing is missing from the view until someone is refused. So a refusal that the page on the screen does not read is said by the window, at the foot of the page, as an alert a screen reader reads; one it reads is said there alone. The words a call fails with, `busy` or `forbidden`, are for a test and a log: a person is told a sentence, in the language of the page, which the client has for seven languages. What a program refuses with is its own text, in its own words.
+
 ## The surface of a screen
 
 The contract of a screen is computed, and printed so a person, an auditor, or an agent can read it ([roadmap](../roadmap.md) 4.3). `skelpy surface Home` lists each name the screen reads and where it lives: on the server only, in the window (`local`), on the device only (`own`), kept current (a flow), personal and whose, a copy that may be old, a text of a language; and each effect it may call, with what that effect changes. `skelpy why Home b.name` says through which view, `allow`, and flow a value reaches the screen. Under `skelpy dev` a patch carries its cause, the effect, its caller, and what changed, so the page can say why it changed.
@@ -200,7 +202,7 @@ It is HTML, with holes, a few attributes that Skelpy reads, and nothing that run
 | `@click`, `@submit`, `@input`, `@change`, `@enter` | An action when that happens: an effect called, `go`, `back`, or `=` on a `local` or `own` |
 | `s-if`, `s-else-if`, `s-else` | The element is there only when its condition holds |
 | `s-for="b in tonight key b.id"` | One element for each row of a flow, also of one given arguments, which may read a row it is drawn inside, or for each item of a list the window has: a field of a row, `b.tags`, a `local`, or what a map or a set gives, `prices.entries()`. A flow's rows need a key |
-| `s-model="name"` | An input, a textarea, or a select bound to a `local` or `own`. A number, a `Date`, or a `Duration` is read with the check of its kind, on the device and on the server; a checkbox holds a `Bool`, and a radio or a select one of the values it is given, a tag of an enum among them |
+| `s-model="name"`, `s-model="draft.item"` | An input, a textarea, or a select bound to a `local` or `own`, or to a field of the record one holds. A number, an amount, a `Date`, or a `Duration` is read with the check of its kind, on the device and on the server; a checkbox holds a `Bool`, and a radio or a select one of the values it is given, a tag of an enum or the `Id` of a row among them; empty is `none` for an `Option` |
 | `<title>` | The name of the page, wherever in the template it stands; without one, the text of the first `<h1>` |
 | `s-live="300.ms"` | An input's `@input` waits until typing stops that long |
 | `s-scroll="tonight"` | The element is the window of that flow: the wheel, a drag, and the keyboard move it, and the server sends the rows of the window |

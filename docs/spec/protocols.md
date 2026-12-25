@@ -129,7 +129,9 @@ A value of `keeps` is the window's, and changes there: the server is told it as 
 | --- | --- | --- |
 | `snap` | as below | The screen whole |
 | `patch` | as below | What changed |
-| `ok`, `fail` | `id`, `failure` | How the call of that `id` ended, and why it failed or was refused |
+| `ok` | `id` | The call of that `id` was done |
+| `fail` | `id`, `reject` or `failure` | It was not: what the program said when it refused it, which is for the person, or the word it failed with, one of `forbidden`, `busy`, `quota`, `unavailable`, and `too_few`, for which the window has a sentence |
+| `stays` | | The page it asked for, by a `go`, a `visit`, or the `path` of its `hello`, is not open to this person, and the window is where it was, or at the first screen |
 | `tell` | `op`, `arg`, `args` | A gesture an effect told the window: `focus`, `scroll`, `go`, `back`, or `download` |
 | `reload` | | Its page is of another version: it loads the page again, keeping what was typed |
 | `again` | | Under `skelpy dev`, the program was swapped: it says `hello` again, as on a new socket, and what it sent before is not read |
@@ -141,7 +143,7 @@ the window said, when it did since the frame before; under `skelpy dev`, `bytes`
 effect made it; `scrolls`, where the rows start of each flow the window moved, and `starts`, of a flow `from end` it did not,
 which a `patch` says of those the window was sent rows of since its `hello`, any other starting where it did;
 `own`, of each `presence` that reads true since another window's is, what this one holds; `open`, the effects whose messages this person sent are not all delivered yet; `forgotten`, whether
-its person is; and `texts`, the texts of its language, with `language`, its tag, when they are new to it: each `t:<set>:<key>` a list of texts and of the places of arguments, or, of a text counted by one, `{by, language, forms}`, the place of the argument, the language whose rule chooses the form, and the list of each form. A `snap` adds `path`, the window's
+its person is; and `texts`, the texts of its language, with `language`, its tag, when they are new to it: each `t:<set>:<key>` a list of texts and of the places of arguments, or, of a text counted by one, `{by, language, forms}`, the place of the argument, the language whose rule chooses the form, and the list of each form. A `snap` of a program without texts says the `language` of its `sky.json`, when that says one. A `snap` adds `path`, the window's
 address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads, when it reads any; `keeps`, the names of its `local`s and `presence`s; `tells`, those of them the server reads, each `presence` and each `local` that the arguments of a flow, a total, the language of the texts, or `back` read; when the window is where it was, `env` leaves out the others of `keeps`, which stay as the window holds them, but for one the program set since; `ui`, the screen's nodes; `pures`, the pures
 the screen runs; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
 `skelpy dev`, the effect and who called it, with each value before and after. Of a flow, `changed` says the rows whole
@@ -182,7 +184,7 @@ drops or places a row or an entry that is not there, takes none of it: it asks f
 | `text` | `parts`: each `{k: "lit", s}` or `{k: "expr", e}` |
 | `if` | `cond`, `then`, `else` |
 | `for` | `item`, `flow`, `by`, `args`, `key`, `source`, `children`: `flow` is the name the rows are held by, and `by`, when it is there, the arguments whose values come after it |
-| `el` | `tag`, `attrs` (each `{name, parts, bound}`), `on` (each `{event, action, when}`), `model` (`{name, kind, tags}`, or none, `kind` being `Text`, the name of a kind of number, `Date`, `Duration`, or `Bool`, by which the window reads what is typed or ticked, or `Tag`, one of `tags`), `scroll` and `scroll_by`, as `flow` and `by` of a `for`, `form`, `live`, `resets` (each `{name, init}`), `children` |
+| `el` | `tag`, `attrs` (each `{name, parts, bound}`), `on` (each `{event, action, when}`), `model` (`{name, fields, kind, maybe, tags, cur}`, or none: `fields` the field it is bound to, and the one of the record that holds, when it is not the value itself; `kind` being `Text`, the name of a kind of number, `Date`, `Duration`, `Bool`, or `Id`, by which the window reads what is typed or ticked, `Money`, an amount of `cur`, or `Tag`, one of `tags`; and `maybe` when it is an `Option` of that, none when the control is empty), `scroll` and `scroll_by`, as `flow` and `by` of a `for`, `form`, `live`, `resets` (each `{name, init}`), `children` |
 | `given` | `owns` (each `{name, init}`), `children`: a component's own values, which the window keeps for it |
 | `widget` | `name`, `address`, `props` (each `{name, expr}`), `on` (each `{event, params, action}`), `attrs` |
 
@@ -215,6 +217,7 @@ a record whose `k` is its kind, as the parser reads it:
 | `fold` | `list`, `init`, `acc`, `item`, `body` |
 | `map` | `list`, `item`, `body`, `agg`, `init`, `by`, `where` |
 | `call` | `name`, `args` |
+| `rows` | `name`, `by`: the rows of a flow drawn for each value of `by`, which the window holds by a name of its own for each |
 | `method` | `recv`, `name`, `args` |
 | `if` | `cond`, `then`, `else` |
 | `match` | `of`, what is matched; `held`, the name it has in `body`, or none when it is a name itself; `body`, its cases, each an `if` in the `else` of the one before |

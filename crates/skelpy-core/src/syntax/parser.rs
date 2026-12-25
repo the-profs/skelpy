@@ -11,9 +11,11 @@ use super::ast::{
 use super::ast::{FUNCTION, NO_NAME, SELF, Signature, TUPLE};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read_source};
 use super::show::{held_name, is_held, quoted, show_asked_shape, show_expr, show_kind, show_shape, show_type};
+use crate::check::lines::never_ends;
 use crate::check::walk::{
     children, children_mut, inner_blocks, inner_blocks_mut, inner_uis_mut, stmt_exprs, stmt_exprs_mut, ui_exprs_mut,
 };
+use crate::check::whose::ends;
 use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
 use crate::text::{own_name, starts_upper};
 use crate::value::Value;
@@ -335,6 +337,24 @@ struct Binder {
     parts: Vec<PartName>,
 }
 
+impl Binder {
+    // The names of a shape that holds of every value of its kind, as `shape.asks()` says; `given` is what a `let` gives
+    // it, which an `else` may follow.
+    fn of(shape: ast::Shape, given: Option<&Expr>) -> Result<Binder> {
+        if let Some(part) = shape.asks() {
+            let help = if let Some(given) = given {
+                format!("let {} = {} else {{ ... }}", show_shape(&shape), show_expr(given))
+            } else {
+                format!("ask for it with a match, or with is: if found is {} {{ ... }}", show_asked_shape(&shape))
+            };
+            let said = format!("{} may not be what is there, and a name is given to what always is", show_shape(part));
+            return fail_help(&part.span, said, help);
+        }
+        let parts = shape.names();
+        Ok(Binder { name: show_shape(&shape), shape: Some(Box::new(shape)), parts })
+    }
+}
+
 // The names of a shape, of `(k, v) in body`, made in the body the places of the whole that they name. No name made inside
 // hides one of them but that of a `let`, which `names.rs` sees to.
 fn unpack(e: &mut Expr, whole: &str, names: &[PartName]) -> Result<()> {
@@ -587,8 +607,47 @@ fn match_apart(span: Span, of: Matched, (cases, read): ReadCases<Vec<Stmt>>, bod
             Some(cond) => vec![stmt(case.span, StmtKind::If { cond, then: case.then, els })],
         };
     }
-    body.push(stmt(span, StmtKind::Cases { of: at, cases }));
+    body.push(stmt(span, StmtKind::Cases { of: at, cases, goes_on: false }));
     body.extend(els);
+}
+
+// A `let` that says what is done when its shape is not what is there, `let some(order) = found else { ... }`. The lines
+// after it, to the end of the block, are those of the case that holds.
+struct Guard {
+    span: Span,
+    of: Expr,
+    shape: ast::Shape,
+    otherwise: Span,
+    els: Vec<Stmt>,
+}
+
+impl Guard {
+    fn over(self, then: Vec<Stmt>, body: &mut Vec<Stmt>) -> Result<()> {
+        let Guard { span, of, shape, otherwise, els } = self;
+        let Matched { of, held, at } = matched(of);
+        if let Some(name) = held {
+            body.push(stmt(span.clone(), StmtKind::Let { name, shape: None, ty: None, expr: of }));
+        }
+        let mut asks = Vec::new();
+        asked(&shape, &at, &mut 0, &mut asks)?;
+        let cond = joined(asks, "and")?.expect("a shape that asks something");
+        let case = |shape: ast::Shape| ast::Case { shape, guarded: false };
+        let cases = vec![case(shape), case(ast::Shape { span: otherwise, kind: ast::ShapeKind::Any })];
+        body.push(stmt(span.clone(), StmtKind::Cases { of: at, cases, goes_on: true }));
+        body.push(stmt(span, StmtKind::If { cond, then, els }));
+        Ok(())
+    }
+}
+
+// The one line of a case, which is no `let` with an `else`: nothing after it would read what it names.
+fn followed(guard: Option<Guard>, line: Vec<Stmt>) -> Result<Vec<Stmt>> {
+    guard.map_or(Ok(line), |guard| {
+        fail_help(
+            &guard.span,
+            "a let with an else is for the lines after it, and this case is one line",
+            "write its lines between braces: Paid -> { ... }",
+        )
+    })
 }
 
 // An `if` as a value.
@@ -2709,14 +2768,23 @@ impl Parser {
         self.enter(|p| {
             p.bracketed(|p| {
                 p.eat_sym("{")?;
-                let mut body = Vec::new();
-                while !p.is_sym("}") {
-                    p.stmt_into(&mut body)?;
-                }
+                let body = p.stmts_to_end()?;
                 p.eat_sym("}")?;
                 Ok(body)
             })
         })
+    }
+
+    // The statements of a block up to its end.
+    fn stmts_to_end(&mut self) -> Result<Vec<Stmt>> {
+        let mut body = Vec::new();
+        while !self.is_sym("}") {
+            if let Some(guard) = self.stmt_into(&mut body)? {
+                let then = self.enter(Parser::stmts_to_end)?;
+                guard.over(then, &mut body)?;
+            }
+        }
+        Ok(body)
     }
 
     // What a call ends a line with, `let id = place(order)?`, is asked of what the call gave: the call is a line of its
@@ -2733,9 +2801,10 @@ impl Parser {
     }
 
     // A statement, or the statements `let (count, name) = pair` is: the whole, and each name of the shape, of its place.
-    fn stmt_into(&mut self, body: &mut Vec<Stmt>) -> Result<()> {
+    // A `let` with an `else` is given back, for the statements after it.
+    fn stmt_into(&mut self, body: &mut Vec<Stmt>) -> Result<Option<Guard>> {
         if self.is_kw("match") {
-            return self.match_into(body);
+            return self.match_into(body).map(|()| None);
         }
         if !(self.is_kw("let") && self.shape_at(1)) {
             let mut one = self.stmt()?;
@@ -2746,17 +2815,85 @@ impl Parser {
                 Parser::from_apart(expr, body);
             }
             body.push(one);
-            return Ok(());
+            return Ok(None);
         }
         let span = self.eat_kw("let")?;
-        let Binder { name, shape, parts } = self.binder()?;
+        let shape = self.shape_named()?;
         self.eat_sym("=")?;
         let mut expr = self.expr()?;
         Parser::call_apart(&mut expr, body);
+        self.let_shape(span, shape, expr, false, body)
+    }
+
+    // The rest of a `let` of a shape: its lines, or what it is with an `else`, for the lines after it.
+    fn let_shape(
+        &mut self,
+        span: Span,
+        shape: ast::Shape,
+        expr: Expr,
+        is_value: bool,
+        body: &mut Vec<Stmt>,
+    ) -> Result<Option<Guard>> {
+        if self.is_kw("else") {
+            return self.guard(span, shape, expr, is_value).map(Some);
+        }
+        let Binder { name, shape, parts } = Binder::of(shape, Some(&expr))?;
         let names = lets(&name, parts);
         body.push(stmt(span, StmtKind::Let { name, shape, ty: None, expr }));
         body.extend(names);
-        Ok(())
+        Ok(None)
+    }
+
+    // The `else` of a `let`, whose lines leave those the `let` is one of: a pure, or a loop in it, when they give a
+    // value, and an effect when they do not.
+    fn guard(&mut self, span: Span, shape: ast::Shape, of: Expr, is_value: bool) -> Result<Guard> {
+        let otherwise = self.eat_kw("else")?;
+        if shape.asks().is_none() {
+            let said = format!("{} is what is always there, and this else is never reached", show_shape(&shape));
+            let help = format!("let {} = {}", show_shape(&shape), show_expr(&of));
+            return fail_help(&otherwise, said, help);
+        }
+        if !is_value && self.lines_of == "a test" {
+            let help = format!("expect {} is {}", show_expr(&of), show_asked_shape(&shape));
+            return fail_help(
+                &otherwise,
+                "a test goes through all of its lines, and an else of a let leaves them",
+                help,
+            );
+        }
+        let (els, leaves, help) = if is_value {
+            let els = self.lines_between(false)?;
+            let leaves = els.last().is_some_and(never_ends);
+            (els, leaves, "end its lines with a return, or in a loop with a continue or a break")
+        } else {
+            let els = self.stmts()?;
+            let leaves = ends(&els);
+            (els, leaves, "end its lines with reject \"why\"")
+        };
+        if !leaves {
+            return fail_help(
+                &otherwise,
+                "the lines after this let read what it names, and its else goes on to them",
+                help,
+            );
+        }
+        Ok(Guard { span, of, shape, otherwise, els })
+    }
+
+    // The rest of a `let` of one name.
+    fn let_name(&mut self, span: Span) -> Result<Stmt> {
+        let name = self.eat_id()?;
+        let ty = self.said_kind()?;
+        self.eat_sym("=")?;
+        let expr = self.expr()?;
+        if self.is_kw("else") {
+            return fail_help(
+                &self.peek().span,
+                format!("{name} is given what is there, whatever it is, and an else is of a shape that may not be"),
+                format!("let some({name}) = {} else {{ ... }}", show_expr(&expr)),
+            );
+        }
+        Ok(stmt(span, StmtKind::Let { name, shape: None, ty, expr }))
     }
 
     // The kind that a line which makes a name may say after it, `let total: Int = 3`.
@@ -2783,22 +2920,18 @@ impl Parser {
         if !self.shape_at(0) {
             return Ok(Binder { name: self.eat_id()?, shape: None, parts: Vec::new() });
         }
+        Binder::of(self.shape_named()?, None)
+    }
+
+    // A shape written for the names of what a value holds.
+    fn shape_named(&mut self) -> Result<ast::Shape> {
         let parens = self.is_sym("(");
         let shape = self.shape_one()?;
         if parens && matches!(shape.kind, ast::ShapeKind::Any | ast::ShapeKind::Name(_)) {
             return fail_help(&shape.span, "one name is bound without parentheses", show_shape(&shape));
         }
-        if let Some(part) = shape.asks() {
-            let (part, at) = (show_shape(part), &part.span);
-            return fail_help(
-                at,
-                format!("{part} may not be what is there, and a name is given to what always is"),
-                format!("ask for it with a match, or with is: if found is {} {{ ... }}", show_asked_shape(&shape)),
-            );
-        }
         named_once(&shape, &mut HashSet::new())?;
-        let parts = shape.names();
-        Ok(Binder { name: show_shape(&shape), shape: Some(Box::new(shape)), parts })
+        Ok(shape)
     }
 
     // ---- lines that give a value ----
@@ -2840,8 +2973,14 @@ impl Parser {
     fn lines_to_end(&mut self) -> Result<Vec<Stmt>> {
         let mut lines = Vec::new();
         loop {
-            self.value_line(&mut lines)?;
-            if self.is_sym("}") || self.is_id("where") {
+            let guard = self.value_line(&mut lines)?;
+            let ended = self.is_sym("}") || self.is_id("where");
+            if let Some(guard) = guard {
+                let then = if ended { Vec::new() } else { self.enter(Parser::lines_to_end)? };
+                guard.over(then, &mut lines)?;
+                return Ok(lines);
+            }
+            if ended {
                 return Ok(lines);
             }
             // Nothing goes on from a value: what follows it on its line is a mistake of its own.
@@ -2869,8 +3008,8 @@ impl Parser {
         self.not_here("}")
     }
 
-    // A line of a block that gives a value.
-    fn value_line(&mut self, lines: &mut Vec<Stmt>) -> Result<()> {
+    // A line of a block that gives a value. A `let` with an `else` is given back, for the lines after it.
+    fn value_line(&mut self, lines: &mut Vec<Stmt>) -> Result<Option<Guard>> {
         let t = self.peek().clone();
         let Some(word) = self.line_word().map(str::to_string) else {
             // `total = total + 1` changes a var.
@@ -2878,20 +3017,21 @@ impl Parser {
                 let name = self.eat_id()?;
                 self.eat_sym("=")?;
                 lines.push(stmt(t.span, StmtKind::Assign { name, expr: self.expr()? }));
-                return Ok(());
+                return Ok(None);
             }
             lines.push(stmt(t.span, StmtKind::Result(self.expr()?)));
-            return Ok(());
+            return Ok(None);
         };
         match word.as_str() {
             "let" => {
                 self.eat_kw("let")?;
-                let Binder { name, shape, parts } = self.binder()?;
-                let ty = if shape.is_none() { self.said_kind()? } else { None };
-                self.eat_sym("=")?;
-                let names = lets(&name, parts);
-                lines.push(stmt(t.span, StmtKind::Let { name, shape, ty, expr: self.expr()? }));
-                lines.extend(names);
+                if self.shape_at(0) {
+                    let shape = self.shape_named()?;
+                    self.eat_sym("=")?;
+                    let expr = self.expr()?;
+                    return self.let_shape(t.span, shape, expr, true, lines);
+                }
+                lines.push(self.let_name(t.span)?);
             }
             "var" => {
                 self.eat_kw("var")?;
@@ -2949,7 +3089,7 @@ impl Parser {
             }
             _ => lines.push(stmt(t.span, StmtKind::Result(self.expr()?))),
         }
-        Ok(())
+        Ok(None)
     }
 
     // An `if` on a line of its own: a value when its branches are values or an operator follows it, and it goes on as one
@@ -3076,10 +3216,7 @@ impl Parser {
             }
             Some("let") => {
                 let span = self.eat_kw("let")?;
-                let name = self.eat_id()?;
-                let ty = self.said_kind()?;
-                self.eat_sym("=")?;
-                return Ok(stmt(span, StmtKind::Let { name, shape: None, ty, expr: self.expr()? }));
+                return self.let_name(span);
             }
             Some("if") => {
                 let span = self.eat_kw("if")?;
@@ -3985,8 +4122,8 @@ impl Parser {
                 return p.lines_between(false);
             }
             let mut one = Vec::new();
-            p.enter(|p| p.value_line(&mut one))?;
-            Ok(one)
+            let guard = p.enter(|p| p.value_line(&mut one))?;
+            followed(guard, one)
         })?;
         Ok((span, of, read))
     }
@@ -4001,8 +4138,8 @@ impl Parser {
                 return p.stmts();
             }
             let mut one = Vec::new();
-            p.enter(|p| p.stmt_into(&mut one))?;
-            Ok(one)
+            let guard = p.enter(|p| p.stmt_into(&mut one))?;
+            followed(guard, one)
         })?;
         match_apart(span, of, read, body);
         Ok(())

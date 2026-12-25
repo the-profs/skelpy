@@ -3,7 +3,7 @@
 
 use super::show::written_name;
 use crate::errors::Span;
-use crate::value::Value;
+use crate::value::{Currency, Value};
 use std::sync::Arc;
 
 /// An expression, at its place. `level` is how deep it nests, counted as it is built: 0 for a form that is not
@@ -293,6 +293,17 @@ pub enum ExprKind {
     Pending(String),
     /// `refusal name`.
     Refusal(String),
+    /// The rows of a flow of the arguments, `named(search)` in a view, made by the checker.
+    Rows {
+        /// The flow.
+        flow: String,
+        /// The arguments.
+        args: Vec<Expr>,
+        /// The name the window holds them by, or that its names for them start with (`check::draws`).
+        held: String,
+        /// The arguments, by their place, that read a row the expression is drawn inside.
+        by: Vec<usize>,
+    },
     /// `t.key(args)` in a view, made by the checker.
     Phrase {
         /// The texts it is of.
@@ -813,6 +824,9 @@ pub enum StmtKind {
         of: Expr,
         /// The cases.
         cases: Vec<Case>,
+        /// Whether it is written `let some(order) = found else { ... }`: its first case holds the lines after it, and
+        /// the other the lines of the `else`.
+        goes_on: bool,
     },
     /// Where a `match` of an effect goes when no case holds, as `ExprKind::Unmatched`: nothing is done.
     Unmatched,
@@ -2172,6 +2186,29 @@ pub struct WidgetOn {
     pub span: Span,
 }
 
+/// What a control is bound to by `s-model`: a local or an own value of the window, `seats`, or a field of the record one
+/// holds, `draft.seats`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Model {
+    /// The local or own value.
+    pub name: String,
+    /// The field, and the one of the record it holds, and so on: none for the value itself.
+    pub fields: Vec<String>,
+    /// Where.
+    pub span: Span,
+    /// The kind it is bound to, which the checker says.
+    pub kind: Option<ModelKind>,
+}
+
+impl Model {
+    /// It as the view writes it, with the name the view gave its value.
+    #[must_use]
+    pub fn written(&self) -> String {
+        let root = written_name(&self.name);
+        self.fields.iter().fold(root.to_string(), |path, field| format!("{path}.{field}"))
+    }
+}
+
 /// What a control bound by `s-model` is read as.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelKind {
@@ -2179,6 +2216,10 @@ pub enum ModelKind {
     Of(&'static str),
     /// One of these tags of an enum.
     Tags(Vec<String>),
+    /// An amount of a currency.
+    Money(Currency),
+    /// One of a kind, or none when the control is empty.
+    Maybe(Box<ModelKind>),
 }
 
 impl ModelKind {
@@ -2187,8 +2228,15 @@ impl ModelKind {
     pub fn read(&self, text: &str) -> Option<Value> {
         match self {
             ModelKind::Of("Text") => Some(Value::text(text)),
+            ModelKind::Of("Id") => Value::id_of_hex(text.trim()),
             ModelKind::Of(kind) => Value::typed(kind, text.trim()),
             ModelKind::Tags(tags) => Value::tag_of(tags.iter().map(String::as_str), text),
+            ModelKind::Money(currency) => {
+                let amount = currency.read(text.trim())?;
+                Some(Value::Money { amount, currency: *currency })
+            }
+            ModelKind::Maybe(_) if text.trim().is_empty() => Some(Value::None),
+            ModelKind::Maybe(kind) => Some(Value::Some(Arc::new(kind.read(text)?))),
         }
     }
 }
@@ -2202,8 +2250,8 @@ pub struct El {
     pub attrs: Vec<Attr>,
     /// What it does when acted on.
     pub on: Vec<On>,
-    /// The local or own value an input is bound to, and where.
-    pub model: Option<(String, Span)>,
+    /// What an input is bound to.
+    pub model: Option<Model>,
     /// The flow whose window it is.
     pub scroll: Option<String>,
     /// Whether its inputs clear when a call of its buttons commits.
@@ -2212,8 +2260,6 @@ pub struct El {
     pub live_ms: Option<i64>,
     /// What it shows.
     pub children: Vec<Ui>,
-    /// The kind its `s-model` is bound to, which the checker says.
-    pub model_kind: Option<ModelKind>,
     /// Of an element with `s-form`, each input inside it and the value it starts with, which the checker says.
     pub resets: Option<Vec<(String, Expr)>>,
 }

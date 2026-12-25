@@ -1,0 +1,7 @@
+<skelpy setup screen home>
+  local draft = ["a"]
+</skelpy>
+
+<template>
+  <input aria-label="a" s-model="draft[0]" />
+</template>

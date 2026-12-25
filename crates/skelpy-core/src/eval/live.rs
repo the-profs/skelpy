@@ -101,6 +101,7 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::Tuple { dst, first, n }
         | Op::Held { dst, first, n, .. }
         | Op::Entries { dst, first, n }
+        | Op::Rows { dst, first, n, .. }
         | Op::Message { dst, first, n, .. }
         | Op::Call { dst, first, n, .. }
         | Op::Closure { dst, first, n, .. } => none().all(*first, *n).to(*dst),

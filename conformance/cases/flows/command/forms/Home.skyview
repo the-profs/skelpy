@@ -1,0 +1,27 @@
+<skelpy setup screen home>
+  import app { known, open_job, Draft }
+  local customer: Option[Id] = none
+  local draft = Draft { item: "", price: 0 eur, due: Date.of(2026, 12, 25), urgent: false, rate: none }
+  own shown = Draft { item: "", price: 0 eur, due: Date.of(2026, 12, 25), urgent: false, rate: none }
+</skelpy>
+
+<template>
+  <form s-form @submit="open_job(customer, draft)">
+    <label>Customer
+      <select s-model="customer">
+        <option value="">Choose</option>
+        <option s-for="one in known key one.id" :value="one.id">{one.name}</option>
+      </select>
+    </label>
+    <label>Item <input s-model="draft.item" /></label>
+    <label>Price <input type="number" step="0.01" s-model="draft.price" /></label>
+    <label>Due <input type="date" s-model="draft.due" /></label>
+    <label><input type="checkbox" s-model="draft.urgent" /> Urgent</label>
+    <label><input type="radio" name="rate" value="" s-model="draft.rate" /> No rate</label>
+    <label><input type="radio" name="rate" value="Low" s-model="draft.rate" /> Low</label>
+    <label><input type="radio" name="rate" value="High" s-model="draft.rate" /> High</label>
+    <label>Search <input s-model="shown.item" /></label>
+    <button>Open</button>
+    <p s-if="refusal open_job is some(why)" role="alert">{why}</p>
+  </form>
+</template>

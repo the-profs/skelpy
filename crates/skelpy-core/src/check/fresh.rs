@@ -393,8 +393,8 @@ fn nodes(ui: &mut [Ui], around: &Around<'_>) {
                 inside = Some(row);
             }
             UiKind::El(el) => {
-                if let Some((model, _)) = &mut el.model {
-                    around.rename(model);
+                if let Some(model) = &mut el.model {
+                    around.rename(&mut model.name);
                 }
             }
             _ => {}

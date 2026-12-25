@@ -6,6 +6,7 @@ use skelpy_client::session::{Happened, Session};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::record;
 use skelpy_core::value::{Value, codec};
+use skelpy_runtime::world::window::Visit;
 use skelpy_runtime::world::{Ids, Outcome, World};
 use std::sync::Arc;
 
@@ -957,17 +958,49 @@ fn a_window_is_sent_the_totals_its_screen_reads_and_each_again_when_it_changes()
     let whole = world.snapshot("w", true).unwrap();
     let env = whole.field("env").unwrap();
     assert_eq!((env.field("all#Page.1"), env.field("mine#Page.2")), (Some(&Value::Int(0)), Some(&Value::Int(0))));
-    // Over every row the window may see, and not the five it is sent.
+    // Over every row the window may see, and not the five it is sent; and the total that stays as it was is not sent.
     puts(&mut world, &[("a", "mon"), ("b", "mon"), ("c", "mon"), ("d", "mon"), ("e", "mon"), ("f", "tue")]);
     let patch = world.snapshot("w", false).unwrap();
     let changed = patch.field("changed").unwrap();
     assert_eq!(changed.field("all#Page.1"), Some(&Value::Int(6)));
-    assert_eq!(changed.field("mine#Page.2"), Some(&Value::Int(0)));
+    assert_eq!(changed.field("mine#Page.2"), None);
     // A value of the window a total reads changes that total alone.
     world.set_local("w", "q", Value::text("mon"));
     let patch = world.snapshot("w", false).unwrap();
     let changed = patch.field("changed").unwrap();
     assert_eq!((changed.field("all#Page.1"), changed.field("mine#Page.2")), (None, Some(&Value::Int(5))));
+}
+
+// A total of the rows a flow gives for its arguments counts every one of them, and not only those the window is sent, and
+// what is read inside the rows of another flow is sent for each.
+#[test]
+fn a_window_is_sent_the_total_of_a_flow_by_its_arguments() {
+    let app = SLOTS.replace("as Row limit 50 where on == day", "as Row limit 2 where on == day");
+    let body = "    <p>{count(app.by_day(q)) { r in true }} of {count(app.all) { r in true }}</p>
+    <p s-for=\"r in app.all key r.id\">{app.by_day(r.on).length()}</p>\n";
+    let mut world = World::new(compiled("total_by", &app, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("w", None);
+    let whole = world.snapshot("w", true).unwrap();
+    let env = whole.field("env").unwrap();
+    assert_eq!((env.field("by_day#Page.1"), env.field("all#Page.2")), (Some(&Value::Int(0)), Some(&Value::Int(0))));
+    puts(&mut world, &[("a", "mon"), ("b", "mon"), ("c", "mon"), ("d", "tue")]);
+    let patch = world.snapshot("w", false).unwrap();
+    let changed = patch.field("changed").unwrap();
+    assert_eq!((changed.field("by_day#Page.1"), changed.field("all#Page.2")), (None, Some(&Value::Int(4))));
+    // The rows of each day that a row drawn names, whatever the window chose.
+    let sent: Vec<usize> = match changed {
+        Value::Rec(rec) => {
+            let named = rec.iter().filter(|(name, _)| name.starts_with("by_day") && !name.contains('.'));
+            named.map(|(_, rows)| rows.items().len()).collect()
+        }
+        _ => Vec::new(),
+    };
+    assert_eq!(sent, [2, 1], "{changed:?}");
+    world.set_local("w", "q", Value::text("mon"));
+    let patch = world.snapshot("w", false).unwrap();
+    let changed = patch.field("changed").unwrap();
+    assert_eq!((changed.field("by_day#Page.1"), changed.field("all#Page.2")), (Some(&Value::Int(3)), None));
 }
 
 // A condition, an argument, and a total read the state through a pure as much as by its name.
@@ -1483,7 +1516,7 @@ impl Shop {
         self.browsers[at].socket = Socket::Greeted;
         self.world.arrive(name, flag("hidden"));
         let opened = match msg.field("path") {
-            Some(Value::Text(path)) => self.world.visit(name, path, &[], false).unwrap(),
+            Some(Value::Text(path)) => self.world.visit(name, path, &[], false).unwrap() == Visit::Opened,
             _ => true,
         };
         if let Some(Value::Rec(kept)) = msg.field("kept") {

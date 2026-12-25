@@ -119,7 +119,8 @@ struct Held {
     guest: bool,
     /// The last change without a commit it was told of.
     heard: u64,
-    /// What it holds of the rows of each draw, by the draw's name, and of each map and set its screen reads.
+    /// What it holds of the rows of each draw, by the draw's name, of each map and set its screen reads, and of each
+    /// total.
     seen: Map<Arc<str>, Rows>,
     /// Where the rows it was last sent start, of each it moved and each of a flow `from end`.
     starts: BTreeMap<Arc<str>, i64>,
@@ -312,7 +313,8 @@ fn same_value(held: &Value, other: &Value) -> bool {
         (Value::List(held), Value::List(other)) => held.same(other),
         (Value::Map(held), Value::Map(other)) => held.same(other),
         (Value::Set(held), Value::Set(other)) => held.same(other),
-        _ => false,
+        // Of what is no table a window holds the totals, each a number.
+        _ => held == other,
     }
 }
 
@@ -1070,7 +1072,10 @@ impl World {
         let mut seen: Map<Arc<str>, Rows> =
             drawn_rows(&c, on, env, drawn).map(|(draw, rows)| (draw.name.clone(), rows)).collect();
         let tables = shown.iter().filter(|(name, value)| self.is_table(name, value));
-        seen.extend(tables.map(|(name, value)| (name.clone(), one_table(name.clone(), value.clone()))));
+        let totals = c.window.screens.get(&on.name).into_iter().flat_map(|screen| &screen.totals);
+        let totals = totals.filter_map(|total| Some((&total.name, env.get(&c, &total.name)?)));
+        let whole = tables.map(|(name, value)| (name, value)).chain(totals);
+        seen.extend(whole.map(|(name, value)| (name.clone(), one_table(name.clone(), value.clone()))));
         // Where it moved rows of an argument it does not draw is said of nothing. Where it moved the rows of a flow on
         // another screen stays, for when it comes back to it.
         let drawn = |name: &str| seen.get(draw_name(name)).is_some_and(|rows| rows.contains_key(name));
@@ -1095,6 +1100,12 @@ impl World {
         // Where the window is, for the browser to show and keep in its history.
         body.push(("path".into(), Value::text(self.place_of(session).as_str())));
         body.push(("env".into(), rec(shown)));
+        // What the window says of its own is in the language of the program, when no texts give it another.
+        if self.prog.texts.is_empty()
+            && let Some(language) = &self.prog.language
+        {
+            body.push(("language".into(), Value::text(language.as_str())));
+        }
         // The names the window sets and gives again when it connects again.
         if let Some(names) = self.prog.windows.get(&on.name).filter(|names| !names.is_empty()) {
             body.push(("keeps".into(), Value::List(names.keys().map(Value::text).collect())));
@@ -1472,7 +1483,7 @@ impl World {
         }
         for total in c.window.screens.get(&on.name).into_iter().flat_map(|screen| &screen.totals) {
             if total_changed(&c, total, names) || again.iter().any(|one| one.name == total.name) {
-                put(&mut said.changed, &total.name, env.get(&c, &total.name).cloned().unwrap_or(Value::None));
+                self.hold_total(session, &total.name, env.get(&c, &total.name).cloned().unwrap_or_default(), &mut said);
             }
         }
         said
@@ -1502,6 +1513,16 @@ impl World {
             if let Some(state) = self.st.sessions.get_mut(session) {
                 state.scroll.retain(|one, _| kept(one));
             }
+        }
+        said.before.push((name.clone(), before));
+    }
+
+    // The total a window holds from now on, which it is sent when it is another than the one it holds: most commits that
+    // reach the rows it counts, as those of other people, leave it as it was.
+    fn hold_total(&mut self, session: &str, name: &Arc<str>, value: Value, said: &mut Said) {
+        let before = self.held(session).seen.insert(name.clone(), one_table(name.clone(), value.clone()));
+        if before.as_ref().and_then(|before| before.get(name)) != Some(&value) {
+            put(&mut said.changed, name, value);
         }
         said.before.push((name.clone(), before));
     }
@@ -2019,7 +2040,7 @@ fn drawn_rows<'c>(
     })
 }
 
-// A map or a set, as a window is to hold it.
+// A map, a set, or a total, as a window is to hold it.
 fn one_table(name: Arc<str>, value: Value) -> Rows {
     Arc::new([(name, value)].into_iter().collect())
 }

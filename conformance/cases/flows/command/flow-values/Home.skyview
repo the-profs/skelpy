@@ -1,0 +1,16 @@
+<skelpy setup screen home>
+  import app { all, lines_of, trimmed }
+  local search = ""
+  derived found = lines_of(trimmed(search))
+</skelpy>
+
+<template>
+  <main>
+    <label>Search <input s-model="search" /></label>
+    <p s-if="found.length() == 0">Nothing found</p>
+    <p s-else>{found.length()} of {count(lines_of(trimmed(search))) { l in true }}, {sum(lines_of(trimmed(search))) { l in l.price }}</p>
+    <ul>
+      <li s-for="line in all key line.id">{line.of}: {lines_of(line.of).length()}</li>
+    </ul>
+  </main>
+</template>

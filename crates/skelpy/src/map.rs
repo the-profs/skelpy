@@ -694,14 +694,18 @@ fn not_held(cond: &Expr) -> Held {
     held(&Expr::new(cond.span.clone(), ExprKind::Unop { op: ast::Unop::Not, a: Box::new(cond.clone()) }))
 }
 
-// The lines an `if` holds, each block with when it runs, and the lines of each case of a `match` with the case it is of:
-// `ifs` are those the parser wrote the cases as.
-fn blocks_of<'s>(cases: Option<(&'s Expr, &'s [ast::Case])>, stmt: &'s Stmt, when: &When) -> Vec<(When, &'s [Stmt])> {
+// The lines an `if` holds, each block with when it runs, and the lines of each case of a `match` with the case it is of,
+// when it is the `if` the parser wrote its cases as. The lines after a `let` with an `else` are said as those before it.
+fn blocks_of<'s>(cases: Option<&'s StmtKind>, stmt: &'s Stmt, when: &When) -> Vec<(When, &'s [Stmt])> {
     let StmtKind::If { cond, then, els } = &stmt.kind else { return Vec::new() };
-    let Some((of, cases)) = cases else {
+    let Some(StmtKind::Cases { of, cases, goes_on }) = cases else {
         return vec![(when.with([held(cond)]), then), (when.with([not_held(cond)]), els)];
     };
     let of = show_written(of);
+    if *goes_on {
+        let text = format!("{of} is not {}", show_shape_written(&cases[0].shape));
+        return vec![(when.with([Held { text, either: false }]), els), (when.clone(), then)];
+    }
     let read = skelpy_core::syntax::show::line_cases(cases, std::slice::from_ref(stmt));
     read.into_iter()
         .map(|(shape, guard, lines)| {
@@ -778,7 +782,7 @@ fn statements(prog: &Program, stmts: &[Stmt], when: &When, done: &mut Statements
             }
             _ => {}
         }
-        cases = if let StmtKind::Cases { of, cases } = &stmt.kind { Some((of, &**cases)) } else { None };
+        cases = matches!(stmt.kind, StmtKind::Cases { .. }).then_some(&stmt.kind);
     }
 }
 

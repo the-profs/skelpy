@@ -80,14 +80,11 @@ effect join(person: Id) {
 
 effect add_member(number: Text) locks members {
   allow anyone
-  if Id.parse(number) is some(person) {
-    if count(members) { m in m.person == person } > 0 {
-      reject "already a member"
-    }
-    after 0.ms join(person)
-  } else {
-    reject "a number is 32 letters and digits"
+  let some(person) = Id.parse(number) else { reject "a number is 32 letters and digits" }
+  if count(members) { m in m.person == person } > 0 {
+    reject "already a member"
   }
+  after 0.ms join(person)
 }
 
 effect add_project(title: Text) -> Id {
@@ -102,11 +99,8 @@ effect add_project(title: Text) -> Id {
 
 effect finish(id: Id) locks projects {
   allow anyone
-  if projects[id] is some(found) {
-    projects[id].done <- true
-  } else {
-    reject "no such project"
-  }
+  let some(found) = projects[id] else { reject "no such project" }
+  projects[id].done <- true
 }
 
 // No project is without a title.

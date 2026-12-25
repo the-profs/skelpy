@@ -374,7 +374,10 @@ impl<'a> Checker<'a> {
                 self.err(span, format!("unknown pure {name}"), Some(help));
                 return Ty::any();
             }
-            self.err_name(span, format!("unknown pure {name}"), name, prog.pures.keys());
+            // A view calls a flow as it does a pure.
+            let flows = if self.flow_rows.is_empty() { None } else { Some(prog.flows.keys()) };
+            let names = prog.pures.keys().chain(flows.into_iter().flatten());
+            self.err_name(span, format!("unknown pure {name}"), name, names);
             return Ty::any();
         };
         let ret = self.with_kinds(&pure.kinds, |checker| checker.taken(&pure.ret));

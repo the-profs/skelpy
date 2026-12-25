@@ -25,11 +25,12 @@ A program had one way to say that there is nothing, `Option`, and one way to loo
 
 ## Shapes
 
-What a value holds is read by a shape, and there is one kind of shape: a tag, `none`, `some(p)`, `ok(p)`, `err(p)`, a value, a tuple, a record by the fields it names, a name, `_`, and one or another, `a | b`, each in another. A case of a `match` had it whole, an `is` had a tag or a `some` with names in it, and a `let`, a `for`, and a `map` a tuple of names, so what one of them read the others refused. The three now differ by one thing, whether a shape must hold:
+What a value holds is read by a shape, and there is one kind of shape: a tag, `none`, `some(p)`, `ok(p)`, `err(p)`, a value, a tuple, a record by the fields it names, a name, `_`, and one or another, `a | b`, each in another. A case of a `match` had it whole, an `is` had a tag or a `some` with names in it, and a `let`, a `for`, and a `map` a tuple of names, so what one of them read the others refused. They now differ by one thing, whether a shape must hold:
 
 - **The cases of a `match` take every value together,** so each may hold or not.
 - **An `is` is a question.** Its shape may not hold: one that always does, `is (a, b)`, asks nothing, and one that is a value alone, `is 3`, is `== 3`, and is said so. There are not two ways to ask one thing.
-- **A `let`, a `for`, the `s-for` of a view, a function, and the block of a `map` or a `fold` go on with what they name.** Their shape always holds: a tuple or a record of names. One that may not would need a second way out of the line, which `is` and `match` have already.
+- **A `let`, a `for`, the `s-for` of a view, a function, and the block of a `map` or a `fold` go on with what they name.** Their shape always holds: a tuple or a record of names.
+- **A `let` with an `else` has a second way out.** `let some(order) = orders[id] else { reject "no such order" }` goes on with what a shape that may not hold names, and its `else` leaves the lines: with a `reject`, a `return`, a `continue`, or a `break`. Nearly every effect starts from a row that may not be there, and with `is` alone each such thing put all that follows one brace deeper, with its refusal at the far end, away from the question. It is the `match` of two cases it stands for, the lines after it the first, so each rule of a `match` holds of it. A `let` of a name alone takes no `else`: `let n = found else { ... }` would open an `Option` without a word.
 
 A tag alone, `Rect`, asks which tag it is and nothing of what it holds, wherever it is. A record after `is` stands between parentheses: `if order is Order { ...` would leave to the reader, and to the parser, which brace opens the block.
 

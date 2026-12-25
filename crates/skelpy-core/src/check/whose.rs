@@ -1044,7 +1044,7 @@ pub(super) fn rewrites(prog: &Program, effect: &str, read: &mut BTreeSet<String>
 }
 
 /// Whether statements never go past their end: the last refuses, on each way through it.
-pub(super) fn ends(stmts: &[Stmt]) -> bool {
+pub(crate) fn ends(stmts: &[Stmt]) -> bool {
     match stmts.last().map(|stmt| &stmt.kind) {
         // A `match` no case of which holds refuses.
         Some(StmtKind::Reject(_) | StmtKind::Unmatched) => true,

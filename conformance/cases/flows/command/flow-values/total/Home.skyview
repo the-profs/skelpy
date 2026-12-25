@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { all, lines_of }
+  own typed = ""
+</skelpy>
+
+<template>
+  <main>
+    <p s-for="line in all key line.id">{count(lines_of(line.of)) { l in true }}</p>
+  </main>
+</template>

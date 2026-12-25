@@ -93,6 +93,7 @@ fn weight(op: &Op, code: &Code) -> u64 {
             SMALL + 2 * code.interps[*at as usize].iter().filter(|piece| matches!(piece, Piece::Hole(_))).count() as u64
         }
         Op::Phrase { .. }
+        | Op::Rows { .. }
         | Op::Entries { .. }
         | Op::Message { .. }
         | Op::Declassify { .. }

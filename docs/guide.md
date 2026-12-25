@@ -47,7 +47,7 @@ The keyword at the declaration is the place. It does not change later.
 
 `presence` lasts as long as the connection. It is not written into `shared`, and it is not stored in the log. A window in `Chat("dev")` is with the other windows in `Chat("dev")` and not with those in `Chat("xy")`, and `presence.count` counts the windows there, this one with them. `presence online = false across` is shared with every window on the screen, whatever its arguments.
 
-`=` updates `local` and `presence`. `<-` is the only write of `shared` state. On a row it replaces the row. On a field, `orders[id].total <- held.total + 120 eur` changes that field, where `held` is the row, named by `if orders[id] is some(held)`. A `pure` cannot use `<-`.
+`=` updates `local` and `presence`. `<-` is the only write of `shared` state. On a row it replaces the row. On a field, `orders[id].total <- held.total + 120 eur` changes that field, where `held` is the row, named by `let some(held) = orders[id] else { reject "that order is gone" }`, or by `if orders[id] is some(held)`. A `pure` cannot use `<-`.
 
 ## Functions
 
@@ -79,7 +79,7 @@ An effect body runs on a snapshot of the committed state. Other sessions do not 
 
 A screen is a `.skyview` file, `Page.skyview` for the screen `Page`. `<skelpy setup screen>` says what one window holds and may do: the modules it imports, its `params(...)`, its `allow`, its `local` and `presence` values, and `own` values, which stay on the device. `<template>` is how it looks, in HTML, styled by any CSS: `app.css` beside the program, or a stylesheet the view imports with `style "home.css"`. Skelpy passes values and states, never a look.
 
-`{stock} left` in a template is a text with an expression in braces, put in as text, never as markup. `:aria-busy="pending buy"` is an attribute whose value is an expression. `@click="buy()"` is an action: an effect called, `go Seats(room.id)`, `back`, or `open = not open` on a `local` or an `own` value. `s-if` and `s-for` show an element when a condition holds and once for each row. `s-model="name"` binds an input to a value of the window. On a function, `->` is the result type: `pure after_buy() -> Int`. An effect says what it gives the same way, `effect place(total: Money[eur]) -> Id`, and what it gives is its last line, `id`. The compiler checks that the line is that kind, and `let id = place(5 eur)` in a test has it.
+`{stock} left` in a template is a text with an expression in braces, put in as text, never as markup. `:aria-busy="pending buy"` is an attribute whose value is an expression. `@click="buy()"` is an action: an effect called, `go Seats(room.id)`, `back`, or `open = not open` on a `local` or an `own` value. `s-if` and `s-for` show an element when a condition holds and once for each row. `s-model="name"` binds an input to a value of the window, and `s-model="draft.item"` to a field of one. On a function, `->` is the result type: `pure after_buy() -> Int`. An effect says what it gives the same way, `effect place(total: Money[eur]) -> Id`, and what it gives is its last line, `id`. The compiler checks that the line is that kind, and `let id = place(5 eur)` in a test has it.
 
 `local` on a screen stays on that window. `preview` of a `pure` runs there too, so the screen can show the next stock before the effect has committed.
 
@@ -227,12 +227,9 @@ effect park(plate: Text, area: Text) -> Id {
 
 effect leave(id: Id) -> Money[eur] {
   allow anyone
-  if parked[id] is some(car) {
-    drop parked[id]
-    if residents.has(car.plate) { 0 eur } else { fee_of(car.area) * hours_paid(car.since, now) }
-  } else {
-    reject "no such car"
-  }
+  let some(car) = parked[id] else { reject "no such car" }
+  drop parked[id]
+  if residents.has(car.plate) { 0 eur } else { fee_of(car.area) * hours_paid(car.since, now) }
 }
 
 test "an hour begun is paid" {
@@ -513,7 +510,7 @@ export effect open_room(title: Text, seats: Int) {
 </template>
 ```
 
-The form sends `open_room` once a press, and Enter in either input presses it. `seats` is an `Int`, as its start `1` is, so what is typed is read as a whole number, one that started at `0.5` would read a `Decimal`, and one that started at `Date.of(2026, 12, 25)`, in an `<input type="date">`, a `Date`; "twelve" marks the input `aria-invalid` and is never sent. When the room is opened, the inputs go back to `""` and `1`; when it is refused, they keep what was typed and the reason appears. `examples/rooms` is a form of this kind.
+The form sends `open_room` once a press, and Enter in either input presses it. `seats` is an `Int`, as its start `1` is, so what is typed is read as a whole number, one that started at `0.5` would read a `Decimal`, and one that started at `Date.of(2026, 12, 25)`, in an `<input type="date">`, a `Date`; "twelve" marks the input `aria-invalid` and is never sent. When the room is opened, the inputs go back to `""` and `1`; when it is refused, they keep what was typed and the reason appears. Without the `<p>`, the window says the reason itself, at the foot of the page. A form of many inputs is one record, `local draft = Draft { item: "", price: 0 eur, due: Date.of(2026, 12, 25) }`: each input is bound to a field, `s-model="draft.price"`, and the effect takes the whole, `open_job(draft)`. A choice among rows starts as none, `local customer: Option[Id] = none`, and a `<select s-model="customer">` has an `<option :value="one.id">` for each. `examples/rooms` is a form of this kind.
 
 ## Tests
 

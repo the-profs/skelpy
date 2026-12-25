@@ -17,6 +17,17 @@ use std::sync::Arc;
 /// So many addresses behind the one a window opens, as its browser keeps them.
 pub const TRAIL_MAX: usize = 64;
 
+/// What became of the address a window opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visit {
+    /// The window is there.
+    Opened,
+    /// A layer that was open closed, and the window stays where it was.
+    Closed,
+    /// It names no screen this window may open, and the window stays where it was.
+    Refused,
+}
+
 /// The screen, its arguments, and its organisation, an address names.
 struct Named {
     screen: Arc<str>,
@@ -139,20 +150,20 @@ impl World {
 
     /// A window opens an address, as a link, a reload, or the browser's back and forward do: the screen it names, if
     /// its allow holds, with the screens the browser keeps behind it, which `back` goes to and checks again then. A
-    /// back from the browser closes a layer that is open first, as `back` does. False when the window stays.
+    /// back from the browser closes a layer that is open first, as `back` does.
     ///
     /// # Errors
     /// When the screen's `allow` stops.
-    pub fn visit(&mut self, session: &str, path: &str, trail: &[String], back: bool) -> Result<bool, Thrown> {
+    pub fn visit(&mut self, session: &str, path: &str, trail: &[String], back: bool) -> Result<Visit, Thrown> {
         self.session(session, None);
         if back && self.layer_open(session).is_some() {
             self.back(session)?;
-            return Ok(false);
+            return Ok(Visit::Closed);
         }
         let prog = self.prog.clone();
-        let Some(place) = place_of_path(&prog, path) else { return Ok(false) };
+        let Some(place) = place_of_path(&prog, path) else { return Ok(Visit::Refused) };
         if !self.screen_allowed(session, &place.screen, &place.args, place.tenant.clone())? {
-            return Ok(false);
+            return Ok(Visit::Refused);
         }
         let behind: Vec<Place> = trail
             .iter()
@@ -161,12 +172,12 @@ impl World {
             .map(|found| Place { screen: found.screen, args: found.args, tenant: found.tenant })
             .collect();
         if !self.go(session, &place.screen, place.args, false, place.tenant)? {
-            return Ok(false);
+            return Ok(Visit::Refused);
         }
         if let Some(state) = self.st.sessions.get_mut(session) {
             state.stack = behind;
         }
-        Ok(true)
+        Ok(Visit::Opened)
     }
 
     /// Where a window is: its screen, its arguments, and its organisation, as a key that changes when it moves.

@@ -76,7 +76,8 @@ Measured by the bench of the world, `cargo bench -p skelpy-runtime --bench world
 - A pure is run by the machine of Skelpy and is not made into machine code yet ([foundation roadmap](foundation-roadmap.md)): ten million turns of a loop that adds take about 0.1 s, and `fib(30)`, 1.3 million calls, 0.12 s.
 - What a call holds while it computes is bounded by its steps, and by no number of its own: a list of texts takes about 80 bytes a step, so a call of 10,000,000 steps may hold most of a GB, and one that says `steps 100_000_000` ten times that. A server whose machine has less is given effects that say fewer.
 - An effect has no loop but its `for`, over at most 100 items, and no `var`: a pure works out, and the effect writes. A pure has no `for` over what changes as it goes: the list is the one it was at the first turn.
-- An `s-model` binds a control to one value. A person's choice of many in a `<select multiple>`, and a file, are not values a window holds, and an `Option` is not bound: a group of radios with none chosen yet is bound to a `Text`, `""`.
+- An `s-model` binds a control to one value. A person's choice of many in a `<select multiple>`, and a file, are not values a window holds, and neither is a list, whose items a page changes by its actions. An amount and a `Decimal` are typed with a point; with `type="number"` a browser takes the comma of its language too.
+- A failure is said to a person in English, Italian, French, German, Spanish, Portuguese, or Dutch, and in English on a page of another language; what a program refuses with is in the words it writes, in whatever language.
 - The kinds of a program are checked when it loads, and every kind is known, from what the program writes and declares. The kinds the first step of a `migrate` says it reads are held to the log when it opens: to the fields its header keeps, and, in a log written before the header kept them, row by row.
 
 

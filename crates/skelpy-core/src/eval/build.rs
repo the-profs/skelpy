@@ -986,6 +986,15 @@ impl Builder<'_> {
             ExprKind::Offline => {
                 self.op(Op::Offline { dst });
             }
+            ExprKind::Rows { held, by, .. } if by.is_empty() => {
+                let global = self.code.global(held);
+                self.op(Op::Name { dst, global, tag: false });
+            }
+            ExprKind::Rows { held, args, by, .. } => {
+                let (first, n) = self.all(by.iter().map(|at| &args[*at]));
+                let name = self.code.str(held.clone());
+                self.op(Op::Rows { dst, name, first, n });
+            }
             ExprKind::Phrase { set, key, args } => self.phrase(set, key, args, dst),
             ExprKind::Forgotten(who) => {
                 let who = self.src(who);

@@ -4,7 +4,7 @@
 //! mistake in it names that place. An icon, `icons/Trash.svg`, is read as a template is.
 
 use super::ast;
-use super::ast::{Action, Arg, Attr, El, Expr, ExprKind, Item, ItemKind, On, Part, Slot, Ui, UiKind};
+use super::ast::{Action, Arg, Attr, El, Expr, ExprKind, Item, ItemKind, Model, On, Part, Slot, Ui, UiKind};
 use super::lexer::{check_order, read_source};
 use super::parser::{
     ViewHead, js_space, js_trim, on_stack, parse_action_at, parse_condition_at, parse_expr_at, parse_for_at,
@@ -364,17 +364,20 @@ impl Template<'_> {
                 let (action, when) = self.on(attr)?;
                 on.push(On { event: event.to_string(), action, when, span: attr.span.clone() });
             } else if attr.name == "s-model" {
-                let value = js_trim(Self::value(attr)?).to_string();
-                let valid = value.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-                    && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                if !valid {
+                let mut path = js_trim(Self::value(attr)?).split('.').map(str::to_string);
+                let is_name = |name: &String| {
+                    name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+                        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                };
+                let (name, fields) = (path.next().unwrap_or_default(), path.collect::<Vec<_>>());
+                if !is_name(&name) || !fields.iter().all(is_name) {
                     return fail_help(
                         &attr.value_at,
-                        "s-model names a local or an own value of the view",
-                        "s-model=\"name\"",
+                        "s-model names a local or an own value of the view, or a field of one",
+                        "s-model=\"name\", or s-model=\"draft.name\"",
                     );
                 }
-                model = Some((value, attr.value_at.clone()));
+                model = Some(Model { name, fields, span: attr.value_at.clone(), kind: None });
             } else if attr.name == "s-scroll" {
                 scroll = Some(js_trim(Self::value(attr)?).to_string());
             } else if attr.name == "s-form" {
@@ -415,14 +418,16 @@ impl Template<'_> {
         if live_ms.is_some() && !on.iter().any(|item| item.event == "input") {
             return fail(&el.span, "s-live says how long @input waits, and the element has no @input");
         }
-        if let Some((_, at)) = &model
+        if let Some(model) = &model
             && !["input", "textarea", "select"].contains(&el.tag.as_str())
         {
-            return fail(at, format!("s-model is of an input, a textarea, or a select, and not of a <{}>", el.tag));
+            return fail(
+                &model.span,
+                format!("s-model is of an input, a textarea, or a select, and not of a <{}>", el.tag),
+            );
         }
         let children = self.nodes(el.children);
-        let node =
-            El { tag: el.tag, attrs, on, model, scroll, form, live_ms, children, model_kind: None, resets: None };
+        let node = El { tag: el.tag, attrs, on, model, scroll, form, live_ms, children, resets: None };
         Ok(Ui { span: el.span, kind: UiKind::El(Box::new(node)) })
     }
 

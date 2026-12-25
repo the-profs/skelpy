@@ -6,6 +6,7 @@
 use skelpy_core::bounds::{MESSAGE_BYTES, WINDOW_VALUE_MOST};
 use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
+use skelpy_core::sentences::{NO_PAGE, sentence};
 use skelpy_core::value::delta::{apply_delta, is_delta};
 use skelpy_core::value::{Rec, Value, codec};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -137,8 +138,10 @@ pub struct Session {
     pub offline: bool,
     /// What the last patch cost.
     pub cost: Cost,
-    /// Why the last call was refused, or nothing.
-    pub status: String,
+    /// What the window says itself, over its page.
+    pub says: Says,
+    /// The language of the page, by its tag: that of its texts, or the program's.
+    pub language: String,
     /// The window came to another place: the next paint puts the focus at its start.
     pub arrived: bool,
     seq: i64,
@@ -208,6 +211,38 @@ fn names(value: Option<&Value>) -> String {
         .join(", ")
 }
 
+// Whether a view says why the last call of an effect was refused, `refusal book`, somewhere in what it draws.
+fn reads_refusal(ui: &Value, effect: &str) -> bool {
+    match ui {
+        Value::Rec(node) => {
+            (text_of(node.get("k")) == "refusal" && text_of(node.get("name")) == effect)
+                || node.iter().any(|(_, held)| reads_refusal(held, effect))
+        }
+        Value::List(nodes) => nodes.iter().any(|held| reads_refusal(held, effect)),
+        _ => false,
+    }
+}
+
+/// What the window says itself, over its page: why the last call was refused, when the page does not say it, or that a
+/// page the person asked for cannot be opened; and nothing more once they do something else.
+#[derive(Debug, Default)]
+pub struct Says {
+    text: String,
+    changed: bool,
+}
+
+impl Says {
+    fn say(&mut self, text: &str) {
+        self.changed |= !(self.text.is_empty() && text.is_empty());
+        self.text = text.to_string();
+    }
+
+    /// What it says from now on, once each time it changes: nothing is said by an empty text.
+    pub fn take(&mut self) -> Option<String> {
+        std::mem::take(&mut self.changed).then(|| self.text.clone())
+    }
+}
+
 impl Session {
     /// A session, with what a page loaded again by a new version kept of what the window had set, and a seed of its
     /// own for the ids of its calls, which no other window's share.
@@ -224,7 +259,8 @@ impl Session {
             told: Told::default(),
             offline: false,
             cost: Cost::default(),
-            status: String::new(),
+            says: Says::default(),
+            language: String::new(),
             arrived: false,
             seq: 0,
             has_view: false,
@@ -439,22 +475,33 @@ impl Session {
                 if let Some(at) = self.pending.iter().position(|item| item.id == id) {
                     let done = self.pending.remove(at);
                     happened.push(Happened::Answered { ok, from: done.from });
-                    // Why it was refused is kept for the window, under the effect's name, for `refusal name` to show.
-                    let refusal = if ok {
-                        Value::None
-                    } else {
-                        Value::Some(Arc::new(Value::text(text_of(msg.field("failure")))))
-                    };
-                    self.env.insert(format!("refusal:{}", done.name), refusal);
-                } else if id.is_empty() {
-                    self.pending.clear();
+                    if !ok {
+                        // What the program says as it refuses, or what is read of the word a call fails with.
+                        let why = match msg.field("reject") {
+                            Some(Value::Text(reject)) => reject.to_string(),
+                            _ => sentence(text_of(msg.field("failure")), &self.language).to_string(),
+                        };
+                        self.refused(&done.name, &why);
+                    }
                 }
-                self.status = if ok { String::new() } else { text_of(msg.field("failure")).to_string() };
+                happened.push(Happened::Changed);
+            }
+            "stays" => {
+                self.says.say(sentence(NO_PAGE, &self.language));
                 happened.push(Happened::Changed);
             }
             _ => {}
         }
         happened
+    }
+
+    // Why a call was refused is kept for the window, under the effect's name, for `refusal name` to show; and a page that
+    // reads it nowhere does not say it, so the window does.
+    fn refused(&mut self, effect: &str, why: &str) {
+        self.env.insert(format!("refusal:{effect}"), Value::Some(Arc::new(Value::text(why))));
+        if !reads_refusal(&self.ui, effect) {
+            self.says.say(why);
+        }
     }
 
     fn view(&mut self, kind: &str, msg: &Value, happened: &mut Vec<Happened>) {
@@ -477,6 +524,7 @@ impl Session {
             // The first screen is where the page loaded, and the browser puts the focus there itself.
             if !self.shown_path.is_empty() && place != self.shown_path {
                 self.arrived = true;
+                self.says.say("");
                 // At another place the window's values start again, and a form sent from the place before is gone.
                 self.changed.clear();
                 self.unanswered.clear();
@@ -530,8 +578,11 @@ impl Session {
                 self.env.insert(key.to_string(), value.clone());
             }
         }
-        if let Some(Value::Text(language)) = msg.field("language") {
-            happened.push(Happened::Language(language.to_string()));
+        if let Some(Value::Text(language)) = msg.field("language")
+            && **language != self.language
+        {
+            self.language = language.to_string();
+            happened.push(Happened::Language(self.language.clone()));
         }
         if let Some(Value::List(open)) = msg.field("open") {
             self.open_effects = open
@@ -815,6 +866,7 @@ impl Session {
         }
         // A new call of the effect clears why the last one was refused.
         self.env.insert(format!("refusal:{name}"), Value::None);
+        self.says.say("");
         let field = live.unwrap_or("").to_string();
         if !field.is_empty()
             && let Some(older) = self.pending.iter().position(|item| item.field == field)
@@ -835,8 +887,7 @@ impl Session {
         if sent {
             self.pending.push(item);
         } else {
-            self.env.insert(format!("refusal:{name}"), Value::Some(Arc::new(Value::text("unavailable"))));
-            self.status = "unavailable".into();
+            self.refused(name, sentence("unavailable", &self.language));
         }
         sent
     }
@@ -857,6 +908,7 @@ impl Session {
 
     // A move asked of the server, or once it is back when it is lost: the last one the person asked for.
     fn move_to(&mut self, message: Vec<(&'static str, Value)>) {
+        self.says.say("");
         if self.offline {
             self.went = Some(message);
         } else {
@@ -1025,6 +1077,8 @@ mod tests {
         let args = Value::List(vec![Value::text("x".repeat(MESSAGE_BYTES))].into());
         assert!(!session.call("save", args, None, None));
         assert!(session.take_sent().is_empty() && !session.calling());
-        assert_eq!(session.env.get("refusal:save"), Some(&Value::Some(Arc::new(Value::text("unavailable")))));
+        let why = sentence("unavailable", "en");
+        assert_eq!(session.env.get("refusal:save"), Some(&Value::Some(Arc::new(Value::text(why)))));
+        assert_eq!(session.says.take().as_deref(), Some(why));
     }
 }

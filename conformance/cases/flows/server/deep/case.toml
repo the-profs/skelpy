@@ -21,7 +21,7 @@ drain = true
 send = { window = "bruno", frame = "{k: \"call\", name: \"buy\", args: [], id: \"c1\"}" }
 frames = [
   "{{any}}k: \"patch\"{{any}}",
-  "{failure: \"\", id: \"c1\", k: \"ok\"}",
+  "{id: \"c1\", k: \"ok\"}",
 ]
 
 [[step]]

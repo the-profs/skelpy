@@ -417,6 +417,7 @@ fn show(expr: &Expr, written: bool) -> String {
         ExprKind::Pending(name) => format!("pending {name}"),
         ExprKind::Refusal(name) => format!("refusal {name}"),
         ExprKind::Offline => "offline".to_string(),
+        ExprKind::Rows { flow, args, .. } => format!("{}({})", name(flow), all(args)),
         ExprKind::Phrase { key, args, .. } => {
             if args.is_empty() {
                 format!("t.{key}")
@@ -504,11 +505,16 @@ fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
                     continue;
                 }
             },
-            StmtKind::Cases { of, cases } => {
+            StmtKind::Cases { of, cases, goes_on } => {
                 let of = match (&of.kind, held) {
                     (ExprKind::Name(name), Some((under, value))) if name == under => value,
                     _ => of,
                 };
+                if *goes_on && let [(shape, _, then), (_, _, els)] = line_cases(cases, &lines[at..])[..] {
+                    out.push(format!("let {} = {} else {}", shown_shape(shape, written), value(of), block(els)));
+                    out.extend(shown_lines(then, written));
+                    break;
+                }
                 let shown = line_cases(cases, &lines[at..]).into_iter().map(|(shape, guard, then)| {
                     let guard = guard.map_or_else(String::new, |guard| format!(" if {}", value(guard)));
                     format!("  {}{guard} -> {}", shown_shape(shape, written), block(then).replace('\n', "\n  "))

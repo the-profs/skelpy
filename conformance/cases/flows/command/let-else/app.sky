@@ -1,0 +1,82 @@
+// Orders of a shop: a let with an else names what may not be there, for the lines after it.
+enum State { Open, Paid(Int) }
+
+record Order {
+  id: Id
+  owner: Id
+  state: State
+  total: Int
+}
+
+shared orders = []
+shared taken = 0
+
+pure paid(state: State) -> Int {
+  let Paid(amount) = state else { return 0 }
+  let half = amount / 2
+  half * 2
+}
+
+pure smallest(totals: List[Option[Int]]) -> Int {
+  var least = 1000
+  for one in totals {
+    let some(total) = one else { continue }
+    if total < least { least = total }
+  }
+  least
+}
+
+effect place(total: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, owner: caller, state: Open, total: total }
+  id
+}
+
+effect total_of(id: Id) -> Result[Int, Text] {
+  allow anyone
+  let some(order) = orders[id] else { reject "there is no order" }
+  if order.total == 0 { err("it is free") } else { ok(order.total) }
+}
+
+effect pay(id: Id, chosen: Option[Text]) -> Int {
+  allow anyone
+  let some(order) = orders[id] else { reject "there is no order" }
+  let some(how) = chosen else {
+    if order.total == 0 { reject "there is nothing to pay" } else { reject "choose how to pay {order.total}" }
+  }
+  if order.owner != caller {
+    reject "it is of another"
+  }
+  let ok(total) = total_of(id) else { reject "it is free" }
+  orders[id].state <- Paid(total)
+  if how == "card" {
+    taken <- taken + total
+  }
+  total
+}
+
+test "an order is paid" {
+  session anna
+  session bert
+  let id = place(7) as anna
+  let free = place(0) as anna
+  pay(Id.new(), some("card")) as anna
+  expect reject "there is no order"
+  pay(id, none) as anna
+  expect reject "choose how to pay 7"
+  pay(free, none) as anna
+  expect reject "there is nothing to pay"
+  pay(free, some("cash")) as anna
+  expect reject "it is free"
+  pay(id, some("cash")) as bert
+  expect reject "it is of another"
+  let got = pay(id, some("card")) as anna
+  expect got == 7 and taken == 7
+  expect orders[id] is some(Order { state: Paid(7) })
+}
+
+test "what a pure leaves out" {
+  expect paid(Paid(7)) == 6 and paid(Open) == 0
+  expect smallest([none, some(5), some(3), none]) == 3
+}

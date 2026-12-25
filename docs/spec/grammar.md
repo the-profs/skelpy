@@ -240,7 +240,7 @@ keyword_statement = "allow" value
   | "at" duration statements
   | "gate" ~ name "key" plain statements
   | "queue" name "full" statements
-  | "let" let_name "=" (value | acting(name))
+  | "let" let_name "=" (value | acting(name)) | "let" let_asked(text) "=" value "else" statements
   | if_statement
   | match_statement
   | "session" ~ name
@@ -311,7 +311,7 @@ next_line(t) = (bar_name | "|(" part_name ("," part_name)+ ","? ")" | bar_record
 on_line(t) = starting(t, record(t), bare_aggregate(t), line_name_on_line, NOTHING)
   | line(t, line_name_on_line, NOTHING, on_line(t))
 line(t, n, f, m) = range(t, record(t), bare_aggregate(t), match_expression(t)) | if_line(t, m)
-  | (n "=" full(t) | "let" let_name "=" full(t) | "var" name (":" type)? "=" full(t) | "return" ~ full(t)
+  | (n "=" full(t) | "let" let_name "=" full(t) | "let" let_asked(t) "=" full(t) "else" maybe_block(t) | "var" name (":" type)? "=" full(t) | "return" ~ full(t)
   | "while" expr(t, NOTHING, NOTHING) maybe_block(t) | "break" | "continue" | f) (~ m)?
 for_line(t) = "for" item_name "in" expr(t, NOTHING, NOTHING) maybe_block(t)
 if_line(t, m) = "if" expr(t, NOTHING, NOTHING) maybe_block(t) ("else" else_line(t, m) | ~ m)?
@@ -399,7 +399,7 @@ aggregate(t) = "fold" ~ "(" full(t) "," full(t) ","? ")" "{" item_name "," item_
 
 A shape says what a value holds, and names it. Where a name is given to what is there whatever it is, in a `let`, a
 `for`, an `s-for`, a function, and the block of a `map` or a `fold`, it is one that always holds, `item_name`: a tuple or a record of
-names, `(id, Order { total, by: (name, _) })`. After `is`, it is one that may not hold, or more with a `|` between two on
+names, `(id, Order { total, by: (name, _) })`. That of a `let` with an `else`, `let_asked`, may not hold. After `is`, it is one that may not hold, or more with a `|` between two on
 the line, and a record is there between parentheses, as its braces would open a block.
 
 ```ebnf
@@ -408,6 +408,10 @@ part_name = lower_part | "(" part_name ("," part_name)+ ","? ")" | record_name p
 lower_part := ([a-z_] [A-Za-z0-9_]*) - (keyword | "ok" | "err")
 part_fields = "{" (part_field ("," part_field)* ","?)? "}"
 part_field = name | field_name ":" part_name
+let_asked(t) = "none" | "some" | ("some" | "ok" | "err") ~ "(" shape(t, name) ")"
+  | (name ".")* capital_name ~ "(" shape(t, name) ("," shape(t, name))* ","? ")"
+  | "(" shape(t, name) ("," shape(t, name))+ ","? ")"
+  | record_name "{" (shape_field(t) ("," shape_field(t))* ","?)? "}"
 asked(t) = asking(t) (~ "|" (asking(t) | value_shape(t)))* | value_shape(t) (~ "|" (asking(t) | value_shape(t)))+
 asking(t) = "none" | ("some" | "ok" | "err") (~ "(" shape(t, name) ")")?
   | (name ".")* capital_name (~ "(" shape(t, name) ("," shape(t, name))* ","? ")")?
@@ -556,7 +560,7 @@ field_attribute := html_attribute
   | live_attribute markup_space "@input=" (dq_value(code_event) | sq_value(code_event))
 live_attribute := "s-live=" ("\"" live "\"" | "'" live "'")
 event_name := "click" | "submit" | "input" | "change" | "enter" | "cancel"
-model_name := [ \t\r\n]* [a-z_] [A-Za-z0-9_]* [ \t\r\n]*
+model_name := [ \t\r\n]* [a-z_] [A-Za-z0-9_]* ("." [a-z_] [A-Za-z0-9_]*)* [ \t\r\n]*
 live := [ \t\r\n]* [0-9]+ "." ("ms" | "s") [ \t\r\n]*
 for_head(t) = item_name "in" postfix(t, NOTHING, NOTHING)
   ("key" starting(t, record(t), bare_aggregate(t), statement_name, t))?
@@ -591,6 +595,7 @@ refused, with the mistake that says which.
 | `order` | No character changes the order a line is shown in, U+202A to U+202E and U+2066 to U+2069 |
 | `name` | A name is said once in a shape, between the bars of a function, and between the two of a `fold`, but for `_`, which names nothing, and not in one of the shapes that `\|` parts; where a shape names the parts of what is there, no `is some(name)` inside names another as a part is named, and no line there changes the part |
 | `shape` | A field is said once in the shape of a record, a text there has no hole, and what `is` asks is not a value alone nor what always holds: `is (3)` is `== 3`, and `is (a, _)` asks nothing |
+| `let-else` | The lines of the `else` of a `let` end by leaving those around them, its shape is not one that always holds, it is no line of a test, and no case of a `match` that is one line |
 | `after-question` | What follows a `?` on its line is not the start of a value, `a ? b`: a statement after it starts a line of its own |
 | `two-minuses` | A line does not end with `--`: what the second turns the sign of is on its line |
 | `depth` | An expression, or a block, is nested at most 200 deep |

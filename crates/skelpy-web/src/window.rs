@@ -65,6 +65,9 @@ impl Window {
     /// What the page is to do, put in `out` in place of what it held, whose memory the window writes in next.
     pub fn take_ops_into(&mut self, out: &mut Vec<u8>) {
         self.flush_sent();
+        if let Some(says) = self.session.says.take() {
+            self.ops.texts(ops::SAYS, &[&says]);
+        }
         for line in std::mem::take(&mut self.said) {
             self.ops.texts(ops::LOG, &["error", &format!("skelpy: {line}")]);
         }

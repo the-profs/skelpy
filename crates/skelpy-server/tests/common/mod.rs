@@ -200,7 +200,7 @@ impl Window {
         loop {
             let frame = self.next().await.expect("an answer");
             if frame.field("id") == Some(&Value::text(id.as_str())) {
-                return match frame.field("failure") {
+                return match frame.field("failure").or_else(|| frame.field("reject")) {
                     Some(Value::Text(said)) => said.to_string(),
                     _ => String::new(),
                 };

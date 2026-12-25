@@ -30,6 +30,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        "let-else",
+        r"^the lines after this let read what it names, |, and an else is of a shape that may not be$|, and this else is never reached$|^no value is left for this else, |^a let with an else is for the lines after it, |, and an else of a let leaves them$",
+        None,
+    ),
+    (
         "missing-case",
         r"^this match has no case for |^a match of .+ says what to do with any other value$|^no value (is left for|reaches) |^the cases of (a|this) match are |^a match has a case for each value$",
         None,
@@ -100,12 +105,12 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "view-markup",
-        r"^a view does not hold <| runs code, and a view acts by |is an address of the web, mailto:, or a path|is not an attribute a view writes|^when is part of an event's value|^</\S+> closes <|^<[^>]+> is not closed|^a <template> holds one element|follows an element with s-if|is not an event of a view|^s-live says how long|^s-model is of an input|^a screen is given nothing to show, and has no <slot>|^a text between single quotes|is not a character|^a view holds |^the block of Skelpy in a view|is not the name of a screen or a component|^an animation does not set an address|^an icon is one <svg> element|^this radio of \S+ does not say which value |^a <select multiple> holds many values|^a file a person chooses is not a value",
+        r"^a view does not hold <| runs code, and a view acts by |is an address of the web, mailto:, or a path|is not an attribute a view writes|^when is part of an event's value|^</\S+> closes <|^<[^>]+> is not closed|^a <template> holds one element|follows an element with s-if|is not an event of a view|^s-live says how long|^s-model (is of an input|names a local)|^a screen is given nothing to show, and has no <slot>|^a text between single quotes|is not a character|^a view holds |^the block of Skelpy in a view|is not the name of a screen or a component|^an animation does not set an address|^an icon is one <svg> element|^this radio of \S+ does not say which value |^a <select multiple> holds many values|^a file a person chooses is not a value",
         None,
     ),
     (
         "flow-rows",
-        r" is given .+, which is on the device, and the server that finds its rows|, a list with no bound, and the server would keep rows for each$|, and a window holds at most \d+ rows drawn inside others$|is drawn with other arguments too, and s-scroll |, and s-scroll is around all of them$| alone does not say which rows it reads$",
+        r" is given .+, (which is on the device|a name of the expression it is in), and the server that finds its rows|, a list with no bound, and the server would keep rows for each$|, and a window holds at most \d+ rows drawn inside others$|is drawn with other arguments too, and s-scroll |, and s-scroll is around all of them$",
         None,
     ),
     (
@@ -187,7 +192,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "unknown-name",
-        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag | is not in scope for this flow$| is not a local or a presence of (any )?screen|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
+        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag | is not in scope for this flow$| is not a local or (a presence|an own value) of (any )?screen|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
         None,
     ),
     (
@@ -230,7 +235,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
         "wrong-kind",
-        r", found |^\S+ is written from another |^\S+ starts as .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|, which has no order to sort by$|^bytes are read by a position, | is not indexed$| is one value, and is written whole$| is a set, whose values have none of their own$|, and a control holds a Text, |, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^the branches of an if are | gives no result$",
+        r", found |^\S+ is written from another |^\S+ starts as .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|, which has no order to sort by$|^bytes are read by a position, | is not indexed$| is one value, and is written whole$| is a set, whose values have none of their own$|, and a control (holds a Text, |is bound to )|, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^the branches of an if are | gives no result$",
         None,
     ),
 ];
@@ -366,7 +371,7 @@ mod tests {
             ("after waits a Duration, or until a Time or a Zoned, found Int", "time"),
             ("a time that is worked out is written in parentheses", "time"),
             (
-                "q is Time, and a control holds a Text, a number, a Date, a Duration, a Bool, or a tag of an enum",
+                "q is Time, and a control holds a Text, a number, an amount, a Date, a Duration, a Bool, an Id, a tag that holds nothing, or an Option of one",
                 "wrong-kind",
             ),
             ("the choice \"Opne\" of state is not a Status", "wrong-kind"),
@@ -427,6 +432,7 @@ mod tests {
             ),
             ("offline is on the device, and a local or a presence starts before, on the server", "window-start"),
             ("total is not a local or a presence of screen Home", "unknown-name"),
+            ("total is not a local or an own value of screen Home", "unknown-name"),
         ] {
             assert_eq!(kind_of(reason), Some(kind), "{reason}");
         }

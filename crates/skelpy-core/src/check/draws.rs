@@ -1,24 +1,26 @@
-//! The rows of flows a screen draws. A window holds the rows of a flow by a name: the flow's own, one more for each
-//! other set of arguments the screen draws it with, and, when an argument reads a row the flow is drawn inside, one for
-//! each value of the arguments that do, since each row has rows of its own. The server works these out as the window
-//! does, by walking what is around the node: the rows of the flows and lists it is inside, and the conditions that
-//! found a value.
+//! The rows of flows a screen draws, in an `s-for` and in an expression, `named(search).length()`. A window holds the rows
+//! of a flow by a name: the flow's own, one more for each other set of arguments the screen reads it with, and, when an
+//! argument reads a row the flow is read inside, one for each value of the arguments that do, since each row has rows of
+//! its own. The server works these out as the window does, by walking what is around: the rows of the flows and lists it
+//! is inside, and the conditions that found a value.
 
 use super::program::Program;
-use super::walk::{conjuncts, free_names, inner_uis, walk_expr};
+use super::walk::{
+    action_exprs, conjuncts, free_names, free_places, inner_uis, part_exprs, ui_exprs, walk_expr, walk_ui_mut,
+};
 use crate::bounds::NESTED_ROWS_MOST;
-use crate::errors::{Result, fail, fail_help};
+use crate::errors::{Result, Span, fail_help};
 use crate::syntax::ast::{El, Expr, ExprKind, Flow, Ui, UiKind};
 use crate::syntax::show::show_expr;
 use crate::value::Value;
 use crate::wire::expr_value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The rows of a flow a screen draws, once for each set of arguments.
 #[derive(Clone, Debug)]
 pub struct Draw<'u> {
-    /// The node that draws them first.
-    pub node: &'u Ui,
+    /// Where they are read first.
+    pub span: &'u Span,
     /// The flow.
     pub flow: &'u str,
     /// The name the window holds them by, or that its names for them start with.
@@ -29,8 +31,16 @@ pub struct Draw<'u> {
     pub by: Vec<usize>,
     /// What gives those rows, the outermost first.
     pub around: Vec<Around<'u>>,
-    /// What an argument reads that is on the device alone, an own value or a state of the window.
-    device: Option<String>,
+    apart: Option<Apart>,
+}
+
+// What an argument reads that the server does not have.
+#[derive(Clone, Debug)]
+enum Apart {
+    // An own value or a state of the window, on the device alone.
+    Device(String),
+    // A name of the expression that reads the rows, `day` of `map(days) { day in by_day(day).length() }`.
+    Inside(String),
 }
 
 /// What a node is drawn inside that gives a name its arguments read.
@@ -65,7 +75,7 @@ enum Binder<'u> {
     Own(&'u str),
 }
 
-/// The draws of a screen, each before those drawn inside its rows, and the one of each node.
+/// The draws of a screen, each before those whose arguments read its rows, and the one of each node and expression.
 #[derive(Default)]
 pub struct Draws<'u> {
     /// The draws.
@@ -132,17 +142,22 @@ impl<'u> Draws<'u> {
             let depth = inside.len();
             match &node.kind {
                 UiKind::For { head, children } => {
-                    let binder = match &head.source {
-                        Some(source) => Around::Items { item: &head.item, source },
-                        None => {
-                            Around::Rows { item: &head.item, draw: self.draw(node, &head.flow, &head.args, inside) }
-                        }
+                    for e in head.source.iter().chain(&head.args) {
+                        self.read(e, inside);
+                    }
+                    let binder = if let Some(source) = &head.source {
+                        Around::Items { item: &head.item, source }
+                    } else {
+                        let at = (place_of(node), &node.span);
+                        Around::Rows { item: &head.item, draw: self.draw(at, &head.flow, &head.args, inside) }
                     };
                     inside.push(Binder::Around(binder));
+                    self.read_all(&head.key, inside);
                     self.walk(children, inside);
                 }
                 UiKind::If { cond, then, els } => {
                     for part in conjuncts(cond) {
+                        self.read(part, inside);
                         if let ExprKind::Is { pattern, .. } = &part.kind {
                             let found = pattern.named().map(|name| Around::Found { name, cond: part });
                             inside.extend(found.map(Binder::Around));
@@ -152,11 +167,23 @@ impl<'u> Draws<'u> {
                     inside.truncate(depth);
                     self.walk(els, inside);
                 }
+                // What a component is given stands where its nodes read it.
                 UiKind::Given { owns, children, .. } => {
+                    self.read_all(owns.iter().map(|(_, start)| start), inside);
                     inside.extend(owns.iter().map(|(name, _)| Binder::Own(name)));
                     self.walk(children, inside);
                 }
+                UiKind::Widget(widget) => {
+                    self.read_all(widget.props.iter().map(|prop| &prop.expr), inside);
+                    for on in &widget.on {
+                        inside.extend(on.params.iter().map(|param| Binder::Own(&param.name)));
+                        self.read_all(action_exprs(&on.action), inside);
+                        inside.truncate(depth);
+                    }
+                    self.read_all(widget.attrs.iter().flat_map(|attr| part_exprs(&attr.parts)), inside);
+                }
                 _ => {
+                    self.read_all(ui_exprs(node), inside);
                     for inner in inner_uis(node) {
                         self.walk(inner, inside);
                     }
@@ -166,8 +193,54 @@ impl<'u> Draws<'u> {
         }
     }
 
-    // The draw of a node, a new one when the screen draws no rows with the same arguments from the same places yet.
-    fn draw(&mut self, node: &'u Ui, flow: &'u str, args: &'u [Expr], inside: &[Binder<'u>]) -> usize {
+    fn read_all(&mut self, exprs: impl IntoIterator<Item = &'u Expr>, inside: &[Binder<'u>]) {
+        for e in exprs {
+            self.read(e, inside);
+        }
+    }
+
+    // The rows of flows an expression reads by their arguments, those that the arguments of others read before them.
+    fn read(&mut self, e: &'u Expr, inside: &[Binder<'u>]) {
+        let mut read = Vec::new();
+        walk_expr(e, &mut |node| {
+            if let ExprKind::Rows { flow, args, .. } = &node.kind {
+                read.push((node, flow.as_str(), args.as_slice()));
+            }
+        });
+        if read.is_empty() {
+            return;
+        }
+        let none = BTreeSet::new();
+        let free: HashSet<*const u8> = free_places(e, &none).into_iter().map(|(name, _)| name.as_ptr()).collect();
+        for (node, flow, args) in read.into_iter().rev() {
+            let at = self.draw((place_of(node), &node.span), flow, args, inside);
+            let mut names = args.iter().flat_map(|arg| free_places(arg, &none));
+            if let Some((name, _)) = names.find(|(name, _)| !free.contains(&name.as_ptr())) {
+                self.list[at].apart.get_or_insert_with(|| Apart::Inside(name.to_string()));
+            }
+        }
+    }
+
+    // The draws whose rows an expression reads by their arguments.
+    fn read_in(&self, e: &Expr) -> Vec<usize> {
+        let mut out = Vec::new();
+        walk_expr(e, &mut |node| {
+            if matches!(node.kind, ExprKind::Rows { .. }) {
+                out.extend(self.at.get(&place_of(node)));
+            }
+        });
+        out
+    }
+
+    // The draw of a node or an expression, a new one when the screen reads no rows with the same arguments from the same
+    // places yet.
+    fn draw(
+        &mut self,
+        (place, span): (usize, &'u Span),
+        flow: &'u str,
+        args: &'u [Expr],
+        inside: &[Binder<'u>],
+    ) -> usize {
         let unbound = BTreeSet::new();
         let reads: Vec<BTreeSet<String>> =
             args.iter().map(|arg| free_names(arg, &unbound).into_iter().collect()).collect();
@@ -200,8 +273,8 @@ impl<'u> Draws<'u> {
         let sign = Value::List(
             [Value::text(flow)]
                 .into_iter()
-                .chain(args.iter().map(expr_value))
-                .chain(around.iter().map(Around::sign))
+                .chain(args.iter().map(|arg| self.sign_of(arg)))
+                .chain(around.iter().map(|one| self.sign_around(one)))
                 .collect(),
         );
         let at = self.signs.iter().position(|held| *held == sign).unwrap_or(self.list.len());
@@ -209,11 +282,44 @@ impl<'u> Draws<'u> {
             self.signs.push(sign);
             let before = self.list.iter().filter(|draw| draw.flow == flow).count();
             let name = if before == 0 { flow.to_string() } else { format!("{flow}@{}", before + 1) };
-            self.list.push(Draw { node, flow, name, args, by, around, device });
+            self.list.push(Draw { span, flow, name, args, by, around, apart: device.map(Apart::Device) });
         }
-        self.at.insert(place_of(node), at);
+        self.at.insert(place, at);
         at
     }
+
+    // What tells an expression from another, wherever each is written: what it says, and the rows it reads.
+    fn sign_of(&self, e: &Expr) -> Value {
+        let read = self.read_in(e).into_iter().map(count);
+        Value::List([expr_value(e)].into_iter().chain(read).collect())
+    }
+
+    fn sign_around(&self, one: &Around) -> Value {
+        let from = match one {
+            Around::Rows { draw, .. } => count(*draw),
+            Around::Items { source: e, .. } | Around::Found { cond: e, .. } => self.sign_of(e),
+        };
+        Value::List([Value::text(one.name()), from].into_iter().collect())
+    }
+}
+
+fn count(n: usize) -> Value {
+    Value::Int(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+/// Says in each expression of a screen that reads the rows of a flow by its arguments the name the window holds them by.
+pub fn name_rows(ui: &mut [Ui]) {
+    let draws = Draws::of(ui);
+    let named = |at: &usize| (draws.list[*at].name.clone(), draws.list[*at].by.clone());
+    let named: HashMap<usize, (String, Vec<usize>)> = draws.at.iter().map(|(place, at)| (*place, named(at))).collect();
+    walk_ui_mut(ui, &mut |e| {
+        let place = place_of(e);
+        if let ExprKind::Rows { held, by, .. } = &mut e.kind
+            && let Some(named) = named.get(&place)
+        {
+            (*held, *by) = named.clone();
+        }
+    });
 }
 
 impl Around<'_> {
@@ -222,15 +328,6 @@ impl Around<'_> {
             Around::Rows { item, .. } | Around::Items { item, .. } => item,
             Around::Found { name, .. } => name,
         }
-    }
-
-    // What tells it from another, wherever each is written.
-    fn sign(&self) -> Value {
-        let from = match self {
-            Around::Rows { draw, .. } => Value::Int(i64::try_from(*draw).unwrap_or(i64::MAX)),
-            Around::Items { source: e, .. } | Around::Found { cond: e, .. } => expr_value(e),
-        };
-        Value::List([Value::text(self.name()), from].into_iter().collect())
     }
 }
 
@@ -259,14 +356,21 @@ fn on_device(e: &Expr) -> Option<String> {
 pub fn check_draws(prog: &Program, ui: &[Ui]) -> Result<()> {
     let draws = Draws::of(ui);
     for draw in &draws.list {
-        if let Some(name) = &draw.device {
-            return fail_help(
-                &draw.node.span,
-                format!(
-                    "{} is given {name}, which is on the device, and the server that finds its rows does not have it",
-                    draw.flow
+        if let Some(apart) = &draw.apart {
+            let (what, help) = match apart {
+                Apart::Device(name) => (
+                    format!("{name}, which is on the device"),
+                    "a local of the screen, which the server keeps for the window",
                 ),
-                "a local of the screen, which the server keeps for the window",
+                Apart::Inside(name) => (
+                    format!("{name}, a name of the expression it is in"),
+                    "an s-for around it, or an s-if that finds the value, which the server walks as the window does",
+                ),
+            };
+            return fail_help(
+                draw.span,
+                format!("{} is given {what}, and the server that finds its rows does not have it", draw.flow),
+                help,
             );
         }
         // How many times it is made at most, once for each value of the arguments that read a row.
@@ -278,7 +382,7 @@ pub fn check_draws(prog: &Program, ui: &[Ui]) -> Result<()> {
                     ExprKind::List(items) => i64::try_from(items.len()).unwrap_or(i64::MAX),
                     _ => {
                         return fail_help(
-                            &draw.node.span,
+                            draw.span,
                             format!(
                                 "{} is drawn for each item of {}, a list with no bound, and the server would keep rows for each",
                                 draw.flow,
@@ -295,7 +399,7 @@ pub fn check_draws(prog: &Program, ui: &[Ui]) -> Result<()> {
         let rows = prog.flow(draw.flow).map_or(1, Flow::rows);
         if !draw.by.is_empty() && made.saturating_mul(rows) > NESTED_ROWS_MOST {
             return fail_help(
-                &draw.node.span,
+                draw.span,
                 format!(
                     "{} is drawn up to {made} times, with up to {rows} rows each, and a window holds at most {NESTED_ROWS_MOST} rows drawn inside others",
                     draw.flow
@@ -304,8 +408,7 @@ pub fn check_draws(prog: &Program, ui: &[Ui]) -> Result<()> {
             );
         }
     }
-    check_scrolls(ui, &draws)?;
-    check_reads(prog, ui, &draws)
+    check_scrolls(ui, &draws)
 }
 
 // An element with `s-scroll` is the window of one draw, and stands where its arguments can be read.
@@ -364,34 +467,4 @@ fn check_scrolls(ui: &[Ui], draws: &Draws) -> Result<()> {
         Ok(())
     }
     walk(ui, draws, &mut Vec::new())
-}
-
-// A name alone reads the rows of a flow the window holds by it: of one that takes arguments, the rows of the one draw,
-// and none in the arguments of another, which are worked out before.
-fn check_reads(prog: &Program, ui: &[Ui], draws: &Draws) -> Result<()> {
-    let mut found = Ok(());
-    let mut given: BTreeSet<u32> = BTreeSet::new();
-    for draw in &draws.list {
-        let conds = draw.around.iter().filter_map(|one| match one {
-            Around::Rows { .. } => None,
-            Around::Items { source: e, .. } | Around::Found { cond: e, .. } => Some(*e),
-        });
-        for e in draw.args.iter().chain(conds) {
-            walk_expr(e, &mut |node| {
-                given.insert(node.id);
-            });
-        }
-    }
-    super::walk::walk_ui(ui, &mut |e| {
-        let ExprKind::Name(name) = &e.kind else { return };
-        if found.is_err() || prog.flow(name).is_none_or(|flow| flow.params.is_empty()) {
-            return;
-        }
-        let mut of = draws.list.iter().filter(|draw| draw.flow == name);
-        let one = of.next().filter(|draw| draw.by.is_empty() && of.next().is_none() && !given.contains(&e.id));
-        if one.is_none() {
-            found = fail(&e.span, format!("{name} takes arguments, and {name} alone does not say which rows it reads"));
-        }
-    });
-    found
 }

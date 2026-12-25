@@ -1,0 +1,15 @@
+export record Line {
+  id: Id
+  of: Text
+  price: Int
+}
+shared lines: List[Line] = []
+export view LineRow(Line) {
+  allow anyone
+  id
+  of
+  price
+}
+export flow all(lines) as LineRow limit 20
+export flow lines_of(lines, name: Text) as LineRow limit 20 where of == name sort price
+export pure trimmed(word: Text) -> Text { word.trim() }

@@ -36,10 +36,12 @@ pub const PAINT: u8 = 14;
 /// What a paint ends with: whether the page is slow, whether the window came to another place, whether it audits,
 /// and the note under the page.
 pub const PAINTED: u8 = 15;
-/// What an input holds does not hold its kind, or holds it again: the element, and whether it does not.
+/// What an input holds is no value of its kind, or is one again: the element, and what is said of it, or nothing.
 pub const INVALID: u8 = 16;
 /// An element is given the focus: its number.
 pub const FOCUS: u8 = 17;
+/// An input that holds no value of its kind is given the focus, and what is said of it is shown: its number.
+pub const REPORT: u8 = 18;
 /// The window of a flow is scrolled to its top or its bottom: the element, and whether to the bottom.
 pub const SCROLL: u8 = 19;
 /// A file the program gives the person: its name, and its text.
@@ -59,6 +61,8 @@ pub const AGAIN: u8 = 26;
 pub const MISTAKE: u8 = 27;
 /// The language the page is in, which a screen reader reads it in: its tag.
 pub const LANGUAGE: u8 = 28;
+/// What the window says itself, over the page, in place of what it said: the sentence, or nothing.
+pub const SAYS: u8 = 29;
 
 /// The operations of one answer of the window, in order.
 #[derive(Default)]
@@ -183,9 +187,11 @@ pub enum Op {
     /// [`PAINTED`]: slow, arrived, audits, and the note.
     Painted(bool, bool, bool, String),
     /// [`INVALID`].
-    Invalid(u32, bool),
+    Invalid(u32, String),
     /// [`FOCUS`].
     Focus(u32),
+    /// [`REPORT`].
+    Report(u32),
     /// [`SCROLL`].
     Scroll(u32, bool),
     /// [`DOWNLOAD`]: the name, and the text.
@@ -204,6 +210,8 @@ pub enum Op {
     Mistake(String),
     /// [`LANGUAGE`].
     Language(String),
+    /// [`SAYS`].
+    Says(String),
 }
 
 /// The operations of a buffer, in order; none when it is not one the window wrote.
@@ -257,8 +265,9 @@ pub fn read(bytes: &[u8]) -> Option<Vec<Op>> {
             SEND => Op::Send(r.raw()?),
             PAINT => Op::Paint,
             PAINTED => Op::Painted(r.flag()?, r.flag()?, r.flag()?, r.text()?),
-            INVALID => Op::Invalid(r.int()?, r.flag()?),
+            INVALID => Op::Invalid(r.int()?, r.text()?),
             FOCUS => Op::Focus(r.int()?),
+            REPORT => Op::Report(r.int()?),
             SCROLL => Op::Scroll(r.int()?, r.flag()?),
             DOWNLOAD => Op::Download(r.text()?, r.text()?),
             RELOAD => Op::Reload(r.raw()?),
@@ -268,6 +277,7 @@ pub fn read(bytes: &[u8]) -> Option<Vec<Op>> {
             AGAIN => Op::Again,
             MISTAKE => Op::Mistake(r.text()?),
             LANGUAGE => Op::Language(r.text()?),
+            SAYS => Op::Says(r.text()?),
             _ => return None,
         };
         out.push(op);

@@ -356,6 +356,8 @@ pub fn expr_json(e: &crate::syntax::ast::Expr, how: Fields, before: &Renames) ->
             node("phrase", vec![("set", text(set)), ("key", text(key)), ("args", all(args))])
         }
         ExprKind::Offline => node("offline", Vec::new()),
+        // As the program calls it, before a view is told a flow from a pure.
+        ExprKind::Rows { flow, args, .. } => node("call", vec![("name", name_of(flow)), ("args", all(args))]),
         ExprKind::Forgotten(subject) => node("forgotten", vec![("subject", sub(subject))]),
         ExprKind::Related { who, row, relation, roles, rows, by } => {
             let mut fields = vec![("who", sub(who)), ("row", sub(row)), ("relation", text(relation))];

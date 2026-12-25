@@ -187,16 +187,32 @@ fn settle_results(prog: &mut Program) {
     }
 }
 
-// What an `s-for` walks by a name and its arguments is a flow, `all`, or what a pure gives, `days(3)`, a value read in
-// place: only the program says which.
-fn settle_walks(prog: &mut Program) {
+// What a view reads by a name and its arguments is the rows of a flow, `named(search)`, or what a pure gives, `days(3)`,
+// a value read in place: only the program says which.
+fn settle_calls(prog: &mut Program) {
     let pures: HashSet<String> = prog.pures.keys().map(str::to_string).collect();
+    let flows: HashSet<String> = prog.flows.keys().map(str::to_string).collect();
+    let mut rows = |e: &mut ast::Expr| {
+        if let ast::ExprKind::Call { name, args, as_: None, in_: None } = &mut e.kind
+            && flows.contains(name)
+        {
+            let (flow, args) = (std::mem::take(name), std::mem::take(args));
+            e.kind = ast::ExprKind::Rows { held: flow.clone(), flow, args, by: Vec::new() };
+        }
+    };
     for item in &mut prog.items {
-        let ui = match &mut item.kind {
-            ItemKind::Screen(screen) => &mut screen.ui,
-            ItemKind::Component(component) => &mut component.ui,
+        let (ui, stmts) = match &mut item.kind {
+            ItemKind::Screen(screen) => {
+                let ast::Screen { ui, locals, presence, own, .. } = &mut **screen;
+                (ui, vec![locals, presence, own])
+            }
+            ItemKind::Component(component) => (&mut component.ui, vec![&mut component.own]),
             _ => continue,
         };
+        for stmts in stmts {
+            super::walk::walk_stmts_mut(stmts, &mut rows);
+        }
+        super::walk::walk_ui_mut(ui, &mut rows);
         super::walk::each_ui_mut(ui, &mut |node| {
             let UiKind::For { head, .. } = &mut node.kind else { return };
             if !pures.contains(&head.flow) {
@@ -318,7 +334,7 @@ fn settled(
     found.attempt(settle_copies(&mut prog));
     settle_results(&mut prog);
     settle_entries(&mut prog);
-    settle_walks(&mut prog);
+    settle_calls(&mut prog);
     // The names the program's components, setups, and functions make, numbered from the first for each program.
     let made = Made::new();
     settle_functions(&mut prog, &made);

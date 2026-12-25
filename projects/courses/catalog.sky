@@ -37,13 +37,10 @@ export effect enrol(course: Id, personal name of caller: Text) {
   if name == "" {
     reject "write your name"
   }
-  if courses[course] is some(found) {
-    let attempt = Id.new()
-    // One refused, because the student holds one in the course already, leaves nothing to undo.
-    after 0.ms enrolments.ask(course, found.teacher, caller, name) key attempt else nothing
-  } else {
-    reject "no such course"
-  }
+  let some(found) = courses[course] else { reject "no such course" }
+  let attempt = Id.new()
+  // One refused, because the student holds one in the course already, leaves nothing to undo.
+  after 0.ms enrolments.ask(course, found.teacher, caller, name) key attempt else nothing
 }
 
 // The copy of a course, a moment after it was opened: what other modules read, which may be that moment old.

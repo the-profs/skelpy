@@ -6,6 +6,10 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Added
 
+- `let some(order) = orders[id] else { reject "there is no order" }` names what a shape that may not hold holds, for the lines after it, and its `else` leaves them: with a `reject` in an effect, and with a `return`, a `continue`, or a `break` in a pure ([reference](docs/reference.md#a-shape-that-may-not-hold), [design](docs/design/results.md#shapes), [let-else](docs/errors.md#let-else)). Each thing that may be missing put the rest of an effect one brace deeper, and its refusal at the far end.
+- `s-model="draft.item"` binds a control to a field of a record, so a form of many inputs is one `local` and one argument of its effect; and a control holds an amount, typed `12.5`, the `Id` of a row chosen in a `<select>` or by a radio, and an `Option` of what it holds, `none` while it is empty ([Views](docs/reference.md#views)). A form named each input four times, an amount was typed as a `Decimal` and turned by the effect, and a choice not made yet was a `Text`, `""`. `tell focus "draft.item"` names such a control.
+- A refusal is always seen: when the page reads no `refusal` of the effect, the window says why itself, at the foot of the page, for a screen reader too; and so it does when a page is not open to the person. Such a button did nothing that a person could see.
+- A flow that takes arguments is read by them in any value of a page, `lines_of(order.id).length()`, `matching(search).first()`, and in a total, `count(matching(search)) { r in r.open }` ([Views](docs/reference.md#views)). It was read by an `s-for` alone.
 - `skelpy move shop.sky seats rooms` moves a whole module, with its tests, its invariants, and its jobs of `every`, which have no name to move by ([Modules](docs/reference.md#modules)). What works though no file names it, an effect that a window calls, is imported by the program's file where it goes; what a declaration uses of a package goes with it; and each file keeps its byte order mark and its line endings, where one written on Windows was not moved.
 - An agent mends and moves through `skelpy mcp` ([For an AI agent](docs/reference.md#for-an-ai-agent), [design](docs/design/ai.md)): `fix` makes the edits the compiler is sure of, and `move` moves declarations and modules. `check` takes the text of any file of the program before it is written, a module, a view, or one that is not there yet, and a log that a new version is to run on; `test` takes a folder of programs, a part of the tests, and the simulation with its seed.
 - A test file uses packages, `use shop.tax { vat }`, those of the program and those only its tests use ([Tests](docs/reference.md#tests)). It could import the program's modules alone.
@@ -83,6 +87,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- What a call failed with is said to a person as a sentence, in English, Italian, French, German, Spanish, Portuguese, or Dutch, as the page is: `refusal buy` was `busy` or `forbidden`, the word a test reads. A frame that answers a call says `reject`, what the program said, or `failure`, the word ([Protocols](docs/spec/protocols.md#what-a-window-is-sent)).
+- A window is not sent again a total that a commit left as it was.
 - **The mistakes of a program are told together** ([What the compiler checks](docs/reference.md#what-the-compiler-checks)). The check stopped at the first part that found any, so a program with a wrong name in a view, a wrong kind in an effect, and a prop left out was mended and checked three times. A mistake that only follows from another on its line is left out.
 - **A window tells the server only what the server reads** of what the page keeps: a `presence`, and a `local` that the arguments of a flow, a total, the language of the texts, or `back` read ([What a window keeps](docs/reference.md#what-a-window-sends), [protocol](docs/spec/protocols.md)). Each key typed in any field went to the server and came back, so a form of ten fields asked the server for something at each letter, and what was typed in it left the device before it was sent. `skelpy surface` says which values are told.
 - A mistake of a field of a view, a message, or the `sort` of a flow, and of a prop or an event of a component or a widget, is placed at that name and suggests the one meant, which `skelpy check --fix` writes: `Card has no prop ordr`, did you mean `order`? It was placed at the name of the view or at the tag, and suggested nothing.
@@ -193,6 +199,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- A `go`, a link, or an address of a page not open to the person said nothing; the window says so.
+- An input whose value is not of its kind stopped its form without a word: the browser says what is wrong at the input.
 - `back` closes the dialog that is open, an inner one before the one it is in. It knew the first dialog of a page alone, and with another open it left the page.
 - A slip in a name that an import brings, `add_upp` beside `import sums { add_up }` or `smus.add_up` beside `import sums`, was told as an import that nothing uses, and `skelpy check --fix` took the import away. It says the name, as the file writes it, and `--fix` mends it; and an import that nothing uses no longer hides the other mistakes of the program ([unused-import](docs/errors.md#unused-import)).
 - A package beside the program, `"path": "../tax"`, was not found when the command ran in the program's own folder.

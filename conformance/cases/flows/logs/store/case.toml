@@ -35,7 +35,7 @@ send = { window = "anna", frame = "{k: \"call\", name: \"forget_me\", args: [], 
 frames = [
   "{{any}}k: \"patch\"{{any}}seq: 2, slow: false}",
   "{{any}}forgotten: true, k: \"patch\"{{any}}seq: 3, slow: false}",
-  "{failure: \"\", id: \"c2\", k: \"ok\"}",
+  "{id: \"c2\", k: \"ok\"}",
 ]
 
 [[step]]

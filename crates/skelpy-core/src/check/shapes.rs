@@ -10,7 +10,7 @@ use crate::errors::suggest::did_you_mean;
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{Expr, ExprKind, FieldValue, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
 use crate::syntax::parser::stmt_kind;
-use crate::syntax::show::{show_expr, show_type, written_name};
+use crate::syntax::show::{show_expr, show_type};
 use std::collections::{BTreeSet, HashMap};
 
 fn not_in_effect(kind: &str) -> Option<&'static str> {
@@ -580,18 +580,18 @@ fn gesture(prog: &Program, span: &Span, op: &str, arg: &str, args: &[Expr]) -> R
     }
 }
 
-// The names of the values that inputs are bound to, each as its view gives it.
+// What inputs are bound to, each as its view writes it: a name, or a field of what it holds, `draft.item`.
 fn input_names(prog: &Program) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for at in prog.screens.values() {
         let ItemKind::Screen(screen) = &prog.items[*at].kind else { continue };
         each_ui(&screen.ui, &mut |node| {
             if let UiKind::El(el) = &node.kind
-                && let Some((model, _)) = &el.model
-                && let name = written_name(model)
-                && !names.iter().any(|one| one == name)
+                && let Some(model) = &el.model
+                && let name = model.written()
+                && !names.contains(&name)
             {
-                names.push(name.to_string());
+                names.push(name);
             }
         });
     }

@@ -59,12 +59,21 @@ pub fn write_shown(out: &mut String, value: &Value) {
     }
 }
 
-/// A value as a page shows it.
+/// What a control shows of the value it is bound to, written after `out`, as a person types one: an amount without its
+/// currency, `12.50`, which the page says beside it.
+pub fn write_controlled(out: &mut String, value: &Value) {
+    match value {
+        Value::Some(inner) => write_controlled(out, inner),
+        Value::Money { amount, currency } => out.push_str(&currency.write(*amount)),
+        other => write_shown(out, other),
+    }
+}
+
+/// What a control is bound to in the value its window keeps: the value itself, or a field of the record it is.
 #[must_use]
-pub fn shown(value: &Value) -> String {
-    let mut out = String::new();
-    write_shown(&mut out, value);
-    out
+pub fn bound_in<'v>(kept: &'v Value, model: &Value) -> Option<&'v Value> {
+    let Some(Value::List(fields)) = model.field("fields") else { return Some(kept) };
+    fields.iter().try_fold(kept, |held, field| if let Value::Text(field) = field { held.field(field) } else { None })
 }
 
 // Whether a text starts with a scheme, `javascript:`, after the spaces before it.
@@ -156,7 +165,6 @@ impl Window {
                 parts.push(part);
             }
         };
-        add(self.session.status.clone());
         add(format!("patch {} B", cost.bytes));
         if !cost.fields.is_empty() {
             add(format!("fields {}", cost.fields));
@@ -506,8 +514,9 @@ impl Window {
         text.clear();
         let mut bound = true;
         if let Some(model @ Value::Rec(_)) = node.field("model") {
-            if let Some(value) = self.lookup(text_of(model, "name")) {
-                write_shown(&mut text, value);
+            let kept = self.lookup(text_of(model, "name"));
+            if let Some(value) = kept.and_then(|kept| bound_in(kept, model)) {
+                write_controlled(&mut text, value);
             }
         } else if text_of(node, "tag") == "select"
             && let Some(attr) = written(node, "value")
@@ -522,7 +531,7 @@ impl Window {
         {
             held.given = None;
             if std::mem::take(&mut held.invalid) {
-                self.ops.flag(ops::INVALID, id, false);
+                self.ops.node(ops::INVALID, id, &[""]);
             }
             self.ops.node(ops::MODEL, id, &[&text]);
         }

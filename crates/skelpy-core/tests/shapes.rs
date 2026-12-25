@@ -105,6 +105,83 @@ fn a_name_goes_where_a_shape_that_always_holds_does() {
 }
 
 #[test]
+fn the_lines_after_a_let_with_an_else_read_what_it_names() {
+    for (body, gives_) in [
+        ("let some(n) = [4, 5].first() else { return 0 }\n n * 2", "8"),
+        ("let some(n) = [4][3] else { return 0 }\n n * 2", "0"),
+        ("let Late(n, some(why)) = order(3, Late(2, some(\"abc\"))).state else { return 0 }\n n + why.length()", "5"),
+        ("let Late(n, some(why)) = order(3, Late(2, none)).state else { return 0 }\n n + why.length()", "0"),
+        ("let Order { state: Sent(to), total } = order(3, Sent(\"me\")) else { return 0 }\n total + to.length()", "5"),
+        ("let (3, n) = (3, 7) else { return 0 }\n n", "7"),
+        // One after another, each read by the next, and a name taken again.
+        ("let some(n) = some(1) else { return 0 }\n let ok(n) = some(n + 1).or_err(\"no\") else { return 1 }\n n", "2"),
+        // Of a loop, whose turn it ends, or which it ends; the lines after the loop read none of it.
+        (
+            "var all = 0\n for one in [some(1), none, some(3)] { let some(n) = one else { continue }\n all = all + n }\n all",
+            "4",
+        ),
+        (
+            "var all = 0\n for one in [some(1), none, some(3)] { let some(n) = one else { break }\n all = all + n }\n all",
+            "1",
+        ),
+        // Of the lines of a function, which it ends, and of those of a `map`, of which it ends the pure.
+        ("[some(1), none].filter(|one| { let some(n) = one else { return false }\n n == 1 }).length()", "1"),
+        ("sum([some(1), none]) { one in let some(n) = one else { return 9 }\n n }", "9"),
+        // An `else` may do more than leave, and leave in more ways than one.
+        (
+            "var tried = 0\n for one in [none, some(5)] { let some(n) = one else { tried = tried + 1\n if tried > 3 { break } else { continue } }\n return n + tried }\n 0",
+            "6",
+        ),
+    ] {
+        assert_eq!(gives(&format!("pure p() -> Int {{ {body} }}")), gives_, "{body}");
+    }
+}
+
+#[test]
+fn a_mistake_of_a_let_with_an_else_says_what_to_write() {
+    for (body, says, help) in [
+        (
+            "let n = o.note else { return true }\n n == \"\"",
+            "n is given what is there, whatever it is, and an else is of a shape that may not be",
+            "let some(n) = o.note else { ... }",
+        ),
+        (
+            "let some(n) = o.note else { false }\n n == \"\"",
+            "the lines after this let read what it names, and its else goes on to them",
+            "end its lines with a return, or in a loop with a continue or a break",
+        ),
+        (
+            "let some(n) = o.note else { if o.id == 1 { return true } }\n n == \"\"",
+            "the lines after this let read what it names, and its else goes on to them",
+            "end its lines with a return, or in a loop with a continue or a break",
+        ),
+        (
+            "let Order { id } = o else { return true }\n id == 1",
+            "Order { id } is what is always there, and this else is never reached",
+            "let Order { id } = o",
+        ),
+        (
+            "let Only(n) = Only(1) else { return true }\n n == 1",
+            "no value is left for this else, as Only(n) takes every one",
+            "a match with one case: Only(n) -> ...",
+        ),
+        (
+            "match o.note { some(_) -> let some(n) = o.note else { return true }, none -> false }",
+            "a let with an else is for the lines after it, and this case is one line",
+            "write its lines between braces: Paid -> { ... }",
+        ),
+        ("let some(n) = o.state else { return true }\n n == 1", "some(n) is not a shape of State", ""),
+        ("let some(n) = o.note else { return true }", "these lines give no value", ""),
+        ("let some(n) = o.note else { return n == \"\" }\n n == \"\"", "unknown name n", ""),
+    ] {
+        let wrong = mistake(&format!("enum One {{ Only(Int) }}\npure p(o: Order) -> Bool {{ {body} }}"));
+        assert_eq!((wrong.reason.as_str(), wrong.all.len().max(1)), (says, 1), "{body}");
+        assert!(help.is_empty() || wrong.help.as_deref() == Some(help), "{body}\n{:?}", wrong.help);
+        assert!(kind_of(says).is_some(), "{says} has no page");
+    }
+}
+
+#[test]
 fn a_mistake_of_a_shape_says_what_to_write() {
     const NAMED: &str = "may not be what is there, and a name is given to what always is";
     for (body, says, help) in [
@@ -131,13 +208,14 @@ fn a_mistake_of_a_shape_says_what_to_write() {
         ("(1, 2) is (a, 1 | a)", "a is named in a part of a shape that may not be the one that holds", ""),
         ("let (a, b, c) = (1, 2)\n a == 1", "(a, b, c) takes a tuple of 3, and this is (Int, Int)", "(_, _)"),
         ("let Pair { left } = o\n true", "Pair { left } is not a shape of Order", ""),
-        (
-            "let some(x) = o.note\n true",
-            &format!("some(x) {NAMED}"),
-            "ask for it with a match, or with is: if found is some(x) { ... }",
-        ),
+        ("let some(x) = o.note\n true", &format!("some(x) {NAMED}"), "let some(x) = o.note else { ... }"),
         (
             "let Order { state: Paid, id } = o\n id == 1",
+            &format!("Paid {NAMED}"),
+            "let Order { state: Paid, id } = o else { ... }",
+        ),
+        (
+            "sum([o]) { Order { state: Paid, id } in id } == 1",
             &format!("Paid {NAMED}"),
             "ask for it with a match, or with is: if found is (Order { state: Paid, id }) { ... }",
         ),

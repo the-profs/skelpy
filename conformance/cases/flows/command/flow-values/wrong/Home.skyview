@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import app { lines_of }
+  own typed = ""
+</skelpy>
+
+<template>
+  <main>
+    <p>{lines_of.length()}</p>
+    <p>{lines_of(3).length()}</p>
+    <p>{line_of("a").length()}</p>
+    <p>{count(lines_of) { l in true }}</p>
+  </main>
+</template>

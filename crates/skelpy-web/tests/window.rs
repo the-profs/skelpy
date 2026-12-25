@@ -4,7 +4,7 @@
 
 use skelpy_core::check::program::Program;
 use skelpy_core::value::{Value, codec};
-use skelpy_runtime::world::{Ids, World};
+use skelpy_runtime::world::{Ids, Outcome, World};
 use skelpy_web::Window;
 use skelpy_web::ops::{self, Op};
 use std::collections::HashMap;
@@ -29,7 +29,7 @@ struct Node {
     attrs: Vec<(String, String)>,
     children: Vec<u32>,
     value: String,
-    invalid: bool,
+    invalid: String,
 }
 
 // The page as the JavaScript keeps it, and what the window asked of it besides.
@@ -38,6 +38,7 @@ struct Page {
     nodes: HashMap<u32, Node>,
     sent: Vec<Value>,
     focused: Option<u32>,
+    says: String,
     paint: bool,
     logs: Vec<String>,
 }
@@ -79,10 +80,11 @@ impl Page {
                 Op::Release(id) => {
                     self.nodes.remove(&id).expect("a node released once");
                 }
-                Op::Focus(id) => self.focused = Some(id),
+                Op::Focus(id) | Op::Report(id) => self.focused = Some(id),
+                Op::Says(says) => self.says = says,
                 Op::Send(bytes) => self.sent.push(codec::decode(&bytes).expect("a message")),
                 Op::Paint => self.paint = true,
-                Op::Invalid(id, on) => self.nodes.get_mut(&id).expect("an input").invalid = on,
+                Op::Invalid(id, said) => self.nodes.get_mut(&id).expect("an input").invalid = said,
                 Op::Log(level, line) => self.logs.push(format!("{level}: {line}")),
                 _ => {}
             }
@@ -187,15 +189,16 @@ impl Browser {
                 let args: Vec<Value> =
                     message.field("args").map(|args| args.items().iter().cloned().collect()).unwrap();
                 let outcome = self.world.call(&text("name"), &session, args, None);
-                let answer = if outcome.ok() {
-                    skelpy_core::log::event::record(vec![("k", Value::text("ok")), ("id", Value::text(text("id")))])
-                } else {
-                    skelpy_core::log::event::record(vec![
-                        ("k", Value::text("fail")),
-                        ("id", Value::text(text("id"))),
-                        ("failure", Value::text("refused")),
-                    ])
-                };
+                let id = ("id", Value::text(text("id")));
+                let answer = skelpy_core::log::event::record(match &outcome {
+                    Outcome::Failed(failure) => {
+                        vec![("k", Value::text("fail")), id, ("failure", Value::text(failure.as_str()))]
+                    }
+                    Outcome::Rejected(reject) => {
+                        vec![("k", Value::text("fail")), id, ("reject", Value::text(reject.as_str()))]
+                    }
+                    Outcome::Done(_) | Outcome::Waiting => vec![("k", Value::text("ok")), id],
+                });
                 let patch = self.world.snapshot(&session, false).expect("a patch");
                 self.window.receive(&codec::encode(&patch).unwrap());
                 self.window.receive(&codec::encode(&answer).unwrap());
@@ -360,12 +363,12 @@ fn every_expression_of_the_screens_reads_back_as_it_was_sent() {
 fn written(name: &str, files: &[(&str, &str)]) -> Arc<Program> {
     let dir = std::env::temp_dir().join(format!("skelpy-web-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    for (file, text) in files {
+    let manifest = ("sky.json", r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#);
+    for (file, text) in std::iter::once(&manifest).chain(files) {
         let path = dir.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#).unwrap();
     let source = skelpy_core::syntax::lexer::read_source(&std::fs::read_to_string(dir.join("app.sky")).unwrap());
     let tree = skelpy_runtime::disk::DiskTree::new(dir.clone());
     let prog = skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles");
@@ -681,4 +684,235 @@ export effect on_close() { allow anyone  mark <- 70 }
     let reset = browser.page.find("a");
     browser.fire(reset, "click");
     holds(&browser, &["<p>typed 5, true 8 0</p>", ">4</a>"]);
+}
+
+// The rows of a flow that takes arguments are read by a call wherever a page reads a value: those an `s-for` of the same
+// arguments draws, those of the row they are read inside, and those of what an `s-if` found, the arguments of one flow
+// read from the rows of another; and a total of them counts every row, past the limit.
+#[test]
+fn a_page_reads_the_rows_of_a_flow_by_its_arguments_in_any_value() {
+    let app = "record Item { id: Id, tag: Text, of: Text }
+view Line(Item) { allow anyone  id  tag  of }
+shared items: List[Item] = []
+export flow named(items, word: Text) as Line limit 2 where tag.contains(word) sort tag
+export flow within(items, name: Text) as Line limit 5 where of == name sort tag
+export effect add(tag: Text, of: Text) { allow anyone  let id = Id.new()  items[id] <- Item { id: id, tag: tag, of: of } }
+";
+    let page = "<skelpy setup screen home>
+  import app { named, within }
+  import Badge
+  local q = \"\"
+  derived shown = named(q).length()
+</skelpy>
+<template>
+  <main>
+    <input aria-label=\"search\" s-model=\"q\" />
+    <p s-if=\"named(q).length() == 0\">nothing</p>
+    <p s-else>{shown} of {count(named(q)) { l in true }}, {fold(named(q), \"\") { all, l in all + \"+\" + l.tag }}</p>
+    <i s-for=\"line in named(q) key line.id\">{line.tag}:{within(line.tag).length()}</i>
+    <u s-if=\"named('a').first() is some(one)\">{one.tag} has {within(one.tag).length()}<s s-for=\"in_it in within(one.tag) key in_it.id\">{in_it.tag}</s></u>
+    <b s-if=\"named('a').first() is some(one) and within(one.tag).last() is some(last)\">last {last.tag} {within(last.tag).length()}</b>
+    <Badge :of=\"q\" />
+  </main>
+</template>
+";
+    let badge = "<skelpy setup>
+  import app { named }
+  props(of: Text)
+</skelpy>
+<template>
+  <em>{of}={sum(named(of)) { l in l.tag.length() }}</em>
+</template>
+";
+    let files = [("app.sky", app), ("Page.skyview", page), ("Badge.skyview", badge)];
+    let mut browser = Browser::open(written("by-arguments", &files));
+    let holds = |browser: &Browser, parts: &[&str]| {
+        let html = browser.html();
+        for part in parts {
+            assert!(html.contains(part), "{part} in {html}");
+        }
+    };
+    holds(&browser, &["<p>nothing</p>", "<em>=0</em>"]);
+    for (tag, of) in [("a", ""), ("ab", "a"), ("abc", "a"), ("b", "ab"), ("x", "abc")] {
+        assert!(browser.world.call("add", "w", vec![Value::text(tag), Value::text(of)], None).ok());
+    }
+    let patch = browser.world.snapshot("w", false).expect("a patch");
+    browser.receive(&patch);
+    holds(&browser, &["<p>2 of 5, +a+ab</p>", "<i>a:2</i><i>ab:1</i>", "<u>a has 2<s>ab</s><s>abc</s></u>"]);
+    holds(&browser, &["<b>last abc 1</b>", "<em>=8</em>"]);
+    let input = browser.page.find("input");
+    browser.typed(input, "b");
+    holds(&browser, &["<p>2 of 3, +ab+abc</p>", "<i>ab:1</i><i>abc:1</i>", "<u>a has 2", "<em>b=6</em>"]);
+    browser.typed(input, "z");
+    holds(&browser, &["<p>nothing</p>", "<em>z=0</em>"]);
+    // A row another person writes reaches what reads it.
+    assert!(browser.world.call("add", "w", vec![Value::text("z"), Value::text("a")], None).ok());
+    let patch = browser.world.snapshot("w", false).expect("a patch");
+    browser.receive(&patch);
+    holds(&browser, &["<p>1 of 1, +z</p>", "<i>z:0</i>", "<u>a has 3", "<b>last z 0</b>", "<em>z=1</em>"]);
+    assert_eq!(browser.page.logs, Vec::<String>::new());
+}
+
+// Why a call was refused is said by the page that reads it, where it does, and else by the window itself, until the
+// person does something else: what the program said, or a sentence in the program's language for the word a call fails
+// with, which no person is shown. So is a page that cannot be opened.
+#[test]
+fn a_refusal_the_page_does_not_say_is_said_by_the_window() {
+    let app = "shared taken = 0
+export effect take(n: Int) {
+  allow anyone
+  if n > 2 { reject \"only two are left\" }
+  taken <- taken + n
+}
+export effect close_all() { allow caller == operator  taken <- 0 }
+export effect give(n: Int) { allow anyone  if n > taken { reject \"none to give\" }  taken <- taken - n }
+";
+    let page = "<skelpy setup screen home>
+  import app { take, close_all, give }
+  local n = 3
+</skelpy>
+<template>
+  <main>
+    <button @click=\"take(n)\">take</button>
+    <button @click=\"close_all()\">close</button>
+    <button @click=\"give(9)\">give</button>
+    <p s-if=\"refusal give is some(why)\">not given: {why}</p>
+    <input aria-label=\"n\" s-model=\"n\" />
+  </main>
+</template>
+";
+    let sky = "{ \"name\": \"Prese\", \"version\": \"0.1.0\", \"main\": \"app.sky\", \"language\": \"it\" }";
+    let files = [("app.sky", app), ("Page.skyview", page), ("sky.json", sky)];
+    let mut browser = Browser::open(written("says", &files));
+    let mut buttons: Vec<u32> = browser.page.nodes.keys().copied().collect();
+    buttons.retain(|id| browser.page.nodes[id].tag == "button");
+    buttons.sort_unstable();
+    let [take, close, give] = buttons[..] else { panic!("three buttons") };
+    browser.fire(take, "click");
+    assert_eq!(browser.page.says, "only two are left");
+    browser.fire(close, "click");
+    assert_eq!(browser.page.says, "Questa azione non è permessa.");
+    // One the page says is not said twice, and what was said of the call before goes.
+    browser.fire(give, "click");
+    assert_eq!(browser.page.says, "");
+    assert!(browser.html().contains("<p>not given: none to give</p>"), "{}", browser.html());
+    // A call that commits says nothing.
+    browser.fire(take, "click");
+    let input = browser.page.find("input");
+    browser.typed(input, "1");
+    browser.fire(take, "click");
+    assert_eq!(browser.page.says, "");
+    browser.receive(&skelpy_core::log::event::record(vec![("k", Value::text("stays"))]));
+    assert_eq!(browser.page.says, "Questa pagina non può essere aperta.");
+    // What is typed and is no number is said at its input, which a call that reads it gives the focus.
+    browser.typed(input, "tre");
+    assert_eq!(browser.page.nodes[&input].invalid, "Questo valore non è valido.");
+    browser.page.focused = None;
+    browser.fire(take, "click");
+    assert_eq!(browser.page.focused, Some(input));
+    browser.typed(input, "2");
+    assert_eq!(browser.page.nodes[&input].invalid, "");
+}
+
+// A form of many inputs is one record: each control is bound to a field of it, an amount and a choice of a row among
+// them, and a choice not made yet is none. A page that changes a field leaves the others as they are.
+#[test]
+fn a_control_holds_a_field_of_a_record_an_amount_and_a_choice_that_may_be_none() {
+    let app = "enum Rate { Low, High }
+export record Draft { item: Text, price: Money[eur], rate: Option[Rate], of: Who }
+export record Who { name: Text, age: Option[Int] }
+export record Person { id: Id, name: Text }
+shared people: List[Person] = []
+export effect add(name: Text) { allow caller == operator  let id = Id.new()  people[id] <- Person { id: id, name: name } }
+shared done: List[Draft] = []
+export view Named(Person) { allow anyone  id  name }
+export flow all(people) as Named sort name
+export shared said = \"\"
+export effect open(chosen: Option[Id], draft: Draft) locks people {
+  allow anyone
+  let some(who) = chosen else { reject \"choose who\" }
+  let some(person) = people[who] else { reject \"no one\" }
+  let rate = match draft.rate { some(Low) -> \"low\", some(High) -> \"high\", none -> \"-\" }
+  said <- \"{person.name} {draft.item} {draft.price} {rate} {draft.of.name} {draft.of.age.default(0)}\"
+}
+";
+    let page = "<skelpy setup screen home>
+  import app { all, open, said, Draft, Who }
+  local chosen: Option[Id] = none
+  local draft = Draft { item: \"bike\", price: 5 eur, rate: none, of: Who { name: \"\", age: none } }
+</skelpy>
+<template>
+  <main>
+    <form s-form @submit=\"open(chosen, draft)\">
+      <select aria-label=\"who\" s-model=\"chosen\">
+        <option value=\"\">no one</option>
+        <option s-for=\"one in all key one.id\" :value=\"one.id\">{one.name}</option>
+      </select>
+      <input aria-label=\"item\" s-model=\"draft.item\" />
+      <input aria-label=\"price\" s-model=\"draft.price\" />
+      <select aria-label=\"rate\" s-model=\"draft.rate\"><option value=\"\"></option><option>Low</option><option>High</option></select>
+      <input aria-label=\"name\" s-model=\"draft.of.name\" />
+      <input aria-label=\"age\" s-model=\"draft.of.age\" />
+    </form>
+    <p>{said}</p>
+    <b>{draft.item} {draft.price} {draft.of.name}</b>
+  </main>
+</template>
+";
+    let mut browser = Browser::open(written("fields", &[("app.sky", app), ("Page.skyview", page)]));
+    for name in ["Anna", "Bruno"] {
+        assert!(browser.world.operator_call("add", vec![Value::text(name)], None, None, None).ok());
+    }
+    let patch = browser.world.snapshot("w", false).expect("a patch");
+    browser.receive(&patch);
+    let labelled = |browser: &Browser, label: &str| {
+        let is_it = |node: &Node| node.attrs.iter().any(|(name, value)| name == "aria-label" && value == label);
+        *browser.page.nodes.iter().find(|(_, node)| is_it(node)).unwrap_or_else(|| panic!("{label}")).0
+    };
+    let value = |browser: &Browser, label: &str| browser.page.nodes[&labelled(browser, label)].value.clone();
+    let all = |browser: &Browser| ["who", "item", "price", "rate", "name", "age"].map(|label| value(browser, label));
+    let start = ["", "bike", "0.05", "", "", ""].map(String::from);
+    assert_eq!(all(&browser), start);
+    let form = browser.page.find("form");
+    // Nothing is chosen: the effect is what says so, and what was typed stays.
+    let item = labelled(&browser, "item");
+    browser.typed(item, "lamp");
+    browser.fire(form, "submit");
+    assert_eq!(browser.page.says, "choose who");
+    assert_eq!(value(&browser, "item"), "lamp");
+    // What is no amount of the currency is said at its input, and the call is not sent.
+    let price = labelled(&browser, "price");
+    for wrong in ["12,5", "1.234", "a lot", ""] {
+        browser.typed(price, wrong);
+        assert_eq!(browser.page.nodes[&price].invalid, "This value is not valid.", "{wrong}");
+    }
+    browser.typed(price, "12.5");
+    assert_eq!(browser.page.nodes[&price].invalid, "");
+    assert!(browser.html().contains("<b>lamp EUR 12.50 </b>"), "{}", browser.html());
+    // A row is chosen by its id, as its option holds it.
+    let html = browser.html();
+    let bruno = html.split("value=\"").find(|part| part.ends_with("Bruno</option><") || part.contains(">Bruno<"));
+    let id = bruno.and_then(|part| part.split('"').next()).expect("the option of Bruno").to_string();
+    let who = labelled(&browser, "who");
+    browser.typed(who, &id);
+    for (label, text) in [("rate", "High"), ("name", "Rosa"), ("age", "41")] {
+        let at = labelled(&browser, label);
+        browser.typed(at, text);
+    }
+    browser.fire(form, "submit");
+    assert!(browser.html().contains("<p>Bruno lamp EUR 12.50 high Rosa 41</p>"), "{}", browser.html());
+    // The call committed, so each control is what it started as, and the record whole.
+    assert_eq!(all(&browser), start);
+    assert!(browser.html().contains("<b>bike EUR 0.05 </b>"), "{}", browser.html());
+    // An effect gives the focus to the control of a field as the view writes it.
+    let tell = [("k", "tell"), ("op", "focus"), ("arg", "draft.of.name")].map(|(name, said)| (name, Value::text(said)));
+    browser.receive(&skelpy_core::log::event::record(tell.into()));
+    assert_eq!(browser.page.focused, Some(labelled(&browser, "name")));
+    // One that holds an Option and is emptied is none, and not a mistake.
+    let age = labelled(&browser, "age");
+    browser.typed(age, "x");
+    assert_eq!(browser.page.nodes[&age].invalid, "This value is not valid.");
+    browser.typed(age, "");
+    assert_eq!(browser.page.nodes[&age].invalid, "");
+    assert!(browser.page.logs.is_empty(), "{:?}", browser.page.logs);
 }

@@ -356,8 +356,8 @@ fn no_tag<'a>(prog: &Program, shape: &'a Shape) -> Option<(&'a Span, &'a str)> {
 }
 
 /// What is wrong with the cases of a `match` over a value of a kind: a case nothing reaches, and the values that have
-/// none.
-pub(super) fn wrong_cases(prog: &Program, of: &Ty, cases: &[Case]) -> Vec<Wrong> {
+/// none. Those of a `let` with an `else`, which `goes_on` to the lines after it, are its shape and what is left.
+pub(super) fn wrong_cases(prog: &Program, of: &Ty, cases: &[Case], goes_on: bool) -> Vec<Wrong> {
     let mut said = Vec::new();
     for case in cases {
         fields_said(prog, &case.shape, &mut said);
@@ -379,12 +379,19 @@ pub(super) fn wrong_cases(prog: &Program, of: &Ty, cases: &[Case]) -> Vec<Wrong>
                 out.push((Some(mistake.span), mistake.reason, mistake.help));
             } else if table.left(&rows, &row).is_none() {
                 let written = crate::syntax::show::show_shape(shape);
-                let reason = if matches!(shape.kind, ShapeKind::Any) {
-                    "no value is left for _, as the cases before it take every one".to_string()
+                let (reason, help) = if goes_on {
+                    let first = crate::syntax::show::show_shape(&cases[0].shape);
+                    let help = format!("a match with one case: {first} -> ...");
+                    (format!("no value is left for this else, as {first} takes every one"), help)
                 } else {
-                    format!("no value reaches {written}, which the cases before it take")
+                    let help = "remove it, or put it before them".to_string();
+                    if matches!(shape.kind, ShapeKind::Any) {
+                        ("no value is left for _, as the cases before it take every one".to_string(), help)
+                    } else {
+                        (format!("no value reaches {written}, which the cases before it take"), help)
+                    }
                 };
-                out.push((Some(shape.span.clone()), reason, Some("remove it, or put it before them".into())));
+                out.push((Some(shape.span.clone()), reason, Some(help)));
             }
             // A case with an `if` may leave what it takes to the ones after it.
             if !case.guarded {

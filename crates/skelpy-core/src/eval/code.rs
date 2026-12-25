@@ -62,6 +62,9 @@ pub(crate) enum Op {
     Refusal { dst: u16, name: u32 },
     /// `offline`.
     Offline { dst: u16 },
+    /// The rows a window holds by a name that starts with this one, a text of the code's, and says the values in places
+    /// one after another; none when it holds none by it yet.
+    Rows { dst: u16, name: u32, first: u16, n: u16 },
     /// `t.key(args)`; its arguments are worked out as its text asks for them.
     Phrase { dst: u16, at: u32 },
     /// `forgotten who`.

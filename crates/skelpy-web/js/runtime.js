@@ -26,6 +26,7 @@
   first.onclose = () => early.push({ close: true });
   const app = document.querySelector("#app");
   const note = document.querySelector("#skelpy-note");
+  const says = document.querySelector("#skelpy-says");
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
@@ -224,18 +225,22 @@
         }
         case 16: {
           const el = nodes.get(int());
-          if (byte() === 1) {
-            el.dataset.invalid = "1";
-            el.setAttribute("aria-invalid", "true");
-          } else {
-            delete el.dataset.invalid;
-            el.removeAttribute("aria-invalid");
-          }
+          const said = text();
+          if (said) el.setAttribute("aria-invalid", "true");
+          else el.removeAttribute("aria-invalid");
+          // The browser shows it at the input, as of any other it does not take, unless the page describes the input itself.
+          el.setCustomValidity(el.hasAttribute("aria-describedby") ? "" : said);
           break;
         }
         case 17:
           nodes.get(int())?.focus();
           break;
+        case 18: {
+          const el = nodes.get(int());
+          if (el?.validationMessage) el.reportValidity();
+          else el?.focus();
+          break;
+        }
         case 19: {
           const el = nodes.get(int());
           el.scrollTop = byte() === 1 ? el.scrollHeight : 0;
@@ -270,6 +275,9 @@
         case 28:
           document.documentElement.lang = text();
           break;
+        case 29:
+          say(text());
+          break;
         default:
           throw new Error("skelpy: an operation of the window the page does not know");
       }
@@ -281,7 +289,7 @@
   function place(parent, order) {
     const wanted = new Set(order);
     for (const child of [...parent.childNodes]) {
-      if (wanted.has(child)) continue;
+      if (wanted.has(child) || child === says) continue;
       const dialogs = child instanceof Element ? [...(child.localName === "dialog" ? [child] : []), ...child.querySelectorAll("dialog")] : [];
       child.remove();
       for (const one of dialogs) {
@@ -536,6 +544,16 @@
     said.textContent = text;
     document.body.append(said);
   }
+
+  // What the window says itself, over the page until the person does something else or presses it: in the dialog that is
+  // open, when one is, since nothing outside it is read or pressed meanwhile.
+  function say(text) {
+    says.textContent = "";
+    if (!text) return;
+    ([...document.querySelectorAll("dialog:modal")].pop() ?? document.body).append(says);
+    says.textContent = text;
+  }
+  says.addEventListener("click", () => say(""));
 
   // The page is named as its view says, by a `<title>`, or else by its first heading, so a tab, a bookmark, and a screen
   // reader tell a screen from another.

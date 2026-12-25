@@ -83,28 +83,22 @@ export effect request(slot: Id, party: Int, personal name of caller: Text, perso
 
 effect take(slot: Id, party: Int, who: Id) {
   allow caller == clock
-  if slots[slot] is some(found) {
-    if found.seats_left < party {
-      reject "not enough seats"
-    }
-    slots[slot].seats_left <- found.seats_left - party
-    let ticket = Id.new()
-    after 0.ms confirm(who) key ticket else give_back(slot, party)
-  } else {
-    reject "no such slot"
+  let some(found) = slots[slot] else { reject "no such slot" }
+  if found.seats_left < party {
+    reject "not enough seats"
   }
+  slots[slot].seats_left <- found.seats_left - party
+  let ticket = Id.new()
+  after 0.ms confirm(who) key ticket else give_back(slot, party)
 }
 
 effect confirm(who: Id) {
   allow caller == clock
-  if bookings[who] is some(held) {
-    if held.state != Pending {
-      reject "the booking is gone"
-    }
-    bookings[who].state <- Confirmed
-  } else {
+  let some(held) = bookings[who] else { reject "the booking is gone" }
+  if held.state != Pending {
     reject "the booking is gone"
   }
+  bookings[who].state <- Confirmed
 }
 
 effect decline(who: Id) {
@@ -124,16 +118,13 @@ effect give_back(slot: Id, party: Int) {
 // The guest cancels. The seats go back to the slot.
 export effect cancel() {
   allow anyone
-  if bookings[caller] is some(held) {
-    if held.state != Confirmed {
-      reject "nothing to cancel"
-    }
-    bookings[caller].state <- Cancelled
-    let refund = Id.new()
-    after 0.ms give_back(held.slot, held.party) key refund else give_back(held.slot, 0)
-  } else {
+  let some(held) = bookings[caller] else { reject "nothing to cancel" }
+  if held.state != Confirmed {
     reject "nothing to cancel"
   }
+  bookings[caller].state <- Cancelled
+  let refund = Id.new()
+  after 0.ms give_back(held.slot, held.party) key refund else give_back(held.slot, 0)
 }
 
 // The guest asks to be forgotten. The name and the phone go. The seats stay taken.

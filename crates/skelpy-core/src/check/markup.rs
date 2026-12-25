@@ -42,7 +42,8 @@ pub fn check_markup(screen: &ast::Screen) -> Result<()> {
 
 fn check(el: &El, span: &crate::errors::Span, in_label: bool, labelled: &HashSet<String>) -> Result<()> {
     let named = has(el, "aria-label") || has(el, "aria-labelledby");
-    if let Some((model, _)) = &el.model
+    if let Some(model) = &el.model
+        && let model = model.written()
         && !in_label
         && !named
         && !static_attr(el, "id").is_some_and(|id| labelled.contains(&id))

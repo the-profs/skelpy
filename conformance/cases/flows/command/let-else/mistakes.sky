@@ -1,0 +1,10 @@
+enum One { Only(Int) }
+shared left = 3
+
+effect ea(x: Option[Int]) { allow anyone  let some(n) = x  left <- n }
+effect eb(x: Option[Int]) { allow anyone  let n = x else { reject "no" }  left <- n }
+effect ec(x: Option[Int]) { allow anyone  let some(n) = x else { left <- 2 }  left <- n }
+pure pa(x: Option[Int]) -> Int { let some(n) = x else { 0 }  n }
+pure pb(x: (Int, Int)) -> Int { let (a, b) = x else { return 0 }  a + b }
+pure pc(x: Option[Int]) -> Int { match x { some -> let some(n) = x else { return 0 }, none -> 0 } }
+test "t" { let some(n) = some(3) else { reject "no" }  expect n == 3 }

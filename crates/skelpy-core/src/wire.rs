@@ -3,13 +3,16 @@
 //! them. A component put in its place is sent as its nodes, which are all the window draws of it, and with its own
 //! values when it has some, which the window keeps for it.
 
-use crate::check::draws::{Draw, Draws};
+use crate::check::draws::{Draw, Draws, flow_of};
 use crate::errors::Span;
 use crate::syntax::ast::{
     Action, Attr, Base, El, Expr, ExprKind, FieldValue, Lambda, LambdaParam, Match, ModelKind, Part, Pattern, Stmt,
     StmtKind, Ui, UiKind, Unop,
 };
-use crate::value::{Rec, Value, codec, hex};
+use crate::syntax::show::written_name;
+use crate::value::list::List;
+use crate::value::number::Number;
+use crate::value::{Currency, Rec, Value, codec, hex};
 use std::sync::Arc;
 
 fn rec(fields: Vec<(&str, Value)>) -> Value {
@@ -160,15 +163,28 @@ fn element_value(el: &El, draws: &Draws) -> Value {
         ),
         (
             "model",
-            el.model.as_ref().map_or(Value::None, |(name, _)| {
-                let mut fields = vec![("name", text(name))];
-                match &el.model_kind {
-                    Some(ModelKind::Tags(tags)) => {
+            el.model.as_ref().map_or(Value::None, |model| {
+                let mut fields = vec![("name", text(&model.name))];
+                if !model.fields.is_empty() {
+                    fields.push(("fields", list(model.fields.iter().map(|field| text(field)))));
+                }
+                let mut kind = model.kind.as_ref().unwrap_or(&ModelKind::Of("Text"));
+                if let ModelKind::Maybe(held) = kind {
+                    fields.push(("maybe", Value::Bool(true)));
+                    kind = held;
+                }
+                match kind {
+                    ModelKind::Tags(tags) => {
                         fields.push(("kind", text("Tag")));
                         fields.push(("tags", list(tags.iter().map(|tag| text(tag)))));
                     }
-                    Some(ModelKind::Of(kind)) => fields.push(("kind", text(kind))),
-                    None => fields.push(("kind", text("Text"))),
+                    ModelKind::Money(currency) => {
+                        fields.push(("kind", text("Money")));
+                        fields.push(("cur", text(currency.as_str())));
+                    }
+                    ModelKind::Of(kind) => fields.push(("kind", text(kind))),
+                    // An Option of an Option is no kind a control holds.
+                    ModelKind::Maybe(_) => {}
                 }
                 rec(fields)
             }),
@@ -187,6 +203,31 @@ fn element_value(el: &El, draws: &Draws) -> Value {
         ("children", nodes(&el.children, draws)),
     ]);
     rec(fields)
+}
+
+/// What a control is bound to as its view writes it, `draft.item`, read back from what [`node_value`] wrote of it.
+#[must_use]
+pub fn model_written(model: &Value) -> String {
+    let fields = model.field("fields").map_or(List::empty(), Value::items);
+    let name = if let Some(Value::Text(name)) = model.field("name") { written_name(name) } else { "" };
+    fields.iter().fold(name.to_string(), |path, field| format!("{path}.{}", field.show()))
+}
+
+/// The kind of the value a control is bound to, read back from what [`node_value`] wrote of it.
+#[must_use]
+pub fn model_kind(model: &Value) -> ModelKind {
+    let said = |name: &str| if let Some(Value::Text(said)) = model.field(name) { &**said } else { "" };
+    let kind = match said("kind") {
+        "Tag" => {
+            ModelKind::Tags(model.field("tags").map_or(List::empty(), Value::items).iter().map(Value::show).collect())
+        }
+        "Money" => Currency::of(said("cur")).map_or(ModelKind::Of("Text"), ModelKind::Money),
+        kind => {
+            let known = ["Bool", "Date", "Duration", "Id"].into_iter().find(|one| *one == kind);
+            ModelKind::Of(known.or_else(|| Number::of(kind).map(Number::name)).unwrap_or("Text"))
+        }
+    };
+    if model.field("maybe").is_some() { ModelKind::Maybe(Box::new(kind)) } else { kind }
 }
 
 /// What an element does when acted on, as the window reads it.
@@ -230,6 +271,11 @@ pub fn expr_value(e: &Expr) -> Value {
         ExprKind::Pending(name) => node("pending", vec![("name", text(name))]),
         ExprKind::Refusal(name) => node("refusal", vec![("name", text(name))]),
         ExprKind::Offline => node("offline", Vec::new()),
+        // Rows that are one for the window are the value of a name; else its name for them starts with this one.
+        ExprKind::Rows { held, by, .. } if by.is_empty() => node("name", vec![("n", text(held))]),
+        ExprKind::Rows { held, args, by, .. } => {
+            node("rows", vec![("name", text(held)), ("by", list(by.iter().map(|at| expr_value(&args[*at]))))])
+        }
         ExprKind::Phrase { set, key, args } => {
             node("phrase", vec![("set", text(set)), ("key", text(key)), ("args", exprs(args))])
         }
@@ -421,6 +467,10 @@ pub fn expr_of(v: &Value) -> Expr {
         "pending" => ExprKind::Pending(text_at("name", "")),
         "refusal" => ExprKind::Refusal(text_at("name", "")),
         "offline" => ExprKind::Offline,
+        "rows" => {
+            let (held, args) = (text_at("name", ""), args("by"));
+            ExprKind::Rows { flow: flow_of(&held).to_string(), by: (0..args.len()).collect(), args, held }
+        }
         "phrase" => ExprKind::Phrase { set: text_at("set", ""), key: text_at("key", ""), args: args("args") },
         "forgotten" => ExprKind::Forgotten(boxed("subject")),
         "unop" => {

@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { lines_of }
+  own typed = ""
+</skelpy>
+
+<template>
+  <main>
+    <p>{lines_of(typed).length()}</p>
+  </main>
+</template>
