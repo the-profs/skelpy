@@ -127,6 +127,48 @@ fn a_name_dropped_or_whose_kind_changed_is_told_with_a_checkpoint_and_without_on
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// Each thing the program would lose of the log is said at once: a record without its step hid the name dropped and the
+// job that waits for an effect gone, which were said one after another as each was mended.
+#[test]
+fn everything_a_program_would_lose_of_a_log_is_told_at_once() {
+    let base = folder("all");
+    let jobs = "shared told = 0
+effect plan() {
+  allow anyone
+  after 1.day tell_all(3)
+}
+effect tell_all(n: Int) {
+  allow caller == clock
+  told <- told + n
+}
+";
+    let first = format!("{SHOP}{jobs}");
+    let log = base.join("app.log");
+    let mut world = opened(&first, &log).expect("made");
+    done(&mut world, "add", vec![Value::text("anna")]);
+    done(&mut world, "rated", vec![Value::Int(500)]);
+    done(&mut world, "plan", Vec::new());
+    world.checkpoint_every(1);
+    done(&mut world, "count", Vec::new());
+    drop(world);
+    let next = first
+        .replace("  name: Text\n", "  name: Text\n  age: Int\n")
+        .replace("name: name,", "name: name, age: 3,")
+        .replace("rate", "tax")
+        .replace("tell_all", "tell_some");
+    for why in [
+        World::reading(&compiled(&next), &log).err().expect("it is refused").join("\n"),
+        opened(&next, &log).err().expect("it is refused"),
+    ] {
+        for said in ["write migrate Client 1 -> 2", "the log holds rate", "tell_all"] {
+            assert!(why.contains(said), "{said}: {why}");
+        }
+        assert_eq!(why.lines().count(), 3, "{why}");
+    }
+    drop(opened(&first, &log).expect("the log is as it was"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 const FIRST: &str = "record Item {
   id: Id
   price: Int

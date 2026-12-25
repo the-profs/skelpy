@@ -17,6 +17,7 @@ use crate::log::keys::{Keys, Sealed, lock_value, open_value};
 use crate::log::store::{Reading, Store, new_salt, read_root};
 use crate::log::{lost, restore};
 use skelpy_core::check::program::Program;
+use skelpy_core::check::schema::schema_problems;
 use skelpy_core::log::event::{
     CROSS, Event, LOG_FORMAT, PendingJob, event_from, event_value, int_of, list_of, set_field, text_of,
 };
@@ -298,7 +299,11 @@ fn upgrade(prog: &Program, world: &World, path: &Path) -> Result<usize, String> 
         return Ok(0);
     }
     let (store, opened) = Store::open(path, Reading::FromCheckpoint).map_err(trouble(path))?;
-    super::journal::readable(prog, &opened.root).map_err(|why| why.join("\n"))?;
+    super::journal::readable(&opened.root).map_err(|why| why.join("\n"))?;
+    // One the program does not read is not written again, and is refused as it is opened, with all it would lose.
+    if !schema_problems(prog, &super::journal::header_of(prog, &opened.root)).is_empty() {
+        return Ok(0);
+    }
     // The keys a stop left of a forget the log holds go before anything is opened with them.
     forgets_finished(path, &mut keys, opened.last_seq()).map_err(&io)?;
     if store.archive().is_some_and(crate::log::archive::Archive::removed_any) {

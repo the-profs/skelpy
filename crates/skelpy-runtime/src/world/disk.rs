@@ -199,7 +199,7 @@ impl World {
         if let Some(cut) = &opened.cut {
             world.server_log(format!("log: trimmed {} bytes, lost {}", cut.bytes, counted(cut.frames, "event")));
         }
-        readable(prog, &opened.root)?;
+        readable(&opened.root)?;
         // What a node writes is for the others too: a process that does not know them would leave them without it.
         let of_node = text_of(&opened.root, "node").to_string();
         if !of_node.is_empty() && world.node.is_none() {

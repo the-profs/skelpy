@@ -606,7 +606,7 @@ fn row_field_holding<'r>(row: &'r Value, held: &Value) -> &'r str {
 /// What a log says of each record, as its root holds it: under the names the program gives them now. `Date` is a record
 /// in a log written when a record could take that name, and the kind in one of a format since; and a kind that a record
 /// takes is that one, whatever else had its name.
-fn header_of(prog: &Program, root: &Value) -> Vec<RecordHeader> {
+pub(super) fn header_of(prog: &Program, root: &Value) -> Vec<RecordHeader> {
     let renames = |kinds: &[String]| {
         let mut out = Renames::default();
         for (old, now) in prog.renames.iter() {
@@ -819,7 +819,7 @@ impl World {
         let mut world = World::new(prog.clone(), super::Ids::Random);
         world.delivery.auto = false;
         let Some(root) = values.first() else { return Ok(world) };
-        readable(prog, root)?;
+        readable(root)?;
         // The keys: those beside the log, those a log of format 3 kept in itself, and those its frames give.
         let mut keys = old.keys;
         if let Some(Value::Rec(held)) = root.field("keys") {
@@ -860,7 +860,7 @@ impl World {
         }
         let shown = |err: &dyn std::fmt::Display| vec![format!("{}: {err}", path.display())];
         let (store, opened) = Store::open(path, Reading::Peek).map_err(|err| shown(&err))?;
-        readable(prog, &opened.root)?;
+        readable(&opened.root)?;
         let (keys, _) = keys_beside(path, &opened).map_err(|err| shown(&err))?;
         let removed_after = |seq: u64| store.archive().is_some_and(|archive| archive.removed_after(seq));
         let start = opened.checkpoint.as_ref().filter(|checkpoint| !removed_after(checkpoint.seq)).and_then(|one| {
@@ -890,7 +890,7 @@ impl World {
         // archived file to its record as it reads it.
         let (store, opened) =
             crate::log::store::Store::open(path, crate::log::store::Reading::Look).map_err(|err| shown(&err))?;
-        readable(prog, &opened.root)?;
+        readable(&opened.root)?;
         let (keys, held) = keys_beside(path, &opened).map_err(|err| shown(&err))?;
         let mut events = events_of(prog, &opened.frames, &keys)?;
         let mut world = World::new(prog.clone(), super::Ids::Random);
@@ -995,8 +995,12 @@ impl World {
             .collect();
         self.read_from(&root_of(root), start, events);
         self.unsaid_rows.clear();
-        let mut lost = lost_by_program(&prog, &written, &self.st.pending, &self.st.outbox);
-        lost.extend(self.unmigrated.take());
+        // Everything the program would lose, said at once. A row that could not be brought to its record is said after
+        // the records that need a step.
+        let mut lost = schema_problems(&prog, &header);
+        let unmigrated = self.unmigrated.take().filter(|_| lost.is_empty());
+        lost.extend(lost_by_program(&prog, &written, &self.st.pending, &self.st.outbox));
+        lost.extend(unmigrated);
         if lost.is_empty() {
             lost.extend(self.unlike_kinds(root.field("kinds")));
         }
@@ -1056,17 +1060,13 @@ fn holds_nothing(value: &Value) -> bool {
     }
 }
 
-/// Whether a program reads a log with this root: of a format it knows, kept whole, with records it reads.
-pub(crate) fn readable(prog: &Program, root: &Value) -> Result<(), Vec<String>> {
+/// Whether this build reads a log with this root: of a format it knows, kept whole.
+pub(crate) fn readable(root: &Value) -> Result<(), Vec<String>> {
     let format = int_of(root, "format");
     if matches!(root.field("format"), Some(Value::Int(_))) && format > LOG_FORMAT {
         return Err(vec![format!(
             "this log was written by a newer skelpy (log format {format}, and this one reads up to {LOG_FORMAT}). Open it with that version or a later one."
         )]);
-    }
-    let problems = schema_problems(prog, &header_of(prog, root));
-    if !problems.is_empty() {
-        return Err(problems);
     }
     if root.field("snapshot").is_some_and(|snapshot| !matches!(snapshot, Value::None)) {
         return Err(vec![
