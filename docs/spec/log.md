@@ -73,6 +73,7 @@ today's.
 | --- | --- |
 | `k` | `skelpy-log` |
 | `salt` | The salt, as 32 small hex digits; empty in a log of format 2 |
+| `sealed` | Whether a person's value was ever sealed in the log, `true` or `false`: when it is `true`, the store's file `keys` names the log ([the keys that are not there](#the-keys-that-are-not-there)). It is said before the first event that holds one. Absent in a log of a format before 6 |
 | `format` | The log's format, an `int`. A build that reads a log of a format newer than it knows stops and says which version to open it with, and does not read it as a damaged one |
 | `header` | The records of the program that wrote the last event, or the first of a new log, each `{name, version, hash, fields}`: its name, its version, the hash of its migrations, `2:` and the hex of the hash of what each says, empty for a record with none, and its fields, each `name: Kind`, after `personal ` for a person's; one that takes kinds has their names too, `kinds`, a list, and its fields say them, `rows: List[T]`. A kind taken is known by its place: one of another name in the same place is the same |
 | `kinds` | The kind of each name the program shares, by the name, in a log of format 6: the first 32 small hex digits of the SHA-256 of the kind as it is written, then, for each record and enum it reaches, in the order of their names, a line feed, the name, `: `, the names of the kinds it takes in `[` and `]`, `, ` between them, and a space when it takes any, and, of a record, its version, a space, and its fields, each its name, a space, and its kind, `, ` between them; of an enum, its tags, ` \| ` between them, each that holds values with their kinds after it, `(` and `)` around them and `, ` between them |
@@ -268,7 +269,7 @@ unless said otherwise.
 | `checkpoints/<n>.ckp` | `SKC1`, `53 4B 43 31`, then `n`, the last frame it is of, and its last event, two `u64`s, then the checkpoint, one frame summed with no salt. The last two are kept, and none is needed: a folder that is not there holds none |
 | `lock`, `holder`, `handing` | The lock of its one writer, who that is, and the lock a server holds while it gives the log to a new version ([the lock](#the-lock)) |
 | `forgets` | `SKF1`, `53 4B 46 31`, then one frame summed with no salt, whose value is a list and not a record: `{subject, seq}`, the forgets begun and not ended, each subject with the event its forget is to be, written whole as `root` is |
-| `keys` | Slots of 128 bytes. A slot that holds a key: a byte 1, the subject's bytes and zeros after them to 79 bytes, the key's 32 bytes, the `seq` of the first event it seals a value of, an `i64`, 4 bytes of zeros, and the CRC-32 of the 124 bytes before it. A slot that holds none is zeros. A key is written into a slot that holds none, or after the last, and deleted by writing its slot over with zeros, then made durable. A slot lies in one sector of the disk, so it holds a key whole or not at all; one cut short at the end holds none |
+| `keys` | Slots of 128 bytes. A slot that holds a key: a byte 1, the subject's bytes and zeros after them to 79 bytes, the key's 32 bytes, the `seq` of the first event it seals a value of, an `i64`, 4 bytes of zeros, and the CRC-32 of the 124 bytes before it. A slot whose subject is `log `, with the space, and the log's salt as its root says it, says that the file is that of the log's keys, its key being zeros and its `seq` the first event whose keys it holds; a file may be that of several logs. A slot that holds none is zeros. A key is written into a slot that holds none, or after the last, and deleted by writing its slot over with zeros, then made durable. A slot lies in one sector of the disk, so it holds a key whole or not at all; one cut short at the end holds none |
 | `restored/` | A copy put back in place of the log, whole, which a stop left there ([a copy put back](#a-copy-put-back)); not there in any other log |
 
 A commit appends its frames to the last segment in one write and makes it durable; the commits of one turn share it.
@@ -298,10 +299,14 @@ A copy that a write cut across is made again.
 ### A copy put back
 
 A copy is made whole beside the log, `app.sky.log.restoring`, with the people the log has forgotten added to those its
-root says, and an empty file `no-archive` when it holds no archive. It is then renamed to `restored` in the log's folder,
-in one step: before it the log is as it was, and after it the log is the copy. `segments`, `checkpoints`, `archive`, and
-`root` of `restored` each take the place of the log's own, the log's archive goes when `no-archive` is there, the keys a
-copy in the first build's form was sealed with as it was taken over go into `keys`, and `restored` is taken away. A stop
+root says, and an empty file `no-archive` when it holds no archive. When the copy lacks an event of the log, is of
+another log, or the log does not read, a file `aside` in it names the folder beside the log that the log's own parts are
+kept in: `app.sky.log.replaced`, or `.replaced-2` and so on when that is there. It is then renamed to `restored` in the
+log's folder, in one step: before it the log is as it was, and after it the log is the copy. `segments`, `checkpoints`,
+`archive`, and `root` of `restored` each take the place of the log's own, which moves to the folder `aside` names, or is
+deleted when there is no `aside`; the log's archive goes the same way when `no-archive` is there, the keys a copy in the
+first build's form was sealed with as it was taken over go into `keys`, and `restored` is taken away. The keys stay the
+log's, so what is kept aside is a copy without its keys, as every copy is. A stop
 in between is finished by the next process that opens the log to write to it; what only looks at the log says that a copy
 was being put back, and reads nothing. The build of 0.6.0 moved the log's own parts aside instead, each to its name and
 `.old`: a log it left without its root or its segments is finished from the copy beside it, or, when that is gone, given
@@ -488,6 +493,24 @@ CREATE TABLE forgets (subject TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 ```
 
 The keys of a store are its file `keys` ([the store](#the-store)), and work in the same way.
+
+### The keys that are not there
+
+A log without its keys reads as one whose people were all forgotten, and a server that went on with it would give each
+who came back another key. So a log is not opened to write to it when its root says `sealed` and its file `keys` is not
+there or does not name the log, as after a disk was lost or a copy was put back on another machine: what opens it says
+so, makes no file, and changes nothing. A log of a format before 6, whose root does not say `sealed`, is not taken over
+when an event of it holds a sealed value and its file of keys is not there or never held a slot. What only reads the log
+reads those values as `forgotten`, and `check --log` says why.
+
+The file comes back from where it was kept, or its keys are given up as lost: `skelpy forget lost-keys` writes the slot
+that names the log, with the number of the event after the last, and each value sealed before reads as `forgotten` from
+then on. A file kept from before some of the people came opens the log, and `check --log` says how many have a value
+in it that no key opens and no `forget` cleared.
+
+A file kept from before a `forget` holds the key that was deleted. When the log is opened, and when a copy is put back in
+its place, the key of a person the root says is forgotten is deleted again if it says that it seals an event up to the
+root's `seq`: one given to them as they came back says a later one.
 
 A subject is the 32 small hex digits of a person's `Id`, or, for a value the program keeps for a time, those digits,
 `@`, and the end of the day it is cleared after, in milliseconds since 1970. A key is 32 random bytes, as 64 small hex

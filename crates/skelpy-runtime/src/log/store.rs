@@ -12,7 +12,7 @@ use crate::disk::{self, replace_file, sync_dir};
 use skelpy_core::log::frame::{
     Found, Skimmed, frame_into, frame_kind, read_frame, read_value_frame, salt_of, skim_frame,
 };
-use skelpy_core::value::Value;
+use skelpy_core::value::{Value, hex};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -84,7 +84,7 @@ pub struct Cut {
     /// The bytes cut.
     pub bytes: u64,
     /// The frames they looked to hold, each by its length, however far it could be followed.
-    pub frames: u64,
+    pub frames: usize,
 }
 
 /// How much of a store opening reads.
@@ -189,6 +189,17 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
     let mut eight = [0; 8];
     eight.copy_from_slice(&bytes[at..at + 8]);
     u64::from_le_bytes(eight)
+}
+
+/// A new salt of a log, as its root says it: 16 bytes of the system's randomness, in hex.
+///
+/// # Panics
+/// When the system gives no randomness.
+#[must_use]
+pub fn new_salt() -> String {
+    let mut salt = [0u8; 16];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt).expect("the system's randomness");
+    hex(&salt)
 }
 
 // The bytes of a frame of a value, summed with the salt.
@@ -1740,7 +1751,7 @@ fn last_checkpoint(dir: &Path) -> Result<Option<Checkpoint>, Trouble> {
 }
 
 // How many frames the bytes after a place look to hold, each by its length, however far it can be followed.
-fn tail_frames(bytes: &[u8], from: usize) -> u64 {
+fn tail_frames(bytes: &[u8], from: usize) -> usize {
     let mut frames = 0;
     let mut at = from;
     while at < bytes.len() {

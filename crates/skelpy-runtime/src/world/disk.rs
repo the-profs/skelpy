@@ -10,10 +10,11 @@ use super::{Ids, World};
 use crate::log::archive::Archive;
 use crate::log::find;
 use crate::log::keyfile::{KeyFile, read_forgets, write_forgets};
-use crate::log::keys::{Sealed, lock_value, open_value, opens_personal};
+use crate::log::keys::{Keys, Sealed, lock_value, open_value, opens_personal};
 use crate::log::lock::{Held, Lock};
+use crate::log::lost;
 use crate::log::restore;
-use crate::log::store::{Checkpoint, Opened, Reading, SEGMENT_BYTES, Store, Trouble, checkpoint_spacing};
+use crate::log::store::{Checkpoint, Opened, Reading, SEGMENT_BYTES, Store, Trouble, checkpoint_spacing, new_salt};
 use crate::log::takeover::{key_bytes, take_over};
 use skelpy_core::check::program::Program;
 use skelpy_core::check::schema::{RecordHeader, schema_header};
@@ -24,6 +25,7 @@ use skelpy_core::log::frame::frame_kind;
 use skelpy_core::log::kinds::kind_hashes;
 use skelpy_core::log::rename::rename_event;
 use skelpy_core::log::why::{value_path, why_history};
+use skelpy_core::text::counted;
 use skelpy_core::value::codec;
 use skelpy_core::value::personal::{redact, subjects};
 use skelpy_core::value::{Rec, Value, hex};
@@ -42,8 +44,6 @@ pub(crate) struct Disk {
     // How many of the world's events are on disk, and the number and the time of the last of them.
     durable: usize,
     last: (i64, i64),
-    // Whether every key the world holds was written, after which only the keys made since are.
-    keys_written: bool,
     // A checkpoint is written once this many events and as many bytes as the last checkpoint came after it, so a large
     // state is not written again for each few small events, and opening reads at most about twice the state.
     every: usize,
@@ -115,11 +115,6 @@ fn locked(path: &Path, lock: Result<Lock, Held>) -> Result<Arc<Lock>, Vec<String
     })
 }
 
-// How many events a stop cut from the end of a log, said.
-fn lost_events(lost: u64) -> String {
-    format!("{lost} event{}", if lost == 1 { "" } else { "s" })
-}
-
 pub(super) fn trouble(path: &Path) -> impl Fn(Trouble) -> String + '_ {
     move |err| format!("{}: {err}", path.display())
 }
@@ -164,16 +159,14 @@ impl World {
         crate::disk::make_dir(path).map_err(|err| vec![io_trouble(path)(err)])?;
         let mut world = self.on_locked(path, locked(path, Lock::take(path, within))?)?;
         if let Some(lost) = taken.map(|taken| taken.lost).filter(|lost| *lost > 0) {
-            world.server_log(format!("log: lost {}", lost_events(lost as u64)));
+            world.server_log(format!("log: lost {}", counted(lost, "event")));
         }
         Ok(world)
     }
 
     // A world on a new log, made in its folder.
     fn begin_log(mut self, path: &Path, lock: Arc<Lock>) -> Result<World, Vec<String>> {
-        let mut salt = [0u8; 16];
-        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt).expect("the system's randomness");
-        let root = self.log_root(&hex(&salt), None, &Says::of(&self.prog), (self.st.seq, self.st.time));
+        let root = self.log_root(&new_salt(), false, None, &Says::of(&self.prog), (self.st.seq, self.st.time));
         let store = Store::create(path, &root).map_err(|err| vec![trouble(path)(err)])?;
         let keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
         self.disk = Some(Disk::new(&self.prog, path, lock, store, keys, 0, (self.st.seq, self.st.time)));
@@ -204,7 +197,7 @@ impl World {
         let (store, mut opened) = Store::open(path, Reading::FromCheckpoint).map_err(|err| vec![trouble(path)(err)])?;
         // What a stop cut from the end is said, whichever build wrote it: no commit it held was answered.
         if let Some(cut) = &opened.cut {
-            world.server_log(format!("log: trimmed {} bytes, lost {}", cut.bytes, lost_events(cut.frames)));
+            world.server_log(format!("log: trimmed {} bytes, lost {}", cut.bytes, counted(cut.frames, "event")));
         }
         readable(prog, &opened.root)?;
         // What a node writes is for the others too: a process that does not know them would leave them without it.
@@ -216,10 +209,7 @@ impl World {
             )]);
         }
         let node_new = world.node.as_ref().is_some_and(|node| node.placed.own != of_node);
-        let mut keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
-        // The keys a stop left of a forget the log holds go before anything is opened with them.
-        let recovered =
-            forgets_finished(path, &mut keys, opened.last_seq()).map_err(|err| vec![io_trouble(path)(err)])?;
+        let (mut keys, recovered) = world.own_keys(path, &opened)?;
         // The last checkpoint stands for the events before it; one that does not read is passed over for the one before
         // it, of `checkpoints/` and then of the archive, and with none the log is read whole: none is ever needed to be
         // right, but in a log whose archive no longer holds every event, where one is, and where events were removed
@@ -312,14 +302,33 @@ impl World {
         Ok(world)
     }
 
-    // The root of the log: its form, its salt, the records and the kinds it holds, and where it stands.
-    fn log_root(&self, salt: &str, archive: Option<&Archive>, says: &Says, last: (i64, i64)) -> Value {
+    // The keys of the log at a path, before anything is opened with them: without those a stop left of a forget the log
+    // holds, and whether there were any, and without those of people forgotten since the file beside the log was kept,
+    // when it was put back. Refused when it is not the file of the log's keys.
+    fn own_keys(&mut self, path: &Path, opened: &Opened) -> Result<(KeyFile, bool), Vec<String>> {
+        let trouble = |err| vec![io_trouble(path)(err)];
+        let Some(mut keys) = lost::own_keys(path, &opened.root).map_err(trouble)? else {
+            return Err(vec![lost::lost(path)]);
+        };
+        let recovered = forgets_finished(path, &mut keys, opened.last_seq()).map_err(trouble)?;
+        let old = lost::old_deleted(&mut keys, &opened.root).map_err(trouble)?;
+        if old > 0 {
+            let old = counted(old, "key");
+            self.server_log(format!("keys: {old} of people forgotten since the file was kept, deleted again"));
+        }
+        Ok((keys, recovered))
+    }
+
+    // The root of the log: its form, its salt, the records and the kinds it holds, and where it stands; and whether a
+    // person's value was ever sealed in it, so the file of its keys is missed when it is not there.
+    fn log_root(&self, salt: &str, sealed: bool, archive: Option<&Archive>, says: &Says, last: (i64, i64)) -> Value {
         let mut forgotten: Vec<&String> = self.st.forget_done.iter().collect();
         forgotten.sort_unstable();
         let gates = self.st.gates.iter().map(|(name, id)| (name.clone(), id.clone())).collect();
         record(vec![
             ("k", Value::text("skelpy-log")),
             ("salt", Value::text(salt)),
+            ("sealed", Value::Bool(sealed)),
             ("format", Value::Int(LOG_FORMAT)),
             ("header", says.header.clone()),
             ("kinds", says.kinds.clone()),
@@ -374,8 +383,9 @@ impl World {
             disk.append(&people)?;
         }
         let Some(disk) = &self.disk else { return Ok(()) };
-        let salt = disk.store.salt().map(hex).unwrap_or_default();
-        let root = self.log_root(&salt, disk.store.archive(), &disk.says, disk.last);
+        let salt = disk.salt();
+        let sealed = disk.keys.held().from(&salt).is_some();
+        let root = self.log_root(&salt, sealed, disk.store.archive(), &disk.says, disk.last);
         if let Some(disk) = &mut self.disk {
             disk.store.write_root(&root).map_err(trouble(&disk.path))?;
         }
@@ -421,8 +431,6 @@ impl World {
         disk.since = opened.frames.len();
         disk.grown = opened.grown;
         disk.last_checkpoint = opened.checkpoint.as_ref().map_or(0, |one| spacing_of(&one.value));
-        // Every key the world holds was written before it let go.
-        disk.keys_written = true;
         self.disk = Some(disk);
         // What other systems answered meanwhile is given to the calls that waited, now that what they commit is kept.
         for (ticket, answer) in self.answered_meanwhile.take().unwrap_or_default() {
@@ -563,10 +571,10 @@ impl World {
         let redacted_base = std::mem::take(&mut self.redacted_base);
         let Some(disk) = &self.disk else {
             // A world in memory keeps its keys and its people nowhere else; one that let go of its log for a new version
-            // writes who came meanwhile when it takes the log back.
-            self.keys.take_gone();
-            self.keys.take_fresh();
+            // writes the keys that came and went meanwhile, and who came, when it takes the log back.
             if self.answered_meanwhile.is_none() {
+                self.keys.take_gone();
+                self.keys.take_fresh();
                 self.devices.unsaved.clear();
             }
             return Ok(());
@@ -615,20 +623,7 @@ impl World {
         let cleared_any = !cleared.is_empty();
         let Some(disk) = &mut self.disk else { return Ok(()) };
         let path = disk.path.clone();
-        // A key is on disk before any event sealed with it, so an event that is durable always opens: every key the
-        // first time a world writes, and then those made since, with no wait for the disk when there are none.
-        let fresh = self.keys.take_fresh();
-        let subjects: Vec<String> =
-            if disk.keys_written { fresh } else { self.keys.subjects().into_iter().map(str::to_string).collect() };
-        for subject in &subjects {
-            if let Some(key) = self.keys.get(subject).and_then(key_bytes) {
-                disk.keys.insert(subject, &key, self.keys.from(subject)).map_err(io_trouble(&path))?;
-            }
-        }
-        if !subjects.is_empty() {
-            disk.keys.sync().map_err(io_trouble(&path))?;
-        }
-        disk.keys_written = true;
+        disk.write_keys(&mut self.keys).map_err(io_trouble(&path))?;
         // The people a forget clears, said before the log holds it, so a crash between the two is finished when the log
         // opens.
         if !forgetting.is_empty() {
@@ -637,7 +632,12 @@ impl World {
         }
         // The root says the records and the kinds of the program before the first of its events is there.
         if self.disk.as_ref().is_some_and(|disk| disk.root_behind) {
-            self.renew_root()?;
+            // It is of the events before this commit, which has forgotten nobody until the log holds it.
+            let begun: Vec<&String> =
+                forgetting.iter().filter(|person| self.st.forget_done.remove(person.as_str())).collect();
+            let renewed = self.renew_root();
+            self.st.forget_done.extend(begun.into_iter().cloned());
+            renewed?;
         }
         let mut written = std::mem::take(&mut self.devices.unsaved);
         written.extend(frames);
@@ -682,7 +682,9 @@ impl World {
     /// When the disk refuses.
     pub(crate) fn delete_gone_keys(&mut self) -> Result<(), String> {
         let Some(disk) = &mut self.disk else {
-            self.keys.take_gone();
+            if self.answered_meanwhile.is_none() {
+                self.keys.take_gone();
+            }
             return Ok(());
         };
         let gone: Vec<String> = self
@@ -986,7 +988,7 @@ impl World {
     /// back from a copy of it, or, of a world on no disk, a number drawn when it was made.
     #[must_use]
     pub fn log_name(&self) -> String {
-        let salt = self.disk.as_ref().and_then(|disk| disk.store.salt()).map(hex);
+        let salt = self.disk.as_ref().map(Disk::salt);
         salt.unwrap_or_else(|| self.opened.to_string())
     }
 
@@ -1026,7 +1028,6 @@ impl Disk {
             keys,
             durable,
             last,
-            keys_written: false,
             every: CHECKPOINT_EVERY,
             since: 0,
             grown: 0,
@@ -1046,7 +1047,36 @@ impl Disk {
     fn read_root(&mut self, root: &Value, more: bool) {
         let said = |name: &str| root.field(name).cloned().unwrap_or(Value::None);
         self.says = Says { header: said("header"), kinds: said("kinds") };
-        self.root_behind = more || int_of(root, "format") < LOG_FORMAT || self.says != self.program;
+        // A stop between the first key and the root that says it leaves a root that does not.
+        let unsaid = self.keys.held().from(&self.salt()).is_some() && said("sealed") != Value::Bool(true);
+        self.root_behind = more || unsaid || int_of(root, "format") < LOG_FORMAT || self.says != self.program;
+    }
+
+    // The keys made since the world last wrote, on disk before any event sealed with them, so an event that is durable
+    // always opens, with no wait for the disk when there are none.
+    fn write_keys(&mut self, keys: &mut Keys) -> std::io::Result<()> {
+        let subjects = keys.take_fresh();
+        if subjects.is_empty() {
+            return Ok(());
+        }
+        for subject in &subjects {
+            if let Some(key) = keys.get(subject).and_then(key_bytes) {
+                self.keys.insert(subject, &key, keys.from(subject))?;
+            }
+        }
+        // The first key of the log: the file says whose keys it holds, and the root, before the event is there, that the
+        // log has them.
+        let salt = self.salt();
+        if self.keys.held().from(&salt).is_none() {
+            self.keys.is_of(&salt, 0)?;
+            self.root_behind = true;
+        }
+        self.keys.sync()
+    }
+
+    // The salt of the log, by which its keys know it.
+    fn salt(&self) -> String {
+        self.store.salt().map(hex).unwrap_or_default()
     }
 
     // Frames appended to the log, on the disk when it returns, and counted to its next checkpoint.

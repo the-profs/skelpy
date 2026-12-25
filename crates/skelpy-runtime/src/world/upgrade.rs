@@ -14,16 +14,17 @@ use super::hash_args;
 use crate::disk;
 use crate::log::keyfile::KeyFile;
 use crate::log::keys::{Keys, Sealed, lock_value, open_value};
-use crate::log::restore;
-use crate::log::store::{Reading, Store, read_root};
+use crate::log::store::{Reading, Store, new_salt, read_root};
+use crate::log::{lost, restore};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::{
     CROSS, Event, LOG_FORMAT, PendingJob, event_from, event_value, int_of, list_of, set_field, text_of,
 };
 use skelpy_core::log::frame::frame_kind;
 use skelpy_core::log::jobs::{JobId, Jobs};
+use skelpy_core::text::counted;
 use skelpy_core::value::personal::{Filed, Mark, day_after, seal_value};
-use skelpy_core::value::{Personal, Rec, Value, hex};
+use skelpy_core::value::{Personal, Value, hex};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -262,7 +263,7 @@ impl World {
     /// it writes again.
     #[must_use]
     pub fn held_plain(&self) -> usize {
-        if self.read_format >= LOG_FORMAT {
+        if self.read_from.format >= LOG_FORMAT {
             return 0;
         }
         let mut upgrade = Upgrade::new(&self.prog, &self.c, self.keys.clone());
@@ -278,8 +279,8 @@ impl World {
         let changed = upgrade(&self.prog, self, path)?;
         if changed > 0 {
             self.server_log(format!(
-                "log: {changed} event{} an earlier version wrote with what a call was given as it was, sealed now: a copy made before holds {} still, so make a new one and delete it",
-                if changed == 1 { "" } else { "s" },
+                "log: {} an earlier version wrote with what a call was given as it was, sealed now: a copy made before holds {} still, so make a new one and delete it",
+                counted(changed, "event"),
                 if changed == 1 { "it" } else { "them" }
             ));
         }
@@ -290,10 +291,10 @@ impl World {
 // The log at a path, which this process holds, written as this build writes it when an earlier one wrote it and it may
 // hold something of a person's: how many of its events changed.
 fn upgrade(prog: &Program, world: &World, path: &Path) -> Result<usize, String> {
-    let Some(root) = read_root(path) else { return Ok(0) };
+    let Some(root) = read_root(path).filter(|root| int_of(root, "format") < LOG_FORMAT) else { return Ok(0) };
     let io = io_trouble(path);
     let mut keys = KeyFile::open(&path.join("keys")).map_err(&io)?;
-    if int_of(&root, "format") >= LOG_FORMAT || !world.c.personal && keys.keys().subjects().is_empty() {
+    if !world.c.personal && keys.keys().subjects().is_empty() {
         return Ok(0);
     }
     let (store, opened) = Store::open(path, Reading::FromCheckpoint).map_err(trouble(path))?;
@@ -310,29 +311,29 @@ fn upgrade(prog: &Program, world: &World, path: &Path) -> Result<usize, String> 
     let shown = trouble(&made);
     disk::remove_all(&made).map_err(io_trouble(&made))?;
     let mut upgrade = Upgrade::new(prog, &world.c, keys.keys().clone());
-    let mut salt = [0u8; 16];
-    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt).expect("the system's randomness");
-    let Value::Rec(root) = root else { return Ok(0) };
+    let salt = new_salt();
     let root = [
         ("format", Value::Int(LOG_FORMAT)),
-        ("salt", Value::text(hex(&salt))),
+        ("salt", Value::text(salt.as_str())),
         ("archive", Value::None),
         ("events", Value::List(Vec::new().into())),
     ]
     .into_iter()
-    .fold(root.fields(), |mut fields, (name, value)| {
-        fields.retain(|(held, _)| **held != *name);
-        fields.push((name.into(), value));
-        fields
-    });
-    let mut new = Store::create(&made, &Value::Rec(Rec::sorted(root))).map_err(&shown)?;
+    .fold(root, |root, (name, value)| set_field(&root, name, value));
+    let mut new = Store::create(&made, &root).map_err(&shown)?;
     let (mut changed, mut frames) = (0, Vec::new());
     let mut failed = None;
     store
         .each_frame(&mut |frame| {
             let frame = if frame_kind(&frame).is_empty() {
+                // An earlier build did not say in the root that a log holds sealed values.
+                if keys.held().is_new() && lost::holds_sealed(&frame) {
+                    failed.get_or_insert_with(|| lost::lost(path));
+                    return Ok(());
+                }
                 let seq = int_of(&frame, "seq");
-                let was = open_value(&frame, &upgrade.keys, seq).map_err(|Sealed(why)| why);
+                let was =
+                    open_value(&frame, &upgrade.keys, seq).map_err(|Sealed(why)| format!("{}: {why}", path.display()));
                 let was = match was {
                     Ok(was) => was,
                     Err(why) => {
@@ -357,10 +358,14 @@ fn upgrade(prog: &Program, world: &World, path: &Path) -> Result<usize, String> 
         .map_err(&shown)?;
     if let Some(why) = failed {
         disk::remove_all(&made).map_err(io_trouble(&made))?;
-        return Err(format!("{}: {why}", path.display()));
+        return Err(why);
     }
     if !frames.is_empty() {
         new.append(&frames).map_err(&shown)?;
+    }
+    let sealed = !upgrade.keys.subjects().is_empty();
+    if sealed {
+        new.write_root(&set_field(&root, "sealed", Value::Bool(true))).map_err(&shown)?;
     }
     new.sync().map_err(&shown)?;
     drop((new, store));
@@ -371,6 +376,10 @@ fn upgrade(prog: &Program, world: &World, path: &Path) -> Result<usize, String> 
         if let Some(key) = upgrade.keys.get(subject).and_then(crate::log::takeover::key_bytes) {
             file.insert(subject, &key, upgrade.keys.from(subject)).map_err(io_trouble(&made))?;
         }
+    }
+    if sealed {
+        let from = keys.held().from(text_of(&opened.root, "salt")).unwrap_or(0);
+        file.is_of(&salt, from).map_err(io_trouble(&made))?;
     }
     file.sync().map_err(io_trouble(&made))?;
     drop((file, keys));

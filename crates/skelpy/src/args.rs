@@ -384,10 +384,10 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "forget",
-        args: "<id-hex> <file.sky | folder>",
+        args: "<id-hex | lost-keys> <file.sky | folder>",
         min: 2,
         max: 2,
-        help: "clear what is personal of one person, named by the 32 hex digits of their Id",
+        help: "clear what is personal of one person, named by the 32 hex digits of their Id; with lost-keys, open the log without the people's keys it lost",
         flags: &[],
     },
     Command {

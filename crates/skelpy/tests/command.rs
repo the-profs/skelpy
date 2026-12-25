@@ -59,13 +59,78 @@ fn a_backup_the_first_build_wrote_is_restored_into_the_store_and_its_people_keep
     assert!(dir.join("app.sky.log").is_dir(), "the log is a store now");
     let (ok, said, why) = skelpy_in(&dir, &["restore", "backup.log", "app.sky"]);
     assert!(ok, "{why}");
-    assert_eq!(said, "restored 6 events\n");
+    let kept = |last: i64, name: &str| {
+        format!(
+            "the log that was there, up to event {last}, is kept in app.sky.log.{name}: skelpy restore app.sky.log.{name} app.sky puts it back\n"
+        )
+    };
+    assert_eq!(said, format!("restored 6 events\n{}", kept(7, "replaced")));
     // The call made since is gone, and anna's values open with her key, which stayed the log's.
     let (_, after, _) = skelpy_in(&dir, &["person", anna, "app.sky"]);
     assert_eq!(after, before);
     assert!(after.contains("anna's note"), "{after}");
     let (ok, said, _) = skelpy_in(&dir, &["call", "bump", "app.sky"]);
     assert!(ok && said == "ok\n");
+    // The log the backup took the place of is a copy like another, and is put back as one: its call is there again. One
+    // that holds every event of the log takes its place, and keeps nothing.
+    let (ok, said, why) = skelpy_in(&dir, &["restore", "app.sky.log.replaced", "app.sky"]);
+    assert!(ok, "{why}");
+    assert_eq!(said, format!("restored 7 events\n{}", kept(7, "replaced-2")));
+    let (ok, said, why) = skelpy_in(&dir, &["restore", "app.sky.log.replaced", "app.sky"]);
+    assert!(ok, "{why}");
+    assert_eq!(said, "restored 7 events\n");
+    let (_, again, _) = skelpy_in(&dir, &["person", anna, "app.sky"]);
+    assert_eq!(again, before);
+}
+
+#[test]
+fn a_log_whose_keys_are_not_there_says_what_to_do_and_a_command_goes_on_without_them() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("lost-keys");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let program = "record Note {
+  id: Id
+  personal body of id: Text
+}
+shared notes: List[Note] = []
+effect write(personal body of caller: Text) {
+  allow anyone
+  notes[caller] <- Note { id: caller, body: body }
+}
+";
+    std::fs::write(dir.join("app.sky"), program).expect("a program");
+    let run = |args: &[&str]| skelpy_in(&dir, args);
+    assert!(run(&["call", "write", "app.sky", "a letter"]).0);
+    let (ok, said, why) = run(&["copy", "app.sky", "copy.log"]);
+    assert!(ok, "{why}");
+    assert!(said.ends_with(
+        "the keys of its people stay in app.sky.log/keys, not in the copy: keep a copy of that file apart\n"
+    ));
+    let lost = |log: &str| {
+        format!(
+            "{log}: the values of the people in it are sealed with keys that are not in {log}{}keys, and each would read as forgotten. Put back the file keys that was there, which no copy of the log holds; when it is lost for good, skelpy forget lost-keys <file.sky> goes on without it",
+            std::path::MAIN_SEPARATOR
+        )
+    };
+    // A machine that has the copy and not the keys.
+    std::fs::remove_dir_all(dir.join("app.sky.log")).expect("the disk is gone");
+    let (ok, said, _) = run(&["restore", "copy.log", "app.sky"]);
+    assert!(ok);
+    assert_eq!(said, format!("restored 1 event\n{}\n", lost("app.sky.log")));
+    let (ok, said, why) = run(&["call", "write", "app.sky", "another"]);
+    assert_eq!((ok, said.as_str(), why), (false, "", format!("skelpy: {}\n", lost("app.sky.log"))));
+    let (ok, said, _) = run(&["check", "app.sky", "--log", "app.sky.log"]);
+    assert!(ok && said.ends_with(&format!("(1 event)\nnote: {}\n", lost("app.sky.log"))), "{said}");
+    let (ok, said, why) = run(&["forget", "lost-keys", "app.sky"]);
+    assert!(ok, "{why}");
+    assert_eq!(
+        said,
+        "app.sky.log opens without the keys it lost: what it holds of 1 person, up to event 1, reads as forgotten from now on\n"
+    );
+    assert_eq!(run(&["forget", "lost-keys", "app.sky"]).1, "app.sky.log lost no keys: they are in app.sky.log/keys\n");
+    assert!(run(&["call", "write", "app.sky", "another"]).0);
+    let (ok, said, _) = run(&["check", "app.sky", "--log", "app.sky.log"]);
+    assert!(ok && said.ends_with("(2 events)\n"), "{said}");
 }
 
 #[test]

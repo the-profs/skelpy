@@ -32,7 +32,7 @@ mod upgrade;
 pub mod window;
 
 pub use call::{Kept, Outcome, Woken};
-pub use journal::Root;
+pub use journal::{Root, SealedAway};
 pub use node::{Elsewhere, UpTo};
 pub use simulate::{Broken, ClusterRun, Random, Simulated};
 pub use test::{Failed, Stopped};
@@ -538,8 +538,8 @@ pub struct World {
     // The records whose fields the header of the log being read does not say, whose rows are held to the record as they
     // are read.
     unsaid_rows: HashSet<String>,
-    // The format of the log the world was read from; the last of one it began.
-    read_format: i64,
+    // What is said of the log the world was read from; of a log of today's, for one it began.
+    read_from: journal::ReadFrom,
     // Whether commits are held for the server's turn, to share one wait for the disk.
     holding: bool,
     // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
@@ -663,7 +663,7 @@ impl World {
             disk_failed: None,
             unmigrated: None,
             unsaid_rows: HashSet::new(),
-            read_format: skelpy_core::log::event::LOG_FORMAT,
+            read_from: journal::ReadFrom::default(),
             holding: false,
             forgetting: Vec::new(),
             redacted: Vec::new(),

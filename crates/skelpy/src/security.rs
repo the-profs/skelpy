@@ -17,6 +17,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::package::manifest::{Lock, check_lock, check_manifest};
 use skelpy_core::syntax::ast::{self, ItemKind, Source};
 use skelpy_core::syntax::show::show_written;
+use skelpy_core::text::counted;
 use skelpy_core::value::hex;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::world::serve::{ADDRESS_QUOTA, SOCKETS_PER_ADDRESS, SOCKETS_PER_PERSON};
@@ -127,10 +128,6 @@ fn bytes(n: usize) -> String {
         return format!("{} KiB", n >> 10);
     }
     format!("{n} bytes")
-}
-
-fn count(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
 fn texts(items: &[String]) -> Json {
@@ -374,9 +371,9 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
         ),
         format!(
             "It has {}, {}, and {} of state kept in its log.",
-            count(screens_count, "screen"),
-            count(map.effects.len(), "effect"),
-            count(map.state.len(), "piece")
+            counted(screens_count, "screen"),
+            counted(map.effects.len(), "effect"),
+            counted(map.state.len(), "piece")
         ),
     ];
     let mut design = vec!["The program runs as one server with one log, in which each change is an event committed whole; on many nodes, each with its own log, the domains of its state are placed as follows, by the program and the list of nodes alone:".to_string()];
@@ -407,7 +404,7 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
             } else {
                 format!(": {} failed", evidence.failures.len())
             };
-            let mut out = vec![format!("{}, run once{failed}.", count(evidence.tests.len(), "test"))];
+            let mut out = vec![format!("{}, run once{failed}.", counted(evidence.tests.len(), "test"))];
             out.extend(evidence.failures.iter().map(|one| format!("  - {}: {}", one.test, one.stopped.why)));
             out.push(format!(
                 "Each run {} times under `skelpy test --simulate`, with messages delayed, repeated, and reordered, the clock moving, and the server stopping between commits, the invariants checked after each step:",
@@ -847,10 +844,7 @@ pub fn run(args: &Parsed) -> End {
     println!("wrote {} and {}", markdown.display(), bill.display());
     let missing = report.missing.len();
     if missing > 0 {
-        println!(
-            "the manufacturer has still to give: {missing} thing{}, listed at the end",
-            if missing == 1 { "" } else { "s" }
-        );
+        println!("the manufacturer has still to give: {}, listed at the end", counted(missing, "thing"));
     }
     End::Code(0)
 }

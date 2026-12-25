@@ -6,6 +6,7 @@ pub mod find;
 pub mod keyfile;
 pub mod keys;
 pub mod lock;
+pub mod lost;
 pub mod old;
 pub mod restore;
 pub mod store;

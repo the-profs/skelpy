@@ -4,14 +4,16 @@
 //!
 //! The copy is made whole beside the log and then moved into it at one step, as its folder `restored`: before that step
 //! the log is as it was, and after it the copy is the log, whose parts this process, or the next that writes to the log,
-//! moves to their places.
+//! moves to their places. The parts they take the place of are kept in a folder beside the log, which is a copy of the
+//! log as it was, unless the copy put back holds every event of it.
 
-use super::keyfile::{KeyFile, read_forgets, write_forgets};
+use super::keyfile::{Held as Kept, KeyFile, read_forgets, write_forgets};
 use super::lock::{Held, Lock, holder};
 use super::store::{Reading, Store, copy_dir, read_root, write_root};
 use super::takeover::{key_bytes, take_over, take_over_copy};
 use crate::disk::{self, sync_dir};
-use skelpy_core::value::{Rec, Value};
+use skelpy_core::log::event::{set_field, texts_of};
+use skelpy_core::value::Value;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,6 +26,9 @@ const PARTS: [&str; 4] = ["segments", "checkpoints", "archive", "root"];
 
 // A file of `restored` that says the copy has no archive, so the log's own goes.
 const NO_ARCHIVE: &str = "no-archive";
+
+// A file of `restored` that names the folder beside the log the log's own parts are kept in.
+const ASIDE: &str = "aside";
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
@@ -42,27 +47,45 @@ pub fn finish(log: &Path) -> io::Result<()> {
     if !from.is_dir() {
         return Ok(());
     }
+    let aside = match std::fs::read_to_string(from.join(ASIDE)) {
+        Ok(name) => Some(log.with_file_name(name)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
+    if let Some(aside) = &aside {
+        disk::make_dir(aside)?;
+    }
+    // One of the log's own parts gives up its place: kept aside, or taken away.
+    let clear = |part: &str| match &aside {
+        Some(aside) if log.join(part).exists() => {
+            disk::rename(&log.join(part), &aside.join(part))?;
+            sync_dir(aside)
+        }
+        _ => disk::remove_all(&log.join(part)).map(|_| ()),
+    };
     if from.join(NO_ARCHIVE).is_file() {
-        disk::remove_all(&log.join("archive"))?;
+        clear("archive")?;
         disk::remove(&from.join(NO_ARCHIVE))?;
     }
     // The keys a copy of a format before today's was sealed with, as it was taken over, of all its events.
     let copied = from.join("keys");
     if copied.is_file() {
-        let held = KeyFile::open(&copied)?;
+        let held = Kept::read(&copied)?;
         let mut keys = KeyFile::open(&log.join("keys"))?;
+        for (salt, first) in held.logs() {
+            keys.is_of(salt, first)?;
+        }
         for subject in held.keys().subjects() {
             if let Some(key) = held.keys().get(subject).and_then(key_bytes) {
                 keys.insert(subject, &key, held.keys().from(subject))?;
             }
         }
         keys.sync()?;
-        drop(held);
         disk::remove(&copied)?;
     }
     for part in PARTS {
         if from.join(part).exists() {
-            disk::remove_all(&log.join(part))?;
+            clear(part)?;
             disk::rename(&from.join(part), &log.join(part))?;
         }
     }
@@ -107,14 +130,13 @@ fn finish_earlier(log: &Path) -> io::Result<()> {
 }
 
 // The people the log has forgotten, by their hex: those its root says, and those of a forget its events hold whose keys
-// a stop left, which are deleted now. Of a log that no longer opens, a forget begun is taken as one it holds.
+// a stop left; the keys the file still holds of any of them are deleted now. Of a log that no longer opens, a forget
+// begun is taken as one it holds.
 fn forgotten_of(log: &Path, keys: &mut KeyFile) -> io::Result<BTreeSet<String>> {
     let mut forgotten: BTreeSet<String> = BTreeSet::new();
-    if let Some(Value::List(people)) = read_root(log).and_then(|root| root.field("forgotten").cloned()) {
-        forgotten.extend(people.iter().filter_map(|person| match person {
-            Value::Text(hex) => Some(hex.to_string()),
-            _ => None,
-        }));
+    if let Some(root) = read_root(log) {
+        super::lost::old_deleted(keys, &root)?;
+        forgotten.extend(texts_of(root.field("forgotten")));
     }
     let begun = read_forgets(&log.join("forgets"))?;
     if begun.is_empty() {
@@ -131,13 +153,54 @@ fn forgotten_of(log: &Path, keys: &mut KeyFile) -> io::Result<BTreeSet<String>> 
     Ok(forgotten)
 }
 
+/// The log a copy took the place of, kept as it was, without its keys: a copy of it, which can be put back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replaced {
+    /// The folder it is in, beside the log.
+    pub path: PathBuf,
+    /// The number of its last event; none when it does not read.
+    pub last: Option<i64>,
+}
+
+// The log as it is, when the copy that is to take its place does not hold every event of it, or it does not read.
+fn replaced(log: &Path, made: &Path) -> Option<Replaced> {
+    let own = read_root(log);
+    if own.is_none() && !log.join("segments").exists() {
+        return None;
+    }
+    let opened = |dir: &Path| Store::open(dir, Reading::Peek).ok().map(|(store, opened)| (store, opened.last_seq()));
+    let held = opened(log);
+    if let (Some(own), Some((store, last))) = (&own, &held) {
+        let salt = |root: &Value| root.field("salt").cloned();
+        let event = |store: &Store| u64::try_from(*last).ok().and_then(|seq| store.event(seq).ok().flatten());
+        let whole = || {
+            let (copied, up_to) = opened(made)?;
+            Some(
+                up_to >= *last
+                    && read_root(made).and_then(|root| salt(&root)) == salt(own)
+                    && event(&copied) == event(store),
+            )
+        };
+        if *last == 0 || whole() == Some(true) {
+            return None;
+        }
+    }
+    let (mut path, mut n) = (with_suffix(log, ".replaced"), 1);
+    while path.exists() {
+        n += 1;
+        path = with_suffix(log, &format!(".replaced-{n}"));
+    }
+    Some(Replaced { path, last: held.map(|(_, last)| last) })
+}
+
 /// A copy put back in place of the log at a path. A log the first build wrote is taken over first, so its people's
-/// keys are in the store; a copy in the first build's form is taken over beside it.
+/// keys are in the store; a copy in the first build's form is taken over beside it. The log it takes the place of is
+/// kept beside it, unless the copy holds every event of it.
 ///
 /// # Errors
 /// When a process holds the log, the copy is not there, or the disk refuses: the log is then as it was, or, once the
 /// copy is whole in its folder, the copy's, which the next that writes to it finishes.
-pub fn restore(log: &Path, copy: &Path) -> Result<(), String> {
+pub fn restore(log: &Path, copy: &Path) -> Result<Option<Replaced>, String> {
     let shown = log.display();
     if let Some(held) = holder(log) {
         return Err(format!("{shown} is open in process {}; stop it first", held.pid));
@@ -176,20 +239,18 @@ pub fn restore(log: &Path, copy: &Path) -> Result<(), String> {
         disk::rename(&file, &made).map_err(trouble)?;
     }
     // The people the log has forgotten are said by the copy's root, with those the copy had.
-    if let Some(Value::Rec(root)) = read_root(&made) {
-        if let Some(Value::List(people)) = root.get("forgotten") {
-            forgotten.extend(people.iter().filter_map(|person| match person {
-                Value::Text(hex) => Some(hex.to_string()),
-                _ => None,
-            }));
-        }
-        let mut fields: Vec<_> = root.fields().into_iter().filter(|(name, _)| &**name != "forgotten").collect();
+    if let Some(root) = read_root(&made) {
+        forgotten.extend(texts_of(root.field("forgotten")));
         let people = forgotten.iter().map(|hex| Value::text(hex.as_str())).collect();
-        fields.push(("forgotten".into(), Value::List(people)));
-        write_root(&made, &Value::Rec(Rec::sorted(fields))).map_err(trouble)?;
+        write_root(&made, &set_field(&root, "forgotten", Value::List(people))).map_err(trouble)?;
     }
     drop(own_keys);
-    take_place(log, &made).map_err(own)
+    let replaced = replaced(log, &made);
+    if let Some(name) = replaced.as_ref().and_then(|replaced| replaced.path.file_name()) {
+        disk::write_file(&made.join(ASIDE), name.to_string_lossy().as_bytes()).map_err(trouble)?;
+    }
+    take_place(log, &made).map_err(own)?;
+    Ok(replaced)
 }
 
 /// Where a store that is to take the place of a log's is made, beside it.

@@ -40,7 +40,7 @@ Measured by the bench of the world, `cargo bench -p skelpy-runtime --bench world
 
 ## Personal data
 
-- The file of keys, `<file.sky>.log/keys`, is a file on the disk the log is on. A backup of it taken before a forget still holds that person's key, and so does a disk that keeps what was overwritten. A key held by a separate service, which forgets at once wherever it is, is to come.
+- The file of keys, `<file.sky>.log/keys`, is a file on the disk the log is on. A backup of it taken before a forget still holds that person's key until it is put back beside a log that forgot them, which deletes it again; and so does a disk that keeps what was overwritten. A key held by a separate service, which forgets at once wherever it is, is to come.
 - A value written to a database the program connects to is that database's, and `forget` does not reach it there: the program clears it with its own statement.
 - A copy on another log is deleted only after that log confirms. A node that never answers leaves `forgotten` false.
 - A value made from two people's values, as `a.name + b.name`, is no one's the compiler can name, and is refused where it would be filed: a field is one person's.

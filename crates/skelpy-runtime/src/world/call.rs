@@ -18,6 +18,7 @@ use skelpy_core::log::jobs::JobId;
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::syntax::ast::{ItemKind, Source};
+use skelpy_core::text::counted;
 use skelpy_core::value::list::List;
 use skelpy_core::value::personal::{Filed, Mark, is_of, redact, seal_value, sealed};
 use skelpy_core::value::{Rec, Value, codec, hex};
@@ -1885,7 +1886,7 @@ struct Commit<'a> {
 #[derive(Default)]
 pub(crate) struct Refusals {
     since: i64,
-    count: u32,
+    count: usize,
     callers: std::collections::HashSet<String>,
 }
 
@@ -1909,9 +1910,9 @@ impl World {
         {
             let (count, callers) = (kept.count, kept.callers.len());
             self.server_log(format!(
-                "refused {effect} {count} more time{} in the minute after, by {callers} caller{}",
-                if count == 1 { "" } else { "s" },
-                if callers == 1 { "" } else { "s" }
+                "refused {effect} {} in the minute after, by {}",
+                counted(count, "more time"),
+                counted(callers, "caller")
             ));
         }
         self.refusals.insert(effect.to_string(), Refusals { since: now, count: 0, ..Refusals::default() });

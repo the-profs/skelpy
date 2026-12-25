@@ -23,6 +23,7 @@ use skelpy_core::package::read::{
 };
 use skelpy_core::package::{FILE_BYTES, Failure, MANIFEST_BYTES, Tree};
 use skelpy_core::syntax::lexer::read_source;
+use skelpy_core::text::counted;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::disk::{DiskTree, replace_file};
 use skelpy_runtime::outside::http::get;
@@ -1013,7 +1014,7 @@ pub fn publish(args: &Parsed) -> End {
     });
     match done {
         Ok((count, there)) => {
-            println!("published {count} export{}", if count == 1 { "" } else { "s" });
+            println!("published {}", counted(count, "export"));
             match (there, registry) {
                 (Some(there), _) => println!("put in {}", shown(&there)),
                 (None, Some(url)) => {

@@ -62,6 +62,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- A log whose people's values are sealed with keys that are not beside it, as when the file `keys` was not backed up with it or was lost, is not opened by a server or a command that writes, which say what to do; it opened, every personal value read as forgotten, and each person was given another key ([the keys that are not there](docs/spec/log.md#the-keys-that-are-not-there)). `skelpy forget lost-keys app.sky` goes on without keys that are lost for good, `skelpy restore` and `check --log` say when they are missing, and `check --log` how many people a file kept from before they came lacks.
+- `skelpy restore` keeps the log a copy takes the place of, as `app.sky.log.replaced` beside it, and says so with the command that puts it back, unless the copy holds every event of it; the events after the copy were deleted without a word ([reference](docs/reference.md#commands), [a copy put back](docs/spec/log.md#a-copy-put-back)).
 - A test reaches no system of the program, and reads no environment, whatever keys it holds; so do `skelpy test --simulate` and `skelpy security`. They asked the real service and wrote to the real database when the keys were set.
 - A test that does not hold says its line, the values the line read, how the call before it ended, and what the server's log would say. It said `expected stock == 3 at seq 4`.
 - A call of a test that is refused or fails, and that the next line does not say, stops the test: `expect reject "sold out"` or `expect failure forbidden`. A test passed whose calls had all failed.
@@ -152,6 +154,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- A file of keys kept from before a `forget` and put back gave back that person's key, and with it what a copy or the archive holds of them: the key is deleted again when the log opens ([the keys that are not there](docs/spec/log.md#the-keys-that-are-not-there)).
 - On a cluster, a message whose effect asks a service that is not reached was handed to its node again within two seconds, for as long as the service was down. It waits where it was sent, longer each time, as one that runs there does.
 - `skelpy test --simulate --nodes` read `let t = first(tasks) { ... }` of a test at a node that had not heard of the row yet, and said that the test does not hold.
 - A call that began while another was asking a system could take what the other had asked, so an answer went to the wrong call, or to none.

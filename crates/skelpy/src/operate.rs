@@ -10,9 +10,11 @@ use skelpy_core::check::program::Program;
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::log::event::record;
 use skelpy_core::syntax::show::{show_type, written_name};
+use skelpy_core::text::counted;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Rec, Value, codec, hex};
 use skelpy_runtime::log::lock::{holder, serving};
+use skelpy_runtime::log::lost;
 use skelpy_runtime::outside::http::post;
 use skelpy_runtime::outside::words::words_args;
 use skelpy_runtime::world::operator::operator_text;
@@ -455,6 +457,9 @@ pub fn forgotten_text(waiting: &[String]) -> String {
 
 /// Runs `skelpy forget`: through the server that holds the log, or on the log itself when none does.
 pub fn forget(args: &Parsed) -> End {
+    if args.pos[0] == "lost-keys" {
+        return lost_keys(&args.pos[1]);
+    }
     let id = match id_from_hex(&args.pos[0]) {
         Ok(id) => id,
         Err(why) => return End::Failed(why),
@@ -480,6 +485,30 @@ pub fn forget(args: &Parsed) -> End {
         }
         Outcome::Failed(why) | Outcome::Rejected(why) => said(false, Some(&why), None, ""),
         Outcome::Waiting => said(false, Some("busy"), None, ""),
+    }
+}
+
+// `skelpy forget lost-keys`: a log whose people's keys are lost for good, which no server opens, opened without them.
+fn lost_keys(path: &str) -> End {
+    let sky = match entry_of(path) {
+        Ok(sky) => sky,
+        Err(why) => return End::Failed(why),
+    };
+    let log = format!("{sky}.log");
+    match lost::give_up(Path::new(&log), wall_clock()) {
+        Ok(Some(given_up)) => {
+            println!(
+                "{log} opens without the keys it lost: what it holds of {}, up to event {}, reads as forgotten from now on",
+                counted(given_up.people, "person"),
+                given_up.last
+            );
+            End::Code(0)
+        }
+        Ok(None) => {
+            println!("{log} lost no keys: they are in {log}/keys");
+            End::Code(0)
+        }
+        Err(why) => End::Failed(why),
     }
 }
 
@@ -521,7 +550,7 @@ pub fn copy(args: &Parsed) -> End {
         .filter_map(|name| prog.record(name))
         .any(|record| record.fields.iter().any(|field| field.personal.is_some()));
     if personal {
-        println!("the keys of its people stay beside the log, not in the copy: back them up apart");
+        println!("the keys of its people stay in {log}/keys, not in the copy: keep a copy of that file apart");
     }
     End::Code(0)
 }
@@ -546,10 +575,19 @@ pub fn restore(args: &Parsed) -> End {
             Ok(events) => events.len(),
             Err(why) => return End::Failed(why.join("\n")),
         };
-    if let Err(why) = skelpy_runtime::log::restore::restore(Path::new(&log), Path::new(&copy)) {
-        return End::Failed(why);
+    let replaced = match skelpy_runtime::log::restore::restore(Path::new(&log), Path::new(&copy)) {
+        Ok(replaced) => replaced,
+        Err(why) => return End::Failed(why),
+    };
+    println!("restored {}", counted(events, "event"));
+    if let Some(replaced) = replaced {
+        let kept = replaced.path.display();
+        let held = replaced.last.map_or_else(String::new, |last| format!(", up to event {last},"));
+        println!("the log that was there{held} is kept in {kept}: skelpy restore {kept} {sky} puts it back");
     }
-    println!("restored {events} events");
+    if lost::are_lost_of(Path::new(&log)) {
+        println!("{}", lost::lost(Path::new(&log)));
+    }
     End::Code(0)
 }
 

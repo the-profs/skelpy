@@ -31,6 +31,7 @@ use skelpy_core::package::Failure;
 use skelpy_core::package::read::{Reading, resolve_program};
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::syntax::show::written_name;
+use skelpy_core::text::counted;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, js_number, parse_json};
 use skelpy_runtime::disk::DiskTree;
@@ -662,11 +663,8 @@ impl McpServer {
                 match result {
                     Ok(prog) => {
                         let (screens, effects) = (prog.screens.len(), prog.effects.len() - 1);
-                        let said = format!(
-                            "{place}: ok, {screens} screen{}, {effects} effect{}",
-                            if screens == 1 { "" } else { "s" },
-                            if effects == 1 { "" } else { "s" }
-                        );
+                        let said =
+                            format!("{place}: ok, {}, {}", counted(screens, "screen"), counted(effects, "effect"));
                         Ok((said, Some(obj(vec![("ok", Json::Bool(true)), ("errors", Json::List(Vec::new()))]))))
                     }
                     Err(Failure::Said(why)) => Err(Fault::Internal(why)),
@@ -700,7 +698,7 @@ impl McpServer {
                 } else if !failures.is_empty() {
                     shown.join("\n\n")
                 } else {
-                    format!("{tests} test{}, all passed", if tests == 1 { "" } else { "s" })
+                    format!("{}, all passed", counted(tests, "test"))
                 };
                 let structured = obj(vec![
                     ("ok", Json::Bool(tests > 0 && failures.is_empty())),

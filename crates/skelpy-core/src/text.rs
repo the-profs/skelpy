@@ -34,6 +34,16 @@ pub fn trim(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
+/// So many of a thing, in words: `1 event`, `2 events`, `2 people`.
+#[must_use]
+pub fn counted(n: usize, word: &str) -> String {
+    match (n, word) {
+        (1, _) => format!("1 {word}"),
+        (_, "person") => format!("{n} people"),
+        _ => format!("{n} {word}s"),
+    }
+}
+
 /// A name of a program without the module that declares it: `orders.Paid` is the `Paid` of `orders`.
 #[must_use]
 pub fn own_name(name: &str) -> &str {

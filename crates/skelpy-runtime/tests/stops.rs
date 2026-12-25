@@ -277,6 +277,14 @@ fn a_restore_leaves_the_log_or_the_copy_whatever_step_a_stop_cut() {
             let held = count(&world);
             assert!(held == 3 || (held == 33 && !answered), "{what}: {held}");
             assert!(!log.join("restored").exists(), "{what}");
+            // The log the copy took the place of is whole beside it, and holds nothing of anna.
+            let replaced = at.join("app.log.replaced");
+            assert_eq!(replaced.exists(), held == 3, "{what}");
+            if held == 3 {
+                let kept = World::reading(&prog, &replaced).unwrap_or_else(|why| panic!("{what}: {why:?}"));
+                assert_eq!(count(&kept), 33, "{what}");
+                assert_eq!(body(&kept, "anna", "body"), Some(Value::Forgotten), "{what}");
+            }
             assert_eq!(body(&world, "anna", "body"), Some(Value::Forgotten), "{what}: she stays forgotten");
             assert!(world.forgotten(&person("anna")), "{what}: {:?} {:?}", world.root().forgotten, world.waiting());
             assert_eq!(body(&world, "bruno", "body"), Some(Value::text("bruno first")), "{what}");

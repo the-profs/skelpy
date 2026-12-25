@@ -6,11 +6,11 @@
 use super::keyfile::KeyFile;
 use super::keys::{Keys, lock_value, person_of, subjects_of};
 use super::old::{Form, read_old};
-use super::store::{Checkpoint, Store};
+use super::store::{Checkpoint, Store, new_salt};
 use crate::world::serve::token_key;
-use skelpy_core::log::event::STORE_FORMAT;
+use skelpy_core::log::event::{STORE_FORMAT, texts_of};
 use skelpy_core::log::frame::{Damage, Found, frame_kind, framed, legacy_frames, read_value_frame, scan_frames};
-use skelpy_core::value::{Rec, Value, hex};
+use skelpy_core::value::{Rec, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -125,18 +125,13 @@ fn taking(path: &Path, given: Option<(&Keys, &[String])>) -> Result<Option<Taken
         }
     }
     // The people forgotten: those the root says, and those of a forget the log holds whose keys were not deleted.
-    let mut forgotten: Vec<&str> =
-        old.forgets.iter().filter(|(_, seq)| *seq <= last_seq).map(|(subject, _)| subject.as_str()).collect();
-    if let Some(people) = root.field("forgotten") {
-        forgotten.extend(people.items().iter().filter_map(|person| match person {
-            Value::Text(hex) => Some(&**hex),
-            _ => None,
-        }));
-    }
+    let mut forgotten: Vec<String> =
+        old.forgets.iter().filter(|(_, seq)| *seq <= last_seq).map(|(subject, _)| subject.clone()).collect();
+    forgotten.extend(texts_of(root.field("forgotten")));
     if let Some((_, since)) = given {
-        forgotten.extend(since.iter().map(String::as_str));
+        forgotten.extend(since.iter().cloned());
     }
-    let gone = |subject: &str| forgotten.contains(&person_of(subject));
+    let gone = |subject: &str| forgotten.iter().any(|person| person == person_of(subject));
     let new = with_suffix(path, ".new");
     if new.exists() {
         // What a taking over that stopped half way left: the old log is still where it was, and is read again.
@@ -287,7 +282,7 @@ fn today(root: &Value, frames: &[Value], keys: &mut Keys, gone: &impl Fn(&str) -
         ("events", Value::List(Vec::new().into())),
     ];
     if again {
-        set.extend([("format", Value::Int(STORE_FORMAT)), ("salt", Value::text(hex(&salt())))]);
+        set.extend([("format", Value::Int(STORE_FORMAT)), ("salt", Value::text(new_salt()))]);
     }
     let old = match root {
         Value::Rec(rec) => rec.fields(),
@@ -318,11 +313,4 @@ fn cleared(value: Value, gone: &impl Fn(&str) -> bool) -> Value {
         }
         other => other.map_children(&mut |child| cleared(child, gone)),
     }
-}
-
-// A new salt, from the system's randomness.
-fn salt() -> [u8; 16] {
-    let mut salt = [0u8; 16];
-    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt).expect("the system's randomness");
-    salt
 }

@@ -16,6 +16,7 @@ use skelpy_core::package::read::{Reading, manifest_in, read_units, resolve_progr
 use skelpy_core::package::{Failure, MapTree, Tree};
 use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::syntax::lexer::read_source;
+use skelpy_core::text::counted;
 use skelpy_core::value::json::Json;
 use skelpy_core::value::{Rec, Value, base64, codec, unbase64};
 use skelpy_runtime::disk::DiskTree;
@@ -350,7 +351,7 @@ pub fn run(args: &Parsed) -> End {
         return End::Failed("built nothing".into());
     }
     let screens = prog.screens.len();
-    println!("built {} ({screens} screen{})", built.join(", "), if screens == 1 { "" } else { "s" });
+    println!("built {} ({})", built.join(", "), counted(screens, "screen"));
     End::Code(0)
 }
 

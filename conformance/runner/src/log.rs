@@ -19,7 +19,7 @@ const NEWER: i64 = 6;
 /// The text of a store: a line for its root, its archive when it has one, each frame after it in order, each
 /// checkpoint, each key, and each forget begun and not ended, as a case says them; or what in it does not read.
 pub fn read(folder: &Path) -> Result<String, String> {
-    let keys = keys(&folder.join("keys"))?;
+    let (keys, keys_of) = keys(&folder.join("keys"))?;
     let mut out = String::new();
     let bytes = std::fs::read(folder.join("root")).map_err(|err| format!("root: {err}"))?;
     let (root, length) = frame(framed(&bytes, *b"SKR1", "root")?, None).map_err(|why| format!("root: {why}"))?;
@@ -90,6 +90,7 @@ pub fn read(folder: &Path) -> Result<String, String> {
     }
     checkpoints(&folder.join("checkpoints"), &kept, "", reader.frames, reader.seq, &mut out)?;
     checkpoints(&folder.join("archive"), &archived, "archived ", reader.frames, reader.seq, &mut out)?;
+    keys_named(&root, &keys_of, folder.join("keys").exists(), &mut out)?;
     for (subject, _) in sorted_keys(&keys) {
         let _ = writeln!(out, "key {subject}");
     }
@@ -766,10 +767,29 @@ fn forgets(path: &Path, out: &mut String) -> Result<(), String> {
 // A key, and the first event it seals a value of.
 type Key = ([u8; 32], i64);
 
-// The keys of the store by their subject: slots of 128 bytes, each a key or zeros; one cut short at the end holds none.
-fn keys(path: &Path) -> Result<HashMap<String, Key>, String> {
+// The line of the logs whose keys the file says it holds, each by its salt. The root of a log that sealed a value says
+// so, and then the file beside it, when there is one, as there is not in a copy, names the log.
+fn keys_named(root: &Value, of: &[(String, i64)], there: bool, out: &mut String) -> Result<(), String> {
+    let own = text_field(root, "salt").unwrap_or_default();
+    let sealed = matches!(root.field("sealed"), Some(Value::Bool(true)));
+    let named = of.iter().any(|(salt, _)| *salt == own);
+    if there && sealed != named {
+        return Err(format!("keys: the root says sealed {sealed}, and the file is that of the log's keys: {named}"));
+    }
+    for (salt, from) in of {
+        let whose = if *salt == own { "the log" } else { "another log" };
+        let _ = writeln!(out, "keys of {whose}, from event {from}");
+    }
+    Ok(())
+}
+
+// The keys of the store by their subject, and the logs whose keys they are: slots of 128 bytes, each a key, `log ` and
+// the salt of a log with no key, or zeros; one cut short at the end holds none.
+#[allow(clippy::type_complexity)]
+fn keys(path: &Path) -> Result<(HashMap<String, Key>, Vec<(String, i64)>), String> {
     let bytes = std::fs::read(path).unwrap_or_default();
     let mut keys = HashMap::new();
+    let mut of = Vec::new();
     for (at, slot) in bytes.chunks_exact(128).enumerate() {
         if slot.iter().all(|byte| *byte == 0) {
             continue;
@@ -784,17 +804,25 @@ fn keys(path: &Path) -> Result<HashMap<String, Key>, String> {
             return Err(format!("keys: slot {at} has bytes after its subject"));
         }
         let subject = std::str::from_utf8(&slot[1..end]).map_err(|_| format!("keys: slot {at}"))?.to_string();
-        if !is_subject(&subject) {
-            return Err(format!("keys: slot {at} holds the subject {subject}"));
-        }
         let mut key = [0; 32];
         key.copy_from_slice(&slot[80..112]);
         let from = i64::from_le_bytes(slot[112..120].try_into().expect("eight bytes"));
+        if let Some(salt) = subject.strip_prefix("log ").filter(|salt| is_subject(salt) && !salt.contains('@')) {
+            if key != [0; 32] {
+                return Err(format!("keys: slot {at} names a log, and holds a key"));
+            }
+            of.push((salt.to_string(), from));
+            continue;
+        }
+        if !is_subject(&subject) {
+            return Err(format!("keys: slot {at} holds the subject {subject}"));
+        }
         if keys.insert(subject.clone(), (key, from)).is_some() {
             return Err(format!("keys: {subject} twice"));
         }
     }
-    Ok(keys)
+    of.sort();
+    Ok((keys, of))
 }
 
 // 32 small hex digits, then, for a value kept for a time, `@` and the end of its day.

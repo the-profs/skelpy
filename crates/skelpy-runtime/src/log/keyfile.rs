@@ -20,14 +20,25 @@ pub const SLOT: usize = 128;
 // The most bytes a subject has: 32 hex digits, `@`, and the end of a day, with room to spare.
 const SUBJECT: usize = 79;
 
-/// The keys of a store, on disk.
-pub struct KeyFile {
-    file: File,
-    // The slot of each subject, and the slots that are free.
+// What the subject of a slot that says whose keys the file holds begins with: `log `, and then the salt of the log.
+const LOG: &str = "log ";
+
+/// What a file of keys holds.
+#[derive(Default)]
+pub struct Held {
+    keys: Keys,
+    // The slot of each subject, the slots that are free, and how many there are.
     slots: HashMap<String, u64>,
     free: Vec<u64>,
     count: u64,
-    keys: Keys,
+    // The logs whose keys the file holds, each by its salt, with the first event it holds the keys of.
+    logs: HashMap<String, i64>,
+}
+
+/// The keys of a store, on disk.
+pub struct KeyFile {
+    file: File,
+    held: Held,
 }
 
 // Where in a slot the first event its key seals is.
@@ -44,6 +55,78 @@ fn slot_bytes(subject: &str, key: &[u8; 32], from: i64) -> [u8; SLOT] {
     let sum = crc32(&slot[..SLOT - 4], None);
     slot[SLOT - 4..].copy_from_slice(&sum.to_le_bytes());
     slot
+}
+
+impl Held {
+    /// What the file of keys at a path holds, for what only looks at the log: nothing when it is not there.
+    ///
+    /// # Errors
+    /// When the disk refuses, or a slot that holds a key does not sum.
+    pub fn read(path: &Path) -> io::Result<Held> {
+        match std::fs::read(path) {
+            Ok(bytes) => Held::of(&bytes),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Held::default()),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn of(bytes: &[u8]) -> io::Result<Held> {
+        let mut held = Held::default();
+        // A slot cut short by a crash held no key that a commit needed: a key is durable before the commit is.
+        for (at, slot) in bytes.chunks(SLOT).enumerate() {
+            let at = at as u64;
+            held.count = at + 1;
+            if slot.len() < SLOT || slot[0] == 0 {
+                held.free.push(at);
+                continue;
+            }
+            let sum = u32::from_le_bytes([slot[SLOT - 4], slot[SLOT - 3], slot[SLOT - 2], slot[SLOT - 1]]);
+            if crc32(&slot[..SLOT - 4], None) != sum {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("the key at slot {at} does not sum")));
+            }
+            let end = slot[1..=SUBJECT].iter().position(|byte| *byte == 0).unwrap_or(SUBJECT);
+            let subject = String::from_utf8_lossy(&slot[1..=end]).into_owned();
+            let mut from = [0u8; 8];
+            from.copy_from_slice(&slot[FROM..FROM + 8]);
+            held.took(&subject, &hex(&slot[1 + SUBJECT..FROM]), i64::from_le_bytes(from));
+            held.slots.insert(subject, at);
+        }
+        Ok(held)
+    }
+
+    // What a slot says, in the place of what one of its subject said before.
+    fn took(&mut self, subject: &str, key: &str, from: i64) {
+        if let Some(salt) = subject.strip_prefix(LOG) {
+            self.logs.insert(salt.to_string(), from);
+        } else {
+            self.keys.drop_one(subject);
+            self.keys.adopt(subject, key, from);
+        }
+    }
+
+    /// The keys, to open values with.
+    #[must_use]
+    pub fn keys(&self) -> &Keys {
+        &self.keys
+    }
+
+    /// The first event of the log of this salt that the file holds the keys of; none when it is not the file of its
+    /// keys, as an empty one, or that of another log.
+    #[must_use]
+    pub fn from(&self, salt: &str) -> Option<i64> {
+        self.logs.get(salt).copied()
+    }
+
+    /// The logs whose keys the file holds, each by its salt, with the first event it holds the keys of.
+    pub fn logs(&self) -> impl Iterator<Item = (&str, i64)> {
+        self.logs.iter().map(|(salt, from)| (salt.as_str(), *from))
+    }
+
+    /// Whether the file never held anything: one that was not there, or that was just made.
+    #[must_use]
+    pub fn is_new(&self) -> bool {
+        self.count == 0
+    }
 }
 
 impl KeyFile {
@@ -63,33 +146,28 @@ impl KeyFile {
         }
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
-        let mut keys = KeyFile { file, slots: HashMap::new(), free: Vec::new(), count: 0, keys: Keys::new() };
-        // A slot cut short by a crash held no key that a commit needed: a key is durable before the commit is.
-        for (at, slot) in bytes.chunks(SLOT).enumerate() {
-            let at = at as u64;
-            keys.count = at + 1;
-            if slot.len() < SLOT || slot[0] == 0 {
-                keys.free.push(at);
-                continue;
-            }
-            let sum = u32::from_le_bytes([slot[SLOT - 4], slot[SLOT - 3], slot[SLOT - 2], slot[SLOT - 1]]);
-            if crc32(&slot[..SLOT - 4], None) != sum {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("the key at slot {at} does not sum")));
-            }
-            let end = slot[1..=SUBJECT].iter().position(|byte| *byte == 0).unwrap_or(SUBJECT);
-            let subject = String::from_utf8_lossy(&slot[1..=end]).into_owned();
-            let mut from = [0u8; 8];
-            from.copy_from_slice(&slot[FROM..FROM + 8]);
-            keys.keys.adopt(&subject, &hex(&slot[1 + SUBJECT..FROM]), i64::from_le_bytes(from));
-            keys.slots.insert(subject, at);
-        }
-        Ok(keys)
+        Ok(KeyFile { file, held: Held::of(&bytes)? })
+    }
+
+    /// What the file holds.
+    #[must_use]
+    pub fn held(&self) -> &Held {
+        &self.held
     }
 
     /// The keys, to open values with.
     #[must_use]
     pub fn keys(&self) -> &Keys {
-        &self.keys
+        &self.held.keys
+    }
+
+    /// The file said to hold the keys of the log of this salt, of its events from this one on; durable when `sync`
+    /// returns.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn is_of(&mut self, salt: &str, from: i64) -> io::Result<()> {
+        self.insert(&format!("{LOG}{salt}"), &[0; 32], from)
     }
 
     /// A key written with the first event it seals, in the place of the one the subject has, if any; durable when `sync`
@@ -101,20 +179,20 @@ impl KeyFile {
         if subject.is_empty() || subject.len() > SUBJECT || subject.contains('\0') {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{subject} is not the subject of a key")));
         }
-        let held = self.slots.get(subject).copied();
-        let at = held.or_else(|| self.free.pop()).unwrap_or_else(|| {
-            self.count += 1;
-            self.count - 1
+        let held = &mut self.held;
+        let had = held.slots.get(subject).copied();
+        let at = had.or_else(|| held.free.pop()).unwrap_or_else(|| {
+            held.count += 1;
+            held.count - 1
         });
         if let Err(err) = disk::write_sector(&mut self.file, at * SLOT as u64, &slot_bytes(subject, key, from)) {
-            if held.is_none() {
-                self.free.push(at);
+            if had.is_none() {
+                held.free.push(at);
             }
             return Err(err);
         }
-        self.slots.insert(subject.to_string(), at);
-        self.keys.drop_one(subject);
-        self.keys.adopt(subject, &hex(key), from);
+        held.slots.insert(subject.to_string(), at);
+        held.took(subject, &hex(key), from);
         Ok(())
     }
 
@@ -132,21 +210,13 @@ impl KeyFile {
     /// When the disk refuses.
     pub fn delete(&mut self, subjects: &[&str]) -> io::Result<()> {
         for subject in subjects {
-            if let Some(at) = self.slots.get(*subject).copied() {
+            if let Some(at) = self.held.slots.get(*subject).copied() {
                 disk::write_sector(&mut self.file, at * SLOT as u64, &[0u8; SLOT])?;
-                self.slots.remove(*subject);
-                self.free.push(at);
+                self.held.slots.remove(*subject);
+                self.held.free.push(at);
+                self.held.keys.drop_one(subject);
             }
         }
-        self.keys = {
-            let mut keys = Keys::new();
-            for subject in self.slots.keys() {
-                if let Some(key) = self.keys.get(subject) {
-                    keys.adopt(subject, key, self.keys.from(subject));
-                }
-            }
-            keys
-        };
         disk::sync(&self.file)
     }
 
@@ -156,12 +226,12 @@ impl KeyFile {
     /// # Errors
     /// When the disk refuses.
     pub fn from_the_next(&mut self, last: i64) -> io::Result<()> {
-        let changed = self.keys.from_the_next(last);
+        let changed = self.held.keys.from_the_next(last);
         if changed.is_empty() {
             return Ok(());
         }
         for subject in changed {
-            if let Some(key) = self.keys.get(&subject).and_then(key_bytes) {
+            if let Some(key) = self.keys().get(&subject).and_then(key_bytes) {
                 self.insert(&subject, &key, last + 1)?;
             }
         }
@@ -173,8 +243,8 @@ impl KeyFile {
     /// # Errors
     /// When the disk refuses.
     pub fn delete_people(&mut self, people: &[String]) -> io::Result<()> {
-        let subjects: Vec<String> =
-            self.slots.keys().filter(|subject| people.iter().any(|one| one == person_of(subject))).cloned().collect();
+        let of_them = |subject: &&str| people.iter().any(|one| one == person_of(subject));
+        let subjects: Vec<String> = self.keys().subjects().into_iter().filter(of_them).map(str::to_string).collect();
         self.delete(&subjects.iter().map(String::as_str).collect::<Vec<_>>())
     }
 }

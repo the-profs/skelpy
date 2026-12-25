@@ -45,6 +45,13 @@ pub fn list_of(value: Option<&Value>) -> Vec<Value> {
     value.map_or_else(Vec::new, |value| value.items().to_vec())
 }
 
+/// The texts of a list field; none when it is not a list.
+#[must_use]
+pub fn texts_of(value: Option<&Value>) -> Vec<String> {
+    let text = |item: &Value| if let Value::Text(text) = item { Some(text.to_string()) } else { None };
+    value.map_or_else(Vec::new, |value| value.items().iter().filter_map(text).collect())
+}
+
 /// A record of fields, in the order of their names.
 #[must_use]
 pub fn record(fields: Vec<(&str, Value)>) -> Value {

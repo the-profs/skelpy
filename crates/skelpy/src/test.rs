@@ -10,6 +10,7 @@ use skelpy_core::errors::render::{COMMAND, place, render_errors, render_found};
 use skelpy_core::package::Failure;
 use skelpy_core::package::read::read_units;
 use skelpy_core::syntax::lexer::read_source;
+use skelpy_core::text::counted;
 use skelpy_core::value::json::Json;
 use skelpy_runtime::disk::DiskTree;
 use skelpy_runtime::world::{Broken, Ids, Simulated, Stopped, World};
@@ -219,13 +220,12 @@ impl Report {
             }
             return End::Code(1);
         }
-        let count = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
         let failed = if self.failed > 0 { format!(", {} failed", self.failed) } else { String::new() };
         let others = match self.uncompiled {
             0 => String::new(),
-            others => format!("; {} did not run", count(others, "other program")),
+            others => format!("; {} did not run", counted(others, "other program")),
         };
-        println!("{} in {}{failed}{others}", count(self.tests, "test"), count(self.programs, "program"));
+        println!("{} in {}{failed}{others}", counted(self.tests, "test"), counted(self.programs, "program"));
         End::Code(u8::from(!ok))
     }
 }

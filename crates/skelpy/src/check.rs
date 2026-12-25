@@ -11,11 +11,13 @@ use skelpy_core::package::read::{Reading, files_of, manifest_in, read_units, res
 use skelpy_core::package::{Failure, Tree};
 use skelpy_core::syntax::ast::{Secret, Source};
 use skelpy_core::syntax::lexer::read_source;
+use skelpy_core::text::counted;
 use skelpy_core::value::json::Json;
 use skelpy_runtime::disk::DiskTree;
+use skelpy_runtime::log::lost;
 use skelpy_runtime::outside::Link;
 use skelpy_runtime::outside::check::{Statement, problems_of, statements_of};
-use skelpy_runtime::world::World;
+use skelpy_runtime::world::{SealedAway, World};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -310,10 +312,6 @@ fn whole(n: usize) -> Json {
     Json::Int(i64::try_from(n).unwrap_or(i64::MAX))
 }
 
-fn count(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
-}
-
 // A place of a file of the program with what is said of it, as JSON.
 fn placed(file: &str, line: u32, col: u32, said: (&str, &str)) -> Json {
     Json::Object(vec![
@@ -353,8 +351,8 @@ fn check(args: &Parsed, report: &mut Report) -> Result<(), String> {
     };
     report.say(&format!(
         "{file}: ok ({}, {})",
-        count(prog.screens.len(), "screen"),
-        count(prog.effects.len() - 1, "effect")
+        counted(prog.screens.len(), "screen"),
+        counted(prog.effects.len() - 1, "effect")
     ));
     for left in left_out(&file, &reading) {
         report.note(left);
@@ -375,13 +373,21 @@ fn check_log(prog: &Arc<Program>, log: &str, report: &mut Report) {
     let read = match World::reading(prog, Path::new(log)) {
         Ok(world) => {
             let events = world.log().len();
-            report.say(&format!("{log}: the program reads it whole ({})", count(events, "event")));
+            report.say(&format!("{log}: the program reads it whole ({})", counted(events, "event")));
             let plain = world.held_plain();
             if plain > 0 {
                 report.note(format!(
                     "{log}: {} of an earlier version hold what a call was given as it was, where forget cannot clear it: the server that opens it next seals them, and a copy made before is to be made again",
-                    count(plain, "event")
+                    counted(plain, "event")
                 ));
+            }
+            match world.sealed_away() {
+                SealedAway::All => report.note(lost::lost(Path::new(log))),
+                SealedAway::People(0) => {}
+                SealedAway::People(people) => report.note(format!(
+                    "{log}: what it holds of {} reads as forgotten, though nobody forgot them: {log}/keys lacks their keys, as a file kept from before they came does",
+                    counted(people, "person")
+                )),
             }
             Ok(events)
         }
@@ -451,8 +457,8 @@ fn check_databases(prog: &Program, file: &str, report: &mut Report) {
                 problems.push(placed(at, row, col, ("reason", problem)));
             }
         }
-        let said = if problems.is_empty() { "ok".to_string() } else { count(problems.len(), "mistake") };
-        report.say(&format!("{name}: {}, {said}", count(statements, "statement")));
+        let said = if problems.is_empty() { "ok".to_string() } else { counted(problems.len(), "mistake") };
+        report.say(&format!("{name}: {}, {said}", counted(statements, "statement")));
         all.push(DatabaseRead { name, statements, problems, unchecked: None });
     }
     report.databases = Some(all);

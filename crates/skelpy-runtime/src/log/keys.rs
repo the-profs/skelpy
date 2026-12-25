@@ -168,6 +168,18 @@ impl Keys {
         self.let_go(|subject| people.iter().any(|gone| gone == person_of(subject)));
     }
 
+    /// The subjects of the people among these, forgotten by the event `by`, whose keys were made before it: of a file of
+    /// keys kept from before their forget, and put back. The key of one who came back was made after it, and 0 is what
+    /// a build that did not say when it made a key left.
+    #[must_use]
+    pub fn from_before(&self, forgotten: &[String], by: i64) -> Vec<String> {
+        let back = |(subject, key): (&String, &Key)| {
+            let old = (1..=by).contains(&key.from) && forgotten.iter().any(|person| person == person_of(subject));
+            old.then(|| subject.clone())
+        };
+        if forgotten.is_empty() { Vec::new() } else { self.by_subject.iter().filter_map(back).collect() }
+    }
+
     /// The keys of the days that ended by `now` deleted: what the program kept for a time with them is gone, and what of
     /// it is written after is written as forgotten.
     pub fn expire(&mut self, now: i64) {
@@ -180,7 +192,7 @@ impl Keys {
     }
 
     // The key of a subject taken away, and nothing said of it: another takes its place.
-    pub(super) fn drop_one(&mut self, subject: &str) {
+    pub(crate) fn drop_one(&mut self, subject: &str) {
         if self.by_subject.remove(subject).is_some() {
             self.count_day(subject, false);
             self.sealers.get_mut().unwrap_or_else(PoisonError::into_inner).remove(subject);
