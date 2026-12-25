@@ -121,7 +121,11 @@ pub fn normalize(text: &str, place: &Place) -> String {
     let mut text = text.replace("\r\n", "\n");
     for way in &place.inside {
         let written = way.replace('\\', "/");
-        text = text.replace(way, &written).replace(&way.replace('\\', "\\\\"), &written);
+        // As the system writes it all, and as it goes on from what a command was given, which a case writes with `/`.
+        for given in 0..way.matches('\\').count() {
+            let way = way.replacen('\\', "/", given);
+            text = text.replace(&way, &written).replace(&way.replace('\\', "\\\\"), &written);
+        }
     }
     // The longest first, so `/private/var/x` is not seen as `/private` and `/var/x`.
     let mut names: Vec<String> =
@@ -234,6 +238,16 @@ mod tests {
         let place = Place { dirs: Vec::new(), inside: vec![r"app.sky.log\before".to_string()] };
         assert_eq!(normalize(r"kept in app.sky.log\before, which", &place), "kept in app.sky.log/before, which");
         assert_eq!(normalize(r#"{"log":"app.sky.log\\before\n"}"#, &place), r#"{"log":"app.sky.log/before\n"}"#);
+        // `two/app.sky` is what the case gave, and the command went on from it.
+        let place = Place { dirs: Vec::new(), inside: vec![r"two\app.sky.log\before".to_string()] };
+        assert_eq!(
+            normalize(r"kept in two/app.sky.log\before, which", &place),
+            "kept in two/app.sky.log/before, which"
+        );
+        assert_eq!(
+            normalize(r"kept in two\app.sky.log\before, which", &place),
+            "kept in two/app.sky.log/before, which"
+        );
     }
 
     #[test]
