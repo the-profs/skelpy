@@ -987,7 +987,7 @@ impl Archive {
             disk::write_file(&path, &CHAIN)?;
             sync_dir(&self.dir)?;
         } else if length > whole {
-            disk::cut(&OpenOptions::new().write(true).open(&path)?, whole)?;
+            disk::cut(&path, whole)?;
         }
         Ok(())
     }
@@ -1374,7 +1374,7 @@ impl Archive {
                 retained.length = KEPT.len() as u64;
             } else {
                 if place < bytes.len() {
-                    disk::cut(&OpenOptions::new().write(true).open(&path)?, place as u64)?;
+                    disk::cut(&path, place as u64)?;
                 }
                 retained.length = place as u64;
             }

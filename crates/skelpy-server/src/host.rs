@@ -467,7 +467,7 @@ impl Host {
             }
         } else if self.world.write_again() {
             self.again = None;
-        } else if !self.world.holds_unwritten() {
+        } else if !self.world.to_read_again() {
             self.again = Some(Instant::now() + self.refused.map_or(AGAIN_LEAST, |(_, wait)| wait));
         }
         if self.world.seq() != before {

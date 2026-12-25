@@ -605,17 +605,25 @@ impl World {
         self.disk_failed.as_ref().map(|refused| refused.why.as_str())
     }
 
-    /// Whether this world holds what the disk refused, which its log does not.
+    /// Whether the log is to be read again before anything is written to it: this world holds what the disk refused, or
+    /// what the disk refused was left half made at the log's end.
     #[must_use]
-    pub fn holds_unwritten(&self) -> bool {
+    pub fn to_read_again(&self) -> bool {
         self.disk_failed.as_ref().is_some_and(|refused| refused.held)
     }
 
     /// The disk asked whether it takes the log again, by a write that changes nothing of it, once this world is what the
     /// log holds: then the calls whose answers were kept go on. False while it does not.
     pub fn write_again(&mut self) -> bool {
-        if self.disk_failed.is_none() || self.holds_unwritten() || self.seal_root().is_err() {
+        if self.disk_failed.is_none() || self.to_read_again() {
             return self.disk_failed.is_none();
+        }
+        if self.seal_root().is_err() {
+            let in_doubt = self.disk.as_ref().is_some_and(|disk| disk.store.in_doubt());
+            if let Some(refused) = &mut self.disk_failed {
+                refused.held = in_doubt;
+            }
+            return false;
         }
         self.disk_failed = None;
         self.server_log("the log is written again");
@@ -1139,7 +1147,7 @@ impl Disk {
 /// A write of the log the disk refused.
 pub(super) struct Refused {
     why: String,
-    // Whether the world holds what was refused: one whose log was read again after it does not.
+    // Whether the log is to be read again: the world holds what was refused, or the log's end is in doubt.
     held: bool,
 }
 

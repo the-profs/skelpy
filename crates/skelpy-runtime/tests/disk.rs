@@ -9,6 +9,7 @@ mod common;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::event_value;
 use skelpy_core::value::Value;
+use skelpy_runtime::disk::{Refusal, refuse};
 use skelpy_runtime::world::{Ids, World};
 
 // What a world is, as a start again from its log reads it: each shared value, each event, what waits, and who was
@@ -839,5 +840,51 @@ fn the_copy_another_node_keeps_holds_the_rows_of_one_commit_in_the_order_they_we
         let (_, want_by_n, want_recent) = lines_shown(&mut a);
         assert_eq!((by_n, recent), (want_by_n, want_recent), "after round {round}");
     }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A write the disk refuses, whose half it does not cut away either, leaves the log's end in doubt: nothing is appended
+// after it, so it is the log read again that is written, and not the world whose write was refused.
+#[test]
+fn a_log_whose_end_a_refused_write_left_in_doubt_is_read_again_and_written_once_the_disk_takes_it() {
+    let base = std::env::temp_dir().join(format!("skelpy-doubt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder for the log");
+    let prog = notes();
+    let path = base.join("app.log");
+    let opened = |before: Option<&mut World>| {
+        let made = World::new(prog.clone(), Ids::Seeded(1));
+        let world = match before.as_ref().map(|before| before.lock()) {
+            Some(lock) => made.on_locked(&path, lock.expect("it holds the log")),
+            None => made.on_log(&path, std::time::Duration::ZERO),
+        };
+        let mut world = world.expect("the log opens");
+        world.logs.echo = false;
+        world.hold_commits();
+        if let Some(before) = before {
+            world.carry_over(before);
+        }
+        world
+    };
+    let mut world = opened(None);
+    refuse(Some(Refusal::From(1)));
+    world.account("a device");
+    assert!(world.write_held().is_err());
+    // The disk takes what the log being read again asks of it, and is then full again.
+    refuse(None);
+    let mut next = opened(Some(&mut world));
+    refuse(Some(Refusal::From(1)));
+    next.account("another device");
+    assert!(!next.to_read_again());
+    assert!(!next.write_again());
+    assert!(next.to_read_again(), "a half of what it wrote is at the end of the log");
+    assert!(next.write_held().is_err());
+    refuse(None);
+    let mut last = opened(Some(&mut next));
+    assert!(last.write_again());
+    let person = last.account("another device");
+    last.write_held().expect("the disk takes it");
+    drop((world, next, last));
+    assert_eq!(World::open(&prog, &path, Ids::Seeded(2)).expect("it opens").account("another device"), person);
     let _ = std::fs::remove_dir_all(&base);
 }

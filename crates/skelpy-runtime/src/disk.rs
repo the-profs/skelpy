@@ -2,7 +2,7 @@
 //! makes to it, one function for each kind, so a test stops the log at any of them.
 
 use skelpy_core::package::{ASSET_BYTES, FILE_BYTES, Tree};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -163,12 +163,13 @@ pub fn sync(file: &File) -> io::Result<()> {
     file.sync_data()
 }
 
-/// A file cut to a length, on the disk.
+/// A file cut to a length, on the disk: through a handle of its own, since Windows cuts no file by one that appends.
 ///
 /// # Errors
 /// What the disk said.
-pub fn cut(file: &File, length: u64) -> io::Result<()> {
+pub fn cut(path: &Path, length: u64) -> io::Result<()> {
     whole_step()?;
+    let file = OpenOptions::new().write(true).open(path)?;
     file.set_len(length)?;
     file.sync_all()
 }

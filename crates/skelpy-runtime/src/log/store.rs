@@ -381,7 +381,7 @@ impl Store {
                 // whole.
                 cut = Some(Cut { bytes: (bytes.len() - place) as u64, frames: tail_frames(&bytes, place) });
                 if !reading.looks() {
-                    disk::cut(&OpenOptions::new().write(true).open(&segment.path)?, place as u64)?;
+                    disk::cut(&segment.path, place as u64)?;
                 }
                 break;
             }
@@ -471,7 +471,7 @@ impl Store {
         if let Err(err) = disk::write(&mut self.last, &bytes) {
             self.index.truncate(indexed);
             self.finds.truncate(found);
-            if disk::cut(&self.last, segment.len).is_err() {
+            if disk::cut(&segment.path, segment.len).is_err() {
                 self.trust = Trust::NotEnd;
             }
             return Err(err.into());
@@ -482,6 +482,13 @@ impl Store {
         Ok(())
     }
 
+    /// Whether what follows its last frame is not known, a write the disk refused having been left half made: nothing is
+    /// appended until the log is opened again, which cuts it away.
+    #[must_use]
+    pub fn in_doubt(&self) -> bool {
+        self.trust == Trust::NotEnd
+    }
+
     /// What was appended, on disk. When the disk refuses, what it holds of it is not known: it is cut away, so the log
     /// opened again does not take it for written, and nothing more is appended until it is.
     ///
@@ -490,8 +497,8 @@ impl Store {
     pub fn sync(&mut self) -> Result<(), Trouble> {
         if let Err(err) = disk::sync(&self.last) {
             self.trust = Trust::NotEnd;
-            let durable = self.segments.last().expect("a segment").len - self.unsynced;
-            let _ = disk::cut(&self.last, durable);
+            let segment = self.segments.last().expect("a segment");
+            let _ = disk::cut(&segment.path, segment.len - self.unsynced);
             return Err(err.into());
         }
         self.unsynced = 0;
