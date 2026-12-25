@@ -548,7 +548,8 @@ effect enter(personal name of caller: Text) {
     assert!(ok && said.contains("node b has not yet said it deleted the person"), "{said}");
     let _b = b.serve(at_b, &env("b"));
     let until = Instant::now() + Duration::from_secs(20);
-    while forget().1 != "forgotten\n" {
+    // Nothing of the person is on a since the forget before.
+    while forget().1 != "nothing personal of theirs was here\n" {
         assert!(Instant::now() < until, "b forgets once it is back");
     }
 }

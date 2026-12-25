@@ -817,8 +817,8 @@ impl Parser {
         items
     }
 
-    // Each of what a file or a setup holds, to its end. After a mistake in one it reads on from the next line, no further
-    // in than that one, on which one starts: what is between, which starts none, is of the mistake.
+    // Each of what a file or a setup holds, to its end. After a mistake in one it reads on from the next line, after what
+    // it read of that one and no further in, on which one starts: what is between, which starts none, is of the mistake.
     fn each(&mut self, mut read: impl FnMut(&mut Parser) -> Result<()>) {
         let mut lost = false;
         while !self.eof() {
@@ -835,11 +835,12 @@ impl Parser {
         }
     }
 
-    // To the next line after a token that starts no further in than it, with nothing of the item it was reading.
+    // To the next line, after a token and what was read since, that starts no further in than it, with nothing of the item
+    // it was reading.
     fn past(&mut self, at: usize) {
         let col = self.toks[at].span.col;
         let starts = |i: usize| self.toks[i].span.line > self.toks[i - 1].span.line && self.toks[i].span.col <= col;
-        let next = (at + 1..self.toks.len()).find(|i| starts(*i)).unwrap_or(self.toks.len() - 1);
+        let next = (self.i.max(at + 1)..self.toks.len()).find(|i| starts(*i)).unwrap_or(self.toks.len() - 1);
         let (toks, slips) = (std::mem::take(&mut self.toks), std::mem::take(&mut self.slips));
         *self = Parser { i: next, slips, ..Parser::new(toks) };
     }

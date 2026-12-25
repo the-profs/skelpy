@@ -118,7 +118,7 @@ stdout = "## import-cycle\n\nModules do not import each other, directly or throu
 
 [[step]]
 run = ["explain","module-state"]
-stdout = "## module-state\n\nOnly the effects of a module write the state it declares. Another file reads it, if it is exported, and changes it by calling an effect the module exports.\n\n```sky fragment\n// app.sky\nbutton \"add\" -> orders.place(3)       // and not orders.orders[id] <- ...\n```\n"
+stdout = "## module-state\n\nOnly the effects of a module write the state it declares. Another file reads it, if it is exported, and changes it by calling an effect the module exports.\n\n```sky fragment\n// checkout.sky\nafter 0.ms orders.place(3)       // and not orders.orders[id] <- ...\n```\n\nA window calls it as any effect of a module, `<button @click=\"orders.place(3)\">Buy</button>`.\n"
 
 [[step]]
 run = ["explain","view-markup"]
