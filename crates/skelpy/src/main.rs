@@ -1,6 +1,5 @@
-//! The `skelpy` command of the new base. Until the switch (docs/foundation-roadmap.md, step B12) the released command
-//! is the TypeScript build in `src/`; this one runs every command it does, held by the conformance suite. With a
-//! program after it, it is a built server, and serves that program.
+//! The `skelpy` command: each of its commands in a module of its own, held by the conformance suite. With a program
+//! after its bytes, it is a built server, and serves that program.
 
 // A file's kind is its extension as it is written, the same on every system: `a.SKY` is not a module.
 #![allow(clippy::case_sensitive_file_extension_comparisons)]

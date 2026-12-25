@@ -159,7 +159,7 @@ A module may hold any declaration a program may. Some rules keep the program one
 ## Tests
 
 - A module's tests are in the module, or in a file beside it whose name ends in `.test.sky`: `orders.test.sky` tests `orders.sky`. A test file sees the private names of the module it tests, and is not part of the program that runs.
-- `skelpy test` runs the tests of every module of the program, and of the test files. `skelpy test orders` runs those of one module.
+- `skelpy test` runs the tests of every module of the program, and of the test files. `skelpy test --only orders` runs those of one module.
 - A test file may import other modules as any file does.
 
 ## Packages with modules

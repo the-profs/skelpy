@@ -12,7 +12,7 @@ use super::ast::{FUNCTION, NO_NAME, SELF, Signature, TUPLE};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read_source};
 use super::show::{held_name, quoted, show_expr, show_kind, show_shape, show_type};
 use crate::check::walk::{children, children_mut, inner_blocks, inner_blocks_mut, stmt_exprs, stmt_exprs_mut};
-use crate::errors::{CompileError, Replace, Result, Span, foreign};
+use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
 use crate::text::own_name;
 use crate::value::Value;
 use crate::value::number::Number;
@@ -65,14 +65,36 @@ const MAX_DEPTH: u32 = 200;
 ///
 /// # Errors
 ///
-/// The mistakes of its syntax: the one that stopped it, with those read past before it.
+/// The mistakes of its syntax, at least one of each item that has any.
 pub fn parse(source: &str, file: Option<&Arc<str>>) -> Result<Vec<Item>> {
-    on_stack(|| {
+    let mut found = Found::default();
+    let items = parse_on(source, file, &mut found);
+    found.settle()?;
+    Ok(items)
+}
+
+/// The items of a `.sky` file that read, and the mistakes of the others, added to `found`: a mistake hides what is
+/// after it in its own item, and no other item.
+pub fn parse_on(source: &str, file: Option<&Arc<str>>, found: &mut Found) -> Vec<Item> {
+    let read = on_stack(|| {
         let source = read_source(source);
         check_order(&source, file)?;
         let mut parser = Parser::new(lex(&source, &Span::at(1, 1, file))?);
-        parser.finish(Parser::program)
-    })
+        let items = parser.program();
+        Ok((items, parser.met(None)))
+    });
+    match read {
+        Ok((items, met)) => {
+            for err in met {
+                found.push(err);
+            }
+            items
+        }
+        Err(err) => {
+            found.push(err);
+            Vec::new()
+        }
+    }
 }
 
 /// How much stack a reading of a program may take: a program may nest 200 deep, and each level is a few calls of the
@@ -105,7 +127,7 @@ pub fn on_stack<T: Send>(read: impl FnOnce() -> T + Send) -> T {
 ///
 /// The mistakes of its syntax.
 pub fn parse_setup(source: &str, at: &Span, view: &ViewHead) -> Result<Vec<Item>> {
-    whole(source, at, |p| p.setup(view))
+    whole(source, at, |p| Ok(p.setup(view)))
 }
 
 /// A kind as the header of a log writes it, `Map[Text, shop.Order]`; none of a text that is not one.
@@ -583,6 +605,19 @@ struct PureHead {
     params: Vec<Param>,
 }
 
+// What the lines of a view's setup say: what it brings, and what the screen or the component has.
+#[derive(Default)]
+struct SetupLines {
+    items: Vec<Item>,
+    params: Option<Vec<Param>>,
+    allow: Option<Expr>,
+    locals: Vec<Stmt>,
+    presence: Vec<Stmt>,
+    own: Vec<Stmt>,
+    was: Option<Vec<ast::WasName>>,
+    outside: bool,
+}
+
 // What the secret of a model or a service says after its address.
 #[derive(Default)]
 struct OutsideClauses {
@@ -720,28 +755,31 @@ impl Parser {
         }
     }
 
-    // What `read` gives, or every mistake it met: those read past, and the one that stopped it.
+    // What `read` gives, or every mistake it met.
     fn finish<T>(&mut self, read: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
-        let mut out = read(self);
-        if let Err(err) = &mut out
-            && err.help.is_none()
-            && err.all.is_empty()
-        {
-            err.help = self.foreign(&err.span).map(str::to_string);
-        }
-        let mut slips = std::mem::take(&mut self.slips);
-        slips.sort_by_key(|slip| (slip.span.line, slip.span.col));
+        let (out, stopped) = match read(self) {
+            Ok(out) => (Some(out), None),
+            Err(err) => (None, Some(err)),
+        };
+        let mut met = self.met(stopped);
         match out {
-            Err(err) if slips.is_empty() => Err(err),
-            Err(err) => {
-                let stopped = if err.all.is_empty() { vec![err] } else { err.all };
-                slips.extend(stopped);
-                Err(CompileError::many(slips))
-            }
-            Ok(_) if slips.len() == 1 => Err(slips.remove(0)),
-            Ok(_) if !slips.is_empty() => Err(CompileError::many(slips)),
-            Ok(out) => Ok(out),
+            Some(out) if met.is_empty() => Ok(out),
+            _ if met.len() == 1 => Err(met.remove(0)),
+            _ => Err(CompileError::many(met)),
         }
+    }
+
+    // The mistakes met since this was asked last: those read past, in their order, and the one that stopped a reading.
+    fn met(&mut self, stopped: Option<CompileError>) -> Vec<CompileError> {
+        let mut met = std::mem::take(&mut self.slips);
+        met.sort_by_key(|slip| (slip.span.line, slip.span.col));
+        if let Some(mut err) = stopped {
+            if err.help.is_none() && err.all.is_empty() {
+                err.help = self.foreign(&err.span).map(str::to_string);
+            }
+            met.extend(if err.all.is_empty() { vec![err] } else { err.all });
+        }
+        met
     }
 
     // What a program writes for what another language writes at a mistake, `a && b`.
@@ -770,12 +808,40 @@ impl Parser {
         out
     }
 
-    fn program(&mut self) -> Result<Vec<Item>> {
+    fn program(&mut self) -> Vec<Item> {
         let mut items = Vec::new();
+        self.each(|p| {
+            items.push(p.item()?);
+            Ok(())
+        });
+        items
+    }
+
+    // Each of what a file or a setup holds, to its end. After a mistake in one it reads on from the next line, no further
+    // in than that one, on which one starts: what is between, which starts none, is of the mistake.
+    fn each(&mut self, mut read: impl FnMut(&mut Parser) -> Result<()>) {
+        let mut lost = false;
         while !self.eof() {
-            items.push(self.item()?);
+            let at = self.i;
+            let Err(err) = read(self) else {
+                lost = false;
+                continue;
+            };
+            if !lost || self.i != at {
+                self.slips = self.met(Some(err));
+            }
+            lost = true;
+            self.past(at);
         }
-        Ok(items)
+    }
+
+    // To the next line after a token that starts no further in than it, with nothing of the item it was reading.
+    fn past(&mut self, at: usize) {
+        let col = self.toks[at].span.col;
+        let starts = |i: usize| self.toks[i].span.line > self.toks[i - 1].span.line && self.toks[i].span.col <= col;
+        let next = (at + 1..self.toks.len()).find(|i| starts(*i)).unwrap_or(self.toks.len() - 1);
+        let (toks, slips) = (std::mem::take(&mut self.toks), std::mem::take(&mut self.slips));
+        *self = Parser { i: next, slips, ..Parser::new(toks) };
     }
 
     fn done(&self) -> Result<()> {
@@ -2233,159 +2299,10 @@ impl Parser {
 
     // ---- the setup of a view ----
 
-    #[allow(clippy::too_many_lines)]
-    fn setup(&mut self, view: &ViewHead) -> Result<Vec<Item>> {
-        let mut items: Vec<Item> = Vec::new();
-        let mut params: Option<Vec<Param>> = None;
-        let mut allow = None;
-        let (mut locals, mut presence, mut own) = (Vec::new(), Vec::new(), Vec::new());
-        let mut was = None;
-        let mut outside = false;
-        let where_ = if view.screen { "a screen's setup" } else { "a component's setup" };
-        let name = &view.name;
-        while !self.eof() {
-            let t = self.peek().clone();
-            let id = self.word_at(0).map(str::to_string);
-            let kw = if let TokKind::Kw(k) = &t.kind { Some(k.as_str()) } else { None };
-            if id.as_deref() == Some("import") && self.is_id_at(1, "widget") {
-                items.push(self.widget()?);
-            } else if id.as_deref() == Some("import") {
-                items.push(self.import_item(true)?);
-            } else if kw == Some("use") {
-                items.push(self.use_item()?);
-            } else if kw == Some("pure") {
-                items.push(self.pure()?);
-            } else if matches!(id.as_deref(), Some("props" | "params")) && self.sym_at(1, "(") {
-                let said = id.unwrap_or_default();
-                let word = if view.screen { "params" } else { "props" };
-                if said != word {
-                    return fail_help(
-                        &t.span,
-                        format!("{where_} says {word}(...), and not {said}"),
-                        format!("{word}(...)"),
-                    );
-                }
-                if params.is_some() {
-                    return fail(&t.span, format!("{where_} says {word} once"));
-                }
-                self.i += 1;
-                params = Some(self.params()?);
-            } else if matches!(id.as_deref(), Some("own" | "derived")) {
-                // `derived total = sum(lines) { l in l.price }`, kept with the own values.
-                self.i += 1;
-                let name = self.eat_id()?;
-                let ty = self.said_kind()?;
-                self.eat_sym("=")?;
-                let expr = self.expr()?;
-                let kind = if id.as_deref() == Some("own") {
-                    StmtKind::Own { name, ty, expr }
-                } else {
-                    StmtKind::Derived { name, ty, expr }
-                };
-                own.push(stmt(t.span, kind));
-            } else if view.screen && kw == Some("sees") {
-                return fail_help(
-                    &t.span,
-                    format!(
-                        "screen {name} does not write sees: what it reads is worked out from its template, and a view's allow says who may read it"
-                    ),
-                    "remove the line",
-                );
-            } else if view.screen && id.as_deref() == Some("outside") && self.is_id_at(1, "tenant") {
-                // `outside tenant`: a screen of no organisation.
-                if outside {
-                    return fail(&t.span, format!("screen {name} says outside tenant once"));
-                }
-                self.i += 2;
-                outside = true;
-            } else if view.screen && kw == Some("allow") {
-                if allow.is_some() {
-                    return fail(&t.span, format!("screen {name} says allow once"));
-                }
-                self.eat_kw("allow")?;
-                allow = Some(self.expr()?);
-            } else if view.screen && id.as_deref() == Some("was") {
-                // `was Home`: the names a screen had before its file was renamed.
-                if was.is_some() {
-                    return fail(&t.span, format!("screen {name} says was once, with every name it had"));
-                }
-                was = self.was()?;
-            } else if view.screen && kw == Some("local") {
-                self.eat_kw("local")?;
-                locals.push(self.local_or_presence(t.span, false)?);
-            } else if id.as_deref() == Some("asset") && self.is_id_tok(1) {
-                self.i += 1;
-                let asset = self.eat_id()?;
-                self.eat_sym("=")?;
-                let path = self.eat_str()?;
-                items.push(item(t.span, ItemKind::Asset { name: asset, path, address: None }));
-            } else if matches!(id.as_deref(), Some("style" | "font"))
-                && matches!(self.peek_at(1).kind, TokKind::Str { .. })
-            {
-                self.i += 1;
-                let role = if id.as_deref() == Some("style") { SheetRole::Style } else { SheetRole::Font };
-                let path = self.eat_str()?;
-                items.push(item(t.span, ItemKind::Sheet { role, path, address: None }));
-            } else if id.as_deref() == Some("texts") && matches!(self.peek_at(1).kind, TokKind::Str { .. }) {
-                self.i += 1;
-                let mut paths = vec![self.eat_str()?];
-                while self.is_sym(",") {
-                    self.eat_sym(",")?;
-                    paths.push(self.eat_str()?);
-                }
-                if items.iter().any(|item| matches!(item.kind, ItemKind::Texts { .. })) {
-                    return fail(&t.span, format!("{where_} says texts once, with every language"));
-                }
-                items.push(item(t.span, ItemKind::Texts { paths, read: None }));
-            } else if view.screen && kw == Some("presence") {
-                self.eat_kw("presence")?;
-                presence.push(self.local_or_presence(t.span, true)?);
-            } else {
-                let word = match &t.kind {
-                    TokKind::Kw(s) | TokKind::Id(s) => s.clone(),
-                    _ => Parser::desc(&t),
-                };
-                let model = [
-                    "effect",
-                    "shared",
-                    "record",
-                    "view",
-                    "flow",
-                    "enum",
-                    "message",
-                    "secret",
-                    "gate",
-                    "replica",
-                    "every",
-                    "test",
-                    "migrate",
-                    "screen",
-                    "component",
-                ]
-                .contains(&word.as_str());
-                if model {
-                    let article = if word.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
-                    return fail_help(
-                        &t.span,
-                        format!("{where_} does not hold {article} {word}: it belongs to a .sky module"),
-                        "declare it in a .sky module, and import that module here",
-                    );
-                }
-                let holds = if view.screen {
-                    "params(...), allow, outside tenant, local, presence, derived, was"
-                } else {
-                    "props(...), derived"
-                };
-                let mut err = CompileError::new(
-                    t.span,
-                    format!(
-                        "{where_} holds imports, {holds}, own values, pures, assets, styles, fonts, and texts, and not {word}"
-                    ),
-                );
-                err.help = self.setup_help(&word, view.screen);
-                return Err(err);
-            }
-        }
+    fn setup(&mut self, view: &ViewHead) -> Vec<Item> {
+        let mut lines = SetupLines::default();
+        self.each(|p| p.setup_line(view, &mut lines));
+        let SetupLines { mut items, params, allow, locals, presence, own, was, outside } = lines;
         let params = params.unwrap_or_default();
         let kind = if view.screen {
             ItemKind::Screen(Box::new(Screen {
@@ -2405,7 +2322,154 @@ impl Parser {
             ItemKind::Component(ast::Component { name: view.name.clone(), params, own, ui: Vec::new() })
         };
         items.push(item(view.span.clone(), kind));
-        Ok(items)
+        items
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn setup_line(&mut self, view: &ViewHead, lines: &mut SetupLines) -> Result<()> {
+        let where_ = if view.screen { "a screen's setup" } else { "a component's setup" };
+        let name = &view.name;
+        let t = self.peek().clone();
+        let id = self.word_at(0).map(str::to_string);
+        let kw = if let TokKind::Kw(k) = &t.kind { Some(k.as_str()) } else { None };
+        if id.as_deref() == Some("import") && self.is_id_at(1, "widget") {
+            lines.items.push(self.widget()?);
+        } else if id.as_deref() == Some("import") {
+            lines.items.push(self.import_item(true)?);
+        } else if kw == Some("use") {
+            lines.items.push(self.use_item()?);
+        } else if kw == Some("pure") {
+            lines.items.push(self.pure()?);
+        } else if matches!(id.as_deref(), Some("props" | "params")) && self.sym_at(1, "(") {
+            let said = id.unwrap_or_default();
+            let word = if view.screen { "params" } else { "props" };
+            if said != word {
+                return fail_help(
+                    &t.span,
+                    format!("{where_} says {word}(...), and not {said}"),
+                    format!("{word}(...)"),
+                );
+            }
+            if lines.params.is_some() {
+                return fail(&t.span, format!("{where_} says {word} once"));
+            }
+            self.i += 1;
+            lines.params = Some(self.params()?);
+        } else if matches!(id.as_deref(), Some("own" | "derived")) {
+            // `derived total = sum(lines) { l in l.price }`, kept with the own values.
+            self.i += 1;
+            let name = self.eat_id()?;
+            let ty = self.said_kind()?;
+            self.eat_sym("=")?;
+            let expr = self.expr()?;
+            let kind = if id.as_deref() == Some("own") {
+                StmtKind::Own { name, ty, expr }
+            } else {
+                StmtKind::Derived { name, ty, expr }
+            };
+            lines.own.push(stmt(t.span, kind));
+        } else if view.screen && kw == Some("sees") {
+            return fail_help(
+                &t.span,
+                format!(
+                    "screen {name} does not write sees: what it reads is worked out from its template, and a view's allow says who may read it"
+                ),
+                "remove the line",
+            );
+        } else if view.screen && id.as_deref() == Some("outside") && self.is_id_at(1, "tenant") {
+            // `outside tenant`: a screen of no organisation.
+            if lines.outside {
+                return fail(&t.span, format!("screen {name} says outside tenant once"));
+            }
+            self.i += 2;
+            lines.outside = true;
+        } else if view.screen && kw == Some("allow") {
+            if lines.allow.is_some() {
+                return fail(&t.span, format!("screen {name} says allow once"));
+            }
+            self.eat_kw("allow")?;
+            lines.allow = Some(self.expr()?);
+        } else if view.screen && id.as_deref() == Some("was") {
+            // `was Home`: the names a screen had before its file was renamed.
+            if lines.was.is_some() {
+                return fail(&t.span, format!("screen {name} says was once, with every name it had"));
+            }
+            lines.was = self.was()?;
+        } else if view.screen && kw == Some("local") {
+            self.eat_kw("local")?;
+            lines.locals.push(self.local_or_presence(t.span, false)?);
+        } else if id.as_deref() == Some("asset") && self.is_id_tok(1) {
+            self.i += 1;
+            let asset = self.eat_id()?;
+            self.eat_sym("=")?;
+            let path = self.eat_str()?;
+            lines.items.push(item(t.span, ItemKind::Asset { name: asset, path, address: None }));
+        } else if matches!(id.as_deref(), Some("style" | "font")) && matches!(self.peek_at(1).kind, TokKind::Str { .. })
+        {
+            self.i += 1;
+            let role = if id.as_deref() == Some("style") { SheetRole::Style } else { SheetRole::Font };
+            let path = self.eat_str()?;
+            lines.items.push(item(t.span, ItemKind::Sheet { role, path, address: None }));
+        } else if id.as_deref() == Some("texts") && matches!(self.peek_at(1).kind, TokKind::Str { .. }) {
+            self.i += 1;
+            let mut paths = vec![self.eat_str()?];
+            while self.is_sym(",") {
+                self.eat_sym(",")?;
+                paths.push(self.eat_str()?);
+            }
+            if lines.items.iter().any(|item| matches!(item.kind, ItemKind::Texts { .. })) {
+                return fail(&t.span, format!("{where_} says texts once, with every language"));
+            }
+            lines.items.push(item(t.span, ItemKind::Texts { paths, read: None }));
+        } else if view.screen && kw == Some("presence") {
+            self.eat_kw("presence")?;
+            lines.presence.push(self.local_or_presence(t.span, true)?);
+        } else {
+            let word = match &t.kind {
+                TokKind::Kw(s) | TokKind::Id(s) => s.clone(),
+                _ => Parser::desc(&t),
+            };
+            let model = [
+                "effect",
+                "shared",
+                "record",
+                "view",
+                "flow",
+                "enum",
+                "message",
+                "secret",
+                "gate",
+                "replica",
+                "every",
+                "test",
+                "migrate",
+                "screen",
+                "component",
+            ]
+            .contains(&word.as_str());
+            if model {
+                let article = if word.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+                return fail_help(
+                    &t.span,
+                    format!("{where_} does not hold {article} {word}: it belongs to a .sky module"),
+                    "declare it in a .sky module, and import that module here",
+                );
+            }
+            let holds = if view.screen {
+                "params(...), allow, outside tenant, local, presence, derived, was"
+            } else {
+                "props(...), derived"
+            };
+            let mut err = CompileError::new(
+                t.span,
+                format!(
+                    "{where_} holds imports, {holds}, own values, pures, assets, styles, fonts, and texts, and not {word}"
+                ),
+            );
+            err.help = self.setup_help(&word, view.screen);
+            return Err(err);
+        }
+        Ok(())
     }
 
     // What a setup that does not read probably meant, by the word and what follows it.

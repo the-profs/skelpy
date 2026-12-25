@@ -1777,9 +1777,11 @@ after 0.ms seats.take(course) key id then admitted(id) else waiting(id)
 Only the effects of a module write the state it declares. Another file reads it, if it is exported, and changes it by calling an effect the module exports.
 
 ```sky fragment
-// app.sky
-button "add" -> orders.place(3)       // and not orders.orders[id] <- ...
+// checkout.sky
+after 0.ms orders.place(3)       // and not orders.orders[id] <- ...
 ```
+
+A window calls it as any effect of a module, `<button @click="orders.place(3)">Buy</button>`.
 
 ## view-markup
 

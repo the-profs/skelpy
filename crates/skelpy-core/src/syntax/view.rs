@@ -4,13 +4,14 @@
 //! mistake in it names that place. An icon, `icons/Trash.svg`, is read as a template is.
 
 use super::ast;
-use super::ast::{Action, Arg, Attr, El, Expr, Item, ItemKind, On, Part, Slot, Ui, UiKind};
+use super::ast::{Action, Arg, Attr, El, Expr, ExprKind, Item, ItemKind, On, Part, Slot, Ui, UiKind};
 use super::lexer::{check_order, read_source};
 use super::parser::{
     ViewHead, js_space, js_trim, on_stack, parse_action_at, parse_condition_at, parse_expr_at, parse_for_at,
     parse_on_at, parse_setup,
 };
-use crate::errors::{CompileError, Result, Span};
+use crate::errors::{CompileError, Found, Result, Span};
+use std::cell::RefCell;
 use std::sync::Arc;
 
 /// The elements that have no end tag.
@@ -117,18 +118,21 @@ fn read_view(text: &str, file: &Arc<str>, pieces: Option<&Pieces>) -> Result<Vec
     if let Some(mut pieces) = pieces.and_then(|pieces| pieces.lock().ok()) {
         pieces.push((setup.body.clone(), setup.body_at.clone()));
     }
-    let mut items = parse_setup(&setup.body, &setup.body_at, &head)?;
+    // What is wrong in the setup and in each element is told together.
+    let mut found = Found::default();
+    let mut items = parse_setup(&setup.body, &setup.body_at, &head).unwrap_or_else(|err| {
+        found.push(err);
+        Vec::new()
+    });
     let template = blocks.swap_remove(template_at);
     let roots = template.children.iter().filter(|node| matches!(node, RawNode::El(_))).count();
     let loose = template.children.iter().any(|node| matches!(node, RawNode::Text { s, .. } if !js_trim(s).is_empty()));
     if roots != 1 || loose {
-        return fail_help(
-            &template.span,
-            "a <template> holds one element, the root",
-            "put what it shows inside one element",
-        );
+        let help = "put what it shows inside one element";
+        found.err(&template.span, "a <template> holds one element, the root", Some(help.into()));
     }
-    let ui = Template { screen, pieces }.nodes(template.children)?;
+    let ui = Template { screen, pieces, found: RefCell::default() }.read_whole(template.children, &mut found);
+    found.settle()?;
     match items.last_mut().map(|view| &mut view.kind) {
         Some(ItemKind::Screen(view)) => {
             view.ui = ui;
@@ -153,7 +157,10 @@ fn read_icon(text: &str, file: &Arc<str>) -> Result<Item> {
     let source: Vec<char> = read_source(text).chars().collect();
     let name = base_name(file, ".svg").to_string();
     let root = Reader { src: &source, i: 0, line: 1, col: 1, first: first_line(file) }.svg()?;
-    let ui = Template { screen: false, pieces: None }.nodes(vec![root])?;
+    let mut found = Found::default();
+    let icon = Template { screen: false, pieces: None, found: RefCell::default() };
+    let ui = icon.read_whole(vec![root], &mut found);
+    found.settle()?;
     let kind = ItemKind::Component(ast::Component { name, params: Vec::new(), own: Vec::new(), ui });
     Ok(Item { span: first_line(file), kind, exported: false })
 }
@@ -183,6 +190,8 @@ struct Template<'p> {
     screen: bool,
     /// Each piece of code read, with its place, while `view_code` asks for them.
     pieces: Option<&'p Pieces>,
+    /// The mistakes of its elements: one in an element hides what is inside it, and not what is beside it.
+    found: RefCell<Found>,
 }
 
 /// The pieces of code of a view, each with its place in the file.
@@ -197,7 +206,33 @@ impl Template<'_> {
         parse(source, at)
     }
 
-    fn nodes(&self, raw: Vec<RawNode>) -> Result<Vec<Ui>> {
+    // The nodes of a template, and the mistakes of its elements, added to `found`.
+    fn read_whole(self, raw: Vec<RawNode>, found: &mut Found) -> Vec<Ui> {
+        let ui = self.nodes(raw);
+        found.attempt(self.found.into_inner().settle());
+        ui
+    }
+
+    // What was read, or, when it has a mistake, which is told with the others, what stands in its place.
+    fn kept<T>(&self, read: Result<T>, instead: impl FnOnce() -> T) -> T {
+        read.unwrap_or_else(|err| {
+            self.found.borrow_mut().push(err);
+            instead()
+        })
+    }
+
+    fn placed(&self, el: Raw) -> Ui {
+        let span = el.span.clone();
+        self.kept(self.element(el), || Ui { span, kind: UiKind::Text(Vec::new()) })
+    }
+
+    // The condition of an `s-if` or an `s-else-if`.
+    fn condition(&self, cond: &RawAttr) -> Expr {
+        let read = Self::code(cond).and_then(|code| self.read(&code, &cond.value_at, parse_condition_at));
+        self.kept(read, || Expr::new(cond.span.clone(), ExprKind::Bool(true)))
+    }
+
+    fn nodes(&self, raw: Vec<RawNode>) -> Vec<Ui> {
         let mut out: Vec<Ui> = Vec::new();
         // `s-if`, `s-else-if`, and `s-else` are one `if`, read from the elements that stand side by side: `chain`
         // is the path, from the last node of `out`, to the last `if` of the chain, whose `else` an element may be.
@@ -210,14 +245,14 @@ impl Template<'_> {
                     }
                     chain = None;
                     // Blank space is one space, as a browser shows it; each hole is read where it is written.
-                    let parts = self
-                        .parts(&s, &span)?
-                        .into_iter()
-                        .map(|part| match part {
+                    let read = self.parts(&s, &span).and_then(|parts| {
+                        let shown = parts.into_iter().map(|part| match part {
                             Part::Lit(s) => Ok(Part::Lit(entities(&collapse(&s), &span)?)),
                             other @ Part::Expr(_) => Ok(other),
-                        })
-                        .collect::<Result<Vec<_>>>()?;
+                        });
+                        shown.collect::<Result<Vec<_>>>()
+                    });
+                    let parts = self.kept(read, Vec::new);
                     out.push(Ui { span, kind: UiKind::Text(parts) });
                     continue;
                 }
@@ -227,14 +262,16 @@ impl Template<'_> {
                 el.attrs.iter().find(|attr| matches!(attr.name.as_str(), "s-if" | "s-else-if" | "s-else")).cloned();
             match cond {
                 Some(cond) if cond.name == "s-if" => {
-                    let test = self.read(&Self::code(&cond)?, &cond.value_at, parse_condition_at)?;
-                    let then = vec![self.element(el)?];
+                    let test = self.condition(&cond);
+                    let then = vec![self.placed(el)];
                     out.push(Ui { span: cond.span, kind: UiKind::If { cond: test, then, els: Vec::new() } });
                     chain = Some(0);
                 }
                 Some(cond) => {
                     let Some(depth) = chain else {
-                        return fail(&cond.span, format!("{} follows an element with s-if or s-else-if", cond.name));
+                        let said = format!("{} follows an element with s-if or s-else-if", cond.name);
+                        self.found.borrow_mut().err(&cond.span, said, None);
+                        continue;
                     };
                     // The last `if` of the chain, whose `else` this element is.
                     let mut last = out.last_mut().expect("the chain");
@@ -244,15 +281,16 @@ impl Template<'_> {
                     }
                     if cond.name == "s-else" {
                         if cond.value.is_some() {
-                            return fail_help(&cond.span, "s-else takes no condition", "s-else-if=\"...\"");
+                            let help = "s-else-if=\"...\"".to_string();
+                            self.found.borrow_mut().err(&cond.span, "s-else takes no condition", Some(help));
                         }
-                        let element = self.element(el)?;
+                        let element = self.placed(el);
                         let UiKind::If { els, .. } = &mut last.kind else { unreachable!("a chain of ifs") };
                         *els = vec![element];
                         chain = None;
                     } else {
-                        let test = self.read(&Self::code(&cond)?, &cond.value_at, parse_condition_at)?;
-                        let then = vec![self.element(el)?];
+                        let test = self.condition(&cond);
+                        let then = vec![self.placed(el)];
                         let next = Ui { span: cond.span, kind: UiKind::If { cond: test, then, els: Vec::new() } };
                         let UiKind::If { els, .. } = &mut last.kind else { unreachable!("a chain of ifs") };
                         *els = vec![next];
@@ -261,11 +299,11 @@ impl Template<'_> {
                 }
                 None => {
                     chain = None;
-                    out.push(self.element(el)?);
+                    out.push(self.placed(el));
                 }
             }
         }
-        Ok(out)
+        out
     }
 
     // An element, with `s-for` around it when it has one.
@@ -296,7 +334,7 @@ impl Template<'_> {
                 .find(|attr| attr.name == "name")
                 .and_then(|attr| attr.value.clone())
                 .unwrap_or_default();
-            let children = self.nodes(el.children)?;
+            let children = self.nodes(el.children);
             return Ok(Ui { span: el.span, kind: UiKind::Slot { name, children } });
         }
         if el.tag.starts_with(|c: char| c.is_ascii_uppercase()) {
@@ -380,7 +418,7 @@ impl Template<'_> {
         {
             return fail(at, format!("s-model is of an input, a textarea, or a select, and not of a <{}>", el.tag));
         }
-        let children = self.nodes(el.children)?;
+        let children = self.nodes(el.children);
         let node =
             El { tag: el.tag, attrs, on, model, scroll, form, live_ms, children, model_kind: None, resets: None };
         Ok(Ui { span: el.span, kind: UiKind::El(Box::new(node)) })
@@ -426,12 +464,12 @@ impl Template<'_> {
                     if slots.iter().any(|slot| slot.name == name) {
                         return fail(&inner.span, format!("the slot {name} is given twice"));
                     }
-                    slots.push(Slot { name, children: self.nodes(inner.children)? });
+                    slots.push(Slot { name, children: self.nodes(inner.children) });
                 }
                 other => loose.push(other),
             }
         }
-        let rest = self.nodes(loose)?;
+        let rest = self.nodes(loose);
         if !rest.is_empty() {
             slots.push(Slot { name: String::new(), children: rest });
         }

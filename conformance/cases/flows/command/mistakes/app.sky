@@ -1,0 +1,12 @@
+import orders
+import nowhere
+
+export shared count = 0
+export effect add( {
+  allow anyone
+  count <- count + 1
+}
+export effect clear() {
+  allow anyone
+  count <-
+}

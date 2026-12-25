@@ -9,6 +9,7 @@ use skelpy_core::errors::diagnostics::diagnostics;
 use skelpy_core::errors::render::{COMMAND, place, render_errors, render_found};
 use skelpy_core::package::Failure;
 use skelpy_core::package::read::read_units;
+use skelpy_core::syntax::ast::{Item, ItemKind};
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::text::counted;
 use skelpy_core::value::json::Json;
@@ -40,7 +41,8 @@ pub fn run(args: &Parsed) -> End {
     } else {
         programs_under(target)
     };
-    let mut report = Report { json: args.has("--json"), ..Report::default() };
+    let only = args.value("--only").map(str::to_string);
+    let mut report = Report { json: args.has("--json"), only, ..Report::default() };
     for path in &files {
         report.program(path, simulated.as_ref());
     }
@@ -85,6 +87,8 @@ impl Simulate {
 #[derive(Default)]
 struct Report {
     json: bool,
+    // The module, or the words of a name, of the tests that are asked for.
+    only: Option<String>,
     programs: usize,
     tests: usize,
     failed: usize,
@@ -114,7 +118,13 @@ impl Report {
         };
         let lines = lines_of(&source, &reading);
         let prog = match result {
-            Ok(prog) => Arc::new(prog),
+            Ok(mut prog) => {
+                if let Some(only) = &self.only {
+                    let tests = std::mem::take(&mut prog.tests);
+                    prog.tests = tests.into_iter().filter(|at| is_asked(&prog.items[*at], path, only)).collect();
+                }
+                Arc::new(prog)
+            }
             Err(Failure::Said(why)) => return self.not_run(&why, None),
             Err(Failure::Mistake(err)) => {
                 let Json::List(mistakes) = diagnostics(&err, path, &lines) else { unreachable!("a list of mistakes") };
@@ -122,6 +132,9 @@ impl Report {
             }
         };
         if prog.tests.is_empty() {
+            if self.only.is_some() {
+                return;
+            }
             return self.say(&format!("{path}: no tests"));
         }
         self.programs += 1;
@@ -216,7 +229,10 @@ impl Report {
         }
         if self.programs == 0 {
             if self.uncompiled == 0 {
-                eprintln!("no tests in {target}");
+                match self.only {
+                    Some(only) => eprintln!("no test in {target} is of a module {only}, or says it in its name"),
+                    None => eprintln!("no tests in {target}"),
+                }
             }
             return End::Code(1);
         }
@@ -230,6 +246,16 @@ impl Report {
     }
 }
 
+// Whether a test is one of those `--only` asks for: of the module it names, whose test file is a part of it, or with its
+// words in the test's name.
+fn is_asked(item: &Item, entry: &str, only: &str) -> bool {
+    let ItemKind::Test(test) = &item.kind else { return false };
+    let entry = Path::new(entry).file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let module = item.span.file().unwrap_or(entry).strip_suffix(".sky");
+    let module = module.map(|stem| stem.strip_suffix(".test").unwrap_or(stem).replace('/', "."));
+    module.as_deref() == Some(only) || test.name.contains(only)
+}
+
 /// The `.sky` files under a folder that `test` runs: not those of installed packages, of a build, or of hidden
 /// folders, and not a file that another one imports, which is a module of that program and is tested with it.
 fn programs_under(dir: &str) -> Vec<String> {
@@ -241,11 +267,8 @@ fn programs_under(dir: &str) -> Vec<String> {
         let folder = at.parent().map_or_else(|| ".".to_string(), |dir| dir.to_string_lossy().into_owned());
         let folder = if folder.is_empty() { ".".to_string() } else { folder };
         let entry = at.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        // A file that does not compile is reported when it is run.
-        let (units, reading) = read_units(&read_source(&text), &DiskTree::new(Path::new(&folder)), &entry, false);
-        if units.is_err() {
-            continue;
-        }
+        // What is wrong in it is said when it is run, as a part of the program that imports it.
+        let (_, reading) = read_units(&read_source(&text), &DiskTree::new(Path::new(&folder)), &entry, false);
         for (file, _) in &reading.sources {
             if file.ends_with(".sky") && *file != entry {
                 imported.push(join(&folder, file));

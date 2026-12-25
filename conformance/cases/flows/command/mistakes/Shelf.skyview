@@ -1,0 +1,11 @@
+<skelpy setup screen>
+  local open =
+  import stock { boxes }
+</skelpy>
+
+<template>
+  <main>
+    <p s-if="boxes >">{boxes}</p>
+    <button @push="add()">more</button>
+  </main>
+</template>

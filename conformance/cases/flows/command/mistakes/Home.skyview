@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  import app { count }
+  import gone
+  style "missing.css"
+</skelpy>
+
+<template>
+  <p>{count}</p>
+</template>

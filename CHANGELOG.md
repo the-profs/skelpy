@@ -59,6 +59,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - `s-model` binds a checkbox to a `Bool`, and a radio and a select to a value of any kind an input holds or to a tag of an enum ([reference](docs/reference.md#views)). A choice that is no value of the kind does not compile.
 - A text of a language is written in each form the language counts in, `{ "by": "count", "one": "{count} table", "other": "{count} tables" }`, by the rules of the Unicode CLDR ([reference](docs/reference.md#views), [view-texts](docs/errors.md#view-texts)).
 - A page has a title and a language: the `<title>` of its view, or its first heading, or the program's name; and the language of its texts, or the `"language"` of `sky.json`. Every page was titled `skelpy`, in no language.
+- `skelpy test --only orders` runs the tests of a module, and those whose name says the word, also with `--simulate`.
 
 ### Changed
 
@@ -313,6 +314,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A line of a test that reads a field of a row that is not there fails, whatever it goes on to do with the field. `expect not orders[id].open`, and one that reads the field in a list or in a function, passed. The failure names the row, and one of a line that stops says the line as well as what it met: `expected 12 / parts == 1: division by zero`.
 - A built server sent every window a frame at each commit, whoever's it was: which effect made it, how large it was, and the names it changed, also to the windows of other organisations and of people it was not shown to. A window is sent a frame when something it is shown changes, and what a commit was is said under `skelpy dev` alone ([protocols](docs/spec/protocols.md#what-a-window-is-sent)). A commit costs a server of many windows less: 300 of their own rows each, about 40% less, and nothing on the wire.
 - A server started right after another on its log was killed said now and then that the log was open in that process, and ended, and `skelpy call` that the server did not answer: the system lets go of the lock a while after the process stops to answer. Both wait for it.
+- The compiler told one mistake of syntax of a whole program, and the next once that was mended. It tells those of every declaration, line of a view's setup, and element of a template, in every file of the program, with the imports and the files that are not there; `skelpy test` tells a mistake of a module once, where it told it again as if the module were a program.
 
 ## [0.6.0] - 2026-12-17
 

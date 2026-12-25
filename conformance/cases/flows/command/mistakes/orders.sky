@@ -1,0 +1,4 @@
+import app
+import stock
+
+pure total(n: Int) -> Int { n * }

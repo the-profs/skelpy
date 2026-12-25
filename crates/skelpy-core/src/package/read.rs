@@ -9,12 +9,12 @@ use crate::check::compile::compile_units;
 use crate::check::modules::Unit;
 use crate::check::program::Program;
 use crate::check::walk::each_stmt_mut;
-use crate::errors::{CompileError, Span};
+use crate::errors::{CompileError, Found, Span};
 use crate::hash::{Sha256, sha256_hex};
 use crate::plural;
 use crate::syntax::ast::{Item, ItemKind, SheetRole, StmtKind, TextForms, TextPart, TextsRead, WasName};
 use crate::syntax::lexer::read_source;
-use crate::syntax::parser::{EXPORTABLE, item_kind, parse};
+use crate::syntax::parser::{EXPORTABLE, item_kind, parse_on};
 use crate::syntax::view::{parse_icon, parse_view};
 use crate::text::order;
 use crate::value::json::{Json, parse_json};
@@ -658,7 +658,7 @@ impl Files<'_> {
 }
 
 // A package declares what it gives a program. State, screens, secrets, flows, gates, and schedules are the program's.
-fn assert_package(items: &[Item]) -> Out<()> {
+fn check_package(items: &[Item], found: &mut Found) {
     for item in items {
         let kind = item_kind(&item.kind);
         if matches!(
@@ -671,7 +671,8 @@ fn assert_package(items: &[Item]) -> Out<()> {
                 | ItemKind::Every(_)
                 | ItemKind::LogKeep(_)
         ) {
-            return fail(&item.span, format!("a package cannot declare {kind}"));
+            found.err(&item.span, format!("a package cannot declare {kind}"), None);
+            continue;
         }
         let old = match &item.kind {
             ItemKind::OldScreen(screen) => Some(("screen", &screen.name)),
@@ -679,21 +680,21 @@ fn assert_package(items: &[Item]) -> Out<()> {
             _ => None,
         };
         if let Some((word, name)) = old {
-            return fail_help(
+            found.err(
                 &item.span,
                 format!(
                     "{word} {name} is written with the nodes of Skelpy, and a component of a package is a .skyview file beside its sky.json"
                 ),
-                format!("write it as {name}.skyview, and give its look in the package's style"),
+                Some(format!("write it as {name}.skyview, and give its look in the package's style")),
             );
+            continue;
         }
         // What a file gives again is declared by another file of the package.
         let again = matches!(item.kind, ItemKind::Import { .. });
         if item.exported && !again && !EXPORTABLE.contains(&kind) {
-            return fail(&item.span, format!("{kind} cannot be exported"));
+            found.err(&item.span, format!("{kind} cannot be exported"), None);
         }
     }
-    Ok(())
 }
 
 /// The files of a package, as modules of the program that uses it. Its front is `lib.sky`, or its one file, and is the
@@ -716,17 +717,28 @@ pub fn package_units(
     reading: &mut Reading,
 ) -> Out<Vec<Unit>> {
     let mut stems: Vec<(String, String, Vec<Item>)> = Vec::new();
+    let mut found = Found::default();
     for file in files.iter().filter(|file| file.name.ends_with(".sky")) {
         let file_label = format!("{folder}/{}", file.name);
         reading.remember(&file_label, &file.text);
-        let items = parse(&file.text, Some(&label(&file_label)))?;
-        assert_package(&items)?;
+        let items = parse_on(&file.text, Some(&label(&file_label)), &mut found);
+        check_package(&items, &mut found);
         let stem = file.name[..file.name.len() - 4].to_string();
         match stems.iter_mut().find(|(one, _, _)| *one == stem) {
             Some(slot) => *slot = (stem, file_label, items),
             None => stems.push((stem, file_label, items)),
         }
     }
+    let mut views: Vec<(&File, String, Vec<Item>)> = Vec::new();
+    for file in files.iter().filter(|file| file.name.ends_with(".skyview")) {
+        let file_label = format!("{folder}/{}", file.name);
+        reading.remember(&file_label, &file.text);
+        match parse_view(&file.text, &label(&file_label)) {
+            Ok(items) => views.push((file, file_label, items)),
+            Err(err) => found.push(err),
+        }
+    }
+    found.settle()?;
     let has = |stems: &[(String, String, Vec<Item>)], stem: &str| stems.iter().any(|(one, _, _)| one == stem);
     let front: Option<String> = if has(&stems, "lib") {
         Some("lib".into())
@@ -772,10 +784,7 @@ pub fn package_units(
         });
     }
     let stem_names: Vec<String> = order.clone();
-    for file in files.iter().filter(|file| file.name.ends_with(".skyview")) {
-        let file_label = format!("{folder}/{}", file.name);
-        reading.remember(&file_label, &file.text);
-        let mut items = parse_view(&file.text, &label(&file_label))?;
+    for (file, file_label, mut items) in views {
         for item in &mut items {
             if let ItemKind::Screen(screen) = &item.kind {
                 return fail_help(
@@ -840,79 +849,31 @@ fn program_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool, readin
         order: Vec::new(),
         state: HashMap::new(),
         reading,
+        found: Found::default(),
     };
-    let items = parse(source, None)?;
+    let items = parse_on(source, None, &mut modules.found);
     let items = modules.with_tests("", items)?;
     modules.parsed.push((String::new(), items));
     modules.visit("", &[String::new()])?;
     let views = view_files(tree)?;
     // The views of the program, after the modules they import, which never import them. Views find each other by
     // owner, so a screen and the one it goes back to may each import the other.
-    let mut view_paths: Vec<String> =
-        views.iter().map(|file| file[..file.len() - ".skyview".len()].replace('/', ".")).collect();
     let mut view_units: Vec<Unit> = Vec::new();
-    let mut icon_units: Vec<Unit> = Vec::new();
     // The entry is named as its sky.json names it, which a built server, carrying it under another name, keeps.
     let main = if views.is_empty() { None } else { manifest_in(tree)?.and_then(|manifest| manifest.main) };
-    let entry_name = main.map_or(entry_module, |main| main[..main.len() - ".sky".len()].replace('/', "."));
+    let mut shown = Shown {
+        entry: main.map_or(entry_module, |main| main[..main.len() - ".sky".len()].replace('/', ".")),
+        paths: views.iter().map(|file| file[..file.len() - ".skyview".len()].replace('/', ".")).collect(),
+        icons: Vec::new(),
+    };
     for file in &views {
         let body = read_source(&tree.read(file).map_err(Failure::Said)?.unwrap_or_default());
         modules.reading.remember_own(file, &body);
-        let mut items = parse_view(&body, &label(file))?;
+        let read = parse_view(&body, &label(file)).map_err(Failure::Mistake);
+        let Some(mut items) = modules.kept(read)? else { continue };
         for item in &mut items {
-            let span = item.span.clone();
-            match &mut item.kind {
-                ItemKind::Texts { paths, read } => *read = Some(read_texts(tree, paths, &span, modules.reading)?),
-                ItemKind::Asset { path, address, .. } => {
-                    let found = asset_address(tree, path, &span, "file")?;
-                    modules.reading.assets.push((found.clone(), path.clone()));
-                    *address = Some(found);
-                }
-                ItemKind::Sheet { role, path, address } => {
-                    let found =
-                        asset_address(tree, path, &span, if *role == SheetRole::Style { "style" } else { "font" })?;
-                    modules.reading.assets.push((found.clone(), path.clone()));
-                    *address = Some(found);
-                }
-                ItemKind::Widget(widget) => {
-                    let found = asset_address(tree, &widget.path, &span, "file")?;
-                    modules.reading.assets.push((found.clone(), widget.path.clone()));
-                    widget.address = Some(found);
-                }
-                _ => {}
-            }
-            let ItemKind::Import { module, as_, names, .. } = &mut item.kind else { continue };
-            // A view imports the program's entry as it imports any module, by its name, which is the module "".
-            if *module == entry_name && !entry_name.is_empty() {
-                if names.is_none() && as_.is_none() {
-                    *as_ = Some(entry_name.rsplit('.').next().unwrap_or(&entry_name).to_string());
-                }
-                module.clear();
-            }
-            if view_paths.contains(module) || modules.state.get(module.as_str()) == Some(&false) {
-                continue;
-            }
-            // An icon is an `.svg` of the program, imported by its file as a view is.
-            let svg = format!("{}.svg", module.replace('.', "/"));
-            let (dir, name) = svg.rsplit_once('/').unwrap_or(("", &svg));
-            let last = module.rsplit('.').next().unwrap_or(module);
-            if last.starts_with(|c: char| c.is_ascii_uppercase()) && tree.list(dir).iter().any(|one| one == name) {
-                let text = tree.read(&svg).map_err(Failure::Said)?.unwrap_or_default();
-                modules.reading.remember_own(&svg, &read_source(&text));
-                view_paths.push(module.clone());
-                icon_units.push(Unit {
-                    path: module.clone(),
-                    items: vec![parse_icon(&text, &label(&svg))?],
-                    file: Some(svg),
-                    internal: false,
-                    view: true,
-                    pkg: None,
-                });
-                continue;
-            }
-            let module = module.clone();
-            modules.read(&module, &span)?;
-            modules.visit(&module, std::slice::from_ref(&module))?;
+            let brought = modules.bring(item, &mut shown);
+            modules.kept(brought)?;
         }
         view_units.push(Unit {
             path: file[..file.len() - ".skyview".len()].replace('/', "."),
@@ -923,15 +884,24 @@ fn program_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool, readin
             pkg: None,
         });
     }
+    modules.found.settle()?;
     let mut units: Vec<Unit> = Vec::new();
     for path in &modules.order {
         let at = modules.parsed.iter().position(|(one, _)| one == path).expect("a module read");
         let items = std::mem::take(&mut modules.parsed[at].1);
         units.push(Unit { path: path.clone(), items, ..Unit::default() });
     }
-    units.extend(icon_units);
+    units.extend(shown.icons);
     units.extend(view_units);
     Ok(units)
+}
+
+// What the views of a program bring: the entry's name, as they import it, the views and the icons there are, and the
+// icons read.
+struct Shown {
+    entry: String,
+    paths: Vec<String>,
+    icons: Vec<Unit>,
 }
 
 struct Modules<'a> {
@@ -943,9 +913,86 @@ struct Modules<'a> {
     // `true` while a module's imports are read, so a module met again while it is open is a cycle.
     state: HashMap<String, bool>,
     reading: &'a mut Reading,
+    // The mistakes of every file, which are told together.
+    found: Found,
 }
 
 impl Modules<'_> {
+    // What was read, or nothing when a mistake of the program stopped it, which is told with the others. A failure that
+    // is no mistake ends the reading.
+    fn kept<T>(&mut self, read: Out<T>) -> Out<Option<T>> {
+        match read {
+            Ok(read) => Ok(Some(read)),
+            Err(Failure::Mistake(err)) => {
+                self.found.push(err);
+                Ok(None)
+            }
+            Err(failure) => Err(failure),
+        }
+    }
+
+    // What an item of a view's setup brings from the program's folder: texts, a file, an icon, or a module, read with
+    // what it imports.
+    fn bring(&mut self, item: &mut Item, shown: &mut Shown) -> Out<()> {
+        let tree = self.tree;
+        let span = item.span.clone();
+        let mut asset = |path: &str, role: &str| -> Out<Option<String>> {
+            let found = asset_address(tree, path, &span, role)?;
+            self.reading.assets.push((found.clone(), path.to_string()));
+            Ok(Some(found))
+        };
+        let (module, as_, names) = match &mut item.kind {
+            ItemKind::Texts { paths, read } => {
+                *read = Some(read_texts(tree, paths, &span, self.reading)?);
+                return Ok(());
+            }
+            ItemKind::Asset { path, address, .. } => {
+                *address = asset(path, "file")?;
+                return Ok(());
+            }
+            ItemKind::Sheet { role, path, address } => {
+                *address = asset(path, if *role == SheetRole::Style { "style" } else { "font" })?;
+                return Ok(());
+            }
+            ItemKind::Widget(widget) => {
+                widget.address = asset(&widget.path, "file")?;
+                return Ok(());
+            }
+            ItemKind::Import { module, as_, names, .. } => (module, as_, names),
+            _ => return Ok(()),
+        };
+        // A view imports the program's entry as it imports any module, by its name, which is the module "".
+        if *module == shown.entry && !shown.entry.is_empty() {
+            if names.is_none() && as_.is_none() {
+                *as_ = Some(shown.entry.rsplit('.').next().unwrap_or(&shown.entry).to_string());
+            }
+            module.clear();
+        }
+        if shown.paths.contains(module) || self.state.get(module.as_str()) == Some(&false) {
+            return Ok(());
+        }
+        // An icon is an `.svg` of the program, imported by its file as a view is.
+        let svg = format!("{}.svg", module.replace('.', "/"));
+        let (dir, name) = svg.rsplit_once('/').unwrap_or(("", &svg));
+        let last = module.rsplit('.').next().unwrap_or(module);
+        if last.starts_with(|c: char| c.is_ascii_uppercase()) && tree.list(dir).iter().any(|one| one == name) {
+            let text = tree.read(&svg).map_err(Failure::Said)?.unwrap_or_default();
+            self.reading.remember_own(&svg, &read_source(&text));
+            shown.paths.push(module.clone());
+            shown.icons.push(Unit {
+                path: module.clone(),
+                items: vec![parse_icon(&text, &label(&svg))?],
+                file: Some(svg),
+                internal: false,
+                view: true,
+                pkg: None,
+            });
+            return Ok(());
+        }
+        self.read(module, &span)?;
+        self.visit(module, std::slice::from_ref(module))
+    }
+
     fn with_tests(&mut self, path: &str, items: Vec<Item>) -> Out<Vec<Item>> {
         let base = if path.is_empty() { self.entry_module.clone() } else { path.replace('.', "/") };
         if !self.tests || base.is_empty() {
@@ -955,15 +1002,15 @@ impl Modules<'_> {
         let Some(text) = self.tree.read(&file).map_err(Failure::Said)? else { return Ok(items) };
         let body = read_source(&text);
         self.reading.remember_own(&file, &body);
-        let added = parse(&body, Some(&label(&file)))?;
+        let added = parse_on(&body, Some(&label(&file)), &mut self.found);
         for item in &added {
             if !matches!(item.kind, ItemKind::Test(_) | ItemKind::Pure(_) | ItemKind::Import { .. }) {
                 let kind = item_kind(&item.kind);
                 let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
-                return fail_help(
+                self.found.err(
                     &item.span,
                     format!("a test file holds tests, the pures they use, and imports, and not {article} {kind}"),
-                    format!("declare it in {base}.sky"),
+                    Some(format!("declare it in {base}.sky")),
                 );
             }
         }
@@ -1031,7 +1078,7 @@ impl Modules<'_> {
         };
         let body = read_source(&text);
         self.reading.remember_own(&file, &body);
-        let items = parse(&body, Some(&label(&file)))?;
+        let items = parse_on(&body, Some(&label(&file)), &mut self.found);
         let items = self.with_tests(path, items)?;
         self.parsed.push((path.to_string(), items));
         Ok(())
@@ -1050,51 +1097,57 @@ impl Modules<'_> {
             })
             .collect();
         for (module, span) in imports {
-            let own = if path.is_empty() { self.entry_module.as_str() } else { path };
-            if module == own {
-                let tests = span.file().is_some_and(|file| file.ends_with(".test.sky"));
-                let of = if tests { format!("part of {module}") } else { format!("{module} itself") };
-                let reason = format!("this file is {of}, and has its names without an import");
-                return fail_help(&span, reason, "remove the import");
-            }
-            let parts: Vec<&str> = module.split('.').collect();
-            if let Some(internal) = parts.iter().position(|part| *part == "internal") {
-                let owner = parts[..internal].join(".");
-                let inside = owner.is_empty() || path == owner || path.starts_with(&format!("{owner}."));
-                if !inside {
-                    return fail_help(
-                        &span,
-                        format!("{module} is internal to {}", owner.replace('.', "/")),
-                        "a module under internal/ is imported only from its folder",
-                    );
-                }
-            }
-            match self.state.get(&module) {
-                Some(true) => {
-                    let from = chain.iter().position(|one| *one == module).unwrap_or(0);
-                    let cycle: Vec<&str> = chain[from..]
-                        .iter()
-                        .map(String::as_str)
-                        .chain([module.as_str()])
-                        .map(|name| if name.is_empty() { "the program" } else { name })
-                        .collect();
-                    return fail_help(
-                        &span,
-                        format!("the modules import each other: {}", cycle.join(" -> ")),
-                        "move what they share into a module that both import, or join them",
-                    );
-                }
-                Some(false) => continue,
-                None => {}
-            }
-            self.read(&module, &span)?;
-            let mut inner = chain.to_vec();
-            inner.push(module.clone());
-            self.visit(&module, &inner)?;
+            let imported = self.import(path, &module, &span, chain);
+            self.kept(imported)?;
         }
         self.state.insert(path.to_string(), false);
         self.order.push(path.to_string());
         Ok(())
+    }
+
+    // A module that the module at `path` imports, read with what it imports.
+    fn import(&mut self, path: &str, module: &str, span: &Span, chain: &[String]) -> Out<()> {
+        let own = if path.is_empty() { self.entry_module.as_str() } else { path };
+        if module == own {
+            let tests = span.file().is_some_and(|file| file.ends_with(".test.sky"));
+            let of = if tests { format!("part of {module}") } else { format!("{module} itself") };
+            let reason = format!("this file is {of}, and has its names without an import");
+            return fail_help(span, reason, "remove the import");
+        }
+        let parts: Vec<&str> = module.split('.').collect();
+        if let Some(internal) = parts.iter().position(|part| *part == "internal") {
+            let owner = parts[..internal].join(".");
+            let inside = owner.is_empty() || path == owner || path.starts_with(&format!("{owner}."));
+            if !inside {
+                return fail_help(
+                    span,
+                    format!("{module} is internal to {}", owner.replace('.', "/")),
+                    "a module under internal/ is imported only from its folder",
+                );
+            }
+        }
+        match self.state.get(module) {
+            Some(true) => {
+                let from = chain.iter().position(|one| one == module).unwrap_or(0);
+                let cycle: Vec<&str> = chain[from..]
+                    .iter()
+                    .map(String::as_str)
+                    .chain([module])
+                    .map(|name| if name.is_empty() { "the program" } else { name })
+                    .collect();
+                return fail_help(
+                    span,
+                    format!("the modules import each other: {}", cycle.join(" -> ")),
+                    "move what they share into a module that both import, or join them",
+                );
+            }
+            Some(false) => return Ok(()),
+            None => {}
+        }
+        self.read(module, span)?;
+        let mut inner = chain.to_vec();
+        inner.push(module.to_string());
+        self.visit(module, &inner)
     }
 }
 

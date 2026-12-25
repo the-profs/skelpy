@@ -273,6 +273,12 @@ pub const COMMANDS: &[Command] = &[
         help: "run the tests of a program, or of every program under a folder",
         flags: &[
             Flag {
+                name: "--only",
+                kind: Kind::Text,
+                value: Some("<module | words>"),
+                help: "run the tests of that module alone, and those whose name says these words",
+            },
+            Flag {
                 name: "--simulate",
                 kind: Kind::Switch,
                 value: None,
