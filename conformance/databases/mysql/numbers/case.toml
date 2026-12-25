@@ -16,13 +16,13 @@ stdout = "ok\nsome({ big: 18446744073709551615, id: 1, level: 0.3000000000000000
 run = ["call", "reading", "app.sky", "2"]
 env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
 exit = 1
-stderr = "shop: rate of row 1 of a query of shop is the number 1000000000000000000000000000000000.000001000000000000000000000000, which Decimal does not hold, where Decimal is asked for\nunavailable\n"
+stderr = "reading: shop: rate of row 1 of a query of shop is the number 1000000000000000000000000000000000.000001000000000000000000000000, which Decimal does not hold, where Decimal is asked for (line 24)\nunavailable\n"
 
 [[step]]
 run = ["call", "reading", "app.sky", "3"]
 env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
 exit = 1
-stderr = "shop: small of row 1 of a query of shop is the number 300, which u8 does not hold, where u8 is asked for\nunavailable\n"
+stderr = "reading: shop: small of row 1 of a query of shop is the number 300, which u8 does not hold, where u8 is asked for (line 24)\nunavailable\n"
 
 [[step]]
 run = ["call", "found", "app.sky", "12345678.123456789012345678901234567891", "0.30000000000000004", "18446744073709551615", "340282366920938463463374607431768211455"]

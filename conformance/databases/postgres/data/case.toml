@@ -16,25 +16,25 @@ stdout = "ok\nsome({ at: 2026-12-23T11:12:00.250Z, born: 2026-12-25, died: none,
 run = ["call", "visit", "app.sky", "2"]
 env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
 exit = 1
-stderr = "shop: born of row 1 of a query of shop is the day infinity, which is no day of the years 1 to 9999, where Date is asked for\nunavailable\n"
+stderr = "visit: shop: born of row 1 of a query of shop is the day infinity, which is no day of the years 1 to 9999, where Date is asked for (line 24)\nunavailable\n"
 
 [[step]]
 run = ["call", "visit", "app.sky", "3"]
 env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
 exit = 1
-stderr = "shop: died of row 1 of a query of shop is the day 0044-03-15 BC, which is no day of the years 1 to 9999, where Date is asked for\nunavailable\n"
+stderr = "visit: shop: died of row 1 of a query of shop is the day 0044-03-15 BC, which is no day of the years 1 to 9999, where Date is asked for (line 24)\nunavailable\n"
 
 [[step]]
 run = ["call", "visit", "app.sky", "4"]
 env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
 exit = 1
-stderr = "shop: born of row 1 of a query of shop is the day 10000-01-01, which is no day of the years 1 to 9999, where Date is asked for\nunavailable\n"
+stderr = "visit: shop: born of row 1 of a query of shop is the day 10000-01-01, which is no day of the years 1 to 9999, where Date is asked for (line 24)\nunavailable\n"
 
 [[step]]
 run = ["call", "visit", "app.sky", "5"]
 env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
 exit = 1
-stderr = "shop: at of row 1 of a query of shop is the time -infinity, which is no instant, where Time is asked for\nunavailable\n"
+stderr = "visit: shop: at of row 1 of a query of shop is the time -infinity, which is no instant, where Time is asked for (line 24)\nunavailable\n"
 
 [[step]]
 run = ["call", "found", "app.sky", "2026-12-25", "00ff275c", "2026-12-23T11:12:00.250Z", "1h 30min"]
