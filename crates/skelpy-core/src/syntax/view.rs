@@ -8,7 +8,7 @@ use super::ast::{Action, Arg, Attr, El, Expr, ExprKind, Item, ItemKind, On, Part
 use super::lexer::{check_order, read_source};
 use super::parser::{
     ViewHead, js_space, js_trim, on_stack, parse_action_at, parse_condition_at, parse_expr_at, parse_for_at,
-    parse_on_at, parse_setup,
+    parse_on_at, parse_setup, unpack_drawn,
 };
 use crate::errors::{CompileError, Found, Result, Span};
 use std::cell::RefCell;
@@ -312,7 +312,9 @@ impl Template<'_> {
         let node = self.plain(el)?;
         let Some(each) = each else { return Ok(node) };
         let head = self.read(&Self::code(&each)?, &each.value_at, parse_for_at)?;
-        Ok(Ui { span: each.span, kind: UiKind::For { head: Box::new(head), children: vec![node] } })
+        let mut children = vec![node];
+        unpack_drawn(&head, &mut children)?;
+        Ok(Ui { span: each.span, kind: UiKind::For { head: Box::new(head), children } })
     }
 
     #[allow(clippy::too_many_lines)]

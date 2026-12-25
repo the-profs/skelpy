@@ -110,7 +110,8 @@ pub fn quoted(text: &str) -> String {
 
 /// What marks a name a local was bound again under, after the name the program wrote and before a number: `total`, the
 /// marker, and `1` (`check/fresh.rs`). It is a character of Unicode's private use, which no name can hold and which
-/// every text shown here escapes, so a text a program wrote, `"5'11"`, is never read as a name declared again.
+/// every text shown here escapes, so a text a program wrote, `"5'11"`, is never read as a name declared again. A name
+/// made for a copy (`check/expand.rs`) has the marker twice before its number, so it is none of those.
 pub const AGAIN: char = '\u{e000}';
 
 /// A name as the program wrote it: `total` of the name `total` was bound again under.
@@ -123,7 +124,8 @@ pub fn written_name(name: &str) -> &str {
 /// a value a program writes (`held_name`) is kept.
 #[must_use]
 pub fn before_again(name: &str) -> &str {
-    name.rsplit_once(AGAIN).filter(|(_, count)| !count.starts_with('0')).map_or(name, |(before, _)| before)
+    let (before, count) = name.rsplit_once(AGAIN).unwrap_or((name, "0"));
+    if count.starts_with('0') { name } else { before.strip_suffix(AGAIN).unwrap_or(before) }
 }
 
 /// A name that stands for a value a program writes, as a mistake says it: the text of the value, marked as a local bound

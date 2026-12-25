@@ -10,7 +10,7 @@ stdout = "Effects\n- book(name: Text, seats: Int)\n  allowed when: anyone\n  run
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Home, at /, open to anyone\n\nReads\n- count(all) { b in true }: the count of flow all, worked out on the server over every row the window may see, and sent as the one value, kept current\n- name: in the window, of kind Text, which the server receives only as what a call is given\n- left: derived, 20 - count(all) { b in true }, worked out again where it is read, and read only\n- label: derived, \"{left} seats left for {name}\", worked out again where it is read, and read only\n\nCalls\n- nothing\n"
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- count(all) { b in true }: the count of flow all, worked out on the server over every row the window may see, and sent as the one value, kept current\n- name: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n- left: derived, 20 - count(all) { b in true }, worked out again where it is read, and read only\n- label: derived, \"{left} seats left for {name}\", worked out again where it is read, and read only\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

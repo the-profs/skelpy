@@ -153,10 +153,16 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("crossing", r"^a crossing (key|names)|^then follows a message|names a key, so it is done once", None),
     (
         "screen-reads-collection",
-        r"a collection, and a screen reads its rows through a flow|^for over \S+ needs a flow$",
+        r"a collection, and a screen reads its rows through a flow| reads the rows of \S+, which a window is not sent$|^for over \S+ needs a flow$",
         None,
     ),
-    ("not-in-view", r" is not in view |is not in the views this screen sees", None),
+    (
+        "not-in-view",
+        r" is not in (view|message) |, which view \S+ shows only to |, and is not read with a row of view ",
+        None,
+    ),
+    ("view-rows", r" is a view, whose rows a window reads, |^\S+ keeps a row of view ", None),
+    ("window-start", r", and a local or a presence starts before, on the server$", None),
     ("option-not-tested", r" may be missing|^an Option is tested|, found Option\[", None),
     (
         "secret",
@@ -180,14 +186,14 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "unknown-name",
-        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag |^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
+        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag | is not a local or a presence of (any )?screen|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, ",
         None,
     ),
     ("unknown-name", r"^\S+ has no \S+$", Some(r"^\S+ has no field ")),
     ("no-field", r" has no field |^\(.+\) has no \d+$|^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",
-        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|^\S+ names a value of the lines it is in, and no item starts with it$|, and takes no block$|^a tuple is of two (kinds|values) or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|^\S+ is a part of .+ here$| is said by its name, and what a call is given goes by its place$|^a record is written with its name$|^what a record is written from |, with no field changed$|^\.\.\S.* gives nothing, as each field of |^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a function is written with what it is given between bars$|^a condition names what it finds with is some$|^where ends the lines of a map, | after a value on its line is a currency, and |^a model or a service keeps nothing of what |^a model forgets nothing on request|^the path where a service deletes a person |^what a secret says after its address |^the address of a (model|service) is written in the program, |^asking a model again |^a service does once what is posted |is not a header of HTTP a key is sent in$",
+        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|^\S+ names a value of the lines it is in, and no item starts with it$|, and takes no block$|^a tuple is of two (kinds|values) or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order| is said by its name, and what a call is given goes by its place$|^a record is written with its name$|^what a record is written from |, with no field changed$|^\.\.\S.* gives nothing, as each field of |^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a function is written with what it is given between bars$|^a condition names what it finds with is some$|^where ends the lines of a map, | after a value on its line is a currency, and |^a model or a service keeps nothing of what |^a model forgets nothing on request|^the path where a service deletes a person |^what a secret says after its address |^the address of a (model|service) is written in the program, |^asking a model again |^a service does once what is posted |is not a header of HTTP a key is sent in$",
         Some(r"^expected (a List|[A-Z].*|\(.+\)|pure\(.+), found "),
     ),
     (
@@ -354,7 +360,6 @@ mod tests {
             ("a length of time is written here, and not worked out", "time"),
             ("after waits a Duration, or until a Time or a Zoned, found Int", "time"),
             ("a time that is worked out is written in parentheses", "time"),
-            ("for over notes needs a flow", "screen-reads-collection"),
             (
                 "q is Time, and a control holds a Text, a number, a Date, a Duration, a Bool, or a tag of an enum",
                 "wrong-kind",
@@ -392,6 +397,31 @@ mod tests {
             ("tax is already a pure, and a parameter of that name would hide it", "name-taken"),
             ("Order is already a name of this file", "name-taken"),
             ("caller is made by the language, and a let cannot take its name", "name-taken"),
+        ] {
+            assert_eq!(kind_of(reason), Some(kind), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_mistake_of_what_a_page_reads_has_its_page() {
+        for (reason, kind) in [
+            ("for over notes needs a flow", "screen-reads-collection"),
+            (
+                "caller in project.members reads the rows of memberships, which a window is not sent",
+                "screen-reads-collection",
+            ),
+            ("note is not in view Short", "not-in-view"),
+            ("line reads note, which is not in view Short", "not-in-view"),
+            ("n reads note, which view Mine shows only to owner", "not-in-view"),
+            ("up takes Order, and is not read with a row of view Short", "not-in-view"),
+            ("Short is a view, whose rows a window reads, and is not kept or sent", "view-rows"),
+            ("picked keeps a row of view Short, which changes on the server", "view-rows"),
+            (
+                "recent is a flow, whose rows a window has once it is there, and a local or a presence starts before, on the server",
+                "window-start",
+            ),
+            ("offline is on the device, and a local or a presence starts before, on the server", "window-start"),
+            ("total is not a local or a presence of screen Home", "unknown-name"),
         ] {
             assert_eq!(kind_of(reason), Some(kind), "{reason}");
         }

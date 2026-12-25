@@ -10,7 +10,7 @@ stdout = "Effects\n- save(t: Text)\n  allowed when: anyone\n  run by: screen Pag
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- saved: on the server, of kind Text; the window receives it whole, kept current, changed by save\n- label: in the window, of kind Text, which the server receives only as what a call is given\n\nCalls\n- save(t: Text), allowed to anyone\n  changes saved\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- saved: on the server, of kind Text; the window receives it whole, kept current, changed by save\n- label: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n\nCalls\n- save(t: Text), allowed to anyone\n  changes saved\n"
 
 [[step]]
 run = ["processing","app.sky"]

@@ -10,7 +10,7 @@
 
 use super::super::through::{Adds, Through};
 use super::super::walk::{any_stmt, each_stmt, stmt_exprs, values_of, walk_expr};
-use super::{Checker, Ctx, Scope, more_known, refine, turned};
+use super::{Checker, Ctx, Scope, more_known, refine};
 use crate::check::types::{Marks, Ty, TyKind, fits, join, show};
 use crate::syntax::ast::{Expr, ExprKind, KindParam, Lambda, SType, Stmt, StmtKind};
 use crate::syntax::show::show_expr;
@@ -185,7 +185,7 @@ impl<'a> Checker<'a> {
                 let got = self.settle(expr, got, &want);
                 if !fits(&got, &want) {
                     let message = format!("{name} is {}, found {}", show(&want), show(&got));
-                    self.err(&expr.span, message, turned(&got, &want));
+                    self.err(&expr.span, message, self.turned(&got, &want));
                 }
                 self.put(name, &got);
             }
@@ -251,7 +251,7 @@ impl<'a> Checker<'a> {
         let got = self.expr(expr, scope);
         let got = self.settle(expr, got, &said);
         if !fits(&got, &said) {
-            self.err(&expr.span, format!("{name} is {}, found {}", show(&said), show(&got)), turned(&got, &said));
+            self.err(&expr.span, format!("{name} is {}, found {}", show(&said), show(&got)), self.turned(&got, &said));
         }
         said.with_marks([&got.marks])
     }
@@ -282,7 +282,7 @@ impl<'a> Checker<'a> {
             } else {
                 format!("{name} starts as {} and goes on with {}", show(&got), show(&holds))
             };
-            self.err(&init.span, message, turned(&got, &holds));
+            self.err(&init.span, message, self.turned(&got, &holds));
             // What it holds is then for its line to say, and no other line is a mistake by it.
             return said.unwrap_or_else(Ty::any);
         }
@@ -339,7 +339,7 @@ impl<'a> Checker<'a> {
         if !fits(&got, want) {
             let (at, got) = self.wrong_end(value, &got, |of| fits(of, want));
             let message = format!("{name} returns {}, found {}", show(want), show(got));
-            let help = turned(got, want);
+            let help = self.turned(got, want);
             self.err(&at.span, message, help);
         }
         got
@@ -389,6 +389,8 @@ impl<'a> Checker<'a> {
             let kind = match (&param.ty, place) {
                 (Some(ty), place) => {
                     let said = self.taken(ty);
+                    // Rows of a view given to one of the record: it is read with them.
+                    let said = place.and_then(|place| self.standing_in(place, &said)).unwrap_or(said);
                     if let Some(place) = place.filter(|place| !fits(place, &said)) {
                         let message = format!("{} is {} here, and it says {}", param.name, show(place), show(&said));
                         self.err(&ty.span, message, None);
@@ -479,7 +481,7 @@ impl<'a> Checker<'a> {
             let got = self.settle(arg, got, want);
             if !fits(&got, want) {
                 let message = format!("{} takes {}, found {}", show_expr(of), show(want), show(&got));
-                self.err(&arg.span, message, turned(&got, want));
+                self.err(&arg.span, message, self.turned(&got, want));
             }
         }
         gives

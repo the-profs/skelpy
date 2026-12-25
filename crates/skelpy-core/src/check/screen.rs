@@ -1,18 +1,17 @@
-//! What a screen reads: the views it sees, by the flows its template reads; the fields those views hide, which it does
-//! not read; the totals the server works out for it; and what of the server's state a window is sent for it. And a
-//! flow: what it filters and sorts by.
+//! What a screen reads: the views it sees, by the flows its template reads; the totals the server works out for it; and
+//! what of the server's state a window is sent for it. And a flow: what it filters and sorts by.
 
-use super::draws::check_draws;
+use super::draws::{check_draws, is_on_device};
 use super::effects::reachable_pures;
 use super::expr::reject_of_an_effect;
 use super::given::Said;
 use super::library::is_asked;
 use super::personal::show_owned;
 use super::program::{Program, Total};
-use super::pure::pure_reads;
+use super::pure::{pure_reads, read_by_pures};
 use super::walk::{children_mut, each_ui, free_names, free_places, inner_uis_mut, ui_exprs_mut, walk_expr, walk_ui};
 use crate::bounds::FLOW_ROWS_MOST;
-use crate::errors::{Result, fail, fail_help};
+use crate::errors::{Found, Result, fail, fail_help};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Aggregate, Expr, ExprKind, ItemKind, Stmt, StmtKind, TUPLE, Ui, UiKind};
 use crate::syntax::show::show_expr;
@@ -34,12 +33,6 @@ fn bound_name(stmt: &Stmt) -> Option<&str> {
     }
 }
 
-fn first_of(found: &mut Result<()>, check: impl FnOnce() -> Result<()>) {
-    if found.is_ok() {
-        *found = check();
-    }
-}
-
 fn screen_of(prog: &Program, at: usize) -> &ast::Screen {
     match &prog.items[at].kind {
         ItemKind::Screen(screen) => screen,
@@ -58,13 +51,12 @@ fn screen_of_mut(prog: &mut Program, at: usize) -> &mut ast::Screen {
 ///
 /// # Errors
 ///
-/// The first thing it reads that a window is not sent.
+/// What it reads that a window is not sent.
 pub fn check_screen(prog: &mut Program, at: usize) -> Result<()> {
     let sees = seen_views(prog, screen_of(prog, at));
     screen_of_mut(prog, at).sees = sees;
     let screen = screen_of(prog, at);
-    let hidden = hidden_fields(screen, prog, &prog.items[at].span)?;
-    // A bare name that the screen binds itself is not a read of a hidden field.
+    // The names that the screen binds itself.
     let mut own: HashSet<String> = screen.params.iter().map(|param| param.name.clone()).collect();
     own.extend(
         screen.locals.iter().chain(&screen.presence).chain(&screen.own).filter_map(bound_name).map(str::to_string),
@@ -76,57 +68,58 @@ pub fn check_screen(prog: &mut Program, at: usize) -> Result<()> {
             own.insert(head.item.clone());
         }
     });
-    let mut found = Ok(());
+    // The rows a relation reads are said with it.
+    let mut related: HashSet<u32> = HashSet::new();
+    let mut is_said = move |e: &Expr| {
+        if let ExprKind::Related { rows: Some(rows), .. } = &e.kind {
+            related.insert(rows.id);
+        }
+        related.contains(&e.id)
+    };
+    let mut found = Found::default();
     for stmt in screen.locals.iter().chain(&screen.presence).chain(&screen.own) {
-        if let StmtKind::Local { expr, .. } | StmtKind::Presence { expr, .. } | StmtKind::Own { expr, .. } = &stmt.kind
-        {
-            walk_expr(expr, &mut |e| first_of(&mut found, || reject_of_an_effect(prog, e)));
+        match &stmt.kind {
+            StmtKind::Local { expr, .. } | StmtKind::Presence { expr, .. } => {
+                walk_expr(expr, &mut |e| {
+                    if !is_said(e) {
+                        found.attempt(read_in_start(prog, e, &own));
+                    }
+                });
+            }
+            StmtKind::Own { expr, .. } => walk_expr(expr, &mut |e| found.attempt(reject_of_an_effect(prog, e))),
+            _ => {}
         }
     }
     if let Some(allow) = &screen.allow {
-        walk_expr(allow, &mut |e| first_of(&mut found, || reject_of_an_effect(prog, e)));
+        walk_expr(allow, &mut |e| found.attempt(reject_of_an_effect(prog, e)));
     }
-    found?;
-    check_fors(&screen.ui, prog)?;
+    check_fors(&screen.ui, prog, &mut found);
+    found.settle()?;
     check_draws(prog, &screen.ui)?;
     // A total is the server's, so the flow it counts is not sent for it.
     let name = screen.name.clone();
     let mut ui = std::mem::take(&mut screen_of_mut(prog, at).ui);
     let mut made = Vec::new();
-    let counted = totals(prog, &name, &mut ui, &own, &window, &mut made);
+    totals(prog, &name, &mut ui, &own, &window, &mut made, &mut found);
     screen_of_mut(prog, at).ui = ui;
-    counted?;
+    found.settle()?;
     for total in made {
         prog.totals.insert(total.name.clone(), total);
     }
     let reads = screen_reads(prog, screen_of(prog, at));
-    prog.reads.insert(name, reads);
-    let screen = screen_of(prog, at);
-    let mut found = Ok(());
-    walk_ui(&screen.ui, &mut |e| first_of(&mut found, || read_in_screen(prog, e, &own, &hidden)));
-    found?;
-    for stmt in &screen.presence {
-        if let StmtKind::Presence { name, .. } = &stmt.kind
-            && prog.shared.contains(name)
-        {
-            return fail(&stmt.span, "presence cannot use a shared name");
+    prog.reads.insert(name.clone(), reads);
+    let starts = starts_read(prog, screen_of(prog, at));
+    prog.starts.insert(name, starts);
+    walk_ui(&screen_of(prog, at).ui, &mut |e| {
+        if !is_said(e) {
+            found.attempt(read_in_screen(prog, e, &own));
         }
-    }
-    Ok(())
+    });
+    found.settle()
 }
 
-fn read_in_screen(prog: &Program, e: &Expr, own: &HashSet<String>, hidden: &HashSet<String>) -> Result<()> {
+fn read_in_screen(prog: &Program, e: &Expr, own: &HashSet<String>) -> Result<()> {
     reject_of_an_effect(prog, e)?;
-    let shown = match &e.kind {
-        ExprKind::Field { name, .. } => Some(name),
-        ExprKind::Name(n) if !own.contains(n) => Some(n),
-        _ => None,
-    };
-    if let Some(shown) = shown
-        && hidden.contains(shown)
-    {
-        return fail(&e.span, format!("{shown} is not in the views this screen sees"));
-    }
     // A window is never sent a collection, only the rows a flow gives it, so a screen that reads one directly or through
     // a pure would read nothing there.
     match &e.kind {
@@ -146,7 +139,7 @@ fn read_in_screen(prog: &Program, e: &Expr, own: &HashSet<String>, hidden: &Hash
             format!("{n} is a collection, and a screen reads its rows through a flow"),
             format!("flow ... ({n}) of a view, or a total that an effect keeps in a shared value"),
         ),
-        ExprKind::Call { name, .. } if prog.pures.contains(name) => {
+        ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } if prog.pures.contains(name) => {
             match pure_reads(prog, name).iter().find(|read| prog.is_collection(read)) {
                 Some(read) => fail_help(
                     &e.span,
@@ -156,17 +149,46 @@ fn read_in_screen(prog: &Program, e: &Expr, own: &HashSet<String>, hidden: &Hash
                 None => Ok(()),
             }
         }
-        ExprKind::Preview { name, .. } => {
-            if !prog.pures.contains(name) {
-                return fail(&e.span, format!("unknown pure {name}"));
-            }
-            if prog.server_pures.contains(name) {
-                return fail(&e.span, format!("preview {name} reads data the screen does not have"));
-            }
-            Ok(())
-        }
+        ExprKind::Preview { name, .. } => fail(&e.span, format!("unknown pure {name}")),
         _ => Ok(()),
     }
+}
+
+// A `local` or a `presence` starts on the server, before its window is there: from what the server has that the window
+// may read, and not from the rows of a flow or from what the device alone knows.
+fn read_in_start(prog: &Program, e: &Expr, own: &HashSet<String>) -> Result<()> {
+    read_in_screen(prog, e, own)?;
+    let what = match &e.kind {
+        ExprKind::Name(name) if !own.contains(name) && prog.flows.contains(name) => {
+            format!("{name} is a flow, whose rows a window has once it is there")
+        }
+        ExprKind::Call { name, .. } if prog.flows.contains(name) => {
+            format!("{name} is a flow, whose rows a window has once it is there")
+        }
+        _ if is_on_device(e) => format!("{} is on the device", show_expr(e)),
+        _ => return Ok(()),
+    };
+    fail_help(
+        &e.span,
+        format!("{what}, and a local or a presence starts before, on the server"),
+        "an own value starts in the window, own name = ..., and a derived one follows what it reads",
+    )
+}
+
+// The shared names that the starts of what a screen keeps read, in them or through a pure.
+fn starts_read(prog: &Program, screen: &ast::Screen) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for stmt in screen.locals.iter().chain(&screen.presence) {
+        if let StmtKind::Local { expr, .. } | StmtKind::Presence { expr, .. } = &stmt.kind {
+            let own = free_names(expr, &BTreeSet::new());
+            for name in own.iter().map(String::as_str).chain(read_by_pures(prog, expr)) {
+                if prog.shared.contains(name) && !out.iter().any(|one| one == name) {
+                    out.push(name.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Checks a flow: its limit, its collection and view, and that what it filters and sorts by is what its view shows to
@@ -327,44 +349,38 @@ pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) 
     if let Some((n, at)) = free_places(where_, &BTreeSet::new()).into_iter().find(|(n, _)| !known(n)) {
         return fail(at, format!("{n} is not in scope for this flow"));
     }
-    let mut found = Ok(());
+    let mut found = Found::default();
     walk_expr(where_, &mut |e| {
-        let ExprKind::Name(n) = &e.kind else { return };
-        first_of(&mut found, || {
-            if fields.contains(n.as_str()) && !shown.contains(n.as_str()) && !own.contains(&e.id) && !param(n) {
-                return fail_help(
-                    &e.span,
-                    format!("{n} is not in view {}, and a flow filters by what its view shows", view.name),
-                    "a filter on what the view hides belongs to an effect, behind its allow",
-                );
-            }
-            Ok(())
-        });
+        if let ExprKind::Name(n) = &e.kind
+            && fields.contains(n.as_str())
+            && !shown.contains(n.as_str())
+            && !own.contains(&e.id)
+            && !param(n)
+        {
+            found.err(
+                &e.span,
+                format!("{n} is not in view {}, and a flow filters by what its view shows", view.name),
+                Some("a filter on what the view hides belongs to an effect, behind its allow".into()),
+            );
+        }
     });
-    found
+    found.settle()
 }
 
-fn check_fors(ui: &[Ui], prog: &Program) -> Result<()> {
-    let mut found = Ok(());
+fn check_fors(ui: &[Ui], prog: &Program, found: &mut Found) {
     each_ui(ui, &mut |node| {
         let UiKind::For { head, .. } = &node.kind else { return };
-        first_of(&mut found, || {
-            if head.source.is_some() {
-                return Ok(());
-            }
-            let Some(flow) = prog.flow(&head.flow) else {
-                if prog.shared.contains(&head.flow) {
-                    return fail(&node.span, format!("for over {} needs a flow", head.flow));
-                }
-                return fail(&node.span, format!("unknown flow {}", head.flow));
-            };
-            if head.args.len() != flow.params.len() {
-                return fail(&node.span, format!("flow {} takes {} arguments", flow.name, flow.params.len()));
-            }
-            Ok(())
-        });
+        if head.source.is_some() {
+            return;
+        }
+        let wrong = match prog.flow(&head.flow) {
+            Some(flow) if head.args.len() == flow.params.len() => return,
+            Some(flow) => format!("flow {} takes {} arguments", flow.name, flow.params.len()),
+            None if prog.shared.contains(&head.flow) => format!("for over {} needs a flow", head.flow),
+            None => format!("unknown flow {}", head.flow),
+        };
+        found.err(&node.span, wrong, None);
     });
-    found
 }
 
 // The views a screen sees: those of the flows its template reads, in a `for`, a total, or a name. The template says
@@ -400,23 +416,6 @@ fn seen_views(prog: &Program, screen: &ast::Screen) -> Vec<String> {
     out
 }
 
-fn hidden_fields(screen: &ast::Screen, prog: &Program, span: &crate::errors::Span) -> Result<HashSet<String>> {
-    let mut hidden = HashSet::new();
-    let mut allowed = HashSet::new();
-    for see in &screen.sees {
-        let Some(view) = prog.view(see) else { return fail(span, format!("unknown view {see}")) };
-        allowed.extend(view.fields.iter().cloned());
-        let Some(record) = prog.record(&view.of.name) else { continue };
-        for field in &record.fields {
-            if !view.fields.contains(&field.name) {
-                hidden.insert(field.name.clone());
-            }
-        }
-    }
-    hidden.retain(|name| !allowed.contains(name));
-    Ok(hidden)
-}
-
 // `count(open_orders) { o in true where o.paid }` on a screen: a sum, a count, or a mean of a flow is worked out on the
 // server over every row of the flow that the window may see, and not only those in its window, and the window receives
 // the one value and none of the rows. The node becomes a name the server fills. What it reads of a row is what the
@@ -430,7 +429,8 @@ fn totals(
     own: &HashSet<String>,
     window: &HashSet<String>,
     made: &mut Vec<Total>,
-) -> Result<()> {
+    found: &mut Found,
+) {
     fn total(
         prog: &Program,
         screen: &str,
@@ -438,34 +438,33 @@ fn totals(
         own: &HashSet<String>,
         window: &HashSet<String>,
         made: &mut Vec<Total>,
-    ) -> Result<()> {
+        found: &mut Found,
+    ) {
         if let ExprKind::Map { agg: Some(agg @ (Aggregate::Sum | Aggregate::Count | Aggregate::Mean)), list, .. } =
             &e.kind
             && let ExprKind::Name(n) = &list.kind
             && !own.contains(n)
             && let Some(flow) = prog.flow(n)
         {
-            check_total(prog, flow, *agg, e, window)?;
+            found.attempt(check_total(prog, flow, *agg, e, window));
             let name = format!("{}#{screen}.{}", flow.name, made.len() + 1);
             let span = e.span.clone();
             let expr = std::mem::replace(e, Expr::new(span, ExprKind::Name(name.clone())));
             made.push(Total { name, screen: screen.to_string(), flow: flow.name.clone(), expr });
-            return Ok(());
+            return;
         }
         for child in children_mut(e) {
-            total(prog, screen, child, own, window, made)?;
+            total(prog, screen, child, own, window, made, found);
         }
-        Ok(())
     }
     for node in ui {
         for e in ui_exprs_mut(node) {
-            total(prog, screen, e, own, window, made)?;
+            total(prog, screen, e, own, window, made, found);
         }
         for block in inner_uis_mut(node) {
-            totals(prog, screen, block, own, window, made)?;
+            totals(prog, screen, block, own, window, made, found);
         }
     }
-    Ok(())
 }
 
 fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, window: &HashSet<String>) -> Result<()> {
@@ -487,8 +486,8 @@ fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, windo
     let parts: Vec<&Expr> = std::iter::once(body.as_ref()).chain(where_.as_deref()).collect();
     let mut fielded: HashSet<u32> = HashSet::new();
     let mut bound: BTreeSet<String> = BTreeSet::from([item.clone()]);
+    let mut found = Found::default();
     for part in &parts {
-        let mut found = Ok(());
         walk_expr(part, &mut |node| {
             match &node.kind {
                 ExprKind::Is { pattern, .. } => bound.extend(pattern.named().cloned()),
@@ -500,52 +499,35 @@ fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, windo
                 return;
             }
             fielded.insert(a.id);
-            first_of(&mut found, || {
-                if !shown.contains(name.as_str()) {
-                    return fail(
-                        &node.span,
-                        format!("{name} is not in view {}, and a {what} reads what the view shows", view.name),
-                    );
-                }
-                if personal.contains(name.as_str()) {
-                    return fail_help(
-                        &node.span,
-                        format!(
-                            "{name} is personal, and a {what} would tell the window something of rows that are not its own"
-                        ),
-                        "count a field that is not personal, or publish it with declassify in an effect",
-                    );
-                }
-                if let Some(owner) = view.owned.iter().find(|one| one.name == *name) {
-                    return fail(
-                        &node.span,
-                        format!(
-                            "{name} reaches only the window of {}, and a {what} would tell the window something of rows that are not its own",
-                            show_owned(owner)
-                        ),
-                    );
-                }
-                Ok(())
-            });
+            let tells = "would tell the window something of rows that are not its own";
+            if !shown.contains(name.as_str()) {
+                let wrong = format!("{name} is not in view {}, and a {what} reads what the view shows", view.name);
+                found.err(&node.span, wrong, None);
+            } else if personal.contains(name.as_str()) {
+                found.err(
+                    &node.span,
+                    format!("{name} is personal, and a {what} {tells}"),
+                    Some("count a field that is not personal, or publish it with declassify in an effect".into()),
+                );
+            } else if let Some(owner) = view.owned.iter().find(|one| one.name == *name) {
+                let whom = show_owned(owner);
+                found.err(&node.span, format!("{name} reaches only the window of {whom}, and a {what} {tells}"), None);
+            }
         });
-        found?;
-        let mut found = Ok(());
         walk_expr(part, &mut |node| {
             if let ExprKind::Name(n) = &node.kind
                 && n == item
                 && !fielded.contains(&node.id)
             {
-                first_of(&mut found, || {
-                    fail_help(
-                        &node.span,
-                        format!("a {what} reads the fields of {item}, and not the whole row"),
-                        format!("{item}.field"),
-                    )
-                });
+                found.err(
+                    &node.span,
+                    format!("a {what} reads the fields of {item}, and not the whole row"),
+                    Some(format!("{item}.field")),
+                );
             }
         });
-        found?;
     }
+    found.settle()?;
     for part in &parts {
         for name in free_names(part, &bound) {
             let known =

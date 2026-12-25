@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":10,\"col\":13,\"reason\":\"Item has no field nope\",\"kind\":\"no-field\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":10,\"col\":13,\"reason\":\"Card has no field nope\",\"kind\":\"no-field\"}]}\n"

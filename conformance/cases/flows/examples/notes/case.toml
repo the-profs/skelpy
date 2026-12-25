@@ -18,7 +18,7 @@ stdout = "{\n  \"effects\": [\n    {\n      \"name\": \"write\",\n      \"params
 
 [[step]]
 run = ["surface","."]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- lines: rows of notes through view Line: id, n, body; open to anyone; every row, at most 5, kept current\n- about: in the window, of kind Bool, which the server receives only as what a call is given\n\nCalls\n- nothing\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- lines: rows of notes through view Line: id, n, body; open to anyone; every row, at most 5, kept current\n- about: in the window, of kind Bool, which the server holds while the window is open, and no other window receives\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","."]

@@ -1,0 +1,30 @@
+about = "a local and a presence start on the server, from what the window that comes may read: the arguments of the screen, the names before them, a shared value and a pure; one that starts from the rows of a flow, a collection, or the device does not compile; and a name of the page is told from the program's of the same spelling"
+
+[[step]]
+run = ["check", "page/app.sky"]
+stdout = "page/app.sky: ok (2 screens, 1 effect)\n"
+
+[[step]]
+run = ["check", "mistakes/app.sky"]
+exit = 1
+stderr = "error: offers is a flow, whose rows a window has once it is there, and a local or a presence starts before, on the server\n --> mistakes/Home.skyview:4:22\n  |\n4 |   local left = count(app.offers) { seat in true }\n  |                      ^^^\n  = help: an own value starts in the window, own name = ..., and a derived one follows what it reads\n  = see: skelpy explain window-start\n\nerror: dear reads seats, a collection, and a screen reads its rows through a flow\n --> mistakes/Home.skyview:5:15\n  |\n5 |   local top = app.dear()\n  |               ^^^\n  = help: pass the pure the rows of a flow, or keep a total that an effect writes\n  = see: skelpy explain screen-reads-collection\n\nerror: offline is on the device, and a local or a presence starts before, on the server\n --> mistakes/Home.skyview:6:17\n  |\n6 |   local alone = offline\n  |                 ^^^^^^^\n  = help: an own value starts in the window, own name = ..., and a derived one follows what it reads\n  = see: skelpy explain window-start\n\nerror: pending add is on the device, and a local or a presence starts before, on the server\n --> mistakes/Home.skyview:7:19\n  |\n7 |   presence busy = pending app.add\n  |                   ^^^^^^^\n  = help: an own value starts in the window, own name = ..., and a derived one follows what it reads\n  = see: skelpy explain window-start\n\n4 errors\n"
+
+[[step]]
+run = ["surface", "page/app.sky", "Room"]
+stdout = "Screen Room, at /Room/<room>, open to anyone\n\nReads\n- room: from the address, of kind Text, which the screen's allow checks again\n- limit: on the server, of kind Int; the window receives it whole, kept current, which nothing changes\n- seats: on the server, of kind Int; the window receives only what is worked out from it to start a name that the screen keeps, which nothing changes\n- boss: on the server, of kind Option[Boss]; the window receives only what is worked out from it to start a name that the screen keeps, changed by lead; in it Boss.phone is personal data of id, to that person only\n- title: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n- limit: in the window, of kind Int, which the server holds while the window is open, and no other window receives\n- free: in the window, of kind Int, which the server holds while the window is open, and no other window receives\n- phone: in the window, of kind Personal[Text], which the server holds while the window is open, and no other window receives\n- at: presence, of kind Int, which the other windows on this screen see\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["why", "page/app.sky", "Room", "limit"]
+stdout = "limit: in the window, of kind Int, which the server holds while the window is open, and no other window receives\nscreen Room is open to anyone\n"
+
+[[step]]
+run = ["why", "page/app.sky", "Room", "app.limit"]
+stdout = "limit: on the server, of kind Int; the window receives it whole, kept current, which nothing changes\nscreen Room is open to anyone\n"
+
+[[step]]
+run = ["why", "page/app.sky", "Room", "boss.phone"]
+stdout = "phone of boss: on the server, of kind Option[Boss]; the window receives only what is worked out from it to start a name that the screen keeps, changed by lead; in it Boss.phone is personal data of id, to that person only\nphone is personal data of id: only the window of the person id names receives it, and every other receives it sealed\nscreen Room is open to anyone\n"
+
+[[step]]
+run = ["map", "page/app.sky"]
+stdout = "Effects\n- lead(phone: Text)\n  allowed when: anyone\n  run by: screen Home\n  changes: boss\n\nState\n- boss: Option[Boss]\n  changed by: lead\n  shown on: Room\n- seats: Int\n  changed by: nothing\n  shown on: Room\n- limit: Int\n  changed by: nothing\n  shown on: Room\n\nPersonal data\n- Boss: phone of id\n\nWho sees each field\n- Boss.id: seen by anyone, in boss on Room\n- Boss.name: seen by anyone, in boss on Room\n- Boss.phone: personal data of id; seen by only the person id names, in boss on Room\n\nScreens\n- Home, open to: anyone\n  calls: lead\n- Room, open to: anyone\n  shows: boss; limit; seats\n\nGuarantees\n- Boss.id reaches anyone, through boss on Room, and no one else\n- Boss.name reaches anyone, through boss on Room, and no one else\n- Boss.phone is personal data of id, which forget clears; it reaches the person id names, through boss on Room, and no one else\n- boss reaches the windows of Room, and no other\n- seats reaches the windows of Room, and no other\n- limit reaches the windows of Room, and no other\n"

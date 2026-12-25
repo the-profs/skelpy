@@ -596,3 +596,89 @@ fn what_an_if_finds_is_drawn_beside_a_derived_value_and_after_a_function_of_the_
     browser.fire(button, "click");
     draws(&browser, &["<b>4 of 8</b>", "<p>9 after 8</p>"]);
 }
+
+// Every name of a page is its own, also one that the program's file declares: a page or a component of a package is
+// written without knowing them, and `app.limit` beside `limit` is the program's.
+#[test]
+fn a_name_of_a_page_is_none_of_the_program_s_file() {
+    let app = "record Item { id: Id, tag: Text }
+view Line(Item) { allow anyone  id tag }
+shared items: List[Item] = []
+export shared limit = 5
+export shared line = 6
+export shared mark = 7
+export shared typing = 8
+export shared twice = 9
+export flow all(items) as Line limit 20
+export effect add(t: Text) { allow anyone  let id = Id.new()  items[id] <- Item { id: id, tag: t } }
+export effect on_close() { allow anyone  mark <- 70 }
+";
+    let page = "<skelpy setup screen home>
+  import app
+  import more
+  import Card
+  local limit = \"mine\"
+  presence typing = false
+</skelpy>
+<template>
+  <main>
+    <p>{limit} {app.limit}, {typing} {app.typing} {count(presence.typing) { t in t }}</p>
+    <p s-for=\"line in app.all key line.id\">{line.tag} {app.line}</p>
+    <p s-if=\"app.all[0] is some(mark)\">{mark.tag} {app.mark}</p>
+    <Card :limit=\"limit\" @close=\"limit = 'closed'\" />
+    <input aria-label=\"limit\" s-model=\"limit\" />
+    <a @click=\"more.reset(2)\" href=\"#\">reset</a>
+  </main>
+</template>
+";
+    let card = "<skelpy setup>
+  import app
+  props(limit: Text, on_close: Action)
+  own mark = 1
+  derived twice = mark * 2
+</skelpy>
+<template>
+  <section>
+    <i>{limit} {app.limit}, {mark} {app.mark}, {twice} {app.twice}</i>
+    <button type=\"button\" @click=\"on_close()\">close</button>
+    <b><button type=\"button\" @click=\"mark = mark + 1\">mark</button></b>
+  </section>
+</template>
+";
+    // An effect of a module sets what the page keeps, and its own `limit` is what it is given and worked out.
+    let more = "export effect reset(limit: Int) {
+  allow anyone
+  let limit = limit * 2
+  typing = limit > 3
+  limit_said = limit
+}
+";
+    let page =
+        page.replace("  presence", "  local limit_said = 0\n  presence").replace("reset</a>", "{limit_said}</a>");
+    let files = [("app.sky", app), ("more.sky", more), ("Page.skyview", &page), ("Card.skyview", card)];
+    let mut browser = Browser::open(written("names", &files));
+    let holds = |browser: &Browser, parts: &[&str]| {
+        let html = browser.html();
+        for part in parts {
+            assert!(html.contains(part), "{part} in {html}");
+        }
+    };
+    holds(&browser, &["<p>mine 5, false 8 0</p>", "<i>mine 5, 1 7, 2 9</i>"]);
+    assert!(browser.world.call("add", "w", vec![Value::text("first")], None).ok());
+    let patch = browser.world.snapshot("w", false).expect("a patch");
+    browser.receive(&patch);
+    holds(&browser, &["<p>first 6</p>", "<p>first 7</p>"]);
+    let close = browser.page.find("button");
+    browser.fire(close, "click");
+    holds(&browser, &["<p>closed 5,", "<i>closed 5, 1 7,"]);
+    let inner = browser.page.find("b");
+    let mark = browser.page.find_in(inner, "button").expect("a button");
+    browser.fire(mark, "click");
+    holds(&browser, &["<i>closed 5, 2 7, 4 9</i>"]);
+    let input = browser.page.find("input");
+    browser.typed(input, "typed");
+    holds(&browser, &["<p>typed 5,", "<i>typed 5,"]);
+    let reset = browser.page.find("a");
+    browser.fire(reset, "click");
+    holds(&browser, &["<p>typed 5, true 8 0</p>", ">4</a>"]);
+}

@@ -1,0 +1,23 @@
+<skelpy setup screen home>
+  import app
+  import Row
+  allow anyone
+  local least = 0
+  own open: Option[app.Card] = none
+</skelpy>
+
+<template>
+  <main>
+    <ul>
+      <li s-for="app.Order { id, total: sum, lines } in app.recent key id">
+        <button type="button" s-if="sum > least" @click="least = sum">{sum}</button>
+        <i s-for="line in lines key line.id">{line.name} of {sum}</i>
+      </li>
+    </ul>
+    <Row s-for="card in app.recent key card.id" :card="card" :lines="card.lines" />
+    <button type="button" s-for="card in app.recent key card.id" @click="open = some(card)">
+      {app.cost(card)} {app.most([card])} {app.largest([card]) is some(one) and one.total > least}
+    </button>
+    <p s-if="open is some(Card { total })">{total}</p>
+  </main>
+</template>

@@ -10,7 +10,7 @@ stdout = "Effects\n- search()\n  allowed when: anyone\n  run by: screen Page\n  
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- stock: on the server, of kind Int; the window receives it whole, kept current, changed by search\n- q: in the window, of kind Text, which the server receives only as what a call is given\n\nCalls\n- search(), allowed to anyone\n  changes stock\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- stock: on the server, of kind Int; the window receives it whole, kept current, changed by search\n- q: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n\nCalls\n- search(), allowed to anyone\n  changes stock\n"
 
 [[step]]
 run = ["processing","app.sky"]

@@ -1183,7 +1183,7 @@ dq_value_code_for: "\"" code_for_single_quoted "\""
 # code_for(single_quoted)
 code_for_single_quoted: _hole_1 for_head_single_quoted_inline _hole_1
 # for_head(single_quoted), inline
-for_head_single_quoted_inline: NAME INLINE_SPACE "in" INLINE_SPACE postfix_single_quoted_nothing_nothing_inline _for_head_single_quoted_inline_1
+for_head_single_quoted_inline: _aggregate_hole_text_inline_1 "in" INLINE_SPACE postfix_single_quoted_nothing_nothing_inline _for_head_single_quoted_inline_1
 _for_head_single_quoted_inline_1: (INLINE_SPACE "key" INLINE_SPACE starting_single_quoted_record_bare_aggregate_statement_name_single_quoted_inline)?
 # postfix(single_quoted, NOTHING, NOTHING), inline
 postfix_single_quoted_nothing_nothing_inline: number_single_quoted_nothing_nothing_inline | atom_single_quoted_nothing_nothing_inline _postfix_single_quoted_nothing_nothing_inline_1
@@ -1890,7 +1890,7 @@ sq_value_code_for: "'" code_for_double_quoted "'"
 # code_for(double_quoted)
 code_for_double_quoted: _hole_1 for_head_double_quoted_inline _hole_1
 # for_head(double_quoted), inline
-for_head_double_quoted_inline: NAME INLINE_SPACE "in" INLINE_SPACE postfix_double_quoted_nothing_nothing_inline _for_head_double_quoted_inline_1
+for_head_double_quoted_inline: _aggregate_hole_text_inline_1 "in" INLINE_SPACE postfix_double_quoted_nothing_nothing_inline _for_head_double_quoted_inline_1
 _for_head_double_quoted_inline_1: (INLINE_SPACE "key" INLINE_SPACE starting_double_quoted_record_bare_aggregate_statement_name_double_quoted_inline)?
 # postfix(double_quoted, NOTHING, NOTHING), inline
 postfix_double_quoted_nothing_nothing_inline: number_double_quoted_nothing_nothing_inline | atom_double_quoted_nothing_nothing_inline _postfix_double_quoted_nothing_nothing_inline_1

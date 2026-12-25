@@ -10,7 +10,7 @@
 use super::given::Given;
 use super::interfaces::{asked_name, head, implemented_name, is_asking, made_name};
 use super::program::{Program, Use};
-use super::types::{Ty, TyKind, show};
+use super::types::{Named, Ty, TyKind, show};
 use super::value_kind::type_of;
 use super::walk::{each_stmt_mut, renew, walk_expr_mut, walk_item_mut, walk_ui_mut};
 use crate::bounds::written_count;
@@ -69,6 +69,8 @@ impl Made {
 
 struct Versions<'p> {
     uses: &'p HashMap<u32, Use>,
+    // The record that a row of each view and of each message is of.
+    behind: &'p HashMap<String, Named>,
     // The interface and its pure, by the name of the pure that is given any kind that has it.
     asked: HashMap<String, (&'p str, &'p str)>,
     // The pures that ask something of the kinds they take, as they are written.
@@ -79,12 +81,12 @@ struct Versions<'p> {
 }
 
 /// Each pure that asks something of the kinds it takes written once for each kind it is used with, and each use of it
-/// made a call of that one. `uses` are the kinds that each use gives, as the first reading of the program found them.
+/// made a call of that one. `read` is the program as the first reading found it, with the kinds that each use gives.
 ///
 /// # Errors
 ///
 /// A version for a kind longer than any is, as one of those that have no end comes to be, or one more than a program has.
-pub(super) fn write_versions(prog: &mut Program, uses: &HashMap<u32, Use>) -> Result<Made> {
+pub(super) fn write_versions(prog: &mut Program, read: &Program) -> Result<Made> {
     let mut asking = HashMap::new();
     for item in &mut prog.items {
         if !matches!(&item.kind, ItemKind::Pure(pure) if is_asking(pure)) {
@@ -96,7 +98,8 @@ pub(super) fn write_versions(prog: &mut Program, uses: &HashMap<u32, Use>) -> Re
     }
     let asked = prog.interfaces.pures().map(|(of, pure)| (asked_name(of, pure), (of, pure))).collect();
     let (named, left) = (HashSet::new(), VecDeque::new());
-    let mut versions = Versions { uses, asked, asking, named, left, made: Made::default() };
+    let (uses, behind) = (&read.uses, &read.behind);
+    let mut versions = Versions { uses, behind, asked, asking, named, left, made: Made::default() };
     let own = Given::open(&[]);
     for item in &mut prog.items {
         let mut first = Ok(());
@@ -187,8 +190,15 @@ impl Versions<'_> {
         let whole = with.iter().map(show).collect::<Vec<_>>().join(", ");
         // The pure of an interface is that of the kind it is given, which is for the kinds that this one holds.
         if let Some((interface, pure)) = self.asked.get(&of) {
-            of = implemented_name(interface, pure, &head(&with[0]).expect("a kind that has the interface"));
-            with = with[0].holds().into_iter().cloned().collect();
+            // A row of a view has it as one of its record.
+            let kind = match &with[0].kind {
+                TyKind::Rec(row) if self.behind.contains_key(&row.name) => {
+                    Ty::of(TyKind::Rec(self.behind[&row.name].clone()))
+                }
+                _ => with.swap_remove(0),
+            };
+            of = implemented_name(interface, pure, &head(&kind).expect("a kind that has the interface"));
+            with = kind.holds().into_iter().cloned().collect();
         }
         let Some(Item { kind: ItemKind::Pure(pure), .. }) = self.asking.get(&of) else { return Ok(of) };
         let mut kinds = Vec::new();

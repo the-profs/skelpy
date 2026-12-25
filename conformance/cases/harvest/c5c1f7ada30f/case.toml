@@ -10,7 +10,7 @@ stdout = "Effects\n\nState\n\nScreens\n- Home, open to: anyone\n"
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Home, at /, open to anyone\n\nReads\n- booked: in the window, of kind Int, which the server receives only as what a call is given\n- t.booked: a text of the language of the window: en, it\n\nCalls\n- nothing\n"
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- booked: in the window, of kind Int, which the server holds while the window is open, and no other window receives\n- t.booked: a text of the language of the window: en, it\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

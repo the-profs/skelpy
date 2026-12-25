@@ -1,0 +1,11 @@
+<skelpy setup>
+  import app
+  props(card: app.Card, lines: List[app.Line])
+</skelpy>
+
+<template>
+  <p>
+    {app.said(card)}
+    <i s-for="app.Line { name, sizes: (wide, _) } in lines key name">{name} {wide} of {card.total}</i>
+  </p>
+</template>

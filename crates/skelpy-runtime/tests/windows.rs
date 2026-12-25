@@ -656,6 +656,58 @@ fn a_window_that_reads_its_own_rows_in_a_value_alone_is_not_sent_another_s() {
     assert!(sent[1].field("changed").unwrap().field("mine").is_none(), "{:?}", sent[1]);
 }
 
+// What a screen keeps starts on the server, from what the window that comes to it may read: the arguments of the screen,
+// its person, a shared value as it is by then, what is kept before it, and of a person's value only that person's.
+#[test]
+fn what_a_screen_keeps_starts_from_what_its_window_may_read() {
+    let app = "export record Boss { id: Id, name: Text, personal phone of id: Text }
+export shared boss: Option[Boss] = none
+export shared seats = 2
+export pure left(asked: Int) -> Int { seats - asked }
+effect take(phone: Text) {
+  allow anyone
+  boss <- some(Boss { id: caller, name: \"Anna\", phone: phone })
+  seats <- seats + 10
+}
+";
+    let home = "<skelpy setup screen home>\n</skelpy>\n<template>\n  <main>home</main>\n</template>\n";
+    let room = "<skelpy setup screen>
+  import app
+  params(room: Text)
+  local title = \"Room {room}\"
+  local me = caller
+  local asked = 1
+  local free = app.left(asked)
+  local phone = if app.boss is some(one) { one.phone } else { \"none\" }
+  presence at = free * 2
+</skelpy>
+<template>
+  <main>{title} {me} {free} {phone} {at}</main>
+</template>
+";
+    let mut world = World::new(compiled_views("starts", app, &[("Home", home), ("Room", room)]), Ids::Seeded(5));
+    world.logs.echo = false;
+    let come = |world: &mut World, name: &str| -> [Value; 5] {
+        assert!(world.go(name, "Room", vec![Value::text("9")], true, None).unwrap());
+        let sent = world.snapshot(name, true).unwrap();
+        ["title", "me", "free", "phone", "at"].map(|one| sent.field("env").unwrap().field(one).unwrap().clone())
+    };
+    let (anna, bruno) = (world.session("anna", None), world.session("bruno", None));
+    let first = [Value::text("Room 9"), anna.clone(), Value::Int(1), Value::text("none"), Value::Int(2)];
+    assert_eq!(come(&mut world, "anna"), first);
+    assert!(world.call("take", "anna", vec![Value::text("333")], None).ok());
+    // What it keeps is its own from then on, and does not follow what it started from.
+    let kept = world.snapshot("anna", true).unwrap();
+    assert_eq!(kept.field("env").unwrap().field("free"), Some(&Value::Int(1)));
+    let [title, me, free, phone, at] = come(&mut world, "anna");
+    assert_eq!([title, me, free, at], [Value::text("Room 9"), anna, Value::Int(11), Value::Int(22)]);
+    assert_eq!(phone.reveal(), &Value::text("333"));
+    let theirs = come(&mut world, "bruno");
+    assert_eq!(theirs[1], bruno);
+    assert_eq!(theirs[3], Value::Sealed);
+    assert!(!format!("{:?}", world.snapshot("bruno", true).unwrap()).contains("333"));
+}
+
 // A window learns nothing of what others do where it does not see it, nor that they did anything: not from what it is
 // sent, nor from being sent something. Under `skelpy dev` it is told of each commit, and what it cost.
 #[test]

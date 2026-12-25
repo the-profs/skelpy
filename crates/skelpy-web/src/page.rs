@@ -4,6 +4,7 @@
 
 use skelpy_client::holes::Binding;
 use skelpy_core::map::Map;
+use skelpy_core::syntax::show::written_name;
 use skelpy_core::value::Value;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -165,10 +166,10 @@ impl Page {
         }
     }
 
-    /// The input bound to a value, for `tell focus`: the first of the page.
+    /// The input bound to a value, by the name the view gives it, for `tell focus`: the first of the page.
     #[must_use]
     pub fn modelled(&self, name: &str) -> Option<u32> {
-        self.under(0).into_iter().find(|id| self.is_input(*id) && self.model_name(*id) == name)
+        self.under(0).into_iter().find(|id| self.is_input(*id) && written_name(self.model_name(*id)) == name)
     }
 
     /// The element that is the window of a flow, for `tell scroll`.

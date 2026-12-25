@@ -19,7 +19,7 @@ It looks like a model, a controller, and a view, as a PHP framework has them, bu
 | Contract | Worked out by the compiler, never written | What one window receives, holds, and may call: the names its template reads, through the views whose `allow` lets them through, and the effects it calls |
 | View | `<skelpy setup>` and `<template>`, in the file of a screen or a component | Its address, its own state, and its markup, in HTML, with any CSS |
 
-The server enforces the contract whatever the view asks for. A template that reads `b.name` where the view does not list `name` does not compile; and if it did, the server would not send it. The contract is not written, and it is not hidden either: `skelpy surface` prints it (see [the surface of a screen](#the-surface-of-a-screen)).
+The server enforces the contract whatever the view asks for. A template that reads `b.name` where the view does not list `name` does not compile; and if it did, the server would not send it. Nor does one that gives `b` to a pure that reads `name`, as deep as that is: a row of a view is a kind of its own, the record with the fields that the view shows, and a pure is read again with it. The names of fields were compared before, and what a page shows blank was found by looking at it: a pure that read a field that was not sent compiled, as did a page that read one a second view of the screen happened to show. The contract is not written, and it is not hidden either: `skelpy surface` prints it (see [the surface of a screen](#the-surface-of-a-screen)).
 
 ## A component is a file
 

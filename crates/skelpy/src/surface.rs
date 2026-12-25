@@ -30,6 +30,14 @@ pub struct Reached {
     pub says: String,
 }
 
+impl Reached {
+    /// Whether it is of the screen's own files: from its address, or kept in its window.
+    #[must_use]
+    pub fn is_own(&self) -> bool {
+        matches!(self.lives, "address" | "window" | "presence" | "device")
+    }
+}
+
 /// The surface of a screen.
 #[derive(Clone, Debug)]
 pub struct Surface {
@@ -78,7 +86,7 @@ pub fn screen_surface(prog: &Program, name: &str, map: &ProgramMap) -> Option<Su
     let mut reads = Reads::default();
     for param in &screen.params {
         let says = format!("from the address, of kind {}, which the screen's allow checks again", show_type(&param.ty));
-        reads.add(Reached { name: param.name.clone(), lives: "address", says });
+        reads.add(Reached { name: written_name(&param.name).to_string(), lives: "address", says });
     }
     for (server, fields) in prog.reads.get(name).into_iter().flat_map(skelpy_core::ordered::Ordered::iter) {
         if let Some(flow) = prog.flow(server) {
@@ -96,9 +104,15 @@ pub fn screen_surface(prog: &Program, name: &str, map: &ProgramMap) -> Option<Su
             reads.add(Reached {
                 name: server.to_string(),
                 lives: "server",
-                says: shared_text(prog, map, server, fields.as_deref()),
+                says: shared_text(prog, map, server, &format!("{}, kept current", sent_of(fields.as_deref()))),
             });
         }
+    }
+    let read_whole = |name: &str| prog.reads.get(&screen.name).is_some_and(|reads| reads.contains(name));
+    for start in prog.starts.get(name).into_iter().flatten().filter(|start| !read_whole(start)) {
+        let says =
+            shared_text(prog, map, start, "only what is worked out from it to start a name that the screen keeps");
+        reads.add(Reached { name: start.clone(), lives: "server", says });
     }
     for total in prog.totals.values().filter(|total| total.screen == name) {
         let says = format!(
@@ -120,17 +134,17 @@ pub fn screen_surface(prog: &Program, name: &str, map: &ProgramMap) -> Option<Su
             (
                 "window",
                 format!(
-                    "in the window, of kind {}, which the server receives only as what a call is given",
+                    "in the window, of kind {}, which the server holds while the window is open, and no other window receives",
                     show_marked(&window.ty)
                 ),
             )
         };
-        reads.add(Reached { name: local.to_string(), lives, says });
+        reads.add(Reached { name: written_name(local).to_string(), lives, says });
     }
     for stmt in &screen.own {
         if let StmtKind::Derived { name, expr, .. } = &stmt.kind {
             let says = format!("derived, {}, worked out again where it is read, and read only", show_written(expr));
-            reads.add(Reached { name: name.clone(), lives: "window", says });
+            reads.add(Reached { name: written_name(name).to_string(), lives: "window", says });
         }
     }
     let runs = window_reads(prog, screen, &mut reads);
@@ -262,23 +276,14 @@ fn address_text(prog: &Program, screen: &ast::Screen) -> String {
         return "/".into();
     }
     let organisation = members_text(prog, screen).map(|_| format!("<{}>", one_of(prog)));
-    let params = screen.params.iter().map(|param| format!("<{}>", param.name));
+    let params = screen.params.iter().map(|param| format!("<{}>", written_name(&param.name)));
     let parts: Vec<String> =
         organisation.into_iter().chain(std::iter::once(screen.name.clone())).chain(params).collect();
     format!("/{}", parts.join("/"))
 }
 
-fn shared_text(prog: &Program, map: &ProgramMap, name: &str, fields: Option<&[String]>) -> String {
+fn shared_text(prog: &Program, map: &ProgramMap, name: &str, sent: &str) -> String {
     let state = map.state.iter().find(|item| item.name == name);
-    let what = match fields {
-        Some(fields) => {
-            let mut fields = fields.to_vec();
-            fields.sort();
-            fields.dedup();
-            format!("the fields {} of it", fields.join(", "))
-        }
-        None => "it whole".into(),
-    };
     let changed = match state {
         Some(state) if !state.changed_by.is_empty() => format!(", changed by {}", state.changed_by.join(", ")),
         _ => ", which nothing changes".into(),
@@ -286,7 +291,16 @@ fn shared_text(prog: &Program, map: &ProgramMap, name: &str, fields: Option<&[St
     let ty = state.map_or("a value", |state| state.ty.as_str());
     let within = prog.kept.get(name).and_then(|kind| people_in(prog, kind));
     let within = within.map(|within| format!("; in it {within}")).unwrap_or_default();
-    format!("on the server, of kind {ty}; the window receives {what}, kept current{changed}{within}")
+    format!("on the server, of kind {ty}; the window receives {sent}{changed}{within}")
+}
+
+// What of a shared value a window is sent: these fields of it, or it whole.
+fn sent_of(fields: Option<&[String]>) -> String {
+    let Some(fields) = fields else { return "it whole".into() };
+    let mut fields = fields.to_vec();
+    fields.sort();
+    fields.dedup();
+    format!("the fields {} of it", fields.join(", "))
 }
 
 // The rows of a flow as a window receives them: the view and its fields, whose of them is a person's, what is a copy
@@ -301,6 +315,9 @@ fn flow_text(prog: &Program, flow: &ast::Flow) -> String {
         let tied = found.and_then(|found| tied_readers(prog, view, found));
         let within = found.and_then(|found| people_in(prog, &used.place(&found.ty).whole()));
         let whole = match (owner, tied) {
+            (Some(owner), _) if found.is_some_and(|found| found.personal.is_none()) => {
+                Some(format!("to the person {owner} names only"))
+            }
             (Some(owner), tied) => Some(format!(
                 "personal data of {owner}, to that person{} only",
                 tied.map(|tied| format!(" and {tied}")).unwrap_or_default()

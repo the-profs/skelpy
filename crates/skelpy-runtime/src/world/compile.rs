@@ -245,12 +245,10 @@ pub(crate) struct EveryCode {
     pub(crate) daily: Option<ast::Daily>,
 }
 
-/// A screen: the start of each name it keeps for its window, its `allow` over its parameters, and its parameters.
+/// A screen: its `allow`, over its parameters, and whether it shows anything of who else is there.
 #[derive(Debug)]
 pub(crate) struct ScreenCode {
     pub(crate) name: Arc<str>,
-    pub(crate) locals: Vec<(Arc<str>, Ex)>,
-    pub(crate) presence: Vec<(Arc<str>, Ex)>,
     pub(crate) allow: Option<Ex>,
     pub(crate) shows_presence: bool,
 }
@@ -377,8 +375,6 @@ impl Compiled {
         for name in prog.screens.keys() {
             let Some(screen) = prog.screen(name) else { continue };
             let mut made = compiled.screen(screen);
-            // Whether its windows show anything of who else is there: a `presence`, or `presence.count`.
-            made.shows_presence = !made.presence.is_empty();
             if let Some(at) = prog.screens.get(name) {
                 walk_item(prog.item(*at), &mut |e| {
                     made.shows_presence |= matches!(&e.kind, ExprKind::Name(read) if read == "presence");
@@ -454,25 +450,13 @@ impl Compiled {
     }
 
     fn screen(&mut self, screen: &ast::Screen) -> ScreenCode {
-        let named = |stmts: &[Stmt], code: &mut Code| -> Vec<(Arc<str>, Ex)> {
-            stmts
-                .iter()
-                .filter_map(|stmt| match &stmt.kind {
-                    StmtKind::Local { name, expr, .. } | StmtKind::Presence { name, expr, .. } => {
-                        Some((Arc::from(name.as_str()), constant(code, expr)))
-                    }
-                    _ => None,
-                })
-                .collect()
-        };
-        let locals = named(&screen.locals, &mut self.code);
-        let presence = named(&screen.presence, &mut self.code);
         let params: Vec<&str> = screen.params.iter().map(|param| param.name.as_str()).collect();
         let allow = screen
             .allow
             .as_ref()
             .map(|allow| Ex { func: self.code.add(allow, &params), args: (0..params.len()).map(slot_of).collect() });
-        ScreenCode { name: screen.name.as_str().into(), locals, presence, allow, shows_presence: false }
+        // A `presence` shows something of who else is there, and so does `presence.count`, which its nodes may read.
+        ScreenCode { name: screen.name.as_str().into(), allow, shows_presence: !screen.presence.is_empty() }
     }
 
     // An expression, given the names of the frame it reads.
@@ -565,8 +549,7 @@ impl Compiled {
                     let value = self.ex(expr, scope);
                     let shared = if in_test { self.shared_at.get(name.as_str()).copied() } else { None };
                     let slot = if shared.is_some() { None } else { Some(scope.bind(name)) };
-                    // The window keeps its local by the name the program wrote; the frame, by the checker's.
-                    Sk::Assign { name: written_name(name).into(), slot, value, shared }
+                    Sk::Assign { name: name.as_str().into(), slot, value, shared }
                 }
                 StmtKind::Forget(expr) => Sk::Forget(self.ex(expr, scope)),
                 StmtKind::Write { path, expr } => {

@@ -16,6 +16,7 @@ use skelpy_core::check::relation::{allow_of, reads_guests};
 use skelpy_core::check::walk::{each_ui, inner_blocks, ui_actions, walk_expr, walk_stmts};
 use skelpy_core::errors::Span;
 use skelpy_core::errors::suggest::nearest;
+use skelpy_core::ordered::Ordered;
 use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, ItemKind, Place, SType, Source, Stmt, StmtKind, UiKind};
 use skelpy_core::syntax::show::{show_duration, show_lines, show_param, show_shape_written, show_tag, show_type};
 use skelpy_core::syntax::show::{show_written, written_name};
@@ -997,10 +998,11 @@ fn screen_map(prog: &Program, screen: &ast::Screen) -> ScreenMap {
         (None, Some(allow)) => allow,
         (None, None) => "anyone".into(),
     };
-    let reads = prog.reads.get(&screen.name).map(|reads| reads.keys().map(str::to_string).collect::<Vec<_>>());
+    let reads = prog.reads.get(&screen.name).into_iter().flat_map(Ordered::keys).map(str::to_string);
+    let starts = prog.starts.get(&screen.name).into_iter().flatten().cloned();
     let totals = prog.totals.values().filter(|total| total.screen == screen.name);
     let totals = totals.map(|total| format!("the {} of {}", total.agg(), total.flow));
-    let shows: BTreeSet<String> = reads.unwrap_or_default().into_iter().chain(totals).collect();
+    let shows: BTreeSet<String> = reads.chain(starts).chain(totals).collect();
     ScreenMap {
         name: screen.name.clone(),
         allow,

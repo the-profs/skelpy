@@ -163,10 +163,14 @@ impl<'p> Ways<'p> {
         }
     }
 
-    // A shared value that a screen reads is sent whole to its windows, or, of a record, the fields that it reads.
+    // A shared value that a screen reads is sent whole to its windows, or, of a record, the fields that it reads. What the
+    // start of a name it keeps reads reaches them too, by what is worked out from it.
     fn of_state(&mut self, screen: &'p ast::Screen) {
         let prog = self.prog;
-        for (name, fields) in prog.reads.get(&screen.name).into_iter().flat_map(skelpy_core::ordered::Ordered::iter) {
+        let starts: &[String] = prog.starts.get(&screen.name).map_or(&[], Vec::as_slice);
+        let read = prog.reads.get(&screen.name).into_iter().flat_map(skelpy_core::ordered::Ordered::iter);
+        let read = read.map(|(name, fields)| (name, fields.as_ref()));
+        for (name, fields) in read.chain(starts.iter().map(|name| (name.as_str(), None))) {
             let Some(kind) = prog.kept.get(name).filter(|_| prog.shared.contains(name)) else { continue };
             let (by, met) = (By::State(screen), &mut HashSet::new());
             let (Some(fields), Some(record)) = (fields, prog.record(&kind.name)) else {
@@ -194,8 +198,8 @@ impl<'p> Ways<'p> {
                 given.extend(prog.reached_by(kind));
             }
         });
-        for record in given.into_iter().filter_map(|name| prog.record(name)) {
-            for field in &record.fields {
+        for (name, record) in given.into_iter().filter_map(|name| Some((name, prog.record_behind(name)?))) {
+            for field in prog.fields_of(name) {
                 self.add(&record.name, &field.name, None, To::Allowed, By::Gate(gate, effect));
             }
         }
@@ -209,11 +213,20 @@ impl<'p> Ways<'p> {
     /// that show it, or that none does; in which shared value of a screen; as which total; and who beside a window does.
     #[must_use]
     pub fn seen(&self, record: &str, field: &str) -> Vec<String> {
-        let lines: BTreeSet<String> = self.ways(record, field).iter().flat_map(|way| self.lines(way)).collect();
+        let ways = self.ways(record, field);
+        let alone = self.in_no_flow(ways);
+        let lines: BTreeSet<String> = ways.iter().flat_map(|way| self.lines(way, alone)).collect();
         lines.into_iter().collect()
     }
 
-    fn lines(&self, way: &Way<'p>) -> Vec<String> {
+    // What is said of a total that reads a field: that no flow shows the field row by row, when none does.
+    fn in_no_flow(&self, ways: &[Way<'p>]) -> &'static str {
+        let shown =
+            |way: &Way| matches!(way.by, By::View(view, _) if flows(self.prog).any(|flow| flow.view == view.name));
+        if ways.iter().any(shown) { "" } else { ", and not row by row" }
+    }
+
+    fn lines(&self, way: &Way<'p>, alone: &str) -> Vec<String> {
         let prog = self.prog;
         let within = way.within.as_ref().map(|place| format!(", in {place}")).unwrap_or_default();
         let to = |allow: Option<&Expr>| match &way.to {
@@ -234,7 +247,7 @@ impl<'p> Ways<'p> {
             }
             By::Total(total, view) => {
                 let what = format!("the {} of {} on {}", total.agg(), total.flow, total.screen);
-                vec![format!("{}, as {what}, and not row by row", to(view.allow.as_ref()))]
+                vec![format!("{}, as {what}{alone}", to(view.allow.as_ref()))]
             }
             By::State(screen) => vec![format!("{} on {}", to(screen.allow.as_ref()), screen.name)],
             By::Message(message) => {
@@ -268,8 +281,10 @@ impl<'p> Ways<'p> {
     #[must_use]
     pub fn readers(&self, record: &str, field: &str) -> Vec<String> {
         let mut readers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for way in self.ways(record, field) {
-            for (reader, through) in self.reader(way) {
+        let ways = self.ways(record, field);
+        let alone = self.in_no_flow(ways);
+        for way in ways {
+            for (reader, through) in self.reader(way, alone) {
                 readers.entry(reader).or_default().extend(through);
             }
         }
@@ -285,7 +300,7 @@ impl<'p> Ways<'p> {
     }
 
     // Who is at the end of a way, each with what it comes through, when that is more to say.
-    fn reader(&self, way: &Way<'p>) -> Vec<(String, Option<String>)> {
+    fn reader(&self, way: &Way<'p>, alone: &str) -> Vec<(String, Option<String>)> {
         let prog = self.prog;
         let to = |allow: Option<&Expr>| match &way.to {
             To::Allowed => vec![reader_of(allow)],
@@ -303,7 +318,7 @@ impl<'p> Ways<'p> {
                 shown.collect()
             }
             By::Total(total, view) => {
-                let through = format!("the {} of flow {}, and not row by row", total.agg(), total.flow);
+                let through = format!("the {} of flow {}{alone}", total.agg(), total.flow);
                 to(view.allow.as_ref()).into_iter().map(|reader| (reader, Some(through.clone()))).collect()
             }
             By::State(screen) => {
@@ -334,8 +349,8 @@ fn total_reads(
     read: &mut BTreeSet<(String, String)>,
 ) {
     let mut whole = |names: Vec<&str>| {
-        for record in names.into_iter().filter_map(|name| prog.record(name)) {
-            let open = record.fields.iter().filter(|field| field.personal.is_none());
+        for (name, record) in names.into_iter().filter_map(|name| Some((name, prog.record_behind(name)?))) {
+            let open = prog.fields_of(name).filter(|field| field.personal.is_none());
             read.extend(open.map(|field| (record.name.clone(), field.name.clone())));
         }
     };
@@ -393,9 +408,9 @@ fn sent_by(prog: &Program, message: &ast::Message) -> String {
 /// when nothing is.
 #[must_use]
 pub fn people_in(prog: &Program, kind: &ast::SType) -> Option<String> {
-    let records = prog.reached([kind]).into_iter().filter_map(|name| prog.record(name));
-    let theirs: Vec<String> = records
-        .flat_map(|record| record.fields.iter().map(move |field| (record, field)))
+    let kinds = prog.reached([kind]).into_iter().filter_map(|name| Some((name, prog.record_behind(name)?)));
+    let theirs: Vec<String> = kinds
+        .flat_map(|(name, record)| prog.fields_of(name).map(move |field| (record, field)))
         .filter_map(|(record, field)| {
             field.personal.as_ref().map(|owner| format!("{}.{} is personal data of {owner}", record.name, field.name))
         })

@@ -234,14 +234,16 @@ impl Around<'_> {
     }
 }
 
+/// Whether what an expression reads is known to the window alone, whatever it holds.
+pub(super) fn is_on_device(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Pending(_) | ExprKind::Refusal(_) | ExprKind::Offline | ExprKind::Phrase { .. })
+}
+
 // What an expression reads that only the window knows.
 fn on_device(e: &Expr) -> Option<String> {
     let mut found = None;
     walk_expr(e, &mut |node| {
-        if matches!(
-            node.kind,
-            ExprKind::Pending(_) | ExprKind::Refusal(_) | ExprKind::Offline | ExprKind::Phrase { .. }
-        ) {
+        if is_on_device(node) {
             found.get_or_insert_with(|| show_expr(node));
         }
     });

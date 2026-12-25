@@ -12,7 +12,6 @@ use super::walk::{
 };
 use crate::errors::{Found, Result, fail_help};
 use crate::syntax::ast::{Expr, ExprKind, ItemKind, LambdaParam, Param, SType, Stmt, StmtKind};
-use crate::syntax::show::AGAIN;
 use std::collections::HashMap;
 
 /// Each pure read as a value, `rows.filter(is_open)`, which the linker wrote as a function that is given nothing: it is
@@ -27,8 +26,7 @@ pub(super) fn settle_functions(prog: &mut Program, made: &Made) {
             return;
         }
         for param in &pures[name] {
-            // Apart from every local of the declaration, which `fresh.rs` numbers.
-            let name = made.fresh(&format!("{}{AGAIN}1", param.name));
+            let name = made.fresh(&param.name);
             // What is wrong of it is said where it is given, and so is the kind of one that the pure takes the kind of.
             let ty = (!param.ty.is_open()).then(|| SType { span: e.span.clone(), ..param.ty.clone() });
             args.push(Expr::new(e.span.clone(), ExprKind::Name(name.clone())));

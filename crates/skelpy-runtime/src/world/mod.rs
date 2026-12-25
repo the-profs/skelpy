@@ -328,6 +328,15 @@ impl State {
         }
     }
 
+    /// A shared value as a window reads it while a call runs: what the call wrote so far, or what is there.
+    pub(crate) fn drafted_value(&self, at: usize) -> Value {
+        match (self.draft.as_ref().and_then(|draft| draft[at].as_ref()), &self.copies) {
+            (Some(written), Some(copies)) => copies.merged(at, written),
+            (Some(written), None) => written.clone(),
+            (None, _) => self.seen_value(at),
+        }
+    }
+
     // A shared value with the copy of the other nodes, for a node that holds one: a replica always, and every name as
     // a window of the node reads it.
     fn own(&self, at: usize) -> &Value {
@@ -508,7 +517,6 @@ pub struct World {
     pub logs: ServerLog,
     screen: Arc<str>,
     // The arguments of the screen a window went to last.
-    screen_args: Vec<Value>,
     effect_texts: HashMap<Arc<str>, Value>,
     // What the windows were sent, and what changed since.
     surf: surface::Surface,
@@ -642,7 +650,6 @@ impl World {
             logs: ServerLog::default(),
             screen,
             effect_texts,
-            screen_args: Vec::new(),
             surf: surface::Surface::default(),
             dev: Dev::default(),
             disk: None,

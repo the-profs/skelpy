@@ -627,12 +627,23 @@ pub fn ui_exprs_mut(node: &mut Ui) -> Vec<&mut Expr> {
     out
 }
 
-/// The actions a node of a screen runs: an element's events, and a widget's.
+/// The actions a node of a screen runs: an element's events, a widget's, and what a component is given for its own.
 #[must_use]
 pub fn ui_actions(node: &Ui) -> Vec<&Action> {
     match &node.kind {
         UiKind::El(el) => el.on.iter().map(|on| &on.action).collect(),
         UiKind::Widget(widget) => widget.on.iter().map(|on| &on.action).collect(),
+        UiKind::Component { args, .. } => args.iter().filter_map(|arg| arg.action.as_ref()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The actions a node of a screen runs, to change in place.
+pub fn ui_actions_mut(node: &mut Ui) -> Vec<&mut Action> {
+    match &mut node.kind {
+        UiKind::El(el) => el.on.iter_mut().map(|on| &mut on.action).collect(),
+        UiKind::Widget(widget) => widget.on.iter_mut().map(|on| &mut on.action).collect(),
+        UiKind::Component { args, .. } => args.iter_mut().filter_map(|arg| arg.action.as_mut()).collect(),
         _ => Vec::new(),
     }
 }

@@ -1,0 +1,18 @@
+<skelpy setup screen>
+  import app
+  params(room: Text)
+
+  local title = "Room {room}"
+  local limit = 1
+  local free = app.left(limit)
+  local phone = if app.boss is some(one) { one.phone } else { "none" }
+  presence at = free * 2
+</skelpy>
+
+<template>
+  <main>
+    <h1>{title}</h1>
+    <p>{limit} of {app.limit}, {free} free, {phone}, {at}</p>
+    <input aria-label="how many" s-model="limit" />
+  </main>
+</template>

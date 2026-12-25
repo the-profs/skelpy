@@ -1,0 +1,37 @@
+export record Order {
+  id: Id
+  customer: Id
+  total: Int
+  note: Text
+}
+
+export view Card(Order) {
+  allow anyone
+  id
+  total
+}
+
+export view Mine(Order) {
+  allow anyone
+  id
+  note to customer
+}
+
+shared orders: List[Order] = []
+
+export flow recent(orders) as Card limit 20 sort total
+export flow mine(orders) as Mine limit 20
+
+pure noted(order: Order) -> Bool { order.note != "" }
+
+export pure line(order: Order) -> Text { if noted(order) { "noted" } else { "" } }
+
+export pure same(order: Order) -> Order { order }
+
+export pure alike(a: Order, b: Order) -> Bool { a == b }
+
+export pure doubled(order: Order) -> Order { Order { ..order, total: order.total * 2 } }
+
+export pure said(order: Order) -> Text { order.note }
+
+export pure card(one: Card) -> Text { one.note }

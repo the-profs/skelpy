@@ -8,19 +8,20 @@
 //! name. A mistake says the name as the program wrote it (`show::as_written`). A declaration of the program, a
 //! parameter, a session, and `caller`, `operator`, and `clock` keep their names; only a `let` may take the place of a
 //! local that can be seen (`names.rs`). A name of a module that the program's file declares too, which the module does not
-//! see, is no name of the module's: a local of that spelling takes a name of its own from the first, and so does a
-//! parameter, so no rule takes one for the other. An expression outside an effect and a test is read by its names alone unless
-//! it holds lines or a function, and is left as it is written.
+//! see, is no name of the module's: a local of that spelling takes a name of its own from the first, and so do a
+//! parameter, what a view keeps, and the row of an `s-for`, so nothing takes one for the other: a view that takes `limit`
+//! reads it, and `app.limit` is the program's. An expression outside an effect and a test is read by its names alone
+//! unless it holds lines or a function, and is left as it is written.
 //!
 //! A call of a local, `keep(item)`, is told here from one of a declaration, whose name no local takes: it is what the
 //! function the local holds gives.
 
 use super::expand::Made;
 use super::walk::{
-    children_mut, holds_lines, inner_blocks_mut, inner_uis_mut, item_exprs_mut, names_of, renew, stmt_exprs_mut,
+    children_mut, holds_lines, inner_blocks_mut, inner_uis_mut, item_exprs_mut, renew, stmt_exprs_mut, ui_actions_mut,
     ui_exprs_mut,
 };
-use crate::syntax::ast::{Component, Expr, ExprKind, Item, ItemKind, Param, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{Action, Component, Expr, ExprKind, Item, ItemKind, Param, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::show::AGAIN;
 use std::collections::{HashMap, HashSet};
 
@@ -31,11 +32,32 @@ struct Locals<'g> {
     naming: Naming<'g>,
 }
 
+/// The names that the program's file declares, for the items of a file: its own, or a module's, which does not see them.
+#[derive(Clone, Copy)]
+pub(crate) struct Declared<'g> {
+    /// The names.
+    pub names: &'g HashSet<String>,
+    /// Whether the file is a module.
+    pub in_module: bool,
+}
+
+impl Declared<'_> {
+    // Whether a local of this name takes one of its own from the first, `apart`.
+    fn takes(&self, name: &str) -> bool {
+        self.in_module && self.names.contains(name)
+    }
+}
+
+// The first name a local has where the one it is written with is a name of the program's file.
+fn apart(name: &str) -> String {
+    format!("{name}{AGAIN}1")
+}
+
 // How what binds a name names it.
 enum Naming<'g> {
     // As the program does, and one bound again apart from the ones before it, each spelling with how many times it was
     // bound; or always as the program does, but for a name that is taken where the file does not see it.
-    Again { bound: HashMap<String, usize>, apart: bool, taken: &'g HashSet<String> },
+    Again { bound: HashMap<String, usize>, apart: bool, declared: Declared<'g> },
     // Each by a name made for the copy of a component or of a derived value, whose own names are read as what is given
     // for them, so none of what is given reads a name of the copy.
     Copy { given: &'g HashMap<String, Expr>, made: &'g Made },
@@ -47,33 +69,57 @@ enum Naming<'g> {
 struct Around<'g> {
     names: HashMap<String, String>,
     bound: HashMap<String, usize>,
-    taken: &'g HashSet<String>,
+    declared: Declared<'g>,
 }
 
 impl<'g> Around<'g> {
-    // Names that keep theirs, as those a declaration is given do.
-    fn new<'n>(given: impl IntoIterator<Item = &'n String>, taken: &'g HashSet<String>) -> Around<'g> {
-        let names: HashMap<String, String> = given.into_iter().map(|name| (name.clone(), name.clone())).collect();
-        let bound = names.keys().map(|name| (name.clone(), 1)).collect();
-        Around { names, bound, taken }
+    fn new(declared: Declared<'g>) -> Around<'g> {
+        Around { names: HashMap::new(), bound: HashMap::new(), declared }
     }
 
     // What a declaration is given, each under its own name, or one of its own when that is taken. A secret is given by
     // the name it is declared with.
-    fn given(params: &mut [Param], taken: &'g HashSet<String>) -> Around<'g> {
-        let mut around = Around::new([], taken);
+    fn given(params: &mut [Param], declared: Declared<'g>) -> Around<'g> {
+        let mut around = Around::new(declared);
         for param in params.iter_mut() {
-            let written = param.name.clone();
-            if taken.contains(&written) && !param.secret {
-                param.name = format!("{written}{AGAIN}1");
+            if param.secret {
+                around.names.insert(param.name.clone(), param.name.clone());
+                around.bound.insert(param.name.clone(), 1);
+            } else {
+                around.bind(&mut param.name);
             }
-            around.bound.insert(written.clone(), 1);
-            around.names.insert(written, param.name.clone());
         }
         for of in params.iter_mut().filter_map(|param| param.personal.as_mut()) {
             around.rename(of);
         }
         around
+    }
+
+    // What a view is given and what it keeps, in the same way, which the values it keeps read.
+    fn of_view(params: &mut [Param], kept: &mut [&mut Vec<Stmt>], declared: Declared<'g>) -> Around<'g> {
+        let mut around = Around::given(params, declared);
+        for stmt in kept.iter_mut().flat_map(|kept| kept.iter_mut()) {
+            if let StmtKind::Local { name, .. }
+            | StmtKind::Presence { name, .. }
+            | StmtKind::Own { name, .. }
+            | StmtKind::Derived { name, .. } = &mut stmt.kind
+            {
+                around.bind(name);
+            }
+        }
+        for e in kept.iter_mut().flat_map(|kept| kept.iter_mut()).flat_map(stmt_exprs_mut) {
+            alone(&around, e);
+        }
+        around
+    }
+
+    // A name bound here, the only one of its spelling.
+    fn bind(&mut self, name: &mut String) {
+        let taken = self.declared.takes(name);
+        let now = if taken { apart(name) } else { name.clone() };
+        let written = std::mem::replace(name, now.clone());
+        self.bound.insert(written.clone(), 1 + usize::from(taken));
+        self.names.insert(written, now);
     }
 
     fn rename(&self, name: &mut String) {
@@ -82,10 +128,10 @@ impl<'g> Around<'g> {
         }
     }
 
-    fn with(&self, name: &str) -> Around<'g> {
+    // What the nodes under an `s-for` see: its row too.
+    fn with(&self, row: &mut String) -> Around<'g> {
         let mut inside = self.clone();
-        inside.names.insert(name.to_string(), name.to_string());
-        inside.bound.insert(name.to_string(), 1);
+        inside.bind(row);
         inside
     }
 }
@@ -93,8 +139,8 @@ impl<'g> Around<'g> {
 impl<'g> Locals<'g> {
     // The locals of a declaration, which start as the names that can be seen from it.
     fn new(around: Around<'g>, apart: bool) -> Locals<'g> {
-        let Around { names, bound, taken } = around;
-        Locals { scopes: vec![names], naming: Naming::Again { bound, apart, taken } }
+        let Around { names, bound, declared } = around;
+        Locals { scopes: vec![names], naming: Naming::Again { bound, apart, declared } }
     }
 
     fn seen(&self, name: &str) -> Option<&String> {
@@ -105,8 +151,8 @@ impl<'g> Locals<'g> {
     // its own.
     fn bind(&mut self, name: &mut String) {
         let made = match &mut self.naming {
-            Naming::Again { bound, apart, taken } => {
-                let taken = taken.contains(name.as_str());
+            Naming::Again { bound, apart, declared } => {
+                let taken = declared.takes(name);
                 let times = bound.entry(name.clone()).or_insert(usize::from(taken));
                 *times += 1;
                 if *times == 1 || !*apart && !taken { name.clone() } else { format!("{name}{AGAIN}{}", *times - 1) }
@@ -165,10 +211,14 @@ impl<'g> Locals<'g> {
                 let kind = ExprKind::Apply { of, args: std::mem::take(args) };
                 stmt.kind = StmtKind::Result(Expr::new(stmt.span.clone(), kind));
             }
-            // `x = ...` sets the local that can be seen.
+            // `x = ...` sets the local that can be seen, or else what the caller's window keeps.
             StmtKind::Assign { name, .. } => {
                 if let Some(now) = self.seen(name) {
                     name.clone_from(now);
+                } else if let Naming::Again { declared, .. } = &self.naming
+                    && declared.takes(name)
+                {
+                    *name = apart(name);
                 }
             }
             _ => {}
@@ -205,6 +255,15 @@ impl<'g> Locals<'g> {
                 {
                     *e = value.clone();
                     renew(e);
+                }
+            }
+            // `presence.typing`, by the name that the screen keeps it by.
+            ExprKind::Field { a, name, .. } if matches!(&a.kind, ExprKind::Name(of) if of == "presence") => {
+                if let Naming::Again { declared, .. } = &self.naming
+                    && name != "count"
+                    && declared.names.contains(name)
+                {
+                    *name = apart(name);
                 }
             }
             ExprKind::If { cond, then, els } => {
@@ -309,19 +368,36 @@ fn nodes(ui: &mut [Ui], around: &Around<'_>) {
         if let UiKind::If { cond, then, els } = &mut node.kind {
             let mut locals = Locals::new(around.clone(), holds_lines(cond));
             locals.cond(cond);
-            let Locals { mut scopes, naming: Naming::Again { bound, taken, .. } } = locals else { unreachable!() };
-            nodes(then, &Around { names: scopes.swap_remove(0), bound, taken });
+            let Locals { mut scopes, naming: Naming::Again { bound, declared, .. } } = locals else { unreachable!() };
+            nodes(then, &Around { names: scopes.swap_remove(0), bound, declared });
             nodes(els, around);
             continue;
         }
         for e in ui_exprs_mut(node) {
             alone(around, e);
         }
+        // An action sets what the view keeps, or is one that a component is given.
+        for action in ui_actions_mut(node) {
+            if let Action::Assign { name, .. } | Action::Call { name, .. } = action {
+                around.rename(name);
+            }
+        }
         let mut inside = None;
-        if let UiKind::For { head, .. } = &mut node.kind {
-            let row = around.with(&head.item);
-            head.key.iter_mut().for_each(|key| alone(&row, key));
-            inside = Some(row);
+        match &mut node.kind {
+            UiKind::For { head, .. } => {
+                if let Some(now) = head.flow.split('.').next().and_then(|root| around.names.get(root)) {
+                    head.flow = head.flow.split_once('.').map_or(now.clone(), |(_, rest)| format!("{now}.{rest}"));
+                }
+                let row = around.with(&mut head.item);
+                head.key.iter_mut().for_each(|key| alone(&row, key));
+                inside = Some(row);
+            }
+            UiKind::El(el) => {
+                if let Some((model, _)) = &mut el.model {
+                    around.rename(model);
+                }
+            }
+            _ => {}
         }
         for inner in inner_uis_mut(node) {
             nodes(inner, inside.as_ref().unwrap_or(around));
@@ -330,57 +406,54 @@ fn nodes(ui: &mut [Ui], around: &Around<'_>) {
 }
 
 /// Each local the program binds given a name of its own, where its spelling was bound before in the same declaration,
-/// and each call of a local read as one of the function it holds. `taken` holds the names that the program's file
-/// declares, for the items of a module, which does not see them.
-pub(crate) fn declare_again(items: &mut [Item], taken: &HashSet<String>) {
+/// and each call of a local read as one of the function it holds.
+pub(crate) fn declare_again(items: &mut [Item], declared: Declared<'_>) {
     for item in items {
         match &mut item.kind {
             ItemKind::Effect(effect) => {
-                let given = Around::given(&mut effect.params, taken);
+                let given = Around::given(&mut effect.params, declared);
                 effect.domain.iter_mut().for_each(|domain| given.rename(&mut domain.param));
                 effect.reads.iter_mut().filter_map(|read| read.key.as_mut()).for_each(|key| alone(&given, key));
                 Locals::new(given, true).block(&mut effect.body);
             }
-            ItemKind::Test(test) => Locals::new(Around::new([], taken), true).block(&mut test.body),
+            ItemKind::Test(test) => Locals::new(Around::new(declared), true).block(&mut test.body),
             ItemKind::Pure(pure) => {
-                let given = Around::given(&mut pure.params, taken);
+                let given = Around::given(&mut pure.params, declared);
                 alone(&given, &mut pure.body);
             }
             ItemKind::Flow(flow) => {
-                let given = Around::given(&mut flow.params, taken);
+                let given = Around::given(&mut flow.params, declared);
                 flow.where_.iter_mut().for_each(|where_| alone(&given, where_));
             }
-            ItemKind::Implement(one) => declare_again(&mut one.pures, taken),
+            ItemKind::Implement(one) => declare_again(&mut one.pures, declared),
             ItemKind::Component(Component { params, own, ui, .. }) => {
-                let given = Around::new(&names_of(params, own.iter()), taken);
-                own.iter_mut().flat_map(stmt_exprs_mut).for_each(|e| alone(&given, e));
-                nodes(ui, &given);
+                nodes(ui, &Around::of_view(params, &mut [own], declared));
             }
             ItemKind::Screen(screen) => {
-                let kept = || screen.locals.iter().chain(&screen.presence).chain(&screen.own);
-                let given = Around::new(&names_of(&screen.params, kept()), taken);
+                let kept = &mut [&mut screen.locals, &mut screen.presence, &mut screen.own];
+                let given = Around::of_view(&mut screen.params, kept, declared);
                 screen.allow.iter_mut().for_each(|e| alone(&given, e));
-                for kept in [&mut screen.locals, &mut screen.presence, &mut screen.own] {
-                    kept.iter_mut().flat_map(stmt_exprs_mut).for_each(|e| alone(&given, e));
-                }
                 nodes(&mut screen.ui, &given);
             }
-            _ => item_exprs_mut(item, &mut |e| alone(&Around::new([], taken), e)),
+            _ => item_exprs_mut(item, &mut |e| alone(&Around::new(declared), e)),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::declare_again;
+    use super::{Declared, declare_again};
     use crate::syntax::ast::{ItemKind, StmtKind};
     use crate::syntax::parser::parse;
     use crate::syntax::show::{AGAIN, show_expr};
     use std::collections::HashSet;
+    use std::sync::LazyLock;
+
+    static NONE: LazyLock<HashSet<String>> = LazyLock::new(HashSet::new);
 
     fn lets(source: &str) -> Vec<String> {
         let mut items = parse(source, None).expect("it parses");
-        declare_again(&mut items, &HashSet::new());
+        declare_again(&mut items, Declared { names: &NONE, in_module: false });
         let ItemKind::Effect(effect) = &items[0].kind else { panic!("an effect") };
         let mut out = Vec::new();
         crate::check::walk::each_stmt(&effect.body, &mut |stmt| match &stmt.kind {
@@ -424,7 +497,7 @@ mod tests {
     // The body of the pure a program declares, with each name the checker made told by its number, `x#1`.
     fn pure(source: &str) -> String {
         let mut items = parse(source, None).expect("it parses");
-        declare_again(&mut items, &HashSet::new());
+        declare_again(&mut items, Declared { names: &NONE, in_module: false });
         let ItemKind::Pure(pure) = &items[0].kind else { panic!("a pure") };
         show_expr(&pure.body).replace(AGAIN, "#")
     }

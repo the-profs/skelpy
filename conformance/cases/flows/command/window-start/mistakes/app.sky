@@ -1,0 +1,22 @@
+record Seat {
+  id: Id
+  price: Int
+}
+
+view Offer(Seat) {
+  allow anyone
+  id
+  price
+}
+
+shared seats: List[Seat] = []
+
+export flow offers(seats) as Offer limit 50
+
+export pure dear() -> Int { count(seats) { seat in seat.price > 100 } }
+
+export effect add(price: Int) {
+  allow anyone
+  let id = Id.new()
+  seats[id] <- Seat { id: id, price: price }
+}

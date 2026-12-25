@@ -1,0 +1,4 @@
+// A name that a shape gives hides none that is there, as a name given alone does not.
+shared limit = 3
+
+pure pa(n: Int, all: List[(Int, Int)]) -> Int { sum(all) { (n, _) in n } }

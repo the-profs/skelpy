@@ -3,7 +3,7 @@
 
 use super::expr::makes_id;
 use super::program::Program;
-use super::types::Ty;
+use super::types::{Ty, TyKind};
 use super::walk::{any_stmt, children, each_stmt, inner_blocks, values_of};
 use crate::errors::{Result, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, Stmt, StmtKind};
@@ -28,10 +28,21 @@ pub fn check_payload(prog: &Program, effect: &ast::Effect) -> Result<()> {
     found
 }
 
+// Whether a value of a kind has a row in it that no message sends.
+fn has_row(prog: &Program, ty: &Ty) -> bool {
+    match &ty.kind {
+        TyKind::Rec(of) => prog.records.contains(&of.name),
+        TyKind::Tag(Some(of)) => {
+            prog.reached(prog.parts_of(&of.name)).into_iter().any(|name| prog.records.contains(name))
+                || of.args.iter().any(|of| has_row(prog, of))
+        }
+        _ => ty.holds().into_iter().any(|of| has_row(prog, of)),
+    }
+}
+
 // What an expression gives holds no record; what is said is the part of it that does.
 fn carries_none(prog: &Program, e: &Expr) -> Result<()> {
-    let holds = |ty: &Ty| prog.reached_by(ty).into_iter().any(|name| prog.records.contains(name));
-    if !prog.types.get(&e.id).is_some_and(holds) {
+    if !prog.types.get(&e.id).is_some_and(|ty| has_row(prog, ty)) {
         return Ok(());
     }
     let parts: Vec<&Expr> = match &e.kind {

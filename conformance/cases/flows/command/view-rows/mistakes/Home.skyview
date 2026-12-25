@@ -1,0 +1,19 @@
+<skelpy setup screen home>
+  import app
+  allow anyone
+</skelpy>
+
+<template>
+  <main>
+    <p s-for="o in app.recent key o.id">
+      {o.note}
+      {app.line(o)}
+      {app.same(o).note}
+      {app.alike(o, o)}
+      {app.doubled(o).total}
+      {[o].any(|one| one.note == "")}
+    </p>
+    <p s-for="o in app.mine key o.id">{o.note.default("")} {app.said(o)}</p>
+    <p s-for="app.Order { id, note } in app.recent key id">{note}</p>
+  </main>
+</template>

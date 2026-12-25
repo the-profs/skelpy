@@ -10,7 +10,7 @@ stdout = "Effects\n- tick()\n  allowed when: caller == clock\n  run by: the cloc
 
 [[step]]
 run = ["surface","shop.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- revenue: on the server, of kind Money[eur]; the window receives it whole, kept current, changed by order\n- ticks: on the server, of kind Int; the window receives it whole, kept current, changed by tick\n- settled: on the server, of kind Int; the window receives it whole, kept current, changed by paid\n- q: in the window, of kind Text, which the server receives only as what a call is given\n- open: in the window, of kind Bool, which the server receives only as what a call is given\n\nRuns\n- size, run in the window\n\nCalls\n- search(q: Text), allowed to anyone\n  changes nothing\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- revenue: on the server, of kind Money[eur]; the window receives it whole, kept current, changed by order\n- ticks: on the server, of kind Int; the window receives it whole, kept current, changed by tick\n- settled: on the server, of kind Int; the window receives it whole, kept current, changed by paid\n- q: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n- open: in the window, of kind Bool, which the server holds while the window is open, and no other window receives\n\nRuns\n- size, run in the window\n\nCalls\n- search(q: Text), allowed to anyone\n  changes nothing\n"
 
 [[step]]
 run = ["processing","shop.sky"]

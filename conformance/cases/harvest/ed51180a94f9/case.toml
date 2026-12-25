@@ -10,7 +10,7 @@ stdout = "Effects\n- shut()\n  allowed when: anyone\n  run by: a window or skelp
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- rows: rows of orders through view Line: id; open to anyone; every row, at most 1, kept current\n- open: in the window, of kind Bool, which the server receives only as what a call is given\n\nCalls\n- nothing\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- rows: rows of orders through view Line: id; open to anyone; every row, at most 1, kept current\n- open: in the window, of kind Bool, which the server holds while the window is open, and no other window receives\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

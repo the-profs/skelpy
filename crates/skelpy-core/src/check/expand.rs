@@ -5,11 +5,15 @@
 
 use super::fresh::{copy, copy_condition};
 use super::program::Program;
-use super::walk::{bound_by, each_ui, free_places, inner_uis, inner_uis_mut, renew, renew_ui, ui_exprs, ui_exprs_mut};
+use super::walk::{
+    bound_by, each_ui, free_places, inner_uis, inner_uis_mut, renew, renew_ui, ui_actions, ui_actions_mut, ui_exprs,
+    ui_exprs_mut,
+};
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
     self, Action, Arg, Attr, Expr, ExprKind, Given, Part, Stmt, StmtKind, Ui, UiKind, WidgetOn, WidgetUse,
 };
+use crate::syntax::show::{AGAIN, written_name};
 use crate::text::own_name;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -29,10 +33,10 @@ impl Made {
     }
 
     // A name made for a copy, with the mark of a name the compiler makes, which a program cannot write and which every
-    // mistake and report takes away (`show::as_written`).
+    // mistake and report takes away (`show::as_written`): the mark twice, so it is no local that `fresh.rs` numbers.
     pub(super) fn fresh(&self, name: &str) -> String {
         self.0.set(self.0.get() + 1);
-        format!("{name}{}{}", crate::syntax::show::AGAIN, self.0.get())
+        format!("{name}{AGAIN}{AGAIN}{}", self.0.get())
     }
 }
 
@@ -266,8 +270,7 @@ fn fill_slots(body: Vec<Ui>, component: &ast::Component, given: &[(String, Vec<U
 // The attributes a component's user wrote that it does not take as props, on its root: `class` and `style` added to
 // the root's own, any other in place of the root's.
 fn fall_through(body: &mut [Ui], component: &ast::Component, attrs: Vec<Attr>) -> Result<()> {
-    let rest: Vec<Attr> =
-        attrs.into_iter().filter(|attr| !component.params.iter().any(|param| param.name == attr.name)).collect();
+    let rest: Vec<Attr> = attrs.into_iter().filter(|attr| !component.takes(&attr.name)).collect();
     if rest.is_empty() {
         return Ok(());
     }
@@ -309,7 +312,7 @@ fn bind_component(component: &ast::Component, given: Vec<Arg>, attrs: &[Attr], s
     let mut args = given;
     let written = args.len();
     for attr in attrs {
-        if !component.params.iter().any(|param| param.name == attr.name) {
+        if !component.takes(&attr.name) {
             continue;
         }
         if args[..written].iter().any(|arg| arg.name == attr.name) {
@@ -326,7 +329,7 @@ fn bind_component(component: &ast::Component, given: Vec<Arg>, attrs: &[Attr], s
         args.push(Arg { name: attr.name.clone(), expr: Some(expr), action: None });
     }
     for arg in &args {
-        if !arg.name.is_empty() && !component.params.iter().any(|param| param.name == arg.name) {
+        if !arg.name.is_empty() && !component.takes(&arg.name) {
             let what = match arg.name.strip_prefix("on_") {
                 Some(event) => format!("event @{event}"),
                 None => format!("prop {}", arg.name),
@@ -337,8 +340,8 @@ fn bind_component(component: &ast::Component, given: Vec<Arg>, attrs: &[Attr], s
     let positional: Vec<&Arg> = args.iter().filter(|arg| arg.name.is_empty()).collect();
     let mut subst = Subst::default();
     for (index, param) in component.params.iter().enumerate() {
-        let Some(arg) = args.iter().find(|arg| arg.name == param.name).or_else(|| positional.get(index).copied())
-        else {
+        let written = written_name(&param.name);
+        let Some(arg) = args.iter().find(|arg| arg.name == written).or_else(|| positional.get(index).copied()) else {
             return fail(span, format!("missing {}", param.name));
         };
         if param.ty.name == "Action" {
@@ -418,25 +421,14 @@ fn subst_ui(node: &mut Ui, subst: &Subst, made: &Made) {
         copy(&mut key, &inner.exprs, made);
         head.key = Some(key);
     }
-    match &mut node.kind {
-        UiKind::Component { args, .. } => {
-            for arg in args {
-                if let Some(action) = &mut arg.action {
-                    own_action(action, subst);
-                }
-            }
-        }
-        UiKind::El(el) => {
-            for on in &mut el.on {
-                own_action(&mut on.action, subst);
-            }
-            if let Some((model, _)) = &mut el.model
-                && let Some(new) = subst.owns.get(model.as_str())
-            {
-                model.clone_from(new);
-            }
-        }
-        _ => {}
+    for action in ui_actions_mut(node) {
+        own_action(action, subst);
+    }
+    if let UiKind::El(el) = &mut node.kind
+        && let Some((model, _)) = &mut el.model
+        && let Some(new) = subst.owns.get(model.as_str())
+    {
+        model.clone_from(new);
     }
     for children in inner_uis_mut(node) {
         for child in children {
@@ -469,13 +461,7 @@ pub fn derive(own: &[Stmt], ui: &mut [Ui], made: &Made) -> Result<()> {
         if found.is_err() {
             return;
         }
-        // A component's events, a widget's among them, are actions too.
-        let actions: Vec<&Action> = match &node.kind {
-            UiKind::El(el) => el.on.iter().map(|on| &on.action).collect(),
-            UiKind::Component { args, .. } => args.iter().filter_map(|arg| arg.action.as_ref()).collect(),
-            _ => Vec::new(),
-        };
-        for action in actions {
+        for action in ui_actions(node) {
             if let Action::Assign { name, span, .. } = action
                 && exprs.contains_key(name.as_str())
             {

@@ -398,7 +398,7 @@ aggregate(t) = "fold" ~ "(" full(t) "," full(t) ","? ")" "{" item_name "," item_
 ```
 
 A shape says what a value holds, and names it. Where a name is given to what is there whatever it is, in a `let`, a
-`for`, a function, and the block of a `map` or a `fold`, it is one that always holds, `item_name`: a tuple or a record of
+`for`, an `s-for`, a function, and the block of a `map` or a `fold`, it is one that always holds, `item_name`: a tuple or a record of
 names, `(id, Order { total, by: (name, _) })`. After `is`, it is one that may not hold, or more with a `|` between two on
 the line, and a record is there between parentheses, as its braces would open a block.
 
@@ -558,7 +558,7 @@ live_attribute := "s-live=" ("\"" live "\"" | "'" live "'")
 event_name := "click" | "submit" | "input" | "change" | "enter" | "cancel"
 model_name := [ \t\r\n]* [a-z_] [A-Za-z0-9_]* [ \t\r\n]*
 live := [ \t\r\n]* [0-9]+ "." ("ms" | "s") [ \t\r\n]*
-for_head(t) = name "in" postfix(t, NOTHING, NOTHING)
+for_head(t) = item_name "in" postfix(t, NOTHING, NOTHING)
   ("key" starting(t, record(t), bare_aggregate(t), statement_name, t))?
 event(t) = action(t) ("when" starting(t, NOTHING, NOTHING, statement_name, t))?
 action(t) = "back" ("(" ")")?

@@ -1,0 +1,31 @@
+export record Order {
+  id: Id
+  total: Int
+  note: Text
+}
+
+export view Card(Order) {
+  allow anyone
+  id
+  total
+}
+
+record Pin {
+  id: Id
+  card: Card
+}
+
+shared orders: List[Order] = []
+shared pinned: Option[Card] = none
+
+export flow recent(orders) as Card limit 20 sort total
+
+export effect settle(card: Card) {
+  allow anyone
+  orders[card.id].total <- 0
+}
+
+export effect pay(order: Order) {
+  allow anyone
+  orders[order.id].total <- 0
+}

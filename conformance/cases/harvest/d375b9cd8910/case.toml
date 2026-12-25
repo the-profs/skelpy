@@ -10,7 +10,7 @@ stdout = "Effects\n- g(a: Int)\n  allowed when: anyone\n  run by: screen Home\n 
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Home, at /, open to anyone\n\nReads\n- cards: rows of items through view Card: id, label, n; open to anyone; every row, at most 5, kept current\n- mine: in the window, of kind Int, which the server receives only as what a call is given\n\nCalls\n- g(a: Int), allowed to anyone\n  changes count\n"
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- cards: rows of items through view Card: id, label, n; open to anyone; every row, at most 5, kept current\n- mine: in the window, of kind Int, which the server holds while the window is open, and no other window receives\n\nCalls\n- g(a: Int), allowed to anyone\n  changes count\n"
 
 [[step]]
 run = ["processing","app.sky"]

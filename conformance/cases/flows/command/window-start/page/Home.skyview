@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app
+</skelpy>
+
+<template>
+  <main>
+    <h1>Rooms</h1>
+    <button type="button" @click="go Room('9')">Room 9</button>
+    <button type="button" @click="app.lead('333')">Lead</button>
+  </main>
+</template>

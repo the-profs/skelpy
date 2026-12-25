@@ -2,6 +2,7 @@
 //! screen keeps for it, the screens it came from, and whether it is present. A test's windows are its people.
 
 use super::scope::Mode;
+use super::surface::Standing;
 use super::{Tell, Thrown, World};
 use skelpy_core::bounds::ADDRESS_MOST;
 use skelpy_core::check::walk::inner_uis;
@@ -166,8 +167,11 @@ impl World {
             return id;
         }
         let home = self.c.screens.first().map_or_else(|| Arc::from(""), |screen| screen.name.clone());
-        let (locals, presence) = self.surface_of(&home);
         let id = id.unwrap_or_else(|| self.new_id());
+        // A start that stops is worked out where the window reads it, which says why.
+        let standing = Standing { screen: &home, args: &[], person: &id, tenant: None };
+        let (locals, presence) =
+            if window { self.starts_at(&standing).unwrap_or_default() } else { Default::default() };
         let session = Session {
             id: id.clone(),
             locals,
@@ -197,22 +201,6 @@ impl World {
             || name == "operator"
             || name.starts_with('@')
             || self.st.gates.iter().any(|(gate, _)| **gate == *name)
-    }
-
-    // What a screen keeps for a window when it comes to it: each `local` and `presence` as the screen starts it.
-    #[allow(clippy::type_complexity)]
-    fn surface_of(&mut self, screen: &str) -> (Vec<(Arc<str>, Value)>, Vec<(Arc<str>, Value)>) {
-        let c = self.c.clone();
-        let Some(code) = c.screen_at.get(screen).map(|at| &c.screens[*at]) else { return (Vec::new(), Vec::new()) };
-        let mut start = |items: &[(Arc<str>, super::compile::Ex)]| -> Vec<(Arc<str>, Value)> {
-            items
-                .iter()
-                .map(|(name, ex)| (name.clone(), self.eval(ex, &[], Mode::Window, &Value::None).unwrap_or(Value::None)))
-                .collect()
-        };
-        let locals = start(&code.locals);
-        let presence = start(&code.presence);
-        (locals, presence)
     }
 
     /// A window that closes is gone, with what the server kept for it.
@@ -310,7 +298,7 @@ impl World {
     /// kept for `back` unless `push` is off.
     ///
     /// # Errors
-    /// When the screen's `allow` stops.
+    /// When the screen's `allow` stops, or the start of what it keeps for its window.
     pub fn go(
         &mut self,
         session: &str,
@@ -336,7 +324,9 @@ impl World {
             ));
             return Ok(false);
         }
-        let (locals, presence) = self.surface_of(screen);
+        let person = self.st.sessions.get(session).map_or(Value::None, |state| state.id.clone());
+        let standing = Standing { screen, args: &args, person: &person, tenant: into.as_ref() };
+        let (locals, presence) = self.starts_at(&standing)?;
         let Some(state) = self.st.sessions.get_mut(session) else { return Ok(false) };
         // The same screen with other arguments is another place, which `back` comes back to.
         let same = *state.screen == *screen && state.args == args && state.tenant == into;
@@ -351,7 +341,6 @@ impl World {
         state.tenant = into;
         state.locals = locals;
         state.presence = presence;
-        self.screen_args = state.args.clone();
         self.st.sessions.moved(session, screen);
         self.screen = screen.into();
         Ok(true)

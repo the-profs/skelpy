@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import app
+  allow anyone
+  local picked: Option[app.Card] = none
+  local whole: Option[app.Order] = none
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" s-for="o in app.recent key o.id" @click="app.pay(o)">{o.total}</button>
+    <button type="button" s-for="o in app.recent key o.id" @click="whole = some(o)">{o.total}</button>
+  </main>
+</template>

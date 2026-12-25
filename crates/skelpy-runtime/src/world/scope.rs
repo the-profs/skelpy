@@ -194,8 +194,6 @@ pub(crate) enum Mode {
     Expect,
     /// The shared state alone, as a start reads it.
     Plain,
-    /// The shared state alone, without the server, as a window's start values are worked out.
-    Window,
     /// No name but the row's, as the step of `migrate` at this place reads it.
     Migrate(usize),
 }
@@ -221,7 +219,7 @@ impl Names for Scope<'_> {
         if let Source::Shared(at) = source {
             return Some(self.st.read(at));
         }
-        if matches!(self.mode, Mode::Plain | Mode::Window) {
+        if self.mode == Mode::Plain {
             return None;
         }
         match source {
@@ -881,7 +879,7 @@ impl World {
             placed: node.as_ref().map(|node| &*node.placed),
             outside,
             spare,
-            inside: !matches!(mode, Mode::Window | Mode::Migrate(_)),
+            inside: !matches!(mode, Mode::Migrate(_)),
             made_at: match mode {
                 Mode::Migrate(at) => Some((c.migrates[at].record.as_str(), c.migrates[at].to)),
                 _ => None,

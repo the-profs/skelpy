@@ -3,7 +3,8 @@
 
 use super::interfaces::Interfaces;
 use super::pure::Rows;
-use super::types::{Ty, TyKind};
+use super::replica::replica_record;
+use super::types::{Named, Ty, TyKind};
 use super::whose::Gives;
 use crate::errors::suggest::slip_in_file;
 use crate::errors::{CompileError, Span};
@@ -212,8 +213,6 @@ pub struct Program {
     pub tests: Vec<usize>,
     /// The rules of the state.
     pub invariants: Vec<usize>,
-    /// The pures that read what only the server holds.
-    pub server_pures: HashSet<String>,
     /// The pures, those that call one another together, each after the ones it calls (`pure::rounds`), once they are asked
     /// for.
     pub pure_rounds: OnceLock<Vec<Vec<String>>>,
@@ -237,12 +236,16 @@ pub struct Program {
     pub windows: Ordered<Ordered<WindowName>>,
     /// The shared names and flows a screen reads, and of a shared record the fields it reads, or none for all.
     pub reads: Ordered<Ordered<Option<Vec<String>>>>,
+    /// The shared names that the starts of what each screen keeps read, on the server.
+    pub starts: Ordered<Vec<String>>,
     /// The totals of each screen's flows, by the name a window receives each under.
     pub totals: Ordered<Total>,
     /// The kind the checker found for each expression, by its name.
     pub types: HashMap<u32, Ty>,
     /// The kinds that each use of a declaration that asks something of the kinds it takes gives them, by its expression.
     pub uses: HashMap<u32, Use>,
+    /// The record that a row of each view and of each message is of, with the kinds that it gives it.
+    pub behind: HashMap<String, Named>,
     /// The kind of each shared value, said or found, but for one of any kind.
     pub kept: HashMap<String, SType>,
     /// The kind of what each effect gives, said or found, but for one of any kind.
@@ -347,12 +350,36 @@ impl Program {
         any
     }
 
-    /// The kinds that a value of a declared kind is made of: those of the fields of a record, and those that the tags of
-    /// an enum hold.
+    /// The record that a row of a kind is of: itself, or the one that a view shows and a message sends.
+    #[must_use]
+    pub fn record_behind(&self, name: &str) -> Option<&ast::Record> {
+        self.record(self.shown_of(name).map_or(name, |(of, _)| &of.name))
+    }
+
+    /// What a view shows, and what a message sends: the kind of the record, and the names of its fields.
+    #[must_use]
+    pub fn shown_of(&self, name: &str) -> Option<(&SType, &[String])> {
+        let view = self.view(name).map(|view| (&view.of, view.fields.as_slice()));
+        view.or_else(|| self.message(name).map(|message| (&message.of, message.fields.as_slice())))
+    }
+
+    /// The fields that a row of a kind has of its record: all of them, or those that a view shows and a message sends.
+    pub fn fields_of(&self, name: &str) -> impl Iterator<Item = &ast::Field> {
+        let shown = self.shown_of(name).map(|(_, fields)| fields);
+        let all = self.record_behind(name).into_iter().flat_map(|record| &record.fields);
+        all.filter(move |field| shown.is_none_or(|shown| shown.contains(&field.name)))
+    }
+
+    /// The kinds that a value of a declared kind is made of: those of the fields of a record, or of the row that a view
+    /// shows and a message sends, and those that the tags of an enum hold.
     pub fn parts_of(&self, name: &str) -> impl Iterator<Item = &SType> {
-        let fields = self.record(name).into_iter().flat_map(|record| record.fields.iter().map(|field| &field.ty));
+        let given = self.shown_of(name).into_iter().flat_map(|(of, _)| &of.args);
+        let copied = self.view(name).into_iter().flat_map(|view| &view.lookups).filter_map(|lookup| {
+            let rows = replica_record(self, &lookup.replica)?;
+            Some(&self.record(&rows.name)?.fields.iter().find(|field| field.name == lookup.field)?.ty)
+        });
         let held = self.enum_of(name).into_iter().flat_map(|one| one.tags.iter().flat_map(|tag| &tag.holds));
-        fields.chain(held)
+        self.fields_of(name).map(|field| &field.ty).chain(given).chain(copied).chain(held)
     }
 
     /// The kinds that a record or an enum takes, by its name: none of any other name.

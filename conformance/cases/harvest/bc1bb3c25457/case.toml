@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":9,\"col\":21,\"reason\":\"internal_cost is not in the views this screen sees\",\"kind\":\"not-in-view\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":9,\"col\":23,\"reason\":\"internal_cost is not in view Register\",\"help\":\"add internal_cost to view Register, which sends it to everyone it allows\",\"kind\":\"not-in-view\"}]}\n"

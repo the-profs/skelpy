@@ -1,0 +1,45 @@
+export record Line {
+  id: Id
+  name: Text
+  sizes: (Int, Int)
+}
+
+export record Order {
+  id: Id
+  customer: Id
+  total: Int
+  note: Text
+  lines: List[Line]
+}
+
+export view Card(Order) {
+  allow anyone
+  id
+  total
+  lines
+  note to customer
+}
+
+shared orders: List[Order] = []
+
+export flow recent(orders) as Card limit 20 sort total
+
+interface Priced {
+  pure price(self) -> Int
+}
+
+implement Priced for Order {
+  pure price(self) -> Int { self.total }
+}
+
+pure large(order: Order) -> Bool { order.total > 100 }
+
+export pure largest(all: List[Order]) -> Option[Order] {
+  last(all) { order in large(order) } by total
+}
+
+export pure said(card: Card) -> Text { if card.note is some(note) { note } else { "for {card.total}" } }
+
+export pure most[T: Priced](all: List[T]) -> Int { sum(all) { one in one.price() } }
+
+export pure cost(order: Order) -> Int { match order { Order { total } -> total } }

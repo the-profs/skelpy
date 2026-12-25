@@ -18,7 +18,7 @@ stdout = "{\n  \"effects\": [\n    {\n      \"name\": \"buy\",\n      \"params\"
 
 [[step]]
 run = ["surface","."]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- stock: on the server, of kind Int; the window receives it whole, kept current, changed by buy\n- open: in the window, of kind Bool, which the server receives only as what a call is given\n- typing: presence, of kind Bool, which the other windows on this screen see\n\nCalls\n- buy(), allowed to anyone\n  changes stock\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- stock: on the server, of kind Int; the window receives it whole, kept current, changed by buy\n- open: in the window, of kind Bool, which the server holds while the window is open, and no other window receives\n- typing: presence, of kind Bool, which the other windows on this screen see\n\nCalls\n- buy(), allowed to anyone\n  changes stock\n"
 
 [[step]]
 run = ["processing","."]

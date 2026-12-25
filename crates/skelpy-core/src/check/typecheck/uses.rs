@@ -8,7 +8,7 @@
 
 use super::super::given::Given;
 use super::lines::unsaid;
-use super::{Checker, Scope, all_marks, compared, is_literal, refine, turned, wide};
+use super::{Checker, Scope, all_marks, compared, is_literal, refine, wide};
 use crate::check::cases::miscounted;
 use crate::check::types::{Marks, Named, Ty, TyKind, alike, fits, join, show, unnumbered};
 use crate::errors::{Span, foreign};
@@ -30,17 +30,17 @@ fn no_value<'t>(place: &'t Ty, got: &'t Ty) -> Option<(&'t str, &'t Ty)> {
     }
 }
 
-// What a value that is not of the kind its place asks for is to be: made of the other, or, where the place names a kind
-// that the declaration takes, of the one kind that it stands for in this use of it.
-fn mended(got: &Ty, want: &Ty, place: &Ty, said: &str, each: &str) -> Option<String> {
-    fn taken(ty: &Ty) -> Option<&str> {
-        if let TyKind::Taken(kind) = &ty.kind { Some(&kind.name) } else { ty.holds().into_iter().find_map(taken) }
-    }
-    let one = || taken(place).map(|kind| format!("{said} {}, and {kind} is one kind in each {each}", show(place)));
-    turned(got, want).or_else(one)
-}
-
 impl<'a> Checker<'a> {
+    // What a value that is not of the kind its place asks for is to be: made of the other, or, where the place names a kind
+    // that the declaration takes, of the one kind that it stands for in this use of it.
+    fn mended(&self, got: &Ty, want: &Ty, place: &Ty, said: &str, each: &str) -> Option<String> {
+        fn taken(ty: &Ty) -> Option<&str> {
+            if let TyKind::Taken(kind) = &ty.kind { Some(&kind.name) } else { ty.holds().into_iter().find_map(taken) }
+        }
+        let one = || taken(place).map(|kind| format!("{said} {}, and {kind} is one kind in each {each}", show(place)));
+        self.turned(got, want).or_else(one)
+    }
+
     // What the kinds a declaration takes stand for where these values are put in its places, which are read, but for the
     // one that was, by its expression; none of a declaration that takes no kind.
     fn find(
@@ -249,7 +249,7 @@ impl<'a> Checker<'a> {
             let (got, want) = self.placed(given.as_ref(), (arg, place.clone()), scope);
             if !fits(&got, &want) {
                 let message = format!("{name} holds {}, found {}", show(&want), show(&got));
-                self.err(&arg.span, message, mended(&got, &want, &place, &format!("{name} holds"), of));
+                self.err(&arg.span, message, self.mended(&got, &want, &place, &format!("{name} holds"), of));
             }
             marks.add(&all_marks(&got));
         }
@@ -314,7 +314,7 @@ impl<'a> Checker<'a> {
                 self.err(
                     &field.value.span,
                     format!("{} of {name} is {}, found {}", field.name, show(&want), show(&got)),
-                    mended(&got, &want, &place, &format!("{} is", field.name), name),
+                    self.mended(&got, &want, &place, &format!("{} is", field.name), name),
                 );
             }
         }
@@ -387,17 +387,41 @@ impl<'a> Checker<'a> {
         let places: Vec<Placed> =
             places.map(|(arg, one)| (*arg, self.with_kinds(&pure.kinds, |checker| checker.taken(&one.ty)))).collect();
         let given = self.find(&pure.kinds, &places, read, scope);
+        let functions: Vec<Placed> =
+            places.iter().filter(|(_, place)| matches!(place.kind, TyKind::Func(..))).cloned().collect();
         let mut fit = true;
+        // The kinds of the places that rows of a view are put in, where it takes those of the record.
+        let mut rows: Vec<Option<Ty>> = Vec::new();
         for (placed, Param { name: param, .. }) in places.into_iter().zip(&pure.params) {
-            let (at, place) = (&placed.0.span, placed.1.clone());
+            let (value, place) = placed.clone();
             let (got, want) = self.placed(given.as_ref(), placed, scope);
-            if !fits(&got, &want) {
-                let message = format!("{param} of {name} is {}, found {}", show(&want), show(&got));
-                let help = mended(&got, &want, &place, &format!("{param} is"), &format!("call of {name}"));
-                self.err(at, message, help);
-                fit = false;
+            rows.push(None);
+            if fits(&got, &want) {
+                continue;
             }
+            if let Some(stood) = self.standing_in(&got, &place) {
+                let want = given.as_ref().map_or_else(|| stood.clone(), |given| given.put(&stood, &Ty::any()));
+                let got = self.settle(value, got.clone(), &want);
+                if fits(&got, &want) {
+                    rows.pop();
+                    rows.push(Some(stood));
+                    continue;
+                }
+            }
+            let message = format!("{param} of {name} is {}, found {}", show(&want), show(&got));
+            let help = self.mended(&got, &want, &place, &format!("{param} is"), &format!("call of {name}"));
+            self.err(&value.span, message, help);
+            fit = false;
         }
+        let ret = if fit && rows.iter().any(Option::is_some) {
+            for (value, place) in functions {
+                let at = args.iter().position(|arg| arg.id == value.id).expect("an argument");
+                rows[at] = self.function_of_rows((value, &place), &rows, given.as_ref(), scope);
+            }
+            self.gives_of(pure, &rows, args, ret)
+        } else {
+            ret
+        };
         let Some(mut given) = given else { return ret };
         // The mistake is said once: what the kinds stand for is not known.
         if fit {

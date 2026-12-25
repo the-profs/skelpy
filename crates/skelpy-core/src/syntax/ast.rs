@@ -1,6 +1,7 @@
 //! What the parser reads a program into: items, statements, expressions, and what a screen draws. A field the
 //! checker writes later, as the record a field read is of, is here too, empty until it does.
 
+use super::show::written_name;
 use crate::errors::Span;
 use crate::value::Value;
 use std::sync::Arc;
@@ -529,7 +530,39 @@ pub enum ShapeKind {
     Either(Vec<Shape>),
 }
 
+/// A name that a shape gives, `total` of `(id, Order { total })`, with where it is and the steps to it from the whole.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartName {
+    /// Where.
+    pub at: Span,
+    /// The place of a tuple or the field of a record, for each shape it is inside: `1`, and `total`.
+    pub steps: Vec<String>,
+    /// The name.
+    pub name: String,
+}
+
 impl Shape {
+    /// The names it gives to what is always there, a part of a tuple or of a record, in the order they are written.
+    #[must_use]
+    pub fn names(&self) -> Vec<PartName> {
+        let inside = |step: String, part: &Shape| {
+            part.names().into_iter().map(move |mut one| {
+                one.steps.insert(0, step.clone());
+                one
+            })
+        };
+        match &self.kind {
+            ShapeKind::Name(name) => vec![PartName { at: self.span.clone(), steps: Vec::new(), name: name.clone() }],
+            ShapeKind::Tuple(all) => {
+                all.iter().enumerate().flat_map(|(place, part)| inside(place.to_string(), part)).collect()
+            }
+            ShapeKind::Record(_, fields) => {
+                fields.iter().flat_map(|(field, part)| inside(field.clone(), part)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The shapes it holds, in the order they are written.
     #[must_use]
     pub fn parts(&self) -> Vec<&Shape> {
@@ -1655,6 +1688,14 @@ pub struct Component {
     pub ui: Vec<Ui>,
 }
 
+impl Component {
+    /// Whether it takes a prop of this name, as its file writes it.
+    #[must_use]
+    pub fn takes(&self, name: &str) -> bool {
+        self.params.iter().any(|param| written_name(&param.name) == name)
+    }
+}
+
 /// `import widget Name from "path" { props, on events }`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Widget {
@@ -1957,6 +1998,8 @@ pub struct Slot {
 pub struct ForHead {
     /// The name of each.
     pub item: String,
+    /// The shape that names what each holds, whose text is then the name.
+    pub shape: Option<Box<Shape>>,
     /// The flow, or `""` for a list read in place.
     pub flow: String,
     /// The list read in place; before the linker tells a flow from a value, what is walked, whichever it is.

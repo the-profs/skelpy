@@ -29,7 +29,7 @@ What a value holds is read by a shape, and there is one kind of shape: a tag, `n
 
 - **The cases of a `match` take every value together,** so each may hold or not.
 - **An `is` is a question.** Its shape may not hold: one that always does, `is (a, b)`, asks nothing, and one that is a value alone, `is 3`, is `== 3`, and is said so. There are not two ways to ask one thing.
-- **A `let`, a `for`, a function, and the block of a `map` or a `fold` go on with what they name.** Their shape always holds: a tuple or a record of names. One that may not would need a second way out of the line, which `is` and `match` have already.
+- **A `let`, a `for`, the `s-for` of a view, a function, and the block of a `map` or a `fold` go on with what they name.** Their shape always holds: a tuple or a record of names. One that may not would need a second way out of the line, which `is` and `match` have already.
 
 A tag alone, `Rect`, asks which tag it is and nothing of what it holds, wherever it is. A record after `is` stands between parentheses: `if order is Order { ...` would leave to the reader, and to the parser, which brace opens the block.
 

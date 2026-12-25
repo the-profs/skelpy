@@ -253,7 +253,7 @@ fn compile_linked((items, seen): (Vec<Item>, Seen)) -> Result<Program> {
     let mut prog = settled(items, seen, &mut found)?;
     let mut prog = if asks(&prog) {
         let written = checked(prog.clone(), &mut found)?;
-        let made = write_versions(&mut prog, &written.uses)?;
+        let made = write_versions(&mut prog, &written)?;
         checked(prog, &mut found).map_err(|err| made.told(err))?
     } else {
         checked(prog, &mut found)?
@@ -364,8 +364,8 @@ fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
     check_asked(&prog, found);
     found.attempt(check_secrets(&prog));
     found.settle()?;
-    // What a pure reads is known before an effect that calls one is checked.
-    check_pures(&mut prog)?;
+    check_pures(&prog, found);
+    found.settle()?;
     check_effects(&prog, found);
     found.attempt(check_replicas(&prog));
     found.attempt(check_messages(&prog));

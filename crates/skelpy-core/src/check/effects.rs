@@ -18,12 +18,11 @@ enum Origin {
     Other,
 }
 
-/// The pures a window may run for a screen: each it reads, and each those call, that reads nothing only the server
-/// holds.
+/// The pures a window may run for a screen: each it reads, and each those call.
 #[must_use]
 pub fn reachable_pures(prog: &Program, screen: &ast::Screen) -> Vec<String> {
     fn consider(prog: &Program, name: &str, names: &mut Vec<String>) {
-        if names.iter().any(|one| one == name) || prog.server_pures.contains(name) {
+        if names.iter().any(|one| one == name) {
             return;
         }
         let Some(pure) = prog.pure(name) else { return };

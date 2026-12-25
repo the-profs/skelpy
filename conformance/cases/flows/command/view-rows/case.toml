@@ -1,0 +1,44 @@
+about = "a window reads of a record what the view it is sent it through shows: a pure, a function, an interface, and a component take the row as long as they read no more, and the name of the view is the kind of its rows; an s-for names the fields of each; what reads a field that is not sent does not compile, however deep; and a row of a view is not kept or sent"
+
+[[step]]
+run = ["check", "page/app.sky"]
+stdout = "page/app.sky: ok (1 screen, 0 effects)\n"
+
+[[step]]
+run = ["check", "mistakes/app.sky"]
+exit = 1
+stderr = "error: note is not in view Card\n  --> mistakes/app.sky:37:43\n   |\n37 | export pure card(one: Card) -> Text { one.note }\n   |                                           ^^^^\n   = help: add note to view Card, which sends it to everyone it allows\n   = see: skelpy explain not-in-view\n\nerror: note is not in view Card\n --> mistakes/Home.skyview:9:10\n  |\n9 |       {o.note}\n  |          ^^^^\n  = help: add note to view Card, which sends it to everyone it allows\n  = see: skelpy explain not-in-view\n\nerror: line reads note, which is not in view Card\n  --> mistakes/Home.skyview:10:17\n   |\n10 |       {app.line(o)}\n   |                 ^\n   = help: add note to view Card, which sends it to everyone it allows\n   = see: skelpy explain not-in-view\n\nerror: note is not in view Card\n  --> mistakes/Home.skyview:11:20\n   |\n11 |       {app.same(o).note}\n   |                    ^^^^\n   = help: add note to view Card, which sends it to everyone it allows\n   = see: skelpy explain not-in-view\n\nerror: alike reads customer, which is not in view Card\n  --> mistakes/Home.skyview:12:18\n   |\n12 |       {app.alike(o, o)}\n   |                  ^\n   = help: add customer to view Card, which sends it to everyone it allows\n   = see: skelpy explain not-in-view\n\nerror: doubled takes Order, and is not read with a row of view Card\n  --> mistakes/Home.skyview:13:20\n   |\n13 |       {app.doubled(o).total}\n   |                    ^\n   = help: with it, Order is written from another Order, and order is Card\n   = see: skelpy explain not-in-view\n\nerror: note is not in view Card\n  --> mistakes/Home.skyview:14:26\n   |\n14 |       {[o].any(|one| one.note == \"\")}\n   |                          ^^^^\n   = help: add note to view Card, which sends it to everyone it allows\n   = see: skelpy explain not-in-view\n\nerror: said reads note, which view Mine shows only to customer\n  --> mistakes/Home.skyview:16:70\n   |\n16 |     <p s-for=\"o in app.mine key o.id\">{o.note.default(\"\")} {app.said(o)}</p>\n   |                                                                      ^\n   = help: take the rows as the view shows them, of the kind Mine, where note is an Option\n   = see: skelpy explain not-in-view\n\nerror: note is not in view Card\n  --> mistakes/Home.skyview:17:31\n   |\n17 |     <p s-for=\"app.Order { id, note } in app.recent key id\">{note}</p>\n   |                               ^^^^\n   = help: add note to view Card, which sends it to everyone it allows\n   = see: skelpy explain not-in-view\n\n9 errors\n"
+
+[[step]]
+run = ["check", "kept/app.sky"]
+exit = 1
+stderr = "error: Card is a view, whose rows a window reads, and is not kept or sent\n  --> kept/app.sky:15:9\n   |\n15 |   card: Card\n   |         ^^^^\n   = help: its rows are of the record Order\n   = see: skelpy explain view-rows\n\nerror: Card is a view, whose rows a window reads, and is not kept or sent\n  --> kept/app.sky:19:23\n   |\n19 | shared pinned: Option[Card] = none\n   |                       ^^^^\n   = help: its rows are of the record Order\n   = see: skelpy explain view-rows\n\nerror: Card is a view, whose rows a window reads, and is not kept or sent\n  --> kept/app.sky:23:28\n   |\n23 | export effect settle(card: Card) {\n   |                            ^^^^\n   = help: its rows are of the record Order\n   = see: skelpy explain view-rows\n\nerror: picked keeps a row of view Card, which changes on the server\n --> kept/Home.skyview:4:3\n  |\n4 |   local picked: Option[app.Card] = none\n  |   ^^^^^\n  = help: keep which row it is, picked: Option[Id] = none, and read the row where a for draws it\n  = see: skelpy explain view-rows\n\nerror: order of pay is Order, found Card\n  --> kept/Home.skyview:10:76\n   |\n10 |     <button type=\"button\" s-for=\"o in app.recent key o.id\" @click=\"app.pay(o)\">{o.total}</button>\n   |                                                                            ^\n   = help: a row of view Card has id, total of Order, and not all of it: give its id, and read the row in the effect\n   = see: skelpy explain wrong-kind\n\nerror: whole is Option[Order], found Option[Card]\n  --> kept/Home.skyview:11:76\n   |\n11 |     <button type=\"button\" s-for=\"o in app.recent key o.id\" @click=\"whole = some(o)\">{o.total}</button>\n   |                                                                            ^^^^\n   = help: a row of view Card has id, total of Order, and not all of it\n   = see: skelpy explain option-not-tested\n\n6 errors\n"
+
+[[step]]
+run = ["check", "names.sky"]
+exit = 1
+stderr = "error: n is already made here, and a map variable of that name would hide it\n --> names.sky:4:61\n  |\n4 | pure pa(n: Int, all: List[(Int, Int)]) -> Int { sum(all) { (n, _) in n } }\n  |                                                             ^\n  = help: use another name for the map variable\n  = see: skelpy explain name-taken\n"
+
+[[step]]
+run = ["surface", "page/app.sky", "Home"]
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- recent: rows of orders through view Card: id, total, lines, note (to the person customer names only); open to anyone; every row, at most 20, kept current\n- least: in the window, of kind Int, which the server holds while the window is open, and no other window receives\n- open: on the device only, for each window of the screen; the server never receives it\n\nRuns\n- cost, run in the window\n- largest, run in the window\n- most, run in the window\n- said, run in the window\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["why", "page/app.sky", "Home", "card.total"]
+stdout = "card is a row of flow recent: every row of orders, at most 20, kept current\nview Card shows total, and is open to anyone\nscreen Home is open to anyone\n"
+
+[[step]]
+run = ["why", "page/app.sky", "Home", "sum"]
+stdout = "sum is total of a row of flow recent: every row of orders, at most 20, kept current\nview Card shows total, and is open to anyone\nscreen Home is open to anyone\n"
+
+[[step]]
+run = ["why", "page/app.sky", "Home", "line.name"]
+stdout = "line is found in lines\nlines is a field of a row of flow recent: every row of orders, at most 20, kept current\nview Card shows lines, and is open to anyone\nscreen Home is open to anyone\n"
+
+[[step]]
+run = ["why", "page/app.sky", "Home", "card.note"]
+stdout = "card is a row of flow recent: every row of orders, at most 20, kept current\nview Card shows note, and is open to anyone\nonly the window of the person customer names receives note, and every other receives it sealed\nscreen Home is open to anyone\n"
+
+[[step]]
+run = ["why", "page/app.sky", "Home", "total"]
+stdout = "total is found in open.total\nopen: on the device only, for each window of the screen; the server never receives it\nscreen Home is open to anyone\n"

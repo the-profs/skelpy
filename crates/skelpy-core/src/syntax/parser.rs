@@ -5,20 +5,21 @@ use super::ast;
 use super::ast::{
     Action, Aggregate, Alias, Arg, Base, CallPurpose, CallRef, Daily, Expr, ExprKind, Field, FieldValue, ForHead, Form,
     GateCall, Item, ItemKind, KindParam, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param,
-    Part, Path, Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName,
-    WidgetEvent,
+    Part, PartName, Path, Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Ui,
+    UiKind, Unop, WasName, WidgetEvent,
 };
 use super::ast::{FUNCTION, NO_NAME, SELF, Signature, TUPLE};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read_source};
 use super::show::{held_name, is_held, quoted, show_asked_shape, show_expr, show_kind, show_shape, show_type};
-use crate::check::walk::{children, children_mut, inner_blocks, inner_blocks_mut, stmt_exprs, stmt_exprs_mut};
+use crate::check::walk::{
+    children, children_mut, inner_blocks, inner_blocks_mut, inner_uis_mut, stmt_exprs, stmt_exprs_mut, ui_exprs_mut,
+};
 use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
 use crate::text::{own_name, starts_upper};
 use crate::value::Value;
 use crate::value::number::Number;
 use crate::value::time::{UNITS, unit_ms};
 use std::collections::HashSet;
-use std::iter;
 use std::sync::Arc;
 
 /// The calls whose block, `count(rows) { r in r.paid }`, says what they do with each row.
@@ -326,94 +327,38 @@ fn is_one_value(lines: &[Stmt]) -> bool {
     matches!(lines, [Stmt { kind: StmtKind::Result(_), .. }])
 }
 
-// A name of a shape, `total` of `(id, Order { total })`, with where it is and the steps to it from the whole.
-#[derive(Clone)]
-struct PartName {
-    at: Span,
-    steps: Vec<String>,
-    name: String,
-}
-
-type Parts = Vec<PartName>;
-
 // What names an item: its name, or the shape that names what it holds, with the names it gives. The whole is then under
 // the text of the shape, which no name of a program is.
 struct Binder {
     name: String,
     shape: Option<Box<ast::Shape>>,
-    parts: Parts,
+    parts: Vec<PartName>,
 }
 
-// The names a shape gives, in their order, each by the steps to it.
-fn parts_of(shape: &ast::Shape, steps: &mut Vec<String>, out: &mut Parts) {
-    let mut inside = |step: String, part: &ast::Shape| {
-        steps.push(step);
-        parts_of(part, steps, out);
-        steps.pop();
-    };
-    match &shape.kind {
-        ast::ShapeKind::Tuple(all) => all.iter().enumerate().for_each(|(n, part)| inside(n.to_string(), part)),
-        ast::ShapeKind::Record(_, fields) => fields.iter().for_each(|(field, part)| inside(field.clone(), part)),
-        ast::ShapeKind::Name(name) => {
-            out.push(PartName { at: shape.span.clone(), steps: steps.clone(), name: name.clone() });
-        }
-        _ => {}
-    }
-}
-
-// The names of a shape, of `(k, v) in body`, made in the body the places of the whole that they name.
+// The names of a shape, of `(k, v) in body`, made in the body the places of the whole that they name. No name made inside
+// hides one of them but that of a `let`, which `names.rs` sees to.
 fn unpack(e: &mut Expr, whole: &str, names: &[PartName]) -> Result<()> {
     if names.is_empty() {
         return Ok(());
     }
-    let part = |name: &str| names.iter().find(|one| one.name == name);
     match &mut e.kind {
         ExprKind::Name(name) => {
-            if let Some(part) = part(name) {
+            if let Some(part) = names.iter().find(|one| one.name == *name) {
                 e.kind = place_of(whole, &part.steps, &e.span);
             }
-            return Ok(());
+            Ok(())
         }
-        // A name bound again inside is what it is bound to there.
-        ExprKind::Fold { list, init, acc, item, body, .. } => {
-            unpack(list, whole, names)?;
-            unpack(init, whole, names)?;
-            return unpack(body, whole, &without(names, &[acc, item]));
-        }
-        ExprKind::Map { list, item, body, init, where_, .. } => {
-            unpack(list, whole, names)?;
-            let left = without(names, &[item]);
-            init.iter_mut().try_for_each(|e| unpack(e, whole, names))?;
-            return iter::once(body).chain(where_).try_for_each(|e| unpack(e, whole, &left));
-        }
-        ExprKind::Lambda(it) => {
-            let given: Vec<&String> = it.params.iter().map(|given| &given.name).collect();
-            let left = without(names, &given);
-            return unpack(&mut it.body, whole, &left);
-        }
-        ExprKind::Block(lines) => return unpack_lines(lines, whole, names.to_vec()),
-        ExprKind::Is { pattern, .. } => {
-            if let Some(name) = pattern.named().find(|name| part(name).is_some()) {
-                return fail_help(
-                    &e.span,
-                    format!("{name} is a part of {whole} here"),
-                    format!("is some(other), with a name that is not one of {whole}"),
-                );
-            }
-        }
-        _ => {}
+        ExprKind::Block(lines) => unpack_lines(lines, whole, names.to_vec()),
+        _ => children_mut(e).into_iter().try_for_each(|kid| unpack(kid, whole, names)),
     }
-    children_mut(e).into_iter().try_for_each(|kid| unpack(kid, whole, names))
 }
 
 // The same of the lines of a block: from the line that binds a name again, the name is what it is bound to there.
-fn unpack_lines(lines: &mut [Stmt], whole: &str, mut names: Parts) -> Result<()> {
+fn unpack_lines(lines: &mut [Stmt], whole: &str, mut names: Vec<PartName>) -> Result<()> {
     for line in lines {
         stmt_exprs_mut(line).into_iter().try_for_each(|e| unpack(e, whole, &names))?;
-        let mut inner = names.clone();
         match &line.kind {
-            StmtKind::Let { name, .. } | StmtKind::Var { name, .. } => names = without(&names, &[name]),
-            StmtKind::Each { item, .. } => inner = without(&names, &[item]),
+            StmtKind::Let { name, .. } | StmtKind::Var { name, .. } => names.retain(|one| one.name != *name),
             StmtKind::Assign { name, .. } if names.iter().any(|one| one.name == *name) => {
                 return fail_help(
                     &line.span,
@@ -424,14 +369,35 @@ fn unpack_lines(lines: &mut [Stmt], whole: &str, mut names: Parts) -> Result<()>
             _ => {}
         }
         for block in inner_blocks_mut(line) {
-            unpack_lines(block, whole, inner.clone())?;
+            unpack_lines(block, whole, names.clone())?;
         }
     }
     Ok(())
 }
 
-fn without(names: &[PartName], again: &[&String]) -> Parts {
-    names.iter().filter(|one| !again.contains(&&one.name)).cloned().collect()
+/// What a loop draws, where the names of the shape of its head are the places of the row that they name.
+///
+/// # Errors
+///
+/// What `unpack` says.
+pub fn unpack_drawn(head: &ForHead, drawn: &mut [Ui]) -> Result<()> {
+    head.shape.as_ref().map_or(Ok(()), |shape| unpack_nodes(drawn, &head.item, &shape.names()))
+}
+
+fn unpack_nodes(nodes: &mut [Ui], whole: &str, names: &[PartName]) -> Result<()> {
+    for node in nodes {
+        if let UiKind::For { head, .. } = &mut node.kind {
+            // `line in lines`, with `lines` a part of the row, walks a value, and not a flow of that name.
+            let root = head.flow.split('.').next();
+            if names.iter().any(|one| Some(one.name.as_str()) == root) {
+                head.flow.clear();
+                head.args.clear();
+            }
+        }
+        ui_exprs_mut(node).into_iter().try_for_each(|e| unpack(e, whole, names))?;
+        inner_uis_mut(node).into_iter().try_for_each(|inner| unpack_nodes(inner, whole, names))?;
+    }
+    Ok(())
 }
 
 // What a case asks of the value at a place, each a condition the ones after it may read the names of; `made` counts the
@@ -632,7 +598,7 @@ fn if_value(span: Span, cond: Expr, then: Vec<Stmt>, els: Vec<Stmt>) -> Result<E
 }
 
 // Each name of a shape, `(count, name) = pair`, bound to its place of the whole.
-fn lets(whole: &str, parts: Parts) -> Vec<Stmt> {
+fn lets(whole: &str, parts: Vec<PartName>) -> Vec<Stmt> {
     let line = |PartName { at, steps, name }| {
         let expr = plain(at.clone(), place_of(whole, &steps, &at));
         stmt(at, StmtKind::Let { name, shape: None, ty: None, expr })
@@ -2691,9 +2657,12 @@ impl Parser {
     }
 
     fn for_head(&mut self) -> Result<ForHead> {
-        let item = self.eat_id()?;
+        let Binder { name, shape, parts } = self.binder()?;
         self.eat_kw("in")?;
-        self.for_source(item)
+        let mut head = self.for_source(name)?;
+        head.shape = shape;
+        head.key.iter_mut().try_for_each(|key| unpack(key, &head.item, &parts))?;
+        Ok(head)
     }
 
     // What a `for` walks, after `in`, and its key: shared by a screen's `for` and a view's `s-for`. A name, `all`, a name
@@ -2714,8 +2683,8 @@ impl Parser {
             _ => (dotted(&walked), Vec::new()),
         };
         Ok(match flow.filter(|flow| flow.split('.').next() != Some("presence")) {
-            Some(flow) => ForHead { item, flow, args, source: Some(walked), key },
-            None => ForHead { item, flow: String::new(), args: Vec::new(), source: Some(walked), key },
+            Some(flow) => ForHead { item, shape: None, flow, args, source: Some(walked), key },
+            None => ForHead { item, shape: None, flow: String::new(), args: Vec::new(), source: Some(walked), key },
         })
     }
 
@@ -2813,8 +2782,7 @@ impl Parser {
             );
         }
         named_once(&shape, &mut HashSet::new())?;
-        let mut parts = Vec::new();
-        parts_of(&shape, &mut Vec::new(), &mut parts);
+        let parts = shape.names();
         Ok(Binder { name: show_shape(&shape), shape: Some(Box::new(shape)), parts })
     }
 
@@ -4423,7 +4391,7 @@ impl Parser {
         if self.is_sym("|") {
             return fail_help(&span, "a function is given one value or more", "|x| x + 1");
         }
-        let (mut params, mut named): (Vec<ast::LambdaParam>, Vec<(String, Parts)>) = (Vec::new(), Vec::new());
+        let (mut params, mut named): (Vec<ast::LambdaParam>, Vec<(String, Vec<PartName>)>) = (Vec::new(), Vec::new());
         loop {
             let at = self.peek().span.clone();
             let Binder { name, shape, parts } = self.binder()?;
@@ -4984,8 +4952,8 @@ impl Parser {
             }
             self.eat_kw("in")?;
             let mut body = Box::new(self.value_to_end()?);
-            unpack(&mut body, &carried.name, &without(&carried.parts, &[&each.name]))?;
-            unpack(&mut body, &each.name, &without(&each.parts, &[&carried.name]))?;
+            unpack(&mut body, &carried.name, &carried.parts)?;
+            unpack(&mut body, &each.name, &each.parts)?;
             self.eat_sym("}")?;
             let init = Box::new(args.pop().expect("two"));
             let list = Box::new(args.pop().expect("two"));

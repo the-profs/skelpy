@@ -2,8 +2,9 @@
 //! the pures of `Shape`, and each use of it gives a kind that has them. A use is held to what is asked once the whole
 //! program is read, as the kinds it gives may be said by a place that is read after it.
 
+use super::rows::Refused;
 use super::{Checker, holds_any, ordered};
-use crate::check::interfaces::{taking, without};
+use crate::check::interfaces::{head, implemented_name, taking, without};
 use crate::check::types::{Ask, Ty, TyKind, show};
 use crate::errors::Span;
 use crate::syntax::ast::{Expr, KindParam, SELF};
@@ -36,6 +37,8 @@ pub(super) struct Unknown<'a> {
 enum Lack {
     Unknown,
     Has { kind: Ty, ask: String },
+    // A row of a view, whose record has it by a pure that reads what the row has not, or is not read with one.
+    Row { pure: String, refused: Refused },
 }
 
 // What the kinds of the language that have one of its interfaces are.
@@ -131,7 +134,14 @@ impl<'a> Checker<'a> {
     pub(super) fn held_to(&mut self, of: &str, kinds: &[KindParam], with: &[Ty], span: &Span) {
         for (kind, with) in kinds.iter().zip(with) {
             for ask in &kind.asks {
-                let Some(Lack::Has { kind: lacks, ask: what }) = self.lack(with, &ask.name) else { continue };
+                let (lacks, what) = match self.lack(with, &ask.name) {
+                    Some(Lack::Has { kind, ask }) => (kind, ask),
+                    Some(Lack::Row { pure, refused }) => {
+                        self.refuse(&pure, refused, with, span);
+                        continue;
+                    }
+                    Some(Lack::Unknown) | None => continue,
+                };
                 let (given, wrong) = (show(with), show(&lacks));
                 let inside = if lacks == *with { String::new() } else { format!(", for {wrong} in it") };
                 let help = self.how(&lacks, &what, span);
@@ -206,8 +216,19 @@ impl<'a> Checker<'a> {
         if let TyKind::Taken(kind) = &t.kind {
             return if kind.asks.iter().any(|one| one.name == ask) { None } else { missing() };
         }
-        let Some(own) = prog.interfaces.of(ask, t) else { return missing() };
-        let mut held = own.kinds.iter().zip(t.holds());
+        // A row of a view has it as one of its record, when the pures of it read what the row has.
+        let record = self.behind(t);
+        let of = record.as_ref().unwrap_or(t);
+        let Some(own) = prog.interfaces.of(ask, of) else { return missing() };
+        if record.is_some() {
+            for pure in &prog.interfaces.get(ask)?.pures {
+                let pure = prog.pure(&implemented_name(ask, &pure.name, &head(of)?))?;
+                if let Err(refused) = self.asked_of_rows(pure, t) {
+                    return Some(Lack::Row { pure: pure.name.clone(), refused });
+                }
+            }
+        }
+        let mut held = own.kinds.iter().zip(of.holds());
         held.find_map(|(kind, of)| kind.asks.iter().find_map(|one| self.lack(of, &one.name)))
     }
 
@@ -232,10 +253,11 @@ impl<'a> Checker<'a> {
     // Whether a kind has an interface of the program that this place sees, whatever the kinds it holds have.
     fn has(&self, t: &Ty, interface: &str, at: &Span) -> bool {
         let all = &self.prog.interfaces;
-        match &t.kind {
-            TyKind::Taken(kind) => kind.asks.iter().any(|one| one.name == interface),
-            _ => all.of(interface, t).is_some() && all.seen(interface, at).is_some(),
+        if let TyKind::Taken(kind) = &t.kind {
+            return kind.asks.iter().any(|one| one.name == interface);
         }
+        let record = self.behind(t);
+        all.of(interface, record.as_ref().unwrap_or(t)).is_some() && all.seen(interface, at).is_some()
     }
 
     /// The methods that a kind has by the interfaces of the program, each once.

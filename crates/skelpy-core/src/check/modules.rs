@@ -3,13 +3,14 @@
 //! to the name of its declaration in the whole program: the module's path, a dot, and its name (`orders.place`), or the
 //! name alone for the program's entry file. The passes after this one see only those names (docs/design/modules.md).
 
+use super::fresh::{Declared, declare_again};
 use super::interfaces::{Seen, asked_name};
 use super::names::{article, check_names, declared_name};
 use super::steps::settle_steps;
 use super::types::{Ask, is_kind};
 use super::walk::{
     children_mut, each_stmt_mut, inner_blocks_mut, inner_uis_mut, line_shapes_mut, names_of, shapes_mut,
-    stmt_exprs_mut, ui_exprs_mut,
+    stmt_exprs_mut, ui_actions_mut, ui_exprs_mut,
 };
 use crate::errors::suggest::slip;
 use crate::errors::{CompileError, Replace, Result, Span};
@@ -295,10 +296,9 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
     // of the whole program, and a module that declares one of them inside does not mean it.
     let declares =
         |unit: &Unit| unit.items.iter().filter_map(|item| declared_name(&item.kind)).map(str::to_string).collect();
-    let taken: HashSet<String> = units.iter().find(|unit| unit.path.is_empty()).map(declares).unwrap_or_default();
+    let names: HashSet<String> = units.iter().find(|unit| unit.path.is_empty()).map(declares).unwrap_or_default();
     for unit in &mut units {
-        let taken = if unit.path.is_empty() { &HashSet::new() } else { &taken };
-        super::fresh::declare_again(&mut unit.items, taken);
+        declare_again(&mut unit.items, Declared { names: &names, in_module: !unit.path.is_empty() });
     }
     // A program that keeps organisations apart binds `tenant` in every file.
     let kept_apart =
@@ -1726,25 +1726,19 @@ impl Resolver<'_> {
                     head.source = None;
                     head.flow = self.reference(&head.flow.clone(), &span);
                 }
+                head.shape.iter_mut().for_each(|shape| self.shape(shape));
                 inside.insert(head.item.clone());
             }
-            UiKind::Component { name, args, .. } => {
-                *name = self.reference(&name.clone(), &span);
-                for arg in args {
-                    if let Some(action) = &mut arg.action {
-                        self.action(action);
-                    }
-                }
-            }
+            UiKind::Component { name, .. } => *name = self.reference(&name.clone(), &span),
             UiKind::El(el) => {
-                for on in &mut el.on {
-                    self.action(&mut on.action);
-                }
                 if let Some(scroll) = &mut el.scroll {
                     *scroll = self.reference(&scroll.clone(), &span);
                 }
             }
             _ => {}
+        }
+        for action in ui_actions_mut(node) {
+            self.action(action);
         }
         for e in ui_exprs_mut(node) {
             self.expr(e);

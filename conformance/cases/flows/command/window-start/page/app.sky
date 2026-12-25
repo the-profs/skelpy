@@ -1,0 +1,17 @@
+record Boss {
+  id: Id
+  name: Text
+  personal phone of id: Text
+}
+
+// Read by the start of a local alone, so a window receives what is worked out from it, sealed for any other person.
+export shared boss: Option[Boss] = none
+export shared seats = 12
+export shared limit = 5
+
+export pure left(asked: Int) -> Int { seats - asked }
+
+export effect lead(phone: Text) {
+  allow anyone
+  boss <- some(Boss { id: caller, name: "Anna", phone: phone })
+}

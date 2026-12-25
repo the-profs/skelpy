@@ -8,7 +8,7 @@ use super::types::{Ask, is_kind};
 use super::walk::{children, holds_lines, inner_blocks, inner_uis, stmt_exprs, ui_exprs};
 use crate::errors::{CompileError, Result, Span};
 use crate::syntax::ast::{
-    self, Expr, ExprKind, Implement, Item, ItemKind, KindParam, NO_NAME, Param, SELF, Stmt, StmtKind, Ui, UiKind,
+    self, Expr, ExprKind, Implement, Item, ItemKind, KindParam, NO_NAME, Param, SELF, Shape, Stmt, StmtKind, Ui, UiKind,
 };
 use crate::syntax::parser::item_kind;
 use crate::syntax::show::{is_held, written_name};
@@ -443,6 +443,16 @@ impl Scoped<'_, '_> {
         Ok(())
     }
 
+    // The names a shape gives. What reads one reads its place of the whole by now, so each is remembered as written
+    // alone: a `let` inside may take it again, as it may a local's.
+    fn parts(&mut self, shape: Option<&Shape>, what: &str) -> Result<()> {
+        for part in shape.map(Shape::names).unwrap_or_default() {
+            self.make(&part.name, &part.at, what, false, false)?;
+            self.scopes.last_mut().expect("a scope").written.insert(part.name, true);
+        }
+        Ok(())
+    }
+
     // A scope inside this one, for a block, for what `inside` reads there.
     fn inner<T>(&mut self, inside: impl FnOnce(&mut Scoped<'_, '_>) -> Result<T>) -> Result<T> {
         let mut scope = Scope::default();
@@ -540,22 +550,25 @@ impl Scoped<'_, '_> {
 
     fn expr(&mut self, e: &Expr) -> Result<()> {
         match &e.kind {
-            ExprKind::Fold { list, init, acc, item, body, .. } => {
+            ExprKind::Fold { list, init, acc, item, shapes, body } => {
                 self.expr(list)?;
                 self.expr(init)?;
                 self.inner(|inner| {
-                    inner.make(acc, &e.span, "fold variable", true, false)?;
-                    inner.make(item, &e.span, "fold variable", true, false)?;
+                    for (name, shape) in [acc, item].into_iter().zip(shapes) {
+                        inner.make(name, &e.span, "fold variable", true, false)?;
+                        inner.parts(shape.as_deref(), "fold variable")?;
+                    }
                     inner.expr(body)
                 })
             }
-            ExprKind::Map { list, init, item, body, .. } => {
+            ExprKind::Map { list, init, item, shape, body, .. } => {
                 self.expr(list)?;
                 if let Some(init) = init {
                     self.expr(init)?;
                 }
                 self.inner(|inner| {
                     inner.make(item, &e.span, "map variable", true, false)?;
+                    inner.parts(shape.as_deref(), "map variable")?;
                     inner.expr(body)
                 })
             }
@@ -563,6 +576,7 @@ impl Scoped<'_, '_> {
             ExprKind::Lambda(it) => self.inner(|inner| {
                 for param in &it.params {
                     inner.make(&param.name, &param.span, "function's variable", true, false)?;
+                    inner.parts(param.shape.as_deref(), "function's variable")?;
                 }
                 inner.expr(&it.body)
             }),
@@ -594,6 +608,7 @@ impl Scoped<'_, '_> {
                 // name a program writes there can be the row's.
                 self.inner(|row| {
                     row.make(&head.item, &node.span, "loop variable", true, false)?;
+                    row.parts(head.shape.as_deref(), "loop variable")?;
                     for e in ui_exprs(node) {
                         row.expr(e)?;
                     }

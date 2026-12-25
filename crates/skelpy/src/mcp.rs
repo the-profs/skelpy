@@ -799,7 +799,7 @@ impl McpServer {
                     some => js_string(some),
                 };
                 let lines = match str_of(args, "screen") {
-                    Some(screen) => why_reaches(&prog, screen, &wanted).map_err(Fault::Tool)?,
+                    Some(screen) => why_reaches(&prog, &file, screen, &wanted).map_err(Fault::Tool)?,
                     // A value of a running server is told from its history as it is now.
                     None => match ask_running(&self.running(&file), "why", std::slice::from_ref(&wanted))
                         .map_err(Fault::Tool)?

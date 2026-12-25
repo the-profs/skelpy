@@ -97,8 +97,8 @@ fn a_name_goes_where_a_shape_that_always_holds_does() {
         ("[order(3, Paid), order(4, Open)].filter(|Order { total }| total > 3).length()", "1"),
         ("let (n, all) = fold([5, 6], (0, 0)) { (n, all), x in (n + 1, all + x) }\n n * 100 + all", "211"),
         ("fold([(1, 2), (3, 4)], (0, 0)) { (a, b), (c, d) in (a + d, b + c) }.0", "6"),
-        // The name of a part again, inside, is what it is bound to there.
-        ("sum([(1, 2)]) { (a, b) in let a = a + b\n a + sum([10]) { b in b } }", "13"),
+        // The name of a part again, in a `let` inside, is what it is bound to there.
+        ("sum([(1, 2)]) { (a, b) in let a = a + b\n a + sum([10]) { c in b + c } }", "15"),
     ] {
         assert_eq!(gives(&format!("pure p() -> Int {{ {body} }}")), gives_, "{body}");
     }
@@ -152,6 +152,32 @@ fn a_mistake_of_a_shape_says_what_to_write() {
             "",
         ),
         ("fold([(1, 2)], (0, 0)) { (a, b), (a, c) in (a, b) } == (0, 0)", "a is named twice", ""),
+        // A part of a shape hides no more than a name given alone does.
+        (
+            "sum([(1, 2)]) { (a, b) in a + sum([10]) { b in b } } == 1",
+            "b is already made here, and a map variable of that name would hide it",
+            "use another name for the map variable",
+        ),
+        (
+            "[1].any(|n| [(1, 2)].any(|(n, _)| n == 1))",
+            "n is already made here, and a function's variable of that name would hide it",
+            "",
+        ),
+        (
+            "fold([(1, 2)], 0) { all, (o, _) in all + o } == 1",
+            "o is already made here, and a fold variable of that name would hide it",
+            "",
+        ),
+        (
+            "[(1, some(2))].any(|(a, b)| b is some(a))",
+            "a is already made here, and a held value of that name would hide it",
+            "",
+        ),
+        (
+            "sum([(1, 2)]) { (order, _) in order } == 1",
+            "order is already a pure, and a map variable of that name would hide it",
+            "",
+        ),
     ] {
         let wrong = mistake(&format!("pure p(o: Order) -> Bool {{ {body} }}"));
         assert_eq!((wrong.reason.as_str(), wrong.all.len().max(1)), (says, 1), "{body}");

@@ -827,7 +827,7 @@ effect restock(n: Int) {
 
 ## screen-reads-collection
 
-A window is never sent a collection: what it shows of the rows comes through a flow, which says the view each row is sent through and how many rows at most. A screen that reads `rows[id]`, `count(rows)`, or a pure that reads the collection does not compile, and neither does an `s-for` over one, `for over notes needs a flow`. An `s-for` walks a flow, or a list the window has already: a field of a row, `note.tags`, a `local`, or what a map or a set of the program gives, `prices.entries()`.
+A window is never sent a collection: what it shows of the rows comes through a flow, which says the view each row is sent through and how many rows at most. A screen that reads `rows[id]`, `count(rows)`, or a pure that reads the collection does not compile, and neither does an `s-for` over one, `for over notes needs a flow`, nor a test of a relation, `caller in project.members`, which reads the rows of its collection. An `s-for` walks a flow, or a list the window has already: a field of a row, `note.tags`, a `local`, or what a map or a set of the program gives, `prices.entries()`.
 
 ```skyview wrong
 <!-- app.sky -->
@@ -880,7 +880,7 @@ effect write(body: Text) {
 
 ## not-in-view
 
-A screen reads only the fields of the views of the flows it reads, and a flow filters and sorts only by what its view shows. A field that is not there was not sent to the window. The fix may be to add the field to the view, which sends it to everyone the view allows: that is a decision about who sees it, so the compiler does not make it.
+A screen reads only the fields of the views of the flows it reads, and so does what it gives their rows to: a pure, a function, a method of an interface, a component. The mistake names the pure that reads the field, however far inside. A flow filters and sorts only by what its view shows, and a message holds the fields it names and no others. A field that is not there was not sent. The fix may be to add the field to the view, which sends it to everyone the view allows: that is a decision about who sees it, so the compiler does not make it.
 
 ```sky wrong
 record Order {
@@ -916,6 +916,120 @@ view Card(Order) {
 shared orders: List[Order] = []
 
 flow recent(orders) as Card limit 10 sort total
+```
+
+A pure that takes an `Order` is read with a row of `Card` as long as it reads what `Card` shows. Two rows are the same when every field is, and `Order { ..order, total: 3 }` is an order whole, so `a == b` and a copy want all of them. A field shown only `to` its owner is an `Option` in a row of the view, and in an `Order` is there: a pure that reads it of such rows takes them by the view's name, `pure line(order: Card) -> Text`.
+
+## view-rows
+
+The name of a view is the kind of its rows, for what a window works out: a pure, a prop of a component, an `own` value. A row of it is what the window sees of a record now: it changes when the record does, goes when the record goes, and is part of it. So it is not kept, in a shared value, a field, a `local`, or a presence, and not sent, in what an effect or a screen takes. What is kept is which row it is, by its id, and the row is read where it is needed, by the effect whole, and by the window in its flow.
+
+```sky wrong
+record Order {
+  id: Id
+  total: Int
+}
+
+view Card(Order) {
+  allow anyone
+  id
+  total
+}
+
+shared orders: List[Order] = []
+
+effect settle(order: Card) {
+  allow anyone
+  orders[order.id].total <- 0
+}
+```
+
+```sky
+record Order {
+  id: Id
+  total: Int
+}
+
+view Card(Order) {
+  allow anyone
+  id
+  total
+}
+
+shared orders: List[Order] = []
+
+effect settle(id: Id) {
+  allow anyone
+  orders[id].total <- 0
+}
+```
+
+## window-start
+
+A screen's `local` and its `presence` start on the server, when the window comes to the screen: the arguments of a flow read them there, and an effect sets them. So one starts from what the server has by then and that window may read: a value written in the program, the arguments of the screen, `caller`, a shared value that is no collection, a pure of those, or a name kept before it. It does not start from the rows of a flow, which a window has once it is there, nor from what only the device knows, `offline`, `pending book`, `refusal book`, or a text of a translation.
+
+```skyview wrong
+<!-- app.sky -->
+record Seat {
+  id: Id
+  price: Money[eur]
+}
+
+view Offer(Seat) {
+  allow anyone
+  id
+  price
+}
+
+shared seats: List[Seat] = []
+
+export flow offers(seats) as Offer limit 50
+
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import app { offers }
+
+  local left = count(offers) { seat in true }
+</skelpy>
+
+<template>
+  <main>
+    <p>{left} seats</p>
+  </main>
+</template>
+```
+
+A `derived` value is worked out in the window, again whenever what it reads changes, and an `own` value starts there and is changed by the window alone.
+
+```skyview
+<!-- app.sky -->
+record Seat {
+  id: Id
+  price: Money[eur]
+}
+
+view Offer(Seat) {
+  allow anyone
+  id
+  price
+}
+
+shared seats: List[Seat] = []
+
+export flow offers(seats) as Offer limit 50
+
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import app { offers }
+
+  derived left = count(offers) { seat in true }
+</skelpy>
+
+<template>
+  <main>
+    <p>{left} seats</p>
+  </main>
+</template>
 ```
 
 ## two-rows

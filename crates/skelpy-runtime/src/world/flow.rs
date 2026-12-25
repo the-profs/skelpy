@@ -36,10 +36,6 @@ impl Env {
         self.vars.get(name).or_else(|| c.shared_at.get(name).map(|at| &self.shared[*at]))
     }
 
-    pub(crate) fn has(&self, c: &Compiled, name: &str) -> bool {
-        self.get(c, name).is_some()
-    }
-
     pub(crate) fn set(&mut self, name: &str, value: Value) {
         self.vars.insert(name.into(), value);
     }
@@ -198,12 +194,24 @@ pub(crate) struct TotalCode {
     pub(crate) reads: Vec<String>,
 }
 
-/// A screen, as windows read it: each name it keeps and its start, over the window's names, the rows it draws,
-/// and its totals.
+/// A name a screen keeps for its window, a `local` or a `presence`, and its start, over the window's names.
+#[derive(Debug)]
+pub(crate) struct Start {
+    pub(crate) name: Arc<str>,
+    pub(crate) func: usize,
+    /// Whether its start reads something, so it may be another at another time.
+    pub(crate) reads: bool,
+    /// Whether it is a presence the windows on every place of the screen read, `across`.
+    pub(crate) across: bool,
+}
+
+/// A screen, as windows read it: each name it keeps, the rows it draws, and its totals.
 #[derive(Debug, Default)]
 pub(crate) struct ScreenWindow {
-    pub(crate) locals: Vec<(Arc<str>, usize)>,
-    pub(crate) presence: Vec<(Arc<str>, usize, bool)>,
+    pub(crate) locals: Vec<Start>,
+    pub(crate) presence: Vec<Start>,
+    /// The places of the shared values that the starts of what it keeps read.
+    pub(crate) starts_read: Vec<usize>,
     /// What it reads of `presence`, `count` or the name of one, or nothing when it reads it whole.
     pub(crate) presence_read: Option<BTreeSet<String>>,
     /// Each draw after those whose rows its arguments read.
@@ -427,16 +435,19 @@ fn draw_code(
 
 fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &[FlowCode]) -> ScreenWindow {
     let mut out = ScreenWindow::default();
-    for stmt in &screen.locals {
-        if let ast::StmtKind::Local { name, expr, .. } = &stmt.kind {
-            out.locals.push((name.as_str().into(), code.add(expr, &[])));
-        }
+    for stmt in screen.locals.iter().chain(&screen.presence) {
+        let (into, name, expr, across) = match &stmt.kind {
+            ast::StmtKind::Local { name, expr, .. } => (&mut out.locals, name, expr, false),
+            ast::StmtKind::Presence { name, expr, across, .. } => (&mut out.presence, name, expr, *across),
+            _ => continue,
+        };
+        let reads = !free_names(expr, &BTreeSet::new()).is_empty() || !read_by_pures(prog, expr).is_empty();
+        into.push(Start { name: name.as_str().into(), func: code.add(expr, &[]), reads, across });
     }
-    for stmt in &screen.presence {
-        if let ast::StmtKind::Presence { name, expr, across, .. } = &stmt.kind {
-            out.presence.push((name.as_str().into(), code.add(expr, &[]), *across));
-        }
-    }
+    let read = prog.starts.get(&screen.name);
+    let places =
+        prog.shared.keys().enumerate().filter(|(_, name)| read.is_some_and(|read| read.iter().any(|one| one == name)));
+    out.starts_read = places.map(|(at, _)| at).collect();
     out.presence_read = presence_read(screen);
     let reads = prog.reads.get(&screen.name);
     let drawn = Draws::of(&screen.ui).list;

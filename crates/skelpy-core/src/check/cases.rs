@@ -72,10 +72,11 @@ impl Built {
 }
 
 // The fields the cases say of each record, so every row has a place for each.
-fn fields_said(shape: &Shape, out: &mut Vec<(String, Vec<String>)>) {
+fn fields_said(prog: &Program, shape: &Shape, out: &mut Vec<(String, Vec<String>)>) {
     if let ShapeKind::Record(name, fields) = &shape.kind {
+        let name = record_named(prog, name);
         let at = out.iter().position(|(known, _)| known == name).unwrap_or_else(|| {
-            out.push((name.clone(), Vec::new()));
+            out.push((name.to_string(), Vec::new()));
             out.len() - 1
         });
         for (field, _) in fields {
@@ -85,8 +86,13 @@ fn fields_said(shape: &Shape, out: &mut Vec<(String, Vec<String>)>) {
         }
     }
     for part in shape.parts() {
-        fields_said(part, out);
+        fields_said(prog, part, out);
     }
+}
+
+// The record that a shape is of: a row of a view may be said by the name of the view and by that of its record.
+fn record_named<'p>(prog: &'p Program, name: &'p str) -> &'p str {
+    prog.record_behind(name).map_or(name, |record| &record.name)
 }
 
 fn takes(prog: &Program, shape: &Shape, said: &[(String, Vec<String>)]) -> Takes {
@@ -111,12 +117,13 @@ fn takes(prog: &Program, shape: &Shape, said: &[(String, Vec<String>)]) -> Takes
         ShapeKind::Tuple(all) => built(Built::Tuple(all.len()), all.iter().map(of).collect()),
         ShapeKind::Either(all) => Takes::Either(all.iter().map(of).collect()),
         ShapeKind::Record(name, fields) => {
+            let name = record_named(prog, name);
             let all = said.iter().find(|(known, _)| known == name).map(|(_, all)| all.clone()).unwrap_or_default();
             let parts = all
                 .iter()
                 .map(|field| fields.iter().find(|(name, _)| name == field).map_or(Takes::Any, |(_, shape)| of(shape)))
                 .collect();
-            built(Built::Record(name.clone(), all), parts)
+            built(Built::Record(name.to_string(), all), parts)
         }
     }
 }
@@ -257,8 +264,10 @@ fn shown(takes: &Takes) -> String {
 
 /// What the kinds of a program are made of, as the checker reads them.
 pub(super) trait Kinds {
-    /// The kind of a field of a record; when it has no such field, the one that may be meant, as a help.
-    fn field(&mut self, of: &Named, name: &str) -> Result<Ty, Option<String>>;
+    /// Whether a shape of this name is one of a row of a record or of a view.
+    fn is_of(&self, of: &Named, name: &str) -> bool;
+    /// The kind of a field of a record, named at a place; when it has no such field, the one that may be meant, as a help.
+    fn field(&mut self, of: &Named, name: &str, at: &Span) -> Result<Ty, Option<String>>;
     /// The kinds a tag holds, in the use of its enum that `of` is when it is known; none when no enum has it.
     fn held(&mut self, tag: &str, of: Option<&Named>) -> Option<Vec<Ty>>;
 }
@@ -328,8 +337,8 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, kinds: &mut dyn Kinds) -> Option<Wro
             }
             all.iter().zip(places).find_map(|(one, kind)| unfit(one, kind, kinds))
         }
-        (ShapeKind::Record(name, fields), TyKind::Rec(rec)) if *name == rec.name => {
-            fields.iter().find_map(|(said, one)| match kinds.field(rec, said) {
+        (ShapeKind::Record(name, fields), TyKind::Rec(rec)) if kinds.is_of(rec, name) => {
+            fields.iter().find_map(|(said, one)| match kinds.field(rec, said, &one.span) {
                 Ok(kind) => unfit(one, &kind, kinds),
                 Err(help) => Some((Some(one.span.clone()), format!("{name} has no field {said}"), help)),
             })
@@ -351,7 +360,7 @@ fn no_tag<'a>(prog: &Program, shape: &'a Shape) -> Option<(&'a Span, &'a str)> {
 pub(super) fn wrong_cases(prog: &Program, of: &Ty, cases: &[Case]) -> Vec<Wrong> {
     let mut said = Vec::new();
     for case in cases {
-        fields_said(&case.shape, &mut said);
+        fields_said(prog, &case.shape, &mut said);
     }
     let mut table = Table { prog, steps: STEPS };
     let mut rows: Vec<Vec<Takes>> = Vec::new();

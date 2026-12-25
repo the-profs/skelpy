@@ -1,59 +1,34 @@
 //! What a pure reads: every shared name it reads, itself or through the pures it calls, which an effect that calls it
-//! reads too, and whether it reads what only the server holds.
+//! reads too.
 
 use super::expr::reject_id_new;
 use super::personal::personal_of;
 use super::program::Program;
 use super::walk::{children, idents, walk_expr};
-use crate::errors::{CompileError, Found, Result};
+use crate::errors::{Found, fail};
 use crate::syntax::ast::{Expr, ExprKind, ItemKind, Pure, StmtKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// Checks each pure, and says which read what only the server holds: a field of a record that a view of it does not
-/// show, themselves or through a pure they call.
-///
-/// # Errors
-///
-/// `Id.new` in one, or a presence it reads.
-pub fn check_pures(prog: &mut Program) -> Result<()> {
+/// Checks that no pure makes an `Id` or reads a presence, which only an effect and a screen do.
+pub fn check_pures(prog: &Program, found: &mut Found) {
     let presences: HashSet<&str> = (prog.items.iter())
         .filter_map(|item| if let ItemKind::Screen(screen) = &item.kind { Some(&screen.presence) } else { None })
         .flatten()
         .filter_map(|stmt| if let StmtKind::Presence { name, .. } = &stmt.kind { Some(name.as_str()) } else { None })
         .collect();
-    let mut hidden: HashSet<&str> = HashSet::new();
-    for view in prog.views.keys() {
-        let view = prog.view(view).expect("a view");
-        let Some(record) = prog.record(&view.of.name) else { continue };
-        let unshown = record.fields.iter().filter(|field| !view.fields.contains(&field.name));
-        hidden.extend(unshown.map(|field| field.name.as_str()));
-    }
-    let mut found = Found::default();
-    let mut server: HashSet<String> = HashSet::new();
-    for round in rounds(prog) {
-        let mut reads = false;
-        for name in round {
-            let pure = prog.pure(name).expect("a pure");
-            let mut whole = Ok(());
-            reads |= calls(prog, pure).any(|called| server.contains(called));
-            walk_expr(&pure.body, &mut |e| {
-                if whole.is_ok() {
-                    whole = reject_id_new(e);
-                }
-                reads |= matches!(&e.kind, ExprKind::Field { name, .. } if hidden.contains(name.as_str()));
-            });
-            if whole.is_ok() && idents(&pure.body).iter().any(|ident| presences.contains(ident.as_str())) {
-                let at = &prog.items[*prog.pures.get(name).expect("a pure")].span;
-                whole = Err(CompileError::new(at.clone(), "a pure cannot read presence"));
+    for (name, at) in prog.pures.iter() {
+        let pure = prog.pure(name).expect("a pure");
+        let mut whole = Ok(());
+        walk_expr(&pure.body, &mut |e| {
+            if whole.is_ok() {
+                whole = reject_id_new(e);
             }
-            found.attempt(whole);
+        });
+        if whole.is_ok() && idents(&pure.body).iter().any(|ident| presences.contains(ident.as_str())) {
+            whole = fail(&prog.items[*at].span, "a pure cannot read presence");
         }
-        if reads {
-            server.extend(round.iter().cloned());
-        }
+        found.attempt(whole);
     }
-    prog.server_pures = server;
-    found.settle()
 }
 
 /// Every shared name a pure reads, itself or through the pures it calls: an effect that calls the pure reads them too, so

@@ -559,9 +559,9 @@ impl<'a> MadeFrom<'a> {
 // The personal fields a value of a kind holds whole: a row sent is all of its person's fields, and those of the
 // records inside it.
 fn carried(prog: &Program, ty: &Ty) -> Vec<String> {
-    let records = prog.reached_by(ty).into_iter().filter_map(|name| prog.record(name));
-    let personal = records.flat_map(|record| {
-        let fields = record.fields.iter().filter(|field| field.personal.is_some());
+    let kinds = prog.reached_by(ty).into_iter().filter_map(|name| Some((name, prog.record_behind(name)?)));
+    let personal = kinds.flat_map(|(name, record)| {
+        let fields = prog.fields_of(name).filter(|field| field.personal.is_some());
         fields.map(|field| format!("{}.{}", record.name, field.name))
     });
     personal.collect()

@@ -10,7 +10,7 @@ stdout = "Effects\n- post(title: Text, note: Text)\n  allowed when: anyone\n  ru
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Board, at /, open to anyone\n\nReads\n- all_posts: rows of posts through view PostRow: id, title, note (personal data of author, to that person only); open to anyone; every row, at most 20, kept current\n\nCalls\n- nothing\n"
+stdout = "Screen Board, at /, open to anyone\n\nReads\n- all_posts: rows of posts through view PostRow: id, title, note (to the person author names only); open to anyone; every row, at most 20, kept current\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

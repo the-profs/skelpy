@@ -10,7 +10,7 @@ stdout = "Effects\n- place()\n  allowed when: anyone\n  run by: a window or skel
 
 [[step]]
 run = ["surface","register.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- rows: rows of orders through view Register: id, total; open to anyone; every row, at most 1, kept current\n\nCalls\n- nothing\n\nOpens\n- Detail\n\nScreen Detail, at /Detail, open to anyone\n\nReads\n- search: in the window, of kind Text, which the server receives only as what a call is given\n\nCalls\n- nothing\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- rows: rows of orders through view Register: id, total; open to anyone; every row, at most 1, kept current\n\nCalls\n- nothing\n\nOpens\n- Detail\n\nScreen Detail, at /Detail, open to anyone\n\nReads\n- search: in the window, of kind Text, which the server holds while the window is open, and no other window receives\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","register.sky"]
