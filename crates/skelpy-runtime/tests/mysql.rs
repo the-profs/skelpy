@@ -9,9 +9,9 @@ mod numbers;
 use numbers::{number, number_read};
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
-use skelpy_runtime::outside::Written;
 use skelpy_runtime::outside::mysql::Mysql;
 use skelpy_runtime::outside::rows::Cell;
+use skelpy_runtime::outside::{Again, Fault, Written};
 
 #[test]
 fn rows_of_every_kind_come_back_and_a_write_runs_once_by_its_key() {
@@ -47,8 +47,11 @@ fn rows_of_every_kind_come_back_and_a_write_runs_once_by_its_key() {
     let long =
         [Value::Id([2; 16]), Value::text("a name far too long"), Value::Int(1), Value::Int(1), Value::Bool(false)];
     let refused = db.exec(&insert, &long, &format!("rust-{suffix}-long"), "c");
-    assert!(matches!(&refused, Err((message, false)) if message.ends_with("(1406)")), "{refused:?}");
-    assert_eq!(db.exec(&insert, &long, &format!("rust-{suffix}-long"), "c").map_err(|(_, retry)| retry), Err(false));
+    assert!(matches!(&refused, Err(Fault { why, again: Again::Fails }) if why.ends_with("(1406)")), "{refused:?}");
+    assert_eq!(
+        db.exec(&insert, &long, &format!("rust-{suffix}-long"), "c").map_err(|fault| fault.again),
+        Err(Again::Fails)
+    );
     // More rows than a query gives: one more than the limit comes back, so the query is known to give too many.
     let more = db.read(
         "with recursive n (i) as (select 1 union all select i + 1 from n where i < 999) select a.i from n as a cross join n as b",
@@ -133,7 +136,7 @@ fn a_number_of_each_kind_is_kept_by_the_column_it_is_written_to() {
     }
     let past = [number("u128", "18446744073709551616")];
     let refused = db.exec(&format!("update {table} set big = $1"), &past, &format!("{table}-past"), "h");
-    assert!(matches!(&refused, Err((why, false)) if why.ends_with("(1264)")), "{refused:?}");
+    assert!(matches!(&refused, Err(Fault { why, again: Again::Fails }) if why.ends_with("(1264)")), "{refused:?}");
     assert_eq!(db.exec(&format!("drop table {table}"), &[], &format!("{table}-drop"), "h"), Ok(Written::Done));
 }
 

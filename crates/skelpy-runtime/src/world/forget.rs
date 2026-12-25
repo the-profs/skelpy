@@ -336,13 +336,7 @@ impl World {
                 }
             }
         }
-        for job in self.st.pending.iter_mut() {
-            for arg in &mut job.args {
-                if holds_personal(arg) {
-                    *arg = walk(arg);
-                }
-            }
-        }
+        self.st.pending.change_args(&mut |arg| holds_personal(arg).then(|| walk(arg)));
         self.st.forget_done.insert(key.clone());
         self.st.marks.remove(&key);
         if let Some(base) = &mut self.base {

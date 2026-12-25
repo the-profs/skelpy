@@ -24,4 +24,4 @@ stdout = "rs: spread by row; nothing keeps it whole, so each row is placed by it
 run = ["test","app.sky"]
 exit = 1
 stdout = "1 test in 1 program, 1 failed\n"
-stderr = "app.sky: t: expected rs[caller].n == 1: rs[caller] is not there\n"
+stderr = "error: \"t\": expected rs[caller].n == 1: rs[caller] is not there\n --> app.sky:7:3\n  |\n7 |   expect rs[caller].n == 1\n  |   ^^^^^^\n"

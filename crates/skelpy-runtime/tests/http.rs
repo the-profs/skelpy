@@ -12,7 +12,7 @@ use service::{Answer, Request, service};
 use skelpy_core::syntax::ast::{Secret, Source};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::outside::http::{Client, path_of};
-use skelpy_runtime::outside::{Asked, Outside};
+use skelpy_runtime::outside::{Again, Asked, Fault, Outside};
 use std::sync::{Arc, Mutex};
 
 /// A server that gives each request the next of its answers, a status and a body, and none after the last.
@@ -45,6 +45,7 @@ fn secret(source: Source, address: &str) -> Secret {
         keeps_nothing: true,
         forget_path: None,
         waits: None,
+        once_by: None,
         was: None,
     }
 }
@@ -74,20 +75,18 @@ fn a_model_that_refuses_says_only_its_status_and_is_not_asked_again() {
     let server = serve(vec![(401, r#"{"error":"the prompt was: secret"}"#.into())]);
     let model = Client::new(&secret(Source::Model, &server.address), "key").unwrap();
     let failed = model.answer(&Asked::Ask("secret".into())).unwrap_err();
-    assert_eq!(failed.message, "the model answered 401");
-    assert!(failed.answered && !failed.retry);
+    assert_eq!(failed, Fault::for_good("the model answered 401"));
     assert_eq!(server.sent.lock().unwrap().len(), 1);
 }
 
 #[test]
-fn a_path_read_is_asked_again_when_the_service_was_busy_and_a_post_is_not() {
+fn a_path_read_is_asked_again_when_the_service_was_busy_and_a_post_it_may_have_done_is_not() {
     let server = serve(vec![(503, String::new()), (429, String::new()), (200, "fine".into()), (503, String::new())]);
     let crm = Client::new(&secret(Source::Http, &server.address), "token").unwrap();
     assert_eq!(crm.answer(&Asked::Get("/status".into())).unwrap(), "fine");
     assert_eq!(server.sent.lock().unwrap().len(), 3);
-    let failed = crm.answer(&Asked::Post("/tickets".into(), Json::Object(Vec::new()))).unwrap_err();
-    assert_eq!(failed.message, "the service answered 503");
-    assert!(failed.retry);
+    let failed = crm.answer(&Asked::Post("/tickets".into(), Json::Object(Vec::new()), String::new())).unwrap_err();
+    assert_eq!(failed, Fault { why: "the service answered 503".into(), again: Again::Repeats });
     let sent = server.sent.lock().unwrap();
     assert_eq!(sent.len(), 4);
     assert_eq!((sent[3].method.as_str(), sent[3].body.as_slice()), ("POST", b"{}".as_slice()));
@@ -95,12 +94,33 @@ fn a_path_read_is_asked_again_when_the_service_was_busy_and_a_post_is_not() {
 }
 
 #[test]
+fn a_post_the_service_did_not_take_may_be_sent_later() {
+    let server = serve(vec![(429, String::new()), (422, String::new())]);
+    let crm = Client::new(&secret(Source::Http, &server.address), "token").unwrap();
+    let post = Asked::Post("/tickets".into(), Json::Int(1), String::new());
+    assert_eq!(crm.answer(&post).unwrap_err(), Fault::for_now("the service answered 429"));
+    assert_eq!(crm.answer(&post).unwrap_err(), Fault::for_good("the service answered 422"));
+    assert_eq!(server.sent.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_post_a_service_knows_by_its_key_is_sent_again_with_it() {
+    let server = serve(vec![(503, String::new()), (200, "taken".into())]);
+    let secret = Secret { once_by: Some("Idempotency-Key".into()), ..secret(Source::Http, &server.address) };
+    let crm = Client::new(&secret, "token").unwrap();
+    let post = Asked::Post("/charges".into(), Json::Int(5), "k1".into());
+    assert_eq!(crm.answer(&post).unwrap(), "taken");
+    let sent = server.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().all(|request| request.header("idempotency-key") == Some("k1")));
+}
+
+#[test]
 fn a_redirect_is_not_followed_and_fails_the_call_with_its_status() {
     let server = serve(vec![(302, String::new())]);
     let crm = Client::new(&secret(Source::Http, &server.address), "token").unwrap();
     let failed = crm.answer(&Asked::Get("/status".into())).unwrap_err();
-    assert_eq!(failed.message, "the service answered 302");
-    assert!(!failed.retry);
+    assert_eq!(failed, Fault::for_good("the service answered 302"));
     assert_eq!(server.sent.lock().unwrap().len(), 1);
 }
 
@@ -120,7 +140,7 @@ fn an_answer_over_the_bound_fails_the_call() {
     assert_eq!(most, 1 << 20);
     let server = serve(vec![(200, "x".repeat(most + 1)), (200, "x".repeat(most))]);
     let crm = Client::new(&secret(Source::Http, &server.address), "token").unwrap();
-    assert_eq!(crm.answer(&Asked::Get("/big".into())).unwrap_err().message, format!("the answer is over {most} bytes"));
+    assert_eq!(crm.answer(&Asked::Get("/big".into())).unwrap_err().why, format!("the answer is over {most} bytes"));
     assert_eq!(crm.answer(&Asked::Get("/big".into())).unwrap().len(), most);
 }
 
@@ -129,15 +149,17 @@ fn a_system_that_cannot_be_reached_is_asked_again_and_then_fails() {
     let address = format!("http://127.0.0.1:{}", port::free_port());
     let crm = Client::new(&secret(Source::Http, &address), "token").unwrap();
     let failed = crm.answer(&Asked::Delete("/people/7".into())).unwrap_err();
-    assert!(!failed.answered && failed.retry && failed.again());
+    assert_eq!(failed.again, Again::Helps);
+    // Nothing was sent, so a post may be sent later too.
+    let failed = crm.answer(&Asked::Post("/tickets".into(), Json::Int(1), String::new())).unwrap_err();
+    assert_eq!(failed.again, Again::Helps);
 }
 
 #[test]
 fn a_key_that_is_not_set_is_said() {
     let Err(failed) = Client::new(&secret(Source::Http, "https://crm.example.com"), "") else { panic!() };
-    assert_eq!(failed.message, "CRM_TOKEN is not set, so https://crm.example.com is not asked");
     // A forget asks it again, since the key may be set when the server starts again.
-    assert!(failed.again());
+    assert_eq!(failed, Fault::for_now("CRM_TOKEN is not set, so https://crm.example.com is not asked"));
 }
 
 #[test]
@@ -159,7 +181,7 @@ fn a_path_stays_under_the_service_address() {
 fn the_world_asks_a_stand_in_at_memory_and_a_client_elsewhere() {
     let mut outside = Outside::default();
     let stand_in = secret(Source::Http, "memory://crm");
-    outside.answer(&stand_in, "", &Asked::Post("/a".into(), Json::Int(1))).unwrap();
+    outside.answer(&stand_in, "", &Asked::Post("/a".into(), Json::Int(1), String::new())).unwrap();
     assert_eq!(outside.answer(&stand_in, "", &Asked::Get("/a".into())).unwrap(), "1");
     let server = serve(vec![(200, "first".into()), (200, "second".into())]);
     let mut real = secret(Source::Http, &server.address);

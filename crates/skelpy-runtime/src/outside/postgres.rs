@@ -4,10 +4,10 @@
 //! In both, a statement that runs longer than its time is stopped by the database. Each value is sent as text, of the
 //! kind the database finds for its place, and each column comes back as text, read by its kind.
 
-use super::Written;
 use super::rows::Cell;
 use super::tls::{Mode, NOT_OFFERED, Stream, Tls, seal};
 use super::wire::{Address, Reader, dial};
+use super::{Fault, Written};
 use skelpy_core::text::own_name;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
@@ -68,17 +68,17 @@ impl Failure {
         self.gone() || matches!(self, Failure::Late(_))
     }
 
-    // A write that failed: said with its SQLSTATE, and whether the same write may succeed later. The connection (08), a
+    // A statement that failed: said with its SQLSTATE, and whether the same statement may succeed later. The connection (08), a
     // transaction that lost a race or a deadlock (40), resources (53), the server stopping or a statement stopped for
     // its time (57), the system (58), and a server that reads only, as a replica is until it is promoted (25006).
-    fn of_write(&self) -> (String, bool) {
+    pub(super) fn fault(&self) -> Fault {
         match self {
             Failure::Server { message, code } => {
                 let retry =
                     ["08", "40", "53", "57", "58"].iter().any(|class| code.starts_with(class)) || code == "25006";
-                (format!("{message} ({code})"), retry)
+                Fault::of(format!("{message} ({code})"), retry)
             }
-            Failure::Link(message) | Failure::Late(message) => (message.clone(), true),
+            Failure::Link(message) | Failure::Late(message) => Fault::for_now(message.clone()),
         }
     }
 }
@@ -137,15 +137,15 @@ impl Postgres {
     ///
     /// # Errors
     /// Why the write failed, and whether trying it again may help.
-    pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, (String, bool)> {
-        let params = params(values).map_err(|why| (why, false))?;
+    pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, Fault> {
+        let params = params(values).map_err(Fault::for_good)?;
         // As a read is, on a connection that was idle: the key holds the write to once, had the first one done it.
         let idle = self.writer.is_some();
         match self.exec_once(sql, &params, key, hash) {
             Err(failure) if idle && failure.gone() => self.exec_once(sql, &params, key, hash),
             ran => ran,
         }
-        .map_err(|failure| failure.of_write())
+        .map_err(|failure| failure.fault())
     }
 
     fn exec_once(&mut self, sql: &str, params: &[Option<String>], key: &str, hash: &str) -> Result<Written, Failure> {

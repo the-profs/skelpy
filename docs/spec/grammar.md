@@ -208,11 +208,12 @@ secret_source = "env" "(" plain ")"
   | ("postgres" | "mysql") "(" environment ")"
   | "sqlite" "(" (file_path | environment) ")"
   | "model" "(" plain ("," plain "," environment | "," environment)? ")" (~ "keeps" "nothing")? (~ "waits" duration)?
-  | "http" "(" plain ("," environment)? ")" (~ "keeps" "nothing" | ~ "forget" forget_path)? (~ "waits" duration)?
+  | "http" "(" plain ("," environment)? ")" (~ "keeps" "nothing" | ~ "forget" forget_path)? (~ "waits" duration)? (~ "once" "by" header)?
 environment = "env" "(" plain ")"
 memory_address := "\"memory://" (text_char | escape)* "\""
 file_path := "\"" (text_char | escape)+ "\""
 forget_path := "\"/" path_char* "{" inline_space? "id" inline_space? "}" path_char* "\""
+header := "\"" [A-Za-z0-9_-]+ "\""
 path_char := [^"\\{}?#]
 gate = "gate" name "secret" name "key" name ":" type ("keep" duration)? was? "{" (name parameters)* "}"
 ```
@@ -241,6 +242,7 @@ keyword_statement = "allow" value
   | "session" name
   | "close" "session" name
   | "database" ~ qname ("from" plain | plain)
+  | answered
   | tell
   | "expect" ("failure" qname | "reject" plain | value)
 item_name = name | "(" name ("," name)+ ")"
@@ -249,6 +251,8 @@ for_statement = "for" item_name "in" condition "limit" int statements
 named_statement(n, s) = path(n) "<-" value | n "=" value
   | starting(text, record(text), bare_aggregate(text), n, s) | acting(n)
 acting(n) = n ("." name)* ~ arguments(text) "as" name ("in" postfix(text, record(text), bare_aggregate(text)))?
+answered = name ("." name)+ ~ "(" (asked_with ("," asked_with)*)? ")" ~ "->" ("nothing" | "status" ~ int | value)
+asked_with = "_" | value
 after = "after" (duration | "(" value ")") qname arguments(text) ("in" postfix(text, record(text), bare_aggregate(text)))?
   ("key" starting(text, record(text), bare_aggregate(text), statement_name, text))?
   ("then" qname arguments(text))?
@@ -572,6 +576,7 @@ refused, with the mistake that says which.
 | `two-minuses` | A line does not end with `--`: what the second turns the sign of is on its line |
 | `depth` | An expression, or a block, is nested at most 200 deep |
 | `address` | The address of a model or a service is one of HTTPS, or of HTTP on this machine, with no password, no `?`, and no `#`, and a model is named; or it is `memory://` and the secret's name, and a model is not named |
+| `header` | The header a service knows a post by, `once by "Idempotency-Key"`, is a name of HTTP, and none that Skelpy writes itself |
 | `character` | A character HTML writes by its number, `&#...;`, is a character |
 | `link` | An address of an attribute, `href` or `src`, is of the web, `mailto:`, or a path, and an animation of SVG does not set one |
 | `setup-end` | The setup of a view holds no `</skelpy>` before its end |

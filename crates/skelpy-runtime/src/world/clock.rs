@@ -2,19 +2,25 @@
 //! falls due as it moves runs, each as one event of the clock: a job of `after`, a job of `every`, and the clearing of
 //! a person's values the program keeps for a time.
 
+use super::call::{Asked, Origin, Rewritten};
 use super::compile::Compiled;
 use super::scope::Mode;
 use super::{Outcome, Thrown, World};
-use crate::world::call::Rewritten;
 use skelpy_core::log::event::{Event, PendingJob, logged_write, ran_mark, record};
+use skelpy_core::log::jobs::JobId;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
-use skelpy_core::value::personal::clear_ended;
+use skelpy_core::value::personal::{clear_ended, redact};
 use skelpy_core::value::{Rec, Value};
 use skelpy_core::zones::{Zone, next_at};
 use std::sync::Arc;
 
-/// The longest a job that could not run waits before it is tried again.
+/// The longest what could not run waits before it is tried again.
 const RETRY_MAX: i64 = 3_600_000;
+
+/// How long what could not run this many times waits before it is tried again: each time twice as long.
+pub(crate) fn wait_after(tries: u32) -> i64 {
+    (1000_i64 << tries.min(32)).min(RETRY_MAX)
+}
 
 /// A job of `every`: its place among the program's, what it is known by in the log, and when it is next due. A job is
 /// known by its effect and its period, or its time of day and its zone, and by its place among the jobs that share them.
@@ -27,6 +33,35 @@ pub(crate) struct EveryJob {
     // Whether the log says when it last ran, or when a server first had it: one it says neither of is placed when the
     // clock starts.
     pub(crate) placed: bool,
+    // The run that could not be made when it was due, tried again before the next: when, none while its call waits, for
+    // which time it was due, and how many times it was tried.
+    again: Option<Again>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Again {
+    at: Option<i64>,
+    due: i64,
+    tries: u32,
+}
+
+/// One run of a job of `every`: the job, by its key, the time it was due, and what its effect is given.
+#[derive(Clone, Debug)]
+pub(crate) struct EveryRun {
+    pub(crate) key: String,
+    pub(crate) due: i64,
+    args: Vec<Value>,
+}
+
+impl EveryRun {
+    /// What it was given with nothing of these people in it.
+    pub(crate) fn redact(&mut self, people: &[Value]) {
+        for person in people {
+            for arg in &mut self.args {
+                *arg = redact(std::mem::take(arg), person);
+            }
+        }
+    }
 }
 
 /// When a job of `every` is next due after a time: a period later, or the next time of day in its zone.
@@ -57,7 +92,14 @@ pub(crate) fn jobs(c: &Compiled, time: i64) -> Vec<EveryJob> {
                 1
             };
             let key = if count == 1 { base } else { format!("{base} #{count}") };
-            EveryJob { at_job, at: next_every(c, at_job, time), key, daily: job.daily.is_some(), placed: false }
+            EveryJob {
+                at_job,
+                at: next_every(c, at_job, time),
+                key,
+                daily: job.daily.is_some(),
+                placed: false,
+                again: None,
+            }
         })
         .collect()
 }
@@ -98,6 +140,11 @@ impl EveryJob {
     /// The same job, next due after a time nothing in the log says of it.
     pub(crate) fn after(self, c: &Compiled, time: i64) -> EveryJob {
         EveryJob { at: next_every(c, self.at_job, time), placed: false, ..self }
+    }
+
+    /// Due when the same job of the program before was.
+    pub(crate) fn goes_on_from(&mut self, before: &EveryJob) {
+        (self.at, self.again) = (before.at, before.again);
     }
 
     /// When it is next due after a time the log says it ran at, or was first had by a server at: a period later, or the
@@ -178,17 +225,13 @@ impl World {
         ran
     }
 
-    // The earliest time a job of `after` or of `every` is due.
+    // The earliest time a job of `after` or of `every` is due that may run now: one whose effect asks a system that is
+    // asked as much as it is at once is due as one of the calls that ask it ends.
     pub(crate) fn job_due(&self) -> Option<i64> {
         let c = &self.c;
-        // A job whose call waits off the world is not due again meanwhile.
-        let after = if self.in_flight.is_empty() {
-            self.st.pending.first_due()
-        } else {
-            let waits = |job: &&PendingJob| !self.in_flight.contains(&job_key(job));
-            self.st.pending.iter().filter(waits).map(|job| job.at).min()
-        };
-        let every = self.every.iter().filter(|job| c.everies[job.at_job].ms > 0).map(|job| job.at);
+        let after = self.st.pending.first_due(|effect| self.has_room(effect));
+        let every = self.every.iter().filter(|job| c.everies[job.at_job].ms > 0);
+        let every = every.flat_map(|job| [Some(job.at), job.again.and_then(|again| again.at)]).flatten();
         after.into_iter().chain(every).min()
     }
 
@@ -197,79 +240,104 @@ impl World {
     // events, runs in the next.
     fn fire_jobs(&mut self) -> Result<(), Thrown> {
         let now = self.due_now.unwrap_or(self.st.time);
-        let due: Vec<PendingJob> = self
-            .st
-            .pending
-            .iter()
-            .filter(|job| job.at <= now && !self.in_flight.contains(&job_key(job)))
-            .cloned()
-            .collect();
-        for job in due {
-            let clock = self.st.clock_id.clone();
-            // On a node of a cluster, a job whose domain is another node's is sent there as a message.
-            if self.elsewhere(&job.name, &job.args, &clock, job.tenant.as_ref()).is_some() {
-                self.send_job(&job);
-                continue;
-            }
-            let before = self.st.seq;
-            let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(job.tenant.as_ref()));
-            // On a server, a job whose call asks another system waits for it off the world, and stays a job until its
-            // call ends.
-            self.running.job = Some(ran(&job));
-            let outcome = self.clock_call(&job.name, job.args.clone(), super::call::Origin::Job(job_key(&job)));
-            self.running.job = None;
-            self.given_tenant = outer;
-            let Some(outcome) = outcome? else {
-                self.in_flight.insert(job_key(&job));
-                continue;
-            };
-            let place = self.st.pending.iter().position(|held| *held == job);
-            if self.st.seq > before {
-                if let Some(place) = place {
-                    self.st.pending.remove(place);
-                }
-                self.retries.remove(&job_key(&job));
-                continue;
-            }
-            if let Outcome::Failed(failure) = &outcome
-                && (failure == "busy" || failure == "quota")
-            {
-                self.retry_job(&job_key(&job), &job.name, failure);
-                continue;
-            }
-            if let Some(place) = place {
-                self.st.pending.remove(place);
-            }
-            self.retries.remove(&job_key(&job));
-            self.refused(&job.name, job.args.clone(), &outcome, vec![ran(&job)]);
+        let before = self.st.pending.next_id();
+        while let Some(id) = self.st.pending.next_due(now, before, |effect| self.has_room(effect)) {
+            self.run_job(id)?;
         }
         let c = self.c.clone();
         for place in 0..self.every.len() {
-            let job = &c.everies[self.every[place].at_job];
-            if job.ms <= 0 {
+            if c.everies[self.every[place].at_job].ms <= 0 {
                 continue;
             }
             // Each time that came while the clock moved runs once.
             while self.every[place].at <= now {
                 // Its next time is set before it runs, so one that stops with a mistake is not run again at once, for ever.
-                let at = self.every[place].at;
-                self.every[place].at = next_every(&c, self.every[place].at_job, at);
-                if let Err(thrown) = self.run_every(place) {
-                    // A test stops at the mistake; a server says it, and goes on with what else is due.
-                    if self.devices.clock.is_none() {
-                        return Err(thrown);
-                    }
-                    self.server_log(format!("every {}: {}", self.every[place].key, thrown.said()));
-                }
+                let due = self.every[place].at;
+                self.every[place].at = next_every(&c, self.every[place].at_job, due);
+                self.every[place].again = None;
+                self.run_every(place, due)?;
+            }
+            if let Some(again) = self.every[place].again.filter(|again| again.at.is_some_and(|at| at <= now)) {
+                self.run_every(place, again.due)?;
             }
         }
         Ok(())
     }
 
+    // A job of `after` that is due, run: its call ends, or waits, and the job with it until it ends.
+    fn run_job(&mut self, id: JobId) -> Result<(), Thrown> {
+        let Some(job) = self.st.pending.get(id).cloned() else { return Ok(()) };
+        let clock = self.st.clock_id.clone();
+        // On a node of a cluster, a job whose domain is another node's is sent there as a message.
+        if self.elsewhere(&job.name, &job.args, &clock, job.tenant.as_ref()).is_some() {
+            self.send_job(&job);
+            // One the log did not take is sent later.
+            self.st.pending.put_off(id, self.st.time, wait_after);
+            return Ok(());
+        }
+        let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(job.tenant.as_ref()));
+        self.running.job = Some(ran(&job));
+        let outcome = self.clock_call(&job.name, job.args, Origin::Job(id));
+        self.running.job = None;
+        self.given_tenant = outer;
+        match outcome? {
+            Some(outcome) => self.settle_job(id, &outcome),
+            None => self.st.pending.away(id),
+        }
+        Ok(())
+    }
+
+    /// What becomes of a job of `after` whose call ended: the event of one that committed says it ran; one that could
+    /// not run now runs again later; and one that was refused, or that would do twice what it did, is done, by an event
+    /// of the clock that says why.
+    pub(crate) fn settle_job(&mut self, id: JobId, outcome: &Outcome) {
+        let Some(job) = self.st.pending.get(id) else { return };
+        // The event of a job written before events said which they ran is the job's own.
+        if job.sent.is_none() && outcome.ok() {
+            self.st.pending.remove(id);
+            return;
+        }
+        let name = job.name.clone();
+        if let Some(failure) = self.may_run_again(outcome) {
+            if let Some(wait) = self.st.pending.put_off(id, self.st.time, wait_after) {
+                self.said_again(&name, &failure, wait);
+            }
+            return;
+        }
+        self.said_given_up(&name, outcome);
+        if let Some(job) = self.st.pending.remove(id) {
+            let mark = ran(&job);
+            self.refused(&job.name, job.args, outcome, vec![mark]);
+        }
+    }
+
+    /// Whether what the clock ran, and ended so, may run again later, and the failure it ended with: it was busy, or
+    /// over a quota, or another system did not answer it for now; and it posted nothing that would then be posted twice.
+    pub(crate) fn may_run_again(&self, outcome: &Outcome) -> Option<String> {
+        let Outcome::Failed(failure) = outcome else { return None };
+        let asking = &self.outside.asking;
+        let again = matches!(failure.as_str(), "busy" | "quota") || asking.unanswered;
+        (again && !asking.posted).then(|| failure.clone())
+    }
+
+    /// What the server's log says of what could not run now, and is run again.
+    pub(crate) fn said_again(&mut self, name: &str, failure: &str, wait: i64) {
+        #[allow(clippy::cast_precision_loss)]
+        let seconds = wait as f64 / 1000.0;
+        self.server_log(format!("{name} could not run ({failure}), and runs again in {seconds} s"));
+    }
+
+    /// The same of what is not run again. A `reject` is the program's own answer, and nothing is said of it.
+    pub(crate) fn said_given_up(&mut self, name: &str, outcome: &Outcome) {
+        if let Outcome::Failed(failure) = outcome {
+            let posted = if self.outside.asking.posted { ", since what it posted may be posted twice" } else { "" };
+            self.server_log(format!("{name} could not run ({failure}), and is not run again{posted}"));
+        }
+    }
+
     // One run of a job of `every`, whose event says which job it was, so a restart knows when it last ran, whatever else
-    // calls its effect. A run at a time of day is written to the log whether it commits or not, so the day's run is not
-    // done again; and so is one whose arguments could not be worked out.
-    fn run_every(&mut self, place: usize) -> Result<(), Thrown> {
+    // calls its effect.
+    fn run_every(&mut self, place: usize, due: i64) -> Result<(), Thrown> {
         let c = self.c.clone();
         let job = &c.everies[self.every[place].at_job];
         let EveryJob { key, daily, .. } = self.every[place].clone();
@@ -279,11 +347,18 @@ impl World {
             match self.eval(arg, &[], Mode::Effect, &clock) {
                 Ok(arg) => args.push(arg),
                 Err(thrown) => {
+                    // The next time it is due comes, and the day's run is not made again.
+                    self.every[place].again = None;
                     if daily {
                         let outcome = Outcome::Failed("unavailable".into());
                         self.refused(&job.name, Vec::new(), &outcome, vec![every_mark(&key)]);
                     }
-                    return Err(thrown);
+                    // A test stops at the mistake; a server says it, and goes on with what else is due.
+                    if self.devices.clock.is_none() {
+                        return Err(thrown);
+                    }
+                    self.server_log(format!("every {key}: {}", thrown.said()));
+                    return Ok(());
                 }
             }
         }
@@ -292,46 +367,64 @@ impl World {
         if !self.every_here(&job.name, if daily { &key } else { &job.name }, &args) {
             return Ok(());
         }
-        let before = self.st.seq;
-        // A call that waits off the world ends on its own, and the next period is not held for it.
-        let origin = if daily {
-            super::call::Origin::Daily { name: job.name.to_string(), args: args.clone(), key: key.clone() }
-        } else {
-            super::call::Origin::Every(key.clone())
-        };
-        self.running.every = Some(key.clone());
-        let outcome = self.clock_call(&job.name, args.clone(), origin);
+        // A call that waits ends on its own, and the next period is not held for it.
+        let run = EveryRun { key: key.clone(), due, args: args.clone() };
+        if !self.has_room(&job.name) {
+            self.settle_every(run, &Outcome::Failed("busy".into()));
+            return Ok(());
+        }
+        self.running.every = Some(key);
+        let outcome = self.clock_call(&job.name, args, Origin::Every(run.clone()));
         self.running.every = None;
-        if let Some(outcome) = outcome?
-            && daily
-            && self.st.seq == before
-        {
-            self.refused(&job.name, args, &outcome, vec![every_mark(&key)]);
+        match outcome {
+            Ok(Some(outcome)) => self.settle_every(run, &outcome),
+            Ok(None) => self.every[place].again = self.every[place].again.map(|again| Again { at: None, ..again }),
+            Err(thrown) if self.devices.clock.is_none() => return Err(thrown),
+            Err(thrown) => {
+                self.every[place].again = None;
+                self.server_log(format!("every {}: {}", run.key, thrown.said()));
+            }
         }
         Ok(())
     }
 
-    /// A job of `after` that could not run for now, busy or over its quota, run again later, each time twice as late.
-    pub(crate) fn retry_job(&mut self, key: &str, name: &str, failure: &str) {
-        let tries = self.retries.entry(key.to_string()).or_insert(0);
-        *tries += 1;
-        let wait = (1000_i64 << (*tries).min(32)).min(RETRY_MAX);
-        let at = self.st.time + wait;
-        if let Some(job) = self.st.pending.iter_mut().find(|job| job_key(job) == key) {
-            job.at = at;
+    /// What becomes of a run of a job of `every` that ended: one that could not be made now is made again later, when
+    /// that is before the next; and one at a time of day that was refused is written to the log, so the day's run is not
+    /// made again.
+    pub(crate) fn settle_every(&mut self, run: EveryRun, outcome: &Outcome) {
+        let c = self.c.clone();
+        let Some(place) = self.every.iter().position(|job| job.key == run.key) else { return };
+        let EveryJob { at_job, at, again, daily, .. } = self.every[place];
+        // The job ran again since, at its next time.
+        let latest = again.is_none_or(|again| again.due == run.due);
+        let name = &c.everies[at_job].name;
+        if let Some(failure) = self.may_run_again(outcome) {
+            let tries = again.filter(|_| latest).map_or(0, |again| again.tries) + 1;
+            let wait = wait_after(tries);
+            if latest && self.st.time + wait < at {
+                self.every[place].again = Some(Again { at: Some(self.st.time + wait), due: run.due, tries });
+                self.said_again(name, &failure, wait);
+                return;
+            }
         }
-        #[allow(clippy::cast_precision_loss)]
-        let seconds = wait as f64 / 1000.0;
-        self.server_log(format!("{name} could not run ({failure}), and runs again in {seconds} s"));
+        if latest {
+            self.every[place].again = None;
+        }
+        if !outcome.ok() {
+            self.said_given_up(name, outcome);
+            if daily {
+                self.refused(name, run.args, outcome, vec![every_mark(&run.key)]);
+            }
+        }
     }
 
-    // A call of the clock: none when, on a server, it waits off the world for another system, and ends later as what
-    // made it says.
-    fn clock_call(
+    // A call of the clock: none when, on a server, it waits, for another system or behind another call, and ends later as
+    // what made it says.
+    pub(crate) fn clock_call(
         &mut self,
         name: &str,
         args: Vec<Value>,
-        origin: super::call::Origin,
+        origin: Origin,
     ) -> Result<Option<Outcome>, Thrown> {
         let clock = self.st.clock_id.clone();
         if !self.outside.off_world {
@@ -339,9 +432,9 @@ impl World {
         }
         self.made_by = origin;
         self.parked = None;
-        let asked = super::call::Asked { waits: true, ..super::call::Asked::default() };
+        let asked = Asked { waits: true, ..Asked::default() };
         let (outcome, _) = self.call_asked(name, "clock", args, Some(clock), asked);
-        self.made_by = super::call::Origin::Reply;
+        self.made_by = Origin::Reply;
         Ok(if self.parked.take().is_some() { None } else { Some(outcome) })
     }
 
@@ -477,14 +570,4 @@ impl World {
         self.surf.cause_before = Vec::new();
         self.note_session(name);
     }
-}
-
-// What a job of `after` is known by while it waits: the event that scheduled it and its place there; and one written
-// before events said it, its effect, its arguments, and who sent it.
-pub(crate) fn job_key(job: &PendingJob) -> String {
-    if let Some((seq, ord)) = job.sent {
-        return format!("{seq}:{ord}");
-    }
-    let args: Vec<String> = job.args.iter().map(Value::key).collect();
-    format!("{}\0{}\0{}", job.name, job.owner.as_deref().unwrap_or(""), args.join("\0"))
 }

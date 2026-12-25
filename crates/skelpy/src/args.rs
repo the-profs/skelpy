@@ -296,6 +296,12 @@ pub const COMMANDS: &[Command] = &[
                 value: Some("<n>"),
                 help: "under --simulate, run each test on n nodes of a cluster, with a network that loses, repeats, and goes silent; 1",
             },
+            Flag {
+                name: "--json",
+                kind: Kind::Switch,
+                value: None,
+                help: "print what the tests came to as JSON, each failure with its test, file, line, column, reason, and what was found",
+            },
         ],
     },
     Command {

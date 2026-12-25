@@ -2172,6 +2172,20 @@ impl<'a> Checker<'a> {
                 scope.set(name.clone(), t);
             }
             StmtKind::Assign { name, expr } => {
+                // A test says what a secret of the environment holds, which it reads from no environment.
+                if ctx.effect.is_none()
+                    && let Some(secret) = prog.secret(name)
+                {
+                    self.need(expr, scope, &text());
+                    if secret.source != Source::Env {
+                        self.err(
+                            &stmt.span,
+                            format!("{name} is {}, and a test says what a secret of env holds", secret.source.name()),
+                            None,
+                        );
+                    }
+                    return;
+                }
                 let got = self.expr(expr, scope);
                 // A test sets a shared value it starts from, which says its kind as a write does.
                 if ctx.effect.is_none() && scope.is_shared(name) {
@@ -2272,13 +2286,18 @@ impl<'a> Checker<'a> {
             StmtKind::Session(name) => scope.set(name.clone(), id()),
             StmtKind::Database { name, .. } => match prog.secret(name) {
                 None => self.err(&stmt.span, format!("{name} is not a connection of this program"), None),
-                Some(secret) if secret.source != Source::Sqlite => self.err(
+                Some(secret) if matches!(secret.source, Source::Sqlite | Source::Postgres | Source::Mysql) => {}
+                Some(secret) => self.err(
                     &stmt.span,
-                    format!("{name} is a database of {}, and a test gives a database of SQLite", secret.source.name()),
-                    Some("test with a connection of SQLite, or with connect(\"memory://...\")".into()),
+                    format!("{name} is no database of SQL, but {}", secret.source.name()),
+                    match secret.source {
+                        Source::Model => Some(format!("say what it answers: {name}.ask(_) -> \"...\"")),
+                        Source::Http => Some(format!("say what it answers: {name}.get(\"/path\") -> \"...\"")),
+                        _ => None,
+                    },
                 ),
-                Some(_) => {}
             },
+            StmtKind::Answers(answers) => self.answers(answers, &stmt.span, scope),
             StmtKind::Tell { op, arg, args, in_ } => {
                 self.organisation(in_.as_ref(), scope);
                 match prog.screen(arg).filter(|_| op == "go") {
@@ -4348,6 +4367,54 @@ impl<'a> Checker<'a> {
             ),
         }
         answer(self)
+    }
+
+    // What a test says a model or a service answers: asked as the program asks it, each `_` whatever is sent.
+    fn answers(&mut self, answers: &'a ast::Answers, span: &Span, scope: &mut Scope) {
+        let ast::Answers { system, method, args, reply } = answers;
+        let source = self.prog.secret(system).map(|secret| &secret.source);
+        let (methods, example) = match source {
+            Some(Source::Model) => (&["ask"][..], format!("{system}.ask(_) -> \"...\"")),
+            Some(Source::Http) => {
+                (&["get", "post"][..], format!("{system}.get(\"/path\") -> ..., or {system}.post(\"/path\", _) -> ..."))
+            }
+            _ => {
+                let sql = matches!(source, Some(Source::Sqlite | Source::Postgres | Source::Mysql));
+                let help = sql.then(|| format!("a test gives it its tables: database {system} \"create table ...\""));
+                self.err(span, format!("{system} is not a model or a service of this program"), help);
+                return;
+            }
+        };
+        let takes = if method == "post" { 2 } else { 1 };
+        if !methods.contains(&method.as_str()) || args.len() != takes {
+            let asked = args.iter().map(|arg| arg.as_ref().map_or_else(|| "_".into(), show_expr)).collect::<Vec<_>>();
+            self.err(span, format!("{system} is not asked {method}({})", asked.join(", ")), Some(example));
+            return;
+        }
+        for (at, arg) in args.iter().enumerate() {
+            let Some(arg) = arg else { continue };
+            if at == 0 {
+                self.need(arg, scope, &text());
+            } else {
+                self.sent(arg, scope);
+            }
+        }
+        match reply {
+            ast::Reply::Value(value) => self.sent(value, scope),
+            ast::Reply::Status(status) if !(400..=599).contains(status) => self.err(
+                span,
+                format!("{status} is no status a system fails with, which is from 400 to 599"),
+                Some("one that answers is said by its answer, -> \"...\"".into()),
+            ),
+            ast::Reply::Status(_) | ast::Reply::Nothing => {}
+        }
+    }
+
+    // A value sent as JSON, any but a secret.
+    fn sent(&mut self, value: &'a Expr, scope: &mut Scope) {
+        if self.expr(value, scope).kind == TyKind::Secret {
+            self.err(&value.span, "a secret is never sent", None);
+        }
     }
 
     // A kind an answer of JSON is read as: what a value holds, a record of such kinds, or a list, an Option, a Result, a

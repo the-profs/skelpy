@@ -1,0 +1,5 @@
+secret bank = http("https://b.example.com", env("K")) keeps nothing
+effect p(bank: secret) {
+  allow anyone
+  bank.get("/x") -> 1
+}

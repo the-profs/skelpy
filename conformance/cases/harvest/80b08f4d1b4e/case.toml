@@ -24,4 +24,4 @@ stdout = "orders: spread by row; nothing keeps it whole, so each row is placed b
 run = ["test","app.sky"]
 exit = 1
 stdout = "1 test in 1 program, 1 failed\n"
-stderr = "app.sky: t: expected stock == 7 and history.last.name == \"sell\" at seq 1\n"
+stderr = "error: \"t\": expected stock == 7 and history.last.name == \"sell\"\n  --> app.sky:13:7\n   |\n13 |       expect stock == 7 and history.last.name == \"sell\"\n   |       ^^^^^^\n   = stock is 4\n   = history.last.name is \"buy\"\n"

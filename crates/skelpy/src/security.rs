@@ -20,7 +20,7 @@ use skelpy_core::syntax::show::show_written;
 use skelpy_core::value::hex;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::world::serve::{ADDRESS_QUOTA, SOCKETS_PER_ADDRESS, SOCKETS_PER_PERSON};
-use skelpy_runtime::world::{Ids, Simulated, World};
+use skelpy_runtime::world::{Failed, Ids, Simulated, World};
 use skelpy_server::page::{ACCOUNT, ACCOUNT_BYTES, CLUSTER_BYTES, GATES, LIVE, OPERATOR, OPERATOR_BYTES};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -79,7 +79,7 @@ pub struct Requirement {
 
 /// The evidence of the tests: those that failed, their names, the runs of the simulation, and the invariants.
 pub struct Evidence {
-    pub failures: Vec<String>,
+    pub failures: Vec<Failed>,
     pub tests: Vec<String>,
     pub runs: u32,
     pub simulated: Vec<Simulated>,
@@ -408,7 +408,7 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
                 format!(": {} failed", evidence.failures.len())
             };
             let mut out = vec![format!("{}, run once{failed}.", count(evidence.tests.len(), "test"))];
-            out.extend(evidence.failures.iter().map(|line| format!("  - {line}")));
+            out.extend(evidence.failures.iter().map(|one| format!("  - {}: {}", one.test, one.stopped.why)));
             out.push(format!(
                 "Each run {} times under `skelpy test --simulate`, with messages delayed, repeated, and reordered, the clock moving, and the server stopping between commits, the invariants checked after each step:",
                 evidence.runs
@@ -416,7 +416,7 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
             out.extend(evidence.simulated.iter().map(|one| match &one.broken {
                 Some(broken) => format!(
                     "  - {}: broken at seed {} after {} runs: {}",
-                    one.test, broken.seed, one.runs, broken.reason
+                    one.test, broken.seed, one.runs, broken.stopped.why
                 ),
                 None => format!("  - {}: held in {} runs", one.test, one.runs),
             }));
@@ -820,7 +820,7 @@ pub fn run(args: &Parsed) -> End {
         }
         for one in &broken {
             if let Some(found) = &one.broken {
-                eprintln!("broken: {}, seed {}: {}", one.test, found.seed, found.reason);
+                eprintln!("broken: {}, seed {}: {}", one.test, found.seed, found.stopped.why);
             }
         }
         if !failing {

@@ -15,7 +15,6 @@ mod disk;
 mod flow;
 pub mod forget;
 mod gatekeys;
-mod jobs;
 mod journal;
 mod network;
 mod node;
@@ -36,6 +35,7 @@ pub use call::{Kept, Outcome, Woken};
 pub use journal::Root;
 pub use node::{Elsewhere, UpTo};
 pub use simulate::{Broken, ClusterRun, Random, Simulated};
+pub use test::{Failed, Stopped};
 
 use compile::Compiled;
 use queue::Slots;
@@ -46,6 +46,7 @@ use skelpy_core::eval::Stop;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::log::earlier::as_before;
 use skelpy_core::log::event::{Event, args_hash};
+use skelpy_core::log::jobs::Jobs;
 use skelpy_core::log::outbox::Outbox;
 use skelpy_core::log::sent::Sent;
 use skelpy_core::value::personal::{Forgotten, Marks, people_of};
@@ -54,6 +55,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::log::keys::Keys;
+use crate::outside::Fault;
 
 // What a secret holds: what its variable of the environment holds, its file, or the address it connects to.
 fn material(secret: &skelpy_core::syntax::ast::Secret) -> String {
@@ -100,6 +102,8 @@ pub enum Thrown {
     Wait,
     /// A `?` ended the effect with what it gives back, and what the effect did stands.
     Gave(Value),
+    /// A line of a test that does not hold.
+    Stopped(Box<Stopped>),
 }
 
 impl Thrown {
@@ -115,6 +119,7 @@ impl Thrown {
             Thrown::Reject(text) | Thrown::Error(text) => text,
             Thrown::Wait => "waiting",
             Thrown::Gave(_) => "ended by a ?",
+            Thrown::Stopped(stopped) => &stopped.why,
         }
     }
 }
@@ -137,6 +142,8 @@ impl From<Stop> for Thrown {
 #[derive(Default)]
 pub(crate) struct Turn {
     reads_on: bool,
+    // The statement that stopped it, the innermost, which the server's log says.
+    stopped_at: Option<skelpy_core::errors::Span>,
     reads: Vec<(Arc<str>, i64)>,
     schedule: Vec<Value>,
     declassify: Value,
@@ -207,7 +214,7 @@ pub(crate) struct State {
     pub(crate) time: i64,
     /// The time of the event being made, fixed when its call starts, so `now`, an `after`, and the event agree.
     pub(crate) turn_time: Option<i64>,
-    pub(crate) pending: jobs::Jobs,
+    pub(crate) pending: Jobs,
     pub(crate) outbox: Outbox,
     /// Where each person's values are, and the people whose forget is done.
     pub(crate) marks: Marks,
@@ -272,7 +279,7 @@ impl State {
             seq: 0,
             time: START,
             turn_time: None,
-            pending: jobs::Jobs::default(),
+            pending: Jobs::default(),
             outbox: Outbox::default(),
             marks: Marks::default(),
             forget_done: Forgotten::default(),
@@ -436,7 +443,8 @@ pub struct World {
     forced_caller: Option<Value>,
     forced_as: Option<Arc<str>>,
     tells: Vec<Tell>,
-    last_outcome: Outcome,
+    // The last call a line of a test made; none outside a test.
+    called: Option<test::Called>,
     gate_keys: gatekeys::GateKeys,
     usage: queue::Buckets,
     // The messages this log sent and took, by their keys.
@@ -453,8 +461,8 @@ pub struct World {
     // The roots of domains taken away whose rows are still there, each by the place of its collection: found once from
     // the state, and then from each write that takes one away.
     dropping: Option<Vec<(usize, Value)>>,
-    // How many times each job of `after` that could not run was tried.
-    retries: HashMap<String, u32>,
+    // How many times each message that was not delivered was tried, by its key and its intention.
+    retries: HashMap<(String, i64), u32>,
     // The job the clock is running now, so its event says which job it is.
     running: clock::Running,
     // The commits of one pass of the clock are one change to the people watching.
@@ -477,22 +485,23 @@ pub struct World {
     // The reads that wait for the writes sent before them; and what each write came to that a server sent off the world,
     // once answered.
     after_writes: Vec<call::AfterWrites>,
-    written: HashMap<String, Result<crate::outside::Written, (String, bool)>>,
-    rerun: Option<HashMap<String, Result<crate::outside::Answer, String>>>,
+    written: HashMap<String, Result<crate::outside::Written, Fault>>,
+    rerun: Option<HashMap<String, Result<crate::outside::Answer, Fault>>>,
     // While the log is let go of for a new version, what other systems answered meanwhile, given to the world once it
     // takes the log back: a call that committed then would be answered and never be on the disk.
-    answered_meanwhile: Option<Vec<(u64, Result<crate::outside::Answer, String>)>>,
+    answered_meanwhile: Option<Vec<(u64, Result<crate::outside::Answer, Fault>)>>,
     // Of a log read whose archive no longer holds every event, what the state at an instant is worked out from.
     rewinding: Option<journal::Rewinding>,
     // Whether the call now running is one run again with an answer.
     again: bool,
     // What makes the call about to run, should it wait off the world; whether the call just run is parked, waiting off
-    // the world for what it asked of another system or, run again with the answers of other systems, waiting behind
-    // another call with them, so it ends later and not now; and the jobs of `after` whose call waits, by their keys,
-    // which are not run again meanwhile.
+    // the world for what it asked of another system or waiting behind another call, so it ends later and not now; the
+    // messages whose call waits, by their keys, which are not taken again meanwhile; and what a message is taken again
+    // with, by its key, once its call does not wait any more.
     made_by: call::Origin,
     parked: Option<call::Parked>,
-    in_flight: HashSet<String>,
+    calling: HashSet<String>,
+    heard: HashMap<String, call::Heard>,
     /// How the messages a commit sends are delivered.
     pub delivery: Delivery,
 
@@ -605,7 +614,7 @@ impl World {
             forced_caller: None,
             forced_as: None,
             tells: Vec::new(),
-            last_outcome: Outcome::Done(Value::None),
+            called: None,
             gate_keys,
             usage: queue::Buckets::default(),
             sent: Sent::default(),
@@ -633,7 +642,8 @@ impl World {
             again: false,
             made_by: call::Origin::Reply,
             parked: None,
-            in_flight: HashSet::new(),
+            calling: HashSet::new(),
+            heard: HashMap::new(),
             delivery: Delivery { auto: true, running: false },
             last_crossing: None,
             origin,

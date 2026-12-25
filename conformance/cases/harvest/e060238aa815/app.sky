@@ -126,8 +126,10 @@ test "two orgs are kept apart" {
   let seen = count_items() as anna in alpha
   expect seen == 1
   rename(b, "renamed") as anna in alpha
+  expect reject "no such item"
   expect items[b].title == "second"
   add_item("third") as anna in beta
+  expect failure forbidden
   expect count(items) { p in true } == 2
   // The operator sends a message into each organisation, which runs in it.
   stamp_all() as operator

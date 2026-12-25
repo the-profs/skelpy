@@ -1,12 +1,17 @@
-//! The statements of an effect and the lines of a test, run in order on a frame of their names (docs/spec/semantics.md,
-//! "Statements"): what they write goes to the call's draft, what they send to its schedule, and a line of a test that
+//! The statements of an effect and the lines of a test, run in order on a frame of their names (docs/reference.md,
+//! "What a line may do"): what they write goes to the call's draft, what they send to its schedule, and a line of a test that
 //! does not hold stops the test with what it expected.
 
-use super::compile::{After, Invoke, Shape, Sk, St, Wait, Write};
-use super::scope::Mode;
+use super::compile::{After, Invoke, Replied, Shape, Sk, St, Wait, Write};
+use super::scope::{Mode, open};
+use super::test::Called;
 use super::{Outcome, Tell, Thrown, Touched, World};
+use crate::outside::stand_in::Reply;
 use skelpy_core::bounds::{COMMIT_BYTES_MOST, GIVEN_BYTES_MOST};
+use skelpy_core::errors::Span;
 use skelpy_core::log::event::{crossing_text, record};
+use skelpy_core::syntax::show::quoted;
+use skelpy_core::value::json::Json;
 use skelpy_core::value::list::same_row;
 use skelpy_core::value::personal::{Mark, day_after, note_filed, seal_value};
 use skelpy_core::value::time::Zoned;
@@ -58,8 +63,34 @@ impl World {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
+    /// A statement. One of a test runs after a call that was not done only when it says so, and one that stops says
+    /// where.
     pub(crate) fn run_stmt(
+        &mut self,
+        stmt: &St,
+        frame: &mut Vec<Value>,
+        session: &str,
+        caller: &Value,
+        mode: Mode,
+    ) -> Result<(), Thrown> {
+        if mode == Mode::Test {
+            self.may_run(stmt)?;
+        }
+        self.do_stmt(stmt, frame, session, caller, mode).map_err(|thrown| match thrown {
+            Thrown::Halt { .. } | Thrown::Error(_) if mode == Mode::Test => {
+                Thrown::stopped(&stmt.span, thrown.said().to_string(), Vec::new())
+            }
+            Thrown::Halt { .. } | Thrown::Error(_) => {
+                // The place the server's log says is the innermost statement's, which ends first.
+                self.turn.stopped_at.get_or_insert_with(|| stmt.span.clone());
+                thrown
+            }
+            thrown => thrown,
+        })
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn do_stmt(
         &mut self,
         stmt: &St,
         frame: &mut Vec<Value>,
@@ -77,17 +108,49 @@ impl World {
                 let file = crate::outside::sqlite::Sqlite::for_test(sql).map_err(Thrown::Error)?;
                 self.outside.databases().links.insert(name.clone(), crate::outside::Link::Sqlite(file));
             }
+            Sk::Hold { secret, value } => {
+                if let Value::Text(text) = self.eval(value, frame, mode, caller)? {
+                    self.outside.stand_ins().hold(secret, &text);
+                }
+            }
+            Sk::Answers { system, method, args, reply } => {
+                let sent = |world: &mut World, ex| {
+                    let value = world.eval(ex, frame, mode, caller)?;
+                    open(&value).map_err(Thrown::Error)
+                };
+                let mut with = Vec::new();
+                for (at, arg) in args.iter().enumerate() {
+                    let Some(arg) = arg else {
+                        with.push(None);
+                        continue;
+                    };
+                    // A path and a prompt are texts, and the body of a post is known as the JSON it is.
+                    with.push(Some(match sent(self, arg)? {
+                        Json::Text(text) if at == 0 => text,
+                        body => body.line(),
+                    }));
+                }
+                let reply = match reply {
+                    Replied::Value(value) => Reply::Text(match sent(self, value)? {
+                        Json::Text(text) => text,
+                        json => json.line(),
+                    }),
+                    Replied::Status(status) => Reply::Status(*status),
+                    Replied::Nothing => Reply::Nothing,
+                };
+                self.outside.stand_ins().say(system, method, with, reply);
+            }
             Sk::Close(name) => self.close(name),
             Sk::Let { slot, value } => {
                 let value = self.eval(value, frame, mode, caller)?;
                 frame[usize::from(*slot)] = value;
             }
             Sk::LetCall { slot, call } => {
-                let value = self.invoke(call, frame, session, caller, mode)?;
+                let value = self.invoke(call, &stmt.span, frame, session, caller, mode)?;
                 frame[usize::from(*slot)] = value;
             }
             Sk::Call(call) => {
-                self.invoke(call, frame, session, caller, mode)?;
+                self.invoke(call, &stmt.span, frame, session, caller, mode)?;
             }
             Sk::QueueFull { name, body } => {
                 self.forced_full.insert(name.clone());
@@ -173,27 +236,24 @@ impl World {
                     self.turn.gate_key = prev_key;
                 }
             }
-            Sk::Expect { value, shown } => {
+            Sk::Expect { value, shown, looked } => {
                 let why = match self.eval(value, frame, Mode::Expect, caller) {
                     Ok(held) if held.is_truthy() => return Ok(()),
-                    Ok(_) => format!("expected {shown} at seq {}", self.st.seq),
+                    Ok(_) => format!("expected {shown}"),
                     // One that stopped says what it met: a row that is not there, a division by zero.
                     Err(Thrown::Error(met)) => format!("expected {shown}: {met}"),
                     Err(err) => return Err(err),
                 };
-                return Err(Thrown::Error(why));
+                let found = self.look(looked, frame, Mode::Expect, caller);
+                return Err(Thrown::stopped(&stmt.span, why, found));
             }
             Sk::ExpectFailure(name) => {
-                if !matches!(&self.last_outcome, Outcome::Failed(failure) if failure == name) {
-                    return Err(Thrown::Error(format!("expected failure {name}")));
-                }
-                self.last_outcome = Outcome::Done(Value::None);
+                let so = |ended: &Outcome| matches!(ended, Outcome::Failed(failure) if failure == name);
+                self.ended_so(&stmt.span, &format!("failure {name}"), so)?;
             }
             Sk::ExpectReject(text) => {
-                if !matches!(&self.last_outcome, Outcome::Rejected(said) if said == text) {
-                    return Err(Thrown::Error(format!("expected reject {text}")));
-                }
-                self.last_outcome = Outcome::Done(Value::None);
+                let so = |ended: &Outcome| matches!(ended, Outcome::Rejected(said) if said == text);
+                self.ended_so(&stmt.span, &format!("reject {}", quoted(text)), so)?;
             }
             Sk::Tell { op, arg, args, in_ } => {
                 let told = self.eval_all(args, frame, mode, caller)?;
@@ -263,6 +323,7 @@ impl World {
     fn invoke(
         &mut self,
         call: &Invoke,
+        span: &Span,
         frame: &[Value],
         session: &str,
         caller: &Value,
@@ -288,6 +349,7 @@ impl World {
             None => super::tenant::Given::Not,
         };
         let outer = std::mem::replace(&mut self.given_tenant, given);
+        let logged = self.logs.lines.len();
         // On a node of a cluster, a call of a domain another node holds is routed there.
         let outcome = match self.route_of(&call.name, &as_, &args, caller.clone()) {
             Some(away) => {
@@ -298,7 +360,11 @@ impl World {
         };
         self.given_tenant = outer;
         let outcome = outcome?;
-        self.last_outcome = outcome.clone();
+        if mode == Mode::Test {
+            let detail = self.logs.lines.split_off(logged.min(self.logs.lines.len()));
+            let (span, effect) = (span.clone(), call.name.to_string());
+            self.called = Some(Called { span, effect, outcome: outcome.clone(), detail, said: false });
+        }
         Ok(match outcome {
             Outcome::Done(result) => result,
             _ => Value::None,

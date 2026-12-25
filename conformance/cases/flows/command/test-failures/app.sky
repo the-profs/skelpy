@@ -1,0 +1,99 @@
+enum State { Open, Paid }
+record Order {
+  id: Id
+  total: Int
+  state: State
+}
+shared orders: List[Order] = []
+shared stock = 2
+shared parts: List[Int] = [1, 2]
+
+effect place(total: Int) -> Id {
+  allow anyone
+  if stock == 0 { reject "sold out" }
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total, state: Open }
+  stock <- stock - 1
+  id
+}
+effect split(n: Int) -> Int {
+  allow anyone
+  100 / n
+}
+effect restock() {
+  allow caller == operator
+  stock <- 100
+}
+test "values" {
+  let a = place(3) as anna
+  expect orders[a].total == 4 and stock == 1
+}
+test "is" {
+  let a = place(3) as anna
+  expect orders[a].state is Paid
+}
+test "rejected unseen" {
+  stock = 0
+  place(3) as anna
+  expect stock == 1
+}
+test "failed unseen" {
+  split(0) as anna
+  expect stock == 1
+}
+test "failed never seen" {
+  split(0) as anna
+}
+test "wrong reject" {
+  stock = 0
+  place(3) as anna
+  expect reject "none left"
+}
+test "wrong failure" {
+  place(3) as anna
+  expect failure unauthorized
+}
+test "not allowed" {
+  restock() as anna
+  expect stock == 100
+}
+test "fn" {
+  expect parts.any(|n| n > 5)
+  expect orders.length() > 0
+}
+
+invariant stock >= 0
+
+effect lose() {
+  allow anyone
+  stock <- stock - 5
+}
+
+effect later() {
+  allow anyone
+  after 1.s fall()
+}
+
+effect fall() {
+  allow caller == clock
+  orders[Id.new()].total <- 3
+}
+
+test "a rule is broken" {
+  lose() as anna
+}
+test "the log says why" {
+  later() as anna
+  at 2.s { expect stock == 1 }
+}
+test "a text and its quotes" {
+  let words = ["3", "a \"b\""]
+  expect words == ["3"] or words.length() == 3
+}
+test "nothing before it" {
+  expect reject "sold out"
+}
+test "it holds" {
+  place(3) as anna
+  expect stock == 1
+}

@@ -24,4 +24,4 @@ stdout = "orders: group orders; effect count keeps it with seen\nseen: group ord
 run = ["test","app.sky"]
 exit = 1
 stdout = "1 test in 1 program, 1 failed\n"
-stderr = "app.sky: a row is there or it is not: expected orders[Id.new()].total == 5: orders[Id.new()] is not there\n"
+stderr = "error: \"a row is there or it is not\": expected orders[Id.new()].total == 5: orders[Id.new()] is not there\n  --> app.sky:33:7\n   |\n33 |       expect orders[Id.new()].total == 5\n   |       ^^^^^^\n"

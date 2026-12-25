@@ -16,10 +16,10 @@ use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
 use skelpy_core::log::earlier::Earlier;
 use skelpy_core::log::entries::{apply_entries, is_entry_patch};
 use skelpy_core::log::event::{
-    CROSS, Event, LOG_FORMAT, PendingJob, carried_key, event_from, foreign_deliveries, forgotten_by, int_of,
-    replay_pending, text_of,
+    CROSS, Event, LOG_FORMAT, carried_key, event_from, foreign_deliveries, forgotten_by, int_of, text_of,
 };
 use skelpy_core::log::frame::{Damage, Scanned, frame_kind, framed, legacy_frames, scan_frames};
+use skelpy_core::log::jobs::Jobs;
 use skelpy_core::log::kinds::kind_hashes;
 use skelpy_core::log::outbox::{Outbox, fold_crossings};
 use skelpy_core::log::rename::{Renames, rename_event, rename_field};
@@ -116,14 +116,15 @@ impl World {
         }
         // The people of a test were given their identities in memory, and keep them: none is handed out twice.
         next.next_id = next.next_id.max(self.next_id);
-        next.last_outcome = self.last_outcome.clone();
+        next.called.clone_from(&self.called);
+        next.logs.lines.clone_from(&self.logs.lines);
         next
     }
 
     /// What waits, as a checkpoint keeps it: each job of `after` without a key, and each message not yet settled.
     #[must_use]
     pub fn waiting(&self) -> Vec<Value> {
-        let jobs = self.st.pending.iter().map(|job| {
+        let jobs = self.st.pending.iter().map(|(_, job)| {
             skelpy_core::log::event::record(vec![
                 ("name", Value::text(job.name.as_str())),
                 ("args", Value::List(job.args.clone().into())),
@@ -190,7 +191,10 @@ impl World {
             }
         }
         self.fold(&events);
-        self.st.pending = replay_pending(&events, start.map(|start| start.pending.clone()).unwrap_or_default()).into();
+        self.st.pending = Jobs::from(start.map(|start| start.pending.clone()).unwrap_or_default());
+        for event in &events {
+            self.st.pending.replay(event);
+        }
         // Each key a gate took, with when: those the checkpoint kept by the hour each was taken in, and those of the
         // events after it at their times. A checkpoint written before the keys were kept by the hour kept them without
         // their times, and they are taken as of its time; a crossing's key is kept by its text.
@@ -488,7 +492,7 @@ impl World {
             Ok(Value::Rec(made)) => made,
             Ok(other) => return Err(format!("{said} made {} of a row, and not a record", other.kind_name())),
             Err(thrown) => {
-                return Err(format!("{said} stops on a row of {name}: {}", super::test::thrown_text(&thrown)));
+                return Err(format!("{said} stops on a row of {name}: {}", thrown.said()));
             }
         };
         if let Some(tenant) = &self.prog.tenant
@@ -646,7 +650,7 @@ fn header_of(prog: &Program, root: &Value) -> Vec<RecordHeader> {
 /// What a log holds that the program would lose: what is stored under a name the program neither declares nor gives
 /// up with `retired`, and what waits in the log for an effect or a connection the program no longer has, or for an
 /// effect that no longer takes what it was sent. A server does not open such a log, and `skelpy check --log` says each.
-fn lost_by_program(prog: &Program, written: &[String], pending: &[PendingJob], outbox: &Outbox) -> Vec<String> {
+fn lost_by_program(prog: &Program, written: &[String], pending: &Jobs, outbox: &Outbox) -> Vec<String> {
     let mut lines: Vec<String> = written
         .iter()
         .map(|name| {
@@ -655,7 +659,7 @@ fn lost_by_program(prog: &Program, written: &[String], pending: &[PendingJob], o
             )
         })
         .collect();
-    for job in pending {
+    for (_, job) in pending.iter() {
         lines.extend(waiting(prog, &job.name, &job.args, "a job of"));
     }
     for (_, job) in outbox.iter() {

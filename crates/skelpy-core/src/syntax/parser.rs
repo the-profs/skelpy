@@ -583,6 +583,15 @@ struct PureHead {
     params: Vec<Param>,
 }
 
+// What the secret of a model or a service says after its address.
+#[derive(Default)]
+struct OutsideClauses {
+    keeps_nothing: bool,
+    forget_path: Option<String>,
+    waits: Option<ast::Bound>,
+    once_by: Option<String>,
+}
+
 // What an effect's header says: what it holds, what it reads that may be old, what it uses a person's data for, where
 // it runs among the organisations, the domain it works in, and its bounds.
 #[derive(Default)]
@@ -655,6 +664,7 @@ pub fn stmt_kind(stmt: &StmtKind) -> &'static str {
         StmtKind::Session(_) => "session",
         StmtKind::Close(_) => "close",
         StmtKind::Database { .. } => "database",
+        StmtKind::Answers(_) => "answers",
         StmtKind::Expect(_) => "expect",
         StmtKind::ExpectFailure(_) => "expectFailure",
         StmtKind::ExpectReject(_) => "expectReject",
@@ -2009,6 +2019,7 @@ impl Parser {
             keeps_nothing: false,
             forget_path: None,
             waits: None,
+            once_by: None,
             was,
         };
         // A file of SQLite has no password, so its path may be written in the program, or read from the environment.
@@ -2116,7 +2127,7 @@ impl Parser {
             env = self.env_call()?;
         }
         self.eat_sym(")")?;
-        let (keeps_nothing, forget_path, waits) = self.outside_clauses(&name, model_kind)?;
+        let said = self.outside_clauses(&name, model_kind)?;
         let was = self.was()?;
         let secret = Secret {
             name,
@@ -2125,9 +2136,10 @@ impl Parser {
             file: None,
             address: Some(address),
             model,
-            keeps_nothing,
-            forget_path,
-            waits,
+            keeps_nothing: said.keeps_nothing,
+            forget_path: said.forget_path,
+            waits: said.waits,
+            once_by: said.once_by,
             was,
         };
         Ok(item(span, ItemKind::Secret(Box::new(secret))))
@@ -2915,6 +2927,9 @@ impl Parser {
             // `orders.place(x)` on a line of its own calls the effect of another file. It is a call only if every step
             // is a field.
             let fields = path.steps.iter().all(|step| matches!(step, Step::Field { .. }));
+            if fields && !path.steps.is_empty() && self.arrow_after_args() {
+                return self.answers(&path);
+            }
             if self.is_sym("(") && self.on_line() && fields {
                 let args = self.args()?;
                 let (mut as_, mut in_) = (None, None);
@@ -2935,6 +2950,63 @@ impl Parser {
             self.i = start;
         }
         Ok(stmt(t.span, StmtKind::Result(self.expr()?)))
+    }
+
+    // Whether what follows is a call's arguments and, on the line of their end, an arrow.
+    fn arrow_after_args(&self) -> bool {
+        if !self.is_sym("(") || !self.on_line() {
+            return false;
+        }
+        let mut open = 0;
+        for n in 0.. {
+            match &self.peek_at(n).kind {
+                TokKind::Sym(s) if ["(", "[", "{"].contains(&s.as_str()) => open += 1,
+                TokKind::Sym(s) if [")", "]", "}"].contains(&s.as_str()) => {
+                    open -= 1;
+                    if open == 0 {
+                        return self.sym_at(n + 1, "->") && self.on_line_at(n + 1);
+                    }
+                }
+                TokKind::Eof => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    // `bank.post("/charge", _) -> "paid"`, in a test: what a model or a service answers from here on, a value, `status
+    // 402`, or `nothing`.
+    fn answers(&mut self, path: &ast::Path) -> Result<Stmt> {
+        let (system, method) =
+            path_name(path).rsplit_once('.').map(|(a, b)| (a.to_string(), b.to_string())).expect("a field");
+        let args = self.bracketed(|p| {
+            p.eat_sym("(")?;
+            let mut args = Vec::new();
+            while !p.is_sym(")") {
+                if !args.is_empty() {
+                    p.eat_sym(",")?;
+                }
+                let any = p.is_id(ast::NO_NAME) && (p.sym_at(1, ",") || p.sym_at(1, ")"));
+                if any {
+                    p.i += 1;
+                }
+                args.push(if any { None } else { Some(p.expr()?) });
+            }
+            p.eat_sym(")")?;
+            Ok(args)
+        })?;
+        self.eat_sym("->")?;
+        let reply = if self.is_id("nothing") {
+            self.i += 1;
+            ast::Reply::Nothing
+        } else if self.is_id("status") && matches!(self.peek_at(1).kind, TokKind::Num(_)) && self.on_line_at(1) {
+            self.i += 1;
+            ast::Reply::Status(self.eat_num()?)
+        } else {
+            ast::Reply::Value(self.expr()?)
+        };
+        let answers = ast::Answers { system, method, args, reply };
+        Ok(stmt(path.span.clone(), StmtKind::Answers(Box::new(answers))))
     }
 
     fn tell(&mut self) -> Result<Stmt> {
@@ -4599,10 +4671,10 @@ impl Parser {
     }
 
     // What a model's or a service's secret says after its address: that it keeps nothing of what it is sent, or the
-    // path where a service deletes a person, and how long it is waited for.
-    fn outside_clauses(&mut self, name: &str, model_kind: bool) -> Result<(bool, Option<String>, Option<ast::Bound>)> {
-        let mut keeps_nothing = false;
-        let mut forget_path = None;
+    // path where a service deletes a person, how long it is waited for, and the header by which it knows a post that is
+    // sent again.
+    fn outside_clauses(&mut self, name: &str, model_kind: bool) -> Result<OutsideClauses> {
+        let mut said = OutsideClauses::default();
         let word = if model_kind { "model" } else { "http" };
         if self.is_id("keeps") && self.on_line() {
             self.i += 1;
@@ -4614,7 +4686,7 @@ impl Parser {
                 );
             }
             self.i += 1;
-            keeps_nothing = true;
+            said.keeps_nothing = true;
         } else if self.is_kw("forget") && self.on_line() {
             // `forget "/people/{id}"`: the path of the service where a person is deleted, the person's Id in it.
             let at = self.eat_kw("forget")?;
@@ -4643,16 +4715,54 @@ impl Parser {
                     format!("secret {name} = http(...) forget \"/people/{{id}}\""),
                 );
             }
-            forget_path = Some(path);
+            said.forget_path = Some(path);
         }
         // `waits 30.s`: how long the model or the service is waited for.
-        let waits = if self.is_id("waits") && self.on_line() {
+        if self.is_id("waits") && self.on_line() {
             self.i += 1;
-            Some(self.bound(|p| p.duration().map(crate::bounds::whole_ms))?)
-        } else {
-            None
-        };
-        Ok((keeps_nothing, forget_path, waits))
+            said.waits = Some(self.bound(|p| p.duration().map(crate::bounds::whole_ms))?);
+        }
+        if self.is_id("once") && self.on_line() {
+            said.once_by = Some(self.once_by(name, model_kind)?);
+        }
+        if self.on_line() && (self.is_id("keeps") || self.is_kw("forget") || self.is_id("waits")) {
+            let once = if model_kind { "" } else { " once by \"Idempotency-Key\"" };
+            return fail_help(
+                &self.peek().span,
+                "what a secret says after its address is said once, and in one order",
+                format!("secret {name} = {word}(...) keeps nothing waits 30.s{once}"),
+            );
+        }
+        Ok(said)
+    }
+
+    // `once by "Idempotency-Key"`: the header of HTTP a post carries its key in.
+    fn once_by(&mut self, name: &str, model_kind: bool) -> Result<String> {
+        let at = self.peek().span.clone();
+        self.i += 1;
+        if model_kind {
+            return fail_help(
+                &at,
+                "asking a model again changes nothing there, and only a service says once by",
+                format!("secret {name} = model(...)"),
+            );
+        }
+        let example = format!("secret {name} = http(...) once by \"Idempotency-Key\"");
+        if !self.is_id("by") {
+            return fail_help(&self.peek().span, "a service does once what is posted by the key of a header", example);
+        }
+        self.i += 1;
+        let header = self.eat_str()?;
+        // Those that say who asks, what is sent, and how: the client writes them itself.
+        let own =
+            ["authorization", "connection", "content-length", "content-type", "cookie", "host", "transfer-encoding"];
+        let named = (1..=64).contains(&header.len())
+            && header.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            && !own.iter().any(|name| header.eq_ignore_ascii_case(name));
+        if !named {
+            return fail_help(&at, format!("{header} is not a header of HTTP a key is sent in"), example);
+        }
+        Ok(header)
     }
 
     // A number a program writes as a bound, read by `read`, with where it is and how it is written: its tokens, a

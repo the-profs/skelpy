@@ -373,7 +373,7 @@ fn a_service_whose_secret_waits_a_second_is_not_waited_for_two() {
     let took = start.elapsed();
     // Not asked again: a system that was late is not waited for twice.
     assert!(took >= Duration::from_millis(900) && took < Duration::from_millis(1900), "it took {took:?}");
-    assert!(last_log(&world).starts_with("crm: "), "{}", last_log(&world));
+    assert_eq!(last_log(&world), "status: crm: it did not answer in time (line 4)");
 }
 
 #[test]

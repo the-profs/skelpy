@@ -7,8 +7,10 @@
 
 use super::compile::{Compiled, Sk, St};
 use super::scope::Mode;
+use super::test::Stopped;
 use super::{Ids, Thrown, World};
 use skelpy_core::check::program::Program;
+use skelpy_core::errors::Span;
 use skelpy_core::log::event::Crossing;
 use skelpy_core::value::{Value, codec};
 use std::sync::Arc;
@@ -21,8 +23,8 @@ const SETTLE: usize = 10_000;
 pub struct Broken {
     /// The seed.
     pub seed: u32,
-    /// Why it broke.
-    pub reason: String,
+    /// Why it broke, and where.
+    pub stopped: Stopped,
     /// The steps, in order.
     pub trace: Vec<String>,
 }
@@ -67,28 +69,18 @@ impl Random {
     }
 }
 
-/// A run that stopped: why.
-struct Failure(String);
-
-impl From<Thrown> for Failure {
-    fn from(thrown: Thrown) -> Failure {
-        Failure(thrown.said().to_string())
-    }
-}
-
 /// A test run with a seed.
 struct Run {
     world: World,
     roll: Random,
     trace: Vec<String>,
+    // The line that runs, or the last that ran.
+    at: Span,
 }
 
 impl Run {
-    fn holds(&mut self, after: &str) -> Result<(), Failure> {
-        match self.world.broken_invariant() {
-            Some(broken) => Err(Failure(format!("{broken}, after {after}"))),
-            None => Ok(()),
-        }
+    fn holds(&mut self, after: &str) -> Result<(), Thrown> {
+        self.world.holds().map_err(|broken| broken.after(after))
     }
 
     // The state as bytes, to see that a message delivered again changed none of it.
@@ -97,7 +89,7 @@ impl Run {
     }
 
     // One message that can be delivered now, and sometimes the same one again, which must change nothing.
-    fn deliver_one(&mut self, twice: bool) -> Result<bool, Failure> {
+    fn deliver_one(&mut self, twice: bool) -> Result<bool, Thrown> {
         let heads = self.world.ready(&skelpy_core::map::Set::default());
         if heads.is_empty() {
             return Ok(false);
@@ -115,7 +107,7 @@ impl Run {
             self.world.st.outbox.delete(copy);
             self.trace.push(format!("deliver {} ({}) again: {again}", job.name, job.key));
             if self.world.st.seq != seq || self.state() != before {
-                return Err(Failure(format!(
+                return Err(Thrown::Error(format!(
                     "{}, delivered twice by its key {}, changed the state the second time",
                     job.name, job.key
                 )));
@@ -125,7 +117,7 @@ impl Run {
     }
 
     // What a server meets between two lines: each a chance, chosen by the seed.
-    fn between(&mut self) -> Result<(), Failure> {
+    fn between(&mut self) -> Result<(), Thrown> {
         let steps = self.roll.below(4);
         for _ in 0..steps {
             let pick = self.roll.roll();
@@ -148,24 +140,27 @@ impl Run {
     }
 
     // Before a check, every message that can be delivered is, in an order the seed chooses.
-    fn settle(&mut self) -> Result<(), Failure> {
+    fn settle(&mut self) -> Result<(), Thrown> {
         for _ in 0..SETTLE {
             let twice = self.roll.roll() < 0.1;
             if !self.deliver_one(twice)? {
                 return Ok(());
             }
         }
-        Err(Failure(format!("the messages did not end after {SETTLE} deliveries")))
+        Err(Thrown::Error(format!("the messages did not end after {SETTLE} deliveries")))
     }
 
-    fn line(&mut self, stmt: &St, frame: &mut Vec<Value>) -> Result<(), Failure> {
+    fn line(&mut self, stmt: &St, frame: &mut Vec<Value>) -> Result<(), Thrown> {
+        let line = stmt.span.line;
+        self.at.clone_from(&stmt.span);
+        self.world.may_run(stmt)?;
         // `at 1.day { ... }` moves the clock, and its lines are lines of the test, with what happens between them.
         if let Sk::At { ms, body } = &stmt.kind {
             self.between()?;
             self.settle()?;
             self.world.advance(*ms)?;
-            self.trace.push(format!("line {}: the clock moves on {ms} ms", stmt.line));
-            self.holds(&format!("line {}", stmt.line))?;
+            self.trace.push(format!("line {line}: the clock moves on {ms} ms"));
+            self.holds(&format!("line {line}"))?;
             for inner in body {
                 self.line(inner, frame)?;
             }
@@ -177,9 +172,9 @@ impl Run {
             Sk::ExpectFailure(_) | Sk::ExpectReject(_) => {}
             _ => self.between()?,
         }
-        self.trace.push(format!("line {}", stmt.line));
+        self.trace.push(format!("line {line}"));
         self.world.run_stmt(stmt, frame, "test", &Value::None, Mode::Test)?;
-        self.holds(&format!("line {}", stmt.line))
+        self.holds(&format!("line {line}"))
     }
 }
 
@@ -200,14 +195,15 @@ impl World {
     #[must_use]
     pub fn simulate_test(prog: &Arc<Program>, test: usize, seed: u32) -> Option<Broken> {
         // The identities of the seed, so a replay hands out the same ones.
-        let mut world = World::new(prog.clone(), Ids::Seeded(seed));
+        let mut world = World::of_a_test(prog, Ids::Seeded(seed));
         world.delivery.auto = false;
         let c = world.c.clone();
         let code = &c.tests[test];
         let mut frame = vec![Value::None; code.slots];
-        let mut run = Run { world, roll: Random::new(seed), trace: Vec::new() };
-        let ran = code.body.iter().try_for_each(|stmt| run.line(stmt, &mut frame)).and_then(|()| run.settle());
-        ran.err().map(|Failure(reason)| Broken { seed, reason, trace: run.trace })
+        let mut run = Run { world, roll: Random::new(seed), trace: Vec::new(), at: Span::default() };
+        let ran = code.body.iter().try_for_each(|stmt| run.line(stmt, &mut frame));
+        let thrown = ran.and_then(|()| run.world.all_said()).and_then(|()| run.settle()).err()?;
+        Some(Broken { seed, stopped: run.world.why_stopped(&run.at, thrown), trace: run.trace })
     }
 
     /// Each test of a program `runs` times, from the seed `from`; a test stops at the first seed that breaks it.
@@ -246,7 +242,7 @@ impl Compiled {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClusterRun {
     /// Why it broke, or none.
-    pub reason: Option<String>,
+    pub stopped: Option<Stopped>,
     /// The steps, in order.
     pub trace: Vec<String>,
 }
@@ -258,19 +254,31 @@ struct OnNodes {
     at: String,
     ran: String,
     windows: std::collections::HashMap<String, String>,
+    // The line that runs, or the last that ran.
+    line: Span,
 }
 
 impl OnNodes {
-    fn holds(&self, after: &str) -> Result<(), Failure> {
+    // Why the test stopped, with what the log of each node said.
+    fn why_stopped(&self, thrown: Thrown) -> Stopped {
+        let mut logged = Vec::new();
         for name in self.net.names() {
-            if let Some(broken) = self.net.node(name).broken_invariant_seen() {
-                return Err(Failure(format!("{broken} at node {name}, after {after}")));
-            }
+            logged.append(&mut self.net.node(name).logs.lines);
+        }
+        let mut node = self.net.node(&self.at);
+        node.logs.lines = logged;
+        node.why_stopped(&self.line, thrown)
+    }
+
+    fn holds(&self, after: &str) -> Result<(), Thrown> {
+        for name in self.net.names() {
+            let held = self.net.node(name).holds_seen();
+            held.map_err(|broken| broken.after(&format!("{after}, at node {name}")))?;
         }
         Ok(())
     }
 
-    fn advance(&self, ms: i64) -> Result<(), Failure> {
+    fn advance(&self, ms: i64) -> Result<(), Thrown> {
         for name in self.net.names() {
             self.net.node(name).advance(ms)?;
         }
@@ -278,7 +286,7 @@ impl OnNodes {
     }
 
     // What the network does between two lines: each a chance, chosen by the seed.
-    fn between(&mut self) -> Result<(), Failure> {
+    fn between(&mut self) -> Result<(), Thrown> {
         let steps = self.net.roll.below(6);
         for _ in 0..steps {
             if self.net.roll.roll() < 0.15 {
@@ -292,28 +300,33 @@ impl OnNodes {
         Ok(())
     }
 
-    fn settle(&mut self, after: &str) -> Result<(), Failure> {
+    fn settle(&mut self, after: &str) -> Result<(), Thrown> {
         self.net.settle(SETTLE)?;
         self.holds(after)
     }
 
-    fn line(&mut self, stmt: &St, frame: &mut Vec<Value>) -> Result<(), Failure> {
+    fn line(&mut self, stmt: &St, frame: &mut Vec<Value>) -> Result<(), Thrown> {
+        let line = stmt.span.line;
+        self.line.clone_from(&stmt.span);
+        // The call before this line was made at its own node, which knows how it ended.
+        self.net.node(&self.at).may_run(stmt)?;
         if let Sk::At { ms, body } = &stmt.kind {
             self.between()?;
-            self.settle(&format!("line {}", stmt.line))?;
+            self.settle(&format!("line {line}"))?;
             self.advance(*ms)?;
-            self.net.say(format!("line {}: the clocks move on {ms} ms", stmt.line));
+            self.net.say(format!("line {line}: the clocks move on {ms} ms"));
             for inner in body {
                 self.line(inner, frame)?;
             }
             return Ok(());
         }
-        // A check of an answer reads it where the call before it was made, and a check of the state where the call
-        // ran, whose log `history` reads. A person's window stays on the node it opened at, chosen by the seed, and a
-        // line of no person runs at a node of the seed.
+        // A check of an answer reads it where the call before it was made, and a line that reads the state, `expect`,
+        // `let`, or `if`, where the call ran, whose log `history` reads. A person's window stays on the node it opened
+        // at, chosen by the seed, and a line of no person runs at a node of the seed.
         let person = person_of(stmt);
         let checks = matches!(stmt.kind, Sk::ExpectFailure(_) | Sk::ExpectReject(_));
-        let place = if matches!(stmt.kind, Sk::Expect { .. }) {
+        let reads = matches!(stmt.kind, Sk::Expect { .. } | Sk::Let { .. } | Sk::If { .. });
+        let place = if reads {
             self.ran.clone()
         } else if checks {
             self.at.clone()
@@ -326,18 +339,26 @@ impl OnNodes {
         if let Some(person) = person.filter(|person| person != "operator") {
             self.windows.insert(person, place.clone());
         }
-        let expect = matches!(stmt.kind, Sk::Expect { .. });
-        if expect {
-            self.settle(&format!("the lines before line {}", stmt.line))?;
+        if reads {
+            self.settle(&format!("the lines before line {line}"))?;
         } else if !checks {
             self.between()?;
+        }
+        let calls = !checks && !matches!(stmt.kind, Sk::Expect { .. } | Sk::Let { .. });
+        if calls {
             self.at.clone_from(&place);
         }
-        self.net.say(format!("line {} at node {place}", stmt.line));
+        self.net.say(format!("line {line} at node {place}"));
         self.net.take_ran_on();
         self.net.node(&place).test_line_seen(stmt, frame)?;
-        if !expect && !checks {
-            self.ran = self.net.take_ran_on().unwrap_or(place);
+        if calls {
+            self.ran = match self.net.take_ran_on() {
+                Some(ran) => {
+                    self.net.node(&place).ran_elsewhere(ran.logged);
+                    ran.node
+                }
+                None => place,
+            };
         }
         Ok(())
     }
@@ -375,11 +396,12 @@ impl World {
         let c = net.node(&names[0]).c.clone();
         let code = &c.tests[test];
         let mut frame = vec![Value::None; code.slots];
-        let mut run =
-            OnNodes { net, at: names[0].clone(), ran: names[0].clone(), windows: std::collections::HashMap::new() };
-        let ran =
-            code.body.iter().try_for_each(|stmt| run.line(stmt, &mut frame)).and_then(|()| run.settle("the last line"));
-        Ok(ClusterRun { reason: ran.err().map(|Failure(reason)| reason), trace: run.net.trace() })
+        let (at, ran) = (names[0].clone(), names[0].clone());
+        let mut run = OnNodes { net, at, ran, windows: std::collections::HashMap::new(), line: Span::default() };
+        let ran = code.body.iter().try_for_each(|stmt| run.line(stmt, &mut frame));
+        let ran = ran.and_then(|()| run.net.node(&run.at).all_said()).and_then(|()| run.settle("the last line"));
+        let stopped = ran.err().map(|thrown| run.why_stopped(thrown));
+        Ok(ClusterRun { stopped, trace: run.net.trace() })
     }
 }
 
@@ -396,9 +418,9 @@ impl World {
             for i in 0..runs {
                 let seed = from + i;
                 let run = World::simulate_cluster_test(prog, at, seed, nodes)?;
-                if let Some(reason) = run.reason {
+                if let Some(stopped) = run.stopped {
                     found.runs = i + 1;
-                    found.broken = Some(Broken { seed, reason, trace: run.trace });
+                    found.broken = Some(Broken { seed, stopped, trace: run.trace });
                     break;
                 }
             }

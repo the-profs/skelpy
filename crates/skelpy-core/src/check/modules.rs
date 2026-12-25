@@ -1291,6 +1291,7 @@ impl Resolver<'_> {
                     compensate.name = self.reference(&compensate.name.clone(), &span);
                 }
             }
+            StmtKind::Answers(answers) => answers.system = self.reference(&answers.system.clone(), &span),
             StmtKind::Stop { name, .. }
             | StmtKind::Database { name, .. }
             | StmtKind::GateCall { name, .. }

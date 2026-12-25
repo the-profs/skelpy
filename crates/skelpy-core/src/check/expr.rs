@@ -61,6 +61,18 @@ pub fn waits_on<'a>(prog: &'a Program, e: &Expr) -> Option<&'a Secret> {
     is_outside(secret.source).then_some(secret)
 }
 
+/// The secret an effect first asks through and waits for; none of one that asks nothing outside.
+#[must_use]
+pub fn asks_first<'a>(prog: &'a Program, effect: &str) -> Option<&'a Secret> {
+    let mut first = None;
+    super::walk::walk_stmts(&prog.effect(effect)?.body, &mut |e| {
+        if first.is_none() {
+            first = waits_on(prog, e);
+        }
+    });
+    first
+}
+
 pub(super) fn unknown_tag(prog: &Program, at: &Span, name: &str) -> CompileError {
     let near = foreign::value(name)
         .map_or_else(|| slip_in_file(at, name, prog.tags.keys()), |ours| foreign::written(at, name, ours));

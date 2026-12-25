@@ -5,8 +5,8 @@
 //! file is opened twice. The handle that reads is read-only, so a query that writes is
 //! refused by SQLite itself; the handle that writes runs each write in a transaction with its key.
 
-use super::Written;
 use super::rows::{Cell, exact};
+use super::{Fault, Written};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use skelpy_core::bounds::STATEMENT_MS;
@@ -211,14 +211,14 @@ impl Refused {
         self.is(&["BUSY", "LOCKED", "INTERRUPT"])
     }
 
-    // What the server's log says of a write, and whether the same write may succeed later: another writer holds the
+    // What the server's log says of a statement, and whether the same statement may succeed later: another writer holds the
     // file, the statement was stopped, the disk failed or is full, the file could not be opened, or it is read-only for
     // now. Any other error is the statement's own.
-    fn of_write(self) -> (String, bool) {
+    fn fault(self) -> Fault {
         let again = self.needs_longer() || self.is(&["IOERR", "FULL", "CANTOPEN", "READONLY", "PROTOCOL"]);
         match self.code {
-            Some(code) => (format!("{} ({code})", self.message), again),
-            None => (self.message, again),
+            Some(code) => Fault::of(format!("{} ({code})", self.message), again),
+            None => Fault::of(self.message, again),
         }
     }
 }
@@ -382,16 +382,16 @@ impl Sqlite {
     ///
     /// # Errors
     /// What SQLite says of the query, or of a parameter it cannot take.
-    pub fn read(&mut self, sql: &str, values: &[Value], limit: usize) -> Result<Vec<Row>, String> {
-        self.read_within(WHOLE, sql, values, limit).map_err(|refused| refused.message)
+    pub fn read(&mut self, sql: &str, values: &[Value], limit: usize) -> Result<Vec<Row>, Fault> {
+        self.read_within(WHOLE, sql, values, limit).map_err(Refused::fault)
     }
 
     /// The rows of a query, as `read` gives them, when it ends in a moment: none when it does not, or when another
     /// writer holds the file, and it is then asked with `read`, off the thread the calls run on.
-    pub fn read_at_once(&mut self, sql: &str, values: &[Value], limit: usize) -> Option<Result<Vec<Row>, String>> {
+    pub fn read_at_once(&mut self, sql: &str, values: &[Value], limit: usize) -> Option<Result<Vec<Row>, Fault>> {
         match self.read_within(AT_ONCE, sql, values, limit) {
             Err(refused) if refused.needs_longer() => None,
-            ran => Some(ran.map_err(|refused| refused.message)),
+            ran => Some(ran.map_err(Refused::fault)),
         }
     }
 
@@ -424,8 +424,8 @@ impl Sqlite {
     ///
     /// # Errors
     /// Why the write failed, and whether trying it again may help.
-    pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, (String, bool)> {
-        self.exec_within(WHOLE, sql, values, key, hash).map_err(Refused::of_write)
+    pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, Fault> {
+        self.exec_within(WHOLE, sql, values, key, hash).map_err(Refused::fault)
     }
 
     /// A write, as `exec` makes it, when it ends in a moment: none when it does not, or when another writer holds the
@@ -436,10 +436,10 @@ impl Sqlite {
         values: &[Value],
         key: &str,
         hash: &str,
-    ) -> Option<Result<Written, (String, bool)>> {
+    ) -> Option<Result<Written, Fault>> {
         match self.exec_within(AT_ONCE, sql, values, key, hash) {
             Err(refused) if refused.needs_longer() => None,
-            ran => Some(ran.map_err(Refused::of_write)),
+            ran => Some(ran.map_err(Refused::fault)),
         }
     }
 

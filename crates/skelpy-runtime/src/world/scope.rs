@@ -15,8 +15,8 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::outside::Asked;
 use crate::outside::rows::{Cell, Cells, answer_value, row_value};
+use crate::outside::{Again, Asked, Fault};
 use skelpy_core::bounds::{GIVEN_BYTES_MOST, QUERY_ROWS, READ_STEPS, written_count};
 use skelpy_core::syntax::ast::{SType, Source as Reached};
 use skelpy_core::syntax::show::show_type;
@@ -37,7 +37,7 @@ fn unavailable(detail: String) -> Stop {
 
 // A value as another system is sent it: a person's value open, since the program says what for, and a sealed one not
 // at all.
-fn open(value: &Value) -> Result<Json, String> {
+pub(crate) fn open(value: &Value) -> Result<Json, String> {
     let mut sealed = false;
     let mut opened = |held: &Value| {
         if let Value::Personal(personal) = held
@@ -65,7 +65,7 @@ fn read_answer(prog: &Program, name: &str, kind: Option<&SType>, answer: &str) -
 /// or nothing yet.
 enum Held {
     Value(Value),
-    Failed(String),
+    Failed(Fault),
     Missing,
 }
 
@@ -73,7 +73,7 @@ enum Held {
 // answer as it came, so a call run again with every earlier answer does not read each again. An answer of another
 // shape than the ask, which `read` gives none for, is none yet.
 fn held_answer(
-    answers: &mut HashMap<String, Result<crate::outside::Answer, String>>,
+    answers: &mut HashMap<String, Result<crate::outside::Answer, Fault>>,
     key: &str,
     how: &str,
     read: impl FnOnce(&crate::outside::Answer) -> Result<Option<Value>, Stop>,
@@ -81,7 +81,7 @@ fn held_answer(
     use crate::outside::Answer;
     let Some(entry) = answers.get_mut(key) else { return Ok(Held::Missing) };
     let answer = match entry {
-        Err(why) => return Ok(Held::Failed(why.clone())),
+        Err(fault) => return Ok(Held::Failed(fault.clone())),
         Ok(answer) => answer,
     };
     if let Answer::Read { how: done, value, .. } = answer
@@ -393,6 +393,15 @@ pub(crate) struct Server<'a> {
 }
 
 impl Server<'_> {
+    // A call that another system did not answer: what the server's log says of it, and, for the clock, whether the call
+    // may be run again later.
+    fn unanswered(&mut self, name: &str, fault: &Fault) -> Stop {
+        let asking = &mut self.outside.asking;
+        asking.posted |= fault.again == Again::Repeats;
+        asking.unanswered = fault.again == Again::Helps;
+        unavailable(format!("{name}: {}", fault.why))
+    }
+
     // The rows of a query of a database that is not the stand-in, read as the record it names.
     fn read_link(
         &mut self,
@@ -418,10 +427,10 @@ impl Server<'_> {
             })?;
             return match held {
                 Held::Value(rows) => Ok(rows),
-                Held::Failed(why) => Err(unavailable(format!("{name}: {why}"))),
+                Held::Failed(fault) => Err(self.unanswered(name, &fault)),
                 Held::Missing => {
                     if let Some(rows) = self.read_at_once(name, secret, &address, sql, params) {
-                        let (rows, cells) = rows.map_err(|why| unavailable(format!("{name}: {why}")))?;
+                        let (rows, cells) = rows.map_err(|fault| self.unanswered(name, &fault))?;
                         return checked_rows(self.prog, name, read, &rows, cells);
                     }
                     let ask = crate::outside::Ask::Read {
@@ -432,17 +441,18 @@ impl Server<'_> {
                         sql: sql.to_string(),
                         params: params.to_vec(),
                     };
-                    self.outside.asked = Some((key, ask));
+                    self.outside.asking.asked = Some((key, ask));
                     Err(Stop::Wait)
                 }
             };
         }
         let mut databases = self.outside.databases();
-        let link =
-            databases.link(name, secret, &address, &data_dir).map_err(|why| unavailable(format!("{name}: {why}")))?;
-        let rows = link.read(sql, params, QUERY_ROWS).map_err(|why| unavailable(format!("{name}: {why}")))?;
-        let cells = link.cells();
+        let rows = match databases.link(name, secret, &address, &data_dir) {
+            Ok(link) => link.read(sql, params, QUERY_ROWS).map(|rows| (rows, link.cells())),
+            Err(why) => Err(Fault::for_now(why)),
+        };
         drop(databases);
+        let (rows, cells) = rows.map_err(|fault| self.unanswered(name, &fault))?;
         checked_rows(self.prog, name, read, &rows, cells)
     }
 
@@ -455,14 +465,14 @@ impl Server<'_> {
         address: &str,
         sql: &str,
         params: &[Value],
-    ) -> Option<Result<Read, String>> {
+    ) -> Option<Result<Read, Fault>> {
         if secret.source != Reached::Sqlite || self.outside.writing.to(name) > 0 {
             return None;
         }
         let mut databases = self.outside.databases();
         let link = match databases.link(name, secret, address, &self.outside.data_dir) {
             Ok(link) => link,
-            Err(why) => return Some(Err(why)),
+            Err(why) => return Some(Err(Fault::for_now(why))),
         };
         let cells = link.cells();
         let crate::outside::Link::Sqlite(file) = link else { return None };
@@ -579,6 +589,9 @@ impl Hooks for Server<'_> {
             Some(Err(why)) => Err(Stop::said(why)),
             _ => Err(Stop::said(format!("{method} takes a Text"))),
         };
+        // What a call posted is known by its place among what it posts, and not by what it sends: run again, it has
+        // the answer of what was posted, and posts nothing else in its place, though the state it reads changed.
+        let mut place = None;
         let asked = match method {
             "ask" => Asked::Ask(text(args.first())?),
             "get" => Asked::Get(text(args.first())?),
@@ -589,36 +602,44 @@ impl Hooks for Server<'_> {
                     return Err(Stop::said(format!("what {name} is posted is above {GIVEN_BYTES_MOST} bytes")));
                 }
                 let body = open(body).map_err(Stop::said)?;
-                Asked::Post(path, body)
+                let nth = self.outside.asking.place_of_post(name, &path);
+                place = Some(format!("{name}\0post {path}\0{nth}"));
+                let once = secret.once_by.is_some();
+                let known = if once { self.outside.asking.post_key(name, &path, nth) } else { String::new() };
+                Asked::Post(path, body, known)
             }
         };
+        // One the service would not know, sent again.
+        let unknown = matches!(&asked, Asked::Post(_, _, known) if known.is_empty());
         let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
         let key = at.and_then(|at| self.st.material.get(at)).map_or("", String::as_str);
         // A server's call waits for a model or a service off the world, as for a database.
         let read = if self.outside.waits && crate::outside::Outside::reached(secret) {
-            let asking = format!("{name}\0{}", asked.json().line());
+            let asking = place.unwrap_or_else(|| format!("{name}\0{}", asked.json().line()));
             let how = kind.map_or_else(String::new, show_type);
             let held = held_answer(&mut self.outside.answers, &asking, &how, |answer| match answer {
                 crate::outside::Answer::Text(text) => read_answer(prog, name, kind, text).map(Some),
                 _ => Ok(None),
-            })?;
-            match held {
+            });
+            self.outside.asking.posted |= unknown && !matches!(held, Ok(Held::Failed(_) | Held::Missing));
+            match held? {
                 Held::Value(read) => read,
-                Held::Failed(why) => return Err(unavailable(format!("{name}: {why}"))),
+                Held::Failed(fault) => return Err(self.unanswered(name, &fault)),
                 Held::Missing => {
-                    let client = self
-                        .outside
-                        .client(secret, key)
-                        .map_err(|why| unavailable(format!("{name}: {}", why.message)))?;
-                    self.outside.asked = Some((asking, crate::outside::Ask::Answer { client, asked }));
+                    let client = match self.outside.client(secret, key) {
+                        Ok(client) => client,
+                        Err(fault) => return Err(self.unanswered(name, &fault)),
+                    };
+                    self.outside.asking.asked = Some((asking, crate::outside::Ask::Answer { client, asked }));
                     return Err(Stop::Wait);
                 }
             }
         } else {
-            let answer = self
-                .outside
-                .answer(secret, key, &asked)
-                .map_err(|why| unavailable(format!("{name}: {}", why.message)))?;
+            let answer = match self.outside.answer(secret, key, &asked) {
+                Ok(answer) => answer,
+                Err(fault) => return Err(self.unanswered(name, &fault)),
+            };
+            self.outside.asking.posted |= unknown;
             read_answer(prog, name, kind, &answer)?
         };
         self.keep_answer(name, personal, &read);
@@ -632,7 +653,11 @@ impl Hooks for Server<'_> {
         };
         let Some(name) = name else { return Err(Stop::said("verify needs a secret")) };
         let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
-        let material = at.and_then(|at| self.st.material.get(at)).map_or("", String::as_str);
+        let material = if self.outside.is_of_a_test() {
+            self.outside.stand_ins().held(name)
+        } else {
+            at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default()
+        };
         if material.is_empty() {
             return Ok(false);
         }

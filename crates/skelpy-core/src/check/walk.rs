@@ -3,7 +3,7 @@
 
 use crate::errors::Span;
 use crate::syntax::ast;
-use crate::syntax::ast::{Action, Expr, ExprKind, Item, ItemKind, Part, Step, Stmt, StmtKind, Ui, UiKind, Wait};
+use crate::syntax::ast::{Action, Expr, ExprKind, Item, ItemKind, Part, Reply, Step, Stmt, StmtKind, Ui, UiKind, Wait};
 use std::collections::BTreeSet;
 
 /// The expressions an expression holds, in the order they are written.
@@ -372,6 +372,12 @@ pub fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
             out.extend(in_.as_ref());
         }
         StmtKind::Stop { args, .. } => out.extend(args),
+        StmtKind::Answers(answers) => {
+            out.extend(answers.args.iter().flatten());
+            if let Reply::Value(value) = &answers.reply {
+                out.push(value);
+            }
+        }
         StmtKind::After(after) => {
             if let Wait::Worked(wait) = &after.wait {
                 out.push(wait);
@@ -423,6 +429,12 @@ pub fn stmt_exprs_mut(stmt: &mut Stmt) -> Vec<&mut Expr> {
             out.extend(in_.as_mut());
         }
         StmtKind::Stop { args, .. } => out.extend(args.iter_mut()),
+        StmtKind::Answers(answers) => {
+            out.extend(answers.args.iter_mut().flatten());
+            if let Reply::Value(value) = &mut answers.reply {
+                out.push(value);
+            }
+        }
         StmtKind::After(after) => {
             if let Wait::Worked(wait) = &mut after.wait {
                 out.push(wait);

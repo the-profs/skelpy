@@ -9,9 +9,9 @@ mod numbers;
 use numbers::{number, number_read};
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
-use skelpy_runtime::outside::Written;
 use skelpy_runtime::outside::postgres::{Failure, Postgres};
 use skelpy_runtime::outside::rows::Cell;
+use skelpy_runtime::outside::{Again, Fault, Written};
 
 fn url() -> Option<String> {
     std::env::var("SKELPY_TEST_POSTGRES").ok().filter(|url| !url.is_empty())
@@ -52,10 +52,7 @@ fn rows_of_every_kind_come_back_and_a_write_runs_once_by_its_key() {
     // A statement the server refuses says why, with its SQLSTATE, and is not tried again; the one that reads refuses a
     // write.
     let refused = db.exec(&insert, &args, &format!("{schema}-again"), "c");
-    assert_eq!(
-        refused,
-        Err(("duplicate key value violates unique constraint \"items_pkey\" (23505)".to_string(), false))
-    );
+    assert_eq!(refused, Err(Fault::for_good("duplicate key value violates unique constraint \"items_pkey\" (23505)")));
     let wrote = db.read(
         &format!("insert into {schema}.items (id, name, price_cents) values (gen_random_uuid(), 'x', 1) returning id"),
         &[],
@@ -180,7 +177,7 @@ fn a_number_of_each_kind_is_kept_by_the_column_it_is_written_to() {
         &format!("{schema}-past"),
         "h",
     );
-    assert!(matches!(&past, Err((why, false)) if why.ends_with("(22003)")), "{past:?}");
+    assert!(matches!(&past, Err(Fault { why, again: Again::Fails }) if why.ends_with("(22003)")), "{past:?}");
     // Every digit of a float comes back, whatever the server is set to.
     let digits = db.read("select current_setting('extra_float_digits') as n", &[], 1).expect("it reads");
     assert_eq!(number_read("Int", &digits), Ok(Value::Int(3)));

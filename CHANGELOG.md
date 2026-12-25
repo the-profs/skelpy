@@ -6,6 +6,10 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Added
 
+- A test says what a model or a service answers, `bank.post("/charges", _) -> "taken"`, `-> status 402`, or `-> nothing`, gives a database of PostgreSQL or MySQL its tables as it did one of SQLite, and says what a secret of `env` holds, `pin = "1234"` ([Tests](docs/reference.md#tests), [test-line](docs/errors.md#test-line)).
+- `skelpy test --json`, one document with each failure's test, place, reason, and what was found.
+- `once by "Idempotency-Key"`, after the address of a service, names the header it knows a post by ([reference](docs/reference.md#models-and-services)): each post carries a key, the same when it is sent again, by the same call, job, or message, also after a restart, so a payment whose answer was lost is asked again and done once.
+- A message with a key, `after 0.ms charge(id) key id`, runs an effect that asks a database, a model, or a service.
 - A registry keeps every version of a package ([reference](docs/reference.md#files)): `skelpy publish` puts the version in the folder `SKELPY_REGISTRY` names, where nothing changes it after, `skelpy add tax@1.0.0` asks for one, and `skelpy install` fetches the one the lock says, which a newer one took the place of before. `add` says what another major changed of what the package exports.
 - A `let`, a `local`, a `presence`, and a value of a view may say its kind, `let first: Option[Text] = none`, as a `var` may.
 - A list that is not shared is read by a position whatever it holds, `parts[0]`, records too.
@@ -14,7 +18,6 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - A relation is exported, and used by the files that import its module; `record Line of orders.Order` and `locks orders.orders` name what another file declares.
 - `skelpy map` says of each effect what it holds whole and each refusal with when it happens, and lists the enums, the pures the rules read with what they give, and the migrations; `--json` has them too.
 - `skelpy check --json` is one document whatever it is asked: `log`, `databases`, and `notes` beside `errors`.
-
 - Interfaces ([reference](docs/reference.md#interfaces), [design](docs/design/generics.md#interfaces)): `interface Shape { pure area(self) -> Float }` says what a kind can do, `implement Shape for Circle { ... }` how one does it, and `pure total[T: Shape](all: List[T]) -> Float` takes any kind that has it, and calls `one.area()`. `T: Ordered`, `T: Key`, `T: Shown`, and `T: Number` are of the language's own kinds. A pure that asks for something is one pure for each kind it is used with, so a call through an interface costs what a call does, and what the compiler knows of a person's data is known of each kind. A method is of an interface that the file declares or imports. A package exports them, and publishing one holds it to those it had ([interface](docs/errors.md#interface), [lacks-interface](docs/errors.md#lacks-interface)).
 - Two `Text`s are compared with `<`, `>`, `<=`, and `>=`, by their characters, as `min` and `max` compare them.
 - Records, enums, and pures take kinds ([reference](docs/reference.md#kinds-that-are-taken), [design](docs/design/generics.md#kinds-that-are-taken)): `record Page[T] { rows: List[T] }`, `enum Tree[T] { Leaf, Node(Tree[T], T, Tree[T]) }`, `pure best[T](rows: List[T], by: pure(T) -> Int) -> Option[T]`. A use says them, `Page[Item]`, and a value or a call does not: they are found from what it is given. A value of a kind taken is kept, given, and compared with `==`, and what only some kinds do is taken as a function ([any-kind](docs/errors.md#any-kind)). A view and a message are of a record with its kinds, `view PageView(Page[Item])`, one `migrate` moves a record whatever its kinds, and nothing of them is there when the program runs.
@@ -59,12 +62,19 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- A test reaches no system of the program, and reads no environment, whatever keys it holds; so do `skelpy test --simulate` and `skelpy security`. They asked the real service and wrote to the real database when the keys were set.
+- A test that does not hold says its line, the values the line read, how the call before it ended, and what the server's log would say. It said `expected stock == 3 at seq 4`.
+- A call of a test that is refused or fails, and that the next line does not say, stops the test: `expect reject "sold out"` or `expect failure forbidden`. A test passed whose calls had all failed.
+- `skelpy test` of a folder runs the other programs when one does not compile.
+- The server's log says the line of the program where a call stopped, `divide: division by zero (line 58)`.
+- What the clock runs, a job of `after`, a message, a run of `every`, is run again while the system it asks does not answer for now, after 2 s, then twice as long each time up to an hour, for as long as it takes. A job was given up at the first answer that did not come, with a line in the log that named no effect; what posted something that may have been done, to a service with no `once by`, is not run again, and the log says so.
+- The clock has 32 calls at once to one model or service, 8 to one database, and 128 in all, and the next begins as one ends, in the order they are due, apart from the calls of windows. It was one caller with 8, and the others were refused together and came back together: 100 jobs of 0.3 s each could take hours, and now take about a second. A round of the clock costs what it runs, and not the whole queue: 4000 jobs waiting are run in 0.6 s, 8000 in 1 s.
+- Two posts of one call to one path with one body are two posts. The second was given the answer of the first, and not sent.
 - `skelpy map --diff` says what changed as a reader reviews it: the refusals, the times, the lines of an effect, what a pure gives, the tags of an enum, and a name that `was` renames as one name. It said "no change to the rules" when a `reject` was taken away or a pure that an `allow` reads changed, and said one new module in forty lines.
 - A command given a module, a test file, or a view works on the program it is of, and given a package, on its front, where it took the file for a program and found mistakes that are not there. `skelpy check` says which `.sky` files of the folder are no part of the program.
 - The parameters of a flow do not take the name of a field of its rows: `flow named(jobs, title: Text) as Card where title == title` kept every row ([name-taken](docs/errors.md#name-taken)).
 - An import of a module that does something by being in the program, a `shared`, an effect, an `every`, a gate, or an `implement`, is used without being named. `skelpy check --fix` took away the import of a module of jobs, and the jobs with it.
 - `skelpy check --fix` does not change a name for one of another kind, `List[b.Tool]` for `List[b.tools]`, nor a short word whose letter differs, `Tool` for `Bool`: the mistake asks.
-
 - A flow sorted by a field that has no order, a list, a map, a set, a `Result`, a tuple, a record, or an enum whose tags hold values, does not compile. Its rows came in an order that nothing said.
 - The tags of an enum are written with one comma between two, or none: `enum State { , Open,, Paid }` was read.
 - An effect that must lock a collection is told how, `effect recount(...) locks seats`, and a record written as a call, `Pair(1, 2)`, is told that it is made with its fields.
@@ -142,6 +152,10 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- On a cluster, a message whose effect asks a service that is not reached was handed to its node again within two seconds, for as long as the service was down. It waits where it was sent, longer each time, as one that runs there does.
+- `skelpy test --simulate --nodes` read `let t = first(tasks) { ... }` of a test at a node that had not heard of the row yet, and said that the test does not hold.
+- A call that began while another was asking a system could take what the other had asked, so an answer went to the wrong call, or to none.
+- `skelpy map` said of an effect placed by its row that it works "with its" and nothing after, when no other rows go with it.
 - `skelpy check --log log --json` said `"ok":true`, and ended well, of a log the program does not read.
 - A row that an effect finds through a pure, `price_of(id)`, is that row, and not the whole collection, so the effect needs no `locks`; and an effect that finds two through pures is told so.
 - `locks`, a flow, and a replica that name a collection the program does not have are refused; `locks nosuch` compiled.
@@ -150,7 +164,6 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 - `skelpy move` carries an enum whose tag a file imports by its name, what a front exports of the file it leaves, and a name of the module's own spelling; takes away the file it empties; writes `was` as a package's names are kept; and says that a program did not compile before the move, where it blamed the move.
 - `skelpy why` finds a value by the name its file writes, `m` of `b.m`, asks which when more than one module has it, and says when a path names nothing.
 - A test file that imports the module it is beside, and a file that names a module it does not import, are told so, where they read "the modules import each other: orders -> orders" and `unknown name`.
-
 - A value given to a component lost the kind of its prop: `:rate="3"` of a `Float` was an `Int`, and `1` of an `Option[Int]` was no `Option`, so what the component worked out of it was refused or wrong. It has the kind that `props` says.
 - A record made in a view, or by a pure that runs in the window, showed nothing, and the console said `unknown name`. The window makes records as the server does.
 - A package that uses another, `use money { euros }`, could not be published, as its names were not found: `skelpy publish` reads what it requires where `skelpy add`, which now runs in the folder of a package too, installed it. One that uses a file of a package of two names, `use shop.price.rounding`, could not be added. The mistake of a `use` whose package is not there names the package as it is written, `skelpy add shop.tax`, where it named `shop`. A package gives again what another of its files exports, `export import tax { rate }`, which was refused.

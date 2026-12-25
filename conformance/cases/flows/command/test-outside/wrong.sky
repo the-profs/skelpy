@@ -1,0 +1,23 @@
+secret bank = http("https://bank.example.com", env("BANK_KEY")) keeps nothing
+secret helper = model("https://api.example.com/v1", "m", env("K")) keeps nothing
+secret shop = postgres(env("SHOP"))
+secret pin = env("PIN")
+shared n = 0
+effect pay(bank: secret, cents: Int) {
+  allow anyone
+  let said = bank.post("/charges", cents)
+}
+test "a" {
+  bank.post("/charges") -> status 402
+  bank.get("/x") -> status 200
+  bank.get(3) -> nothing
+  helper.get("/x") -> 1
+  shop.query(_) -> 1
+  nobody.get("/x") -> 1
+  bank.post("/x", pin) -> 1
+  bank.post("/x", _) -> pin
+  database bank "create table"
+  pin = 3
+  bank = "x"
+  pay(1) as anna
+}

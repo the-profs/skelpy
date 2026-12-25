@@ -65,6 +65,13 @@ pub const CALL_ASKS_MOST: usize = 32;
 pub const WAITING_CALLS_PER_CALLER: usize = 8;
 /// The most calls of all callers that wait for other systems at once, each asking on a thread of its own.
 pub const WAITING_CALLS_MOST: usize = 256;
+/// How many of the clock's calls, the jobs of `after`, the messages, and the runs of `every`, wait at once for one model
+/// or service: the others begin as each ends, in the order they are due.
+pub const JOBS_ASKING_A_SERVICE: usize = 32;
+/// The same for a database, which has fewer connections to give, and gives some of them to the calls of windows.
+pub const JOBS_ASKING_A_DATABASE: usize = 8;
+/// How many of the clock's calls wait for other systems at once: the others that may wait are left to the windows.
+pub const JOBS_ASKING_MOST: usize = 128;
 
 /// How long a model is waited for, when its secret says no `waits`.
 pub const MODEL_WAIT_MS: i64 = 60_000;

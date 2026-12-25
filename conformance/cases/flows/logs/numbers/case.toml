@@ -36,7 +36,7 @@ stdout = "ok\n"
 [[step]]
 run = ["call", "read", "after.sky", "1e300"]
 exit = 1
-stderr = "1e+300 is not held by Decimal, which holds up to 38 digits\nunavailable\n"
+stderr = "read: 1e+300 is not held by Decimal, which holds up to 38 digits (line 18)\nunavailable\n"
 
 [[step]]
 log = "after.sky.log"

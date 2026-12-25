@@ -3,23 +3,29 @@
 
 use crate::End;
 use crate::args::{Parsed, Usage};
-use crate::check::{compiled, entry_of, join};
+use crate::check::{entry_of, folder_of, join, lines_of, read_from};
 use skelpy_core::check::program::Program;
+use skelpy_core::errors::diagnostics::diagnostics;
+use skelpy_core::errors::render::{COMMAND, place, render_errors, render_found};
+use skelpy_core::package::Failure;
 use skelpy_core::package::read::read_units;
-use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::syntax::lexer::read_source;
+use skelpy_core::value::json::Json;
 use skelpy_runtime::disk::DiskTree;
-use skelpy_runtime::world::{Broken, Ids, World};
+use skelpy_runtime::world::{Broken, Ids, Simulated, Stopped, World};
 use std::path::Path;
 use std::sync::Arc;
 
 /// Runs `skelpy test`.
 pub fn run(args: &Parsed) -> End {
     let target = args.pos.first().map_or(".", String::as_str);
-    let simulating = args.has("--simulate");
-    if !simulating && ["--runs", "--seed", "--nodes"].iter().any(|flag| args.has(flag)) {
+    if !args.has("--simulate") && ["--runs", "--seed", "--nodes"].iter().any(|flag| args.has(flag)) {
         return End::Usage(Usage("--runs, --seed, and --nodes are for --simulate".into()));
     }
+    let simulated = match Simulate::of(args) {
+        Ok(simulated) => simulated,
+        Err(end) => return end,
+    };
     let at = Path::new(target);
     if !at.exists() {
         return End::Failed(format!("no file or folder {target}"));
@@ -33,111 +39,195 @@ pub fn run(args: &Parsed) -> End {
     } else {
         programs_under(target)
     };
-    let mut failed = 0;
-    let mut tests = 0;
-    let mut programs = 0;
+    let mut report = Report { json: args.has("--json"), ..Report::default() };
     for path in &files {
-        let prog = match compiled(path, true) {
+        report.program(path, simulated.as_ref());
+    }
+    report.end(target)
+}
+
+// The lines of a file of the program, by the name its places carry.
+type Lines<'a> = dyn Fn(Option<&str>) -> Option<Vec<String>> + 'a;
+
+// How `--simulate` runs each test: so many times from the first seed, or once with one seed, saying its steps, on so
+// many nodes.
+struct Simulate {
+    nodes: usize,
+    runs: u32,
+    seed: Option<u32>,
+}
+
+impl Simulate {
+    fn of(args: &Parsed) -> Result<Option<Simulate>, End> {
+        if !args.has("--simulate") {
+            return Ok(None);
+        }
+        let nodes: usize = args.value("--nodes").map_or(1, |nodes| nodes.parse().unwrap_or(0));
+        if !(1..=26).contains(&nodes) {
+            return Err(End::Usage(Usage("--nodes is from 1 to 26".into())));
+        }
+        let runs = args.value("--runs").map_or(1000, |runs| runs.parse().unwrap_or(1000));
+        Ok(Some(Simulate { nodes, runs, seed: args.value("--seed").map(|seed| seed.parse().unwrap_or(0)) }))
+    }
+
+    // What the runs of each test of a program found.
+    fn found(&self, prog: &Arc<Program>) -> Result<Vec<Simulated>, String> {
+        let (runs, from) = self.seed.map_or((self.runs, 1), |seed| (1, seed));
+        if self.nodes > 1 {
+            return World::simulate_cluster(prog, runs, from, self.nodes);
+        }
+        Ok(World::simulate(prog, runs, from))
+    }
+}
+
+// What the tests came to: said on the terminal as they run, and as one JSON document at the end when that is asked.
+#[derive(Default)]
+struct Report {
+    json: bool,
+    programs: usize,
+    tests: usize,
+    failed: usize,
+    failures: Vec<Json>,
+    // The mistakes of the programs that do not compile, whose tests did not run.
+    errors: Vec<Json>,
+    uncompiled: usize,
+}
+
+impl Report {
+    fn say(&self, line: &str) {
+        if !self.json {
+            println!("{line}");
+        }
+    }
+
+    fn warn(&self, line: &str) {
+        if !self.json {
+            eprintln!("{line}");
+        }
+    }
+
+    fn program(&mut self, path: &str, simulated: Option<&Simulate>) {
+        let (source, result, reading) = match read_from(&DiskTree::new(folder_of(path)), path, true) {
+            Ok(read) => read,
+            Err(why) => return self.not_run(&why, None),
+        };
+        let lines = lines_of(&source, &reading);
+        let prog = match result {
             Ok(prog) => Arc::new(prog),
-            Err(end) => return end,
+            Err(Failure::Said(why)) => return self.not_run(&why, None),
+            Err(Failure::Mistake(err)) => {
+                let Json::List(mistakes) = diagnostics(&err, path, &lines) else { unreachable!("a list of mistakes") };
+                return self.not_run(&render_errors(&err, path, &lines, &COMMAND), Some(mistakes));
+            }
         };
         if prog.tests.is_empty() {
-            println!("{path}: no tests");
-            continue;
+            return self.say(&format!("{path}: no tests"));
         }
-        programs += 1;
-        tests += prog.tests.len();
-        if simulating {
-            match simulated(path, &prog, args) {
-                Ok(broken) => failed += broken,
-                Err(end) => return end,
+        self.programs += 1;
+        self.tests += prog.tests.len();
+        let before = self.failed;
+        let Some(simulated) = simulated else {
+            for failed in World::run_tests(&prog, Ids::Random) {
+                self.failure(path, &failed.test, &failed.stopped, &lines, None);
             }
-            continue;
-        }
-        let errors = World::run_tests(&prog, Ids::Random);
-        for error in &errors {
-            eprintln!("{path}: {error}");
-        }
-        failed += errors.len();
-        if errors.is_empty() {
-            println!("{path}: ok");
-        }
-    }
-    if programs == 0 {
-        eprintln!("no tests in {target}");
-        return End::Code(1);
-    }
-    let plural = |count: usize| if count == 1 { "" } else { "s" };
-    let failures = if failed > 0 { format!(", {failed} failed") } else { String::new() };
-    println!("{tests} test{} in {programs} program{}{failures}", plural(tests), plural(programs));
-    End::Code(u8::from(failed > 0))
-}
-
-/// A program's tests run under `--simulate`: each many times from the first seed, or once with the seed given, saying
-/// its steps; how many broke.
-fn simulated(path: &str, prog: &Arc<Program>, args: &Parsed) -> Result<usize, End> {
-    let nodes: u32 = args.value("--nodes").map_or(1, |nodes| nodes.parse().unwrap_or(0));
-    if !(1..=26).contains(&nodes) {
-        return Err(End::Usage(Usage("--nodes is from 1 to 26".into())));
-    }
-    let count = usize::try_from(nodes).unwrap_or(1);
-    let on = if nodes > 1 { format!(" --nodes {nodes}") } else { String::new() };
-    let mut broken = 0;
-    if let Some(seed) = args.value("--seed") {
-        let seed: u32 = seed.parse().unwrap_or(0);
-        let names = tests_of(prog);
-        for (at, name) in names.iter().enumerate() {
-            let found = if count > 1 {
-                let run = World::simulate_cluster_test(prog, at, seed, count).map_err(End::Failed)?;
-                run.reason.map(|reason| Broken { seed, reason, trace: run.trace })
-            } else {
-                World::simulate_test(prog, at, seed)
-            };
-            let Some(found) = found else {
-                println!("{path}: \"{name}\" holds with seed {seed}");
-                continue;
-            };
-            broken += 1;
-            let steps: Vec<String> = found.trace.iter().map(|step| format!("  {step}")).collect();
-            eprintln!("{path}: \"{name}\" breaks with seed {seed}: {}\n{}", found.reason, steps.join("\n"));
-        }
-        return Ok(broken);
-    }
-    let runs: u32 = args.value("--runs").map_or(1000, |runs| runs.parse().unwrap_or(1000));
-    let results = if count > 1 {
-        World::simulate_cluster(prog, runs, 1, count).map_err(End::Failed)?
-    } else {
-        World::simulate(prog, runs, 1)
-    };
-    for result in results {
-        let Some(found) = result.broken else {
-            println!("{path}: \"{}\" holds in {} runs", result.test, result.runs);
-            continue;
+            if self.failed == before {
+                self.say(&format!("{path}: ok"));
+            }
+            return;
         };
-        broken += 1;
-        let from = found.trace.len().saturating_sub(12);
-        let steps: Vec<String> = found.trace[from..].iter().map(|step| format!("    {step}")).collect();
-        eprintln!(
-            "{path}: \"{}\" breaks with seed {}: {}\n  the last steps:\n{}\n  replay it: skelpy test {path} --simulate{on} --seed {}",
-            result.test,
-            found.seed,
-            found.reason,
-            steps.join("\n"),
-            found.seed
-        );
+        let results = match simulated.found(&prog) {
+            Ok(results) => results,
+            Err(why) => return self.not_run(&why, None),
+        };
+        for result in results {
+            match (&result.broken, simulated.seed) {
+                (Some(found), _) => {
+                    self.failure(path, &result.test, &found.stopped, &lines, Some((found, simulated)));
+                }
+                (None, Some(seed)) => self.say(&format!("{path}: \"{}\" holds with seed {seed}", result.test)),
+                (None, None) => self.say(&format!("{path}: \"{}\" holds in {} runs", result.test, result.runs)),
+            }
+        }
     }
-    Ok(broken)
-}
 
-// The names of a program's tests, in their order.
-fn tests_of(prog: &Program) -> Vec<String> {
-    prog.tests
-        .iter()
-        .filter_map(|at| match &prog.item(*at).kind {
-            ItemKind::Test(test) => Some(test.name.clone()),
-            _ => None,
-        })
-        .collect()
+    // A program whose tests did not run.
+    fn not_run(&mut self, why: &str, mistakes: Option<Vec<Json>>) {
+        self.uncompiled += 1;
+        self.warn(why);
+        self.errors
+            .extend(mistakes.unwrap_or_else(|| vec![Json::Object(vec![("reason".into(), Json::Text(why.into()))])]));
+    }
+
+    // A test that did not hold: where, what was found there, and, of a seed, the steps that led there.
+    fn failure(
+        &mut self,
+        path: &str,
+        test: &str,
+        stopped: &Stopped,
+        lines: &Lines<'_>,
+        run: Option<(&Broken, &Simulate)>,
+    ) {
+        self.failed += 1;
+        let Stopped { span, why, found } = stopped;
+        if self.json {
+            let mut fields = vec![("test".to_string(), Json::Text(test.into()))];
+            fields.push(("file".into(), Json::Text(place(path, span.file()))));
+            fields.push(("line".into(), Json::Int(i64::from(span.line))));
+            fields.push(("col".into(), Json::Int(i64::from(span.col))));
+            fields.push(("reason".into(), Json::Text(why.clone())));
+            fields.push(("found".into(), Json::List(found.iter().cloned().map(Json::Text).collect())));
+            if let Some((broken, _)) = run {
+                fields.push(("seed".into(), Json::Int(i64::from(broken.seed))));
+                fields.push(("steps".into(), Json::List(broken.trace.iter().cloned().map(Json::Text).collect())));
+            }
+            self.failures.push(Json::Object(fields));
+            return;
+        }
+        let of_seed = run.map_or_else(String::new, |(broken, _)| format!(", with seed {}", broken.seed));
+        // A line between two that failed, as between two mistakes.
+        let apart = if self.failed > 1 { "\n" } else { "" };
+        eprintln!("{apart}{}", render_found(&format!("\"{test}\"{of_seed}: {why}"), span, found, path, lines));
+        let Some((broken, simulated)) = run else { return };
+        // The seed that was asked for says all its steps, and one that was found the last, and how to see the others.
+        let all = simulated.seed.is_some();
+        let from = if all { 0 } else { broken.trace.len().saturating_sub(12) };
+        let steps: Vec<String> = broken.trace[from..].iter().map(|step| format!("    {step}")).collect();
+        eprintln!("  {}:\n{}", if all { "the steps" } else { "the last steps" }, steps.join("\n"));
+        if !all {
+            let on = if simulated.nodes > 1 { format!(" --nodes {}", simulated.nodes) } else { String::new() };
+            eprintln!("  replay it: skelpy test {path} --simulate{on} --seed {}", broken.seed);
+        }
+    }
+
+    fn end(self, target: &str) -> End {
+        let ok = self.failed == 0 && self.uncompiled == 0 && self.programs > 0;
+        if self.json {
+            let whole = |n: usize| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
+            let fields = vec![
+                ("ok".to_string(), Json::Bool(ok)),
+                ("tests".into(), whole(self.tests)),
+                ("programs".into(), whole(self.programs)),
+                ("failures".into(), Json::List(self.failures)),
+                ("errors".into(), Json::List(self.errors)),
+            ];
+            println!("{}", Json::Object(fields).line());
+            return End::Code(u8::from(!ok));
+        }
+        if self.programs == 0 {
+            if self.uncompiled == 0 {
+                eprintln!("no tests in {target}");
+            }
+            return End::Code(1);
+        }
+        let count = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+        let failed = if self.failed > 0 { format!(", {} failed", self.failed) } else { String::new() };
+        let others = match self.uncompiled {
+            0 => String::new(),
+            others => format!("; {} did not run", count(others, "other program")),
+        };
+        println!("{} in {}{failed}{others}", count(self.tests, "test"), count(self.programs, "program"));
+        End::Code(u8::from(!ok))
+    }
 }
 
 /// The `.sky` files under a folder that `test` runs: not those of installed packages, of a build, or of hidden

@@ -54,7 +54,15 @@ struct Nodes {
     names: Vec<String>,
     worlds: Vec<Mutex<World>>,
     trace: Mutex<Vec<String>>,
-    ran_on: Mutex<Option<String>>,
+    ran_on: Mutex<Option<RanOn>>,
+}
+
+/// Where a call routed over this network ran, and what the log of that node said of it.
+pub struct RanOn {
+    /// The node's name.
+    pub node: String,
+    /// The lines of its log, which it keeps no more.
+    pub logged: Vec<String>,
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -74,8 +82,14 @@ impl Reach for Over {
     fn call(&self, node: &str, from: &str, call: Routed) -> Outcome {
         let Some(nodes) = self.0.upgrade() else { return Outcome::Failed("unavailable".into()) };
         let effect = call.effect.clone();
-        let outcome = lock(&nodes.worlds[nodes.at(node)]).take_routed(&call);
-        *lock(&nodes.ran_on) = Some(node.to_string());
+        let (outcome, logged) = {
+            let mut world = lock(&nodes.worlds[nodes.at(node)]);
+            let before = world.logs.lines.len();
+            let outcome = world.take_routed(&call);
+            let from = before.min(world.logs.lines.len());
+            (outcome, world.logs.lines.split_off(from))
+        };
+        *lock(&nodes.ran_on) = Some(RanOn { node: node.to_string(), logged });
         lock(&nodes.trace).push(format!("call {effect} from {from} on {node}: {}", said(&outcome)));
         outcome
     }
@@ -111,8 +125,9 @@ impl SimNetwork {
         ids: impl Fn(&str) -> Ids,
     ) -> Result<SimNetwork, String> {
         let people = Arc::new(Mutex::new(HashMap::new()));
-        // The nodes reach the same databases, as servers of one program do.
-        let databases = Arc::new(Mutex::new(crate::outside::Databases::default()));
+        // The nodes reach the same systems, as servers of one program do: those of a test.
+        let outside = crate::outside::Outside::default();
+        outside.of_a_test();
         let mut placed = Vec::new();
         for name in names {
             placed.push(Arc::new(Placed::new(prog, name, names)?));
@@ -126,7 +141,7 @@ impl SimNetwork {
                     let mut world = World::on_node(prog.clone(), ids, placed, Some(people.clone()), Some(reach));
                     world.delivery.auto = false;
                     world.logs.echo = false;
-                    world.outside.databases = databases.clone();
+                    world.outside = outside.sharing();
                     Mutex::new(world)
                 })
                 .collect();
@@ -157,8 +172,8 @@ impl SimNetwork {
         lock(&self.nodes.trace).push(step);
     }
 
-    /// The node the last call routed over this network ran on, which is then forgotten.
-    pub fn take_ran_on(&self) -> Option<String> {
+    /// Where the last call routed over this network ran, which is then forgotten.
+    pub fn take_ran_on(&self) -> Option<RanOn> {
         lock(&self.nodes.ran_on).take()
     }
 

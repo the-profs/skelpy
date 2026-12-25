@@ -18,6 +18,7 @@ fn not_in_effect(kind: &str) -> Option<&'static str> {
         "session" => "a session is made in a test",
         "close" => "a session is closed in a test",
         "database" => "a test gives a connection a database of its own",
+        "answers" => "a test says what a model or a service answers",
         "expectFailure" => "`expect failure` follows a call in a test",
         "expectReject" => "`expect reject` follows a call in a test",
         "local" => "a `local` belongs to a screen",
@@ -81,6 +82,7 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
                             let said = match kind {
                                 "expectFailure" => "expect failure",
                                 "expectReject" => "expect reject",
+                                "answers" => "an answer of another system",
                                 other => other,
                             };
                             return fail_help(&stmt.span, format!("{said} cannot be in an effect"), why);
@@ -133,7 +135,7 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
                             );
                         }
                         if let StmtKind::Assign { name, .. } = &stmt.kind
-                            && prog.shared.contains(name)
+                            && (prog.shared.contains(name) || prog.secret(name).is_some())
                             && let Some(line) = acted
                         {
                             return fail_help(

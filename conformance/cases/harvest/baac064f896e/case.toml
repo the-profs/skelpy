@@ -24,4 +24,4 @@ stdout = "orders: spread by row; nothing keeps it whole, so each row is placed b
 run = ["test","app.sky"]
 exit = 1
 stdout = "1 test in 1 program, 1 failed\n"
-stderr = "app.sky: t: expected orders[anna].state is Paid: orders[anna] is not there\n"
+stderr = "error: \"t\": expected orders[anna].state is Paid: orders[anna] is not there\n  --> app.sky:13:7\n   |\n13 |       expect orders[anna].state is Paid\n   |       ^^^^^^\n"

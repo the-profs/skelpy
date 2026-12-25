@@ -1,6 +1,9 @@
-about = "a program the tests of the TypeScript build load: what check says of it"
+about = "a program the tests of the TypeScript build load: what check says of it, and what its tests say"
 
 [[step]]
 run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":4,\"col\":3,\"reason\":\"store.db is a database of postgres, and a test gives a database of SQLite\",\"help\":\"test with a connection of SQLite, or with connect(\\\"memory://...\\\")\"},{\"file\":\"app.sky\",\"line\":13,\"col\":3,\"reason\":\"store.db is a database of postgres, and a test gives a database of SQLite\",\"help\":\"test with a connection of SQLite, or with connect(\\\"memory://...\\\")\"}]}\n"
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["test","app.sky"]
+stdout = "app.sky: ok\n2 tests in 1 program\n"

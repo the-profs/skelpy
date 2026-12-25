@@ -3,6 +3,7 @@
 //! own, and is told which windows the others have, for `presence`. A person is the same on every node, and a `forget`
 //! at one is sent to every other.
 
+use super::call::Heard;
 use super::crossing::Ran;
 use super::session::Session;
 use super::{Ids, Outcome, World};
@@ -445,10 +446,17 @@ impl World {
         if job.for_node() { format!("{from}:{}:{}", job.kind, job.key) } else { format!("{from}:{}", job.intent) }
     }
 
-    /// What the other world answered a message handed to it: one it took, or had taken, is done here.
+    /// What the other world answered a message handed to it: one it took, or had taken, is done here, and one it could
+    /// not run is handed to it again later, longer each time, as one that runs here is.
     pub fn settle_handed(&mut self, job: &Crossing, result: &'static str) -> &'static str {
         if result == "done" || result == "duplicate" {
             self.acknowledge(job);
+        } else if result == "retry" && !job.for_node() {
+            let mut listed = self.st.outbox.with_key(&job.key).into_iter();
+            let listed = listed.find(|id| self.st.outbox.get(*id).is_some_and(|item| item.intent == job.intent));
+            if let Some(listed) = listed.and_then(|id| self.st.outbox.delete(id)) {
+                self.retry_later(listed);
+            }
         }
         result
     }
@@ -481,7 +489,7 @@ impl World {
         // one: the message waits for it, where one the effect refuses goes to its `else`.
         if !self.c.effect_at.contains_key(job.name.as_str()) {
             self.server_log(format!("a message for {}, which this program does not have, waits at its node", job.name));
-            return Ok("retry");
+            return Ok("held");
         }
         // What was taken under a key before is known here by the hash of its arguments, made with this node's keys of
         // the people in them, whichever node sends it.
@@ -497,29 +505,44 @@ impl World {
                 match self.run_follow(job, &job.else_name, &job.else_args, "else", Some(format!("{CROSS}{mark}")))? {
                     Ran::Done => "done",
                     Ran::Later => "held",
-                    Ran::Refused => "retry",
+                    Ran::Refused | Ran::Over | Ran::Unanswered => "retry",
                 },
             );
         }
         if self.sent.done(&job.key) {
             return Ok("duplicate");
         }
+        if self.calling.contains(&job.key) {
+            return Ok("held");
+        }
         self.last_crossing = Some(job.clone());
         let gate = format!("{CROSS}{}\0{group}\0{}\0{hash}", job.key, job.ord);
         let then = if job.then_name.is_empty() { None } else { Some(job) };
-        match self.run_crossing(job.tenant.as_ref(), &job.name, &job.args, Some(gate.clone()), then)? {
+        let over = match self.take_message(job, Some(group), Some(gate.clone()), then)? {
             Ran::Done => return Ok("done"),
             Ran::Later => return Ok("held"),
-            Ran::Refused => {}
-        }
+            Ran::Unanswered => return Ok("retry"),
+            Ran::Refused => false,
+            Ran::Over => true,
+        };
         if job.kind == "then" {
             self.server_log(format!("{} refused what followed {}, and is not sent again", job.name, job.source));
             return Ok("done");
         }
-        Ok(match self.run_follow(job, &job.else_name, &job.else_args, "else", Some(gate))? {
+        Ok(match self.run_follow(job, &job.else_name, &job.else_args, "else", Some(gate.clone()))? {
             Ran::Done => "done",
-            Ran::Later => "held",
-            Ran::Refused => "retry",
+            Ran::Later => {
+                if over {
+                    self.heard.insert(job.key.clone(), Heard::Ended);
+                }
+                "held"
+            }
+            // Its sender hears that it is done, and does not send it again.
+            _ if over => {
+                self.mark_event("ack", super::crossing::people_in(job), gate, Vec::new());
+                "done"
+            }
+            Ran::Refused | Ran::Over | Ran::Unanswered => "retry",
         })
     }
 
@@ -715,8 +738,7 @@ impl World {
         self.mark_event("sent", people, String::new(), vec![stop.clone(), sent]);
         if self.st.seq > before {
             let stops = skelpy_core::value::list::List::from(vec![stop]);
-            let pending = std::mem::take(&mut *self.st.pending);
-            self.st.pending = skelpy_core::log::event::apply_schedule(&stops, pending, None, self.st.seq).into();
+            self.st.pending.apply(&stops, None, self.st.seq);
         }
     }
 
@@ -966,9 +988,9 @@ impl World {
         self.seeing(|world| world.run_stmt(stmt, frame, "test", &Value::None, super::scope::Mode::Test))
     }
 
-    /// The first invariant that does not hold of what this node's windows see, with the copy of the other nodes.
-    pub fn broken_invariant_seen(&mut self) -> Option<String> {
-        self.seeing(World::broken_invariant)
+    /// Whether every invariant holds of what this node's windows see, with the copy of the other nodes.
+    pub(crate) fn holds_seen(&mut self) -> Result<(), super::Thrown> {
+        self.seeing(World::holds)
     }
 
     /// The windows of this node that are present, as another node shows them in its `presence`: each with its person,

@@ -10,8 +10,8 @@ mod numbers;
 use numbers::{number, number_read};
 use skelpy_core::check::program::Program;
 use skelpy_core::value::{Currency, Value};
-use skelpy_runtime::outside::Written;
 use skelpy_runtime::outside::sqlite::Sqlite;
+use skelpy_runtime::outside::{Again, Fault, Written};
 use skelpy_runtime::world::{Ids, Outcome, World};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -243,7 +243,7 @@ fn a_write_that_would_keep_a_number_as_a_float_is_refused_and_leaves_nothing() {
     let long = number("Decimal", "12345678901234567890.123");
     let refused = |column: &str, digits: &str| {
         let why = format!("{column} of t would keep {digits} as a float, which changes it; keep it in a text column");
-        Err((format!("{why} (SQLITE_CONSTRAINT_TRIGGER)"), false))
+        Err(Fault::for_good(format!("{why} (SQLITE_CONSTRAINT_TRIGGER)")))
     };
     for column in ["n integer", "n numeric", "n decimal(10, 2)", "n bigint unsigned"] {
         let mut db = table(&format!("id integer primary key, {column}, \"it's \"\"q\"\"\" integer"));
@@ -277,7 +277,10 @@ fn a_write_that_would_keep_a_number_as_a_float_is_refused_and_leaves_nothing() {
     )
     .expect("a database");
     let copied = db.exec("insert into t values ($1)", std::slice::from_ref(&wide), "k", "h");
-    assert!(matches!(&copied, Err((why, false)) if why.starts_with("n of copies would keep")), "{copied:?}");
+    assert!(
+        matches!(&copied, Err(Fault { why, again: Again::Fails }) if why.starts_with("n of copies would keep")),
+        "{copied:?}"
+    );
     assert_eq!(db.read("select n from t", &[], 10).map(|rows| rows.len()), Ok(0));
     // A column of floats is one that rounds, as a double of any database, and a text beside it keeps the number.
     let mut db = table("n text, near real");
@@ -324,6 +327,7 @@ fn a_server_holds_at_most_a_pool_of_connections_to_a_database_and_waits_for_one_
         keeps_nothing: false,
         forget_path: None,
         waits: None,
+        once_by: None,
         was: None,
     };
     let pools = Arc::new(Pools::default());

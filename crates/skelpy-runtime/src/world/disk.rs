@@ -982,8 +982,8 @@ impl World {
         }
     }
 
-    /// Which log the world's commits are numbered in: the salt of its root, which a log put back from a copy has another
-    /// of, or, of a world on no disk, a number drawn when it was made.
+    /// Which log the world's commits are numbered in: the salt of its root, the same after a restart and in a log put
+    /// back from a copy of it, or, of a world on no disk, a number drawn when it was made.
     #[must_use]
     pub fn log_name(&self) -> String {
         let salt = self.disk.as_ref().and_then(|disk| disk.store.salt()).map(hex);

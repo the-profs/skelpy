@@ -3,7 +3,6 @@ about = "the kinds of data in a file of SQLite and in the answers of a service: 
 [[step]]
 run = ["test", "app.sky"]
 stdout = "app.sky: ok\n3 tests in 1 program\n"
-stderr = "shop: born of row 1 of a query of shop is \"2026-02-29\", which is no day, where Date is asked for\nshop: at of row 1 of a query of shop is \"2026-12-23 11:12:00\", which is no instant with its zone, where Time is asked for\nshop: rest of row 1 of a query of shop is the number 0.5, which is not a whole one, where Duration is asked for\nshop: photo of row 1 of a query of shop is a string, where Bytes is asked for\ncrm: the answer of crm is \"2026-12-23T12:12:00\", which is no instant with its zone, where Time is asked for\ncrm: the answer of crm is a string, where Duration is asked for\ncrm: item 2 of the answer of crm is \"2026-02-29\", which is no day, where Date is asked for\ncrm: the answer of crm is a text that is not base64, where Bytes is asked for\n"
 
 [[step]]
 run = ["check", "app.sky", "--db"]
@@ -18,22 +17,22 @@ stdout = "ok\nsome({ at: 2026-12-23T11:12:00.250Z, born: 2026-12-25, died: none,
 [[step]]
 run = ["call", "visit", "app.sky", "2"]
 exit = 1
-stderr = "shop: born of row 1 of a query of shop is \"2026-02-29\", which is no day, where Date is asked for\nunavailable\n"
+stderr = "visit: shop: born of row 1 of a query of shop is \"2026-02-29\", which is no day, where Date is asked for (line 30)\nunavailable\n"
 
 [[step]]
 run = ["call", "visit", "app.sky", "3"]
 exit = 1
-stderr = "shop: at of row 1 of a query of shop is \"2026-12-23 11:12:00\", which is no instant with its zone, where Time is asked for\nunavailable\n"
+stderr = "visit: shop: at of row 1 of a query of shop is \"2026-12-23 11:12:00\", which is no instant with its zone, where Time is asked for (line 30)\nunavailable\n"
 
 [[step]]
 run = ["call", "visit", "app.sky", "4"]
 exit = 1
-stderr = "shop: rest of row 1 of a query of shop is the number 0.5, which is not a whole one, where Duration is asked for\nunavailable\n"
+stderr = "visit: shop: rest of row 1 of a query of shop is the number 0.5, which is not a whole one, where Duration is asked for (line 30)\nunavailable\n"
 
 [[step]]
 run = ["call", "visit", "app.sky", "5"]
 exit = 1
-stderr = "shop: photo of row 1 of a query of shop is a string, where Bytes is asked for\nunavailable\n"
+stderr = "visit: shop: photo of row 1 of a query of shop is a string, where Bytes is asked for (line 30)\nunavailable\n"
 
 [[step]]
 run = ["call", "found", "app.sky", "2026-12-25", "00ff275c", "2026-12-23T11:12:00.250Z", "1h 30min"]
@@ -54,9 +53,19 @@ stdout = "ok\n{\"at\":1798024320000,\"born\":\"2026-12-25\",\"died\":null,\"id\"
 [[step]]
 run = ["call", "as_time", "app.sky", "2026-12-23T11:12:00"]
 exit = 1
-stderr = "crm: the answer of crm is \"2026-12-23T11:12:00\", which is no instant with its zone, where Time is asked for\nunavailable\n"
+stderr = "as_time: crm: the answer of crm is \"2026-12-23T11:12:00\", which is no instant with its zone, where Time is asked for (line 70)\nunavailable\n"
 
 [[step]]
 run = ["call", "as_bytes", "app.sky", "A"]
 exit = 1
-stderr = "crm: the answer of crm is a text that is not base64, where Bytes is asked for\nunavailable\n"
+stderr = "as_bytes: crm: the answer of crm is a text that is not base64, where Bytes is asked for (line 85)\nunavailable\n"
+
+[[step]]
+run = ["call", "as_duration", "app.sky", "0.5"]
+exit = 1
+stderr = "as_duration: crm: the answer of crm is a string, where Duration is asked for (line 75)\nunavailable\n"
+
+[[step]]
+run = ["call", "as_dates", "app.sky", "[\"2026-12-25\", \"2026-02-29\"]"]
+exit = 1
+stderr = "as_dates: crm: item 2 of the answer of crm is \"2026-02-29\", which is no day, where Date is asked for (line 80)\nunavailable\n"

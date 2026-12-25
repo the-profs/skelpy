@@ -624,12 +624,30 @@ impl Value {
     /// The value as a program shows it, put after a text that is to hold no more bytes than `most`: whether it does. What
     /// would go past it is not worked out, so a value that holds one many times over costs what is shown.
     pub fn show_to(&self, out: &mut String, most: usize) -> bool {
+        self.put(out, most, false)
+    }
+
+    /// The value as a line of a program reads it, a text between its quotes, cut once it is longer than `most` bytes.
+    #[must_use]
+    pub fn written(&self, most: usize) -> String {
+        let mut out = String::new();
+        if !self.put(&mut out, most, true) {
+            let cut = (0..=most.min(out.len())).rev().find(|at| out.is_char_boundary(*at)).unwrap_or(0);
+            out.truncate(cut);
+            out.push_str("...");
+        }
+        out
+    }
+
+    // The value put after a text, each text it holds as it is, or `quoted`: whether it is within `most`.
+    fn put(&self, out: &mut String, most: usize, quoted: bool) -> bool {
         // The values of a list, or of what else holds some, between its signs.
         fn within<'v>(
             (open, close): (&str, &str),
             items: impl Iterator<Item = (Option<&'v str>, &'v Value)>,
             out: &mut String,
             most: usize,
+            quoted: bool,
         ) -> bool {
             out.push_str(open);
             for (n, (name, item)) in items.enumerate() {
@@ -640,7 +658,7 @@ impl Value {
                     out.push_str(name);
                     out.push_str(": ");
                 }
-                if !item.show_to(out, most) {
+                if !item.put(out, most, quoted) {
                     return false;
                 }
             }
@@ -654,6 +672,7 @@ impl Value {
             Value::Fixed(n) => out.push_str(&n.show()),
             Value::Decimal(n) => out.push_str(&n.show()),
             Value::Float(n) => out.push_str(&n.show()),
+            Value::Text(text) if quoted => out.push_str(&crate::syntax::show::quoted(text)),
             Value::Text(text) => out.push_str(text),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Money { amount, currency } => {
@@ -674,19 +693,19 @@ impl Value {
             Value::Tag(name) => out.push_str(own_name(name)),
             Value::Held(held) => {
                 out.push_str(own_name(held.tag()));
-                return within(("(", ")"), held.values().iter().map(|item| (None, item)), out, most);
+                return within(("(", ")"), held.values().iter().map(|item| (None, item)), out, most, quoted);
             }
-            Value::Personal(personal) => return personal.value.show_to(out, most),
-            Value::Some(inner) => return within(("some(", ")"), std::iter::once((None, &**inner)), out, most),
-            Value::Ok(inner) => return within(("ok(", ")"), std::iter::once((None, &**inner)), out, most),
-            Value::Err(inner) => return within(("err(", ")"), std::iter::once((None, &**inner)), out, most),
-            Value::Tuple(items) => return within(("(", ")"), items.iter().map(|item| (None, item)), out, most),
-            Value::List(items) => return within(("[", "]"), items.iter().map(|item| (None, item)), out, most),
+            Value::Personal(personal) => return personal.value.put(out, most, quoted),
+            Value::Some(inner) => return within(("some(", ")"), std::iter::once((None, &**inner)), out, most, quoted),
+            Value::Ok(inner) => return within(("ok(", ")"), std::iter::once((None, &**inner)), out, most, quoted),
+            Value::Err(inner) => return within(("err(", ")"), std::iter::once((None, &**inner)), out, most, quoted),
+            Value::Tuple(items) => return within(("(", ")"), items.iter().map(|item| (None, item)), out, most, quoted),
+            Value::List(items) => return within(("[", "]"), items.iter().map(|item| (None, item)), out, most, quoted),
             Value::Set(set) => {
-                return within(("{", "}"), set.iter().map(|(key, ())| (None, key.value())), out, most);
+                return within(("{", "}"), set.iter().map(|(key, ())| (None, key.value())), out, most, quoted);
             }
             Value::Rec(rec) => {
-                return within(("{ ", " }"), rec.iter().map(|(name, item)| (Some(&**name), item)), out, most);
+                return within(("{ ", " }"), rec.iter().map(|(name, item)| (Some(&**name), item)), out, most, quoted);
             }
             Value::Map(map) if map.is_empty() => out.push_str("[:]"),
             Value::Map(map) => {
@@ -695,11 +714,11 @@ impl Value {
                     if n > 0 {
                         out.push_str(", ");
                     }
-                    if !key.value().show_to(out, most) {
+                    if !key.value().put(out, most, quoted) {
                         return false;
                     }
                     out.push_str(": ");
-                    if !item.show_to(out, most) {
+                    if !item.put(out, most, quoted) {
                         return false;
                     }
                 }

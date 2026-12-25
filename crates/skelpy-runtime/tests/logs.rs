@@ -5,8 +5,9 @@
 
 use skelpy_core::hash::{Sha256, sha256_hex};
 use skelpy_core::log::checkpoint::{checkpoint_of, checkpoint_value};
-use skelpy_core::log::event::{Event, crossing_value, event_from, event_value, record, replay_pending};
+use skelpy_core::log::event::{Event, crossing_value, event_from, event_value, record};
 use skelpy_core::log::frame::{Scanned, frame_kind, framed, legacy_frames, scan_frames};
+use skelpy_core::log::jobs::Jobs;
 use skelpy_core::log::outbox::{Outbox, fold_crossings};
 use skelpy_core::log::rename::{Renames, rename_event};
 use skelpy_core::log::rows::{RowFold, is_row_patch, row_patch};
@@ -152,17 +153,21 @@ fn said(events: &[Event]) -> Vec<(String, Json)> {
     }
     let box_ = fold_crossings(events, Outbox::default(), &mut Sent::default(), false);
     let outbox: Vec<Value> = box_.iter().map(|(_, job)| crossing_value(job)).collect();
-    let pending: Vec<Value> = replay_pending(events, Vec::new())
-        .into_iter()
-        .map(|job| {
+    let mut jobs = Jobs::default();
+    for event in events {
+        jobs.replay(event);
+    }
+    let pending: Vec<Value> = jobs
+        .iter()
+        .map(|(_, job)| {
             let mut fields = vec![
                 ("name", Value::text(job.name.as_str())),
-                ("args", Value::List(job.args.into())),
+                ("args", Value::List(job.args.clone().into())),
                 ("at", Value::Int(job.at)),
                 ("owner", job.owner.as_deref().map_or(Value::None, Value::text)),
             ];
-            if let Some(tenant) = job.tenant {
-                fields.push(("tenant", tenant));
+            if let Some(tenant) = &job.tenant {
+                fields.push(("tenant", tenant.clone()));
             }
             record(fields)
         })

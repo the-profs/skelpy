@@ -7,7 +7,7 @@ use super::domain::check_reached;
 use super::effects::{Touched, show_identity};
 use super::endless::check_made;
 use super::expand::{Made, check_components, derive, expand_ui};
-use super::expr::{check_value_expr, is_database, waits_on};
+use super::expr::{asks_first, check_value_expr, is_database, waits_on};
 use super::functions::{check_functions, settle_functions};
 use super::growing::check_turns;
 use super::interfaces::{Seen, asks, settle_interfaces};
@@ -27,7 +27,7 @@ use super::shapes::{check_shapes, table_of};
 use super::tenant::{check_tenant_screens, settle_tenant};
 use super::typecheck::check_types;
 use super::versions::{call_pures, write_versions};
-use super::walk::{each_stmt, inner_blocks, item_exprs, stmt_exprs, walk_expr, walk_item, walk_stmts};
+use super::walk::{each_stmt, inner_blocks, item_exprs, stmt_exprs, walk_expr, walk_item};
 use crate::bounds;
 use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
 use crate::eval::code::Code;
@@ -773,13 +773,8 @@ fn check_secrets(prog: &Program) -> Result<()> {
                 );
             }
         }
-        let mut waits: Vec<(String, bool)> = Vec::new();
-        walk_stmts(&effect.body, &mut |e| {
-            if let Some(secret) = waits_on(prog, e) {
-                waits.push((secret.name.clone(), is_database(secret.source)));
-            }
-        });
-        let Some((on, database)) = waits.into_iter().next() else { continue };
+        let Some(secret) = asks_first(prog, name) else { continue };
+        let on = if is_database(secret.source) { "a database".to_string() } else { secret.name.clone() };
         if let Some((at, asked)) = asks_after_write(prog, &effect.body, &mut false) {
             return fail_help(
                 at,
@@ -787,11 +782,11 @@ fn check_secrets(prog: &Program) -> Result<()> {
                 "ask first, keep the answer with let, and write after",
             );
         }
-        waiting.insert(name.to_string(), if database { "a database".into() } else { on });
+        waiting.insert(name.to_string(), on);
     }
-    // A call that waits for a database is run again once its rows are there. What runs it must be able to wait for it:
-    // a window, the operator, the clock. Inside another effect's transaction, in a message that is delivered once by
-    // its key, or behind a gate, it could not.
+    // A call that waits for another system is run again once its answer is there. What runs it must be able to wait for
+    // it: a window, the operator, the clock, a message. Inside another effect's transaction, in the `else` of a message
+    // or the `then` of a write, which follow what was done at once, or behind a gate, it could not.
     for name in prog.effects.keys() {
         let mut found = Ok(());
         each_stmt(&prog.effect(name).expect("an effect").body, &mut |stmt| {
@@ -823,17 +818,16 @@ fn check_secrets(prog: &Program) -> Result<()> {
             }
             match &stmt.kind {
                 StmtKind::After(after) if after.key.is_some() => {
-                    let names = [
-                        if after.exec.is_some() { "" } else { after.name.as_str() },
-                        after.then.as_ref().map_or("", |one| one.name.as_str()),
-                        after.compensate.as_ref().map_or("", |one| one.name.as_str()),
+                    let follow = [
+                        ("the then of a write", after.then.as_ref().filter(|_| after.exec.is_some())),
+                        ("an else", after.compensate.as_ref()),
                     ];
-                    if let Some(waits) = names.into_iter().find(|name| waiting.contains_key(*name)) {
-                        found = fail_help(
-                            &stmt.span,
-                            format!("{waits} waits for {}, and a message with a key does not run it", waiting[waits]),
-                            "send the message to an effect that does not wait, and wait from a window or with after without a key",
-                        );
+                    let waits = follow.into_iter().find_map(|(what, one)| {
+                        let name = &one?.name;
+                        waiting.get(name).map(|on| format!("{name} waits for {on}, and {what} does not run it"))
+                    });
+                    if let Some(reason) = waits {
+                        found = fail_help(&stmt.span, reason, "let the effect it names run it with after");
                     }
                 }
                 _ => {}

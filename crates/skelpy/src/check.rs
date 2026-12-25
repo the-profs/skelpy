@@ -123,8 +123,12 @@ pub fn folder_of(file: &str) -> std::path::PathBuf {
     dir.map_or_else(|| ".".into(), Path::to_path_buf)
 }
 
-// The program of a file, each file of its folder read from a tree of it.
-fn read_from(tree: &dyn Tree, file: &str, tests: bool) -> Result<(String, Result<Program, Failure>, Reading), String> {
+/// The program of a file, each file of its folder read from a tree of it.
+pub fn read_from(
+    tree: &dyn Tree,
+    file: &str,
+    tests: bool,
+) -> Result<(String, Result<Program, Failure>, Reading), String> {
     let entry = Path::new(file).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let Some(text) = tree.read(&entry)? else { return Err(format!("no file {file}")) };
     let source = read_source(&text);

@@ -936,7 +936,8 @@ fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
                 .filter(|(_, (roots, _))| *roots == domain.collection)
                 .map(|(name, _)| name)
                 .collect();
-            format!("the domain of {}[{}], with its {}", domain.collection, domain.param, rows.join(", "))
+            let with = if rows.is_empty() { String::new() } else { format!(", with its {}", rows.join(", ")) };
+            format!("the domain of {}[{}]{with}", domain.collection, domain.param)
         }),
         locks: effect.locks.iter().map(|lock| lock.name.clone()).collect(),
         refuses,
@@ -1116,11 +1117,13 @@ fn connections(prog: &Program) -> Vec<String> {
             if matches!(secret.source, Source::Model | Source::Http) {
                 let address = secret.address.as_deref().unwrap_or_default();
                 let key = if secret.env.is_empty() { String::new() } else { format!(", its key in {}", secret.env) };
+                let once = secret.once_by.as_ref().map(|header| format!(", which does a post once by its {header}"));
                 return format!(
-                    "{}: {} at {address}{key}, waited for {} at most",
+                    "{}: {} at {address}{key}, waited for {} at most{}",
                     secret.name,
                     secret.source.name(),
-                    skelpy_core::value::time::write_duration(secret.wait_ms())
+                    skelpy_core::value::time::write_duration(secret.wait_ms()),
+                    once.unwrap_or_default()
                 );
             }
             let where_ = match &secret.file {

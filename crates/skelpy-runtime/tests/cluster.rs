@@ -45,7 +45,7 @@ fn cluster_record() -> String {
                     if std::env::var("SKELPY_CLUSTER").is_ok_and(|only| file.contains(only.as_str())) {
                         eprintln!(
                             "{file}, {name}, {nodes} nodes, seed {seed}: {}",
-                            run.reason.as_deref().unwrap_or("held")
+                            run.stopped.as_ref().map_or("held", |stopped| stopped.why.as_str())
                         );
                         for step in &run.trace {
                             eprintln!("  {step}");
@@ -58,7 +58,7 @@ fn cluster_record() -> String {
                         ("test".to_string(), Json::Text(name.clone())),
                         ("nodes".to_string(), Json::Int(i64::try_from(nodes).expect("a few"))),
                         ("seed".to_string(), Json::Int(i64::from(seed))),
-                        ("broken".to_string(), run.reason.clone().map_or(Json::Null, Json::Text)),
+                        ("broken".to_string(), run.stopped.map_or(Json::Null, |stopped| Json::Text(stopped.why))),
                         ("steps".to_string(), Json::Int(i64::try_from(run.trace.len()).expect("a count"))),
                         ("trace".to_string(), Json::Text(hex(&hash.finish())[..24].to_string())),
                     ]);

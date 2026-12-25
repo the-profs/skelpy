@@ -10,7 +10,7 @@
 
 use crate::End;
 use crate::args::{Parsed, Usage};
-use crate::check::{entry_of, lines_of};
+use crate::check::{entry_of, folder_of, lines_of};
 use crate::confirm::{Confirmations, Refused, call_key};
 use crate::explain::error_pages;
 use crate::map::{between, diff_text, effect_text, field_line, map_text, program_map};
@@ -24,7 +24,7 @@ use crate::surface::{Surface, surfaces_of, surfaces_text};
 use crate::why::why_reaches;
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::diagnostics::diagnostics;
-use skelpy_core::errors::render::{AGENT, render_errors};
+use skelpy_core::errors::render::{AGENT, render_errors, render_found};
 use skelpy_core::log::event::record;
 use skelpy_core::log::why::why_history;
 use skelpy_core::package::Failure;
@@ -37,7 +37,7 @@ use skelpy_runtime::disk::DiskTree;
 use skelpy_runtime::log::lock::holder;
 use skelpy_runtime::world::forget::erasing_services;
 use skelpy_runtime::world::serve::wall_clock;
-use skelpy_runtime::world::{Ids, World};
+use skelpy_runtime::world::{Failed, Ids, Stopped, World};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -681,19 +681,31 @@ impl McpServer {
             "test" => {
                 let file = self.inside(get(args, "path"), false)?;
                 let prog = self.compiled(&file, true)?;
+                let place = self.rel(&file);
                 let failures = World::run_tests(&prog, Ids::Random);
+                let lines = |name: Option<&str>| {
+                    let path = name.map_or_else(|| PathBuf::from(&file), |name| folder_of(&file).join(name));
+                    let text = std::fs::read_to_string(path).ok()?;
+                    Some(text.split('\n').map(str::to_string).collect())
+                };
+                let shown: Vec<String> = failures
+                    .iter()
+                    .map(|Failed { test, stopped: Stopped { span, why, found } }| {
+                        render_found(&format!("\"{test}\": {why}"), span, found, &place, &lines)
+                    })
+                    .collect();
                 let tests = prog.tests.len();
                 let said = if tests == 0 {
                     "no tests: write test blocks in the program".to_string()
                 } else if !failures.is_empty() {
-                    failures.join("\n")
+                    shown.join("\n\n")
                 } else {
                     format!("{tests} test{}, all passed", if tests == 1 { "" } else { "s" })
                 };
                 let structured = obj(vec![
                     ("ok", Json::Bool(tests > 0 && failures.is_empty())),
                     ("tests", Json::Int(i64::try_from(tests).unwrap_or(i64::MAX))),
-                    ("failures", texts(&failures)),
+                    ("failures", texts(&shown)),
                 ]);
                 Ok((said, Some(structured)))
             }

@@ -24,4 +24,4 @@ stdout = "\n"
 run = ["test","app.sky"]
 exit = 1
 stdout = "1 test in 1 program, 1 failed\n"
-stderr = "app.sky: an order is open: expected shop.orders[id].state is shop.Paid at seq 1\n"
+stderr = "error: \"an order is open\": expected shop.orders[id].state is shop.Paid\n --> app.test.sky:5:3\n  |\n5 |   expect shop.orders[id].state is shop.Paid\n  |   ^^^^^^\n  = shop.orders[id].state is Open\n"

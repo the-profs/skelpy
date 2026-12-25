@@ -804,6 +804,8 @@ pub enum StmtKind {
         /// The file of them.
         file: Option<String>,
     },
+    /// `bank.post("/charge", _) -> "paid"`: what a model or a service answers the test, from this line on.
+    Answers(Box<Answers>),
     /// `expect expr`.
     Expect(Expr),
     /// `expect failure name`.
@@ -908,6 +910,30 @@ pub enum Wait {
     Ms(f64),
     /// What an expression gives, `(booking.start - 1.day)`: a length of time after the call, or the time it is due.
     Worked(Expr),
+}
+
+/// What a model or a service answers a test when it is asked what is said.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answers {
+    /// The secret that names it.
+    pub system: String,
+    /// `ask`, `get`, or `post`.
+    pub method: String,
+    /// What it is asked with; none for `_`, whatever it is.
+    pub args: Vec<Option<Expr>>,
+    /// What it answers.
+    pub reply: Reply,
+}
+
+/// The answer of a model or a service, as a test says it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    /// A text, or a value sent as JSON.
+    Value(Expr),
+    /// `status 402`: a status it fails with.
+    Status(i64),
+    /// `nothing`: it is not reached.
+    Nothing,
 }
 
 /// A message an effect sends after it commits, `after 0.ms name(args) in org key k then done(k) else failed(k)`.
@@ -1740,6 +1766,9 @@ pub struct Secret {
     pub forget_path: Option<String>,
     /// How long a model or a service is waited for, in milliseconds, when it says: `waits 30.s`.
     pub waits: Option<Bound>,
+    /// The header of HTTP a post carries its key in, by which a service knows one it is sent again:
+    /// `once by "Idempotency-Key"`.
+    pub once_by: Option<String>,
     /// The names the log knew.
     pub was: Option<Vec<WasName>>,
 }

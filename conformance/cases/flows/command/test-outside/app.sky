@@ -1,0 +1,120 @@
+// A test reaches no system: PATH is set wherever this runs, and none of these is asked.
+secret bank = http("https://bank.example.com/api", env("PATH")) keeps nothing once by "Idempotency-Key"
+secret carrier = http("https://carrier.example.com", env("PATH")) keeps nothing
+secret helper = model("https://model.example.com/v1", "small", env("PATH")) keeps nothing
+secret shop = postgres(env("PATH"))
+secret pin = env("PATH")
+
+record Charge {
+  who: Text
+  cents: Int
+}
+
+record Rate {
+  rate: Int
+}
+
+record Item {
+  name: Text
+  qty: Int
+}
+
+shared said: List[Text] = []
+
+effect pay(bank: secret, who: Text, cents: Int) locks said {
+  allow anyone
+  let answer = bank.post("/charges", Charge { who: who, cents: cents })
+  said <- said + [answer]
+}
+
+effect rate(bank: secret) locks said {
+  allow anyone
+  let found = bank.get[Rate]("/rate")
+  said <- said + ["{found.rate}"]
+}
+
+effect ask(helper: secret, text: Text) locks said {
+  allow anyone
+  let answer = helper.ask("In a line: {text}")
+  said <- said + [answer]
+}
+
+effect ship() {
+  allow anyone
+  after 0.ms shipped()
+}
+
+effect shipped(carrier: secret) locks said {
+  allow caller == clock
+  let answer = carrier.get("/parcels/1")
+  said <- said + [answer]
+}
+
+effect left(shop: secret, name: Text) locks said {
+  allow anyone
+  let item = shop.one[Item]("select name, qty from items where name = $1", name)
+  said <- said + [if item is some(found) { "{found.qty}" } else { "none" }]
+}
+
+effect take(shop: secret, name: Text) {
+  allow anyone
+  after 0.ms shop.exec("update items set qty = qty - 1 where name = $1", name) key name else kept(name)
+}
+
+effect kept(name: Text) locks said {
+  allow caller == clock
+  said <- said + ["{name} is kept"]
+}
+
+effect enter(pin: secret, code: Text) locks said {
+  allow anyone
+  if not pin.verify(code) { reject "wrong code" }
+  said <- said + ["in"]
+}
+
+test "what each answers" {
+  pin = "1234"
+  bank.post("/charges", _) -> "taken"
+  bank.post("/charges", Charge { who: "bruno", cents: 5 }) -> status 402
+  bank.get("/rate") -> Rate { rate: 7 }
+  helper.ask(_) -> "short"
+  helper.ask("In a line: long") -> "longer"
+  pay("anna", 5) as anna
+  pay("bruno", 5) as bruno
+  expect failure unavailable
+  rate() as anna
+  ask("a") as anna
+  ask("long") as anna
+  enter("4321") as anna
+  expect reject "wrong code"
+  enter("1234") as anna
+  expect said == ["taken", "7", "short", "longer", "in"]
+}
+
+test "a carrier that is down is asked again" {
+  carrier.get(_) -> nothing
+  ship() as anna
+  at 1.s { expect said == [] }
+  carrier.get(_) -> "on its way"
+  at 1.min { expect said == ["on its way"] }
+}
+
+test "a database of the test's own" {
+  database shop "create table items (name text primary key, qty integer); insert into items values ('milk', 3)"
+  left("milk") as anna
+  left("tea") as anna
+  take("milk") as anna
+  expect said == ["3", "none"]
+  left("milk") as anna
+  expect said == ["3", "none", "2"]
+}
+
+test "what the test does not say is not answered" {
+  pay("anna", 5) as anna
+  expect failure unavailable
+  left("milk") as anna
+  expect failure unavailable
+  enter("") as anna
+  expect reject "wrong code"
+  ask("a") as anna
+}

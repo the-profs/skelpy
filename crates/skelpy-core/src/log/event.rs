@@ -4,7 +4,6 @@
 use super::earlier::as_before;
 use crate::hash::sha256_hex;
 use crate::value::codec::encode_list;
-use crate::value::list::List;
 use crate::value::{Rec, Value};
 use std::sync::Arc;
 
@@ -227,9 +226,9 @@ pub fn event_value(event: &Event) -> Value {
     record(fields)
 }
 
-/// What an event holds of a name it wrote: the rows or the entries a patch says it changed, or the value whole, before and
-/// after. The first patch the log holds of a name says the value it is a patch of, `from`, so what the log holds does not
-/// change with the start the program gives the name.
+/// What an event holds of a name it wrote: the rows or the entries a patch says it changed, or the value whole, before
+/// and after. The first patch the log holds of a name says the value it is a patch of, `from`, so what the log holds
+/// does not change with the start the program gives the name.
 #[must_use]
 pub fn logged_write(patch: Option<&Value>, before: &Value, after: &Value, first: bool) -> Value {
     match patch {
@@ -454,60 +453,6 @@ pub struct PendingJob {
 #[must_use]
 pub fn ran_mark(sent: (i64, i64)) -> Value {
     record(vec![("op", Value::text("ran")), ("seq", Value::Int(sent.0)), ("ord", Value::Int(sent.1))])
-}
-
-/// The jobs waiting after the schedule of the event `seq`: each `after` without a key added, each `stop` taking away the
-/// jobs of its effect and arguments, and each `ran` the job it names.
-#[must_use]
-pub fn apply_schedule(ops: &List, pending: Vec<PendingJob>, owner: Option<&str>, seq: i64) -> Vec<PendingJob> {
-    let mut open = pending;
-    for op in ops {
-        let kind = text_of(op, "op");
-        let name = text_of(op, "name");
-        let args = list_of(op.field("args"));
-        if kind == "after" && text_of(op, "key").is_empty() {
-            open.push(PendingJob {
-                name: name.to_string(),
-                args: args.clone(),
-                at: int_of(op, "at"),
-                owner: owner.filter(|owner| !owner.is_empty()).map(str::to_string),
-                tenant: op.field("tenant").cloned(),
-                sent: match op.field("job") {
-                    Some(Value::Int(ord)) => Some((seq, *ord)),
-                    _ => None,
-                },
-            });
-        }
-        if kind == "ran" {
-            let ran = Some((int_of(op, "seq"), int_of(op, "ord")));
-            open.retain(|job| job.sent != ran);
-        }
-        if kind == "stop" {
-            open.retain(|job| job.name != name || !same_args(&job.args, &args));
-        }
-    }
-    open
-}
-
-/// The jobs waiting after these events: each event's schedule applied, which says the job the event ran. An event of the
-/// clock written before events said it ran the jobs of its effect and its arguments that were due.
-#[must_use]
-pub fn replay_pending(log: &[Event], open: Vec<PendingJob>) -> Vec<PendingJob> {
-    let mut open = open;
-    for event in log {
-        let ops = event.schedule.items();
-        if !ops.is_empty() {
-            open = apply_schedule(ops, open, Some(&event.caller.key()), event.seq);
-        }
-        if open.iter().all(|job| job.sent.is_some()) || event.caller != Value::Id([0; 16]) {
-            continue;
-        }
-        let fired = event.args.items().to_vec();
-        open.retain(|job| {
-            job.sent.is_some() || job.name != event.name || job.at > event.time || !same_args(&job.args, &fired)
-        });
-    }
-    open
 }
 
 /// A message another log sent that this one took: its key, and the people in its arguments by their hex.

@@ -1799,7 +1799,7 @@ effect-clause ::= "locks" space qname (space? "[" space? name space? "]")? | "re
 size ::= int "." ("kib" | "mib")
 statements ::= "{" (space? statement (new-line statement | line-space statement-on-line)*)? space? "}"
 statement ::= keyword-statement | for-statement | named-statement-statement-name-line-start
-keyword-statement ::= "allow" space value | "reject" space? text | "forget" space value | after | "stop" space qname space? arguments-text | "drop" space path-statement-name | "at" space duration space? statements | "gate" space name space "key" space? plain space? statements | "queue" space name space "full" space? statements | "let" space let-name space? "=" space? (value | acting-name) | if-statement | match-statement | "session" space name | "close" space "session" space name | "database" line-space qname (space "from" space? plain | space? plain) | tell | "expect" space ("failure" space qname | "reject" space? plain | value)
+keyword-statement ::= "allow" space value | "reject" space? text | "forget" space value | after | "stop" space qname space? arguments-text | "drop" space path-statement-name | "at" space duration space? statements | "gate" space name space "key" space? plain space? statements | "queue" space name space "full" space? statements | "let" space let-name space? "=" space? (value | acting-name) | if-statement | match-statement | "session" space name | "close" space "session" space name | "database" line-space qname (space "from" space? plain | space? plain) | answered | tell | "expect" space ("failure" space qname | "reject" space? plain | value)
 after ::= "after" (space duration space | space? "(" space? value space? ")" space?) qname space? arguments-text (space? "in" space postfix-text-record-bare-aggregate)? (space "key" space starting-text-record-bare-aggregate-statement-name-text)? (space "then" space qname space? arguments-text)? (space "else" space qname space? arguments-text)?
 # starting(text, record(text), bare_aggregate(text), statement_name, text)
 starting-text-record-bare-aggregate-statement-name-text ::= range-text-record-bare-aggregate-leading-4
@@ -1992,6 +1992,8 @@ shape-text-statement-name ::= one-shape-text-statement-name (space? "|" space? o
 one-shape-text-statement-name ::= "none" | "some" space? "(" space? shape-text-name space? ")" | ("ok" | "err") space? "(" space? shape-text-name space? ")" | statement-name | name space? "." (space? name space? ".")* space? capital-name (line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* space? ")")? | capital-name (line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* space? ")")? | record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}" | "(" space? shape-text-name (space? "," space? shape-text-name)* space? ")" | "true" | "false" | text | signed-int (line-space currency)? | signed-duration | signed-fraction
 # statement_case(text)
 statement-case-text ::= statements | statement
+answered ::= name space? "." space? name (space? "." space? name)* line-space? "(" (space? asked-with (space? "," space? asked-with)*)? space? ")" line-space? "->" space? ("nothing" | "status" line-space int | value)
+asked-with ::= "_" | value
 tell ::= "tell" space "go" space qname (space? arguments-text)? (space "in" space postfix-text-record-bare-aggregate)? | "tell" space ("back" | name) (line-space? plain)? (line-space? arguments-text)?
 for-statement ::= "for" (space name space | space? "(" space? name space? "," space? name (space? "," space? name)* space? ")" space?) "in" space condition space "limit" space int space? statements
 # named_statement(statement_name, line_start(text))
@@ -2227,12 +2229,13 @@ acting-name-on-line ::= name-on-line (space? "." space? name)* line-space? argum
 flow ::= "flow" space name space? "(" space? qname (space? "," space? name space? ":" space? type)* space? ")" space? "as" space qname (space "limit" space int)? (space "from" space "end")? (space flow-clause)*
 flow-clause ::= "where" space value | "sort" space name (space ("desc" | "asc"))?
 secret ::= "secret" space name space? "=" space? secret-source (space was)?
-secret-source ::= "env" space? "(" space? plain space? ")" | "connect" space? "(" space? memory-address space? ")" | ("postgres" | "mysql") space? "(" space? environment space? ")" | "sqlite" space? "(" space? (file-path | environment) space? ")" | "model" space? "(" space? plain (space? ("," space? plain space? "," space? environment | "," space? environment))? space? ")" (line-space? "keeps" space "nothing")? (line-space "waits" space duration)? | "http" space? "(" space? plain (space? "," space? environment)? space? ")" (line-space? "keeps" space "nothing" | line-space? "forget" space? forget-path)? (line-space "waits" space duration)?
+secret-source ::= "env" space? "(" space? plain space? ")" | "connect" space? "(" space? memory-address space? ")" | ("postgres" | "mysql") space? "(" space? environment space? ")" | "sqlite" space? "(" space? (file-path | environment) space? ")" | "model" space? "(" space? plain (space? ("," space? plain space? "," space? environment | "," space? environment))? space? ")" (line-space? "keeps" space "nothing")? (line-space "waits" space duration)? | "http" space? "(" space? plain (space? "," space? environment)? space? ")" (line-space? "keeps" space "nothing" | line-space? "forget" space? forget-path)? (line-space "waits" space duration)? (line-space "once" space "by" space? header)?
 memory-address ::= "\"memory://" (text-char | escape)* "\""
 environment ::= "env" space? "(" space? plain space? ")"
 file-path ::= "\"" (text-char | escape)+ "\""
 forget-path ::= "\"/" path-char* "{" inline-space? "id" inline-space? "}" path-char* "\""
 path-char ::= [^"-#?\\{}]
+header ::= "\"" [\-0-9A-Z_a-z]+ "\""
 gate ::= "gate" space name space "secret" space name space "key" space name space? ":" space? type (space "keep" space duration)? (space was)? space? "{" (space? name space? parameters)* space? "}"
 purpose ::= "purpose" line-space name space? plain
 relation ::= "relation" line-space name space "of" space qname space "in" space qname space "by" space name (space "across" space "tenants")?

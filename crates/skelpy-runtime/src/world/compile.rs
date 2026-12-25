@@ -6,8 +6,9 @@ use skelpy_core::check::effects::Touched;
 use skelpy_core::check::personal::{personal_locks, shortest_keep};
 use skelpy_core::check::program::{Program, QueueNeed};
 use skelpy_core::check::walk::{walk_expr, walk_item};
+use skelpy_core::errors::Span;
 use skelpy_core::eval::code::Code;
-use skelpy_core::syntax::ast::{self, CallRef, Expr, ExprKind, ItemKind, Param, Path, Step, Stmt, StmtKind};
+use skelpy_core::syntax::ast::{self, CallRef, Expr, ExprKind, ItemKind, Param, Path, Reply, Step, Stmt, StmtKind};
 use skelpy_core::syntax::show::{show_written, written_name};
 use skelpy_core::value::personal::Mark;
 use std::collections::HashMap;
@@ -83,11 +84,19 @@ pub(crate) struct After {
     pub(crate) undo: Option<Follow>,
 }
 
-/// A statement, with the line it is on.
+/// A statement, with where it is.
 #[derive(Debug)]
 pub(crate) struct St {
-    pub(crate) line: u32,
+    pub(crate) span: Span,
     pub(crate) kind: Sk,
+}
+
+/// What a test says a model or a service answers.
+#[derive(Debug)]
+pub(crate) enum Replied {
+    Value(Ex),
+    Status(u16),
+    Nothing,
 }
 
 /// The forms of a statement as the world runs it.
@@ -110,6 +119,18 @@ pub(crate) enum Sk {
     Database {
         name: String,
         sql: String,
+    },
+    /// `pin = "1234"`, in a test: what a secret of the environment holds.
+    Hold {
+        secret: String,
+        value: Ex,
+    },
+    /// `bank.post("/charge", _) -> "paid"`: what a model or a service answers the test when it is asked so.
+    Answers {
+        system: String,
+        method: String,
+        args: Vec<Option<Ex>>,
+        reply: Replied,
     },
     Close(Arc<str>),
     QueueFull {
@@ -150,6 +171,7 @@ pub(crate) enum Sk {
     Expect {
         value: Ex,
         shown: String,
+        looked: Vec<Looked>,
     },
     ExpectFailure(String),
     ExpectReject(String),
@@ -200,6 +222,8 @@ pub(crate) struct EffectCode {
     /// How many steps a call of it takes at most.
     pub(crate) steps: u64,
     pub(crate) wait_ms: i64,
+    // The system it first asks and waits for, when it asks one.
+    pub(crate) asks: Option<Arc<str>>,
     // The shortest time a person's field it writes, or an effect it runs writes, is kept, when one is kept for a time.
     pub(crate) keep: Option<i64>,
 }
@@ -264,7 +288,7 @@ pub(crate) struct Compiled {
     pub(crate) effects: Vec<EffectCode>,
     pub(crate) effect_at: HashMap<Arc<str>, usize>,
     pub(crate) tests: Vec<TestCode>,
-    pub(crate) invariants: Vec<(Ex, String)>,
+    pub(crate) invariants: Vec<InvariantCode>,
     pub(crate) everies: Vec<EveryCode>,
     pub(crate) screens: Vec<ScreenCode>,
     pub(crate) screen_at: HashMap<Arc<str>, usize>,
@@ -334,7 +358,12 @@ impl Compiled {
         for at in &prog.invariants {
             if let ItemKind::Invariant(rule) = &prog.item(*at).kind {
                 let ex = constant(&mut compiled.code, &rule.expr);
-                compiled.invariants.push((ex, rule.text.clone()));
+                let looked = told_by(&rule.expr)
+                    .into_iter()
+                    .map(|read| Looked { ex: constant(&mut compiled.code, read), shown: show_written(read) })
+                    .collect();
+                let span = prog.item(*at).span.clone();
+                compiled.invariants.push(InvariantCode { ex, text: rule.text.clone(), looked, span });
             }
         }
         for at in &prog.everies {
@@ -415,6 +444,7 @@ impl Compiled {
             commit_bytes: usize::try_from(effect.commit_bytes()).unwrap_or(usize::MAX),
             steps: effect.steps().unsigned_abs(),
             wait_ms: effect.wait_ms(),
+            asks: skelpy_core::check::expr::asks_first(prog, &effect.name).map(|on| on.name.as_str().into()),
             keep: shortest_keep(prog, &effect.name),
             domain: effect.domain.as_ref().and_then(|domain| {
                 let roots = *self.shared_at.get(domain.collection.as_str())?;
@@ -515,8 +545,21 @@ impl Compiled {
                 StmtKind::Database { name, sql, .. } => {
                     Sk::Database { name: name.clone(), sql: sql.clone().unwrap_or_default() }
                 }
+                StmtKind::Answers(answers) => Sk::Answers {
+                    system: answers.system.clone(),
+                    method: answers.method.clone(),
+                    args: answers.args.iter().map(|arg| arg.as_ref().map(|arg| self.ex(arg, scope))).collect(),
+                    reply: match &answers.reply {
+                        Reply::Value(value) => Replied::Value(self.ex(value, scope)),
+                        Reply::Status(status) => Replied::Status(u16::try_from(*status).unwrap_or(500)),
+                        Reply::Nothing => Replied::Nothing,
+                    },
+                },
                 StmtKind::QueueFull { name, body } => {
                     Sk::QueueFull { name: name.clone(), body: self.block(prog, body, scope, in_test) }
+                }
+                StmtKind::Assign { name, expr } if in_test && prog.secret(name).is_some() => {
+                    Sk::Hold { secret: name.clone(), value: self.ex(expr, scope) }
                 }
                 StmtKind::Assign { name, expr } => {
                     let value = self.ex(expr, scope);
@@ -592,7 +635,12 @@ impl Compiled {
                     body: self.block(prog, body, scope, in_test),
                 },
                 StmtKind::Expect(expr) => {
-                    Sk::Expect { value: self.ex(expr, scope), shown: show_written(expr) }
+                    let looked = told_by(expr);
+                    let looked = looked
+                        .into_iter()
+                        .map(|read| Looked { ex: self.ex(read, scope), shown: show_written(read) })
+                        .collect();
+                    Sk::Expect { value: self.ex(expr, scope), shown: show_written(expr), looked }
                 }
                 StmtKind::ExpectFailure(name) => Sk::ExpectFailure(name.clone()),
                 StmtKind::ExpectReject(text) => Sk::ExpectReject(text.clone()),
@@ -626,7 +674,7 @@ impl Compiled {
                     Sk::If { cond, then, els }
                 }
             };
-            out.push(St { line: stmt.span.line, kind });
+            out.push(St { span: stmt.span.clone(), kind });
         }
         out
     }
@@ -710,6 +758,74 @@ fn slot_of(at: usize) -> u16 {
 }
 
 // An expression that reads no name of a frame.
+/// An `invariant`: its rule, how it is written, what it reads, and where it is.
+#[derive(Debug)]
+pub(crate) struct InvariantCode {
+    pub(crate) ex: Ex,
+    pub(crate) text: String,
+    pub(crate) looked: Vec<Looked>,
+    pub(crate) span: Span,
+}
+
+/// A value a condition reads, to say what it was when the condition does not hold: `stock` of `stock == 3`.
+#[derive(Debug)]
+pub(crate) struct Looked {
+    pub(crate) ex: Ex,
+    pub(crate) shown: String,
+}
+
+// The values that tell why a condition does not hold: the two sides of a comparison, what a pattern is held against,
+// and what a call is given, each once, but those that say themselves what they are.
+fn told_by(condition: &Expr) -> Vec<&Expr> {
+    fn says_itself(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Int(_)
+            | ExprKind::Literal(_)
+            | ExprKind::Number(_)
+            | ExprKind::Text(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Money { .. }
+            | ExprKind::None
+            | ExprKind::Lambda(_) => true,
+            ExprKind::Tag { args, .. } | ExprKind::List(args) | ExprKind::Tuple(args) => args.iter().all(says_itself),
+            ExprKind::Some(a) | ExprKind::Ok(a) | ExprKind::Err(a) | ExprKind::Unop { a, .. } => says_itself(a),
+            _ => false,
+        }
+    }
+    fn names_some(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Is { pattern, .. } => pattern.named().next().is_some(),
+            ExprKind::Binop { op, a, b } if op == "and" => names_some(a) || names_some(b),
+            _ => false,
+        }
+    }
+    fn walk<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+        match &e.kind {
+            ExprKind::Binop { op, a, b } if op == "and" || op == "or" => {
+                walk(a, out);
+                // What the right side reads may be a name that the left one gives, which it does not when it fails.
+                if !names_some(a) {
+                    walk(b, out);
+                }
+            }
+            ExprKind::Unop { a, .. } => walk(a, out),
+            ExprKind::Binop { a, b, .. } => out.extend([&**a, &**b]),
+            ExprKind::Is { a, .. } => out.push(a),
+            ExprKind::Call { args, .. } => out.extend(args),
+            ExprKind::Method { recv, args, .. } => {
+                out.push(recv);
+                out.extend(args);
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(condition, &mut out);
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|e| !says_itself(e) && seen.insert(show_written(e)));
+    out
+}
+
 fn constant(code: &mut Code, expr: &Expr) -> Ex {
     Ex { func: code.add(expr, &[]), args: Box::new([]) }
 }

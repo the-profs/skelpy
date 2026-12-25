@@ -1,0 +1,29 @@
+about = "a test says what each system answers, and reaches none"
+
+[[step]]
+run = ["test", "app.sky"]
+exit = 1
+stdout = "4 tests in 1 program, 1 failed\n"
+stderr = "error: \"what the test does not say is not answered\": ask failed: unavailable\n   --> app.sky:119:3\n    |\n119 |   ask(\"a\") as anna\n    |   ^^^\n    = ask: helper: the test does not say what it answers: helper.ask(_) -> \"...\" (line 38)\n    = help: if it should, say so on the next line: expect failure unavailable\n"
+
+[[step]]
+run = ["test", "app.sky", "--simulate", "--runs", "20"]
+exit = 1
+stdout = "app.sky: \"what each answers\" holds in 20 runs\napp.sky: \"a carrier that is down is asked again\" holds in 20 runs\napp.sky: \"a database of the test's own\" holds in 20 runs\n4 tests in 1 program, 1 failed\n"
+stderr = "error: \"what the test does not say is not answered\", with seed 1: ask failed: unavailable\n   --> app.sky:119:3\n    |\n119 |   ask(\"a\") as anna\n    |   ^^^\n    = ask: helper: the test does not say what it answers: helper.ask(_) -> \"...\" (line 38)\n    = help: if it should, say so on the next line: expect failure unavailable\n  the last steps:\n    the clock moves on 867 ms\n    line 113\n    line 114\n    the server stops and starts again from its log\n    the clock moves on 261 ms\n    line 115\n    line 116\n    line 117\n    line 118\n    the clock moves on 29 ms\n    line 119\n  replay it: skelpy test app.sky --simulate --seed 1\n"
+
+[[step]]
+run = ["test", "app.sky", "--simulate", "--runs", "10", "--nodes", "3"]
+exit = 1
+stdout = "app.sky: \"what each answers\" holds in 10 runs\napp.sky: \"a carrier that is down is asked again\" holds in 10 runs\napp.sky: \"a database of the test's own\" holds in 10 runs\n4 tests in 1 program, 1 failed\n"
+stderr = "error: \"what the test does not say is not answered\", with seed 1: ask failed: unavailable\n   --> app.sky:119:3\n    |\n119 |   ask(\"a\") as anna\n    |   ^^^\n    = ask: helper: the test does not say what it answers: helper.ask(_) -> \"...\" (line 38)\n    = help: if it should, say so on the next line: expect failure unavailable\n  the last steps:\n    lose the copy of b to c\n    lose the copy of c to b\n    line 117 at node a\n    call enter from a on b: wrong code\n    line 118 at node a\n    copy a to c: 0\n    the clocks move on 368 ms\n    lose the copy of b to a\n    the clocks move on 412 ms\n    copy a to b: 0\n    line 119 at node a\n    call ask from a on b: unavailable\n  replay it: skelpy test app.sky --simulate --nodes 3 --seed 1\n"
+
+[[step]]
+run = ["check", "wrong.sky"]
+exit = 1
+stderr = "error: bank is not asked post(\"/charges\")\n  --> wrong.sky:11:3\n   |\n11 |   bank.post(\"/charges\") -> status 402\n   |   ^^^^\n   = help: bank.get(\"/path\") -> ..., or bank.post(\"/path\", _) -> ...\n   = see: skelpy explain test-line\n\nerror: 200 is no status a system fails with, which is from 400 to 599\n  --> wrong.sky:12:3\n   |\n12 |   bank.get(\"/x\") -> status 200\n   |   ^^^^\n   = help: one that answers is said by its answer, -> \"...\"\n   = see: skelpy explain test-line\n\nerror: expected Text, found Int\n  --> wrong.sky:13:12\n   |\n13 |   bank.get(3) -> nothing\n   |            ^\n   = see: skelpy explain wrong-kind\n\nerror: helper is not asked get(\"/x\")\n  --> wrong.sky:14:3\n   |\n14 |   helper.get(\"/x\") -> 1\n   |   ^^^^^^\n   = help: helper.ask(_) -> \"...\"\n   = see: skelpy explain test-line\n\nerror: shop is not a model or a service of this program\n  --> wrong.sky:15:3\n   |\n15 |   shop.query(_) -> 1\n   |   ^^^^\n   = help: a test gives it its tables: database shop \"create table ...\"\n   = see: skelpy explain test-line\n\nerror: nobody is not a model or a service of this program\n  --> wrong.sky:16:3\n   |\n16 |   nobody.get(\"/x\") -> 1\n   |   ^^^^^^\n   = see: skelpy explain test-line\n\nerror: a secret is never sent\n  --> wrong.sky:17:19\n   |\n17 |   bank.post(\"/x\", pin) -> 1\n   |                   ^^^\n   = see: skelpy explain secret\n\nerror: a secret is never sent\n  --> wrong.sky:18:25\n   |\n18 |   bank.post(\"/x\", _) -> pin\n   |                         ^^^\n   = see: skelpy explain secret\n\nerror: bank is no database of SQL, but http\n  --> wrong.sky:19:3\n   |\n19 |   database bank \"create table\"\n   |   ^^^^^^^^\n   = help: say what it answers: bank.get(\"/path\") -> \"...\"\n   = see: skelpy explain test-line\n\nerror: expected Text, found Int\n  --> wrong.sky:20:9\n   |\n20 |   pin = 3\n   |         ^\n   = see: skelpy explain wrong-kind\n\nerror: bank is http, and a test says what a secret of env holds\n  --> wrong.sky:21:8\n   |\n21 |   bank = \"x\"\n   |        ^\n   = see: skelpy explain test-line\n\n11 errors\n"
+
+[[step]]
+run = ["check", "effect.sky"]
+exit = 1
+stderr = "error: an answer of another system cannot be in an effect\n --> effect.sky:4:3\n  |\n4 |   bank.get(\"/x\") -> 1\n  |   ^^^^\n  = help: a test says what a model or a service answers\n  = see: skelpy explain test-line\n"

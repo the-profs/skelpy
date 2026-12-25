@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":62,\"col\":3,\"reason\":\"for cannot be in a test\",\"help\":\"a `for` walks a list in an effect; a test calls the effect\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":62,\"col\":3,\"reason\":\"for cannot be in a test\",\"help\":\"a `for` walks a list in an effect; a test calls the effect\",\"kind\":\"test-line\"}]}\n"

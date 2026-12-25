@@ -1,0 +1,15 @@
+secret bank = http("memory://bank") keeps nothing
+shared done = 0
+effect start(n: Int) {
+  allow anyone
+  after 0.ms count_one(n) key n else told(n)
+}
+effect count_one(n: Int) {
+  allow caller == clock
+  done <- done + n
+}
+effect told(n: Int) {
+  allow caller == clock
+  let said = bank.post("/told", n)
+  done <- 0
+}

@@ -12,7 +12,7 @@ use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::log::lock::{Handing, Lock};
-use skelpy_runtime::outside::Ask;
+use skelpy_runtime::outside::{Answer, Ask, Fault};
 use skelpy_runtime::world::operator::Stamp;
 use skelpy_runtime::world::serve::{Delivered, GateAway, wall_clock};
 use skelpy_runtime::world::{Elsewhere, Outcome, Thrown, UpTo, World};
@@ -403,7 +403,7 @@ impl Host {
 
     // What another system answered a call that waits: the call runs again, and what it committed is sent, and it is
     // answered when it ends.
-    fn answered(&mut self, ticket: u64, answer: Result<skelpy_runtime::outside::Answer, String>) {
+    fn answered(&mut self, ticket: u64, answer: Result<Answer, Fault>) {
         let before = self.world.seq();
         self.world.answered(ticket, answer);
         if self.world.seq() != before {

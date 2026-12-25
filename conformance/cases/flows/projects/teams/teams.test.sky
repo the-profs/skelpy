@@ -14,8 +14,10 @@ test "a person in two companies sees each in its own" {
   expect projects[rockets].company == acme
   expect projects[lasers].company == globex
   finish(rockets) as bruno in globex
+  expect reject "no such project"
   expect projects[rockets].done == false
   finish(rockets) as bruno in acme
+  expect failure forbidden
   expect projects[rockets].done == false
   finish(lasers) as bruno in globex
   expect projects[lasers].done == true
@@ -23,5 +25,6 @@ test "a person in two companies sees each in its own" {
 
 test "a company has a name" {
   open_company("") as anna
+  expect reject "write the company's name"
   expect count(companies) { c in true } == 0
 }

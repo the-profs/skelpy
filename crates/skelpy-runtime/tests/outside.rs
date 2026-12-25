@@ -17,7 +17,7 @@ use skelpy_core::value::time::{Date, Zoned};
 use skelpy_core::zones::Zone;
 use skelpy_runtime::outside::check::{Column, Description, Dialect, problems_of, statements_of};
 use skelpy_runtime::outside::rows::{Cell, Cells, answer_value, cell_value};
-use skelpy_runtime::outside::{Link, Written, memory, mysql, postgres, sqlite};
+use skelpy_runtime::outside::{Again, Fault, Link, Written, memory, mysql, postgres, sqlite};
 
 const KINDS: [&str; 12] = ["Int", "i8", "i16", "i32", "i128", "u8", "u16", "u32", "u64", "u128", "Decimal", "Float"];
 
@@ -788,7 +788,7 @@ impl Reached {
     }
 
     // A statement that writes, `T` in it the table of the test.
-    fn write(&mut self, sql: &str, values: &[Value]) -> Result<Written, (String, bool)> {
+    fn write(&mut self, sql: &str, values: &[Value]) -> Result<Written, Fault> {
         self.writes += 1;
         let key = format!("{}-{}", self.table, self.writes);
         self.link.exec(&sql.replace('T', &self.table), values, &key, "h")
@@ -797,7 +797,7 @@ impl Reached {
     // What the first row has of an expression, read as a kind.
     fn read(&mut self, kind: &str, column: &str, condition: &str, values: &[Value]) -> Result<Value, String> {
         let sql = format!("select {column} as x from {} where {condition}", self.table);
-        let rows = self.link.read(&sql, values, 10)?;
+        let rows = self.link.read(&sql, values, 10).map_err(|fault| fault.why)?;
         let [(_, cell)] = rows.first().ok_or("no row")?.as_slice() else { panic!("one column: {rows:?}") };
         let field = kind
             .strip_prefix("Option[")
@@ -864,7 +864,7 @@ fn sqlite_keeps_each_kind_of_data() {
     // A number a column named for a day would keep as a float is refused, as in any column of numbers.
     let wide = number("u64", "9223372036854775809");
     let refused = db.write("insert into T (born) values ($1)", &[wide]);
-    assert!(matches!(&refused, Err((why, false)) if why.contains("as a float")), "{refused:?}");
+    assert!(matches!(&refused, Err(Fault { why, again: Again::Fails }) if why.contains("as a float")), "{refused:?}");
     // A text that is not UTF-8 is read as the bytes it is, and never as another text.
     let strange = db.link.read("select cast(x'63616666e9' as text) as x", &[], 1).expect("it reads");
     assert!(matches!(&strange[0][0].1, Cell::Bytes(held) if held == b"caff\xe9"), "{strange:?}");

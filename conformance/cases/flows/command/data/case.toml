@@ -45,12 +45,12 @@ stdout = "ok\n2026-03-29T03:00:00+02:00 Europe/Rome 2026-03-28T23:00:00.000Z\n"
 [[step]]
 run = ["call", "opens", "data.sky", "2026-03-29", "02:30", "Mars/Olympus"]
 exit = 1
-stderr = "Mars/Olympus is not a time zone\nunavailable\n"
+stderr = "opens: Mars/Olympus is not a time zone (line 55)\nunavailable\n"
 
 [[step]]
 run = ["call", "opens", "data.sky", "2026-03-29", "2:30", "UTC"]
 exit = 1
-stderr = "2:30 is not a time of day\nunavailable\n"
+stderr = "opens: 2:30 is not a time of day (line 55)\nunavailable\n"
 
 [[step]]
 run = ["call", "opens", "data.sky", "2026-02-30", "02:30", "UTC"]
@@ -64,7 +64,7 @@ stdout = "ok\n2026-02-28\n"
 [[step]]
 run = ["call", "later", "data.sky", "9999-12-31", "1"]
 exit = 1
-stderr = "a Date is from the year 1 to the year 9999, and this is outside them\nunavailable\n"
+stderr = "later: a Date is from the year 1 to the year 9999, and this is outside them (line 60)\nunavailable\n"
 
 [[step]]
 run = ["call", "wait_for", "data.sky", "1h 30min", "-3"]
@@ -73,7 +73,7 @@ stdout = "ok\n-4h 30min\n"
 [[step]]
 run = ["call", "wait_for", "data.sky", "1d", "9223372036854775807"]
 exit = 1
-stderr = "* gives a time outside 64 bits of milliseconds\nunavailable\n"
+stderr = "wait_for: * gives a time outside 64 bits of milliseconds (line 65)\nunavailable\n"
 
 [[step]]
 run = ["call", "wait_for", "data.sky", "90 min", "1"]
@@ -92,7 +92,7 @@ stderr = "skelpy: at is Time: \"2026-12-25T09:30:00\" is not a time with its zon
 [[step]]
 run = ["call", "instant", "data.sky", "2026-12-25T09:30:00Z", "106751991167d"]
 exit = 1
-stderr = "+ gives a time outside 64 bits of milliseconds\nunavailable\n"
+stderr = "instant: + gives a time outside 64 bits of milliseconds (line 70)\nunavailable\n"
 
 [[step]]
 run = ["call", "digest", "data.sky", "68c3a9"]

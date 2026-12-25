@@ -4,7 +4,7 @@ about = "min and max on the last line of an effect; a line that starts with a mi
 run = ["test", "lines.sky"]
 exit = 1
 stdout = "4 tests in 1 program, 1 failed\n"
-stderr = "lines.sky: an expect of a field of a row that is not there fails: expected orders[nowhere].state == Open: orders[nowhere] is not there\n"
+stderr = "error: \"an expect of a field of a row that is not there fails\": expected orders[nowhere].state == Open: orders[nowhere] is not there\n  --> lines.sky:62:3\n   |\n62 |   expect orders[nowhere].state == Open\n   |   ^^^^^^\n"
 
 [[step]]
 run = ["check", "minus.sky"]

@@ -1,5 +1,5 @@
-//! The messages that wait to be delivered, found without reading the others: by their key, by their intention and
-//! its first message, by who sent them, and by the earliest time one is due. Each delivery takes one message out and
+//! The messages that wait to be delivered, found without reading the others: by their key, by what they call, by their
+//! intention and its first message, by who sent them, and by the earliest time one is due. Each delivery takes one message out and
 //! may put others in, so a queue of n messages drains in a time that grows as n. It remembers what came in and went
 //! out since it was last asked, so the marks of a person's values in the messages are changed for those alone.
 
@@ -7,6 +7,7 @@ use super::event::{
     CROSS, Crossing, Event, args_hash, carried_hash, carried_key, conflict_mark, crossing_from, is_for_node, list_of,
     same_args, text_of,
 };
+use super::jobs::call_hash;
 use super::sent::Sent;
 use crate::map::Map;
 use crate::value::Value;
@@ -32,6 +33,7 @@ pub struct Outbox {
     jobs: BTreeMap<JobId, Crossing>,
     next: JobId,
     keys: Map<String, BTreeSet<JobId>>,
+    calls: Map<u64, BTreeSet<JobId>>,
     lines: Map<Line, BTreeSet<JobId>>,
     callers: Map<String, BTreeSet<JobId>>,
     // The first message of each line, and the group that delivers it; and those firsts by what delivers them, in the
@@ -102,6 +104,7 @@ impl Outbox {
         let id = self.next;
         self.next += 1;
         put(&mut self.keys, job.key.clone(), id);
+        put(&mut self.calls, call_hash(&job.name, &job.args), id);
         let line = line_of(&job);
         put(&mut self.lines, line.clone(), id);
         put(&mut self.callers, job.caller_key.clone(), id);
@@ -116,6 +119,7 @@ impl Outbox {
     pub fn delete(&mut self, id: JobId) -> Option<Crossing> {
         let job = self.jobs.remove(&id)?;
         take(&mut self.keys, &job.key, id);
+        take(&mut self.calls, &call_hash(&job.name, &job.args), id);
         let line = line_of(&job);
         take(&mut self.lines, &line, id);
         take(&mut self.callers, &job.caller_key, id);
@@ -130,15 +134,24 @@ impl Outbox {
     /// What a message carries changed where it waits, as a forget clears it: its key, its times, and who sent it stay.
     pub fn change_args(&mut self, id: JobId, change: &mut impl FnMut(&Value) -> Value) {
         let Some(job) = self.jobs.get_mut(&id) else { return };
+        take(&mut self.calls, &call_hash(&job.name, &job.args), id);
         for arg in job.args.iter_mut().chain(&mut job.else_args).chain(&mut job.then_args) {
             *arg = change(arg);
         }
+        put(&mut self.calls, call_hash(&job.name, &job.args), id);
     }
 
     /// The messages of a key, in the order they came.
     #[must_use]
     pub fn with_key(&self, key: &str) -> Vec<JobId> {
         self.keys.get(key).map(|jobs| jobs.iter().copied().collect()).unwrap_or_default()
+    }
+
+    /// The messages that call an effect with these arguments, in the order they came.
+    #[must_use]
+    pub fn calling(&self, name: &str, args: &[Value]) -> Vec<JobId> {
+        let ids = self.calls.get(&call_hash(name, args)).into_iter().flatten().copied();
+        ids.filter(|id| self.jobs.get(id).is_some_and(|job| job.name == name && same_args(&job.args, args))).collect()
     }
 
     /// The messages a caller sent, in the order they came.
@@ -254,14 +267,7 @@ pub fn fold_crossings(events: &[Event], open: Outbox, sent: &mut Sent, live: boo
         for op in event.schedule.items() {
             let kind = text_of(op, "op");
             if kind == "stop" {
-                let name = text_of(op, "name");
-                let args = list_of(op.field("args"));
-                let stopped: Vec<JobId> = box_
-                    .iter()
-                    .filter(|(_, job)| job.name == name && same_args(&job.args, &args))
-                    .map(|(id, _)| id)
-                    .collect();
-                for id in stopped {
+                for id in box_.calling(text_of(op, "name"), &list_of(op.field("args"))) {
                     box_.delete(id);
                 }
             }

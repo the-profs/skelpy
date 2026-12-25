@@ -1,6 +1,7 @@
 //! The systems a program reaches (docs/design/databases.md, docs/design/outside.md): its databases, and the models and
-//! services it sends to. What a test reaches is a stand-in in memory, `connect("memory://shop")` for a database and
-//! `model("memory://...")` or `http("memory://...")` for a model or a service, which answers at once.
+//! services it sends to. A test reaches none of them: a database of SQL is the one it gives, and a model or a service
+//! answers what it says (`stand_in`); and `connect("memory://shop")`, `model("memory://...")`, and
+//! `http("memory://...")` are stand-ins wherever the program runs, which answer at once.
 
 pub mod check;
 pub mod http;
@@ -9,6 +10,7 @@ pub mod mysql;
 pub mod postgres;
 pub mod rows;
 pub mod sqlite;
+pub mod stand_in;
 pub mod tls;
 pub mod wire;
 pub mod words;
@@ -19,6 +21,44 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+/// What asking another system the same again later would do, when it did not do what it was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    /// It may be done then, and nothing twice.
+    Helps,
+    /// It would fail as it did.
+    Fails,
+    /// It may do twice what it was asked: what was posted may have been done.
+    Repeats,
+}
+
+/// Why another system did not do what it was asked: what the server's log says of it, and whether it may be asked the
+/// same later.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    /// What the server's log says.
+    pub why: String,
+    /// What asking the same later would do.
+    pub again: Again,
+}
+
+impl Fault {
+    /// One that lasts for now when `helps`, and else for good.
+    pub fn of(why: impl Into<String>, helps: bool) -> Fault {
+        Fault { why: why.into(), again: if helps { Again::Helps } else { Again::Fails } }
+    }
+
+    /// One that lasts for now: the same may be asked later.
+    pub fn for_now(why: impl Into<String>) -> Fault {
+        Fault { why: why.into(), again: Again::Helps }
+    }
+
+    /// One that lasts: the same asked later gives the same.
+    pub fn for_good(why: impl Into<String>) -> Fault {
+        Fault { why: why.into(), again: Again::Fails }
+    }
+}
+
 /// What a call asks of a model or a service: a model a prompt, a path of a service read, sent a value as JSON, or a
 /// person deleted.
 #[derive(Clone, Debug)]
@@ -27,8 +67,8 @@ pub enum Asked {
     Ask(String),
     /// A path read.
     Get(String),
-    /// A path sent a value.
-    Post(String, Json),
+    /// A path sent a value, with the key the service knows it by when it comes again, empty when its secret names none.
+    Post(String, Json, String),
     /// What a path holds of a person deleted, as `forget` asks a service.
     Delete(String),
 }
@@ -41,7 +81,7 @@ impl Asked {
         let fields = match self {
             Asked::Ask(prompt) => vec![("method", text("ask")), ("prompt", text(prompt))],
             Asked::Get(path) => vec![("method", text("get")), ("path", text(path))],
-            Asked::Post(path, body) => vec![("method", text("post")), ("path", text(path)), ("body", body.clone())],
+            Asked::Post(path, body, _) => vec![("method", text("post")), ("path", text(path)), ("body", body.clone())],
             Asked::Delete(path) => vec![("method", text("delete")), ("path", text(path))],
         };
         Json::Object(fields.into_iter().map(|(key, value)| (key.to_string(), value)).collect())
@@ -57,6 +97,8 @@ pub struct Databases {
     /// The connection of each database that is not the stand-in, by the name of its secret, made when it is first
     /// asked, or given by a test.
     pub links: HashMap<String, Link>,
+    /// Whether they are a test's, which reaches those it gives and no other.
+    pub(crate) of_a_test: bool,
 }
 
 /// A connection to a database that is not the stand-in: a file of SQLite, or a server of PostgreSQL.
@@ -104,16 +146,11 @@ impl Link {
     ///
     /// # Errors
     /// What the database said of the query, or why it could not be reached.
-    pub fn read(
-        &mut self,
-        sql: &str,
-        params: &[Value],
-        limit: usize,
-    ) -> Result<Vec<Vec<(String, rows::Cell)>>, String> {
+    pub fn read(&mut self, sql: &str, params: &[Value], limit: usize) -> Result<Vec<Vec<(String, rows::Cell)>>, Fault> {
         match self {
             Link::Sqlite(db) => db.read(sql, params, limit),
-            Link::Postgres(db) => db.read(sql, params, limit).map_err(|failure| failure.message().to_string()),
-            Link::Mysql(db) => db.read(sql, params, limit).map_err(|failure| failure.message().to_string()),
+            Link::Postgres(db) => db.read(sql, params, limit).map_err(|failure| failure.fault()),
+            Link::Mysql(db) => db.read(sql, params, limit).map_err(|failure| failure.fault()),
         }
     }
 
@@ -121,7 +158,7 @@ impl Link {
     ///
     /// # Errors
     /// Why the write failed, and whether trying it again may help.
-    pub fn exec(&mut self, sql: &str, params: &[Value], key: &str, hash: &str) -> Result<Written, (String, bool)> {
+    pub fn exec(&mut self, sql: &str, params: &[Value], key: &str, hash: &str) -> Result<Written, Fault> {
         match self {
             Link::Sqlite(db) => db.exec(sql, params, key, hash),
             Link::Postgres(db) => db.exec(sql, params, key, hash),
@@ -159,6 +196,9 @@ impl Databases {
         data_dir: &std::path::Path,
     ) -> Result<&mut Link, String> {
         if !self.links.contains_key(name) {
+            if self.of_a_test {
+                return Err(format!("the test gives it no database: database {name} \"create table ...\""));
+            }
             if address.is_empty() {
                 return Err(format!("{} is not set, so the database is not reached", secret.env));
             }
@@ -378,7 +418,7 @@ pub enum Answer {
     /// The text.
     Text(String),
     /// What a write came to, or why it was not done and whether it may be done later.
-    Written(Result<Written, (String, bool)>),
+    Written(Result<Written, Fault>),
     /// An answer as the call read it, as the kind `how` names, kept with the answer: a call run again with its
     /// answers reads each once, and not every earlier one again each time it is run.
     Read {
@@ -396,16 +436,16 @@ impl Ask {
     ///
     /// # Errors
     /// What the system said, or why it was not reached.
-    pub fn perform(self) -> Result<Answer, String> {
+    pub fn perform(self) -> Result<Answer, Fault> {
         match self {
             Ask::Read { pools, secret, address, data_dir, sql, params } => {
-                let mut link = pools.take(&secret, &address, &data_dir)?;
+                let mut link = pools.take(&secret, &address, &data_dir).map_err(Fault::for_now)?;
                 let rows = link.read(&sql, &params, skelpy_core::bounds::QUERY_ROWS);
                 let cells = link.cells();
                 pools.give(&secret.name, link, rows.is_ok());
                 Ok(Answer::Rows(rows?, cells))
             }
-            Ask::Answer { client, asked } => client.answer(&asked).map(Answer::Text).map_err(|failed| failed.message),
+            Ask::Answer { client, asked } => client.answer(&asked).map(Answer::Text),
             Ask::Write { pools, secret, address, data_dir, sql, params, key, hash } => {
                 // An address that is not set is a server that is not ready yet, which an operator mends.
                 let written = match pools.take(&secret, &address, &data_dir) {
@@ -417,21 +457,50 @@ impl Ask {
                         }
                         // A write the database refused leaves the connection as it was; one that may be done again
                         // did not reach it.
-                        let worked = !matches!(written, Err((_, true)));
+                        let worked = !matches!(written, Err(Fault { again: Again::Helps, .. }));
                         pools.give(&secret.name, link, worked);
                         written
                     }
-                    Err(why) => Err((why, true)),
+                    Err(why) => Err(Fault::for_now(why)),
                 };
                 Ok(Answer::Written(written))
             }
-            Ask::Delete { client, path } => Ok(Answer::Written(
-                client
-                    .answer(&Asked::Delete(path))
-                    .map(|_| Written::Done)
-                    .map_err(|why| (why.message.clone(), why.again())),
-            )),
+            Ask::Delete { client, path } => {
+                Ok(Answer::Written(client.answer(&Asked::Delete(path)).map(|_| Written::Done)))
+            }
         }
+    }
+}
+
+/// What the call now running, or the one that ran last, asks of other systems.
+#[derive(Default)]
+pub(crate) struct Asking {
+    /// What makes the call, by which a service knows what it posts when it is run again; none for one that is not.
+    pub(crate) run: Option<String>,
+    /// What it asked, by its key, which it waits for.
+    pub(crate) asked: Option<(String, Ask)>,
+    /// Whether it posted something, or may have, that would be done twice were it run again from its start.
+    pub(crate) posted: bool,
+    /// Whether a system that did not answer it for now stopped it.
+    pub(crate) unanswered: bool,
+    // How many values it posted to each path of each system so far.
+    posts: HashMap<String, u32>,
+}
+
+impl Asking {
+    /// Where a post to a path of a system is among those of the call: the first to that path, or a later one.
+    pub(crate) fn place_of_post(&mut self, system: &str, path: &str) -> u32 {
+        let place = self.posts.entry(format!("{system}\0{path}")).or_default();
+        *place += 1;
+        *place
+    }
+
+    /// The key a service that knows one is sent a post by: the same when the call is run again, whatever it posts then,
+    /// and of no other post.
+    pub(crate) fn post_key(&mut self, system: &str, path: &str, place: u32) -> String {
+        let run = self.run.get_or_insert_with(crate::world::random_word);
+        let of = format!("{run}\0{system}\0{path}\0{place}");
+        skelpy_core::hash::sha256_hex(of.as_bytes())[..32].to_string()
     }
 }
 
@@ -443,7 +512,8 @@ pub struct Outside {
     pub databases: Arc<Mutex<Databases>>,
     /// The connections a server holds to each database for what it does off the world.
     pub pools: Arc<Pools>,
-    services: HashMap<String, HashMap<String, String>>,
+    /// What stands in for its models and services: those at `memory://`, and all of them in a test.
+    pub stand_ins: Arc<Mutex<stand_in::StandIns>>,
     clients: HashMap<String, http::Client>,
     /// The folder a relative path of the program's data is read from: the folder of its log, or where the command runs.
     pub data_dir: std::path::PathBuf,
@@ -451,9 +521,9 @@ pub struct Outside {
     /// file of SQLite only when it does not answer in a moment; else it is asked at once, as a test's and a command's are.
     pub(crate) waits: bool,
     /// What the systems answered the call now running, by what it asked, as it is run again with the answers.
-    pub(crate) answers: HashMap<String, Result<Answer, String>>,
-    /// What the call now running asked, by its key, which it waits for.
-    pub(crate) asked: Option<(String, Ask)>,
+    pub(crate) answers: HashMap<String, Result<Answer, Fault>>,
+    /// What the call now running asks and posts.
+    pub(crate) asking: Asking,
     /// Whether a server does off the world what is asked of other systems over the network: a write through the outbox
     /// goes, and the world delivers what it came to when it is answered.
     pub(crate) off_world: bool,
@@ -468,12 +538,12 @@ impl Default for Outside {
         Outside {
             databases: Arc::default(),
             pools: Arc::default(),
-            services: HashMap::new(),
+            stand_ins: Arc::default(),
             clients: HashMap::new(),
             data_dir: std::path::PathBuf::from("."),
             waits: false,
             answers: HashMap::new(),
-            asked: None,
+            asking: Asking::default(),
             off_world: false,
             leaving: false,
             writing: Flying::default(),
@@ -482,22 +552,38 @@ impl Default for Outside {
 }
 
 impl Outside {
-    /// What reaches the same databases as another, with stand-ins of services of its own.
+    /// What reaches the same systems as another, with nothing asked yet.
     #[must_use]
     pub fn sharing(&self) -> Outside {
         Outside {
             databases: self.databases.clone(),
             pools: self.pools.clone(),
-            services: HashMap::new(),
+            stand_ins: self.stand_ins.clone(),
             clients: HashMap::new(),
             data_dir: self.data_dir.clone(),
             waits: false,
             answers: HashMap::new(),
-            asked: None,
+            asking: Asking::default(),
             off_world: false,
             leaving: false,
             writing: Flying::default(),
         }
+    }
+
+    /// Reaches no system of the program from now on, as a test's world does: a database is one the test gives, and a
+    /// model or a service answers what it says.
+    pub(crate) fn of_a_test(&self) {
+        self.databases().of_a_test = true;
+    }
+
+    /// Whether the world is a test's, which reaches no system of the program and reads no environment.
+    pub(crate) fn is_of_a_test(&self) -> bool {
+        self.databases().of_a_test
+    }
+
+    /// The stand-ins, to say or read what they answer.
+    pub fn stand_ins(&self) -> std::sync::MutexGuard<'_, stand_in::StandIns> {
+        self.stand_ins.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether a model or a service is asked off the world: one that is not a stand-in.
@@ -510,11 +596,7 @@ impl Outside {
     ///
     /// # Errors
     /// A key that is not set, or an address that does not read.
-    pub fn client(
-        &mut self,
-        secret: &skelpy_core::syntax::ast::Secret,
-        key: &str,
-    ) -> Result<http::Client, http::Failed> {
+    pub fn client(&mut self, secret: &skelpy_core::syntax::ast::Secret, key: &str) -> Result<http::Client, Fault> {
         Ok(match self.clients.entry(secret.name.clone()) {
             std::collections::hash_map::Entry::Occupied(held) => held.get().clone(),
             std::collections::hash_map::Entry::Vacant(free) => free.insert(http::Client::new(secret, key)?).clone(),
@@ -527,51 +609,19 @@ impl Outside {
     }
 
     /// What a model or a service answers: its client's answer, with the key the secret's variable of the environment
-    /// holds, or its stand-in's, at `memory://`, where a model answers the prompt it was asked and a service what was
-    /// posted to a path.
+    /// holds, or its stand-in's.
     ///
     /// # Errors
-    /// Why it did not answer: a key that is not set, a model asked by `get` or `post`, a service asked a prompt, a path
-    /// read that was never posted to, or what the client says.
+    /// Why it did not answer: a key that is not set, or what the client or the stand-in says.
     pub fn answer(
         &mut self,
         secret: &skelpy_core::syntax::ast::Secret,
         key: &str,
         asked: &Asked,
-    ) -> Result<String, http::Failed> {
-        let model = secret.source == skelpy_core::syntax::ast::Source::Model;
-        if !Outside::reached(secret) {
-            return self.stand_in(&secret.name, model, asked);
+    ) -> Result<String, Fault> {
+        if !Outside::reached(secret) || self.is_of_a_test() {
+            return self.stand_ins().answer(secret, asked);
         }
         self.client(secret, key)?.answer(asked)
-    }
-
-    fn stand_in(&mut self, name: &str, model: bool, asked: &Asked) -> Result<String, http::Failed> {
-        let fault = |message: &str| http::Failed { message: message.into(), answered: false, retry: true };
-        if model {
-            return match asked {
-                Asked::Ask(prompt) => Ok(prompt.clone()),
-                _ => Err(fault("a model is asked")),
-            };
-        }
-        let kept = self.services.entry(name.to_string()).or_default();
-        match asked {
-            Asked::Ask(_) => Err(fault("a service is asked by get or post")),
-            Asked::Post(path, body) => {
-                let text = body.line();
-                kept.insert(path.clone(), text.clone());
-                Ok(text)
-            }
-            Asked::Get(path) => kept.get(path).cloned().ok_or_else(|| http::Failed {
-                message: "the service answered 404".into(),
-                answered: true,
-                retry: false,
-            }),
-            Asked::Delete(path) => {
-                let within = format!("{path}/");
-                kept.retain(|held, _| held != path && !held.starts_with(&within));
-                Ok(String::new())
-            }
-        }
     }
 }

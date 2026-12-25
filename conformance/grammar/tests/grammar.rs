@@ -43,6 +43,7 @@ static RULES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
             "address",
             r" is not an address of (a model|a service): |^an address holds no password|^the address of a service is where its paths start|^a model is named, as its address knows it$|^a key is read from the environment$",
         ),
+        ("header", r" is not a header of HTTP a key is sent in$"),
         ("character", r" is not a character$"),
         ("link", r" is an address of the web, mailto:, or a path, and not |^an animation does not set an address$"),
         ("setup-end", r"<skelpy setup>|</skelpy>"),

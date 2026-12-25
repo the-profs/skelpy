@@ -18,10 +18,10 @@ use crate::log::restore;
 use crate::log::store::{Reading, Store, read_root};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::{
-    CROSS, Event, LOG_FORMAT, PendingJob, apply_schedule, event_from, event_value, int_of, list_of, same_args,
-    set_field, text_of,
+    CROSS, Event, LOG_FORMAT, PendingJob, event_from, event_value, int_of, list_of, set_field, text_of,
 };
 use skelpy_core::log::frame::frame_kind;
+use skelpy_core::log::jobs::{JobId, Jobs};
 use skelpy_core::value::personal::{Filed, Mark, day_after, seal_value};
 use skelpy_core::value::{Personal, Rec, Value, hex};
 use std::collections::HashMap;
@@ -39,9 +39,10 @@ struct Upgrade<'a> {
     prog: &'a Program,
     c: &'a Compiled,
     keys: Keys,
-    // The jobs waiting, each as its event sent it and as it is written now: an event of the clock ran those of its effect
-    // and its arguments, and says so now.
-    jobs: Vec<(PendingJob, PendingJob)>,
+    // The jobs waiting, as their events sent them, and what each was given as it is written now: an event of the clock ran
+    // those of its effect and its arguments, and says so now.
+    jobs: Jobs,
+    sealed: HashMap<JobId, Vec<Value>>,
     // The keys of messages that held a person's text, each with what is in its place, by the key as it was.
     names: HashMap<String, String>,
     // The hash of a message whose arguments are sealed now, by its key and the hash it had.
@@ -50,7 +51,15 @@ struct Upgrade<'a> {
 
 impl<'a> Upgrade<'a> {
     fn new(prog: &'a Program, c: &'a Compiled, keys: Keys) -> Upgrade<'a> {
-        Upgrade { prog, c, keys, jobs: Vec::new(), names: HashMap::new(), hashes: HashMap::new() }
+        Upgrade {
+            prog,
+            c,
+            keys,
+            jobs: Jobs::default(),
+            sealed: HashMap::new(),
+            names: HashMap::new(),
+            hashes: HashMap::new(),
+        }
     }
 
     fn mark(&self) -> impl Fn(&str, &str) -> Mark + '_ {
@@ -222,44 +231,27 @@ impl<'a> Upgrade<'a> {
     // What the event sends, and the jobs it ran, said by what they are: their arguments no longer say it, since those of
     // the event are sealed. A build before said nothing, and a job was known by its effect and its arguments.
     fn ran(&mut self, event: &Event, ops: Vec<Value>) -> Vec<Value> {
-        let mut out = ops;
-        let fired = event.args.items().to_vec();
-        let clock = event.caller == Value::Id([0; 16]);
-        let mut ran = Vec::new();
-        let was = event.schedule.items();
-        if !was.is_empty() || (clock && !self.jobs.is_empty()) {
-            let open: Vec<PendingJob> = self.jobs.iter().map(|(job, _)| job.clone()).collect();
-            let kept =
-                |jobs: &[(PendingJob, PendingJob)], job: &PendingJob| jobs.iter().find(|(one, _)| one == job).cloned();
-            let before = std::mem::take(&mut self.jobs);
-            let mut now: Vec<(PendingJob, PendingJob)> = Vec::new();
-            for job in apply_schedule(was, open, None, event.seq) {
-                if let Some(held) = kept(&before, &job) {
-                    now.push(held);
-                } else if let Some(at) = was.iter().position(|op| {
-                    text_of(op, "op") == "after"
-                        && text_of(op, "name") == job.name
-                        && int_of(op, "at") == job.at
-                        && list_of(op.field("args")) == job.args
-                }) {
-                    let args = list_of(out[at].field("args"));
-                    now.push((job.clone(), PendingJob { args, ..job }));
-                }
+        let first = self.jobs.next_id();
+        let ran = self.jobs.replay(event);
+        // The jobs the event sent are those after the last there was, in the order of its operations.
+        let mut sent = first..self.jobs.next_id();
+        for op in &ops {
+            if text_of(op, "op") == "after"
+                && text_of(op, "key").is_empty()
+                && let Some(id) = sent.next()
+            {
+                self.sealed.insert(id, list_of(op.field("args")));
             }
-            now.retain(|(job, sealed)| {
-                let runs = clock
-                    && job.sent.is_none()
-                    && job.name == event.name
-                    && job.at <= event.time
-                    && same_args(&job.args, &fired);
-                if runs {
-                    ran.push(super::clock::ran(sealed));
-                }
-                !runs
-            });
-            self.jobs = now;
         }
-        out.extend(ran);
+        if self.sealed.len() > 2 * self.jobs.len() + 64 {
+            let jobs = &self.jobs;
+            self.sealed.retain(|id, _| jobs.get(*id).is_some());
+        }
+        let mut out = ops;
+        for (id, job) in ran {
+            let args = self.sealed.remove(&id).unwrap_or_default();
+            out.push(super::clock::ran(&PendingJob { args, ..job }));
+        }
         out
     }
 }

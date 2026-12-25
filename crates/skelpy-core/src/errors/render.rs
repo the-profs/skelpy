@@ -9,9 +9,9 @@
 //!    = help: did you mean `label`?
 //! ```
 
-use super::CompileError;
 use super::fix::fix_of;
 use super::kinds::kind_of;
+use super::{CompileError, Span};
 
 /// Where a person reads the page of a kind of mistake, and how a fix is made: `skelpy explain` and
 /// `skelpy check --fix` on the command line, the documentation an agent asks for through `skelpy mcp`.
@@ -32,7 +32,8 @@ pub const AGENT: Pointers =
 
 /// Where a file of a program is, as who asked for the program named it: `entry`, the program's own file as they gave
 /// it, for none, and any other beside it, so every place of a mistake is found from the same folder.
-pub(super) fn place(entry: &str, file: Option<&str>) -> String {
+#[must_use]
+pub fn place(entry: &str, file: Option<&str>) -> String {
     let (Some(file), Some(at)) = (file, entry.rfind(['/', '\\'])) else { return file.unwrap_or(entry).to_string() };
     // A package beside the program is named from the program's folder, `../ui/Tag.skyview`.
     let (mut folder, mut file) = (&entry[..at], file);
@@ -49,21 +50,21 @@ pub(super) fn place(entry: &str, file: Option<&str>) -> String {
     format!("{folder}/{file}")
 }
 
-fn one(
-    error: &CompileError,
+// What is wrong, where, and the line with a mark under its word.
+fn marked(
+    reason: &str,
+    span: &Span,
     program_file: &str,
     lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
-    pointers: &Pointers,
-) -> String {
-    let file = place(program_file, error.span.file());
-    let lines = lines_of(error.span.file());
-    let pad = " ".repeat(error.span.line.to_string().len());
-    let mut out =
-        vec![format!("error: {}", error.reason), format!("{pad}--> {file}:{}:{}", error.span.line, error.span.col)];
-    let text = lines.as_ref().and_then(|lines| lines.get((error.span.line as usize).wrapping_sub(1)));
+) -> Vec<String> {
+    let file = place(program_file, span.file());
+    let lines = lines_of(span.file());
+    let pad = pad_of(span);
+    let mut out = vec![format!("error: {reason}"), format!("{pad}--> {file}:{}:{}", span.line, span.col)];
+    let text = lines.as_ref().and_then(|lines| lines.get((span.line as usize).wrapping_sub(1)));
     if let Some(text) = text {
         let shown = text.replace('\t', " ").trim_end().to_string();
-        let from: String = shown.chars().skip(error.span.col as usize - 1).collect();
+        let from: String = shown.chars().skip(span.col as usize - 1).collect();
         // The point of a number is part of it, `1.5`.
         let number = from.starts_with(|c: char| c.is_ascii_digit());
         let word = from
@@ -76,9 +77,40 @@ fn one(
             .count()
             .max(1);
         out.push(format!("{pad} |"));
-        out.push(format!("{} | {shown}", error.span.line));
-        out.push(format!("{pad} | {}{}", " ".repeat(error.span.col as usize - 1), "^".repeat(word)));
+        out.push(format!("{} | {shown}", span.line));
+        out.push(format!("{pad} | {}{}", " ".repeat(span.col as usize - 1), "^".repeat(word)));
     }
+    out
+}
+
+// As wide as the number of a line.
+fn pad_of(span: &Span) -> String {
+    " ".repeat(span.line.to_string().len())
+}
+
+/// A line of a program that did not hold as it ran, as a person reads it: why, where, and what was found there.
+#[must_use]
+pub fn render_found(
+    reason: &str,
+    span: &Span,
+    found: &[String],
+    file: &str,
+    lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
+) -> String {
+    let mut out = marked(reason, span, file, lines_of);
+    let pad = pad_of(span);
+    out.extend(found.iter().map(|one| format!("{pad} = {one}")));
+    out.join("\n")
+}
+
+fn one(
+    error: &CompileError,
+    program_file: &str,
+    lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
+    pointers: &Pointers,
+) -> String {
+    let mut out = marked(&error.reason, &error.span, program_file, lines_of);
+    let pad = pad_of(&error.span);
     if let Some(help) = &error.help {
         out.push(format!("{pad} = help: {help}"));
     }

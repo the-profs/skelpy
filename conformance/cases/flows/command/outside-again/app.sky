@@ -1,0 +1,47 @@
+// What a message and a job do with a service that is asked, and one a post is known to by its key.
+secret bank = http("memory://bank") keeps nothing waits 5.s once by "Idempotency-Key"
+secret carrier = http("https://carrier.example.com/api", env("CARRIER_KEY")) keeps nothing once by "X-Request-Id"
+
+record Order {
+  id: Id
+  price: Int
+  state: Text
+}
+shared orders: List[Order] = []
+
+effect place(price: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, price: price, state: "placed" }
+  after 0.ms charge(id) key id else uncharged(id)
+  id
+}
+effect charge(id: Id) locks orders[id] {
+  allow caller == clock
+  if orders[id] is some(order) {
+    if order.price > 100 { reject "too much" }
+    let said = bank.post("/charges", order.price)
+    orders[id].state <- "charged " + said
+  }
+}
+effect uncharged(id: Id) locks orders[id] {
+  allow caller == clock
+  orders[id].state <- "not charged"
+}
+effect ship(id: Id) {
+  allow anyone
+  after 0.ms carry(id)
+}
+effect carry(id: Id) locks orders[id] {
+  allow caller == clock
+  let said = carrier.post("/parcels", id)
+  orders[id].state <- said
+}
+
+test "a message asks a service, and its else is for what its effect refuses" {
+  session anna
+  let paid = place(5) as anna
+  let refused = place(500) as anna
+  expect orders[paid].state == "charged 5"
+  expect orders[refused].state == "not charged"
+}

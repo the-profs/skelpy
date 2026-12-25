@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":4,\"col\":2,\"reason\":\"close cannot be in an effect\",\"help\":\"a session is closed in a test\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":4,\"col\":2,\"reason\":\"close cannot be in an effect\",\"help\":\"a session is closed in a test\",\"kind\":\"test-line\"}]}\n"

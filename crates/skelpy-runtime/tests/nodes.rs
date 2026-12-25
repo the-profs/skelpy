@@ -10,7 +10,7 @@ use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::value::Value;
 use skelpy_runtime::cluster::Placed;
 use skelpy_runtime::disk::DiskTree;
-use skelpy_runtime::world::{Ids, World};
+use skelpy_runtime::world::{Ids, Outcome, World};
 use std::sync::Arc;
 
 fn compiled(text: &str) -> Arc<Program> {
@@ -28,7 +28,7 @@ fn holds_on_nodes(text: &str) {
                     "{} on {nodes} nodes, seed {}: {}\n{}",
                     run.test,
                     broken.seed,
-                    broken.reason,
+                    broken.stopped.why,
                     broken.trace.join("\n")
                 );
             }
@@ -327,4 +327,99 @@ fn a_screen_whose_allow_reads_a_relation_opens_at_a_node_that_does_not_hold_the_
     copied(&b, "b", &mut a);
     assert!(a.go("bruno", "One", vec![project.clone()], true, None).expect("asked"), "one it ties goes in");
     assert!(!a.go("carla", "One", vec![project], true, None).expect("asked"), "and no one else");
+}
+
+const PARCELS: &str = "secret post = http(\"http://127.0.0.1:9\", env(\"PATH\")) keeps nothing
+record Parcel {
+  id: Id
+  said: Text
+}
+shared parcels: List[Parcel] = []
+effect make() -> Id {
+  allow anyone
+  let id = Id.new()
+  parcels[id] <- Parcel { id: id, said: \"\" }
+  id
+}
+effect send(id: Id) {
+  allow anyone
+  after 0.ms ship(id)
+}
+effect ship(id: Id) locks parcels[id] {
+  allow caller == clock
+  let said = post.post(\"/parcels\", id)
+  if said == \"none\" { reject \"no parcel\" }
+  parcels[id].said <- said
+}
+";
+
+// The one message a node has for the other, handed to it: what that node said of it.
+fn handed(from: &mut World, to: &mut World) -> &'static str {
+    let heads = from.remote_heads(|_, _| true);
+    let [(job, _)] = heads.as_slice() else { panic!("{} messages", heads.len()) };
+    let result = to.accept(job, &from.hand_group(job));
+    from.settle_handed(job, result)
+}
+
+// A job whose service cannot be reached from the node of its rows waits where it was sent, longer each time, as one that
+// runs where it was sent does: it was handed over again at once, and again.
+#[test]
+fn a_job_that_could_not_run_on_another_node_waits_longer_each_time() {
+    use skelpy_runtime::outside::{Again, Answer, Fault};
+    let (mut a, mut b) = two_nodes("nodes_later", PARCELS, &[]);
+    for node in [&mut a, &mut b] {
+        node.ask_off_world();
+        node.session("anna", None);
+    }
+    let Outcome::Done(id) = b.call("make", "anna", Vec::new(), None) else { panic!("made") };
+    assert!(a.call("send", "anna", vec![id], None).ok());
+    a.advance(1).expect("the clock moves");
+    for wait in [2_000, 4_000, 8_000] {
+        assert_eq!(handed(&mut a, &mut b), "held");
+        let asks = b.take_asks();
+        assert_eq!(asks.len(), 1);
+        b.answered(asks[0].0, Err(Fault { why: "not reached".into(), again: Again::Helps }));
+        assert_eq!(handed(&mut a, &mut b), "retry");
+        a.advance(wait - 1).expect("the clock moves");
+        assert!(a.remote_heads(|_, _| true).is_empty(), "it waits {wait} ms");
+        a.advance(1).expect("the clock moves");
+    }
+    assert_eq!(handed(&mut a, &mut b), "held");
+    let asks = b.take_asks();
+    b.answered(asks[0].0, Ok(Answer::Text("p1".into())));
+    assert_eq!(handed(&mut a, &mut b), "duplicate");
+    assert!(a.remote_heads(|_, _| true).is_empty());
+}
+
+// A job without a key whose effect asks a service runs on the node of its rows, which holds it while the service is
+// asked and asks once however often it is sent; and one the effect refuses is done there, as where it was sent, and is
+// not sent again and again.
+#[test]
+fn a_job_that_asks_a_service_runs_once_on_the_node_of_its_rows() {
+    use skelpy_runtime::outside::{Again, Answer, Fault};
+    let (mut a, mut b) = two_nodes("nodes_ask", PARCELS, &[]);
+    for node in [&mut a, &mut b] {
+        node.ask_off_world();
+        node.session("anna", None);
+    }
+    let answers = [
+        Ok(Answer::Text("p1".into())),
+        Ok(Answer::Text("none".into())),
+        Err(Fault { why: "timeout".into(), again: Again::Repeats }),
+    ];
+    for (at, answer) in answers.into_iter().enumerate() {
+        let Outcome::Done(id) = b.call("make", "anna", Vec::new(), None) else { panic!("made") };
+        assert!(a.call("send", "anna", vec![id.clone()], None).ok());
+        a.advance(1).expect("the clock moves");
+        assert_eq!(handed(&mut a, &mut b), "held");
+        assert_eq!(handed(&mut a, &mut b), "held");
+        let asks = b.take_asks();
+        assert_eq!(asks.len(), 1);
+        b.answered(asks[0].0, answer);
+        assert_eq!(handed(&mut a, &mut b), "duplicate", "answer {at}: {:?}", b.logs.lines);
+        assert!(a.remote_heads(|_, _| true).is_empty() && b.take_asks().is_empty());
+        let Some(Value::List(rows)) = b.read("parcels") else { panic!("rows") };
+        let said = rows.iter().find(|row| row.field("id") == Some(&id)).and_then(|row| row.field("said"));
+        assert_eq!(said, Some(&Value::text(if at == 0 { "p1" } else { "" })));
+    }
 }

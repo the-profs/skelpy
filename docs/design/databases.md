@@ -18,7 +18,7 @@ secret docs = mongodb(env("MONGO_URL"), "catalog")
 secret test_db = memory()
 ```
 
-A connection is a secret: its address and password come from the environment, it is never sent to a window or written to the log, and only an effect that names it as a `secret` parameter uses it. A program's tests swap a connection for `memory()` with `with shop = memory()` in the test, so tests need no server.
+A connection is a secret: its address and password come from the environment, it is never sent to a window or written to the log, and only an effect that names it as a `secret` parameter uses it. A test gives a connection a database of its own, `database shop "create table ..."`, so tests need no server.
 
 ## Reading
 
@@ -43,7 +43,7 @@ effect search(shop: secret, words: Text) -> List[Product] {
 - The SQL is a text literal, without holes. Values go in only as `$1`, `$2`. A command cannot be built from values, so there is no SQL injection. (This is the rule today.)
 - `query[Kind]` gives `List[Kind]`, `one[Kind]` an `Option[Kind]`. Every row is checked against the record, column by column, as the server checks the arguments of a call: a `NULL` in a field that is not an `Option`, a number the kind of its field does not hold, or a missing column is a failure of the call, never a wrong value in the program. `Money` reads an integer number of cents, so no float enters (rule 15).
 - A read has a limit: a query without `limit` reads at most 1000 rows and fails above it, so a screen cannot pull a whole table by mistake.
-- An effect that queries waits on the outside, and may write shared state after. The wait comes before its transaction: every query comes before the first write, and a query after a write does not compile. What it read is kept in the event of the call. Another effect does not call it, a message with a key does not run it, and a gate does not.
+- An effect that queries waits on the outside, and may write shared state after. The wait comes before its transaction: every query comes before the first write, and a query after a write does not compile. What it read is kept in the event of the call. Another effect does not call it, a gate does not, and neither does an `else` or the `then` of a write, which follow what was done at once; what `after` and `every` run waits, and runs again later when the database did not answer ([outside](outside.md)).
 - `skelpy check --db` asks the database to prepare each statement and compares its columns and values with the program, so a wrong column is found before the program runs. The address comes from the environment, as the server's does, and is never written on the command line, where a shell's history and `ps` would show the password.
 
 ### The kinds of data

@@ -1,0 +1,29 @@
+about = "a message with a key runs an effect that asks a service, and its else is run for what it refuses; an else asks nothing itself; and a service that knows a post by a key says the header it reads it from"
+
+[[step]]
+run = ["test", "app.sky"]
+stdout = "app.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["map", "app.sky"]
+stdout = "Effects\n- place(price: Int) -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n  schedules: charge(id) after 0.ms once by id else uncharged\n- charge(id: Id)\n  allowed when: caller == clock\n  works in: the domain of orders[id]\n  refuses: \"too much\", when orders[id] is some(order) and order.price > 100\n  run by: after, from place\n  changes: orders (a row)\n  sends to another system: bank, a service at memory://bank, which keeps nothing of it, as the program says: post, nothing of a person's\n- uncharged(id: Id)\n  allowed when: caller == clock\n  works in: the domain of orders[id]\n  run by: else, from place\n  changes: orders (a row)\n- ship(id: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: carry(id) after 0.ms\n- carry(id: Id)\n  allowed when: caller == clock\n  works in: the domain of orders[id]\n  run by: after, from ship\n  changes: orders (a row)\n  sends to another system: carrier, a service at https://carrier.example.com/api, which keeps nothing of it, as the program says: post, nothing of a person's\n\nState\n- orders: List[Order]\n  changed by: place, charge, uncharged, carry\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n- Order.price: no window sees it\n- Order.state: no window sees it\n\nScreens\n\nDatabases\n- bank: http at memory://bank, waited for 5.s at most, which does a post once by its Idempotency-Key\n- carrier: http at https://carrier.example.com/api, its key in CARRIER_KEY, waited for 10.s at most, which does a post once by its X-Request-Id\n\nGuarantees\n- what bank answers charge is kept in the log, in the event of its call\n- what carrier answers carry is kept in the log, in the event of its call\n- secret bank reaches no window and no log\n- secret carrier reaches no window and no log\n- Order.id reaches no window and no other effect\n- Order.price reaches no window and no other effect\n- Order.state reaches no window and no other effect\n"
+
+[[step]]
+run = ["check", "else.sky"]
+exit = 1
+stderr = "error: told waits for bank, and an else does not run it\n --> else.sky:5:3\n  |\n5 |   after 0.ms count_one(n) key n else told(n)\n  |   ^^^^^\n  = help: let the effect it names run it with after\n  = see: skelpy explain effect-in-place\n"
+
+[[step]]
+run = ["check", "model.sky"]
+exit = 1
+stderr = "error: asking a model again changes nothing there, and only a service says once by\n --> model.sky:1:56\n  |\n1 | secret helper = model(\"memory://helper\") keeps nothing once by \"Idempotency-Key\"\n  |                                                        ^^^^\n  = help: secret helper = model(...)\n  = see: skelpy explain syntax\n"
+
+[[step]]
+run = ["check", "header.sky"]
+exit = 1
+stderr = "error: Authorization is not a header of HTTP a key is sent in\n --> header.sky:1:51\n  |\n1 | secret bank = http(\"memory://bank\") keeps nothing once by \"Authorization\"\n  |                                                   ^^^^\n  = help: secret bank = http(...) once by \"Idempotency-Key\"\n  = see: skelpy explain syntax\n"
+
+[[step]]
+run = ["check", "order.sky"]
+exit = 1
+stderr = "error: what a secret says after its address is said once, and in one order\n --> order.sky:1:77\n  |\n1 | secret bank = http(\"memory://bank\") keeps nothing once by \"Idempotency-Key\" waits 5.s\n  |                                                                             ^^^^^\n  = help: secret bank = http(...) keeps nothing waits 30.s once by \"Idempotency-Key\"\n  = see: skelpy explain syntax\n"

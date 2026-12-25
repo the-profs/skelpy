@@ -4,10 +4,10 @@
 //! a time after which MySQL stops it. A write runs in a transaction with its key. Statements are prepared, so a value
 //! is sent apart from the statement, and rows come back in MySQL's binary form, each column read by its type.
 
-use super::Written;
 use super::rows::Cell;
 use super::tls::{Mode, NOT_OFFERED, Stream, Tls, seal};
 use super::wire::{Address, Reader, dial};
+use super::{Fault, Written};
 use skelpy_core::text::own_name;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
@@ -66,15 +66,16 @@ impl Failure {
         self.gone() || matches!(self, Failure::Late(_))
     }
 
-    // A write that failed: said with its number, and whether the same write may succeed later. A lock waited for too
+    // A statement that failed: said with its number, and whether the same statement may succeed later. A lock waited for too
     // long (1205), a deadlock (1213), too many connections (1040), a server that is read-only for now (1290, 1836), one
     // that is stopping (1053), and a statement stopped (1317). An error that is not of the server is the connection's.
-    fn of_write(&self) -> (String, bool) {
+    pub(super) fn fault(&self) -> Fault {
         match self {
-            Failure::Server { message, code } => {
-                (format!("{message} ({code})"), [1205, 1213, 1040, 1290, 1836, 1053, 1317, 4031].contains(code))
-            }
-            Failure::Link(message) | Failure::Late(message) => (message.clone(), true),
+            Failure::Server { message, code } => Fault::of(
+                format!("{message} ({code})"),
+                [1205, 1213, 1040, 1290, 1836, 1053, 1317, 4031].contains(code),
+            ),
+            Failure::Link(message) | Failure::Late(message) => Fault::for_now(message.clone()),
         }
     }
 
@@ -250,16 +251,16 @@ impl Mysql {
     ///
     /// # Errors
     /// Why the write failed, and whether trying it again may help.
-    pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, (String, bool)> {
+    pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, Fault> {
         let (text, order) = mysql_form(plain(sql));
-        let params = params_in(&order, values).map_err(|why| (why, false))?;
+        let params = params_in(&order, values).map_err(Fault::for_good)?;
         // As a read is, on a connection that was idle: the key holds the write to once, had the first one done it.
         let idle = self.writer.is_some();
         match self.exec_once(&text, &params, key, hash) {
             Err(failure) if idle && failure.gone() => self.exec_once(&text, &params, key, hash),
             ran => ran,
         }
-        .map_err(|failure| failure.of_write())
+        .map_err(|failure| failure.fault())
     }
 
     fn exec_once(&mut self, text: &str, params: &[Param], key: &str, hash: &str) -> Result<Written, Failure> {

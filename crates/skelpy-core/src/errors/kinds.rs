@@ -123,6 +123,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("screen-reader", r", which a screen reader says|says nothing to a screen reader", None),
     ("keyboard", r"is not reached by the keyboard|changes the order the keyboard goes in", None),
     ("test-state", r"^a test does not write |sets what the test starts from, and line ", None),
+    (
+        "test-line",
+        r" cannot be in (an effect|a test)$|^a value on a line of its own does nothing in a test$|is not a model or a service of this program$| is not asked \S+\(|is no database of SQL, but |, and a test says what a secret of env holds$| is no status a system fails with",
+        None,
+    ),
     ("unused-import", r"^nothing in this file uses ", None),
     ("private", r" is private to ", None),
     ("import-cycle", r"^the modules import each other|^this file is .+, and has its names without an import$", None),
@@ -151,7 +156,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("secret", r"^a secret (cannot|is never|is not)|is a secret, and a screen cannot read it", None),
     (
         "effect-in-place",
-        r" is an effect, and | waits for (a database|\S+), and (an effect|a message with a key|a gate) does not | is a pure, and | after it writes, and the wait comes before the transaction$",
+        r" is an effect, and | waits for (a database|\S+), and (an effect|an else|the then of a write|a gate) does not | is a pure, and | after it writes, and the wait comes before the transaction$",
         None,
     ),
     (
@@ -173,7 +178,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("no-field", r" has no field |^\(.+\) has no \d+$|^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",
-        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|is named twice$|^\S+ is a part of \(.+\) here$|^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a function is written with what it is given between bars$|^a condition names what it finds with is some$|^where ends the lines of a map, | after a value on its line is a currency, and ",
+        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$|^a tuple is of two kinds or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order|is named twice$|^\S+ is a part of \(.+\) here$|^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a function is written with what it is given between bars$|^a condition names what it finds with is some$|^where ends the lines of a map, | after a value on its line is a currency, and |^a model or a service keeps nothing of what |^a model forgets nothing on request|^the path where a service deletes a person |^what a secret says after its address |^asking a model again |^a service does once what is posted |is not a header of HTTP a key is sent in$",
         Some(r"^expected (a List|[A-Z].*|\(.+\)|pure\(.+), found "),
     ),
     (
@@ -367,6 +372,10 @@ mod tests {
             ("where ends the lines of a map, and no line starts with it", "syntax"),
             ("cut after a value on its line is a currency, and 2 cut an amount of it", "syntax"),
             ("a range ends before its last number", "syntax"),
+            ("Host is not a header of HTTP a key is sent in", "syntax"),
+            ("fill waits for shop, and the then of a write does not run it", "effect-in-place"),
+            ("an answer of another system cannot be in an effect", "test-line"),
+            ("bank is not asked get(\"/rate\", 1)", "test-line"),
             ("status is a field of the rows, and a parameter of that name would hide it", "name-taken"),
             ("tax is already a pure, and a parameter of that name would hide it", "name-taken"),
             ("Order is already a name of this file", "name-taken"),

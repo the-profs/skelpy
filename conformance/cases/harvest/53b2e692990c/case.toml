@@ -24,4 +24,4 @@ stdout = "count: group count; a value of the whole program, one domain\nitems: s
 run = ["test","app.sky"]
 exit = 1
 stdout = "1 test in 1 program, 1 failed\n"
-stderr = "app.sky: t: expected items[a].n == 1: items[a] is not there\n"
+stderr = "error: \"t\": expected items[a].n == 1: items[a] is not there\n  --> app.sky:18:2\n   |\n18 |  expect items[a].n == 1\n   |  ^^^^^^\n"

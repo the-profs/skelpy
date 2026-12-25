@@ -2,8 +2,10 @@
 //! outbox until it is due and first of its intention, and is then taken by its effect, as the clock, in an event that
 //! marks it done; one its effect refuses goes to its `else`, and one that could not run now is tried again later.
 
+use super::call::{Heard, Origin};
+use super::clock::wait_after;
 use super::{Outcome, Thrown, World};
-use crate::outside::{Asked, Written};
+use crate::outside::{Again, Asked, Fault, Written};
 use skelpy_core::log::event::{CROSS, Crossing, Event, conflict_mark, record};
 use skelpy_core::log::outbox::JobId;
 use skelpy_core::map::Set;
@@ -14,15 +16,41 @@ use skelpy_core::value::{Rec, Value};
 /// How many writes a database takes at once; the others wait in the outbox, in their order.
 const WRITERS: usize = 8;
 
-/// The longest a message that was not delivered waits before it is tried again.
-const RETRY_MAX: i64 = 3_600_000;
-
-/// What became of a message: taken, refused, or to be run later.
+/// What became of a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ran {
+    /// Its effect took it.
     Done,
+    /// Its effect refused it.
     Refused,
+    /// The same, and its effect is not run again for it: it would post twice what it posted.
+    Over,
+    /// It runs as soon as what it needs is free, or as its call is answered.
     Later,
+    /// Another system did not answer it, and it runs again some time later.
+    Unanswered,
+}
+
+// The people a message is of, whom the event that marks it done says.
+pub(crate) fn people_in(job: &Crossing) -> Vec<Value> {
+    let mut people: Vec<Value> = Vec::new();
+    if !job.for_node() {
+        for person in job.args.iter().chain(&job.else_args).chain(&job.then_args).flat_map(subjects) {
+            if !people.contains(&person) {
+                people.push(person);
+            }
+        }
+    }
+    people
+}
+
+// Whether a message is a job without a key, sent to the node that runs it by the key `send_job` made of its opening and
+// its event: it runs once, and one its effect refuses is done, as it is where the job was sent.
+pub(crate) fn of_a_job(key: &str) -> bool {
+    let sent = key.strip_prefix("job|").and_then(|key| key.split_once('|')).and_then(|(sent, _)| sent.split_once(':'));
+    sent.is_some_and(|(opened, seq)| {
+        i64::from_str_radix(opened, 16).is_ok() && !seq.is_empty() && seq.bytes().all(|digit| digit.is_ascii_digit())
+    })
 }
 
 impl World {
@@ -52,6 +80,7 @@ impl World {
                     continue;
                 }
                 if self.receive(&job)? == "done" {
+                    self.retries.remove(&(job.key, job.intent));
                     count += 1;
                     delivered = true;
                 } else {
@@ -78,7 +107,12 @@ impl World {
         for group in self.st.outbox.head_groups() {
             let heads = self.st.outbox.heads_of(group).filter_map(|id| Some((id, self.st.outbox.get(id)?)));
             if group.is_empty() {
-                let here = |(id, job): &(JobId, &Crossing)| !job.for_node() && self.handed_to(*id, job).is_none();
+                let here = |(id, job): &(JobId, &Crossing)| {
+                    !job.for_node()
+                        && self.handed_to(*id, job).is_none()
+                        && !self.calling.contains(&job.key)
+                        && (self.heard.contains_key(&job.key) || self.has_room(&job.name))
+                };
                 ready.extend(heads.filter(due).filter(here).map(|(_, job)| job.clone()));
             } else {
                 let flying = self.outside.writing.to(group);
@@ -140,7 +174,7 @@ impl World {
                     self.st.outbox.add(listed);
                     "held"
                 }
-                Ran::Refused => self.retry_later(listed),
+                Ran::Refused | Ran::Over | Ran::Unanswered => self.retry_later(listed),
             });
         }
         if self.sent.done(&job.key) {
@@ -182,15 +216,16 @@ impl World {
             return self.receive_write(listed, &db, &sql);
         }
         let then = if listed.then_name.is_empty() { None } else { Some(&listed) };
-        let ran = self.run_crossing(listed.tenant.as_ref(), &listed.name, &listed.args, None, then)?;
-        match ran {
+        let over = match self.take_message(&listed, None, None, then)? {
             Ran::Done => return Ok("done"),
             Ran::Later => {
                 self.st.outbox.add(listed);
                 return Ok("held");
             }
-            Ran::Refused => {}
-        }
+            Ran::Unanswered => return Ok(self.retry_later(listed)),
+            Ran::Refused => false,
+            Ran::Over => true,
+        };
         // A `then` follows a message that was taken. What took it is done, so one that refuses is not sent again.
         if listed.kind == "then" {
             self.server_log(format!("{} refused what followed {}, and is not sent again", listed.name, listed.source));
@@ -199,10 +234,18 @@ impl World {
         Ok(match self.run_follow(&listed, &listed.else_name, &listed.else_args, "else", None)? {
             Ran::Done => "done",
             Ran::Later => {
+                if over {
+                    // Taken again, its effect is not run, and its `else` is.
+                    self.heard.insert(listed.key.clone(), Heard::Ended);
+                }
                 self.st.outbox.add(listed);
                 "held"
             }
-            Ran::Refused => self.retry_later(listed),
+            _ if over => {
+                self.acknowledge(&listed);
+                "done"
+            }
+            Ran::Refused | Ran::Over | Ran::Unanswered => self.retry_later(listed),
         })
     }
 
@@ -218,7 +261,7 @@ impl World {
             return Ok("held");
         };
         match sent {
-            Err((why, true)) => {
+            Err(Fault { why, again: Again::Helps }) => {
                 self.server_log(format!("{db}: {why}"));
                 Ok(self.retry_later(job))
             }
@@ -239,7 +282,7 @@ impl World {
                     }
                     // The write is in the database, so it is not sent again: the message is done, and the server log
                     // says that what records it refused.
-                    Ran::Refused => {
+                    Ran::Refused | Ran::Over | Ran::Unanswered => {
                         self.server_log(format!(
                             "{db}: the write of {key} was done, and {} refused to record it",
                             job.then_name
@@ -254,7 +297,7 @@ impl World {
                     Ok(_) => format!(
                         "{db}: the key {key} was written before with another statement or other values, so this one is not"
                     ),
-                    Err((why, _)) => format!("{db}: {why}"),
+                    Err(Fault { why, .. }) => format!("{db}: {why}"),
                 });
                 Ok(match self.run_follow(&job, &job.else_name, &job.else_args, "else", None)? {
                     Ran::Done => "done",
@@ -266,7 +309,7 @@ impl World {
                         self.st.outbox.add(job);
                         "held"
                     }
-                    Ran::Refused => self.retry_later(job),
+                    Ran::Refused | Ran::Over | Ran::Unanswered => self.retry_later(job),
                 })
             }
         }
@@ -275,7 +318,7 @@ impl World {
     // The write goes to its database, or, for a delete a forget asked of a service, to the service: what it came to, or
     // why not, and whether the same write may be done later.
     // None while a server's write is off the world, until its answer comes.
-    fn send_write(&mut self, job: &Crossing, db: &str, sql: &str) -> Option<Result<Written, (String, bool)>> {
+    fn send_write(&mut self, job: &Crossing, db: &str, sql: &str) -> Option<Result<Written, Fault>> {
         if self.outside.off_world {
             if let Some(answer) = self.written.remove(&job.key) {
                 return Some(answer);
@@ -295,12 +338,7 @@ impl World {
         {
             let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
             let key = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
-            return Some(
-                self.outside
-                    .answer(secret, &key, &Asked::Delete(sql.to_string()))
-                    .map(|_| Written::Done)
-                    .map_err(|why| (why.message.clone(), why.again())),
-            );
+            return Some(self.outside.answer(secret, &key, &Asked::Delete(sql.to_string())).map(|_| Written::Done));
         }
         Some(self.send_to_database(job, db, sql))
     }
@@ -356,7 +394,7 @@ impl World {
         secret: &skelpy_core::syntax::ast::Secret,
         address: &str,
         sql: &str,
-    ) -> Option<Result<Written, (String, bool)>> {
+    ) -> Option<Result<Written, Fault>> {
         if !self.outside.pools.quick(db) {
             return None;
         }
@@ -364,7 +402,7 @@ impl World {
         let file = match databases.link(db, secret, address, &self.outside.data_dir) {
             Ok(crate::outside::Link::Sqlite(file)) => file,
             Ok(_) => return None,
-            Err(why) => return Some(Err((why, true))),
+            Err(why) => return Some(Err(Fault::for_now(why))),
         };
         let began = std::time::Instant::now();
         let written = file.exec_at_once(sql, &job.args, &job.key, &job.hash)?;
@@ -380,33 +418,33 @@ impl World {
     }
 
     // A write to a database, done here: what it came to, or why not, and whether it may be done later.
-    fn send_to_database(&mut self, job: &Crossing, db: &str, sql: &str) -> Result<Written, (String, bool)> {
+    fn send_to_database(&mut self, job: &Crossing, db: &str, sql: &str) -> Result<Written, Fault> {
         let prog = self.prog.clone();
         let secret = prog.secret(db);
         let Some(secret) = secret.filter(|secret| {
             matches!(secret.source, Source::Connect | Source::Sqlite | Source::Postgres | Source::Mysql)
         }) else {
-            return Err((format!("{db} is not a connection of this program"), false));
+            return Err(Fault::for_good(format!("{db} is not a connection of this program")));
         };
         let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
         if at.and_then(|at| self.st.material.get(at)).is_some_and(|material| material == "down") {
-            return Err((format!("connection {db} is down"), true));
+            return Err(Fault::for_now(format!("connection {db} is down")));
         }
         // A person forgotten before the write was sent is not written to the database: the write is refused, and `else`
         // records that it was not done.
         if job.args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Forgotten))) {
-            return Err(("a value of the write was forgotten before it was sent, so it is not sent".into(), false));
+            return Err(Fault::for_good("a value of the write was forgotten before it was sent, so it is not sent"));
         }
         let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
         let data_dir = self.outside.data_dir.clone();
         let mut databases = self.outside.databases();
         if secret.source == Source::Connect && !databases.links.contains_key(db) {
-            return databases.write(db, sql, &job.args, &job.key, &job.hash).map_err(|why| (why, false));
+            return databases.write(db, sql, &job.args, &job.key, &job.hash).map_err(Fault::for_good);
         }
         // An address that is not set is a server that is not ready yet, which an operator mends.
         let link = match databases.link(db, secret, &address, &data_dir) {
             Ok(link) => link,
-            Err(why) => return Err((why, true)),
+            Err(why) => return Err(Fault::for_now(why)),
         };
         link.exec(sql, &job.args, &job.key, &job.hash)
     }
@@ -427,7 +465,9 @@ impl World {
         // message of its own.
         let clock = self.st.clock_id.clone();
         if self.elsewhere(name, args, &clock, job.tenant.as_ref()).is_none() {
-            return self.run_crossing(job.tenant.as_ref(), name, args, gate, None);
+            return self.run_crossing(job.tenant.as_ref(), name, gate, |world, clock| {
+                world.call_in(name, "clock", args.to_vec(), Some(clock)).map(Some)
+            });
         }
         let mut people: Vec<Value> = Vec::new();
         for arg in args {
@@ -464,30 +504,68 @@ impl World {
         Ok(if self.st.seq > before { Ran::Done } else { Ran::Later })
     }
 
-    // Whether the effect of a message took it, refused it, or could not run now because what it needs is held. Only a
-    // refusal sends it to its `else`: a message that could not run yet is not one that failed.
-    pub(crate) fn run_crossing(
+    /// The effect of a message run, which on a server waits for the systems it asks as a call of a window does: the
+    /// message is taken again once they answered. One another node handed here says the intention it keeps there.
+    pub(crate) fn take_message(
+        &mut self,
+        job: &Crossing,
+        group: Option<&str>,
+        gate: Option<String>,
+        then: Option<&Crossing>,
+    ) -> Result<Ran, Thrown> {
+        let asks = self.c.effect_at.get(job.name.as_str()).is_some_and(|at| self.c.effects[*at].asks.is_some());
+        let heard = self.heard.remove(&job.key);
+        match heard {
+            Some(Heard::Ended) => return Ok(Ran::Over),
+            Some(Heard::Nothing) => return Ok(Ran::Unanswered),
+            Some(Heard::Answers(_)) | None => {}
+        }
+        if self.calling.contains(&job.key) || heard.is_none() && !self.has_room(&job.name) {
+            return Ok(Ran::Later);
+        }
+        self.turn.forced_then = then.map(|then| self.then_op(then));
+        let ran = self.run_crossing(job.tenant.as_ref(), &job.name, gate, |world, clock| {
+            if !(asks && world.outside.off_world) {
+                return world.call_in(&job.name, "clock", job.args.clone(), Some(clock)).map(Some);
+            }
+            world.rerun = heard.and_then(|heard| match heard {
+                Heard::Answers(answers) => Some(answers),
+                Heard::Nothing | Heard::Ended => None,
+            });
+            let origin = Origin::Message(Box::new((job.clone(), group.map(str::to_string))));
+            let outcome = world.clock_call(&job.name, job.args.clone(), origin);
+            world.rerun = None;
+            if matches!(outcome, Ok(None)) {
+                world.calling.insert(job.key.clone());
+            }
+            outcome
+        })?;
+        Ok(if ran == Ran::Refused && of_a_job(&job.key) { Ran::Over } else { ran })
+    }
+
+    // Whether the effect of a message took it, refused it, or could not run now because what it needs is held, or its
+    // call waits. Only a refusal sends it to its `else`: a message that could not run yet is not one that failed.
+    fn run_crossing(
         &mut self,
         tenant: Option<&Value>,
         name: &str,
-        args: &[Value],
         gate: Option<String>,
-        then: Option<&Crossing>,
+        call: impl FnOnce(&mut World, Value) -> Result<Option<Outcome>, Thrown>,
     ) -> Result<Ran, Thrown> {
         let before = self.st.seq;
         let key = self.last_crossing.as_ref().map_or_else(String::new, |last| last.key.clone());
         self.turn.forced_gate_key = gate.unwrap_or_else(|| format!("{CROSS}{key}"));
-        self.turn.forced_then = then.map(|then| self.then_op(then));
         let clock = self.st.clock_id.clone();
         let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(tenant));
-        let outcome = self.call_in(name, "clock", args.to_vec(), Some(clock));
+        let outcome = call(self, clock);
         self.given_tenant = outer;
         self.turn.forced_gate_key = String::new();
         self.turn.forced_then = None;
         // An effect whose `allow` stops with a mistake refused the message, as one that stops in its body did: it goes to
         // its `else`, or is tried again later, and is never lost. A test stops at the mistake.
         let outcome = match outcome {
-            Ok(outcome) => outcome,
+            Ok(Some(outcome)) => outcome,
+            Ok(None) => return Ok(Ran::Later),
             Err(thrown) if self.devices.clock.is_none() => return Err(thrown),
             Err(thrown) => {
                 self.server_log(thrown.said().to_string());
@@ -497,10 +575,15 @@ impl World {
         if outcome.ok() && self.st.seq > before {
             return Ok(Ran::Done);
         }
-        Ok(match outcome {
-            // An effect of another node's domain did not refuse the message: it is not one this node may run.
-            Outcome::Failed(failure) if failure == "busy" || failure == "quota" || failure == "elsewhere" => Ran::Later,
+        Ok(match &outcome {
             Outcome::Waiting => Ran::Later,
+            _ if self.outside.asking.posted => {
+                self.said_given_up(name, &outcome);
+                Ran::Over
+            }
+            // An effect of another node's domain did not refuse the message: it is not one this node may run.
+            Outcome::Failed(failure) if matches!(failure.as_str(), "busy" | "quota" | "elsewhere") => Ran::Later,
+            Outcome::Failed(_) if self.outside.asking.unanswered => Ran::Unanswered,
             _ => Ran::Refused,
         })
     }
@@ -534,17 +617,7 @@ impl World {
             }
             return true;
         }
-        let mut people: Vec<Value> = Vec::new();
-        if !job.for_node() {
-            for arg in job.args.iter().chain(&job.else_args).chain(&job.then_args) {
-                for person in subjects(arg) {
-                    if !people.contains(&person) {
-                        people.push(person);
-                    }
-                }
-            }
-        }
-        self.mark_event("ack", people, format!("{CROSS}{}", job.key), Vec::new());
+        self.mark_event("ack", people_in(job), format!("{CROSS}{}", job.key), Vec::new());
         true
     }
 
@@ -573,11 +646,10 @@ impl World {
     }
 
     // A message that was not delivered, tried again later, longer each time.
-    fn retry_later(&mut self, mut job: Crossing) -> &'static str {
-        let key = format!("{}\0{}", job.key, job.intent);
-        let tries = self.retries.entry(key).or_insert(0);
+    pub(crate) fn retry_later(&mut self, mut job: Crossing) -> &'static str {
+        let tries = self.retries.entry((job.key.clone(), job.intent)).or_insert(0);
         *tries += 1;
-        let wait = (1000_i64 << (*tries).min(32)).min(RETRY_MAX);
+        let wait = wait_after(*tries);
         job.at = self.st.time + wait;
         #[allow(clippy::cast_precision_loss)]
         let seconds = wait as f64 / 1000.0;

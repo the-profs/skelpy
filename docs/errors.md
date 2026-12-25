@@ -1551,9 +1551,45 @@ test "a buy is refused when nothing is left" {
 }
 ```
 
+## test-line
+
+A line that only a test holds, or that a test does not. `session`, `close session`, `database`, `expect`, `at`, and what another system answers are lines of a test, which says what happens around the program; an effect is given its database and its services by who runs it. A test holds no `for`, no `allow`, and no value on a line of its own, which nothing would read: `expect` checks it.
+
+What a model or a service answers a test is said as the program asks it, `helper.ask(_) -> "..."`, `bank.get("/rate") -> 7`, `bank.post("/charges", _) -> "taken"`, each `_` standing for whatever is sent. The answer is a text, a value sent as JSON, `status 402`, from 400 to 599, or `nothing`. A database is given its tables, `database shop "create table ..."`, and a secret of `env` what it holds, `pin = "1234"` ([Tests](reference.md#tests)).
+
+```sky wrong
+secret bank = http("https://bank.example.com", env("BANK_KEY")) keeps nothing
+
+effect pay(bank: secret, cents: Int) {
+  allow anyone
+  let said = bank.post("/charges", cents)
+}
+
+test "a card is refused" {
+  bank.post("/charges") -> status 402
+  pay(500) as anna
+  expect failure unavailable
+}
+```
+
+```sky
+secret bank = http("https://bank.example.com", env("BANK_KEY")) keeps nothing
+
+effect pay(bank: secret, cents: Int) {
+  allow anyone
+  let said = bank.post("/charges", cents)
+}
+
+test "a card is refused" {
+  bank.post("/charges", _) -> status 402
+  pay(500) as anna
+  expect failure unavailable
+}
+```
+
 ## effect-in-place
 
-An effect changes the state, so it is not called where a value is read: in an `allow`, a pure, or the middle of an expression. It is called on a line of its own, from a button, or by a message. An effect that waits for a database is run by a window, `skelpy call`, `after` without a key, or `every`, which can wait for it. Such an effect asks before it writes, since the wait comes before its transaction: an ask of a database, a model, or a service after a write, a drop, or a call of another effect does not compile. Ask first, keep the answer with `let`, and write after.
+An effect changes the state, so it is not called where a value is read: in an `allow`, a pure, or the middle of an expression. It is called on a line of its own, from a button, or by a message. An effect that waits for a database, a model, or a service is run by a window, `skelpy call`, `after`, or `every`, which can wait for it: another effect, a gate, an `else`, and the `then` of a write to a database cannot, and let `after` run it. Such an effect asks before it writes, since the wait comes before its transaction: an ask of a database, a model, or a service after a write, a drop, or a call of another effect does not compile. Ask first, keep the answer with `let`, and write after.
 
 ```sky wrong
 shared n = 0
@@ -1654,6 +1690,8 @@ export effect add(a: Int, b: Int) {
 The text is not read as Skelpy at this place: the mistake says what was expected there and what was found. What other languages write differently is said by name: a kind holds what it holds in brackets, `List[Order]`, and not in `< >`, and the kind of a function starts with `pure`, `pure(Int) -> Bool`, both of which `skelpy check --fix` mends, every one at once; and `expect reject "..."` and `expect failure ...` say how the call on the line before them ended, and take no block. `a && b` is `a and b`, `!a` is `not a`, `a ? b : c` is `if a { b } else { c }`, `elif` is `else if`, `if let some(x) = a` is `if a is some(x)`, a function is `|x| x + 1`, a comment starts with `//`, and a text is between double quotes. `n += 1` and `n--` write a value again whole: `n = n + 1` of a `var`, `n <- n - 1` of a shared value. A `let` says no kind, as it is of the kind of its value; a `var` may, `var total: Int = 0`. The kinds, the values, and the methods of other languages are said so too, `Array`, `String`, `null`, `xs.len()`, and `skelpy check --fix` writes ours for a kind and a value.
 
 A line that works a value out ends where it ends: nothing stands after a value on its line, and three small letters after a number are its currency, `5 eur`, so a name goes on a line of its own.
+
+What the secret of a model or a service says after its address comes in one order, each once: `keeps nothing` or `forget "/people/{id}"`, then `waits 30.s`, then, of a service, `once by "Idempotency-Key"`, the header of HTTP it reads the key of a post from, which is none the request has for itself, as `Authorization` and `Content-Type` are.
 
 A character that changes the order a line is shown in, U+202A to U+202E and U+2066 to U+2069, is refused wherever it is: whoever reads such a program reads another one than runs.
 
