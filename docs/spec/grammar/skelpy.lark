@@ -865,12 +865,13 @@ keyword_statement: "allow" SPACE value | "reject" _module_2 text | "forget" SPAC
 _keyword_statement_1: value | acting_name
 _keyword_statement_2: SPACE "from" _module_2 PLAIN | _module_2 PLAIN
 _keyword_statement_3: "failure" SPACE qname | "reject" _module_2 PLAIN | value
-after: "after" _after_1 qname _module_2 arguments_text _after_2 _after_3 _after_4 _after_5
+after: "after" _after_1 qname _module_2 arguments_text _after_2 _after_3 _after_4 _after_6
 _after_1: SPACE DURATION SPACE | _module_2 "(" _module_2 value _module_2 ")" _module_2
 _after_2: (_module_2 "in" SPACE postfix_text_record_bare_aggregate)?
 _after_3: (SPACE "key" SPACE starting_text_record_bare_aggregate_statement_name_text)?
 _after_4: (SPACE "then" SPACE qname _module_2 arguments_text)?
-_after_5: (SPACE "else" SPACE qname _module_2 arguments_text)?
+_after_5: "nothing" | qname _module_2 arguments_text
+_after_6: (SPACE "else" SPACE _after_5)?
 # starting(text, record(text), bare_aggregate(text), statement_name, text)
 starting_text_record_bare_aggregate_statement_name_text: range_text_record_bare_aggregate_leading_4
 # range(text, record(text), bare_aggregate(text), leading(text, record(text), bare_aggregate(text), statement_name, text))

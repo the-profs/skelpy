@@ -9,97 +9,97 @@ run = ["test", "numbers.sky", "--simulate", "--runs", "20"]
 stdout = "numbers.sky: \"a number written is of the kind of its place\" holds in 20 runs\nnumbers.sky: \"whole numbers of a fixed size\" holds in 20 runs\nnumbers.sky: \"decimals are exact\" holds in 20 runs\nnumbers.sky: \"a Float has the same functions everywhere\" holds in 20 runs\nnumbers.sky: \"rows are added up, compared, and sorted by them\" holds in 20 runs\n5 tests in 1 program\n"
 
 [[step]]
-run = ["call", "divide", "numbers.sky", "1", "0"]
+run = ["call", "numbers.sky", "divide", "1", "0"]
 exit = 1
 stderr = "skelpy: numbers.sky.log is new: this call is the first the program has\ndivide: division by zero (line 61)\nunavailable\n"
 
 [[step]]
-run = ["call", "divide", "numbers.sky", "1", "3"]
+run = ["call", "numbers.sky", "divide", "1", "3"]
 stdout = "ok\n0.333333\n"
 
 [[step]]
-run = ["call", "divide", "numbers.sky", "1", "0.00000000000000000000000000000000000001"]
+run = ["call", "numbers.sky", "divide", "1", "0.00000000000000000000000000000000000001"]
 exit = 1
 stderr = "divide gives a Decimal of more than 38 digits (line 61)\nunavailable\n"
 
 [[step]]
-run = ["call", "root", "numbers.sky", "2"]
+run = ["call", "numbers.sky", "root", "2"]
 stdout = "ok\n1.4142135623730951\n"
 
 [[step]]
-run = ["call", "root", "numbers.sky", "-1"]
+run = ["call", "numbers.sky", "root", "-1"]
 exit = 1
 stderr = "root: sqrt gives no Float: one is a number, and finite (line 67)\nunavailable\n"
 
 [[step]]
-run = ["call", "narrow", "numbers.sky", "300"]
+run = ["call", "numbers.sky", "narrow", "300"]
 exit = 1
 stderr = "narrow: 300 is not held by u8, which holds 0 to 255 (line 73)\nunavailable\n"
 
 [[step]]
-run = ["call", "narrow", "numbers.sky", "7"]
+run = ["call", "numbers.sky", "narrow", "7"]
 stdout = "ok\n7\n"
 
 [[step]]
-run = ["call", "grow", "numbers.sky", "250"]
+run = ["call", "numbers.sky", "grow", "250"]
 exit = 1
 stderr = "grow: + gives a number outside u8, 0 to 255 (line 79)\nunavailable\n"
 
 [[step]]
-run = ["call", "move", "numbers.sky", "3"]
+run = ["call", "numbers.sky", "move", "3"]
 stdout = "ok\n56\n"
 
 [[step]]
-run = ["call", "move", "numbers.sky", "8"]
+run = ["call", "numbers.sky", "move", "8"]
 exit = 1
 stderr = "move: << moves the bits of u8 by 0 to 7, and not by 8 (line 85)\nunavailable\n"
 
 [[step]]
-run = ["call", "scale", "numbers.sky", "1e200"]
+run = ["call", "numbers.sky", "scale", "1e200"]
 exit = 1
 stderr = "scale: * gives no Float: one is a number, and finite (line 91)\nunavailable\n"
 
 [[step]]
-run = ["call", "exact", "numbers.sky", "99999999999999999999"]
+run = ["call", "numbers.sky", "exact", "99999999999999999999"]
 exit = 1
 stderr = "exact: * gives a Decimal of more than 38 digits (line 97)\nunavailable\n"
 
 [[step]]
-run = ["call", "exact", "numbers.sky", "1.10"]
+run = ["call", "numbers.sky", "exact", "1.10"]
 stdout = "ok\n1.21\n"
 
 [[step]]
-run = ["call", "root", "numbers.sky", "nan"]
+run = ["call", "numbers.sky", "root", "nan"]
 exit = 2
-stderr = "skelpy: x is Float: \"nan\" is not a number it holds, finite numbers up to about 1.8e308. usage: skelpy call root numbers.sky <x: Float>\n"
+stderr = "skelpy: x is Float: \"nan\" is not a number it holds, finite numbers up to about 1.8e308. usage: skelpy call numbers.sky root <x: Float>\n"
 
 [[step]]
-run = ["call", "root", "numbers.sky", "1e999"]
+run = ["call", "numbers.sky", "root", "1e999"]
 exit = 2
-stderr = "skelpy: x is Float: \"1e999\" is not a number it holds, finite numbers up to about 1.8e308. usage: skelpy call root numbers.sky <x: Float>\n"
+stderr = "skelpy: x is Float: \"1e999\" is not a number it holds, finite numbers up to about 1.8e308. usage: skelpy call numbers.sky root <x: Float>\n"
 
 [[step]]
-run = ["call", "exact", "numbers.sky", "1e3"]
+run = ["call", "numbers.sky", "exact", "1e3"]
 exit = 2
-stderr = "skelpy: x is Decimal: \"1e3\" is not a number it holds, up to 38 digits. usage: skelpy call exact numbers.sky <x: Decimal>\n"
+stderr = "skelpy: x is Decimal: \"1e3\" is not a number it holds, up to 38 digits. usage: skelpy call numbers.sky exact <x: Decimal>\n"
 
 [[step]]
-run = ["call", "narrow", "numbers.sky", "1.5"]
+run = ["call", "numbers.sky", "narrow", "1.5"]
 exit = 2
-stderr = "skelpy: n is Int: \"1.5\" is not a whole number. usage: skelpy call narrow numbers.sky <n: Int>\n"
+stderr = "skelpy: n is Int: \"1.5\" is not a whole number. usage: skelpy call numbers.sky narrow <n: Int>\n"
 
 [[step]]
-run = ["call", "grow", "numbers.sky", "256"]
+run = ["call", "numbers.sky", "grow", "256"]
 exit = 2
-stderr = "skelpy: n of grow is 256, which is outside u8, 0 to 255. usage: skelpy call grow numbers.sky <n: u8>\n"
+stderr = "skelpy: n of grow is 256, which is outside u8, 0 to 255. usage: skelpy call numbers.sky grow <n: u8>\n"
 
 [[step]]
-run = ["call", "grow", "numbers.sky", "-1"]
+run = ["call", "numbers.sky", "grow", "-1"]
 exit = 2
-stderr = "skelpy: n of grow is -1, which is outside u8, 0 to 255. usage: skelpy call grow numbers.sky <n: u8>\n"
+stderr = "skelpy: n of grow is -1, which is outside u8, 0 to 255. usage: skelpy call numbers.sky grow <n: u8>\n"
 
 [[step]]
-run = ["call", "read", "numbers.sky", "1e-3", "-0.250", "0", "18446744073709551615", "340282366920938463463374607431768211455", "-32768"]
+run = ["call", "numbers.sky", "read", "1e-3", "-0.250", "0", "18446744073709551615", "340282366920938463463374607431768211455", "-32768"]
 stdout = "ok\n"
 
 [[step]]

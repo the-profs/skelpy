@@ -172,7 +172,7 @@ impl World {
             let listed = self.st.outbox.delete(listed).expect("the message just found");
             self.last_crossing = Some(listed.clone());
             let gate = format!("{CROSS}{mark}");
-            return Ok(match self.run_follow(&listed, &listed.else_name, &listed.else_args, "else", Some(gate))? {
+            return Ok(match self.run_undo(&listed, Some(gate))? {
                 Ran::Done => "done",
                 Ran::Later => {
                     self.st.outbox.add(listed);
@@ -238,7 +238,7 @@ impl World {
             self.server_log(format!("{} refused what followed {}, and is not sent again", listed.name, listed.source));
             return Ok(if self.acknowledge(&listed) { "done" } else { self.retry_later(listed) });
         }
-        Ok(match self.run_follow(&listed, &listed.else_name, &listed.else_args, "else", None)? {
+        Ok(match self.run_undo(&listed, None)? {
             Ran::Done => "done",
             Ran::Later => {
                 if over {
@@ -310,7 +310,7 @@ impl World {
                     ),
                     Err(Fault { why, .. }) => format!("{db}: {why}"),
                 });
-                Ok(match self.run_follow(&job, &job.else_name, &job.else_args, "else", None)? {
+                Ok(match self.run_undo(&job, None)? {
                     Ran::Done => "done",
                     Ran::Later => {
                         // The database refused it: taken again, the message is not sent to it again.
@@ -513,6 +513,17 @@ impl World {
         Ok(if self.st.seq > before { Ran::Done } else { Ran::Later })
     }
 
+    /// What a message says of its refusal: the event of its `else`, or, of one that says `else nothing`, one of the clock
+    /// that marks it done.
+    pub(crate) fn run_undo(&mut self, job: &Crossing, gate: Option<String>) -> Result<Ran, Thrown> {
+        if !job.settles {
+            return self.run_follow(job, &job.else_name, &job.else_args, "else", gate);
+        }
+        let before = self.st.seq;
+        self.mark_event("ack", people_in(job), gate.unwrap_or_else(|| format!("{CROSS}{}", job.key)), Vec::new());
+        Ok(if self.st.seq > before { Ran::Done } else { Ran::Later })
+    }
+
     /// The effect of a message run, which on a server waits for the systems it asks as a call of a window does: the
     /// message is taken again once they answered. One another node handed here says the intention it keeps there.
     pub(crate) fn take_message(
@@ -642,7 +653,7 @@ impl World {
             result: Value::None,
             reads: Value::List(Vec::new().into()),
             writes: Value::Rec(Rec::empty()),
-            schema: self.schema(),
+            schema: std::sync::Arc::default(),
             schedule: Value::List(schedule.into()),
             gate_key,
             declassify: Value::None,

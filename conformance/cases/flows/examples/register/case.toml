@@ -22,7 +22,7 @@ stdout = "Screen Page, at /, open to anyone\n\nReads\n- rows: rows of orders thr
 
 [[step]]
 run = ["processing","."]
-stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person exports what is held about a person; skelpy forget, or forget in the program, deletes their key and clears their values.\n"
 
 [[step]]
 run = ["place","."]
@@ -31,15 +31,13 @@ stdout = "orders: spread by row; nothing keeps it whole, so each row is placed b
 [[step]]
 run = ["test","."]
 exit = 1
-stdout = "register.sky: no tests\n"
-stderr = "no tests in .\n"
+stderr = "no tests in .: write test \"...\" { ... } in a file of the program, or in one beside it, app.test.sky\n"
 
 [[step]]
 run = ["test",".","--simulate","--runs","30"]
 timeout = 300
 exit = 1
-stdout = "register.sky: no tests\n"
-stderr = "no tests in .\n"
+stderr = "no tests in .: write test \"...\" { ... } in a file of the program, or in one beside it, app.test.sky\n"
 
 [[step]]
 run = ["security",".","--check","--runs","10"]

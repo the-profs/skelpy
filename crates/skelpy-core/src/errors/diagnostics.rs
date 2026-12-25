@@ -12,7 +12,7 @@ use crate::value::json::Json;
 /// a file of the program by the name its places carry, the entry's for none, which the edits are checked against.
 #[must_use]
 pub fn diagnostics(err: &CompileError, entry: &str, lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>) -> Json {
-    let all = if err.all.is_empty() { std::slice::from_ref(err) } else { err.all.as_slice() };
+    let all = err.each();
     Json::List(
         all.iter()
             .map(|item| {
@@ -29,7 +29,7 @@ pub fn diagnostics(err: &CompileError, entry: &str, lines_of: &dyn Fn(Option<&st
                     fields.push(("kind".into(), Json::Text(kind.into())));
                 }
                 if let Some(fix) = fix_of(item, lines_of, entry) {
-                    fields.push(("fix".into(), fix_json(&fix, entry)));
+                    fields.push(("fix".into(), fix_json(&fix)));
                 }
                 Json::Object(fields)
             })
@@ -37,7 +37,7 @@ pub fn diagnostics(err: &CompileError, entry: &str, lines_of: &dyn Fn(Option<&st
     )
 }
 
-fn fix_json(fix: &Fix, entry: &str) -> Json {
+fn fix_json(fix: &Fix) -> Json {
     let edits = fix
         .edits
         .iter()
@@ -49,8 +49,8 @@ fn fix_json(fix: &Fix, entry: &str) -> Json {
                 ("endCol".to_string(), Json::Int(i64::from(edit.end_col))),
                 ("text".to_string(), Json::Text(edit.text.clone())),
             ];
-            if edit.file.is_some() {
-                fields.push(("file".into(), Json::Text(place(entry, edit.file.as_deref()))));
+            if let Some(file) = &edit.file {
+                fields.push(("file".into(), Json::Text(file.clone())));
             }
             Json::Object(fields)
         })

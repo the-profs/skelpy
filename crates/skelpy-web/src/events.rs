@@ -264,7 +264,7 @@ impl Window {
         };
         let mut captured = node.captured.to_vec();
         let given = match parse_json(args) {
-            Some(Json::List(given)) => given,
+            Ok(Json::List(given)) => given,
             _ => Vec::new(),
         };
         let params = list_of(Some(&on), "params");

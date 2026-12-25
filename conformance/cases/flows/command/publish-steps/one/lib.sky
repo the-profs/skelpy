@@ -1,0 +1,18 @@
+// What a card of a shop's customer says.
+record Rate {
+  points: Int
+}
+
+export enum Tier { Plain, Gold }
+
+export record Card {
+  id: Id
+  owner: Id
+  points: Int
+  tier: Tier
+}
+
+export pure tier_of(points: Int) -> Tier {
+  let gold = Rate { points: 100 }
+  if points >= gold.points { Gold } else { Plain }
+}

@@ -2,7 +2,7 @@
 
 use crate::End;
 use crate::args::{Kind, Parsed, Usage, flag_value};
-use crate::check::{Wrong, compiled_from, entry_of, folder_of};
+use crate::check::{Wrong, compiled_from, entry_given, folder_of};
 use crate::operate::OPENS;
 use crate::site::refused;
 use crate::watch::{Seen, Watched};
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 /// Runs `skelpy dev`.
 pub fn run(args: &Parsed) -> End {
-    let file = match entry_of(&args.pos[0]) {
+    let file = match entry_given(args) {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
     };
@@ -396,7 +396,9 @@ fn take_over(
 fn operator_keys(path: &Path) -> Result<Vec<OperatorKey>, String> {
     let Ok(text) = std::fs::read_to_string(path) else { return Ok(Vec::new()) };
     let shown = path.display();
-    let Some(Json::Object(fields)) = parse_json(&text) else { return Err(format!("{shown} is not JSON")) };
+    let Json::Object(fields) = parse_json(&text).map_err(|why| format!("{shown} is {why}"))? else {
+        return Err(format!("{shown} does not hold an object"));
+    };
     let Some((_, Json::List(keys))) = fields.into_iter().find(|(name, _)| name == "keys") else {
         return Ok(Vec::new());
     };

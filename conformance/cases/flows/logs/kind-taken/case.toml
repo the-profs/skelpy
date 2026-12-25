@@ -5,20 +5,20 @@ run = ["check", "app.sky", "--log", "app.sky.log"]
 stdout = "app.sky: ok (0 screens, 4 effects)\napp.sky.log: the program reads it whole (2 events)\n"
 
 [[step]]
-run = ["call", "add", "app.sky", "Christmas", "2026-12-25"]
+run = ["call", "app.sky", "add", "Christmas", "2026-12-25"]
 stdout = "ok\n"
 stderr = "an earlier version of skelpy wrote the log, and does not read what this one writes: the log as that one left it, up to event 2, is kept in app.sky.log/before, which restore puts back for it\n"
 
 [[step]]
-run = ["call", "leave", "app.sky", "2026-12-24"]
+run = ["call", "app.sky", "leave", "2026-12-24"]
 stdout = "ok\n"
 
 [[step]]
-run = ["call", "told", "app.sky"]
+run = ["call", "app.sky", "told"]
 stdout = "ok\n[Epiphany on 2026-01-06, Christmas on 2026-12-25]\n"
 
 [[step]]
-run = ["call", "kept", "app.sky"]
+run = ["call", "app.sky", "kept"]
 stdout = "ok\n[{ day: 2026-01-06, id: dee1e07f9cd071687744c63fa5556531, name: Easter }]\n"
 
 [[step]]
@@ -28,15 +28,15 @@ stdout = "wider.sky: ok (0 screens, 0 effects)\n"
 stderr = "app.sky.log: record Trip adds days: Int without a migration, and the log holds rows of it as they were: write migrate Trip 1 -> 2 { days: ... }\napp.sky.log: app.sky.log/before, the log as it was before another version of the program wrote in it, up to event 2, is one this version reads: the command restore puts it back\n"
 
 [[step]]
-run = ["restore", "app.sky.log/before", "app.sky"]
-stdout = "restored 2 events\nthe log that was there, up to event 4, is kept in app.sky.log.replaced: skelpy restore app.sky.log.replaced app.sky puts it back\n"
+run = ["restore", "app.sky", "app.sky.log/before"]
+stdout = "restored 2 events\nthe log that was there, up to event 4, is kept in app.sky.log.replaced: skelpy restore app.sky app.sky.log.replaced puts it back\n"
 
 [[step]]
 run = ["copy", "app.sky", "kept"]
 stdout = "copied {{int}} bytes, 2 events, to kept\n"
 
 [[step]]
-run = ["restore", "app.sky.log.replaced", "app.sky"]
+run = ["restore", "app.sky", "app.sky.log.replaced"]
 stdout = "restored 4 events\n"
 
 [[step]]
@@ -44,8 +44,8 @@ run = ["copy", "app.sky", "kept"]
 stdout = "copied {{int}} bytes, 4 events, to kept\n"
 
 [[step]]
-run = ["restore", "app.sky.log/before", "app.sky"]
-stdout = "restored 2 events\nthe log that was there, up to event 4, is kept in app.sky.log.replaced-2: skelpy restore app.sky.log.replaced-2 app.sky puts it back\n"
+run = ["restore", "app.sky", "app.sky.log/before"]
+stdout = "restored 2 events\nthe log that was there, up to event 4, is kept in app.sky.log.replaced-2: skelpy restore app.sky app.sky.log.replaced-2 puts it back\n"
 
 [[step]]
 run = ["copy", "app.sky", "kept"]

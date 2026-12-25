@@ -36,8 +36,12 @@ fn said<T>(why: impl Into<String>) -> Out<T> {
     Err(Failure::Said(why.into()))
 }
 
-fn json_of(text: &str, what: &str) -> Out<Json> {
-    parse_json(text).map_or_else(|| said(format!("{what} is not JSON")), Ok)
+/// What a file of a program or of a package holds as JSON, `what` being the file as it is said.
+///
+/// # Errors
+/// One that is not JSON, with where.
+pub fn json_in(text: &str, what: &str) -> Out<Json> {
+    parse_json(text).or_else(|why| said(format!("{what} is {why}")))
 }
 
 fn label(file: &str) -> Arc<str> {
@@ -106,7 +110,7 @@ pub fn resolve_program(source: &str, tree: &dyn Tree, entry: &str, tests: bool) 
 /// One that is no manifest, saying why.
 pub fn manifest_in(tree: &dyn Tree) -> Out<Option<Manifest>> {
     let Some(text) = tree.read("sky.json").map_err(Failure::Said)? else { return Ok(None) };
-    check_manifest(&json_of(&text, "sky.json")?, true).map(Some).map_err(Failure::Said)
+    check_manifest(&json_in(&text, "sky.json")?, true).map(Some).map_err(Failure::Said)
 }
 
 fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mut Reading) -> Out<Program> {
@@ -125,7 +129,7 @@ fn resolve(source: &str, tree: &dyn Tree, entry: &str, tests: bool, reading: &mu
         let required = manifest_in(tree)?.map(|manifest| manifest.require).unwrap_or_default();
         let lock_text = tree.read("sky.lock.json").map_err(Failure::Said)?;
         let lock = match &lock_text {
-            Some(text) => check_lock(&json_of(text, "sky.lock.json")?).map_err(Failure::Said)?,
+            Some(text) => check_lock(&json_in(text, "sky.lock.json")?).map_err(Failure::Said)?,
             None => Lock { format: 2, packages: Vec::new() },
         };
         let mut packer = Packer {
@@ -264,6 +268,7 @@ impl Packer<'_> {
             }
             let Ok(Some(text)) = self.tree.read(&format!("packages/{other}/sky.json")) else { return false };
             parse_json(&text)
+                .ok()
                 .and_then(|json| check_manifest(&json, false).ok())
                 .is_some_and(|manifest| manifest.requires(pkg).is_some())
         })
@@ -459,14 +464,14 @@ pub fn package_contents(tree: &dyn Tree, dir: &str, label: &str) -> Out<Contents
     if text.encode_utf16().count() > MANIFEST_BYTES {
         return said(format!("{label}/sky.json is larger than {MANIFEST_BYTES} bytes"));
     }
-    let manifest = check_manifest(&json_of(&text, &format!("{label}/sky.json"))?, false).map_err(Failure::Said)?;
+    let manifest = check_manifest(&json_in(&text, &format!("{label}/sky.json"))?, false).map_err(Failure::Said)?;
     let names: Vec<String> = if let Some(files) = &manifest.files {
         files.clone()
     } else {
         let mut names: Vec<String> = tree
             .list(dir)
             .into_iter()
-            .filter(|name| package_file_error(Some(&Json::Text(name.clone())), &CODE).is_none())
+            .filter(|name| package_file_error(&Json::Text(name.clone()), &CODE).is_none())
             .collect();
         names.sort_by(|a, b| order(a, b));
         names
@@ -551,7 +556,7 @@ pub fn first_hash(tree: &dyn Tree, dir: &str) -> Out<Option<String>> {
         files.push(File { name, text });
     }
     if let Some(style) =
-        check_manifest(&json_of(&manifest, &format!("{dir}/sky.json"))?, false).map_err(Failure::Said)?.style
+        check_manifest(&json_in(&manifest, &format!("{dir}/sky.json"))?, false).map_err(Failure::Said)?.style
     {
         let text = tree.read(&format!("{dir}/{style}")).map_err(Failure::Said)?.unwrap_or_default();
         files.push(File { name: style, text });
@@ -565,6 +570,12 @@ pub fn first_hash(tree: &dyn Tree, dir: &str) -> Out<Option<String>> {
         hash.update("\0");
     }
     Ok(Some(hash.hex()))
+}
+
+/// Whether a file of a program is of a package that `skelpy add` installed, which the program does not write.
+#[must_use]
+pub fn is_installed(file: &str) -> bool {
+    file.starts_with("packages/")
 }
 
 // The package a program uses, read from its folder and held to its lock.
@@ -1004,7 +1015,7 @@ impl Modules<'_> {
         self.reading.remember_own(&file, &body);
         let added = parse_on(&body, Some(&label(&file)), &mut self.found);
         for item in &added {
-            if !matches!(item.kind, ItemKind::Test(_) | ItemKind::Pure(_) | ItemKind::Import { .. }) {
+            if !matches!(item.kind, ItemKind::Test(_) | ItemKind::Pure(_)) && !item.kind.brings() {
                 let kind = item_kind(&item.kind);
                 let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
                 self.found.err(
@@ -1014,18 +1025,11 @@ impl Modules<'_> {
                 );
             }
         }
-        // A test file reads on its own, so it may import what its module imports: the same import is one import.
-        let imported: Vec<ItemKind> = items
-            .iter()
-            .filter(|item| matches!(item.kind, ItemKind::Import { .. }))
-            .map(|item| item.kind.clone())
-            .collect();
+        // A test file reads on its own, so it may bring what its module brings: the same import, or the same use, is one.
+        let brought: Vec<ItemKind> =
+            items.iter().filter(|item| item.kind.brings()).map(|item| item.kind.clone()).collect();
         let mut out = items;
-        out.extend(
-            added
-                .into_iter()
-                .filter(|item| !matches!(item.kind, ItemKind::Import { .. }) || !imported.contains(&item.kind)),
-        );
+        out.extend(added.into_iter().filter(|item| !item.kind.brings() || !brought.contains(&item.kind)));
         Ok(out)
     }
 
@@ -1193,9 +1197,10 @@ fn read_texts(tree: &dyn Tree, paths: &[String], span: &Span, reading: &mut Read
             Ok(Some(text)) => text,
         };
         reading.remember_own(path, &text);
-        // What is wrong in it is the JSON's, and a person's editor shows where: what an engine that reads it says differs
-        // from one engine to another, so it is not said.
-        let Some(data) = parse_json(&text) else { return fail(span, format!("{path} is not JSON")) };
+        let data = match parse_json(&text) {
+            Ok(data) => data,
+            Err(why) => return fail(span, format!("{path} is {why}")),
+        };
         let Json::Object(entries) = data else {
             return fail_help(
                 span,

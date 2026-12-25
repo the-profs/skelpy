@@ -20,7 +20,7 @@ pub struct CheckpointData {
     pub next_id: i64,
     /// How many events come before it.
     pub events: i64,
-    /// The version of each record its values are at.
+    /// The version of each record its values are at, in one of a format before 6: a row says its own.
     pub schema: Ordered<i64>,
     /// The value of each name of the state an event wrote; one no event did is as the program starts it. A checkpoint
     /// of a format before 6 holds those too.
@@ -197,7 +197,6 @@ pub fn checkpoint_value(data: &CheckpointData) -> Value {
         ("time", Value::Int(data.time)),
         ("next", Value::Int(data.next_id)),
         ("events", Value::Int(data.events)),
-        ("schema", pairs(&data.schema, |n| Value::Int(*n))),
         ("shared", pairs(&data.shared, Clone::clone)),
         ("accounts", pairs(&data.accounts, Clone::clone)),
         ("gates", pairs(&data.gate_ids, Clone::clone)),

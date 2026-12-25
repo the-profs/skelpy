@@ -24,7 +24,7 @@ fn files(texts: &[(&str, &str)]) -> Result<Program, CompileError> {
 // Each mistake of a program, `file:line: what`, and what it says to do.
 fn said(texts: &[(&str, &str)]) -> Vec<(String, String)> {
     let Err(err) = files(texts) else { return Vec::new() };
-    let all = if err.all.is_empty() { vec![err] } else { err.all };
+    let all = err.into_each();
     let shown = |one: CompileError| {
         let place = format!("{}:{}", one.span.file().unwrap_or(texts[0].0), one.span.line);
         (format!("{place}: {}", one.reason), one.help.unwrap_or_default())
@@ -213,6 +213,24 @@ fn an_import_of_a_file_that_works_without_being_named_is_used() {
     let err = files(&[("s.sky", "import sums"), ("sums.sky", "export pure free(n: Int) -> Int { n - 1 }")])
         .expect_err("an import of nothing");
     assert_eq!((err.reason.as_str(), err.replace.len()), ("nothing in this file uses sums", 1));
+}
+
+#[test]
+fn a_slip_in_a_name_that_an_import_brings_says_the_name_and_an_import_nothing_uses_hides_no_mistake() {
+    let sums = "export pure add(n: Int) -> Int { n }\nexport shared total: Int = 0";
+    let with = |text: &str| said(&[("s.sky", text), ("sums.sky", sums)]);
+    let slip = |line: &str, near: &str| [(format!("s.sky:2: {line}"), format!("did you mean `{near}`?"))];
+    // By the name that the file gives it, a module too; and the import it is brought by is used.
+    assert_eq!(with("import sums { total }\npure a() -> Int { totl }"), slip("unknown name totl", "total"));
+    assert_eq!(with("import sums { add as more }\npure a() -> Int { mor(1) }"), slip("unknown pure mor", "more"));
+    assert_eq!(with("import sums\npure a() -> Int { smus.add(1) }"), slip("unknown name smus", "sums"));
+    // One that nothing uses is said with the rest, and is not sure to be one too many while something is wrong.
+    let texts =
+        [("s.sky", "import sums\npure a() -> Int { 1 + true }"), ("sums.sky", sums.lines().next().expect("add"))];
+    let all: Vec<String> = said(&texts).into_iter().map(|(what, _)| what).collect();
+    assert_eq!(all, ["s.sky:1: nothing in this file uses sums", "s.sky:2: cannot + Int and Bool"]);
+    let err = files(&texts).expect_err("two mistakes");
+    assert!(err.each().iter().all(|one| one.replace.is_empty()));
 }
 
 #[test]

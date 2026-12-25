@@ -1,0 +1,59 @@
+about = "move takes a whole module, with its rules, its jobs, its tests, and what is written above it, and leaves nothing of the program behind: a rule goes with the state it is about, and what stays though no file names it is still imported"
+
+[[step]]
+run = ["test"]
+stdout = "app.sky: ok\n2 tests in 1 program\n"
+
+[[step]]
+run = ["move", "seats", "school.places"]
+files = { "app.sky" = "import school.places\n\nexport effect book(course: Id) {\n  allow anyone\n  after 0.ms places.take(course) key course else nothing\n}\n\ntest \"a seat is taken\" {\n  session anna\n  let course = Id.new()\n  places.add(course, 2) as operator\n  book(course) as anna\n  expect places.left[course] == some(1)\n}\n", "school/places.sky" = "import counts { least }\nimport reports\n\n// The seats of the school, and what it does to them.\n\nexport shared left: Map[Id, Int] = [:] was seats.left\n\nshared emptied = 0 was seats.emptied\n\n// No course gives a seat it does not have.\ninvariant left.values().all(|n| n >= 0)\n\nexport effect add(course: Id, n: Int) was seats.add {\n  allow caller == operator\n  left[course] <- least(n)\n}\n\nexport effect take(course: Id) was seats.take {\n  allow caller == clock\n  let free = left[course].default(0)\n  if free < 1 {\n    reject \"no seat left\"\n  }\n  left[course] <- free - 1\n}\n\n// The seats nobody took are given back each night.\nevery 1.day {\n  empty()\n}\n\neffect empty() was seats.empty {\n  allow caller == clock\n  emptied <- emptied + 1\n}\n", "school/places.test.sky" = "test \"no course has a seat before it is given one\" {\n  let course = Id.new()\n  add(course, -1) as operator\n  expect left[course] == some(0)\n  expect emptied == 0\n}\n" }
+absent = ["seats.sky", "seats.test.sky"]
+stdout = "seats moved to school/places.sky, with was seats.left, seats.emptied, seats.add, seats.take, seats.empty\napp.sky: names them in school/places.sky\nseats.sky: nothing is left in it, so it is taken away\nseats.test.sky: its tests are in school/places.test.sky now\n"
+
+[[step]]
+run = ["test"]
+stdout = "app.sky: ok\n2 tests in 1 program\n"
+
+[[step]]
+run = ["move", "school.places.left,school.places.add,school.places.take", "rooms"]
+files = { "app.sky" = "import rooms\nimport school.places\n\nexport effect book(course: Id) {\n  allow anyone\n  after 0.ms rooms.take(course) key course else nothing\n}\n\ntest \"a seat is taken\" {\n  session anna\n  let course = Id.new()\n  rooms.add(course, 2) as operator\n  book(course) as anna\n  expect rooms.left[course] == some(1)\n}\n", "rooms.sky" = "import counts { least }\n\nexport shared left: Map[Id, Int] = [:] was seats.left, school.places.left\n\n// No course gives a seat it does not have.\ninvariant left.values().all(|n| n >= 0)\n\nexport effect add(course: Id, n: Int) was seats.add, school.places.add {\n  allow caller == operator\n  left[course] <- least(n)\n}\n\nexport effect take(course: Id) was seats.take, school.places.take {\n  allow caller == clock\n  let free = left[course].default(0)\n  if free < 1 {\n    reject \"no seat left\"\n  }\n  left[course] <- free - 1\n}\n", "school/places.sky" = "import reports\n\n// The seats of the school, and what it does to them.\n\nshared emptied = 0 was seats.emptied\n\n// The seats nobody took are given back each night.\nevery 1.day {\n  empty()\n}\n\neffect empty() was seats.empty {\n  allow caller == clock\n  emptied <- emptied + 1\n}\n", "school/places.test.sky" = "import rooms { left, add }\n\ntest \"no course has a seat before it is given one\" {\n  let course = Id.new()\n  add(course, -1) as operator\n  expect left[course] == some(0)\n  expect emptied == 0\n}\n" }
+stdout = "left, add, take moved to rooms.sky, with was school.places.left, school.places.add, school.places.take\napp.sky: names them in rooms.sky\n"
+
+[[step]]
+run = ["test"]
+stdout = "app.sky: ok\n2 tests in 1 program\n"
+
+[[step]]
+run = ["move", "school.places.empty,school.places.emptied", "nights"]
+files = { "app.sky" = "import rooms\nimport nights\n\nexport effect book(course: Id) {\n  allow anyone\n  after 0.ms rooms.take(course) key course else nothing\n}\n\ntest \"a seat is taken\" {\n  session anna\n  let course = Id.new()\n  rooms.add(course, 2) as operator\n  book(course) as anna\n  expect rooms.left[course] == some(1)\n}\n", "nights.sky" = "import reports\n\n// The seats of the school, and what it does to them.\n\nshared emptied = 0 was seats.emptied, school.places.emptied\n\n// The seats nobody took are given back each night.\nevery 1.day {\n  empty()\n}\n\neffect empty() was seats.empty, school.places.empty {\n  allow caller == clock\n  emptied <- emptied + 1\n}\n", "nights.test.sky" = "import rooms { left, add }\n\ntest \"no course has a seat before it is given one\" {\n  let course = Id.new()\n  add(course, -1) as operator\n  expect left[course] == some(0)\n  expect emptied == 0\n}\n" }
+absent = ["school/places.sky", "school/places.test.sky"]
+stdout = "empty, emptied moved to nights.sky, with was school.places.empty, school.places.emptied\napp.sky: names them in nights.sky\nschool/places.sky: nothing is left in it, so it is taken away\nschool/places.test.sky: its tests are in nights.test.sky now\n"
+
+[[step]]
+run = ["test"]
+stdout = "app.sky: ok\n2 tests in 1 program\n"
+
+[[step]]
+run = ["move", "nights", "rooms"]
+files = { "app.sky" = "import rooms\n\nexport effect book(course: Id) {\n  allow anyone\n  after 0.ms rooms.take(course) key course else nothing\n}\n\ntest \"a seat is taken\" {\n  session anna\n  let course = Id.new()\n  rooms.add(course, 2) as operator\n  book(course) as anna\n  expect rooms.left[course] == some(1)\n}\n", "rooms.sky" = "import counts { least }\nimport reports\n\nexport shared left: Map[Id, Int] = [:] was seats.left, school.places.left\n\n// No course gives a seat it does not have.\ninvariant left.values().all(|n| n >= 0)\n\nexport effect add(course: Id, n: Int) was seats.add, school.places.add {\n  allow caller == operator\n  left[course] <- least(n)\n}\n\nexport effect take(course: Id) was seats.take, school.places.take {\n  allow caller == clock\n  let free = left[course].default(0)\n  if free < 1 {\n    reject \"no seat left\"\n  }\n  left[course] <- free - 1\n}\n\n// The seats of the school, and what it does to them.\n\nshared emptied = 0 was seats.emptied, school.places.emptied, nights.emptied\n\n// The seats nobody took are given back each night.\nevery 1.day {\n  empty()\n}\n\neffect empty() was seats.empty, school.places.empty, nights.empty {\n  allow caller == clock\n  emptied <- emptied + 1\n}\n", "rooms.test.sky" = "test \"no course has a seat before it is given one\" {\n  let course = Id.new()\n  add(course, -1) as operator\n  expect left[course] == some(0)\n  expect emptied == 0\n}\n" }
+absent = ["nights.sky", "nights.test.sky"]
+stdout = "nights moved to rooms.sky, with was nights.emptied, nights.empty\napp.sky: names them in rooms.sky\nnights.sky: nothing is left in it, so it is taken away\nnights.test.sky: its tests are in rooms.test.sky now\n"
+
+[[step]]
+run = ["test"]
+stdout = "app.sky: ok\n2 tests in 1 program\n"
+
+[[step]]
+run = ["move", "counts", "app"]
+exit = 1
+stderr = "after the move the program would not compile, so nothing was written:\nrooms.sky:2:1: app.sky is the program's entry, and a module does not import it\n"
+
+[[step]]
+run = ["move", "rooms.least", "counts"]
+exit = 1
+stderr = "rooms.sky has no declaration least; did you mean rooms.left?\n"
+
+[[step]]
+run = ["move", "nobody", "rooms"]
+exit = 1
+stderr = "app.sky has no declaration nobody\n"

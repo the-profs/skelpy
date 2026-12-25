@@ -12,19 +12,21 @@ use regex::Regex;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use skelpy_core::check::compile::compile_units;
 use skelpy_core::check::modules::{Unit, link_modules};
+use skelpy_core::check::program::Program;
+use skelpy_core::check::schema::{RecordHeader, schema_header, schema_problems};
 use skelpy_core::errors::Span;
 use skelpy_core::errors::render::{COMMAND, render_errors};
 use skelpy_core::package::manifest::{
     FRONT, Manifest, Require, check_lock, check_manifest, is_version, package_name_error, satisfies,
 };
 use skelpy_core::package::read::{
-    Contents, File, Reading, canonical_manifest, first_hash, package_contents, package_hash, package_units,
+    Contents, File, Reading, canonical_manifest, first_hash, json_in, package_contents, package_hash, package_units,
     uses_as_imports,
 };
 use skelpy_core::package::{FILE_BYTES, Failure, MANIFEST_BYTES, Tree};
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::text::counted;
-use skelpy_core::value::json::{Json, parse_json};
+use skelpy_core::value::json::Json;
 use skelpy_runtime::disk::{DiskTree, replace_file};
 use skelpy_runtime::outside::http::get;
 use std::fmt::Write as _;
@@ -72,13 +74,9 @@ fn program_folder(start: &Path) -> PathBuf {
 
 // ---- JSON as the files hold it
 
-fn json_of(text: &str, what: &str) -> Out<Json> {
-    parse_json(text).map_or_else(|| said(format!("{what} is not JSON")), Ok)
-}
-
 fn read_json(path: &Path, what: &str) -> Out<Option<Json>> {
     match std::fs::read(path) {
-        Ok(bytes) => json_of(&String::from_utf8_lossy(&bytes), what).map(Some),
+        Ok(bytes) => json_in(&String::from_utf8_lossy(&bytes), what).map(Some),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => said(format!("{}: {err}", shown(path))),
     }
@@ -181,7 +179,7 @@ fn from_registry(name: &str, registry: &str, wanted: Wanted) -> Out<Fetched> {
         let listed = format!("{root}/{VERSIONS}");
         // A package that a registry keeps by itself, in one version, is in the folder of its name.
         let Some(text) = fetch_text(&listed, MANIFEST_BYTES)? else { return fetch_url(&root) };
-        let version = choose(name, &versions_of(&json_of(&text, &listed)?, &listed)?, wanted)?;
+        let version = choose(name, &versions_of(&json_in(&text, &listed)?, &listed)?, wanted)?;
         return fetch_url(&format!("{root}/{version}"));
     }
     let cwd = here().map_err(Failure::Said)?;
@@ -298,7 +296,7 @@ fn fetch_url(address: &str) -> Out<Fetched> {
     };
     let manifest_at = format!("{root}/sky.json");
     let manifest =
-        check_manifest(&json_of(&there(&manifest_at, MANIFEST_BYTES)?, &manifest_at)?, false).map_err(Failure::Said)?;
+        check_manifest(&json_in(&there(&manifest_at, MANIFEST_BYTES)?, &manifest_at)?, false).map_err(Failure::Said)?;
     let mut names: Vec<String> = manifest.files.clone().unwrap_or_else(|| vec![FRONT.into()]);
     if let Some(style) = &manifest.style
         && !names.contains(style)
@@ -329,14 +327,15 @@ fn component(name: &str) -> String {
 
 // ---- installing
 
-/// What `skelpy add` installed: the package, its version and hash, the version the program had before, and what a new
-/// major changed of what that one promised.
+/// What `skelpy add` installed: the package, its version and hash, the version the program had before, what a new major
+/// changed of what that one promised, and what it requires that was not there, each with its version.
 struct Added {
     name: String,
     version: String,
     hash: String,
     previous: Option<String>,
     changed: Vec<String>,
+    with: Vec<String>,
 }
 
 // A package and what it requires, each installed once, what it requires first. A requirement that the lock already keeps
@@ -356,6 +355,7 @@ fn install_with_required(
     if seen.contains(&manifest.name) {
         return said(format!("the packages require each other: {}", chain.join(" -> ")));
     }
+    let mut with = Vec::new();
     for (dep, wanted) in &manifest.require {
         let Require::Version(wanted) = wanted else { continue };
         let pinned = locked_version(app, dep)?;
@@ -378,9 +378,11 @@ fn install_with_required(
                 manifest.name, required.contents.manifest.version
             ));
         }
-        install_with_required(app, &required, Some(registry), false, &chain, reading)?;
+        let added = install_with_required(app, &required, Some(registry), false, &chain, reading)?;
+        with.extend(added.with);
+        with.push(format!("{} {}", added.name, added.version));
     }
-    install_package(app, fetched, direct, reading)
+    Ok(Added { with, ..install_package(app, fetched, direct, reading)? })
 }
 
 fn locked_version(app: &Path, name: &str) -> Out<Option<String>> {
@@ -401,7 +403,7 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
     // The package is compiled as a program would compile it, with what it requires as it is installed, so a mistake in
     // it is found before it is installed.
     let folder = format!("packages/{name}");
-    let promises = promises_of(app, &fetched.contents, &folder, reading)?;
+    let (promise, _) = promise_of(app, &fetched.contents, &folder, reading)?;
     let hash = package_hash(manifest, files);
     let manifest_path = app.join("sky.json");
     let lock_path = app.join("sky.lock.json");
@@ -476,13 +478,12 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
     let changed = match &before_version {
         Some(before) if parts(before)[0] != parts(&manifest.version)[0] => {
             let installed = package_contents(&DiskTree::new(app), &folder, &folder);
-            let installed =
-                installed.and_then(|contents| promises_of(app, &contents, &folder, &mut Reading::default()));
+            let installed = installed.and_then(|contents| promise_of(app, &contents, &folder, &mut Reading::default()));
             installed.map_or_else(
                 |_| Vec::new(),
-                |exports| {
-                    let Changes { broken, added } =
-                        changes(&Published { format: FORMAT, version: before.clone(), exports }, &promises);
+                |(installed, _)| {
+                    let before = Published { format: FORMAT, version: before.clone(), promise: installed };
+                    let Changes { broken, added } = changes(&before, &promise.exports);
                     broken.into_iter().chain(added).collect()
                 },
             )
@@ -533,20 +534,29 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
         hash,
         previous: before_version.or(required),
         changed,
+        with: Vec::new(),
     })
 }
 
+// What a package promises: what its files give, and what the log of a program that uses it holds of its records.
+struct Promise {
+    exports: Vec<Signature>,
+    records: Vec<RecordHeader>,
+}
+
 // What a package promises, compiled as a program would compile it, with what it requires as `app` has it installed.
-fn promises_of(app: &Path, contents: &Contents, label: &str, reading: &mut Reading) -> Out<Vec<Signature>> {
+fn promise_of(app: &Path, contents: &Contents, label: &str, reading: &mut Reading) -> Out<(Promise, Program)> {
     let Contents { manifest, files } = contents;
     let mut units = Vec::new();
     required_units(app, manifest, std::slice::from_ref(&manifest.name), &mut units, reading)?;
     let internal = manifest.internal.as_deref().unwrap_or_default();
     let given = package_units(&manifest.name, files, &sky_json_span(label), label, internal, reading)?;
     units.extend(uses_as_imports(given, manifest, &units)?);
-    compile_units(units.clone()).map_err(Failure::Mistake)?;
-    let (items, _) = link_modules(units.clone()).map_err(Failure::Mistake)?;
-    Ok(promised(&manifest.name, &units, &items))
+    let program = compile_units(units.clone()).map_err(Failure::Mistake)?;
+    let linked = link_modules(units.clone()).map_err(Failure::Mistake)?;
+    let (exports, kept) = promised(&manifest.name, &units, &linked.items);
+    let records = schema_header(&program).into_iter().filter(|record| kept.contains(&record.name)).collect();
+    Ok((Promise { exports, records }, program))
 }
 
 fn random_hex() -> String {
@@ -749,6 +759,41 @@ fn install_locked(app: &Path, registry: Option<&str>) -> Out<Vec<(String, String
 
 // ---- publishing
 
+fn record_json(one: &RecordHeader) -> Json {
+    let texts = |all: &[String]| Json::List(all.iter().cloned().map(Json::Text).collect());
+    let mut said = vec![
+        ("name".into(), Json::Text(one.name.clone())),
+        ("version".into(), Json::Int(one.version)),
+        ("steps".into(), Json::Text(one.hash.clone())),
+        ("fields".into(), texts(one.fields.as_deref().unwrap_or_default())),
+    ];
+    if !one.kinds.is_empty() {
+        said.push(("kinds".into(), texts(&one.kinds)));
+    }
+    Json::Object(said)
+}
+
+// A record as `record_json` writes it.
+fn record_of(json: &Json) -> Option<RecordHeader> {
+    let Json::Object(fields) = json else { return None };
+    let text = |json: &Json| match json {
+        Json::Text(text) => Some(text.clone()),
+        _ => None,
+    };
+    let texts = |key: &str| match field(fields, key) {
+        Some(Json::List(all)) => all.iter().map(text).collect::<Option<Vec<String>>>(),
+        _ => None,
+    };
+    let Some(Json::Int(version)) = field(fields, "version") else { return None };
+    Some(RecordHeader {
+        name: text(field(fields, "name")?)?,
+        version: *version,
+        hash: text(field(fields, "steps")?)?,
+        kinds: texts("kinds").unwrap_or_default(),
+        fields: Some(texts("fields")?),
+    })
+}
+
 fn signature_json(one: &Signature) -> Json {
     Json::Object(vec![
         ("kind".into(), Json::Text(one.kind.clone())),
@@ -774,14 +819,14 @@ fn changes(previous: &Published, next: &[Signature]) -> Changes {
         list.iter().position(|other| other.kind == one.kind && other.name == one.name)
     };
     let mut out = Changes::default();
-    for was in &previous.exports {
+    for was in &previous.promise.exports {
         match find(next, was).map(|at| &next[at]) {
             None => out.broken.push(format!("{}, which is gone", was.shape)),
             Some(is) if shape(is) != shape(was) => out.broken.push(format!("{}, now {}", was.shape, is.shape)),
             Some(_) => {}
         }
     }
-    for is in next.iter().filter(|is| (!first || is.exported) && find(&previous.exports, is).is_none()) {
+    for is in next.iter().filter(|is| (!first || is.exported) && find(&previous.promise.exports, is).is_none()) {
         out.added.push(format!("{}, which is new", is.shape));
     }
     out
@@ -805,6 +850,14 @@ fn refused(previous: &Published, version: &str, next: &[Signature]) -> Option<St
         _ => return None,
     };
     Some(format!("{rule}, and {version} does, so it is {least} at least:\n  {}", lines.join("\n  ")))
+}
+
+// What keeps a program that uses the version before from bringing the rows it keeps of the package's records to this
+// one: its log is held to the steps of `migrate`, which only the package writes.
+fn rows_lost(previous: &Published, next: &Program) -> Vec<String> {
+    let still: Vec<RecordHeader> =
+        previous.promise.records.iter().filter(|record| next.records.contains(&record.name)).cloned().collect();
+    schema_problems(next, &still, &format!("a program that uses {}", previous.version))
 }
 
 fn parts(version: &str) -> [u64; 3] {
@@ -842,7 +895,7 @@ const FORMAT: i64 = 2;
 struct Published {
     format: i64,
     version: String,
-    exports: Vec<Signature>,
+    promise: Promise,
 }
 
 fn published(json: &Json) -> Out<Published> {
@@ -871,7 +924,13 @@ fn published(json: &Json) -> Out<Published> {
         Some(Json::Int(FORMAT)) => FORMAT,
         Some(_) => return said("sky.published.json was written by a later skelpy"),
     };
-    Ok(Published { format, version: version.clone(), exports: out })
+    // One of before a version said its records says nothing of them.
+    let records = match field(top, "records") {
+        None => Vec::new(),
+        Some(Json::List(all)) => all.iter().map(record_of).collect::<Option<_>>().ok_or_else(wrong)?,
+        Some(_) => return Err(wrong()),
+    };
+    Ok(Published { format, version: version.clone(), promise: Promise { exports: out, records } })
 }
 
 // A package checked as a program would compile it, with the signature of each export written beside it, and the version
@@ -886,20 +945,23 @@ fn publish_package(dir: &Path, registry: Option<&Path>, reading: &mut Reading) -
             return said(format!("{} requires {dep}: run skelpy add {dep} in {} first", manifest.name, shown(dir)));
         }
     }
-    let next = promises_of(dir, &contents, &label, reading)?;
+    let (next, program) = promise_of(dir, &contents, &label, reading)?;
     let shelf = registry.map(|registry| registry.join(&manifest.name));
     let there = shelf.as_ref().map(|shelf| shelf.join(&manifest.version));
     let published_path = dir.join("sky.published.json");
     if let Some(json) = read_json(&published_path, "sky.published.json")? {
         let before = published(&json)?;
         // A version that was published before there was a registry is put in it, when it is still what it was.
-        let Changes { broken, added } = changes(&before, &next);
+        let Changes { broken, added } = changes(&before, &next.exports);
+        let lost = rows_lost(&before, &program);
         let again = before.version == manifest.version
             && broken.is_empty()
             && added.is_empty()
+            && lost.is_empty()
             && there.as_ref().is_some_and(|there| !there.exists());
-        if let Some(why) = refused(&before, &manifest.version, &next).filter(|_| !again) {
-            return said(why);
+        let why: Vec<String> = refused(&before, &manifest.version, &next.exports).into_iter().chain(lost).collect();
+        if !again && !why.is_empty() {
+            return said(why.join("\n"));
         }
     }
     if let (Some(shelf), Some(there)) = (&shelf, &there) {
@@ -922,10 +984,11 @@ fn publish_package(dir: &Path, registry: Option<&Path>, reading: &mut Reading) -
     let written = Json::Object(vec![
         ("format".into(), Json::Int(FORMAT)),
         ("version".into(), Json::Text(manifest.version.clone())),
-        ("exports".into(), Json::List(next.iter().map(signature_json).collect())),
+        ("exports".into(), Json::List(next.exports.iter().map(signature_json).collect())),
+        ("records".into(), Json::List(next.records.iter().map(record_json).collect())),
     ]);
     std::fs::write(&published_path, pretty(&written)).map_err(|err| disk(&err, &published_path))?;
-    Ok((next.iter().filter(|one| one.exported).count(), there))
+    Ok((next.exports.iter().filter(|one| one.exported).count(), there))
 }
 
 // ---- the commands
@@ -997,6 +1060,9 @@ pub fn add(args: &Parsed) -> End {
             for line in &added.changed {
                 println!("  {line}");
             }
+            for required in &added.with {
+                println!("  with {required}, which it requires");
+            }
             End::Code(0)
         }
         Err(err) => ended(err, &reading),
@@ -1032,14 +1098,14 @@ pub fn publish(args: &Parsed) -> End {
 
 #[cfg(test)]
 mod tests {
-    use super::{FORMAT, Published, Signature, Step, changes, refused, version_step};
+    use super::{FORMAT, Promise, Published, Signature, Step, changes, refused, version_step};
 
     fn sig(kind: &str, name: &str, signature: &str) -> Signature {
         Signature { kind: kind.into(), name: name.into(), shape: signature.into(), exported: true }
     }
 
     fn before(format: i64, exports: Vec<Signature>) -> Published {
-        Published { format, version: "1.4.2".into(), exports }
+        Published { format, version: "1.4.2".into(), promise: Promise { exports, records: Vec::new() } }
     }
 
     #[test]

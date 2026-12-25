@@ -22,7 +22,7 @@ fn program(text: &str) -> Result<Program, CompileError> {
 // Each mistake of a program, what it says and what it says to write.
 fn mistakes(text: &str) -> Vec<(String, String)> {
     let Err(first) = program(text) else { return Vec::new() };
-    let all = if first.all.is_empty() { vec![first] } else { first.all };
+    let all = first.into_each();
     all.into_iter().map(|one| (one.reason, one.help.unwrap_or_default())).collect()
 }
 
@@ -282,7 +282,7 @@ fn the_log_knows_a_kind_taken_by_its_place() {
     let was = of("record Page[T] { id: Id, rows: List[T] }\nshared pages: List[Page[Int]] = []");
     assert_eq!(was[0].kinds, ["T"]);
     assert_eq!(was[0].fields.as_deref(), Some(&["id: Id".to_string(), "rows: List[T]".to_string()][..]));
-    let problems = |text: &str, was: &[RecordHeader]| schema_problems(&compiled(text), was);
+    let problems = |text: &str, was: &[RecordHeader]| schema_problems(&compiled(text), was, "the log");
     let renamed = "record Page[Row] { id: Id, rows: List[Row] }\nshared pages: List[Page[Int]] = []";
     assert_eq!(problems(renamed, &was), [""; 0]);
     let taken = "record Page[T] { id: Id, rows: List[Int] }\nshared pages: List[Page[Int]] = []";

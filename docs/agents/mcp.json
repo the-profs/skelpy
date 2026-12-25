@@ -3,7 +3,7 @@
     {
       "name": "list_sections",
       "title": "List the documentation",
-      "description": "The sections of Skelpy's reference and guide, for this version of skelpy, each with its id and its first line. Call it first, then get_documentation for what the task needs.",
+      "description": "The sections of the documentation of this version of skelpy, each with its id and its first line: `skill`, how to write Skelpy, then the reference, the guide, and the pages of the mistakes. Call it before writing, then get_documentation for what the task needs.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false
@@ -17,7 +17,7 @@
     {
       "name": "get_documentation",
       "title": "Read the documentation",
-      "description": "The text of the sections named, by the ids list_sections gives, such as reference/databases or guide/tests.",
+      "description": "The text of the sections named, by the ids list_sections gives: `skill` first, once, then such as reference/databases, reference/types/match, or guide/tests. A section with parts names them at its end.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -43,7 +43,7 @@
     {
       "name": "check",
       "title": "Check a program",
-      "description": "Compile a program and give every mistake, each with its file, line, column, reason, what to try, its kind, and the edits that mend it when the compiler is sure of them. Give the path of the program; give source too to check that text as the program's file without writing it, for a file that is on disk or not yet. Call it after every change.",
+      "description": "Compile a program and give every mistake, each with its file, line, column, reason, what to try, its kind, and the edits that mend it when the compiler is sure of them; the notes say a file that is no part of the program. Give source too to check that text in place of the file path names, which is on disk or not yet, without writing it. Give log to read a log of the program too, before a new version runs on it: what of it would be lost is said. Call it after every change.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -53,7 +53,11 @@
           },
           "source": {
             "type": "string",
-            "description": "The text of the program's file, checked in place of what is on disk."
+            "description": "The text of the file that path names, or of the program's own when path is its folder, checked in place of what is on disk."
+          },
+          "log": {
+            "type": "string",
+            "description": "A log of the program, such as app.sky.log, inside the folder the server runs in: it is read, also while a server holds it, and not changed."
           }
         },
         "required": [
@@ -142,6 +146,37 @@
                 "reason"
               ]
             }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "log": {
+            "type": "object",
+            "description": "The log that was read: how many events, or the problems, what of it the program would lose.",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "events": {
+                "type": "integer"
+              },
+              "problems": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "file",
+              "ok"
+            ]
           }
         },
         "required": [
@@ -156,9 +191,9 @@
       }
     },
     {
-      "name": "test",
-      "title": "Run a program's tests",
-      "description": "Run the test blocks of a program, in memory: no log is written, no server is started, and no model, service, or database is reached. Gives each failure with its line and what was found there.",
+      "name": "fix",
+      "title": "Make the edits the compiler is sure of",
+      "description": "Make in the program's files the edits check gives with its mistakes, those the compiler is sure of, and check again until none is left: a name one letter wrong, an import that nothing uses. It writes the program's own files, never a package's, and gives each edit made and the mistakes that are left, which are yours to mend.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -178,10 +213,110 @@
           "ok": {
             "type": "boolean"
           },
-          "tests": {
-            "type": "integer"
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "col": {
+                  "type": "integer"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "help": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "The kind of mistake: get_documentation errors/<kind> gives its page."
+                },
+                "fix": {
+                  "type": "object",
+                  "description": "Edits the compiler is sure of, in the error's file. Lines and columns count from 1; endCol is the first character after the text replaced.",
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "edits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "line": {
+                            "type": "integer"
+                          },
+                          "col": {
+                            "type": "integer"
+                          },
+                          "endLine": {
+                            "type": "integer"
+                          },
+                          "endCol": {
+                            "type": "integer"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "line",
+                          "col",
+                          "endLine",
+                          "endCol",
+                          "text"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "edits"
+                  ]
+                }
+              },
+              "required": [
+                "file",
+                "line",
+                "col",
+                "reason"
+              ]
+            }
           },
-          "failures": {
+          "fixed": {
+            "type": "array",
+            "description": "The edits made.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "col": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file",
+                "line",
+                "col",
+                "title"
+              ]
+            }
+          },
+          "notes": {
             "type": "array",
             "items": {
               "type": "string"
@@ -190,13 +325,199 @@
         },
         "required": [
           "ok",
+          "errors",
+          "fixed"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "test",
+      "title": "Run a program's tests",
+      "description": "Run the tests of a program, or of every program under a folder, in memory: no log is written, no server is started, and no model, service, or database is reached. Gives each failure with its line and what was found there. With simulate, each test runs many times, with messages late, repeated, and out of order, the clock moving, and the server stopping between commits: a failure says the seed that breaks it, and its steps.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it, or a folder of programs."
+          },
+          "only": {
+            "type": "string",
+            "description": "The module whose tests run alone, or words of the name of a test."
+          },
+          "simulate": {
+            "type": "boolean"
+          },
+          "runs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With simulate, how many times each test runs; 1000."
+          },
+          "seed": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With simulate, the seed to run alone, each of its steps said."
+          },
+          "nodes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 26,
+            "description": "With simulate, on how many nodes of a cluster each test runs; 1."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "tests": {
+            "type": "integer"
+          },
+          "programs": {
+            "type": "integer"
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "test": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "col": {
+                  "type": "integer"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "found": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "What each part of the line was."
+                },
+                "seed": {
+                  "type": "integer"
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "test",
+                "file",
+                "line",
+                "col",
+                "reason",
+                "found"
+              ]
+            }
+          },
+          "errors": {
+            "type": "array",
+            "description": "The mistakes of a program that does not compile, as check gives them: its tests did not run.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason"
+              ]
+            }
+          }
+        },
+        "required": [
+          "ok",
           "tests",
-          "failures"
+          "programs",
+          "failures",
+          "errors"
         ]
       },
       "annotations": {
         "readOnlyHint": true,
         "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "move",
+      "title": "Move a declaration or a module",
+      "description": "Move declarations to another module of the program, or a whole module with its tests, and rewrite every file that names them: the imports, the names, `export` where another file needs it, and `was`, which keeps the log and the open windows readable. What needs each other moves together, `Order,orders,place`. Nothing is written unless the program compiles after it with its tests; otherwise the reason is given. Use it in place of moving text by hand.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "from": {
+            "type": "string",
+            "description": "A declaration, orders.place, several of one file, orders.Order,orders.orders,orders.place, or a module, orders. A name of the entry stands alone, place."
+          },
+          "to": {
+            "type": "string",
+            "description": "The module it goes to, billing or billing.invoices, made when it is not there."
+          }
+        },
+        "required": [
+          "path",
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "written": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The files with nothing left in them."
+          }
+        },
+        "required": [
+          "written",
+          "removed"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
         "openWorldHint": false
       }
     },

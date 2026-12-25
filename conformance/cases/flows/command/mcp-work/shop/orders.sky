@@ -1,0 +1,11 @@
+export record Order {
+  id: Id
+  n: Int
+}
+
+shared orders: List[Order] = []
+
+export effect place(id: Id, n: Int) {
+  allow anyone
+  orders[id] <- Order { id: id, n: n }
+}

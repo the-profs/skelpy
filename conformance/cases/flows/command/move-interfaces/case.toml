@@ -5,19 +5,20 @@ run = ["test","app.sky"]
 stdout = "app.sky: ok\n1 test in 1 program\n"
 
 [[step]]
-run = ["move","areas.of","geo","app.sky"]
+run = ["move","app.sky","areas.of","geo"]
 files = { "app.sky" = "import areas { doubled, unit }\nimport geo { two, of }\nimport impls\nimport shapes { Circle }\n\nexport effect total() -> Int {\n  allow anyone\n  of(Circle { r: 1 }) + doubled(Circle { r: 1 }) + unit() + two()\n}\n\ntest \"the total\" {\n  session anna\n  let sum = total() as anna\n  expect sum == 6\n}\n", "areas.sky" = "import impls\nimport shapes { Circle, Shape }\n\n// Reads a method, so it needs the interface where it goes.\nexport pure doubled(c: Circle) -> Int { c.area() * 2 }\n\nexport pure unit() -> Int { 1 }\n", "geo.sky" = "import shapes { Circle, Shape }\n\nexport pure two() -> Int { Circle { r: 2 }.area() }\n\nexport pure of(c: Circle) -> Int { c.area() }\n" }
 stdout = "of moved to geo.sky\napp.sky: names them in geo.sky\n"
 
 [[step]]
-run = ["move","areas.doubled","sums","app.sky"]
+run = ["move","app.sky","areas.doubled","sums"]
 files = { "app.sky" = "import areas { unit }\nimport geo { two, of }\nimport impls\nimport shapes { Circle }\nimport sums { doubled }\n\nexport effect total() -> Int {\n  allow anyone\n  of(Circle { r: 1 }) + doubled(Circle { r: 1 }) + unit() + two()\n}\n\ntest \"the total\" {\n  session anna\n  let sum = total() as anna\n  expect sum == 6\n}\n", "areas.sky" = "import impls\n\nexport pure unit() -> Int { 1 }\n", "sums.sky" = "import shapes { Circle, Shape }\n\n// Reads a method, so it needs the interface where it goes.\nexport pure doubled(c: Circle) -> Int { c.area() * 2 }\n" }
 stdout = "doubled moved to sums.sky\napp.sky: names them in sums.sky\n"
 
 [[step]]
-run = ["move","areas.unit","plain","app.sky"]
-files = { "app.sky" = "import geo { two, of }\nimport impls\nimport shapes { Circle }\nimport sums { doubled }\nimport plain { unit }\n\nexport effect total() -> Int {\n  allow anyone\n  of(Circle { r: 1 }) + doubled(Circle { r: 1 }) + unit() + two()\n}\n\ntest \"the total\" {\n  session anna\n  let sum = total() as anna\n  expect sum == 6\n}\n", "areas.sky" = "import impls\n", "plain.sky" = "export pure three() -> Int { unit() + 2 }\n\nexport pure unit() -> Int { 1 }\n" }
-stdout = "unit moved to plain.sky\napp.sky: names them in plain.sky\n"
+run = ["move","app.sky","areas.unit","plain"]
+files = { "app.sky" = "import geo { two, of }\nimport impls\nimport shapes { Circle }\nimport sums { doubled }\nimport plain { unit }\n\nexport effect total() -> Int {\n  allow anyone\n  of(Circle { r: 1 }) + doubled(Circle { r: 1 }) + unit() + two()\n}\n\ntest \"the total\" {\n  session anna\n  let sum = total() as anna\n  expect sum == 6\n}\n", "plain.sky" = "export pure three() -> Int { unit() + 2 }\n\nexport pure unit() -> Int { 1 }\n" }
+absent = ["areas.sky"]
+stdout = "unit moved to plain.sky\napp.sky: names them in plain.sky\nareas.sky: nothing is left in it, so it is taken away\n"
 
 [[step]]
 run = ["test","app.sky"]

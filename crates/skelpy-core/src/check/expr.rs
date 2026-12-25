@@ -7,7 +7,6 @@ use super::program::Program;
 use super::pure::pure_publishes;
 use super::walk::children;
 use crate::bounds::TEXT_BYTES_MOST;
-use crate::errors::suggest::slip_in_file;
 use crate::errors::{CompileError, Replace, Result, Span, foreign};
 use crate::eval::Stop;
 use crate::syntax::ast::{Expr, ExprKind, Pattern, Record, SType, Secret, Source};
@@ -76,7 +75,7 @@ pub fn asks_first<'a>(prog: &'a Program, effect: &str) -> Option<&'a Secret> {
 
 pub(super) fn unknown_tag(prog: &Program, at: &Span, name: &str) -> CompileError {
     let near = foreign::value(name)
-        .map_or_else(|| slip_in_file(at, name, prog.tags.keys()), |ours| foreign::written(at, name, ours));
+        .map_or_else(|| prog.near(at, name, prog.tags.keys()), |ours| foreign::written(at, name, ours));
     let mut err = CompileError::new(at.clone(), format!("unknown tag {name}"));
     err.help = near.help;
     err.replace = near.replace;

@@ -3,7 +3,7 @@
 //! operation, so what is shown reads as it is evaluated.
 
 use super::ast::{
-    After, CallRef, Case, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Param, Part, Path, Pattern, SType, Shape,
+    After, CallRef, Case, Else, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Param, Part, Path, Pattern, SType, Shape,
     ShapeKind, Signature, Step, Stmt, StmtKind, TUPLE, Tag, Unop, Wait, copied_from,
 };
 use super::lexer::prec;
@@ -571,16 +571,18 @@ fn shown_after(after: &After, written: bool) -> String {
         Wait::Ms(ms) => write_duration(whole_ms(*ms)),
         Wait::Worked(wait) => format!("({})", show(wait, written)),
     };
-    let call = |word: &str, call: Option<&CallRef>| {
-        call.map_or_else(String::new, |call| format!(" {word} {}({})", call.name, all(&call.args, written)))
-    };
+    let call = |word: &str, call: &CallRef| format!(" {word} {}({})", call.name, all(&call.args, written));
     format!(
         "after {wait} {name}({}){}{}{}{}",
         all(args, written),
         shown_in(in_.as_ref(), written),
         key.as_ref().map_or_else(String::new, |key| format!(" key {}", show(key, written))),
-        call("then", then.as_ref()),
-        call("else", compensate.as_ref())
+        then.as_ref().map_or_else(String::new, |then| call("then", then)),
+        match compensate {
+            None => String::new(),
+            Some(Else::Nothing) => " else nothing".into(),
+            Some(Else::Call(undo)) => call("else", undo),
+        }
     )
 }
 

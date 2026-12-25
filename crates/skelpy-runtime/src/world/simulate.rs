@@ -462,7 +462,7 @@ mod tests {
     fn a_seed_gives_its_numbers() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../conformance/spec/seeds.json");
         let text = std::fs::read_to_string(path).expect("the examples are there");
-        let Some(Json::Object(spec)) = parse_json(&text) else {
+        let Ok(Json::Object(spec)) = parse_json(&text) else {
             panic!("they are JSON");
         };
         let numbers = spec.into_iter().find(|(name, _)| name == "numbers").map(|(_, numbers)| numbers);

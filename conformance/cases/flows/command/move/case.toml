@@ -5,17 +5,17 @@ run = ["graph","app.sky"]
 stdout = "app.sky\n  import bill\n  import shop\nshop.sky\nbill.sky\n  import shop\n"
 
 [[step]]
-run = ["move","shop.fee","bill","app.sky"]
+run = ["move","app.sky","shop.fee","bill"]
 stdout = "fee moved to bill.sky\n"
 files = { "app.sky" = "import bill\nimport shop\n\ntest \"a total\" {\n  expect bill.total(10) == 12\n}\n\ntest \"an order\" {\n  session anna\n  shop.order() as anna\n  expect shop.orders == 1\n}\n", "bill.sky" = "import shop\n\nexport pure total(n: Int) -> Int { n + fee(n) + shop.rate() - 1 }\n\nexport pure fee(n: Int) -> Int { shop.rate() * 2 }\n", "shop.sky" = "export pure rate() -> Int { 1 }\n\nexport shared orders = 0 was placed\n\nexport effect order() {\n  allow anyone\n  orders <- orders + 1\n}\n" }
 
 [[step]]
-run = ["move","shop.orders,shop.order","orders","app.sky"]
+run = ["move","app.sky","shop.orders,shop.order","orders"]
 stdout = "orders, order moved to orders.sky, with was shop.orders, shop.order\napp.sky: names them in orders.sky\n"
 files = { "app.sky" = "import bill\nimport orders\n\ntest \"a total\" {\n  expect bill.total(10) == 12\n}\n\ntest \"an order\" {\n  session anna\n  orders.order() as anna\n  expect orders.orders == 1\n}\n", "bill.sky" = "import shop\n\nexport pure total(n: Int) -> Int { n + fee(n) + shop.rate() - 1 }\n\nexport pure fee(n: Int) -> Int { shop.rate() * 2 }\n", "shop.sky" = "export pure rate() -> Int { 1 }\n", "orders.sky" = "export shared orders = 0 was placed, shop.orders\n\nexport effect order() was shop.order {\n  allow anyone\n  orders <- orders + 1\n}\n" }
 
 [[step]]
-run = ["move","orders.order","app","app.sky"]
+run = ["move","app.sky","orders.order","app"]
 exit = 1
 stderr = "after the move the program would not compile, so nothing was written:\napp.sky:16:3: the state of orders.sky is written only by its own effects\n"
 

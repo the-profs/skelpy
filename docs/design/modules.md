@@ -140,7 +140,7 @@ export shared orders: List[Order] = [] was shop.orders
 export effect place(total: Money[eur]) was shop.buy { ... }
 ```
 
-`was` says the name that the log knows. The server reads the old name as the new one, every event written after uses the new name, and `skelpy check` says when a `was` is no longer needed because no log the program has kept names the old one. `skelpy move shop.orders orders` writes the move and the `was`, and rewrites the files that name it (built; see Modules in the reference). The same `was` renames a declaration inside one file, which is not possible today.
+`was` says the name that the log knows. The server reads the old name as the new one, every event written after uses the new name, and `skelpy check` says when a `was` is no longer needed because no log the program has kept names the old one. `skelpy move shop.orders orders` writes the move and the `was`, and rewrites the files that name it, and `skelpy move shop.orders sales.orders` the whole module, with its tests and what has no name of its own, its invariants and its jobs (built; see Modules in the reference). The same `was` renames a declaration inside one file, which is not possible today.
 
 **Decision** taken: module and name. The other choice was one name per program, whatever the file, which needs no `was` but makes every file share one space of names, and a private pure `format` in two files would clash. It was not taken: a name that depends on every other file is what a module system is for removing.
 
@@ -160,7 +160,7 @@ A module may hold any declaration a program may. Some rules keep the program one
 
 - A module's tests are in the module, or in a file beside it whose name ends in `.test.sky`: `orders.test.sky` tests `orders.sky`. A test file sees the private names of the module it tests, and is not part of the program that runs.
 - `skelpy test` runs the tests of every module of the program, and of the test files. `skelpy test --only orders` runs those of one module.
-- A test file may import other modules as any file does.
+- A test file may import other modules, and use packages, as any file does.
 
 ## Packages with modules
 

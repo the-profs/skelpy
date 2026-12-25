@@ -5,41 +5,40 @@
 //!
 //! It speaks the revision of 2026-07-28, which is stateless: each request says its version in `_meta`, and
 //! `server/discover` says what the server is. It answers `initialize` too, so a client of an earlier revision is served
-//! as that revision asks (docs/design/ai.md). Its tools, its prompt, and what it tells the model are files the first
-//! build reads too (docs/agents/).
+//! as that revision asks (docs/design/ai.md). Its tools, its prompt, and what it tells the model are in docs/agents/.
 
 use crate::End;
 use crate::args::{Parsed, Usage};
-use crate::check::{entry_of, folder_of, lines_of};
+use crate::check::{self, entry_of, entry_of_view, folder_of, lines_of, read_program};
 use crate::confirm::{Confirmations, Refused, call_key};
-use crate::explain::error_pages;
+use crate::documentation::{Section, sections};
 use crate::map::{between, diff_text, effect_text, field_line, map_text, program_map};
+use crate::moving::{MoveError, move_in};
 use crate::operate::{
     Answered, Running, Signed, Unasked, ask_operator, ask_running, forgotten_text, id_from_hex, operator_call_of,
 };
-use crate::paths::{leaves, relative, resolve};
+use crate::paths::{leaves, relative, resolve, written_with_slashes};
 use crate::processing::{processing_of, processing_text};
+use crate::reader::Reader;
 use crate::security::program_report;
 use crate::status::status_lines;
 use crate::surface::{Surface, surfaces_of, surfaces_text};
+use crate::test::{self, Simulate};
 use crate::why::why_reaches;
 use skelpy_core::check::program::Program;
-use skelpy_core::errors::diagnostics::diagnostics;
-use skelpy_core::errors::render::{AGENT, render_errors, render_found};
+use skelpy_core::errors::render::{AGENT, render_errors};
 use skelpy_core::log::event::record;
 use skelpy_core::log::why::why_history;
-use skelpy_core::package::Failure;
-use skelpy_core::package::read::{Reading, resolve_program};
+use skelpy_core::package::{Failure, Overlay};
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::syntax::show::written_name;
-use skelpy_core::text::counted;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, js_number, parse_json};
 use skelpy_runtime::disk::DiskTree;
 use skelpy_runtime::log::lock::holder;
+use skelpy_runtime::world::World;
 use skelpy_runtime::world::forget::erasing_services;
 use skelpy_runtime::world::serve::wall_clock;
-use skelpy_runtime::world::{Failed, Ids, Stopped, World};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -59,8 +58,6 @@ const VERSION: i64 = -32022;
 /// How long a change waits for the server.
 const CHANGE: Duration = Duration::from_mins(1);
 
-const REFERENCE: &str = include_str!("../../../docs/reference.md");
-const GUIDE: &str = include_str!("../../../docs/guide.md");
 const INSTRUCTIONS_TEXT: &str = include_str!("../../../docs/agents/instructions.md");
 const AGENTS: &str = include_str!("../../../docs/agents/mcp.json");
 
@@ -69,9 +66,9 @@ fn instructions() -> &'static str {
     INSTRUCTIONS_TEXT.trim_end()
 }
 
-// The tools and the prompt, as the file both builds read holds them.
+// The tools and the prompt, as docs/agents/mcp.json holds them.
 static LISTS: LazyLock<(Vec<Json>, Vec<Json>)> = LazyLock::new(|| {
-    let Some(Json::Object(fields)) = parse_json(AGENTS) else { return (Vec::new(), Vec::new()) };
+    let Ok(Json::Object(fields)) = parse_json(AGENTS) else { return (Vec::new(), Vec::new()) };
     let list = |key: &str| match fields.iter().find(|(name, _)| name == key) {
         Some((_, Json::List(items))) => items.clone(),
         _ => Vec::new(),
@@ -117,23 +114,19 @@ fn object_of<'a>(fields: &'a [(String, Json)], key: &str) -> &'a [(String, Json)
     }
 }
 
-// A value as JavaScript's `String` writes it, `undefined` for none.
-fn js_string(value: Option<&Json>) -> String {
+// A value as a word: a text as it is, another as its JSON, and nothing for none.
+fn word(value: Option<&Json>) -> String {
     match value {
-        None => "undefined".into(),
-        Some(Json::Null) => "null".into(),
-        Some(Json::Bool(b)) => b.to_string(),
-        Some(Json::Int(n)) => n.to_string(),
-        Some(Json::Number(n)) => js_number(*n),
-        Some(Json::Digits(digits)) => digits.clone(),
+        None | Some(Json::Null) => String::new(),
         Some(Json::Text(text)) => text.clone(),
-        Some(Json::List(items)) => items
-            .iter()
-            .map(|item| if matches!(item, Json::Null) { String::new() } else { js_string(Some(item)) })
-            .collect::<Vec<_>>()
-            .join(","),
-        Some(Json::Object(_)) => "[object Object]".into(),
+        Some(value) => value.line(),
     }
+}
+
+// The words of a list the agent gave, those that are words.
+fn words_of<'a>(fields: &'a [(String, Json)], key: &str) -> Vec<&'a str> {
+    let Some(Json::List(items)) = get(fields, key) else { return Vec::new() };
+    items.iter().filter_map(|item| if let Json::Text(word) = item { Some(word.as_str()) } else { None }).collect()
 }
 
 // A number the agent gave, when it is one.
@@ -157,85 +150,11 @@ enum Fault {
 
 type Out<T> = Result<T, Fault>;
 
+/// What a tool answers: what it says, and the same as data.
+type Ran = (String, Option<Json>);
+
 fn tool<T>(why: impl Into<String>) -> Out<T> {
     Err(Fault::Tool(why.into()))
-}
-
-/// A section of the documentation: its id, its title, and its text.
-pub struct Section {
-    pub id: String,
-    pub title: String,
-    pub text: String,
-}
-
-// The parts of a text, cut before each line that starts with `## `.
-fn cut(doc: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let (mut start, mut at) = (0, 0);
-    for line in doc.split_inclusive('\n') {
-        if line.starts_with("## ") && at > 0 {
-            parts.push(&doc[start..at]);
-            start = at;
-        }
-        at += line.len();
-    }
-    parts.push(&doc[start..]);
-    parts
-}
-
-/// The documentation, cut at each heading of the second level, with the guide's sections after the reference's, and
-/// the pages of the kinds of mistakes after them.
-#[must_use]
-pub fn sections_of() -> Vec<Section> {
-    let mut out = Vec::new();
-    for (doc, prefix, named) in [(REFERENCE, "reference", "Reference"), (GUIDE, "guide", "Guide")] {
-        for part in cut(doc) {
-            let Some(title) = part.lines().find_map(|line| line.strip_prefix("## ")).map(str::trim) else { continue };
-            if title.is_empty() {
-                continue;
-            }
-            let mut id = String::new();
-            for c in title.to_lowercase().chars() {
-                if c.is_ascii_lowercase() || c.is_ascii_digit() {
-                    id.push(c);
-                } else if !id.ends_with('-') {
-                    id.push('-');
-                }
-            }
-            let id = id.trim_matches('-');
-            out.push(Section {
-                id: format!("{prefix}/{id}"),
-                title: format!("{named}: {title}"),
-                text: part.trim().to_string(),
-            });
-        }
-    }
-    for page in error_pages() {
-        out.push(Section {
-            id: format!("errors/{}", page.code),
-            title: format!("Mistake: {}", page.code),
-            text: page.text,
-        });
-    }
-    out
-}
-
-// The first line of a section's body, not a fence, cut at 160 characters.
-fn first_line(text: &str) -> String {
-    let body = text.split('\n').skip(1).find(|line| !line.trim().is_empty() && !line.starts_with("```")).unwrap_or("");
-    if body.encode_utf16().count() <= 160 {
-        return body.to_string();
-    }
-    let mut out = String::new();
-    let mut units = 0;
-    for c in body.chars() {
-        units += c.len_utf16();
-        if units > 157 {
-            break;
-        }
-        out.push(c);
-    }
-    format!("{out}...")
 }
 
 // A client that can ask a person for a yes: it says elicitation in its capabilities, in form mode or with no mode named.
@@ -271,7 +190,7 @@ impl McpServer {
     }
 
     fn rel(&self, file: &str) -> String {
-        relative(&self.root, Path::new(file))
+        Reader::agent(&self.root).name(file)
     }
 
     // A read of the running server, or a mistake that says there is none.
@@ -374,50 +293,44 @@ impl McpServer {
         }
     }
 
-    // A path the agent gave, inside the folder the server runs in, and never outside it. A file checked from the text
-    // given with it need not be on disk yet: its folder is where what it imports is looked for.
-    fn inside(&self, given: Option<&Json>, from_text: bool) -> Out<String> {
+    // The file of the program a path the agent gave is of.
+    fn inside(&self, given: Option<&Json>) -> Out<String> {
+        entry_of(&self.place(given, false)?).map_err(Fault::Tool)
+    }
+
+    // A path the agent gave, inside the folder the server runs in, and never outside it. A file whose text is given with
+    // it need not be on disk yet.
+    fn place(&self, given: Option<&Json>, with_text: bool) -> Out<String> {
         let Some(Json::Text(given)) = given.filter(|given| !matches!(given, Json::Text(text) if text.is_empty()))
         else {
             return tool("path is the program's .sky file, its folder, its sky.json, or one of its views");
         };
         let path = resolve(&self.root, given);
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        // Where it is once its links are followed, or, for a file not written yet, its folder's, so a link inside the
-        // folder does not lead out of it.
-        let real = |at: &Path| -> Option<PathBuf> {
-            if at.exists() {
-                return std::fs::canonicalize(at).ok();
-            }
-            let parent = std::fs::canonicalize(at.parent()?).ok()?;
-            Some(parent.join(at.file_name()?))
+        // Where it is once its links are followed, so one inside the folder does not lead out of it: of a file not
+        // written yet, the nearest folder above it that is there.
+        let there = path.ancestors().find(|at| at.exists()).unwrap_or(&path);
+        let is_inside = match (std::fs::canonicalize(&self.root), std::fs::canonicalize(there)) {
+            (Ok(root), Ok(there)) => !leaves(&relative(&root, &there)),
+            _ => false,
         };
-        let outside = |at: &Path| {
-            let Ok(root) = std::fs::canonicalize(&self.root) else { return true };
-            leaves(&relative(&root, at))
-        };
-        let from_root = relative(&self.root, &path);
-        if leaves(&from_root) || (dir.exists() && real(&path).is_none_or(|at| outside(&at))) {
+        if leaves(&relative(&self.root, &path)) || !is_inside {
             return tool(format!("{given} is outside {}, the folder this server reads", self.root.display()));
         }
         let shown = path.to_string_lossy().into_owned();
-        if from_text && !path.exists() && shown.ends_with(".sky") && dir.exists() {
-            return Ok(shown);
-        }
-        if !path.exists() {
+        let is_new = with_text && (shown.ends_with(".sky") || shown.ends_with(".skyview"));
+        if !path.exists() && !is_new {
             return tool(format!("no file or folder {given}"));
         }
-        entry_of(&shown).map_err(Fault::Tool)
+        Ok(shown)
     }
 
-    // A program that must compile for the tool to run: a mistake is said as check says it.
+    // A program that must compile for the tool to run, its mistakes said as check says them; with `tests`, its tests
+    // are read with it.
     fn compiled(&self, file: &str, tests: bool) -> Out<Arc<Program>> {
-        let bytes = std::fs::read(file).map_err(|err| Fault::Internal(format!("{file}: {err}")))?;
-        let source = read_source(&String::from_utf8_lossy(&bytes));
-        let (result, reading) = read_at(file, &source, tests);
+        let (source, result, reading) = read_program(file, tests).map_err(Fault::Tool)?;
         match result {
             Ok(prog) => Ok(Arc::new(prog)),
-            Err(Failure::Said(why)) => Err(Fault::Internal(why)),
+            Err(Failure::Said(why)) => Err(Fault::Tool(why)),
             Err(Failure::Mistake(err)) => {
                 let shown = render_errors(&err, &self.rel(file), &lines_of(&source, &reading), &AGENT);
                 tool(format!("the program does not compile; call check and fix it first.\n\n{shown}"))
@@ -432,7 +345,7 @@ impl McpServer {
             matches!(one, Json::Object(fields) if matches!((get(fields, "name"), name), (Some(Json::Text(a)), Some(Json::Text(b))) if a == b))
         });
         let Some(Json::Text(name)) = name.filter(|_| known) else {
-            return Err(Fault::Rpc(PARAMS, format!("Unknown tool: {}", js_string(name)), None));
+            return Err(Fault::Rpc(PARAMS, format!("Unknown tool: {}", word(name)), None));
         };
         let ran = if name == "server_call" || name == "server_forget" {
             match self.change(name, &args, params, asking) {
@@ -536,7 +449,7 @@ impl McpServer {
     // A change of the running server: the person is asked first, and the call runs on their yes
     // (docs/design/operate.md). The answer is the question, or what the call did.
     fn change(&mut self, name: &str, args: &[(String, Json)], params: &[(String, Json)], asking: bool) -> Out<Changed> {
-        let file = self.inside(get(args, "path"), false)?;
+        let file = self.inside(get(args, "path"))?;
         let prog = self.compiled(&file, false)?;
         let place = self.rel(&file);
         let running = self.running(&file);
@@ -606,38 +519,25 @@ impl McpServer {
         changed(name, &outcome)
     }
 
-    #[allow(clippy::too_many_lines, reason = "each tool is a few lines, as the first build has them")]
-    fn run(&self, name: &str, args: &[(String, Json)]) -> Out<(String, Option<Json>)> {
+    fn run(&self, name: &str, args: &[(String, Json)]) -> Out<Ran> {
         match name {
             "list_sections" => {
-                let list: Vec<(String, String, String)> = sections_of()
-                    .into_iter()
-                    .map(|section| {
-                        let first = first_line(&section.text);
-                        (section.id, section.title, first)
-                    })
-                    .collect();
-                let said: Vec<String> = list.iter().map(|(id, _, first)| format!("{id}: {first}")).collect();
-                let sections = list
-                    .into_iter()
-                    .map(|(id, title, first)| {
-                        obj(vec![("id", text(id)), ("title", text(title)), ("first", text(first))])
-                    })
-                    .collect();
+                let list = sections();
+                let said: Vec<String> =
+                    list.iter().map(|section| format!("{}: {}", section.id, section.first_line())).collect();
+                let line = |section: Section| {
+                    let first = section.first_line();
+                    obj(vec![("id", text(section.id)), ("title", text(section.title)), ("first", text(first))])
+                };
+                let sections = list.into_iter().map(line).collect();
                 Ok((said.join("\n"), Some(obj(vec![("sections", Json::List(sections))]))))
             }
             "get_documentation" => {
-                let wanted: Vec<&str> = match get(args, "sections") {
-                    Some(Json::List(items)) => items
-                        .iter()
-                        .filter_map(|item| if let Json::Text(id) = item { Some(id.as_str()) } else { None })
-                        .collect(),
-                    _ => Vec::new(),
-                };
+                let wanted = words_of(args, "sections");
                 if wanted.is_empty() {
                     return tool("sections names at least one id from list_sections");
                 }
-                let all = sections_of();
+                let all = sections();
                 let unknown: Vec<&str> =
                     wanted.iter().copied().filter(|id| !all.iter().any(|section| section.id == *id)).collect();
                 if !unknown.is_empty() {
@@ -650,66 +550,12 @@ impl McpServer {
                     .collect();
                 Ok((found.join("\n\n"), None))
             }
-            "check" => {
-                let given = str_of(args, "source");
-                let file = self.inside(get(args, "path"), given.is_some())?;
-                let source = if let Some(source) = given {
-                    source.to_string()
-                } else {
-                    let bytes = std::fs::read(&file).map_err(|err| Fault::Internal(format!("{file}: {err}")))?;
-                    read_source(&String::from_utf8_lossy(&bytes))
-                };
-                let place = self.rel(&file);
-                let (result, reading) = read_at(&file, &source, false);
-                match result {
-                    Ok(prog) => {
-                        let (screens, effects) = (prog.screens.len(), prog.effects.len() - 1);
-                        let said =
-                            format!("{place}: ok, {}, {}", counted(screens, "screen"), counted(effects, "effect"));
-                        Ok((said, Some(obj(vec![("ok", Json::Bool(true)), ("errors", Json::List(Vec::new()))]))))
-                    }
-                    Err(Failure::Said(why)) => Err(Fault::Internal(why)),
-                    Err(Failure::Mistake(err)) => {
-                        let lines = lines_of(&source, &reading);
-                        let errors = diagnostics(&err, &place, &lines);
-                        let said = render_errors(&err, &place, &lines, &AGENT);
-                        Ok((said, Some(obj(vec![("ok", Json::Bool(false)), ("errors", errors)]))))
-                    }
-                }
-            }
-            "test" => {
-                let file = self.inside(get(args, "path"), false)?;
-                let prog = self.compiled(&file, true)?;
-                let place = self.rel(&file);
-                let failures = World::run_tests(&prog, Ids::Random);
-                let lines = |name: Option<&str>| {
-                    let path = name.map_or_else(|| PathBuf::from(&file), |name| folder_of(&file).join(name));
-                    let text = std::fs::read_to_string(path).ok()?;
-                    Some(text.split('\n').map(str::to_string).collect())
-                };
-                let shown: Vec<String> = failures
-                    .iter()
-                    .map(|Failed { test, stopped: Stopped { span, why, found } }| {
-                        render_found(&format!("\"{test}\": {why}"), span, found, &place, &lines)
-                    })
-                    .collect();
-                let tests = prog.tests.len();
-                let said = if tests == 0 {
-                    "no tests: write test blocks in the program".to_string()
-                } else if !failures.is_empty() {
-                    shown.join("\n\n")
-                } else {
-                    format!("{}, all passed", counted(tests, "test"))
-                };
-                let structured = obj(vec![
-                    ("ok", Json::Bool(tests > 0 && failures.is_empty())),
-                    ("tests", Json::Int(i64::try_from(tests).unwrap_or(i64::MAX))),
-                    ("failures", texts(&shown)),
-                ]);
-                Ok((said, Some(structured)))
-            }
+            "check" => self.check(args),
+            "fix" => self.fix(args),
+            "test" => self.test(args),
+            "move" => self.moved(args),
             "map" => {
-                let file = self.inside(get(args, "path"), false)?;
+                let file = self.inside(get(args, "path"))?;
                 let map = program_map(&*self.compiled(&file, false)?);
                 if let Some(field) = str_of(args, "field") {
                     let Some(line) = field_line(&map, field) else {
@@ -724,19 +570,19 @@ impl McpServer {
                     return Ok((line, Some(structured)));
                 }
                 if let Some(other) = get(args, "diff_from") {
-                    let before = program_map(&*self.compiled(&self.inside(Some(other), false)?, false)?);
+                    let before = program_map(&*self.compiled(&self.inside(Some(other))?, false)?);
                     let changes = between(&before, &map);
                     return Ok((diff_text(&changes), Some(obj(vec![("changes", texts(&changes))]))));
                 }
                 Ok((map_text(&map), Some(map.json())))
             }
             "processing" => {
-                let file = self.inside(get(args, "path"), false)?;
+                let file = self.inside(get(args, "path"))?;
                 let record = processing_of(&*self.compiled(&file, false)?);
                 Ok((processing_text(&record), Some(record.json())))
             }
             "security" => {
-                let file = self.inside(get(args, "path"), false)?;
+                let file = self.inside(get(args, "path"))?;
                 let runs = match get(args, "runs") {
                     Some(Json::Int(n)) if (1..=10_000).contains(n) => u32::try_from(*n).unwrap_or(100),
                     _ => 100,
@@ -745,22 +591,133 @@ impl McpServer {
                 let (report, sbom, _) = program_report(&file, &prog, runs).map_err(Fault::Internal)?;
                 Ok((report.text(), Some(obj(vec![("report", report.report_json()), ("sbom", sbom)]))))
             }
-            "server_state" => {
-                let file = self.inside(get(args, "path"), false)?;
-                let wanted = match get(args, "name") {
-                    None | Some(Json::Null) => String::new(),
-                    some => js_string(some),
+            _ if name.starts_with("server_") => self.of_server(name, args),
+            "why" => self.why(args),
+            "surface" => {
+                let prog = self.compiled(&self.inside(get(args, "path"))?, false)?;
+                let screen = str_of(args, "screen");
+                let surfaces = surfaces_of(&prog, screen).map_err(Fault::Tool)?;
+                let structured = match screen {
+                    Some(_) => surfaces.first().map_or(Json::Null, Surface::json),
+                    None => obj(vec![("screens", Json::List(surfaces.iter().map(Surface::json).collect()))]),
                 };
+                Ok((surfaces_text(&surfaces), Some(structured)))
+            }
+            _ => Err(Fault::Rpc(PARAMS, format!("Unknown tool: {name}"), None)),
+        }
+    }
+
+    // The edits that the compiler is sure of, made in the program's files, and the mistakes that are left.
+    fn fix(&self, args: &[(String, Json)]) -> Out<Ran> {
+        let file = self.inside(get(args, "path"))?;
+        let mut report = check::Report::to(Reader::agent(&self.root));
+        check::fix(&file, &mut report).map_err(Fault::Tool)?;
+        let tree = DiskTree::new(folder_of(&file));
+        let asked = check::Asked { file: &file, tree: &tree, log: None, databases: false };
+        check::check(&asked, &mut report).map_err(Fault::Tool)?;
+        let found = report.json();
+        Ok((report.reader.lines(), Some(found)))
+    }
+
+    // The tests of a program, or of those of a folder, run once or simulated.
+    fn test(&self, args: &[(String, Json)]) -> Out<Ran> {
+        let target = self.place(get(args, "path"), false)?;
+        let count = |name: &str| match get(args, name) {
+            None => Ok(None),
+            Some(Json::Int(n)) if *n >= 1 => Ok(u32::try_from(*n).ok()),
+            Some(_) => tool(format!("{name} is a whole number from 1")),
+        };
+        let asked = get(args, "simulate") == Some(&Json::Bool(true));
+        let simulated = Simulate::of(asked, count("runs")?, count("seed")?, count("nodes")?).map_err(Fault::Tool)?;
+        let mut report = test::Report::to(Reader::agent(&self.root), str_of(args, "only"));
+        report.programs(&target, simulated.as_ref()).map_err(Fault::Tool)?;
+        let found = report.json();
+        Ok((report.reader.lines(), Some(found)))
+    }
+
+    // Declarations, or a module, moved to another file.
+    fn moved(&self, args: &[(String, Json)]) -> Out<Ran> {
+        let file = self.inside(get(args, "path"))?;
+        let (Some(from), Some(to)) = (str_of(args, "from"), str_of(args, "to")) else {
+            return tool("from is a declaration, orders.place, or a module, and to is where it goes, billing");
+        };
+        let done = move_in(&file, from, to).map_err(|why| match why {
+            MoveError::Said(why) => Fault::Tool(why),
+            MoveError::Failed(why) => Fault::Internal(why),
+        })?;
+        let written: Vec<String> = done.files.into_iter().map(|(file, _)| file).collect();
+        let found = obj(vec![("written", texts(&written)), ("removed", texts(&done.emptied))]);
+        Ok((done.said.join("\n"), Some(found)))
+    }
+
+    // The program checked, with a text given for one of its files in place of what is on disk.
+    fn check(&self, args: &[(String, Json)]) -> Out<Ran> {
+        let given = str_of(args, "source");
+        let path = self.place(get(args, "path"), given.is_some())?;
+        let is_new = given.is_some() && !Path::new(&path).exists();
+        let file = if is_new && path.ends_with(".skyview") { entry_of_view(&path) } else { entry_of(&path) };
+        let file = file.map_err(Fault::Tool)?;
+        let folder = folder_of(&file);
+        let changed = if Path::new(&path).is_dir() { &file } else { &path };
+        let changed = written_with_slashes(&relative(&folder, Path::new(changed)));
+        let files = given.map(|text| (changed, read_source(text))).into_iter().collect();
+        let tree = Overlay { tree: &DiskTree::new(&folder), files: &files };
+        let log = match get(args, "log") {
+            None => None,
+            Some(log) => Some(self.place(Some(log), false)?),
+        };
+        let mut report = check::Report::to(Reader::agent(&self.root));
+        let asked = check::Asked { file: &file, tree: &tree, log: log.as_deref(), databases: false };
+        check::check(&asked, &mut report).map_err(Fault::Tool)?;
+        let found = report.json();
+        Ok((report.reader.lines(), Some(found)))
+    }
+
+    // Why a screen shows a value, or which events of the log made it.
+    fn why(&self, args: &[(String, Json)]) -> Out<Ran> {
+        let file = self.inside(get(args, "path"))?;
+        let prog = self.compiled(&file, false)?;
+        let wanted = word(get(args, "name"));
+        let lines = match str_of(args, "screen") {
+            Some(screen) => why_reaches(&prog, &file, screen, &wanted).map_err(Fault::Tool)?,
+            // A value of a running server is told from its history as it is now.
+            None => {
+                match ask_running(&self.running(&file), "why", std::slice::from_ref(&wanted)).map_err(Fault::Tool)? {
+                    Some(Json::List(items)) => items.iter().map(|item| word(Some(item))).collect(),
+                    Some(_) => Vec::new(),
+                    None => {
+                        // Read as `skelpy why` reads it, from the last checkpoint: of the events before, only
+                        // those that wrote the value.
+                        let log = format!("{file}.log");
+                        if Path::new(&log).exists() {
+                            let world =
+                                World::looking_up(&prog, Path::new(&log)).map_err(|why| Fault::Tool(why.join("\n")))?;
+                            world.why(&wanted).map_err(Fault::Tool)?
+                        } else {
+                            why_history(&prog, &[], &wanted, &[]).map_err(Fault::Tool)?
+                        }
+                    }
+                }
+            }
+        };
+        Ok((lines.join("\n"), Some(obj(vec![("lines", texts(&lines))]))))
+    }
+
+    // What the running server holds, read and never changed.
+    fn of_server(&self, name: &str, args: &[(String, Json)]) -> Out<Ran> {
+        let file = self.inside(get(args, "path"))?;
+        match name {
+            "server_state" => {
+                let wanted = word(get(args, "name"));
                 let answer = self.read_server(&file, "state", &[wanted])?;
                 let found = matches!(&answer, Json::Object(fields) if get(fields, "found") == Some(&Json::Bool(true)));
                 let said = match &answer {
                     Json::Object(fields) if found => get(fields, "value").unwrap_or(&Json::Null).pretty(),
-                    _ => format!("no row {}", js_string(get(args, "name"))),
+                    _ => format!("no row {}", word(get(args, "name"))),
                 };
                 Ok((said, Some(answer)))
             }
             "server_events" => {
-                let file = self.inside(get(args, "path"), false)?;
                 let after = number(get(args, "after")).unwrap_or_default();
                 let limit = number(get(args, "limit")).unwrap_or_else(|| "20".into());
                 let events = self.read_server(&file, "events", &[after, limit])?;
@@ -772,11 +729,10 @@ impl McpServer {
                 Ok((said, Some(obj(vec![("events", events)]))))
             }
             "server_log" => {
-                let file = self.inside(get(args, "path"), false)?;
                 let limit = number(get(args, "limit")).unwrap_or_else(|| "20".into());
                 let lines = self.read_server(&file, "logs", &[limit])?;
                 let said: Vec<String> = match &lines {
-                    Json::List(items) => items.iter().map(|item| js_string(Some(item))).collect(),
+                    Json::List(items) => items.iter().map(|item| word(Some(item))).collect(),
                     _ => Vec::new(),
                 };
                 let said = if said.is_empty() || said.join("\n").is_empty() {
@@ -787,51 +743,8 @@ impl McpServer {
                 Ok((said, Some(obj(vec![("lines", lines)]))))
             }
             "server_status" => {
-                let file = self.inside(get(args, "path"), false)?;
                 let status = self.read_server(&file, "status", &[])?;
                 Ok((status_lines(&status).join("\n"), Some(status)))
-            }
-            "why" => {
-                let file = self.inside(get(args, "path"), false)?;
-                let prog = self.compiled(&file, false)?;
-                let wanted = match get(args, "name") {
-                    None | Some(Json::Null) => String::new(),
-                    some => js_string(some),
-                };
-                let lines = match str_of(args, "screen") {
-                    Some(screen) => why_reaches(&prog, &file, screen, &wanted).map_err(Fault::Tool)?,
-                    // A value of a running server is told from its history as it is now.
-                    None => match ask_running(&self.running(&file), "why", std::slice::from_ref(&wanted))
-                        .map_err(Fault::Tool)?
-                    {
-                        Some(Json::List(items)) => items.iter().map(|item| js_string(Some(item))).collect(),
-                        Some(_) => Vec::new(),
-                        None => {
-                            // Read as `skelpy why` reads it, from the last checkpoint: of the events before, only
-                            // those that wrote the value.
-                            let log = format!("{file}.log");
-                            if Path::new(&log).exists() {
-                                let world = World::looking_up(&prog, Path::new(&log))
-                                    .map_err(|why| Fault::Tool(why.join("\n")))?;
-                                world.why(&wanted).map_err(Fault::Tool)?
-                            } else {
-                                why_history(&prog, &[], &wanted, &[]).map_err(Fault::Tool)?
-                            }
-                        }
-                    },
-                };
-                Ok((lines.join("\n"), Some(obj(vec![("lines", texts(&lines))]))))
-            }
-            "surface" => {
-                let file = self.inside(get(args, "path"), false)?;
-                let prog = self.compiled(&file, false)?;
-                let screen = str_of(args, "screen");
-                let surfaces = surfaces_of(&prog, screen).map_err(Fault::Tool)?;
-                let structured = match screen {
-                    Some(_) => surfaces.first().map_or(Json::Null, Surface::json),
-                    None => obj(vec![("screens", Json::List(surfaces.iter().map(Surface::json).collect()))]),
-                };
-                Ok((surfaces_text(&surfaces), Some(structured)))
             }
             _ => Err(Fault::Rpc(PARAMS, format!("Unknown tool: {name}"), None)),
         }
@@ -867,7 +780,7 @@ fn listed(method: &str, params: &[(String, Json)], stamped: bool) -> Out<Json> {
         )),
         "tools/list" => Ok(done(vec![("tools", Json::List(LISTS.0.clone()))], true)),
         "resources/list" => {
-            let resources = sections_of()
+            let resources = sections()
                 .into_iter()
                 .map(|section| {
                     obj(vec![
@@ -883,8 +796,7 @@ fn listed(method: &str, params: &[(String, Json)], stamped: bool) -> Out<Json> {
         "resources/templates/list" => Ok(done(vec![("resourceTemplates", Json::List(Vec::new()))], true)),
         "resources/read" => {
             let uri = str_of(params, "uri").unwrap_or("").to_string();
-            let Some(section) = sections_of().into_iter().find(|item| format!("skelpy://docs/{}", item.id) == uri)
-            else {
+            let Some(section) = sections().into_iter().find(|item| format!("skelpy://docs/{}", item.id) == uri) else {
                 return Err(Fault::Rpc(PARAMS, format!("no resource {uri}"), Some(obj(vec![("uri", text(uri))]))));
             };
             let contents =
@@ -894,7 +806,7 @@ fn listed(method: &str, params: &[(String, Json)], stamped: bool) -> Out<Json> {
         "prompts/list" => Ok(done(vec![("prompts", Json::List(LISTS.1.clone()))], true)),
         "prompts/get" => {
             if str_of(params, "name") != Some("write_program") {
-                return Err(Fault::Rpc(PARAMS, format!("no prompt {}", js_string(get(params, "name"))), None));
+                return Err(Fault::Rpc(PARAMS, format!("no prompt {}", word(get(params, "name"))), None));
             }
             let task = str_of(object_of(params, "arguments"), "task").unwrap_or("");
             let description = LISTS
@@ -974,21 +886,13 @@ enum Changed {
 // An event of the running server, on its line.
 fn event_line(event: &Json) -> String {
     let Json::Object(fields) = event else { return String::new() };
-    let field = |key: &str| js_string(get(fields, key));
+    let field = |key: &str| word(get(fields, key));
     let changed: Vec<String> = match get(fields, "changed") {
-        Some(Json::List(items)) => items.iter().map(|item| js_string(Some(item))).collect(),
+        Some(Json::List(items)) => items.iter().map(|item| word(Some(item))).collect(),
         _ => Vec::new(),
     };
     let names = if changed.is_empty() { String::new() } else { format!(": {}", changed.join(", ")) };
     format!("#{} {} {}, called by {}{names}", field("seq"), field("time"), field("effect"), field("by"))
-}
-
-// The program of a file, with its text as given, read from its folder.
-fn read_at(file: &str, source: &str, tests: bool) -> (Result<Program, Failure>, Reading) {
-    let at = Path::new(file);
-    let dir = at.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let entry = at.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    resolve_program(source, &DiskTree::new(dir), &entry, tests)
 }
 
 fn failed(id: &Json, code: i64, message: &str, data: Option<Json>) -> Json {
@@ -1012,8 +916,8 @@ pub fn serve(
             continue;
         }
         let reply = match parse_json(&line) {
-            Some(message) => server.answer(&message),
-            None => Some(failed(&Json::Null, PARSE, "a message is one line of JSON", None)),
+            Ok(message) => server.answer(&message),
+            Err(_) => Some(failed(&Json::Null, PARSE, "a message is one line of JSON", None)),
         };
         // A batch is not part of the protocol since 2025-06-18; each message is answered on its own.
         if let Some(reply) = reply {

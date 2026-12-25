@@ -135,9 +135,11 @@ pub(crate) async fn accept(
 async fn serve(shared: Arc<Shared>, stream: Paced, peer: SocketAddr) {
     match shared.tls.clone() {
         Some(tls) => {
-            let Ok(Ok(stream)) = tokio::time::timeout(tls::HANDSHAKE, tls.acceptor.accept(stream)).await else {
-                return;
-            };
+            let accepted = tokio::time::timeout(tls::HANDSHAKE, tls.acceptor.accept(stream)).await;
+            if let Some(mistake) = tls.mistake() {
+                shared.handle.tell(move |host| host.world.server_log(mistake));
+            }
+            let Ok(Ok(stream)) = accepted else { return };
             answer_on(shared, stream, peer).await;
         }
         None => answer_on(shared, stream, peer).await,

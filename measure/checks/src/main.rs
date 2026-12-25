@@ -51,7 +51,7 @@ fn main() -> ExitCode {
 
 // The checks of a task, by their names, and whether each is of a leak.
 fn names_of(task: &str) -> Result<Vec<(String, bool)>, String> {
-    let tasks = parse_json(TASKS).ok_or("measure/tasks.json is not JSON")?;
+    let tasks = parse_json(TASKS).map_err(|why| format!("measure/tasks.json: {why}"))?;
     let field = |json: &Json, name: &str| match json {
         Json::Object(fields) => fields.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone()),
         _ => None,

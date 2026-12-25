@@ -1,6 +1,7 @@
 //! The edits of a mistake the compiler is sure how to mend, checked against the text of its file. An edit is given only
 //! when the file holds, at that place, what the compiler expects there; anything else gives no edit.
 
+use super::render::place;
 use super::{CompileError, Replace};
 
 /// An edit: lines and columns from 1, the end the first character after what is replaced; `file` is the file it is in
@@ -111,7 +112,8 @@ fn edit_of(replace: &Replace, lines: Option<&[String]>, file: Option<&String>) -
 }
 
 /// The fix of one mistake, when every edit it asks for holds in its file; none otherwise. `lines_of` gives the lines of
-/// a file of the program by the name its places carry, the entry's for none; `entry` is the entry's name.
+/// a file of the program by the name its places carry, the entry's for none; `entry` is the entry as who asked named it, and
+/// so is the file of an edit that is not in the file of its mistake.
 pub fn fix_of(
     error: &CompileError,
     lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
@@ -122,11 +124,9 @@ pub fn fix_of(
     }
     let mut made = Vec::new();
     for replace in &error.replace {
-        let place = match replace {
-            Replace::Text { span, .. } | Replace::Line(span) => span,
-        };
-        let file = place.file();
-        let other = if file == error.span.file() { None } else { Some(file.unwrap_or(entry).to_string()) };
+        let (Replace::Text { span, .. } | Replace::Line(span)) = replace;
+        let file = span.file();
+        let other = if file == error.span.file() { None } else { Some(place(entry, file)) };
         made.push(edit_of(replace, lines_of(file).as_deref(), other.as_ref())?);
     }
     let title = made.iter().map(|(_, title)| title.as_str()).collect::<Vec<_>>().join(", ");

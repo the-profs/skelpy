@@ -1,0 +1,10 @@
+shared stock = 5
+
+effect buy() {
+  allow anyone
+  if stokc > 0 {
+    stock <- stock - 1
+  } else {
+    reject "nothing is left"
+  }
+}

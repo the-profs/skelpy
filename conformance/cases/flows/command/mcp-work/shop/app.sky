@@ -1,0 +1,28 @@
+import orders { place }
+
+shared taken = 0
+
+export effect buy(id: Id, n: Int) {
+  allow anyone
+  taken <- taken + n
+  after 0.ms place(id, n) key id else nothing
+}
+
+effect count_again() {
+  allow caller == operator
+  taken <- 0
+}
+
+test "one is bought" {
+  session anna
+  let id = Id.new()
+  buy(id, 5) as anna
+  expect taken == 5
+}
+
+test "two are bought, and the one comes before the other" {
+  session anna
+  buy(Id.new(), 5) as anna
+  buy(Id.new(), 7) as anna
+  expect taken == 12
+}

@@ -117,7 +117,7 @@ pub fn shortest_keep(prog: &Program, effect: &str) -> Option<i64> {
             StmtKind::Call { name, .. } => called.push(name.clone()),
             StmtKind::After(after) => {
                 called.push(after.name.clone());
-                called.extend(after.then.iter().chain(&after.compensate).map(|call| call.name.clone()));
+                called.extend(after.follows().map(|call| call.name.clone()));
             }
             _ => {}
         });

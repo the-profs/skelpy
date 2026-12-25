@@ -97,9 +97,9 @@ fn the_steps_that_made_the_rows_of_a_log_stay_as_they_were() {
         let text = format!("record Job {{ id: Id, {fields} }}\nshared jobs: List[Job] = []\n{steps}");
         program(&text).unwrap_or_else(|why| panic!("{why}\n{text}"))
     };
-    let problems = |was: &Program, now: &Program| schema_problems(now, &schema_header(was));
+    let problems = |was: &Program, now: &Program| schema_problems(now, &schema_header(was), "the log");
     let two = of("hours: Int, urgent: Bool", "migrate Job 1 -> 2 { urgent: false }");
-    let other = "schema header does not match: migrate Job 1 -> 2 is not the one that made the rows of the log; put it back as it was, and say what else changes in migrate Job 3 -> 4";
+    let other = "migrate Job 1 -> 2 is not the one that made the rows of the log; put it back as it was, and say what else changes in migrate Job 3 -> 4";
     // A step after it may take away what it left, or what it made.
     for (fields, steps) in [
         (
@@ -132,12 +132,12 @@ fn the_steps_that_made_the_rows_of_a_log_stay_as_they_were() {
     held[0].hash = written_hash(&made, "Job", &Renames::default());
     assert!(held[0].hash.starts_with("2:"));
     for now in [&made, &two] {
-        assert_eq!(schema_problems(now, &held), [""; 0]);
+        assert_eq!(schema_problems(now, &held, "the log"), [""; 0]);
     }
     assert_eq!(
-        schema_problems(&long("id: id, hours: hours, urgent: true"), &held),
+        schema_problems(&long("id: id, hours: hours, urgent: true"), &held, "the log"),
         [
-            "schema header does not match: the steps of migrate Job are not those that made the rows of the log; put them back as they were, and say what else changes in migrate Job 2 -> 3"
+            "the steps of migrate Job are not those that made the rows of the log; put them back as they were, and say what else changes in migrate Job 2 -> 3"
         ]
     );
     // Its hash is of the version it is at, so a step after that one is held to what the rows have.
@@ -148,7 +148,7 @@ fn the_steps_that_made_the_rows_of_a_log_stay_as_they_were() {
         ),
     );
     assert_eq!(
-        schema_problems(&renamed, &held),
+        schema_problems(&renamed, &held, "the log"),
         [
             "migrate Job 2 -> 3 reads days: Int, and the log holds Job at version 2, where its rows have no days; say what it starts as, { days: ... }"
         ]
@@ -162,6 +162,7 @@ fn a_record_changed_without_a_step_is_told_the_step_with_only_what_changed() {
         schema_problems(
             &program(&format!("{record}\nshared jobs: List[Job] = []\n{steps}")).expect("it compiles"),
             &was,
+            "the log",
         )
     };
     for (record, write) in [

@@ -21,7 +21,7 @@ fn program(text: &str) -> Result<Program, CompileError> {
 // Each mistake of a program, what it says and what it says to write.
 fn mistakes(text: &str) -> Vec<(String, String)> {
     let Err(first) = program(text) else { return Vec::new() };
-    let all = if first.all.is_empty() { vec![first] } else { first.all };
+    let all = first.into_each();
     all.into_iter().map(|one| (one.reason, one.help.unwrap_or_default())).collect()
 }
 

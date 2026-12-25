@@ -2,7 +2,7 @@ about = "two windows of the stock example: each is sent its screen, one buys, it
 
 [[step]]
 serve = ["dev",".","--port","0"]
-stdout = "skelpy dev stock.sky on http://localhost:{{port}}, this machine only\n"
+stdout = "skelpy dev stock.sky on http://localhost:{{port}} for this machine only\n"
 
 [[step]]
 window = "anna"

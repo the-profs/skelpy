@@ -107,4 +107,4 @@ Measured by the bench of the world, `cargo bench -p skelpy-runtime --bench world
 
 ## Moving a declaration
 
-- `skelpy move` keeps the name: a rename is written by hand with `was`. A `use` of a package that what moved needs is not copied to the new file; the command says which to write.
+- `skelpy move` keeps the name: a rename is written by hand with `was`.

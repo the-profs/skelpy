@@ -1,12 +1,12 @@
 about = "a log that holds a record that takes kinds, read by later versions of its program: one that gives the kind it takes another name reads it as it is; one whose shared value holds a page of texts where it held a page of items, and one that changed the record without a step, are refused, each with why; and one step of migrate moves the record whatever its kind, reading a field that has the name of a pure as the field, as a step of the record that a page holds does"
 
 [[step]]
-run = ["call", "add", "app.sky", '["a", "bcd"]']
+run = ["call", "app.sky", "add", '["a", "bcd"]']
 stdout = "ok\n"
 stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["call", "said", "app.sky"]
+run = ["call", "app.sky", "said"]
 stdout = "ok\n[2 bcd]\n"
 
 [[step]]

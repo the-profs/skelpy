@@ -1,13 +1,13 @@
 about = "a store of a program whose numbers are all Int is of format 4; opened by the program that has the other kinds, which migrates its rows to them, it is of format 6, its root says it has no archive, and a call that does not fit a kind writes nothing"
 
 [[step]]
-run = ["call", "read", "before.sky", "3"]
+run = ["call", "before.sky", "read", "3"]
 stdout = "ok\n"
 stderr = "skelpy: before.sky.log is new: this call is the first the program has\n"
 
 [[step]]
 log = "before.sky.log"
-stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"level: Int\"], hash: \"\", name: \"Reading\", version: 1}], k: \"skelpy-log\", kinds: {last: \"0b5f608070c6ce3bc711621b8371e719\", readings: \"2751d4a5e06b5ed77b86be9373604e99\"}, next: 1, node: none, salt: \"{{id}}\", sealed: false, seq: 0, time: 1700000000000}\n#1 {args: [3], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"read\", next: 2, reads: [], result: none, schedule: [], schema: {Reading: 1}, seq: 1, time: {{int}}, writes: {last: {after: 3, before: 0}, readings: {from: [], k: \"rows\", rows: [{after: Reading@1{id: #{{id}}, level: 3}, before: none, id: #{{id}}}]}}}\n"
+stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"level: Int\"], hash: \"\", name: \"Reading\", version: 1}], k: \"skelpy-log\", kinds: {last: \"0b5f608070c6ce3bc711621b8371e719\", readings: \"2751d4a5e06b5ed77b86be9373604e99\"}, next: 1, node: none, salt: \"{{id}}\", sealed: false, seq: 0, time: 1700000000000}\n#1 {args: [3], caller: #01000000000000000000000000000000, name: \"read\", next: 2, seq: 1, time: {{int}}, writes: {last: {after: 3, before: 0}, readings: {from: [], k: \"rows\", rows: [{after: Reading@1{id: #{{id}}, level: 3}, before: none, id: #{{id}}}]}}}\n"
 
 [[step]]
 run = ["why", "before.sky", "readings"]
@@ -23,29 +23,29 @@ run = ["check", "after.sky", "--log", "after.sky.log"]
 stdout = "after.sky: ok (0 screens, 2 effects)\nafter.sky.log: the program reads it whole (1 event)\n"
 
 [[step]]
-run = ["call", "show", "after.sky", "{{row}}"]
+run = ["call", "after.sky", "show", "{{row}}"]
 stdout = "ok\n3 0.1 255\n"
 
 [[step]]
 log = "after.sky.log"
-stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"level: Int\"], hash: \"\", name: \"Reading\", version: 1}], k: \"skelpy-log\", kinds: {last: \"0b5f608070c6ce3bc711621b8371e719\", readings: \"2751d4a5e06b5ed77b86be9373604e99\"}, next: 1, node: none, salt: \"{{id}}\", sealed: false, seq: 0, time: {{int}}}\n#1 {args: [3], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"read\", next: 2, reads: [], result: none, schedule: [], schema: {Reading: 1}, seq: 1, time: {{int}}, writes: {last: {after: 3, before: 0}, readings: {from: [], k: \"rows\", rows: [{after: Reading@1{id: #{{id}}, level: 3}, before: none, id: #{{id}}}]}}}\n"
+stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"level: Int\"], hash: \"\", name: \"Reading\", version: 1}], k: \"skelpy-log\", kinds: {last: \"0b5f608070c6ce3bc711621b8371e719\", readings: \"2751d4a5e06b5ed77b86be9373604e99\"}, next: 1, node: none, salt: \"{{id}}\", sealed: false, seq: 0, time: {{int}}}\n#1 {args: [3], caller: #01000000000000000000000000000000, name: \"read\", next: 2, seq: 1, time: {{int}}, writes: {last: {after: 3, before: 0}, readings: {from: [], k: \"rows\", rows: [{after: Reading@1{id: #{{id}}, level: 3}, before: none, id: #{{id}}}]}}}\n"
 
 [[step]]
-run = ["call", "read", "after.sky", "0.1"]
+run = ["call", "after.sky", "read", "0.1"]
 stdout = "ok\n"
 stderr = "this program says other records or kinds than the one before it: the log as that one left it, up to event 1, is kept in after.sky.log/before, which restore puts back for it\n"
 
 [[step]]
-run = ["call", "read", "after.sky", "1e300"]
+run = ["call", "after.sky", "read", "1e300"]
 exit = 1
 stderr = "read: 1e+300 is not held by Decimal, which holds up to 38 digits (line 18)\nunavailable\n"
 
 [[step]]
 log = "after.sky.log"
-stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"level: Float\", \"rate: Decimal\", \"flags: u8\"], hash: \"3:13a48eb2e1b8ae2d\", name: \"Reading\", version: 2}], k: \"skelpy-log\", kinds: {last: \"0b5f608070c6ce3bc711621b8371e719\", readings: \"cf2c522c2b31af3ded84acf4f64edbe7\"}, next: 3, node: none, salt: \"{{id}}\", sealed: false, seq: 1, time: {{int}}}\n#1 {args: [3], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"read\", next: 2, reads: [], result: none, schedule: [], schema: {Reading: 1}, seq: 1, time: {{int}}, writes: {last: {after: 3, before: 0}, readings: {from: [], k: \"rows\", rows: [{after: Reading@1{id: #{{id}}, level: 3}, before: none, id: #{{id}}}]}}}\n#2 {args: [float(0.1)], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"read\", next: 3, reads: [], result: none, schedule: [], schema: {Reading: 2}, seq: 2, time: {{int}}, writes: {readings: {k: \"rows\", rows: [{after: Reading@2{flags: u8(255), id: #{{id}}, level: float(0.1), rate: decimal(0.1)}, before: none, id: #{{id}}}]}}}\n"
+stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"level: Float\", \"rate: Decimal\", \"flags: u8\"], hash: \"3:13a48eb2e1b8ae2d\", name: \"Reading\", version: 2}], k: \"skelpy-log\", kinds: {last: \"0b5f608070c6ce3bc711621b8371e719\", readings: \"cf2c522c2b31af3ded84acf4f64edbe7\"}, next: 3, node: none, salt: \"{{id}}\", sealed: false, seq: 1, time: {{int}}}\n#1 {args: [3], caller: #01000000000000000000000000000000, name: \"read\", next: 2, seq: 1, time: {{int}}, writes: {last: {after: 3, before: 0}, readings: {from: [], k: \"rows\", rows: [{after: Reading@1{id: #{{id}}, level: 3}, before: none, id: #{{id}}}]}}}\n#2 {args: [float(0.1)], caller: #01000000000000000000000000000000, name: \"read\", next: 3, seq: 2, time: {{int}}, writes: {readings: {k: \"rows\", rows: [{after: Reading@2{flags: u8(255), id: #{{id}}, level: float(0.1), rate: decimal(0.1)}, before: none, id: #{{id}}}]}}}\n"
 
 [[step]]
 run = ["check", "before.sky", "--log", "after.sky.log"]
 exit = 1
 stdout = "before.sky: ok (0 screens, 1 effect)\n"
-stderr = "after.sky.log: schema header does not match: missing Reading version 2: the program has Reading at version 1\nafter.sky.log: after.sky.log/before, the log as it was before another version of the program wrote in it, up to event 1, is one this version reads: the command restore puts it back\n"
+stderr = "after.sky.log: the log holds Reading at version 2, and here it is at version 1: put back migrate Reading 1 -> 2\nafter.sky.log: after.sky.log/before, the log as it was before another version of the program wrote in it, up to event 1, is one this version reads: the command restore puts it back\n"

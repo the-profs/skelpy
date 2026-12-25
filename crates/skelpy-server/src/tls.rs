@@ -55,6 +55,7 @@ pub(crate) fn provider() -> Arc<CryptoProvider> {
 pub(crate) struct Served {
     pub(crate) acceptor: tokio_rustls::TlsAcceptor,
     pub(crate) to_self: tokio_rustls::TlsConnector,
+    renewed: Arc<Renewed>,
 }
 
 impl Served {
@@ -71,6 +72,7 @@ impl Served {
             provider: provider.clone(),
             current: RwLock::new((current, stamp)),
             looked: Mutex::new(Instant::now()),
+            mistake: Mutex::new(None),
         });
         let mut config = rustls::ServerConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
@@ -82,12 +84,18 @@ impl Served {
             .with_safe_default_protocol_versions()
             .map_err(|why| why.to_string())?
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(Same(renewed)))
+            .with_custom_certificate_verifier(Arc::new(Same(renewed.clone())))
             .with_no_client_auth();
         Ok(Served {
             acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)),
             to_self: tokio_rustls::TlsConnector::from(Arc::new(to_self)),
+            renewed,
         })
+    }
+
+    /// Why the certificate on disk is not the one served, once for each time its files change.
+    pub(crate) fn mistake(&self) -> Option<String> {
+        self.renewed.mistake.lock().ok()?.take()
     }
 }
 
@@ -98,6 +106,8 @@ struct Renewed {
     provider: Arc<CryptoProvider>,
     current: RwLock<(Arc<CertifiedKey>, Stamp)>,
     looked: Mutex<Instant>,
+    // Why the files as they are now could not be read, until the server's log says it.
+    mistake: Mutex<Option<String>>,
 }
 
 // What the files of a certificate are on disk: when each was last written, and its length.
@@ -136,7 +146,9 @@ impl Renewed {
             Ok(renewed) => *held = (renewed, stamp),
             Err(why) => {
                 held.1 = stamp;
-                skelpy_runtime::said::err(format_args!("{why}; the certificate before it is served\n"));
+                if let Ok(mut mistake) = self.mistake.lock() {
+                    *mistake = Some(format!("{why}; the certificate before it is served"));
+                }
             }
         }
     }

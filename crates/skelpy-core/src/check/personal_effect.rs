@@ -63,7 +63,7 @@ impl<'a> Read<'a> {
             each_stmt(&effect.body, &mut |stmt| {
                 let sent = match &stmt.kind {
                     StmtKind::After(after) => {
-                        let then = after.then.iter().chain(&after.compensate).map(|call| call.name.as_str());
+                        let then = after.follows().map(|call| call.name.as_str());
                         std::iter::once(after.name.as_str()).chain(then).collect()
                     }
                     _ => Vec::new(),
@@ -516,7 +516,7 @@ impl<'a> Walk<'a> {
             self.sent(stmt, &after.name, &after.args, known, true)?;
             self.runs(&stmt.span, &after.name, &after.args, known, under, true)?;
         }
-        for call in after.then.iter().chain(&after.compensate) {
+        for call in after.follows() {
             self.sent(stmt, &call.name, &call.args, known, true)?;
             self.runs(&stmt.span, &call.name, &call.args, known, under, true)?;
         }

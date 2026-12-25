@@ -1,0 +1,6 @@
+use tax { tax }
+
+test "the tax is added" {
+  add(10)
+  expect total == 10 + tax(10)
+}

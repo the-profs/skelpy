@@ -137,10 +137,6 @@ impl World {
                 answered_hours.push((start, *seq));
             }
         }
-        let mut schema = Ordered::default();
-        for (name, version) in &self.prog.version {
-            schema.insert(name, *version);
-        }
         let mut account_ids = Ordered::default();
         let mut keys: Vec<&String> = self.devices.accounts.keys().collect();
         keys.sort_unstable();
@@ -163,7 +159,7 @@ impl World {
             time: self.st.time,
             next_id: i64::from(self.next_id),
             events: base.count + i64::try_from(self.st.log.len()).unwrap_or(i64::MAX),
-            schema,
+            schema: Ordered::default(),
             shared,
             accounts: account_ids,
             gate_ids,

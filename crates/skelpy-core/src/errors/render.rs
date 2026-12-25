@@ -132,7 +132,7 @@ pub fn render_errors(
     lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
     pointers: &Pointers,
 ) -> String {
-    let all: Vec<&CompileError> = if error.all.is_empty() { vec![error] } else { error.all.iter().collect() };
+    let all = error.each();
     let body = all.iter().map(|item| one(item, file, lines_of, pointers)).collect::<Vec<_>>().join("\n\n");
     if all.len() > 1 { format!("{body}\n\n{} errors", all.len()) } else { body }
 }

@@ -300,8 +300,10 @@ fn upgrade(prog: &Program, world: &World, path: &Path) -> Result<usize, String> 
     }
     let (store, opened) = Store::open(path, Reading::FromCheckpoint).map_err(trouble(path))?;
     super::journal::readable(&opened.root).map_err(|why| why.join("\n"))?;
-    // One the program does not read is not written again, and is refused as it is opened, with all it would lose.
-    if !schema_problems(prog, &super::journal::header_of(prog, &opened.root)).is_empty() {
+    // One the program does not read is not written again, and is refused as it is opened, with all it would lose. What
+    // the log holds of the records that changed is known once it is read.
+    let changed = schema_problems(prog, &super::journal::header_of(prog, &opened.root), "the log");
+    if !changed.is_empty() && World::looking_up(&world.prog, path).is_err() {
         return Ok(0);
     }
     // The keys a stop left of a forget the log holds go before anything is opened with them.

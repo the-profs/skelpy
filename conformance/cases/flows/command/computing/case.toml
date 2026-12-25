@@ -9,12 +9,12 @@ run = ["test", "computing.sky", "--simulate", "--runs", "20"]
 stdout = "computing.sky: \"a pure works out what a loop, a call of itself, and a function give\" holds in 20 runs\ncomputing.sky: \"a pure reads the state, and an effect writes what it gives\" holds in 20 runs\ncomputing.sky: \"a function that reads a person's value reads it of whom it may\" holds in 20 runs\ncomputing.sky: \"a call takes its steps, and no more\" holds in 20 runs\n4 tests in 1 program\n"
 
 [[step]]
-run = ["call", "walk", "computing.sky", "9780657630"]
+run = ["call", "computing.sky", "walk", "9780657630"]
 stdout = "ok\n1132\n"
 stderr = "skelpy: computing.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["call", "spin", "computing.sky", "9780657630"]
+run = ["call", "computing.sky", "spin", "9780657630"]
 exit = 1
 stderr = "spin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000` (line 137)\nunavailable\n"
 

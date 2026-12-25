@@ -82,7 +82,7 @@ fn slashed(path: &Path) -> String {
 // The program of a folder, as its sky.json names it.
 fn entry_of(folder: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(folder.join("sky.json")).ok()?;
-    let manifest = parse_json(&text)?;
+    let manifest = parse_json(&text).ok()?;
     let Json::Object(fields) = manifest else { return None };
     match fields.iter().find(|(key, _)| key == "main") {
         Some((_, Json::Text(main))) => Some(folder.join(main)),
@@ -107,7 +107,7 @@ pub fn programs() -> Vec<String> {
             if !words.starts_with('[') || !words.ends_with(']') {
                 continue;
             }
-            let Some(Json::List(words)) = parse_json(words) else { continue };
+            let Ok(Json::List(words)) = parse_json(words) else { continue };
             for word in words {
                 let Json::Text(word) = word else { continue };
                 let at = normal(&dir.join(&word));

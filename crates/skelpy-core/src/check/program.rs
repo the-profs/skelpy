@@ -2,11 +2,12 @@
 //! written, with what the checks find of it.
 
 use super::interfaces::Interfaces;
+use super::modules::Brought;
 use super::pure::Rows;
 use super::replica::replica_record;
 use super::types::{Named, Ty, TyKind};
 use super::whose::Gives;
-use crate::errors::suggest::slip_in_file;
+use crate::errors::suggest::{Slip, slip};
 use crate::errors::{CompileError, Span};
 use crate::log::rename::Renames;
 use crate::ordered::Ordered;
@@ -185,6 +186,8 @@ pub struct Program {
     pub tags: Ordered<String>,
     /// The interfaces, and the kinds that have each.
     pub interfaces: Interfaces,
+    /// What each file brings by its imports, by the file, the entry's own by none.
+    pub brought: HashMap<Option<String>, Brought>,
     /// The migrations, in order.
     pub migrates: Vec<usize>,
     /// What runs on a schedule.
@@ -298,10 +301,30 @@ impl Program {
         self.shared_of(name).is_some_and(|shared| matches!(shared.init.kind, ExprKind::List(_)))
     }
 
+    /// The nearest of the program's names to a word that is none of them. The program knows a name as `orders.place`: a
+    /// module writes its own by itself, `place`, and a file one that it imports by the name it gives it.
+    pub fn near<'n>(&self, span: &Span, word: &str, names: impl IntoIterator<Item = &'n str>) -> Slip {
+        let module = span.file().and_then(|file| file.strip_suffix(".sky")).unwrap_or_default().replace('/', ".");
+        let brought = self.brought_to(span);
+        let all: Vec<&str> = names.into_iter().collect();
+        let mut here: Vec<&str> = Vec::new();
+        for name in all.iter().filter(|_| !word.contains('.')) {
+            let own = name.strip_prefix(module.as_str()).and_then(|name| name.strip_prefix('.'));
+            here.extend(own.or_else(|| brought?.names.get(*name).map(String::as_str)));
+        }
+        slip(span, word, all.into_iter().chain(here))
+    }
+
+    /// What the file of a place brings by its imports.
+    #[must_use]
+    pub fn brought_to(&self, span: &Span) -> Option<&Brought> {
+        self.brought.get(&span.file().map(str::to_string))
+    }
+
     /// A shared value named and declared by nothing: the mistake, with the one that was probably meant.
     #[must_use]
     pub fn unknown_shared(&self, name: &str, span: &Span) -> CompileError {
-        let near = slip_in_file(span, name, self.shared.keys());
+        let near = self.near(span, name, self.shared.keys());
         let mut wrong = CompileError::new(span.clone(), format!("unknown shared {name}"));
         (wrong.help, wrong.replace) = (near.help, near.replace);
         wrong

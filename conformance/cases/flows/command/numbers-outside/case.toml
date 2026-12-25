@@ -11,58 +11,58 @@ stdout = "app.sky: ok (0 screens, 11 effects)\nshop: 6 statements, 5 mistakes\n"
 stderr = "app.sky:43:3: shop: SQLite keeps rate, a NUMERIC, as a float; keep a Decimal in a text column\napp.sky:48:3: shop: level is double precision, which is not exact; read it as a Float\napp.sky:48:3: shop: a Float is read from a double precision, and rate is text\napp.sky:48:3: shop: size is bigint, which a Float holds only nearly; read it as a Decimal, or as cast(size as real)\napp.sky:48:3: shop: a u8 is read from an integer, and serial is text\n"
 
 [[step]]
-run = ["call", "good", "app.sky", "1"]
+run = ["call", "app.sky", "good", "1"]
 stdout = "ok\nsome({ hash: none, id: 1, level: 0.1, rate: 12.5, serial: 18446744073709551615, size: 200 })\n"
 stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["call", "good", "app.sky", "3"]
+run = ["call", "app.sky", "good", "3"]
 exit = 1
 stderr = "good: shop: size of row 1 of a query of shop is the number 300, which u8 does not hold, where u8 is asked for (line 33)\nunavailable\n"
 
 [[step]]
-run = ["call", "good", "app.sky", "4"]
+run = ["call", "app.sky", "good", "4"]
 exit = 1
 stderr = "good: shop: level of row 1 of a query of shop is Infinity, which is not finite, where Float is asked for (line 33)\nunavailable\n"
 
 [[step]]
-run = ["call", "good", "app.sky", "5"]
+run = ["call", "app.sky", "good", "5"]
 exit = 1
 stderr = "good: shop: rate of row 1 of a query of shop is \"NaN\", where Decimal is asked for (line 33)\nunavailable\n"
 
 [[step]]
-run = ["call", "loose", "app.sky", "1"]
+run = ["call", "app.sky", "loose", "1"]
 exit = 1
 stderr = "loose: shop: serial of row 1 of a query of shop is the number 9223372036854776000, a float, which is not exact, where u64 is asked for (line 43)\nunavailable\n"
 
 [[step]]
-run = ["call", "loose", "app.sky", "2"]
+run = ["call", "app.sky", "loose", "2"]
 exit = 1
 stderr = "loose: shop: rate of row 1 of a query of shop is the number 0.12345678901234568, a float, which is not exact, where Decimal is asked for (line 43)\nunavailable\n"
 
 [[step]]
-run = ["call", "add_loose", "app.sky", "3", "9223372036854775809", "1.5"]
+run = ["call", "app.sky", "add_loose", "3", "9223372036854775809", "1.5"]
 stdout = "ok\n"
 stderr = "shop: serial of loose would keep 9223372036854775809 as a float, which changes it; keep it in a text column (SQLITE_CONSTRAINT_TRIGGER)\n"
 
 [[step]]
-run = ["call", "add_loose", "app.sky", "4", "5", "0.1234567890123456789"]
+run = ["call", "app.sky", "add_loose", "4", "5", "0.1234567890123456789"]
 stdout = "ok\n"
 stderr = "shop: rate of loose would keep 0.1234567890123456789 as a float, which changes it; keep it in a text column (SQLITE_CONSTRAINT_TRIGGER)\n"
 
 [[step]]
-run = ["call", "add_loose", "app.sky", "5", "9223372036854775807", "12.50"]
+run = ["call", "app.sky", "add_loose", "5", "9223372036854775807", "12.50"]
 stdout = "ok\n"
 
 [[step]]
-run = ["call", "loose", "app.sky", "5"]
+run = ["call", "app.sky", "loose", "5"]
 stdout = "ok\nsome({ id: 5, rate: 12.5, serial: 9223372036854775807 })\n"
 
 [[step]]
-run = ["call", "as_u8", "app.sky", "300"]
+run = ["call", "app.sky", "as_u8", "300"]
 exit = 1
 stderr = "as_u8: crm: the answer of crm is the number 300, which u8 does not hold, where u8 is asked for (line 83)\nunavailable\n"
 
 [[step]]
-run = ["call", "sent", "app.sky"]
+run = ["call", "app.sky", "sent"]
 stdout = "ok\n{\"hash\":null,\"id\":9007199254740991,\"level\":1e+21,\"rate\":\"12.5\",\"serial\":\"9007199254740993\",\"size\":7}\n"

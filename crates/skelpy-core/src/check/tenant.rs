@@ -464,11 +464,8 @@ fn check_effect(
                 if after.exec.is_some() || effect.place != Some(Place::Across) {
                     return;
                 }
-                let targets = [
-                    Some(&after.name),
-                    after.then.as_ref().map(|one| &one.name),
-                    after.compensate.as_ref().map(|one| &one.name),
-                ];
+                let targets =
+                    [Some(&after.name), after.then.as_ref().map(|one| &one.name), after.undo().map(|one| &one.name)];
                 for target in targets.into_iter().flatten() {
                     if prog.effect(target).is_some_and(|one| one.place.is_none()) {
                         found.err(

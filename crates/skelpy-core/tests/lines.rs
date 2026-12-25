@@ -33,7 +33,7 @@ fn refused(texts: &[(&str, &str)]) -> CompileError {
 // Each mistake of a program, `line:column: what`, and what it says to do.
 fn mistakes(text: &str) -> Vec<(String, String)> {
     let Err(err) = files(&[("s.sky", text)]) else { return Vec::new() };
-    let all = if err.all.is_empty() { vec![err] } else { err.all };
+    let all = err.into_each();
     all.into_iter()
         .map(|one| (format!("{}:{}: {}", one.span.line, one.span.col, one.reason), one.help.unwrap_or_default()))
         .collect()

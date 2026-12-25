@@ -1,0 +1,47 @@
+about = "a version of a package whose record changed says in a migrate how the rows that a program keeps of it become the new ones, and keeps the steps it published; a record that a program cannot keep changes without one, and the log of a program says what to do of a version that was not published"
+
+[[step]]
+run = ["publish", "one"]
+stdout = "published 3 exports\nset SKELPY_REGISTRY to a folder and publish puts it there for others to add\n"
+
+[[step]]
+run = ["publish", "unsaid"]
+exit = 1
+stderr = "skelpy: record loyalty.Card adds holder: Id, note: Text and removes owner: Id without a migration, and a program that uses 1.0.0 holds rows of it as they were: write migrate Card 1 -> 2 (owner: Id) { holder: ..., note: ... } in unsaid/lib.sky\n"
+
+[[step]]
+run = ["publish", "two"]
+stdout = "published 3 exports\nset SKELPY_REGISTRY to a folder and publish puts it there for others to add\n"
+
+[[step]]
+run = ["publish", "other"]
+exit = 1
+stderr = "skelpy: migrate loyalty.Card 1 -> 2 is not the one that made the rows of a program that uses 2.0.0; put it back as it was, and say what else changes in migrate Card 2 -> 3 in other/lib.sky\n"
+
+[[step]]
+run = ["publish", "dropped"]
+exit = 1
+stderr = "skelpy: a program that uses 2.0.0 holds loyalty.Card at version 2, and here it is at version 1: put back migrate Card 1 -> 2 in dropped/lib.sky\n"
+
+[[step]]
+run = ["add", "../one"]
+cwd = "shop"
+stdout = "loyalty 1.0.0 fd71bf2ddceb4d62f5e769d85dba9bef9a6214c21ab9d948eafaefd0d068f7e8\n"
+
+[[step]]
+run = ["call", "app.sky", "start"]
+cwd = "shop"
+stdout = "ok\n"
+stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["add", "../unsaid"]
+cwd = "shop"
+stdout = "loyalty 2.0.0 (was 1.0.0, another major) f976e75aefbb790067d3e9cf035b03a711e04f29506f6b552849efaddf53d331\n  record Card { id: Id, owner: Id, points: Int, tier: Tier }, now record Card { id: Id, holder: Id, points: Int, tier: Tier, note: Text }\n"
+
+[[step]]
+run = ["check", "next.sky", "--log", "app.sky.log"]
+cwd = "shop"
+exit = 1
+stdout = "next.sky: ok (0 screens, 1 effect)\nnote: next.sky is checked by itself: app.sky, the program of its folder, does not import it\n"
+stderr = "app.sky.log: record loyalty.Card adds holder: Id, note: Text and removes owner: Id without a migration, and the log holds rows of it as they were: take a version of its package that says how, or write migrate Card 1 -> 2 (id: Id, owner: Id, points: Int, tier: Tier) { Card { id: id, holder: ..., points: points, tier: tier, note: ... } }\n"

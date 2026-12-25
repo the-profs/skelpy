@@ -244,7 +244,7 @@ pub fn serving(dir: &Path, within: Duration) -> Option<Holder> {
 
 // What a holder says of itself, read.
 fn read_holder(said: &str) -> Option<Holder> {
-    let skelpy_core::value::json::Json::Object(fields) = skelpy_core::value::json::parse_json(said)? else {
+    let skelpy_core::value::json::Json::Object(fields) = skelpy_core::value::json::parse_json(said).ok()? else {
         return None;
     };
     let field = |name: &str| fields.iter().find(|(held, _)| held == name).map(|(_, value)| value);

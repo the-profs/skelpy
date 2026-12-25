@@ -22,11 +22,11 @@ fn says_its_version() {
 
 #[test]
 fn says_its_usage_when_called_wrong() {
-    let out = skelpy(&["check"]);
+    let out = skelpy(&["move", "orders.place"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&out.stderr)
-            .starts_with("skelpy: skelpy check takes <file.sky | folder>\n\nusage: skelpy check")
+            .starts_with("skelpy: skelpy move takes [file.sky | folder] <from> <to>\n\nusage: skelpy move")
     );
 }
 
@@ -53,33 +53,33 @@ fn a_backup_the_first_build_wrote_is_restored_into_the_store_and_its_people_keep
     // The backup, as the first build wrote it, before this build takes the log over.
     std::fs::copy(dir.join("app.sky.log"), dir.join("backup.log")).expect("copied");
     let anna = "7def50ab7b8fae62bd4447d063fbf555";
-    let (_, before, _) = skelpy_in(&dir, &["person", anna, "app.sky"]);
-    let (ok, said, why) = skelpy_in(&dir, &["call", "bump", "app.sky"]);
+    let (_, before, _) = skelpy_in(&dir, &["person", "app.sky", anna]);
+    let (ok, said, why) = skelpy_in(&dir, &["call", "app.sky", "bump"]);
     assert!(ok, "{said}{why}");
     assert!(dir.join("app.sky.log").is_dir(), "the log is a store now");
-    let (ok, said, why) = skelpy_in(&dir, &["restore", "backup.log", "app.sky"]);
+    let (ok, said, why) = skelpy_in(&dir, &["restore", "app.sky", "backup.log"]);
     assert!(ok, "{why}");
     let kept = |last: i64, name: &str| {
         format!(
-            "the log that was there, up to event {last}, is kept in app.sky.log.{name}: skelpy restore app.sky.log.{name} app.sky puts it back\n"
+            "the log that was there, up to event {last}, is kept in app.sky.log.{name}: skelpy restore app.sky app.sky.log.{name} puts it back\n"
         )
     };
     assert_eq!(said, format!("restored 6 events\n{}", kept(7, "replaced")));
     // The call made since is gone, and anna's values open with her key, which stayed the log's.
-    let (_, after, _) = skelpy_in(&dir, &["person", anna, "app.sky"]);
+    let (_, after, _) = skelpy_in(&dir, &["person", "app.sky", anna]);
     assert_eq!(after, before);
     assert!(after.contains("anna's note"), "{after}");
-    let (ok, said, _) = skelpy_in(&dir, &["call", "bump", "app.sky"]);
+    let (ok, said, _) = skelpy_in(&dir, &["call", "app.sky", "bump"]);
     assert!(ok && said == "ok\n");
     // The log the backup took the place of is a copy like another, and is put back as one: its call is there again. One
     // that holds every event of the log takes its place, and keeps nothing.
-    let (ok, said, why) = skelpy_in(&dir, &["restore", "app.sky.log.replaced", "app.sky"]);
+    let (ok, said, why) = skelpy_in(&dir, &["restore", "app.sky", "app.sky.log.replaced"]);
     assert!(ok, "{why}");
     assert_eq!(said, format!("restored 7 events\n{}", kept(7, "replaced-2")));
-    let (ok, said, why) = skelpy_in(&dir, &["restore", "app.sky.log.replaced", "app.sky"]);
+    let (ok, said, why) = skelpy_in(&dir, &["restore", "app.sky", "app.sky.log.replaced"]);
     assert!(ok, "{why}");
     assert_eq!(said, "restored 7 events\n");
-    let (_, again, _) = skelpy_in(&dir, &["person", anna, "app.sky"]);
+    let (_, again, _) = skelpy_in(&dir, &["person", "app.sky", anna]);
     assert_eq!(again, before);
 }
 
@@ -100,7 +100,7 @@ effect write(personal body of caller: Text) {
 ";
     std::fs::write(dir.join("app.sky"), program).expect("a program");
     let run = |args: &[&str]| skelpy_in(&dir, args);
-    assert!(run(&["call", "write", "app.sky", "a letter"]).0);
+    assert!(run(&["call", "app.sky", "write", "a letter"]).0);
     let (ok, said, why) = run(&["copy", "app.sky", "copy.log"]);
     assert!(ok, "{why}");
     assert!(said.ends_with(
@@ -114,21 +114,21 @@ effect write(personal body of caller: Text) {
     };
     // A machine that has the copy and not the keys.
     std::fs::remove_dir_all(dir.join("app.sky.log")).expect("the disk is gone");
-    let (ok, said, _) = run(&["restore", "copy.log", "app.sky"]);
+    let (ok, said, _) = run(&["restore", "app.sky", "copy.log"]);
     assert!(ok);
     assert_eq!(said, format!("restored 1 event\n{}\n", lost("app.sky.log")));
-    let (ok, said, why) = run(&["call", "write", "app.sky", "another"]);
+    let (ok, said, why) = run(&["call", "app.sky", "write", "another"]);
     assert_eq!((ok, said.as_str(), why), (false, "", format!("skelpy: {}\n", lost("app.sky.log"))));
     let (ok, said, _) = run(&["check", "app.sky", "--log", "app.sky.log"]);
     assert!(ok && said.ends_with(&format!("(1 event)\nnote: {}\n", lost("app.sky.log"))), "{said}");
-    let (ok, said, why) = run(&["forget", "lost-keys", "app.sky"]);
+    let (ok, said, why) = run(&["forget", "app.sky", "lost-keys"]);
     assert!(ok, "{why}");
     assert_eq!(
         said,
         "app.sky.log opens without the keys it lost: what it holds of 1 person, up to event 1, reads as forgotten from now on\n"
     );
-    assert_eq!(run(&["forget", "lost-keys", "app.sky"]).1, "app.sky.log lost no keys: they are in app.sky.log/keys\n");
-    assert!(run(&["call", "write", "app.sky", "another"]).0);
+    assert_eq!(run(&["forget", "app.sky", "lost-keys"]).1, "app.sky.log lost no keys: they are in app.sky.log/keys\n");
+    assert!(run(&["call", "app.sky", "write", "another"]).0);
     let (ok, said, _) = run(&["check", "app.sky", "--log", "app.sky.log"]);
     assert!(ok && said.ends_with("(2 events)\n"), "{said}");
 }
@@ -477,9 +477,9 @@ fn a_command_whose_reader_has_gone_ends_without_a_word() {
     std::fs::write(dir.join("app.sky"), text).expect("a program");
     let anna = "7def50ab7b8fae62bd4447d063fbf555";
     // The first call of a log says that it is new.
-    assert!(skelpy_in(&dir, &["call", "bump", "app.sky"]).0);
+    assert!(skelpy_in(&dir, &["call", "app.sky", "bump"]).0);
     let commands: [&[&str]; 4] =
-        [&["--help"], &["map", "app.sky"], &["call", "bump", "app.sky"], &["person", anna, "app.sky"]];
+        [&["--help"], &["map", "app.sky"], &["call", "app.sky", "bump"], &["person", "app.sky", anna]];
     for args in commands {
         let mut child = Command::new(env!("CARGO_BIN_EXE_skelpy"))
             .args(args)
@@ -497,10 +497,34 @@ fn a_command_whose_reader_has_gone_ends_without_a_word() {
         }
     }
     // What it did is done.
-    let (ok, said, why) = skelpy_in(&dir, &["call", "bump", "app.sky"]);
+    let (ok, said, why) = skelpy_in(&dir, &["call", "app.sky", "bump"]);
     assert!(ok, "{said}{why}");
     let (_, history, _) = skelpy_in(&dir, &["why", "app.sky", "n"]);
     assert_eq!(history.lines().count(), 3, "{history}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_that_a_command_writes_again_keeps_its_byte_order_mark_and_its_line_endings() {
+    let dir = std::env::temp_dir().join(format!("skelpy-form-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let app =
+        "import prices\n\nshared last: Int = 0\n\neffect set(n: Int) {\n  allow anyone\n  last <- prices.full(n)\n}\n";
+    let with = |text: &str| format!("\u{feff}{}", text.replace('\n', "\r\n"));
+    std::fs::write(dir.join("app.sky"), with(app)).expect("a program");
+    std::fs::write(dir.join("prices.sky"), "export pure full(n: Int) -> Int { n + 1 }\n").expect("a module");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).expect("a file");
+    let (ok, said, why) = skelpy_in(&dir, &["move", "app.sky", "prices.full", "costs"]);
+    assert!(ok, "{said}{why}");
+    assert_eq!(read("app.sky"), with(&app.replace("prices", "costs")));
+    // A new file has the line endings of the program's.
+    assert_eq!(read("costs.sky"), "export pure full(n: Int) -> Int { n + 1 }\r\n");
+    std::fs::write(dir.join("app.sky"), with(&app.replace("prices", "costs").replace("costs.full", "costs.ful")))
+        .expect("a program");
+    let (ok, said, why) = skelpy_in(&dir, &["check", "app.sky", "--fix"]);
+    assert!(ok, "{said}{why}");
+    assert_eq!(read("app.sky"), with(&app.replace("prices", "costs")));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -512,7 +536,7 @@ fn a_call_the_disk_refused_says_so_and_so_does_a_forget() {
     std::fs::create_dir_all(&dir).expect("a folder");
     let text = "shared last = \"\"\n\neffect say(note: Text) {\n  allow anyone\n  last <- note\n}\n";
     std::fs::write(dir.join("app.sky"), text).expect("a program");
-    assert!(skelpy_in(&dir, &["call", "say", "app.sky", "first"]).0);
+    assert!(skelpy_in(&dir, &["call", "app.sky", "say", "first"]).0);
     // A disk that takes no file past 8 KiB: the note does not fit, and then the forget does not either.
     let limited = |blocks: u32, args: &str| {
         let line = format!("trap '' XFSZ; ulimit -f {blocks}; exec {} {args}", env!("CARGO_BIN_EXE_skelpy"));
@@ -520,14 +544,14 @@ fn a_call_the_disk_refused_says_so_and_so_does_a_forget() {
         (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
     };
     let note = "x".repeat(1700);
-    assert_eq!(limited(8, &format!("call say app.sky {note}")), (Some(0), "ok\n".into()));
-    assert_eq!(limited(8, &format!("call say app.sky {note}y")), (Some(1), String::new()));
+    assert_eq!(limited(8, &format!("call app.sky say {note}")), (Some(0), "ok\n".into()));
+    assert_eq!(limited(8, &format!("call app.sky say {note}y")), (Some(1), String::new()));
     let anna = "7def50ab7b8fae62bd4447d063fbf555";
-    assert_eq!(limited(3, &format!("forget {anna} app.sky")), (Some(1), String::new()));
+    assert_eq!(limited(3, &format!("forget app.sky {anna}")), (Some(1), String::new()));
     // The log is whole, and goes on once there is room.
     let (ok, said, why) = skelpy_in(&dir, &["check", "app.sky", "--log", "app.sky.log"]);
     assert!(ok, "{said}{why}");
-    assert!(skelpy_in(&dir, &["call", "say", "app.sky", "second"]).0);
+    assert!(skelpy_in(&dir, &["call", "app.sky", "say", "second"]).0);
     let (_, history, _) = skelpy_in(&dir, &["why", "app.sky", "last"]);
     assert_eq!(history.lines().count(), 3, "{history}");
     let _ = std::fs::remove_dir_all(&dir);

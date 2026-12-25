@@ -1,0 +1,8 @@
+use tax { tax }
+
+export shared total = 0
+
+export effect add(n: Int) {
+  allow anyone
+  total <- total + n + tax(n)
+}

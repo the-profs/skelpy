@@ -173,7 +173,7 @@ pub fn said(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Done(_) => "ok".into(),
         Outcome::Rejected(text) | Outcome::Failed(text) => text.clone(),
-        Outcome::Waiting => "undefined".into(),
+        Outcome::Waiting => "waits".into(),
     }
 }
 
@@ -504,13 +504,11 @@ impl World {
                 return Ok("duplicate");
             }
             self.last_crossing = Some(job.clone());
-            return Ok(
-                match self.run_follow(job, &job.else_name, &job.else_args, "else", Some(format!("{CROSS}{mark}")))? {
-                    Ran::Done => "done",
-                    Ran::Later => "held",
-                    Ran::Refused | Ran::Over | Ran::Unanswered => "retry",
-                },
-            );
+            return Ok(match self.run_undo(job, Some(format!("{CROSS}{mark}")))? {
+                Ran::Done => "done",
+                Ran::Later => "held",
+                Ran::Refused | Ran::Over | Ran::Unanswered => "retry",
+            });
         }
         if self.sent.done(&job.key) {
             return Ok("duplicate");
@@ -533,7 +531,7 @@ impl World {
             self.server_log(format!("{} refused what followed {}, and is not sent again", job.name, job.source));
             return Ok("done");
         }
-        Ok(match self.run_follow(job, &job.else_name, &job.else_args, "else", Some(gate.clone()))? {
+        Ok(match self.run_undo(job, Some(gate.clone()))? {
             Ran::Done => "done",
             Ran::Later => {
                 if over {
@@ -634,7 +632,7 @@ impl World {
             result: Value::None,
             reads: Value::List(Vec::new().into()),
             writes: Value::Rec(Rec::empty()),
-            schema: self.schema(),
+            schema: Arc::default(),
             schedule: Value::List(Vec::new().into()),
             gate_key: gate,
             declassify: Value::None,

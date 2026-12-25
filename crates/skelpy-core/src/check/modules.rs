@@ -13,7 +13,7 @@ use super::walk::{
     stmt_exprs_mut, ui_actions_mut, ui_exprs_mut,
 };
 use crate::errors::suggest::slip;
-use crate::errors::{CompileError, Replace, Result, Span};
+use crate::errors::{CompileError, Found, Replace, Result, Span, Unused};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
     self, Action, Alias, Base, Expr, ExprKind, FUNCTION, Item, ItemKind, KindParam, Lambda, Param, Pattern, SELF,
@@ -60,10 +60,11 @@ struct Decl {
     span: Option<Span>,
 }
 
-// Whether a declaration does something in a program that no file names it in: state that the log keeps, an effect that
-// the operator may call, what the clock or a request from outside runs, a condition that every commit keeps, and how a
-// kind has an interface.
-fn works_unnamed(kind: &ItemKind) -> bool {
+/// Whether a declaration does something in a program that no file names it in: state that the log keeps, an effect that
+/// the operator may call, what the clock or a request from outside runs, a condition that every commit keeps, and how a
+/// kind has an interface.
+#[must_use]
+pub const fn works_unnamed(kind: &ItemKind) -> bool {
     matches!(
         kind,
         ItemKind::Shared(_)
@@ -199,6 +200,7 @@ struct Linker {
     // The file of each module, where it is not the module's path: a package's.
     files: HashMap<String, String>,
     errors: Vec<CompileError>,
+    unused: Vec<Unused>,
     // The fields that each step of a migration makes, by its record and its version, which the step after it reads.
     made: HashMap<(String, i64), HashSet<String>>,
 }
@@ -219,6 +221,12 @@ impl Linker {
         if !self.errors.iter().any(|known| known.span == err.span && known.reason == err.reason) {
             self.errors.push(err);
         }
+    }
+
+    // An import that nothing in its file uses the names of, with the edit that takes it away when there is one.
+    fn unused(&mut self, import: &Item, names: &[&str], reason: String, help: String, replace: Vec<Replace>) {
+        let err = CompileError { replace, ..CompileError::new(import.span.clone(), reason).help(help) };
+        self.unused.push(Unused { names: names.iter().map(|name| (*name).to_string()).collect(), err });
     }
 
     fn file_of(&self, module: &str) -> String {
@@ -284,14 +292,34 @@ fn get<'a>(list: &'a Ordered<Decl>, key: &str) -> Option<&'a Decl> {
     list.get(key)
 }
 
-/// The files of a program linked into one: every name resolved to its declaration in the whole program, the entry's
-/// declarations first; and the interfaces that each file sees.
+/// The files of a program linked into one.
+pub struct Linked {
+    /// Every item, each name of it resolved to its declaration in the whole program, the entry's first.
+    pub items: Vec<Item>,
+    /// The interfaces that each file sees.
+    pub seen: Seen,
+    /// What each file brings by its imports, by the file, the entry's own by none.
+    pub brought: HashMap<Option<String>, Brought>,
+    /// The imports that nothing in their file uses: each a mistake, which hides none of what the program says.
+    pub unused: Vec<Unused>,
+}
+
+/// What a file brings by its imports, as it writes it.
+#[derive(Clone, Debug, Default)]
+pub struct Brought {
+    /// The name that the file gives to each thing it imports by its name, by what the program knows the thing as.
+    pub names: HashMap<String, String>,
+    /// What the file calls each module that it imports whole.
+    pub modules: Vec<String>,
+}
+
+/// The files of a program linked into one.
 ///
 /// # Errors
 ///
 /// Every mistake of the names of the files: one alone, or all of them.
 #[allow(clippy::too_many_lines)]
-pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
+pub fn link_modules(mut units: Vec<Unit>) -> Result<Linked> {
     // A local declared again takes a name of its own before any name is read. The names of the program's file are those
     // of the whole program, and a module that declares one of them inside does not mean it.
     let declares =
@@ -303,7 +331,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
     // A program that keeps organisations apart binds `tenant` in every file.
     let kept_apart =
         units.iter().any(|unit| unit.items.iter().any(|item| matches!(item.kind, ItemKind::Tenant { .. })));
-    let mut linker = Linker { files: HashMap::new(), errors: Vec::new(), made: HashMap::new() };
+    let mut linker = Linker { files: HashMap::new(), errors: Vec::new(), unused: Vec::new(), made: HashMap::new() };
     for unit in &units {
         if let Some(file) = &unit.file {
             linker.files.insert(unit.path.clone(), file.clone());
@@ -399,6 +427,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
     // it is read, re-exports included.
     let mut out: Vec<Item> = Vec::new();
     let mut seen = Seen::new();
+    let mut brought = HashMap::new();
     for mut unit in units {
         let own = &owns[&unit.path];
         let mut names = FileNames::default();
@@ -578,11 +607,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
         let checked: Vec<Item> =
             unit.items.iter().filter(|item| !matches!(item.kind, ItemKind::Import { .. })).cloned().collect();
         if let Err(err) = check_names(&checked, &outside, kept_apart) {
-            if err.all.is_empty() {
-                linker.errors.push(err);
-            } else {
-                linker.errors.extend(err.all);
-            }
+            linker.errors.extend(err.into_each());
         }
         drop(checked);
 
@@ -624,7 +649,12 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
         let used_alias = std::mem::take(&mut resolver.used_alias);
         if let Some(first) = items.first() {
             let of = interfaces.into_iter().map(|(of, one)| (of, one.name)).collect();
-            seen.insert(first.span.file().map(str::to_string), of);
+            let file = first.span.file().map(str::to_string);
+            seen.insert(file.clone(), of);
+            let by_name = names.names.iter().filter(|(name, _)| names.origin.get(*name).is_some_and(Option::is_some));
+            let by_name = by_name.map(|(name, decl)| (full(decl), name.to_string())).collect();
+            let modules = aliases.iter().map(|(alias, _, _)| alias.clone()).collect();
+            brought.insert(file, Brought { names: by_name, modules });
         }
         let first = unit.path.is_empty()
             || items.iter().any(|item| matches!(&item.kind, ItemKind::Screen(screen) if screen.home));
@@ -699,39 +729,29 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<(Vec<Item>, Seen)> {
                     } else {
                         (format!("remove the {word}"), line)
                     };
-                    linker.err(
-                        &import.span,
-                        format!("nothing in this file uses what it {verb} from {source}"),
-                        Some(help),
-                        line,
-                    );
+                    let reason = format!("nothing in this file uses what it {verb} from {source}");
+                    linker.unused(import, &unused, reason, help, line);
                 } else if !unused.is_empty() {
                     let them = if unused.len() == 1 { "it" } else { "them" };
-                    linker.err(
-                        &import.span,
-                        format!("nothing in this file uses {} from {source}", unused.join(", ")),
-                        Some(format!("remove {them} from the {word}")),
-                        Vec::new(),
-                    );
+                    let reason = format!("nothing in this file uses {} from {source}", unused.join(", "));
+                    linker.unused(import, &unused, reason, format!("remove {them} from the {word}"), Vec::new());
                 }
             } else {
                 let alias = as_.clone().unwrap_or_else(|| own_name(module).to_string());
                 if !used_alias.contains(&alias) && !working.contains(module) {
-                    linker.err(
-                        &import.span,
-                        format!("nothing in this file uses {alias}"),
-                        Some(format!("remove the {word}")),
-                        line,
-                    );
+                    let reason = format!("nothing in this file uses {alias}");
+                    linker.unused(import, &[&alias], reason, format!("remove the {word}"), line);
                 }
             }
         }
     }
-    match linker.errors.len() {
-        0 => Ok((out, seen)),
-        1 => Err(linker.errors.remove(0)),
-        _ => Err(CompileError::many(linker.errors)),
+    if linker.errors.is_empty() {
+        return Ok(Linked { items: out, seen, brought, unused: linker.unused });
     }
+    let mut found = Found::default();
+    linker.errors.into_iter().for_each(|err| found.push(err));
+    found.unused(linker.unused);
+    Err(found.settle().expect_err("a mistake"))
 }
 
 // An interface that a file sees: the name the file has for it, and the pures it asks for, which the file calls on the
@@ -1400,11 +1420,8 @@ impl Resolver<'_> {
                 } else {
                     after.name = self.reference(&after.name.clone(), &span);
                 }
-                if let Some(then) = &mut after.then {
-                    then.name = self.reference(&then.name.clone(), &span);
-                }
-                if let Some(compensate) = &mut after.compensate {
-                    compensate.name = self.reference(&compensate.name.clone(), &span);
+                for call in after.follows_mut() {
+                    call.name = self.reference(&call.name.clone(), &span);
                 }
             }
             StmtKind::Answers(answers) => answers.system = self.reference(&answers.system.clone(), &span),

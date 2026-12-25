@@ -7,7 +7,7 @@ mod changes;
 
 use crate::End;
 use crate::args::Parsed;
-use crate::check::{compiled, entry_of};
+use crate::check::{compiled, entry_given, entry_of};
 use crate::reaches::Ways;
 use skelpy_core::check::personal::show_owned;
 use skelpy_core::check::program::Program;
@@ -15,7 +15,7 @@ use skelpy_core::check::pure::pure_publishes;
 use skelpy_core::check::relation::{allow_of, reads_guests};
 use skelpy_core::check::walk::{each_ui, inner_blocks, ui_actions, walk_expr, walk_stmts};
 use skelpy_core::errors::Span;
-use skelpy_core::errors::suggest::nearest;
+use skelpy_core::errors::suggest::nearest_in_modules;
 use skelpy_core::ordered::Ordered;
 use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, ItemKind, Place, SType, Source, Stmt, StmtKind, UiKind};
 use skelpy_core::syntax::show::{show_duration, show_lines, show_param, show_shape_written, show_tag, show_type};
@@ -614,7 +614,7 @@ pub fn system_text(prog: &Program, name: &str) -> String {
     } else {
         String::new()
     };
-    let address = secret.address.clone().unwrap_or_else(|| "undefined".into());
+    let address = secret.address.as_deref().unwrap_or_default();
     match secret.source {
         Source::Model => format!("{name}, a model at {address}{keeps}"),
         Source::Http => format!("{name}, a service at {address}{keeps}"),
@@ -737,7 +737,11 @@ fn statements(prog: &Program, stmts: &[Stmt], when: &When, done: &mut Statements
                 let outcome = format!(
                     "{}{}",
                     after.then.as_ref().map(|then| format!(" then {}", then.name)).unwrap_or_default(),
-                    after.compensate.as_ref().map(|els| format!(" else {}", els.name)).unwrap_or_default()
+                    match &after.compensate {
+                        None => String::new(),
+                        Some(ast::Else::Nothing) => " else nothing".into(),
+                        Some(ast::Else::Call(els)) => format!(" else {}", els.name),
+                    }
                 );
                 let key = after.key.as_ref().map(|key| format!(" once by {}", show_written(key))).unwrap_or_default();
                 let wait = match &after.wait {
@@ -1022,7 +1026,7 @@ fn messages_from(stmts: &[Stmt], effect: &str, from: &mut Vec<(String, String)>)
             if let Some(then) = &after.then {
                 from.push((then.name.clone(), format!("then, from {effect}")));
             }
-            if let Some(els) = &after.compensate {
+            if let Some(els) = after.undo() {
                 from.push((els.name.clone(), format!("else, from {effect}")));
             }
         }
@@ -1688,17 +1692,16 @@ pub fn map_text(map: &ProgramMap) -> String {
 
 /// Runs `skelpy map`.
 pub fn run(args: &Parsed) -> End {
-    let map_of = |path: &str| -> Result<ProgramMap, End> {
-        let file = entry_of(path).map_err(End::Failed)?;
-        Ok(program_map(&compiled(&file, false)?))
+    let map_of = |file: Result<String, String>| -> Result<ProgramMap, End> {
+        Ok(program_map(&compiled(&file.map_err(End::Failed)?, false)?))
     };
-    let map = match map_of(&args.pos[0]) {
+    let map = match map_of(entry_given(args)) {
         Ok(map) => map,
         Err(end) => return end,
     };
     let json = args.has("--json");
     if let Some(other) = args.value("--diff") {
-        let before = match map_of(other) {
+        let before = match map_of(entry_of(other)) {
             Ok(map) => map,
             Err(end) => return end,
         };
@@ -1713,10 +1716,7 @@ pub fn run(args: &Parsed) -> End {
     if let Some(field) = args.value("--field") {
         let Some(line) = field_line(&map, field) else {
             // A record of a module is named with it, `enrolments.Enrolment.name`.
-            let names = || map.fields.iter().map(|item| item.name.as_str());
-            let of_module = names().find(|name| name.strip_suffix(field).is_some_and(|rest| rest.ends_with('.')));
-            let near = of_module
-                .or_else(|| nearest(field, names()))
+            let near = nearest_in_modules(field, map.fields.iter().map(|item| item.name.as_str()))
                 .map(|near| format!("; did you mean {near}?"))
                 .unwrap_or_default();
             return End::Failed(format!("no field is named {field}{near}; a field is written Record.field"));

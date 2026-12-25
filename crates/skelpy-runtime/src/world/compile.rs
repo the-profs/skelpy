@@ -81,6 +81,7 @@ pub(crate) struct After {
     /// The connection of a write to a database: its name, and its place in the frame when the frame holds it.
     pub(crate) exec: Option<(String, Option<u16>)>,
     pub(crate) then: Option<Follow>,
+    /// The effect that runs when a message with a key is refused; none when it is done then.
     pub(crate) undo: Option<Follow>,
 }
 
@@ -296,8 +297,6 @@ pub(crate) struct Compiled {
     /// program can be a person's.
     pub(crate) marks: HashMap<String, Vec<(String, skelpy_core::value::personal::Mark)>>,
     pub(crate) personal: bool,
-    /// The version of each record, in the order of their names, as each event this world writes says it.
-    pub(crate) schema: Arc<Vec<(String, i64)>>,
     /// What each name the code reads and does not make is, by its place among them.
     pub(crate) sources: Vec<super::scope::Source>,
     /// What windows read of the program.
@@ -329,12 +328,6 @@ impl Compiled {
             migrates: Vec::new(),
             marks: HashMap::new(),
             personal: false,
-            schema: {
-                let mut schema: Vec<(String, i64)> =
-                    prog.version.iter().map(|(name, version)| (name.clone(), *version)).collect();
-                schema.sort_by(|a, b| skelpy_core::text::order(&a.0, &b.0));
-                Arc::new(schema)
-            },
             sources: Vec::new(),
             window: super::flow::WindowCode::new(prog),
         };
@@ -594,7 +587,7 @@ impl Compiled {
                         key: after.key.as_ref().map(|expr| self.ex(expr, scope)),
                         exec: after.exec.as_ref().map(|conn| (conn.clone(), scope.slot(conn))),
                         then: after.then.as_ref().map(|call| self.follow(call, scope)),
-                        undo: after.compensate.as_ref().map(|call| self.follow(call, scope)),
+                        undo: after.undo().map(|call| self.follow(call, scope)),
                     }))
                 }
                 StmtKind::Stop { name, args } => {

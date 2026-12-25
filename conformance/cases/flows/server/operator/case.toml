@@ -2,7 +2,7 @@ about = "the operator's commands reach the server that holds the log: call, why,
 
 [[step]]
 serve = ["dev",".","--port","0"]
-stdout = "skelpy dev notes.sky on http://localhost:{{port}}, this machine only\n"
+stdout = "skelpy dev notes.sky on http://localhost:{{port}} for this machine only\n"
 
 [[step]]
 window = "anna"
@@ -14,7 +14,7 @@ frames = [
 ]
 
 [[step]]
-run = ["call","write",".","1","first"]
+run = ["call",".","write","1","first"]
 stdout = "ok\n"
 
 [[step]]
@@ -24,16 +24,16 @@ frames = [
 ]
 
 [[step]]
-run = ["call","write",".","two","second"]
+run = ["call",".","write","two","second"]
 exit = 2
-stderr = "skelpy: n is Int: \"two\" is not a whole number. usage: skelpy call write notes.sky <n: Int> <body: Text>\n"
+stderr = "skelpy: n is Int: \"two\" is not a whole number. usage: skelpy call notes.sky write <n: Int> <body: Text>\n"
 
 [[step]]
 run = ["why",".","notes"]
 stdout = "#1 {{time}} write, called by the operator: notes[{{id}}] nothing -> { body: first, id: {{id}}, n: 1 }\n"
 
 [[step]]
-run = ["operator","link","."]
+run = ["operator",".","link"]
 stdout = "{{code}}\nGive it at /account in the window that is to be the operator, within 5 minutes. It works once.\n"
 
 [[step]]

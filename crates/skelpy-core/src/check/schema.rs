@@ -7,12 +7,14 @@ use super::walk::free_names;
 use crate::errors::{Result, Span, fail};
 use crate::hash::sha256_hex;
 use crate::log::rename::Renames;
+use crate::package::read::is_installed;
 use crate::syntax::ast::{ExprKind, ItemKind, KindParam, Migrate, Param, SType, Stmt, StmtKind, TAKEN, TUPLE};
 use crate::syntax::parser::parse_kind;
 use crate::syntax::show::{before_again, show_type};
+use crate::text::own_name;
 use crate::value::json::Json;
 use crate::value::number::Number;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::iter;
 
 /// Checks the migrations of each record, and keeps the version each record is at.
@@ -98,6 +100,15 @@ pub fn schema_header(prog: &Program) -> Vec<RecordHeader> {
             })
         })
         .collect()
+}
+
+/// The records that a log of the program may hold a row of which the program reads: those that its shared values are made
+/// of, and those that its effects take, as what waits in a log is given to one.
+#[must_use]
+pub fn logged_records(prog: &Program) -> HashSet<&str> {
+    let taken = prog.effects.keys().filter_map(|name| prog.effect(name)).flat_map(|effect| &effect.params);
+    let reached = prog.reached(prog.kept.values().chain(taken.map(|param| &param.ty)));
+    reached.into_iter().filter(|name| prog.records.contains(name)).collect()
 }
 
 // The steps of a record's migrations, in the order of the versions they step from.
@@ -443,10 +454,11 @@ fn type_json(ty: &crate::syntax::ast::SType, before: &Renames) -> Json {
     Json::Object(fields)
 }
 
-/// Each record of a log that the program cannot read as it was written, one line each: one it no longer has, at its
-/// version or later, unless it retired it; or one whose migrations or fields changed at the same version.
+/// Each record of `prior` whose rows the program cannot read as they were written, one line each: one it no longer has,
+/// at its version or later, unless it retired it; or one whose migrations or fields changed at the same version. `by` is
+/// what holds the rows, `the log`.
 #[must_use]
-pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
+pub fn schema_problems(prog: &Program, prior: &[RecordHeader], by: &str) -> Vec<String> {
     let header = schema_header(prog);
     let mut problems = Vec::new();
     for record in prior {
@@ -455,24 +467,28 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
         }
         let Some(current) = header.iter().find(|item| item.name == record.name) else {
             problems.push(format!(
-                "schema header does not match: missing {} version {}: the log holds record {}, which the program no longer has; declare it, name it with was, or give it up with retired {}",
-                record.name, record.version, record.name, record.name
+                "{by} holds rows of record {0}, which the program no longer has: declare it, name it with was, or give it up with retired {0}",
+                record.name
             ));
             continue;
         };
         let was_takes: Takes = (&record.kinds, &current.kinds);
         if current.version < record.version {
+            let (own, place) = where_written(prog, &record.name);
             problems.push(format!(
-                "schema header does not match: missing {} version {}: the program has {} at version {}",
-                record.name, record.version, record.name, current.version
+                "{by} holds {} at version {}, and here it is at version {}: put back migrate {own} {2} -> {}{place}",
+                record.name,
+                record.version,
+                current.version,
+                current.version + 1
             ));
-        } else if let Some(step) = unsaid_change(prog, current, record) {
+        } else if let Some(step) = unsaid_change(prog, current, record, by) {
             problems.push(step);
         }
-        if let Some(other) = unlike_steps(prog, current, record) {
+        if let Some(other) = unlike_steps(prog, current, record, by) {
+            let (own, place) = where_written(prog, &record.name);
             problems.push(format!(
-                "schema header does not match: {other}, and say what else changes in migrate {0} {1} -> {2}",
-                record.name,
+                "{other}, and say what else changes in migrate {own} {0} -> {1}{place}",
                 current.version,
                 current.version + 1
             ));
@@ -493,7 +509,7 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
                 };
                 if let Some(field) = field.filter(|field| field.starts_with("personal ") && !theirs) {
                     problems.push(format!(
-                        "migrate {} {} -> {} reads {name} as no one's, and the log holds it as a person's: the first step says whose it is, {}",
+                        "migrate {} {} -> {} reads {name} as no one's, and {by} holds it as a person's: the first step says whose it is, {}",
                         record.name, step.from, step.to, as_read(prog, was_takes, &current.name, field)
                     ));
                 }
@@ -530,7 +546,7 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
                     String::new()
                 };
                 problems.push(format!(
-                    "migrate {0} {1} -> {2} reads {said}, and the log holds {0} at version {3}, where {wrong}{start}",
+                    "migrate {0} {1} -> {2} reads {said}, and {by} holds {0} at version {3}, where {wrong}{start}",
                     record.name, step.from, step.to, record.version
                 ));
             }
@@ -539,8 +555,8 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
     problems
 }
 
-// The step to write of a record whose fields changed at the version the log holds it at.
-fn unsaid_change(prog: &Program, current: &RecordHeader, record: &RecordHeader) -> Option<String> {
+// The step to write of a record whose fields changed at the version that `by` holds it at.
+fn unsaid_change(prog: &Program, current: &RecordHeader, record: &RecordHeader, by: &str) -> Option<String> {
     let (Some(was), Some(now)) = (&record.fields, &current.fields) else { return None };
     let was_takes: Takes = (&record.kinds, &current.kinds);
     let same = |was: &str, now: &str| same_field(prog, was_takes, was, (&current.kinds, &current.kinds), now);
@@ -555,22 +571,48 @@ fn unsaid_change(prog: &Program, current: &RecordHeader, record: &RecordHeader) 
         .map(|(verb, fields)| format!("{verb} {}", fields.join(", ")))
         .collect();
     let said = if said.is_empty() { "changes its fields".into() } else { said.join(" and ") };
+    let (name, from) = (&record.name, record.version);
+    let (own, place) = where_written(prog, name);
+    let in_package = is_of_package(prog, name);
     // The step says what each field added starts as. The first may read those that are gone, whose kinds and whose each
-    // was it says as the log holds them; a later one reads what the one before it made.
-    let reads: Vec<String> = removed.iter().map(|field| as_read(prog, was_takes, &current.name, field)).collect();
-    let reads = if reads.is_empty() || added.is_empty() || record.version > 1 {
-        String::new()
-    } else {
-        format!("({}) ", reads.join(", "))
-    };
-    let starts: Vec<String> = added.iter().map(|field| format!("{}: ...", parts_of_field(field).1)).collect();
-    let starts = if starts.is_empty() { String::new() } else { format!("{} ", starts.join(", ")) };
+    // was it says as the log holds them; a later one reads what the one before it made. A program that says it of a
+    // record of a package, whose file it does not write, says every field.
+    let gone = |field: &&str| !now.iter().any(|now| same(field, now));
+    let read = was.iter().map(String::as_str).filter(|field| in_package || !added.is_empty() && gone(field));
+    let reads: Vec<String> = read.map(|field| as_read(prog, was_takes, name, field)).collect();
+    let reads = if reads.is_empty() || from > 1 { String::new() } else { format!("({}) ", reads.join(", ")) };
+    let made = now.iter().map(String::as_str).filter_map(|field| {
+        let name = parts_of_field(field).1;
+        if added.contains(&field) {
+            Some(format!("{name}: ..."))
+        } else {
+            in_package.then(|| format!("{name}: {name}"))
+        }
+    });
+    let made: Vec<String> = made.collect();
+    let made = if made.is_empty() { "{ }".into() } else { format!("{{ {} }}", made.join(", ")) };
+    let made = if in_package { format!("{{ {own} {made} }}") } else { made };
+    let step = format!("migrate {own} {from} -> {} {reads}{made}", from + 1);
+    let other = if in_package { "take a version of its package that says how, or " } else { "" };
     Some(format!(
-        "record {0} {said} without a migration, and the log holds rows of it as they were: write migrate {0} {1} -> {2} {reads}{{ {starts}}}",
-        record.name,
-        record.version,
-        record.version + 1,
+        "record {name} {said} without a migration, and {by} holds rows of it as they were: {other}write {step}{place}"
     ))
+}
+
+// Where the steps of a record are written: its name there, and the file, ` in orders.sky`, when it is one of a module.
+// A program does not write the files of a package it installed, and says a step of its record in its own.
+fn where_written<'n>(prog: &Program, name: &'n str) -> (&'n str, String) {
+    let own = own_name(name);
+    let file = file_of(prog, name).filter(|file| own != name && !is_installed(file));
+    (own, file.map(|file| format!(" in {file}")).unwrap_or_default())
+}
+
+fn is_of_package(prog: &Program, name: &str) -> bool {
+    file_of(prog, name).is_some_and(is_installed)
+}
+
+fn file_of<'p>(prog: &'p Program, name: &str) -> Option<&'p str> {
+    prog.span(*prog.records.get(name)?).file()
 }
 
 // The fields of a record that a program adds and those it removes, as a header writes them, `size: Int`.
@@ -584,16 +626,26 @@ fn fields_changed<'a>(
 }
 
 // A field a header writes, as the first step of a migration reads it: `personal note: Text` with the field that says
-// whose it is, which a header does not write, as the record says it now, or `...` when it no longer does.
+// whose it is, which a header does not write, as the record says it now, or `...` when it no longer does. The kinds of
+// the record's module are written by their own names, as the file of the step has them.
 fn as_read(prog: &Program, takes: Takes, record: &str, field: &str) -> String {
     let (theirs, name, kind) = parts_of_field(field);
-    let kind = parse_kind(kind).map_or_else(|| kind.to_string(), |kind| show_type(&resolved(prog, takes, &kind)));
+    let module = record.strip_suffix(own_name(record)).unwrap_or_default();
+    let in_file = |kind: &SType| show_type(&without_module(&resolved(prog, takes, kind), module));
+    let kind = parse_kind(kind).map_or_else(|| kind.to_string(), |kind| in_file(&kind));
     if !theirs {
         return format!("{name}: {kind}");
     }
     let now = prog.record(record).and_then(|record| record.fields.iter().find(|one| one.name == name));
     let of = now.and_then(|field| field.personal.as_deref()).unwrap_or("...");
     format!("personal {name} of {of}: {kind}")
+}
+
+// A kind with the names of a module, `orders.`, as its own file has them.
+fn without_module(kind: &SType, module: &str) -> SType {
+    let name = kind.name.strip_prefix(module).unwrap_or(&kind.name).to_string();
+    let args = kind.args.iter().map(|arg| without_module(arg, module)).collect();
+    SType { name, args, span: Span::default() }
 }
 
 // A field a header writes, `personal name: Kind`: whether it is a person's, its name, and its kind.
@@ -710,7 +762,7 @@ fn same_field(prog: &Program, a_takes: Takes, a: &str, b_takes: Takes, b: &str) 
 }
 
 // What of a record's migrations is not as the log was written with, and is to be put back.
-fn unlike_steps(prog: &Program, current: &RecordHeader, record: &RecordHeader) -> Option<String> {
+fn unlike_steps(prog: &Program, current: &RecordHeader, record: &RecordHeader, by: &str) -> Option<String> {
     let (name, hash) = (&record.name, &record.hash);
     let (now, back) = (Renames::default(), prog.renames.back());
     if current.version < record.version {
@@ -725,7 +777,7 @@ fn unlike_steps(prog: &Program, current: &RecordHeader, record: &RecordHeader) -
         });
         return other.map(|(step, _)| {
             format!(
-                "migrate {name} {} -> {} is not the one that made the rows of the log; put it back as it was",
+                "migrate {name} {} -> {} is not the one that made the rows of {by}; put it back as it was",
                 step.from, step.to
             )
         });
@@ -739,6 +791,6 @@ fn unlike_steps(prog: &Program, current: &RecordHeader, record: &RecordHeader) -
         legacy_hash(prog, name) == *hash || prog.renames.before(name).next().is_some()
     };
     (!same).then(|| {
-        format!("the steps of migrate {name} are not those that made the rows of the log; put them back as they were")
+        format!("the steps of migrate {name} are not those that made the rows of {by}; put them back as they were")
     })
 }

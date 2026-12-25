@@ -4,9 +4,10 @@
 use crate::End;
 use crate::args::{Parsed, Usage};
 use crate::check::{entry_of, folder_of, join, lines_of, read_from};
+use crate::reader::Reader;
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::diagnostics::diagnostics;
-use skelpy_core::errors::render::{COMMAND, place, render_errors, render_found};
+use skelpy_core::errors::render::{place, render_errors, render_found};
 use skelpy_core::package::Failure;
 use skelpy_core::package::read::read_units;
 use skelpy_core::syntax::ast::{Item, ItemKind};
@@ -20,57 +21,53 @@ use std::sync::Arc;
 
 /// Runs `skelpy test`.
 pub fn run(args: &Parsed) -> End {
-    let target = args.pos.first().map_or(".", String::as_str);
-    if !args.has("--simulate") && ["--runs", "--seed", "--nodes"].iter().any(|flag| args.has(flag)) {
-        return End::Usage(Usage("--runs, --seed, and --nodes are for --simulate".into()));
-    }
-    let simulated = match Simulate::of(args) {
+    let count = |flag: &str| args.value(flag).and_then(|count| count.parse().ok());
+    let simulated = match Simulate::of(args.has("--simulate"), count("--runs"), count("--seed"), count("--nodes")) {
         Ok(simulated) => simulated,
-        Err(end) => return end,
+        Err(why) => return End::Usage(Usage(why)),
     };
-    let at = Path::new(target);
-    if !at.exists() {
-        return End::Failed(format!("no file or folder {target}"));
+    let target = args.program.as_deref().unwrap_or(".");
+    let mut report = Report::to(Reader::of(args), args.value("--only"));
+    let done = report.programs(target, simulated.as_ref());
+    if report.reader.is_json() {
+        println!("{}", report.json().line());
+    } else if let Err(why) = done {
+        return End::Failed(why);
     }
-    // A folder with a sky.json that names its main is one program; any other folder holds programs.
-    let files = if !at.is_dir() || at.join("sky.json").exists() {
-        match entry_of(target) {
-            Ok(file) => vec![file],
-            Err(why) => return End::Failed(why),
-        }
-    } else {
-        programs_under(target)
-    };
-    let only = args.value("--only").map(str::to_string);
-    let mut report = Report { json: args.has("--json"), only, ..Report::default() };
-    for path in &files {
-        report.program(path, simulated.as_ref());
-    }
-    report.end(target)
+    End::Code(u8::from(!report.is_ok()))
 }
 
 // The lines of a file of the program, by the name its places carry.
 type Lines<'a> = dyn Fn(Option<&str>) -> Option<Vec<String>> + 'a;
 
-// How `--simulate` runs each test: so many times from the first seed, or once with one seed, saying its steps, on so
-// many nodes.
-struct Simulate {
+/// How `--simulate` runs each test: so many times from the first seed, or once with one seed, saying its steps, on so
+/// many nodes.
+pub struct Simulate {
     nodes: usize,
     runs: u32,
     seed: Option<u32>,
 }
 
 impl Simulate {
-    fn of(args: &Parsed) -> Result<Option<Simulate>, End> {
-        if !args.has("--simulate") {
-            return Ok(None);
+    /// How the tests are run many times, when that is asked: a thousand times each, on one node, unless it is said.
+    ///
+    /// # Errors
+    /// A number of it given when it is not asked, or one that is out of its bounds.
+    pub fn of(
+        asked: bool,
+        runs: Option<u32>,
+        seed: Option<u32>,
+        nodes: Option<u32>,
+    ) -> Result<Option<Simulate>, String> {
+        if !asked {
+            let none = runs.or(seed).or(nodes).is_none();
+            return if none { Ok(None) } else { Err("--runs, --seed, and --nodes are for --simulate".into()) };
         }
-        let nodes: usize = args.value("--nodes").map_or(1, |nodes| nodes.parse().unwrap_or(0));
+        let (runs, nodes) = (runs.unwrap_or(1000), nodes.unwrap_or(1));
         if !(1..=26).contains(&nodes) {
-            return Err(End::Usage(Usage("--nodes is from 1 to 26".into())));
+            return Err("--nodes is from 1 to 26".into());
         }
-        let runs = args.value("--runs").map_or(1000, |runs| runs.parse().unwrap_or(1000));
-        Ok(Some(Simulate { nodes, runs, seed: args.value("--seed").map(|seed| seed.parse().unwrap_or(0)) }))
+        Ok(Some(Simulate { nodes: nodes as usize, runs, seed }))
     }
 
     // What the runs of each test of a program found.
@@ -83,12 +80,15 @@ impl Simulate {
     }
 }
 
-// What the tests came to: said on the terminal as they run, and as one JSON document at the end when that is asked.
+/// What the tests came to: said to who reads it as they run, and kept as JSON.
 #[derive(Default)]
-struct Report {
-    json: bool,
+pub struct Report {
+    /// Who reads it.
+    pub reader: Reader,
     // The module, or the words of a name, of the tests that are asked for.
     only: Option<String>,
+    // Whether the tests asked for are of one program.
+    is_alone: bool,
     programs: usize,
     tests: usize,
     failed: usize,
@@ -99,23 +99,41 @@ struct Report {
 }
 
 impl Report {
-    fn say(&self, line: &str) {
-        if !self.json {
-            println!("{line}");
-        }
+    /// Nothing run yet, and which of the tests are asked for.
+    pub fn to(reader: Reader, only: Option<&str>) -> Report {
+        Report { reader, only: only.map(str::to_string), ..Report::default() }
     }
 
-    fn warn(&self, line: &str) {
-        if !self.json {
-            eprintln!("{line}");
+    fn is_ok(&self) -> bool {
+        self.failed == 0 && self.uncompiled == 0 && self.programs > 0
+    }
+
+    /// Runs the tests of the programs a file or a folder names, and says what they came to.
+    ///
+    /// # Errors
+    /// No program there, which is in the report too.
+    pub fn programs(&mut self, target: &str, simulated: Option<&Simulate>) -> Result<(), String> {
+        let files = match programs_of(target) {
+            Ok(files) => files,
+            Err(why) => {
+                self.unread(&why);
+                return Err(why);
+            }
+        };
+        self.is_alone = files.len() == 1;
+        for path in &files {
+            self.program(path, simulated);
         }
+        self.end(target);
+        Ok(())
     }
 
     fn program(&mut self, path: &str, simulated: Option<&Simulate>) {
         let (source, result, reading) = match read_from(&DiskTree::new(folder_of(path)), path, true) {
             Ok(read) => read,
-            Err(why) => return self.not_run(&why, None),
+            Err(why) => return self.not_run(&why),
         };
+        let (named, pointers) = (self.reader.name(path), self.reader.pointers());
         let lines = lines_of(&source, &reading);
         let prog = match result {
             Ok(mut prog) => {
@@ -125,51 +143,64 @@ impl Report {
                 }
                 Arc::new(prog)
             }
-            Err(Failure::Said(why)) => return self.not_run(&why, None),
+            Err(Failure::Said(why)) => return self.not_run(&why),
             Err(Failure::Mistake(err)) => {
-                let Json::List(mistakes) = diagnostics(&err, path, &lines) else { unreachable!("a list of mistakes") };
-                return self.not_run(&render_errors(&err, path, &lines, &COMMAND), Some(mistakes));
+                let Json::List(mistakes) = diagnostics(&err, &named, &lines) else {
+                    unreachable!("a list of mistakes")
+                };
+                self.reader.warn(&render_errors(&err, &named, &lines, pointers));
+                self.uncompiled += 1;
+                self.errors.extend(mistakes);
+                return;
             }
         };
         if prog.tests.is_empty() {
-            if self.only.is_some() {
-                return;
+            if self.only.is_none() && !self.is_alone {
+                self.reader.say(&format!("{named}: no tests"));
             }
-            return self.say(&format!("{path}: no tests"));
+            return;
         }
         self.programs += 1;
         self.tests += prog.tests.len();
         let before = self.failed;
         let Some(simulated) = simulated else {
             for failed in World::run_tests(&prog, Ids::Random) {
-                self.failure(path, &failed.test, &failed.stopped, &lines, None);
+                self.failure(&named, &failed.test, &failed.stopped, &lines, None);
             }
             if self.failed == before {
-                self.say(&format!("{path}: ok"));
+                self.reader.say(&format!("{named}: ok"));
             }
             return;
         };
         let results = match simulated.found(&prog) {
             Ok(results) => results,
-            Err(why) => return self.not_run(&why, None),
+            Err(why) => return self.not_run(&why),
         };
         for result in results {
             match (&result.broken, simulated.seed) {
                 (Some(found), _) => {
-                    self.failure(path, &result.test, &found.stopped, &lines, Some((found, simulated)));
+                    self.failure(&named, &result.test, &found.stopped, &lines, Some((found, simulated)));
                 }
-                (None, Some(seed)) => self.say(&format!("{path}: \"{}\" holds with seed {seed}", result.test)),
-                (None, None) => self.say(&format!("{path}: \"{}\" holds in {} runs", result.test, result.runs)),
+                (None, Some(seed)) => {
+                    self.reader.say(&format!("{named}: \"{}\" holds with seed {seed}", result.test));
+                }
+                (None, None) => {
+                    self.reader.say(&format!("{named}: \"{}\" holds in {} runs", result.test, result.runs));
+                }
             }
         }
     }
 
     // A program whose tests did not run.
-    fn not_run(&mut self, why: &str, mistakes: Option<Vec<Json>>) {
+    fn not_run(&mut self, why: &str) {
+        self.reader.warn(why);
+        self.unread(why);
+    }
+
+    // What stopped a program from being read, kept as a mistake of no file.
+    fn unread(&mut self, why: &str) {
         self.uncompiled += 1;
-        self.warn(why);
-        self.errors
-            .extend(mistakes.unwrap_or_else(|| vec![Json::Object(vec![("reason".into(), Json::Text(why.into()))])]));
+        self.errors.push(Json::Object(vec![("reason".into(), Json::Text(why.into()))]));
     }
 
     // A test that did not hold: where, what was found there, and, of a seed, the steps that led there.
@@ -183,66 +214,70 @@ impl Report {
     ) {
         self.failed += 1;
         let Stopped { span, why, found } = stopped;
-        if self.json {
-            let mut fields = vec![("test".to_string(), Json::Text(test.into()))];
-            fields.push(("file".into(), Json::Text(place(path, span.file()))));
-            fields.push(("line".into(), Json::Int(i64::from(span.line))));
-            fields.push(("col".into(), Json::Int(i64::from(span.col))));
-            fields.push(("reason".into(), Json::Text(why.clone())));
-            fields.push(("found".into(), Json::List(found.iter().cloned().map(Json::Text).collect())));
-            if let Some((broken, _)) = run {
-                fields.push(("seed".into(), Json::Int(i64::from(broken.seed))));
-                fields.push(("steps".into(), Json::List(broken.trace.iter().cloned().map(Json::Text).collect())));
-            }
-            self.failures.push(Json::Object(fields));
-            return;
+        let mut fields = vec![("test".to_string(), Json::Text(test.into()))];
+        fields.push(("file".into(), Json::Text(place(path, span.file()))));
+        fields.push(("line".into(), Json::Int(i64::from(span.line))));
+        fields.push(("col".into(), Json::Int(i64::from(span.col))));
+        fields.push(("reason".into(), Json::Text(why.clone())));
+        fields.push(("found".into(), Json::List(found.iter().cloned().map(Json::Text).collect())));
+        if let Some((broken, _)) = run {
+            fields.push(("seed".into(), Json::Int(i64::from(broken.seed))));
+            fields.push(("steps".into(), Json::List(broken.trace.iter().cloned().map(Json::Text).collect())));
         }
+        self.failures.push(Json::Object(fields));
         let of_seed = run.map_or_else(String::new, |(broken, _)| format!(", with seed {}", broken.seed));
         // A line between two that failed, as between two mistakes.
         let apart = if self.failed > 1 { "\n" } else { "" };
-        eprintln!("{apart}{}", render_found(&format!("\"{test}\"{of_seed}: {why}"), span, found, path, lines));
+        let shown = render_found(&format!("\"{test}\"{of_seed}: {why}"), span, found, path, lines);
+        self.reader.warn(&format!("{apart}{shown}"));
         let Some((broken, simulated)) = run else { return };
         // The seed that was asked for says all its steps, and one that was found the last, and how to see the others.
         let all = simulated.seed.is_some();
         let from = if all { 0 } else { broken.trace.len().saturating_sub(12) };
         let steps: Vec<String> = broken.trace[from..].iter().map(|step| format!("    {step}")).collect();
-        eprintln!("  {}:\n{}", if all { "the steps" } else { "the last steps" }, steps.join("\n"));
+        let which = if all { "the steps" } else { "the last steps" };
+        self.reader.warn(&format!("  {which}:\n{}", steps.join("\n")));
         if !all {
             let on = if simulated.nodes > 1 { format!(" --nodes {}", simulated.nodes) } else { String::new() };
-            eprintln!("  replay it: skelpy test {path} --simulate{on} --seed {}", broken.seed);
+            let again = format!("skelpy test {path} --simulate{on} --seed {}", broken.seed);
+            self.reader.warn(&format!("  replay it: {again}"));
         }
     }
 
-    fn end(self, target: &str) -> End {
-        let ok = self.failed == 0 && self.uncompiled == 0 && self.programs > 0;
-        if self.json {
-            let whole = |n: usize| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
-            let fields = vec![
-                ("ok".to_string(), Json::Bool(ok)),
-                ("tests".into(), whole(self.tests)),
-                ("programs".into(), whole(self.programs)),
-                ("failures".into(), Json::List(self.failures)),
-                ("errors".into(), Json::List(self.errors)),
-            ];
-            println!("{}", Json::Object(fields).line());
-            return End::Code(u8::from(!ok));
-        }
+    /// What the tests came to, as JSON.
+    pub fn json(&self) -> Json {
+        let whole = |n: usize| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
+        Json::Object(vec![
+            ("ok".to_string(), Json::Bool(self.is_ok())),
+            ("tests".into(), whole(self.tests)),
+            ("programs".into(), whole(self.programs)),
+            ("failures".into(), Json::List(self.failures.clone())),
+            ("errors".into(), Json::List(self.errors.clone())),
+        ])
+    }
+
+    // The last line: how many tests ran, and what did not.
+    fn end(&mut self, target: &str) {
         if self.programs == 0 {
             if self.uncompiled == 0 {
-                match self.only {
-                    Some(only) => eprintln!("no test in {target} is of a module {only}, or says it in its name"),
-                    None => eprintln!("no tests in {target}"),
-                }
+                let target = self.reader.name(target);
+                let said = match &self.only {
+                    Some(only) => format!("no test in {target} is of a module {only}, or says it in its name"),
+                    None => format!(
+                        "no tests in {target}: write test \"...\" {{ ... }} in a file of the program, or in one beside it, app.test.sky"
+                    ),
+                };
+                self.reader.warn(&said);
             }
-            return End::Code(1);
+            return;
         }
         let failed = if self.failed > 0 { format!(", {} failed", self.failed) } else { String::new() };
         let others = match self.uncompiled {
             0 => String::new(),
             others => format!("; {} did not run", counted(others, "other program")),
         };
-        println!("{} in {}{failed}{others}", counted(self.tests, "test"), counted(self.programs, "program"));
-        End::Code(u8::from(!ok))
+        let (tests, programs) = (counted(self.tests, "test"), counted(self.programs, "program"));
+        self.reader.say(&format!("{tests} in {programs}{failed}{others}"));
     }
 }
 
@@ -254,6 +289,19 @@ fn is_asked(item: &Item, entry: &str, only: &str) -> bool {
     let module = item.span.file().unwrap_or(entry).strip_suffix(".sky");
     let module = module.map(|stem| stem.strip_suffix(".test").unwrap_or(stem).replace('/', "."));
     module.as_deref() == Some(only) || test.name.contains(only)
+}
+
+// The programs a file or a folder names: a folder with a sky.json that names its main is one, and any other folder holds
+// programs.
+fn programs_of(target: &str) -> Result<Vec<String>, String> {
+    let at = Path::new(target);
+    if !at.exists() {
+        return Err(format!("no file or folder {target}"));
+    }
+    if at.is_dir() && !at.join("sky.json").exists() {
+        return Ok(programs_under(target));
+    }
+    Ok(vec![entry_of(target)?])
 }
 
 /// The `.sky` files under a folder that `test` runs: not those of installed packages, of a build, or of hidden

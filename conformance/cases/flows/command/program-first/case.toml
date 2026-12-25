@@ -1,0 +1,91 @@
+about = "a command takes its program first, or without one the program of its folder or of the nearest above; a program written after another word is a mistake that says the order, and never an argument"
+
+[[step]]
+run = ["call", "shop", "add", "3"]
+stdout = "ok\n"
+stderr = "skelpy: shop/app.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["call", "add", "4"]
+cwd = "shop"
+stdout = "ok\n"
+
+[[step]]
+run = ["test"]
+cwd = "shop"
+exit = 1
+stderr = "no tests in .: write test \"...\" { ... } in a file of the program, or in one beside it, app.test.sky\n"
+
+[[step]]
+run = ["call", "count"]
+cwd = "shop/tools"
+exit = 1
+stderr = "skelpy: {{dir}}/shop/app.sky has no effect count\n"
+
+[[step]]
+run = ["map", "--field", "nothing"]
+cwd = "shop"
+exit = 1
+stderr = "skelpy: no field is named nothing; a field is written Record.field\n"
+
+[[step]]
+run = ["call", "say", "app.sky"]
+cwd = "shop"
+exit = 2
+stderr = "skelpy: skelpy call takes the program first: skelpy call app.sky say\n\nusage: skelpy call [file.sky | folder] <effect> [arguments...]\n\n  call an effect as the operator, on the log or through the server that holds it\n\n  --remote <url>    send the call to a server, signed with SKELPY_OPERATOR_KEY\n  --in <id>         the organisation the call runs in, in a program with a tenant\n  --data <folder>   the folder of a built server's data, where its log is; beside the program's file when not given\n"
+
+[[step]]
+run = ["call", "say", "a word", "."]
+cwd = "shop"
+exit = 2
+stderr = "skelpy: skelpy call takes the program first: skelpy call . say \"a word\"\n\nusage: skelpy call [file.sky | folder] <effect> [arguments...]\n\n  call an effect as the operator, on the log or through the server that holds it\n\n  --remote <url>    send the call to a server, signed with SKELPY_OPERATOR_KEY\n  --in <id>         the organisation the call runs in, in a program with a tenant\n  --data <folder>   the folder of a built server's data, where its log is; beside the program's file when not given\n"
+
+[[step]]
+run = ["call", "say", "--", "app.sky"]
+cwd = "shop"
+stdout = "ok\n"
+
+[[step]]
+run = ["why", "said"]
+cwd = "shop"
+stdout = "#3 {{time}} say, called by the operator:  -> app.sky\n"
+
+[[step]]
+run = ["copy", "../copy.log"]
+cwd = "shop"
+stdout = "copied {{int}} bytes, 3 events, to ../copy.log\n"
+
+[[step]]
+run = ["restore", "copy.log", "shop"]
+exit = 2
+stderr = "skelpy: skelpy restore takes the program first: skelpy restore shop copy.log\n\nusage: skelpy restore [file.sky | folder] <copy>\n\n  put a copy back as the log of a program, while nothing holds the log\n\n  --data <folder>   the folder of a built server's data, where its log is; beside the program's file when not given\n"
+
+[[step]]
+run = ["restore", "shop", "copy.log"]
+stdout = "restored 3 events\n"
+
+[[step]]
+run = ["copy", "shop"]
+exit = 2
+stderr = "skelpy: skelpy copy takes [file.sky | folder] <dest>\n\nusage: skelpy copy [file.sky | folder] <dest>\n\n  write the log of a program to another file, or into a folder\n\n  --data <folder>   the folder of a built server's data, where its log is; beside the program's file when not given\n"
+
+[[step]]
+run = ["check"]
+cwd = "none"
+exit = 1
+stderr = "skelpy: no program is given, and neither this folder nor one above has a sky.json: give the program first, by its .sky file or its folder\n"
+
+[[step]]
+run = ["call", "add", "3"]
+cwd = "none"
+exit = 1
+stderr = "skelpy: no program is given, and neither this folder nor one above has a sky.json: give the program first, by its .sky file or its folder\n"
+
+[[step]]
+run = ["help", "graph"]
+stdout = "usage: skelpy graph [file.sky | folder]\n\n  print the files of a program and what each one imports and uses\n"
+
+[[step]]
+run = ["help", "graf"]
+exit = 2
+stderr = "skelpy: graf is not a command. skelpy --help lists them\n"

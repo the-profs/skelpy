@@ -2,7 +2,7 @@ about = "a window of the rooms example sets what its screen keeps, opens a room,
 
 [[step]]
 serve = ["dev",".","--port","0"]
-stdout = "skelpy dev rooms.sky on http://localhost:{{port}}, this machine only\n"
+stdout = "skelpy dev rooms.sky on http://localhost:{{port}} for this machine only\n"
 
 [[step]]
 window = "anna"

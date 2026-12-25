@@ -1,0 +1,7 @@
+import paid
+use tax as rates
+
+test "a payment is added" {
+  pay(20)
+  expect paid.total == 20 + rates.tax(20)
+}

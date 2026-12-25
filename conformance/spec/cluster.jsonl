@@ -190,6 +190,12 @@
 {"file":"flows/command/due/due.sky","test":"a day before now, and one below nothing","nodes":3,"seed":1,"broken":null,"steps":20,"trace":"1ad1901713c97f1ea5e47c17"}
 {"file":"flows/command/due/due.sky","test":"a day before now, and one below nothing","nodes":3,"seed":2,"broken":null,"steps":19,"trace":"bc2bfce05fef6433215ee72e"}
 {"file":"flows/command/due/due.sky","test":"a day before now, and one below nothing","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"cb5a036f83ff23f4638fc414"}
+{"file":"flows/command/else-nothing/app.sky","test":"one refused is done, and what comes after it in its call goes on","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"e8b2304ea0013effb4532265"}
+{"file":"flows/command/else-nothing/app.sky","test":"one refused is done, and what comes after it in its call goes on","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"5736b27b75107cf3931991ae"}
+{"file":"flows/command/else-nothing/app.sky","test":"one refused is done, and what comes after it in its call goes on","nodes":2,"seed":3,"broken":null,"steps":17,"trace":"2bc1be1b01bba6d7a9ece2bb"}
+{"file":"flows/command/else-nothing/app.sky","test":"one refused is done, and what comes after it in its call goes on","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"2b018becd80c154546721772"}
+{"file":"flows/command/else-nothing/app.sky","test":"one refused is done, and what comes after it in its call goes on","nodes":3,"seed":2,"broken":null,"steps":30,"trace":"2569a53c1a2c439fdc1d451a"}
+{"file":"flows/command/else-nothing/app.sky","test":"one refused is done, and what comes after it in its call goes on","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"55b04de7cc7cb75aa623c561"}
 {"file":"flows/command/every/app.sky","test":"a job of every whose period is shorter than a second runs once for each period, each at its time","nodes":2,"seed":1,"broken":"expected runs == 8","steps":13,"trace":"d60ccb3f4320de3ca0a435ef"}
 {"file":"flows/command/every/app.sky","test":"a job of every whose period is shorter than a second runs once for each period, each at its time","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"5b0d67869a6a06ee825977bb"}
 {"file":"flows/command/every/app.sky","test":"a job of every whose period is shorter than a second runs once for each period, each at its time","nodes":2,"seed":3,"broken":"expected runs == 4","steps":10,"trace":"422525246eb77d502ee22bc9"}
@@ -262,6 +268,18 @@
 {"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":1,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":8,"trace":"509b8518065ac2b54ebb381e"}
 {"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":2,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":8,"trace":"5914e62b0b5a201c58e47e75"}
 {"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":3,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":8,"trace":"c43c79e0a5c839a08fd91a26"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"09e38109dc3833db3e24f423"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"9ec2da9c20e7240a82ce14e1"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"aa3fec6c2eb257d43d96b7b2"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"be91dd7547ab86d867945328"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":3,"seed":2,"broken":null,"steps":19,"trace":"9ff7e24d297b6cadf77b21fa"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"8b318a7091fbd93e147982f1"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"two are bought, and the one comes before the other","nodes":2,"seed":1,"broken":null,"steps":17,"trace":"cc7870603dbdc5294212d70e"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"two are bought, and the one comes before the other","nodes":2,"seed":2,"broken":null,"steps":18,"trace":"a487dc16a97c776aa2450c0e"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"two are bought, and the one comes before the other","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"d0fc9e83570705be8927cf6e"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"two are bought, and the one comes before the other","nodes":3,"seed":1,"broken":null,"steps":22,"trace":"4682e5d7e7a556128bbd22f8"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"two are bought, and the one comes before the other","nodes":3,"seed":2,"broken":null,"steps":23,"trace":"f7d17adf307776bdbb91b704"}
+{"file":"flows/command/mcp-work/shop/app.sky","test":"two are bought, and the one comes before the other","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"1e3b78670a8f7fc49f69c50b"}
 {"file":"flows/command/missing-rows/missing.sky","test":"an order that is there","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"25663067b70dad68c1dcb674"}
 {"file":"flows/command/missing-rows/missing.sky","test":"an order that is there","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"d3d634986ac89c4d12a32867"}
 {"file":"flows/command/missing-rows/missing.sky","test":"an order that is there","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"3c29c0ebfc42a58773df9f3b"}
@@ -370,6 +388,12 @@
 {"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":1,"broken":null,"steps":19,"trace":"fd3810a3ec69d82bc20ffb89"}
 {"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"3799b20ef4f8c6686b8cb44d"}
 {"file":"flows/command/move-kinds/app/app.sky","test":"a paid order is counted","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"652a34185d89b9bb082c8fc0"}
+{"file":"flows/command/move-packages/app/app.sky","test":"a price","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"450b778f16809d1691a2d44b"}
+{"file":"flows/command/move-packages/app/app.sky","test":"a price","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"7c05b292c3d3075a6b53bbc2"}
+{"file":"flows/command/move-packages/app/app.sky","test":"a price","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"08e1e613f0077da46f27fc64"}
+{"file":"flows/command/move-packages/app/app.sky","test":"a price","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"4273ad098f7823b6c0aa0799"}
+{"file":"flows/command/move-packages/app/app.sky","test":"a price","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"8a2c58e800ca5928fdd4ddff"}
+{"file":"flows/command/move-packages/app/app.sky","test":"a price","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"f50e53dbcd6baf6a8fceb8f8"}
 {"file":"flows/command/move-tags/app.sky","test":"tags","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"21bbde8f911ef1a63d4d0c77"}
 {"file":"flows/command/move-tags/app.sky","test":"tags","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"60ec5a407bb7125c26785b72"}
 {"file":"flows/command/move-tags/app.sky","test":"tags","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"2d11a3b86bcbeb9559598a5f"}

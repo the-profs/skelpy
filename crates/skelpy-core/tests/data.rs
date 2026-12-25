@@ -125,7 +125,7 @@ fn a_value_is_read_back_from_its_bytes_and_two_equal_values_are_the_same_bytes()
         }
         // Its JSON is JSON, and reads back as what was written.
         let json = json_of(&value, &mut |_| unreachable!("nobody's value is here"));
-        assert_eq!(parse_json(&json.line()).map(|read| read.line()), Some(json.line()), "{}", value.show());
+        assert_eq!(parse_json(&json.line()).expect("JSON").line(), json.line(), "{}", value.show());
         before = Some((value, bytes));
     }
     assert!(same > 20, "{same} pairs were equal");

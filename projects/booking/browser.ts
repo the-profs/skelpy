@@ -11,7 +11,7 @@ const problems: string[] = [];
 const dev = await startDev("projects/booking/booking.sky", (copy) => {
   for (const slot of [["19:00", "4"], ["21:00", "6"]]) {
     const [program, ...before] = skelpyCommand();
-    const out = spawnSync(program!, [...before, "call", "open_slot", copy, ...slot], { encoding: "utf8" });
+    const out = spawnSync(program!, [...before, "call", copy, "open_slot", ...slot], { encoding: "utf8" });
     if (out.status !== 0) throw new Error(`open_slot failed: ${out.stderr}`);
   }
 });

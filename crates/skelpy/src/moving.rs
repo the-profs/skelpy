@@ -6,21 +6,23 @@
 
 use crate::End;
 use crate::args::Parsed;
-use crate::check::entry_of;
+use crate::check::{entry_given, folder_of};
+use crate::form::Form;
 use regex::Regex;
-use skelpy_core::check::modules::tags_alone;
+use skelpy_core::check::modules::{tags_alone, works_unnamed};
 use skelpy_core::check::names::declared_name;
+use skelpy_core::errors::suggest::nearest_in_modules;
 use skelpy_core::errors::{CompileError, Span};
 use skelpy_core::package::manifest::FRONT;
 use skelpy_core::package::read::{manifest_in, read_units, resolve_program};
-use skelpy_core::package::{Failure, Tree};
+use skelpy_core::package::{Failure, Overlay, Tree};
 use skelpy_core::syntax::ast::{Alias, Item, ItemKind};
 use skelpy_core::syntax::lexer::{StrPart, Tok, TokKind, lex};
 use skelpy_core::syntax::parser::{item_kind, parse};
 use skelpy_core::syntax::view::{parse_view, view_code};
 use skelpy_core::text::own_name;
 use skelpy_runtime::disk::DiskTree;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
@@ -43,11 +45,11 @@ static SETUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*<skelpy\b").ex
 /// The kinds whose name is in the log or in a window: they keep a `was`.
 const STORED: [&str; 7] = ["shared", "effect", "record", "enum", "secret", "gate", "screen"];
 
-/// What a move did: each file it writes, by its path, the one it takes away, when nothing is left in it, and what it
+/// What a move did: each file it writes, by its path, those it takes away, when nothing is left in them, and what it
 /// says.
 pub struct Moved {
     pub files: Vec<(String, String)>,
-    pub emptied: Option<String>,
+    pub emptied: Vec<String>,
     pub said: Vec<String>,
 }
 
@@ -266,8 +268,9 @@ fn with_was(text: &str, kind: &str, old: &str) -> Out<String> {
     said("the declaration has no body where was could go")
 }
 
-// An import as the program writes it.
+// An import of a module, or a `use` of a package, as the program writes it.
 struct Import<'a> {
+    of_package: bool,
     module: &'a str,
     as_: Option<&'a str>,
     names: Option<&'a [Alias]>,
@@ -275,7 +278,8 @@ struct Import<'a> {
 }
 
 fn import_text(item: &Import<'_>) -> String {
-    let head = format!("{}import {}", if item.exported { "export " } else { "" }, item.module);
+    let exported = if item.exported { "export " } else { "" };
+    let head = format!("{exported}{} {}", if item.of_package { "use" } else { "import" }, item.module);
     match (item.names, item.as_) {
         (Some(names), _) => {
             let shown: Vec<String> = names
@@ -292,6 +296,7 @@ fn import_text(item: &Import<'_>) -> String {
 // An import that a file needs of what moved, or that what moved needs where it goes.
 #[derive(Clone, PartialEq)]
 struct Needed {
+    of_package: bool,
     module: String,
     as_: Option<String>,
     names: Option<Vec<Alias>>,
@@ -301,7 +306,7 @@ struct Needed {
 
 impl Needed {
     fn names(module: &str, names: Vec<Alias>) -> Needed {
-        Needed { module: module.to_string(), as_: None, names: Some(names), exported: false }
+        Needed { of_package: false, module: module.to_string(), as_: None, names: Some(names), exported: false }
     }
 
     // Each under its own name.
@@ -311,11 +316,13 @@ impl Needed {
     }
 
     fn whole(module: &str, as_: Option<&str>) -> Needed {
-        Needed { module: module.to_string(), as_: as_.map(str::to_string), names: None, exported: false }
+        let as_ = as_.map(str::to_string);
+        Needed { of_package: false, module: module.to_string(), as_, names: None, exported: false }
     }
 
     fn text(&self) -> String {
         import_text(&Import {
+            of_package: self.of_package,
             module: &self.module,
             as_: self.as_.as_deref(),
             names: self.names.as_deref(),
@@ -324,13 +331,18 @@ impl Needed {
     }
 }
 
+// What an item brings to its file, from a module or from a package.
+fn brought_by(item: &Item) -> Option<Import<'_>> {
+    let (of_package, module, as_, names) = match &item.kind {
+        ItemKind::Import { module, as_, names, .. } => (false, module, as_, names),
+        ItemKind::Use { package, as_, names } => (true, package, as_, names),
+        _ => return None,
+    };
+    Some(Import { of_package, module, as_: as_.as_deref(), names: names.as_deref(), exported: item.exported })
+}
+
 fn import_of(item: &Item) -> Option<Import<'_>> {
-    match &item.kind {
-        ItemKind::Import { module, as_, names, .. } => {
-            Some(Import { module, as_: as_.as_deref(), names: names.as_deref(), exported: item.exported })
-        }
-        _ => None,
-    }
+    brought_by(item).filter(|one| !one.of_package)
 }
 
 // The range of an import statement in its text, from `export` or `import` to its last token.
@@ -378,7 +390,8 @@ fn add_imports(text: &str, file: &str, needed: &[Needed]) -> Out<String> {
     let mut adds: Vec<Needed> = Vec::new();
     for one in needed {
         let same = |other: &Needed| {
-            other.module == one.module && other.names.is_some() == one.names.is_some() && other.exported == one.exported
+            (other.of_package, &other.module, other.exported) == (one.of_package, &one.module, one.exported)
+                && other.names.is_some() == one.names.is_some()
         };
         match (&one.names, adds.iter_mut().find(|other| same(other))) {
             (Some(names), Some(add)) => {
@@ -391,9 +404,9 @@ fn add_imports(text: &str, file: &str, needed: &[Needed]) -> Out<String> {
         }
     }
     for item in &items {
-        let Some(import) = import_of(item) else { continue };
+        let Some(import) = brought_by(item) else { continue };
         let Some(at) = adds.iter().position(|add| {
-            add.module == import.module
+            (add.of_package, add.module.as_str()) == (import.of_package, import.module)
                 && add.exported == import.exported
                 && add.names.is_some() == import.names.is_some()
                 && (add.names.is_some() || add.as_.as_deref() == import.as_)
@@ -416,8 +429,7 @@ fn add_imports(text: &str, file: &str, needed: &[Needed]) -> Out<String> {
     // The names that joined an import may have written it again on fewer lines.
     let items = items_of(text, file)?;
     let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
-    let heads: Vec<&Item> =
-        items.iter().filter(|item| matches!(item.kind, ItemKind::Import { .. } | ItemKind::Use { .. })).collect();
+    let heads: Vec<&Item> = items.iter().filter(|item| item.kind.brings()).collect();
     let indent = if is_view(file) { "  " } else { "" };
     let adds: Vec<String> = adds.iter().map(|add| format!("{indent}{}", add.text())).collect();
     if heads.is_empty() && is_view(file) {
@@ -468,42 +480,36 @@ fn qualified_uses(text: &str, file: &str, alias: &str, names: &[String]) -> Out<
     Ok(out)
 }
 
-/// The program's files as they would be, over the folder as it is.
-struct Overlay<'a> {
-    tree: &'a dyn Tree,
-    files: &'a HashMap<String, String>,
-}
-
-impl Tree for Overlay<'_> {
-    fn read(&self, path: &str) -> Result<Option<String>, String> {
-        match self.files.get(path) {
-            Some(text) => Ok(Some(text.clone())),
-            None => self.tree.read(path),
-        }
-    }
-
-    fn list(&self, dir: &str) -> Vec<String> {
-        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
-        let mut names: BTreeSet<String> = self.tree.list(dir).into_iter().collect();
-        for path in self.files.keys() {
-            if let Some(rest) = path.strip_prefix(&prefix) {
-                names.insert(rest.split('/').next().unwrap_or(rest).to_string());
+// A file as part of a module that it imported: it has the module's names by themselves, and no import of it.
+fn as_part_of(text: &str, file: &str, module: &str) -> Out<String> {
+    let places = Places::new(text);
+    let toks = tokens(text, file)?;
+    let mut edits: Vec<Edit> = Vec::new();
+    for imp in &items_of(text, file)? {
+        let Some(import) = import_of(imp).filter(|one| one.module == module) else { continue };
+        let range = import_range(text, &toks, imp, module)?;
+        let alias = import.as_.unwrap_or_else(|| own_name(module));
+        for (i, tok) in toks.iter().enumerate() {
+            let (at, Some(word)) = (places.of(tok), is_id(tok)) else { continue };
+            if (range.0..range.1).contains(&at) || (i > 0 && is_sym(toks.get(i - 1), ".")) {
+                continue;
+            }
+            match import.names {
+                None if word == alias && is_sym(toks.get(i + 1), ".") => {
+                    edits.push(Edit { from: at, to: at + alias.len() + 1, text: String::new() });
+                }
+                None => {}
+                Some(listed) => {
+                    if let Some(one) = listed.iter().find(|one| one.as_ == word && one.name != word) {
+                        edits.push(Edit { from: at, to: at + word.len(), text: one.name.clone() });
+                    }
+                }
             }
         }
-        names.into_iter().collect()
+        let (from, to) = line_of(text, range, false);
+        edits.push(Edit { from, to, text: String::new() });
     }
-
-    // An asset a view names, a stylesheet or an image, is read as bytes, and is there as it is.
-    fn bytes(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
-        match self.files.get(path) {
-            Some(text) => Ok(Some(text.as_bytes().to_vec())),
-            None => self.tree.bytes(path),
-        }
-    }
-
-    fn at(&self, relative: &str) -> Option<Box<dyn Tree>> {
-        self.tree.at(relative)
-    }
+    Ok(tidy(&apply(text, &edits)))
 }
 
 // The texts of the program's files, as a move rewrites them: in the order they were read, each once.
@@ -523,6 +529,11 @@ impl Texts {
     }
 }
 
+// Whether a declaration moves by its name: not a test, nor a job, whose name is not one a file says.
+fn moves_by_name(kind: &ItemKind) -> bool {
+    declared_name(kind).is_some() && !matches!(kind, ItemKind::Test(_) | ItemKind::Every(_))
+}
+
 // The interfaces among the items of a file whose pures a text calls on a value, `x.area()`, which needs an interface as
 // its name does, and does not write it.
 fn called<'a>(toks: &[Tok], items: impl IntoIterator<Item = &'a Item>) -> Vec<&'a str> {
@@ -537,30 +548,15 @@ fn called<'a>(toks: &[Tok], items: impl IntoIterator<Item = &'a Item>) -> Vec<&'
     items.into_iter().filter_map(of).collect()
 }
 
-/// `from` is one declaration or several of one module, `orders.place,orders.Order`; `to` is the module they go to,
-/// `billing`, or, for one declaration, its name there, `billing.place`, which keeps the name.
+/// `from` is one declaration or several of one module, `orders.place,orders.Order`, or a module, `orders`, which is all
+/// that its file and its test file hold; `to` is the module they go to, `billing`, or, for one declaration, its name
+/// there, `billing.place`, which keeps the name.
 ///
 /// # Errors
 /// A move that would not keep the program whole, said; or a failure of the disk.
 #[allow(clippy::too_many_lines, reason = "the move as the first build makes it, step by step")]
-pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> Out<Moved> {
+fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> Out<Moved> {
     let Some(source) = tree.read(entry).map_err(MoveError::Failed)? else { return said(format!("no file {entry}")) };
-    let parts: Vec<(String, String)> = from.split(',').map(|one| split(one.trim())).collect();
-    let old_module = parts[0].0.clone();
-    if parts.iter().any(|(module, _)| *module != old_module) {
-        return said("what moves together is in one module");
-    }
-    let names: Vec<String> = parts.iter().map(|(_, name)| name.clone()).collect();
-    let (to_module, to_name) = split(to);
-    let now_module = if names.len() == 1 && to_name == names[0] { to_module } else { to.to_string() };
-    if !MODULE.is_match(&now_module) {
-        return said(format!(
-            "{to} is not a module: a module is named by its path, in lower case, as billing or billing.invoices"
-        ));
-    }
-    if old_module == now_module {
-        return said(format!("{from} is in {} already", file_of(&old_module, entry)));
-    }
     let (read, reading) = read_units(&source, tree, entry, true);
     if let Err(Failure::Mistake(err)) = &read {
         return said(shown(err, entry));
@@ -571,6 +567,40 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
             texts.set(file, text.clone());
         }
     }
+    // A module moves whole when it is named and is no declaration of the one it is in.
+    let declares = |file: &str, name: &str| -> Out<bool> {
+        let items = texts.get(file).map(|text| items_of(text, file)).transpose()?.unwrap_or_default();
+        Ok(items.iter().any(|one| moves_by_name(&one.kind) && declared_name(&one.kind) == Some(name)))
+    };
+    let (of, last) = split(from);
+    let whole = texts.get(&file_of(from, entry)).filter(|_| MODULE.is_match(from) && file_of(from, entry) != entry);
+    let whole = if declares(&file_of(&of, entry), &last)? { None } else { whole };
+    let (old_module, names) = if let Some(text) = whole {
+        let items = items_of(text, &file_of(from, entry))?;
+        let all = items.iter().filter(|one| moves_by_name(&one.kind)).filter_map(|one| declared_name(&one.kind));
+        (from.to_string(), all.map(str::to_string).collect::<Vec<String>>())
+    } else {
+        let parts: Vec<(String, String)> = from.split(',').map(|one| split(one.trim())).collect();
+        if parts.iter().any(|(module, _)| *module != parts[0].0) {
+            return said("what moves together is in one module");
+        }
+        (parts[0].0.clone(), parts.iter().map(|(_, name)| name.clone()).collect())
+    };
+    let whole = whole.is_some();
+    if names.is_empty() {
+        return said(format!("{} declares nothing", file_of(&old_module, entry)));
+    }
+    let what = if whole { from.to_string() } else { names.join(", ") };
+    let (to_module, to_name) = split(to);
+    let now_module = if !whole && names.len() == 1 && to_name == names[0] { to_module } else { to.to_string() };
+    if !MODULE.is_match(&now_module) {
+        return said(format!(
+            "{to} is not a module: a module is named by its path, in lower case, as billing or billing.invoices"
+        ));
+    }
+    if old_module == now_module {
+        return said(format!("{from} is in {} already", file_of(&old_module, entry)));
+    }
     let old_file = file_of(&old_module, entry);
     let new_file = file_of(&now_module, entry);
     let Some(old_text) = texts.get(&old_file).map(str::to_string) else {
@@ -579,15 +609,28 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
     let old_items = items_of(&old_text, &old_file)?;
     let mut items: Vec<&Item> = Vec::new();
     for name in &names {
-        let found = old_items.iter().find(|one| {
-            !matches!(one.kind, ItemKind::Import { .. } | ItemKind::Use { .. } | ItemKind::Test(_) | ItemKind::Every(_))
-                && declared_name(&one.kind) == Some(name.as_str())
-        });
-        let Some(found) = found else { return said(format!("{old_file} has no declaration {name}")) };
+        let found =
+            old_items.iter().find(|one| moves_by_name(&one.kind) && declared_name(&one.kind) == Some(name.as_str()));
+        let Some(found) = found else {
+            let mut all: Vec<String> = Vec::new();
+            for (file, text) in
+                texts.0.iter().filter(|(file, _)| file.ends_with(".sky") && !file.ends_with(".test.sky"))
+            {
+                let of = if file == entry { String::new() } else { file[..file.len() - 3].replace('/', ".") };
+                let items = items_of(text, file)?;
+                let names =
+                    items.iter().filter(|one| moves_by_name(&one.kind)).filter_map(|one| declared_name(&one.kind));
+                all.extend(names.map(|name| format!("{of}{name}")));
+            }
+            let near = nearest_in_modules(
+                from.split(',').nth(items.len()).unwrap_or(name).trim(),
+                all.iter().map(String::as_str),
+            );
+            let near = near.map(|near| format!("; did you mean {near}?")).unwrap_or_default();
+            return said(format!("{old_file} has no declaration {name}{near}"));
+        };
         items.push(found);
     }
-    let mut moved: Vec<&Item> = items.clone();
-    moved.extend(old_items.iter().filter(|one| matches!(&one.kind, ItemKind::Migrate(m) if names.contains(&m.record))));
     let canon = |name: &str| if old_module.is_empty() { name.to_string() } else { format!("{old_module}.{name}") };
     // The name of the package, when what is moved is of one: a program holds its names under it.
     let manifest = manifest_in(tree).ok().flatten().filter(|manifest| entry == FRONT && manifest.main.is_none());
@@ -604,8 +647,38 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
         tags.get(word).map(|of| (*of).to_string())
     };
 
+    // What no one names moves with what it is about: a step of a record, and an invariant, a job, a test, or how a kind
+    // has an interface when it names what moves and nothing that stays.
+    let old_lines: Vec<&str> = old_text.split('\n').collect();
+    let mut moved: Vec<&Item> = items.clone();
+    for one in &old_items {
+        let comes = match &one.kind {
+            kind if kind.brings() || moves_by_name(kind) => false,
+            _ if whole => true,
+            ItemKind::Migrate(migrate) => names.contains(&migrate.record),
+            ItemKind::Invariant(_) | ItemKind::Every(_) | ItemKind::Implement(_) | ItemKind::Test(_) => {
+                let (first, last) = item_lines(&old_lines, &old_items, one)?;
+                let toks = tokens(&old_lines[first..=last].join("\n"), &old_file)?;
+                let words: BTreeSet<&str> = (0..toks.len())
+                    .filter(|i| !(*i > 0 && is_sym(toks.get(i - 1), ".")))
+                    .filter_map(|i| is_id(&toks[i]))
+                    .collect();
+                let stays = |other: &Item| {
+                    moves_by_name(&other.kind)
+                        && declared_name(&other.kind)
+                            .is_some_and(|name| words.contains(name) && named_by(name).is_none())
+                };
+                words.iter().any(|word| named_by(word).is_some()) && !old_items.iter().any(stays)
+            }
+            _ => false,
+        };
+        if comes {
+            moved.push(one);
+        }
+    }
+
     // The text that moves, with `was` where its name is stored, and `export` where another file will name it.
-    let lines: Vec<&str> = old_text.split('\n').collect();
+    let lines = old_lines;
     let ranges: Vec<(usize, usize)> =
         moved.iter().map(|one| item_lines(&lines, &old_items, one)).collect::<Out<_>>()?;
     let mut carried: Vec<String> = Vec::new();
@@ -625,12 +698,26 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
         .map(|(_, line)| *line)
         .collect();
     let mut rest = tidy(&keep.join("\n"));
+    // A file that everything leaves takes its tests with it, and what is written above its first declaration.
+    let goes = |one: &Item| one.kind.brings() && !one.exported || moved.iter().any(|item| std::ptr::eq(*item, one));
+    let all_goes = !old_module.is_empty() && old_items.iter().all(goes);
+    let mut heading = String::new();
+    if all_goes {
+        let taken: Vec<(usize, usize)> =
+            old_items.iter().map(|one| item_lines(&lines, &old_items, one)).collect::<Out<_>>()?;
+        let above =
+            lines.iter().enumerate().filter(|(i, _)| !taken.iter().any(|(first, last)| i >= first && i <= last));
+        heading = tidy(&above.map(|(_, line)| *line).collect::<Vec<_>>().join("\n")).trim_end().to_string();
+        rest = String::new();
+    }
 
     // Which files name them, and how: through an import of their names, or through their module.
     let new_alias = own_name(&now_module).to_string();
     let mut changed = Texts::default();
     let mut said_lines: Vec<String> = Vec::new();
     let mut needed_by: Vec<String> = Vec::new();
+    // The files that no longer import the module that is left, since nothing they name is there.
+    let mut left_by: VecDeque<String> = VecDeque::new();
     // A view names the program's own file by its name, as it imports any module.
     let entry_name = entry.strip_suffix(".sky").unwrap_or(entry).replace('/', ".");
     let module_of = |file: &str, module: &str| {
@@ -664,6 +751,9 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
                 let again =
                     if left.is_empty() { String::new() } else { import_text(&Import { names: Some(&left), ..import }) };
                 edits.push(Edit { from: range.0, to: range.1, text: again });
+                if left.is_empty() {
+                    left_by.push_back(file.clone());
+                }
                 for name in taken.iter().filter_map(|n| named_by(&n.name)) {
                     if !needed_by.contains(&name) {
                         needed_by.push(name);
@@ -704,7 +794,8 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
                     adds.push(Needed::plain(&written(file, &now_module), &by_method));
                     needed_by.extend(by_method.into_iter().map(str::to_string));
                 }
-                if uses == 0 {
+                // An import that names nothing is for what the module does by itself, which goes with the rest of it.
+                if uses == 0 && !(all_goes && others == 0) {
                     continue;
                 }
                 let imported = file_items.iter().filter_map(import_of).any(|one| {
@@ -718,6 +809,7 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
                 if others == 0 {
                     let range = line_of(text, import_range(text, &toks, imp, import.module)?, false);
                     edits.push(Edit { from: range.0, to: range.1, text: String::new() });
+                    left_by.push_back(file.clone());
                 }
             }
         }
@@ -749,9 +841,19 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
     };
     let test_text = texts.get(&test_file).map(str::to_string);
     let test_uses = match &test_text {
-        Some(text) => uses_of(text)?,
-        None => Vec::new(),
+        Some(text) if !all_goes || now_module.is_empty() => uses_of(text)?,
+        _ => Vec::new(),
     };
+    if let Some(test_text) = test_text.as_ref().filter(|_| all_goes && !now_module.is_empty()) {
+        let new_test = format!("{}.test.sky", now_module.replace('.', "/"));
+        if tree.read(&new_test).map_err(MoveError::Failed)?.is_some() {
+            return said(format!(
+                "{test_file} would go to {new_test}, which is there: put the tests of one in the other"
+            ));
+        }
+        changed.set(&new_test, as_part_of(test_text, &test_file, &now_module)?);
+        changed.set(&test_file, String::new());
+    }
     if (!still_used.is_empty() || !test_uses.is_empty()) && now_module.is_empty() {
         let all: Vec<String> = still_used.iter().chain(&test_uses).cloned().collect();
         return said(format!("{old_file} still names {}, and a module does not import {entry}", all.join(", ")));
@@ -798,11 +900,7 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
     let mut brought: Vec<Needed> = Vec::new();
     let own: Vec<&Item> = old_items
         .iter()
-        .filter(|one| {
-            !moved.iter().any(|m| std::ptr::eq(*m, *one))
-                && declared_name(&one.kind).is_some()
-                && !matches!(one.kind, ItemKind::Test(_) | ItemKind::Every(_))
-        })
+        .filter(|one| !moved.iter().any(|m| std::ptr::eq(*m, *one)) && moves_by_name(&one.kind))
         .collect();
     let mut from_old: Vec<String> =
         own.iter().map(|one| name_of(one)).filter(|name| words.contains(name.as_str())).collect();
@@ -840,7 +938,7 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
         if !still_used.is_empty() {
             let together: Vec<String> = names.iter().chain(&from_old).map(|name| canon(name)).collect();
             return said(format!(
-                "what moves names {} of {old_file}, which still names {}, and two files do not import each other; move {} too: skelpy move {} {to}",
+                "what moves names {} of {old_file}, which still names {}, and two files do not import each other; move {} too, in one command: {}",
                 from_old.join(", "),
                 still_used.join(", "),
                 them(&from_old),
@@ -865,6 +963,18 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
         let given = texts.get(&file).map(|text| items_of(text, &file)).transpose()?.unwrap_or_default();
         Ok(given.into_iter().filter(|one| one.exported).collect())
     };
+    // What works in a module though no one names it is of the program by an import: one that only the file that goes
+    // has comes too.
+    let only_here = |module: &str| -> Out<bool> {
+        let file = file_of(module, entry);
+        let items = texts.get(&file).map(|text| items_of(text, &file)).transpose()?.unwrap_or_default();
+        let mut found = all_goes && items.iter().any(|one| works_unnamed(&one.kind));
+        let others = texts.0.iter().filter(|(file, _)| file.ends_with(".sky") || is_view(file));
+        for (file, text) in others.filter(|(file, _)| *file != old_file && *file != test_file) {
+            found = found && !items_of(text, file)?.iter().filter_map(import_of).any(|one| one.module == module);
+        }
+        Ok(found)
+    };
     for imp in old_items.iter().filter_map(import_of) {
         // What the file imported of the module the declarations go to is that module's own.
         if imp.module == now_module {
@@ -878,29 +988,41 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
             if !taken.is_empty() {
                 brought.push(Needed::names(imp.module, taken));
             }
-        } else if !by_method.is_empty() || qualified.contains(imp.as_.unwrap_or_else(|| own_name(imp.module))) {
+        } else if !by_method.is_empty()
+            || qualified.contains(imp.as_.unwrap_or_else(|| own_name(imp.module)))
+            || only_here(imp.module)?
+        {
             brought.push(Needed::whole(imp.module, imp.as_));
         }
     }
-    for one in &old_items {
-        if let ItemKind::Use { package, names: listed, as_ } = &one.kind {
-            let alias = as_.as_deref().unwrap_or_else(|| own_name(package));
-            let by_name = listed.as_ref().is_some_and(|listed| listed.iter().any(|n| words.contains(n.as_.as_str())));
-            if by_name || qualified.contains(alias) {
-                said_lines.push(format!("{new_file}: write the use of {package} it needs, as {old_file} has it"));
+    for one in old_items.iter().filter_map(brought_by).filter(|one| one.of_package) {
+        let needed = match one.names {
+            Some(listed) => {
+                let taken: Vec<Alias> = listed.iter().filter(|n| words.contains(n.as_.as_str())).cloned().collect();
+                (!taken.is_empty()).then(|| Needed::names(one.module, taken))
             }
-        }
+            None => qualified
+                .contains(one.as_.unwrap_or_else(|| own_name(one.module)))
+                .then(|| Needed::whole(one.module, one.as_)),
+        };
+        brought.extend(needed.map(|needed| Needed { of_package: true, ..needed }));
     }
 
+    // In the order the file they leave has them.
+    let mut in_order: Vec<usize> = (0..carried.len()).collect();
+    in_order.sort_by_key(|at| ranges[*at].0);
+    let heading = Some(heading.as_str()).filter(|heading| !heading.is_empty());
+    let carried = heading.into_iter().chain(in_order.iter().map(|at| carried[*at].as_str()));
+    let carried = carried.collect::<Vec<_>>().join("\n\n");
     let there = match texts.get(&new_file) {
         Some(text) => Some(text.to_string()),
         None => tree.read(&new_file).map_err(MoveError::Failed)?,
     };
     let new_text = match there {
-        None => add_imports(&format!("{}\n", carried.join("\n\n")), &new_file, &brought)?,
+        None => add_imports(&format!("{carried}\n"), &new_file, &brought)?,
         Some(there) => {
             let mut there_text = there.clone();
-            let mut carried_text = carried.join("\n\n");
+            let mut carried_text = carried;
             // The file they go to may import the module they leave whole, `import seats`: what it named through it,
             // `seats.give_back`, is now its own and named bare, and what the moved text names of the file it left is
             // named through that import, `seats.seats`, and not imported again by name, where it would hide the
@@ -965,44 +1087,77 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
     let stored: Vec<String> =
         items.iter().filter(|one| STORED.contains(&item_kind(&one.kind))).map(|one| held(&name_of(one))).collect();
     let was = if stored.is_empty() { String::new() } else { format!(", with was {}", stored.join(", ")) };
-    said_lines.insert(0, format!("{} moved to {new_file}{was}", names.join(", ")));
+    said_lines.insert(0, format!("{what} moved to {new_file}{was}"));
 
     // The program as it would be, compiled with its tests; imports the move added and nothing uses are taken away.
     let mut all: HashMap<String, String> = texts.0.iter().cloned().collect();
     for (file, text) in &changed.0 {
         all.insert(file.clone(), text.clone());
     }
+    let mut is_brought = false;
     for round in 0.. {
         let memory = Overlay { tree, files: &all };
         let entry_text = all.get(entry).cloned().unwrap_or_default();
         let err = match resolve_program(&entry_text, &memory, entry, true).0 {
             Ok(_) => {
-                // A module that no file imports is not part of the program, and what moved there would be lost.
+                // A module that no file imports is not part of the program, and what moved there would be lost: the
+                // program imports what does something though no file names it, an effect that a window calls.
                 let units = read_units(&entry_text, &memory, entry, false).0;
-                if !units.is_ok_and(|units| units.iter().any(|unit| unit.path == now_module)) {
+                if !units.as_ref().is_ok_and(|units| units.iter().any(|unit| unit.path == now_module)) {
+                    if !is_brought && items.iter().any(|one| works_unnamed(&one.kind)) {
+                        is_brought = true;
+                        let text = add_imports(&entry_text, entry, &[Needed::whole(&now_module, None)])?;
+                        all.insert(entry.to_string(), text.clone());
+                        changed.set(entry, text);
+                        said_lines.push(format!("{entry}: imports {now_module}, which no file names"));
+                        continue;
+                    }
                     return said(format!(
-                        "no file would import {now_module}, so {} would leave the program; nothing was written",
-                        names.join(", ")
+                        "no file would import {now_module}, so {what} would leave the program; nothing was written"
                     ));
                 }
-                break;
+                // What works in the file they leave, though no one names it, is still part of the program: a file that
+                // imported it for what moved goes on to.
+                let left = items_of(&rest, &old_file)?;
+                if old_module.is_empty()
+                    || all_goes
+                    || units.is_ok_and(|units| units.iter().any(|unit| unit.path == old_module))
+                {
+                    break;
+                }
+                left_by.make_contiguous().sort_by_key(|file| is_view(file));
+                let importer = left_by.pop_front().filter(|_| left.iter().any(|one| works_unnamed(&one.kind)));
+                let Some(file) = importer else {
+                    if changed.get(&old_file).is_some_and(|text| !text.trim().is_empty()) {
+                        changed.set(&old_file, left_alone(tree, &all, entry, &old_module)?);
+                    }
+                    said_lines.push(format!("{old_file}: no file imports it any more"));
+                    break;
+                };
+                let text = all.get(&file).cloned().unwrap_or_default();
+                let text = add_imports(&text, &file, &[Needed::whole(&old_module, None)])?;
+                all.insert(file.clone(), text.clone());
+                changed.set(&file, text);
+                continue;
             }
             Err(Failure::Said(why)) => return Err(MoveError::Failed(why)),
             Err(Failure::Mistake(err)) => err,
         };
-        let errors: Vec<CompileError> = if err.all.is_empty() { vec![err] } else { err.all.clone() };
-        let unused: Vec<&CompileError> =
-            errors.iter().filter(|one| one.reason.starts_with("nothing in this file uses ")).collect();
+        let errors = err.into_each();
+        let unused: Vec<&CompileError> = errors.iter().filter(|one| is_unused(one)).collect();
         if round > 3 || unused.is_empty() || unused.len() != errors.len() {
             // What was wrong before the move is no mistake of the move.
             let (errors, when) = match resolve_program(&source, tree, entry, true).0 {
                 Err(Failure::Mistake(before)) => (
-                    if before.all.is_empty() { vec![before] } else { before.all.clone() },
+                    before.into_each(),
                     "the program does not compile as it is, and is mended before anything in it moves",
                 ),
                 _ => (errors, "after the move the program would not compile, so nothing was written"),
             };
-            let lines: Vec<String> = errors.iter().map(|one| shown(one, entry)).collect();
+            // An import that the move left with nothing to bring is none of what is wrong.
+            let wrong: Vec<&CompileError> = errors.iter().filter(|one| !is_unused(one)).collect();
+            let wrong = if wrong.is_empty() { errors.iter().collect() } else { wrong };
+            let lines: Vec<String> = wrong.iter().map(|one| shown(one, entry)).collect();
             return said(format!("{when}:\n{}", lines.join("\n")));
         }
         for one in unused {
@@ -1018,25 +1173,57 @@ pub fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> O
         said_lines.push(format!("sky.json: {old_file} is internal there, and {new_file} is not: write it there"));
     }
     // A file with nothing left in it goes, unless it is the program's own.
-    let emptied = (old_file != entry && changed.get(&old_file).is_some_and(|text| text.trim().is_empty())).then(|| {
-        changed.0.retain(|(file, _)| *file != old_file);
-        said_lines.push(format!("{old_file}: nothing is left in it, so it is taken away"));
-        old_file.clone()
-    });
+    let mut emptied = Vec::new();
+    for file in [&old_file, &test_file] {
+        if file != entry && changed.get(file).is_some_and(|text| text.trim().is_empty()) {
+            changed.0.retain(|(one, _)| one != file);
+            said_lines.push(if file == &test_file {
+                format!("{file}: its tests are in {}.test.sky now", now_module.replace('.', "/"))
+            } else {
+                format!("{file}: nothing is left in it, so it is taken away")
+            });
+            emptied.push(file.clone());
+        }
+    }
     Ok(Moved { files: changed.0, emptied, said: said_lines })
 }
 
-// An import the compiler says nothing uses, or the names of it that nothing uses, taken away.
+fn is_unused(err: &CompileError) -> bool {
+    err.reason.starts_with("nothing in this file uses ")
+}
+
+// What is left of a module that no file imports any more, without what it imports and no longer uses. Nothing checks
+// it as it is: it is checked as if the program's file imported it.
+fn left_alone(tree: &dyn Tree, files: &HashMap<String, String>, entry: &str, module: &str) -> Out<String> {
+    let file = file_of(module, entry);
+    let mut files = files.clone();
+    let source = add_imports(files.get(entry).map_or("", String::as_str), entry, &[Needed::whole(module, None)])?;
+    files.insert(entry.to_string(), source.clone());
+    loop {
+        let text = files.get(&file).cloned().unwrap_or_default();
+        let Err(Failure::Mistake(err)) = resolve_program(&source, &Overlay { tree, files: &files }, entry, true).0
+        else {
+            return Ok(text);
+        };
+        let of_it = err.each().iter().find(|one| is_unused(one) && one.span.file() == Some(file.as_str()));
+        let without = of_it.map_or(Ok(text.clone()), |one| drop_unused(&text, &file, one))?;
+        if without == text {
+            return Ok(text);
+        }
+        files.insert(file.clone(), without);
+    }
+}
+
+// An import or a `use` the compiler says nothing uses, or the names of it that nothing uses, taken away.
 fn drop_unused(text: &str, file: &str, error: &CompileError) -> Out<String> {
     let items = items_of(text, file)?;
-    let Some(imp) = items.iter().find(|one| {
-        matches!(one.kind, ItemKind::Import { .. })
-            && one.span.line == error.span.line
-            && one.span.col == error.span.col
-    }) else {
+    let Some(imp) = items
+        .iter()
+        .find(|one| one.kind.brings() && one.span.line == error.span.line && one.span.col == error.span.col)
+    else {
         return Ok(text.to_string());
     };
-    let Some(import) = import_of(imp) else { return Ok(text.to_string()) };
+    let Some(import) = brought_by(imp) else { return Ok(text.to_string()) };
     let toks = tokens(text, file)?;
     let range = import_range(text, &toks, imp, import.module)?;
     // A module that does something by itself is still imported, without its names.
@@ -1058,32 +1245,63 @@ fn drop_unused(text: &str, file: &str, error: &CompileError) -> Out<String> {
     Ok(BLANK_RUNS.replace_all(&apply(text, &[Edit { from, to, text: again }]), "\n\n").into_owned())
 }
 
+// The files of a folder as the compiler reads them: a move works by the places it says.
+struct AsRead(DiskTree);
+
+impl Tree for AsRead {
+    fn read(&self, path: &str) -> Result<Option<String>, String> {
+        Ok(self.0.read(path)?.map(|raw| Form::read(&raw).0))
+    }
+
+    fn list(&self, dir: &str) -> Vec<String> {
+        self.0.list(dir)
+    }
+
+    fn bytes(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        self.0.bytes(path)
+    }
+
+    fn at(&self, relative: &str) -> Option<Box<dyn Tree>> {
+        self.0.at(relative)
+    }
+}
+
+/// The move made in the folder of a program's file: each file written, in the form it had, those with nothing left in
+/// them taken away, and what it did, said.
+///
+/// # Errors
+/// A move that would not keep the program whole, said, with nothing written; or a failure of the disk.
+pub fn move_in(file: &str, from: &str, to: &str) -> Out<Moved> {
+    let dir = folder_of(file);
+    let entry = Path::new(file).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let tree = AsRead(DiskTree::new(&dir));
+    let done = move_declaration(&tree, &entry, from, to)?;
+    let form = |path: &str| tree.0.read(path).ok().flatten().map(|raw| Form::read(&raw).1);
+    // A new file is written as the program's own is.
+    let new = form(&entry).unwrap_or_default().beside();
+    let failed = |full: &Path, why: &std::io::Error| MoveError::Failed(format!("{}: {why}", full.display()));
+    for (path, text) in &done.files {
+        let full = path.split('/').fold(dir.clone(), |at, part| at.join(part));
+        full.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&full, form(path).unwrap_or(new).write(text)))
+            .map_err(|why| failed(&full, &why))?;
+    }
+    for path in &done.emptied {
+        let full = dir.join(path);
+        std::fs::remove_file(&full).map_err(|why| failed(&full, &why))?;
+    }
+    Ok(done)
+}
+
 /// Runs `skelpy move`.
 pub fn run(args: &Parsed) -> End {
-    let file = match entry_of(&args.pos[2]) {
+    let file = match entry_given(args) {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
     };
-    let at = Path::new(&file);
-    let dir = at.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let entry = at.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let tree = DiskTree::new(dir);
-    match move_declaration(&tree, &entry, &args.pos[0], &args.pos[1]) {
+    match move_in(&file, &args.pos[0], &args.pos[1]) {
         Ok(done) => {
-            for (path, text) in &done.files {
-                let full = path.split('/').fold(dir.to_path_buf(), |at, part| at.join(part));
-                let made =
-                    full.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&full, text));
-                if let Err(why) = made {
-                    return End::Failed(format!("{}: {why}", full.display()));
-                }
-            }
-            if let Some(path) = &done.emptied {
-                let full = dir.join(path);
-                if let Err(why) = std::fs::remove_file(&full) {
-                    return End::Failed(format!("{}: {why}", full.display()));
-                }
-            }
             for line in &done.said {
                 println!("{line}");
             }

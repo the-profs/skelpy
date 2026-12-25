@@ -1,0 +1,15 @@
+export enum Size { Small, Big }
+
+export record Order {
+  id: Id
+  total: Int
+  size: Size
+}
+
+export shared orders: List[Order] = []
+
+export effect place(total: Int) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total, size: if total > 50 { Big } else { Small } }
+}

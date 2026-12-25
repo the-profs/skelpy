@@ -2,7 +2,7 @@
 
 use crate::End;
 use crate::args::Parsed;
-use crate::check::{entry_of, lines_of};
+use crate::check::{entry_given, lines_of};
 use skelpy_core::errors::render::{COMMAND, render_errors};
 use skelpy_core::package::Failure;
 use skelpy_core::package::read::read_units;
@@ -14,7 +14,7 @@ use std::path::Path;
 
 /// Runs `skelpy graph`.
 pub fn run(args: &Parsed) -> End {
-    let file = match entry_of(&args.pos[0]) {
+    let file = match entry_given(args) {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
     };

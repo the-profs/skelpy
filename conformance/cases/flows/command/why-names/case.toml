@@ -1,24 +1,24 @@
 about = "why finds a name as a file of the program writes it, m for b.m when one module has it, asks which is meant when more than one has it, and reads a key of a map and a field of a record"
 
 [[step]]
-run = ["call","up","a.sky"]
+run = ["call","a.sky","up"]
 stdout = "ok\n"
 stderr = "skelpy: a.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["call","b.up","a.sky"]
+run = ["call","a.sky","b.up"]
 stdout = "ok\n"
 
 [[step]]
-run = ["call","b.more","a.sky"]
+run = ["call","a.sky","b.more"]
 stdout = "ok\n"
 
 [[step]]
-run = ["call","b.price","a.sky","milk","2"]
+run = ["call","a.sky","b.price","milk","2"]
 stdout = "ok\n"
 
 [[step]]
-run = ["call","b.dearer","a.sky"]
+run = ["call","a.sky","b.dearer"]
 stdout = "ok\n"
 
 [[step]]

@@ -11,7 +11,7 @@ use crate::log::lost;
 use crate::log::old::read_old;
 use skelpy_core::check::given::Said;
 use skelpy_core::check::program::Program;
-use skelpy_core::check::schema::{RecordHeader, schema_problems};
+use skelpy_core::check::schema::{RecordHeader, logged_records, schema_problems};
 use skelpy_core::check::types::is_kind;
 use skelpy_core::check::value_kind::{argument_error, kind_error, said_error};
 use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
@@ -405,7 +405,7 @@ impl World {
     // each person's value marked as the program says it is, as a write marks it.
     fn migrate(&mut self, value: Value, of: &Written) -> Value {
         // With no step to run, no row to hold to its record, and no value of a person's, it is as the log has it.
-        if self.c.migrates.is_empty() && self.unsaid_rows.is_empty() && !self.c.personal {
+        if self.c.migrates.is_empty() && self.rows_said.is_none() && !self.c.personal {
             return value;
         }
         self.migrated(&value, of).unwrap_or(value)
@@ -420,7 +420,8 @@ impl World {
         let Value::Rec(row) = value else { return moved };
         let Some((name, ver)) = row.ty().clone() else { return moved };
         let now = self.prog.version.get(&*name).copied().unwrap_or(1);
-        let mut version = if ver > 0 { ver } else { of.schema.get(&*name).copied().unwrap_or(now) };
+        let written = if ver > 0 { ver } else { of.schema.get(&*name).copied().unwrap_or(now) };
+        let mut version = written;
         let steps = version < now;
         while version < now
             && let Some(at) = self
@@ -448,7 +449,7 @@ impl World {
             moved = sealed(moved.as_ref().unwrap_or(value), &mark, Some(of.time)).or(moved);
         }
         if version == now
-            && self.unsaid_rows.contains(&*name)
+            && self.rows_said.as_ref().is_some_and(|said| said.get(&*name).is_none_or(|said| written > *said))
             && let Some(why) = kind_error(&self.prog, moved.as_ref().unwrap_or(value), &SType::named(&name))
         {
             self.unmigrated.get_or_insert_with(|| {
@@ -687,6 +688,19 @@ fn lost_by_program(prog: &Program, written: &[String], pending: &Jobs, outbox: &
         }
     }
     lost
+}
+
+// What waits in a log: each effect that runs later, by its name, with what it is given.
+fn what_waits<'l>(pending: &'l Jobs, outbox: &'l Outbox) -> impl Iterator<Item = (&'l str, &'l [Value])> {
+    let jobs = pending.iter().map(|(_, job)| (job.name.as_str(), job.args.as_slice()));
+    let messages = outbox.iter().flat_map(|(_, job)| {
+        [(&job.name, &job.args), (&job.else_name, &job.else_args), (&job.then_name, &job.then_args)]
+    });
+    jobs.chain(messages.map(|(name, args)| (name.as_str(), args.as_slice())))
+}
+
+fn is_row_of(row: &Rec, record: &str) -> bool {
+    row.ty().as_ref().is_some_and(|(name, _)| **name == *record)
 }
 
 // The messages a checkpoint says were sent and taken; those of one of a format before 6, which did not say when, as of
@@ -972,32 +986,19 @@ impl World {
             written.extend(start.shared.iter().filter(lost).map(|(name, _)| name.to_string()));
         }
         // A log whose header does not say a record's fields, as one written before they were kept, has its rows of it held
-        // to the record as they are read; and so does one that holds rows at a version after the header's, whose fields
-        // it does not say, as a build before format 6 left it.
-        let versions = events
-            .iter()
-            .flat_map(|event| event.schema.iter().map(|(name, version)| (name.as_str(), *version)))
-            .chain(start.iter().flat_map(|start| start.schema.iter().map(|(name, version)| (name, *version))));
-        let mut latest: HashMap<&str, i64> = HashMap::new();
-        for (name, version) in versions {
-            let held = latest.entry(name).or_insert(version);
-            *held = (*held).max(version);
-        }
+        // to the record as they are read; and so is a row at a version after the header's, whose fields it does not say,
+        // as a build before format 6 left it.
         let header = header_of(&prog, root);
-        self.unsaid_rows = prog
-            .records
-            .keys()
-            .filter(|name| {
-                let said = header.iter().find(|record| record.name == **name).filter(|record| record.fields.is_some());
-                said.is_none_or(|record| latest.get(*name).is_some_and(|version| *version > record.version))
-            })
-            .map(str::to_string)
-            .collect();
+        let said = header.iter().filter(|record| record.fields.is_some());
+        let said: HashMap<String, i64> = said.map(|record| (record.name.clone(), record.version)).collect();
+        self.rows_said = Some(said).filter(|said| {
+            !self.c.migrates.is_empty() || logged_records(&prog).into_iter().any(|name| !said.contains_key(name))
+        });
         self.read_from(&root_of(root), start, events);
-        self.unsaid_rows.clear();
+        self.rows_said = None;
         // Everything the program would lose, said at once. A row that could not be brought to its record is said after
         // the records that need a step.
-        let mut lost = schema_problems(&prog, &header);
+        let mut lost = schema_problems(&prog, &self.held_in(header), "the log");
         let unmigrated = self.unmigrated.take().filter(|_| lost.is_empty());
         lost.extend(lost_by_program(&prog, &written, &self.st.pending, &self.st.outbox));
         lost.extend(unmigrated);
@@ -1009,6 +1010,28 @@ impl World {
 }
 
 impl World {
+    // The records of a log's header that it holds rows of, for what the program reads of it: those in the names that
+    // were written and in what the effects that wait take, and one the program no longer has when a value is of it. A
+    // record that only a pure makes, or a view shows, is in no log, whatever its fields become.
+    fn held_in(&self, mut header: Vec<RecordHeader>) -> Vec<RecordHeader> {
+        let prog = &self.prog;
+        let written = || (0..self.c.shared.len()).filter(|at| self.st.written[*at]);
+        let waits = || what_waits(&self.st.pending, &self.st.outbox);
+        let kinds = written().filter_map(|at| prog.kept.get(&*self.c.shared[at]));
+        let taken =
+            waits().filter_map(|(name, _)| prog.effect(name)).flat_map(|of| of.params.iter().map(|one| &one.ty));
+        let reached: HashSet<&str> = prog.reached(kinds.chain(taken)).into_iter().collect();
+        let is_held = |name: &str| {
+            let is_of = |value: &Value| value.any(&|one| matches!(one, Value::Rec(row) if is_row_of(row, name)));
+            written().any(|at| is_of(&self.st.shared[at])) || waits().any(|(_, args)| args.iter().any(is_of))
+        };
+        header.retain(|record| {
+            let name = record.name.as_str();
+            if prog.records.contains(name) { reached.contains(name) } else { is_held(name) }
+        });
+        header
+    }
+
     // Each value the log wrote under a name whose kind the program changed, that is not of the kind it says now. A name
     // whose kind is the one the root says the log was written with is not looked at.
     fn unlike_kinds(&self, held: Option<&Value>) -> Vec<String> {

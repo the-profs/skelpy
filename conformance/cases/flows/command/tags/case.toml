@@ -34,48 +34,48 @@ exit = 1
 stderr = "error: a personal value needs a personal field\n  --> leaks.sky:12:37\n   |\n12 |   if payment is ByCard(card) { last <- card.number }\n   |                                     ^\n   = see: skelpy explain personal-leak\n"
 
 [[step]]
-run = ["call", "sizes", "tags.sky", '{"Node": [{"Node": ["Leaf", 1, "Leaf"]}, 2, "Leaf"]}']
+run = ["call", "tags.sky", "sizes", '{"Node": [{"Node": ["Leaf", 1, "Leaf"]}, 2, "Leaf"]}']
 stdout = "ok\n[1, 2]\n"
 stderr = "skelpy: tags.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["call", "sizes", "tags.sky", "Leaf"]
+run = ["call", "tags.sky", "sizes", "Leaf"]
 stdout = "ok\n[]\n"
 
 [[step]]
-run = ["call", "sizes", "tags.sky", "Node"]
+run = ["call", "tags.sky", "sizes", "Node"]
 exit = 2
-stderr = "skelpy: tree is Tree: Node holds 3 values, and is written {\"Node\": [..., ..., ...]}. usage: skelpy call sizes tags.sky <tree: Tree>\n"
+stderr = "skelpy: tree is Tree: Node holds 3 values, and is written {\"Node\": [..., ..., ...]}. usage: skelpy call tags.sky sizes <tree: Tree>\n"
 
 [[step]]
-run = ["call", "sizes", "tags.sky", '{"Node": ["Leaf", 1]}']
+run = ["call", "tags.sky", "sizes", '{"Node": ["Leaf", 1]}']
 exit = 2
-stderr = "skelpy: tree is Node, which holds 3 values, and is written {\"Node\": [..., ..., ...]}. usage: skelpy call sizes tags.sky <tree: Tree>\n"
+stderr = "skelpy: tree is Node, which holds 3 values, and is written {\"Node\": [..., ..., ...]}. usage: skelpy call tags.sky sizes <tree: Tree>\n"
 
 [[step]]
-run = ["call", "draw", "tags.sky", '{"Rect": [1, 2.5]}']
+run = ["call", "tags.sky", "draw", '{"Rect": [1, 2.5]}']
 stdout = "ok\n1\n"
 
 [[step]]
-run = ["call", "draw", "tags.sky", '{"Rect": [1, 2.5]}']
+run = ["call", "tags.sky", "draw", '{"Rect": [1, 2.5]}']
 stdout = "ok\n2\n"
 
 [[step]]
-run = ["call", "draw", "tags.sky", "Dot"]
+run = ["call", "tags.sky", "draw", "Dot"]
 stdout = "ok\n1\n"
 
 [[step]]
-run = ["call", "draw", "tags.sky", '{"Circle": "wide"}']
+run = ["call", "tags.sky", "draw", '{"Circle": "wide"}']
 exit = 2
-stderr = "skelpy: Circle of shape is \"wide\", where Float is asked for. usage: skelpy call draw tags.sky <shape: Shape>\n"
+stderr = "skelpy: Circle of shape is \"wide\", where Float is asked for. usage: skelpy call tags.sky draw <shape: Shape>\n"
 
 [[step]]
-run = ["call", "draw", "tags.sky", '{"Dot": 1}']
+run = ["call", "tags.sky", "draw", '{"Dot": 1}']
 exit = 2
-stderr = "skelpy: shape is Dot, which holds nothing, and is written \"Dot\". usage: skelpy call draw tags.sky <shape: Shape>\n"
+stderr = "skelpy: shape is Dot, which holds nothing, and is written \"Dot\". usage: skelpy call tags.sky draw <shape: Shape>\n"
 
 [[step]]
-run = ["call", "place", "tags.sky", "800", '{"Voucher": ["spring", {"amount": "10.00", "currency": "EUR"}]}']
+run = ["call", "tags.sky", "place", "800", '{"Voucher": ["spring", {"amount": "10.00", "currency": "EUR"}]}']
 stdout = "ok\n{{id:order}}\n"
 
 [[step]]
@@ -84,7 +84,7 @@ stdout = "#1 {{time}} draw, called by the operator: drawn[Rect(1, 2.5)] nothing 
 
 [[step]]
 log = "tags.sky.log"
-stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"personal number: Text\"], hash: \"\", name: \"Card\", version: 1}, {fields: [\"id: Id\", \"total: Money[eur]\", \"paid: Payment\"], hash: \"\", name: \"Order\", version: 1}], k: \"skelpy-log\", kinds: {drawn: \"c55d82147540298c8cbafe761415ea5a\", orders: \"d26d6b970c7a22251fd5c1302723969e\"}, next: 1, node: none, salt: \"{{id}}\", sealed: false, seq: 0, time: 1700000000000}\n#1 {args: [.Rect(float(1), float(2.5))], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"draw\", next: 1, reads: [{name: \"drawn\", seq: 0}], result: 1, schedule: [], schema: {Card: 1, Order: 1}, seq: 1, time: {{int}}, writes: {drawn: {after: [some(1)], before: [none], from: map(), k: \"entries\", keys: [.Rect(float(1), float(2.5))]}}}\n#2 {args: [.Rect(float(1), float(2.5))], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"draw\", next: 1, reads: [{name: \"drawn\", seq: 1}], result: 2, schedule: [], schema: {Card: 1, Order: 1}, seq: 2, time: {{int}}, writes: {drawn: {after: [some(2)], before: [some(1)], k: \"entries\", keys: [.Rect(float(1), float(2.5))]}}}\n#3 {args: [.Dot], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"draw\", next: 1, reads: [{name: \"drawn\", seq: 2}], result: 1, schedule: [], schema: {Card: 1, Order: 1}, seq: 3, time: {{int}}, writes: {drawn: {after: [some(1)], before: [none], k: \"entries\", keys: [.Dot]}}}\n#4 {args: [money(800, \"EUR\"), .Voucher(\"spring\", money(1000, \"EUR\"))], caller: #01000000000000000000000000000000, declassify: none, gate: \"\", name: \"place\", next: 2, reads: [], result: #{{id:order}}, schedule: [], schema: {Card: 1, Order: 1}, seq: 4, time: {{int}}, writes: {orders: {from: [], k: \"rows\", rows: [{after: Order@1{id: #{{id:order}}, paid: .Voucher(\"spring\", money(1000, \"EUR\")), total: money(800, \"EUR\")}, before: none, id: #{{id:order}}}]}}}\n"
+stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"personal number: Text\"], hash: \"\", name: \"Card\", version: 1}, {fields: [\"id: Id\", \"total: Money[eur]\", \"paid: Payment\"], hash: \"\", name: \"Order\", version: 1}], k: \"skelpy-log\", kinds: {drawn: \"c55d82147540298c8cbafe761415ea5a\", orders: \"d26d6b970c7a22251fd5c1302723969e\"}, next: 1, node: none, salt: \"{{id}}\", sealed: false, seq: 0, time: 1700000000000}\n#1 {args: [.Rect(float(1), float(2.5))], caller: #01000000000000000000000000000000, name: \"draw\", next: 1, reads: [{name: \"drawn\", seq: 0}], result: 1, seq: 1, time: {{int}}, writes: {drawn: {after: [some(1)], before: [none], from: map(), k: \"entries\", keys: [.Rect(float(1), float(2.5))]}}}\n#2 {args: [.Rect(float(1), float(2.5))], caller: #01000000000000000000000000000000, name: \"draw\", next: 1, reads: [{name: \"drawn\", seq: 1}], result: 2, seq: 2, time: {{int}}, writes: {drawn: {after: [some(2)], before: [some(1)], k: \"entries\", keys: [.Rect(float(1), float(2.5))]}}}\n#3 {args: [.Dot], caller: #01000000000000000000000000000000, name: \"draw\", next: 1, reads: [{name: \"drawn\", seq: 2}], result: 1, seq: 3, time: {{int}}, writes: {drawn: {after: [some(1)], before: [none], k: \"entries\", keys: [.Dot]}}}\n#4 {args: [money(800, \"EUR\"), .Voucher(\"spring\", money(1000, \"EUR\"))], caller: #01000000000000000000000000000000, name: \"place\", next: 2, result: #{{id:order}}, seq: 4, time: {{int}}, writes: {orders: {from: [], k: \"rows\", rows: [{after: Order@1{id: #{{id:order}}, paid: .Voucher(\"spring\", money(1000, \"EUR\")), total: money(800, \"EUR\")}, before: none, id: #{{id:order}}}]}}}\n"
 
 [[step]]
 run = ["map", "tags.sky"]

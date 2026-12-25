@@ -135,6 +135,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     ("unused-import", r"^nothing in this file uses ", None),
     ("private", r" is private to ", None),
+    ("missing-file", r" is not in the program's folder$", None),
     ("import-cycle", r"^the modules import each other|^this file is .+, and has its names without an import$", None),
     ("module-state", r"only its effects write it|is written only by its own effects", None),
     (

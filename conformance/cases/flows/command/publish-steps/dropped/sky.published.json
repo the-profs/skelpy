@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "version": "2.0.0",
+  "exports": [
+    {
+      "kind": "enum",
+      "name": "Tier",
+      "signature": "enum Tier { Plain, Gold }"
+    },
+    {
+      "kind": "record",
+      "name": "Card",
+      "signature": "record Card { id: Id, holder: Id, points: Int, tier: Tier, note: Text }"
+    },
+    {
+      "kind": "pure",
+      "name": "tier_of",
+      "signature": "pure tier_of(points: Int) -> Tier"
+    }
+  ],
+  "records": [
+    {
+      "name": "loyalty.Card",
+      "version": 2,
+      "steps": "3:72ff95312a2bc044",
+      "fields": [
+        "id: Id",
+        "holder: Id",
+        "points: Int",
+        "tier: loyalty.Tier",
+        "note: Text"
+      ]
+    }
+  ]
+}

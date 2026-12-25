@@ -47,11 +47,6 @@ pub fn is_language(tag: &str) -> bool {
 /// The most files a package holds.
 pub const FILES_MAX: usize = 64;
 
-/// A value as JavaScript's `JSON.stringify` writes it in a mistake, `undefined` for one that is not there.
-fn shown(value: Option<&Json>) -> String {
-    value.map_or_else(|| "undefined".into(), Json::line)
-}
-
 fn field<'a>(object: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
     object.iter().find(|(one, _)| one == key).map(|(_, value)| value)
 }
@@ -61,12 +56,13 @@ fn field<'a>(object: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
 pub fn package_name_error(name: Option<&Json>) -> Option<String> {
     let text = match name {
         Some(Json::Text(text)) if text.encode_utf16().count() <= 64 && package_name(text) => text,
-        _ => {
+        Some(other) => {
             return Some(format!(
                 "{} is not a package name: lower-case letters, digits and _ in segments joined by dots, as in shop.price",
-                shown(name)
+                other.line()
             ));
         }
+        None => return Some("it has no name".into()),
     };
     let first = text.split('.').next().unwrap_or(text);
     is_device(first).then(|| format!("{text} is not a package name: {first} is a device on Windows"))
@@ -75,9 +71,9 @@ pub fn package_name_error(name: Option<&Json>) -> Option<String> {
 /// What is wrong with the name of a file of a package, when something is: a `.sky` or a `.skyview` file beside its
 /// manifest, or its one `.css` file. It is not a path, and not a name that Windows keeps for a device.
 #[must_use]
-pub fn package_file_error(name: Option<&Json>, ends: &[&str]) -> Option<String> {
+pub fn package_file_error(name: &Json, ends: &[&str]) -> Option<String> {
     let text = match name {
-        Some(Json::Text(text))
+        Json::Text(text)
             if !text.is_empty()
                 && text.encode_utf16().count() <= 128
                 && !text.contains('/')
@@ -91,7 +87,7 @@ pub fn package_file_error(name: Option<&Json>, ends: &[&str]) -> Option<String> 
         _ => {
             return Some(format!(
                 "{} is not a file of a package: a name that ends in {} and is not a path",
-                shown(name),
+                name.line(),
                 ends.join(" or ")
             ));
         }
@@ -158,8 +154,10 @@ pub fn check_manifest(value: &Json, app: bool) -> Result<Manifest, String> {
     let Json::Object(m) = value else { return bad("it is not an object".into()) };
     // A program is named by its folder, which may be any name. A package is named so that it can be used.
     if app {
-        if !matches!(field(m, "name"), Some(Json::Text(_))) {
-            return bad("name is not text".into());
+        match field(m, "name") {
+            Some(Json::Text(_)) => {}
+            Some(_) => return bad("name is not text".into()),
+            None => return bad("it has no name".into()),
         }
     } else {
         if let Some(wrong) = package_name_error(field(m, "name")) {
@@ -173,7 +171,8 @@ pub fn check_manifest(value: &Json, app: bool) -> Result<Manifest, String> {
     }
     let version = match field(m, "version") {
         Some(Json::Text(version)) if is_version(version) => version.clone(),
-        other => return bad(format!("version {} is not major.minor.patch", shown(other))),
+        Some(other) => return bad(format!("version {} is not major.minor.patch", other.line())),
+        None => return bad("it has no version, such as \"version\": \"0.1.0\"".into()),
     };
     let mut require = Vec::new();
     if let Some(given) = field(m, "require") {
@@ -203,8 +202,10 @@ pub fn check_manifest(value: &Json, app: bool) -> Result<Manifest, String> {
                     require.push((dependency.clone(), Require::Version(version.clone())));
                 }
                 other => {
+                    // A package beside the program is required by its folder.
+                    let folder = if app { ", nor { \"path\": \"../folder\" }" } else { "" };
                     return bad(format!(
-                        "{dependency} is required at {}, which is not major.minor.patch",
+                        "{dependency} is required at {}, which is not major.minor.patch{folder}",
                         other.line()
                     ));
                 }
@@ -220,7 +221,7 @@ pub fn check_manifest(value: &Json, app: bool) -> Result<Manifest, String> {
         let mut seen: Vec<String> = Vec::new();
         let mut names = Vec::new();
         for file in list {
-            if let Some(wrong) = package_file_error(Some(file), &CODE) {
+            if let Some(wrong) = package_file_error(file, &CODE) {
                 return bad(wrong);
             }
             let Json::Text(name) = file else { unreachable!() };
@@ -235,7 +236,7 @@ pub fn check_manifest(value: &Json, app: bool) -> Result<Manifest, String> {
     }
     let mut style = None;
     if let Some(given) = field(m, "style") {
-        if let Some(wrong) = package_file_error(Some(given), &[".css"]) {
+        if let Some(wrong) = package_file_error(given, &[".css"]) {
             return bad(wrong);
         }
         let Json::Text(name) = given else { unreachable!() };
@@ -249,7 +250,7 @@ pub fn check_manifest(value: &Json, app: bool) -> Result<Manifest, String> {
         };
         let mut names = Vec::new();
         for file in list {
-            if let Some(wrong) = package_file_error(Some(file), &[".sky"]) {
+            if let Some(wrong) = package_file_error(file, &[".sky"]) {
                 return bad(wrong);
             }
             let Json::Text(name) = file else { unreachable!() };

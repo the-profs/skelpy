@@ -90,7 +90,7 @@ impl Confirmations {
         }
         let payload = unbase64_url(body)
             .and_then(|bytes| String::from_utf8(bytes).ok())
-            .and_then(|text| parse_json(&text))
+            .and_then(|text| parse_json(&text).ok())
             .ok_or(Refused::Forged)?;
         let Json::Object(fields) = payload else { return Err(Refused::Forged) };
         let text = |key: &str| {

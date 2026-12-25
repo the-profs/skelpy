@@ -19,8 +19,10 @@ mod build;
 mod check;
 mod confirm;
 mod dev;
+mod documentation;
 mod explain;
 mod fix;
+mod form;
 mod graph;
 mod map;
 mod mcp;
@@ -33,6 +35,7 @@ mod place;
 mod processing;
 mod promise;
 mod reaches;
+mod reader;
 mod security;
 mod site;
 mod status;
@@ -107,7 +110,10 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
         eprintln!("{}", usage(&version()));
         return End::Code(2);
     };
-    if matches!(name, "--help" | "-h" | "help") {
+    // `skelpy help test` is `skelpy test --help`.
+    let asks = matches!(name, "--help" | "-h" | "help");
+    let name = if asks { argv.get(1).map_or("", String::as_str) } else { name };
+    if name.is_empty() && asks {
         println!("{}", usage(&version()));
         return End::Code(0);
     }
@@ -124,18 +130,17 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
     // Help is asked for before `--`; after it every word is an argument.
     let rest = &argv[1..];
     let before = rest.iter().position(|word| word == "--").map_or(rest, |at| &rest[..at]);
-    if before.iter().any(|word| word == "--help" || word == "-h") {
+    if asks || before.iter().any(|word| word == "--help" || word == "-h") {
         println!("{}", usage_of("skelpy", found));
         return End::Code(0);
     }
-    let mut parsed = match parse_args("skelpy", found, rest) {
+    let parsed = match parse_args("skelpy", found, rest) {
         Ok(parsed) => parsed,
         Err(usage) => return End::Usage(usage),
     };
-    // A command of the operator is of a program and its log, wherever its words name them.
+    // A command of the operator is of a program and its log.
     if site::OPERATED.contains(&name) {
-        let given = parsed.pos.remove(found.program_at().expect("a command of a program"));
-        return match Site::of(&given, parsed.value("--data")) {
+        return match Site::of(&parsed) {
             Ok(site) => site::run(name, &site, &parsed),
             Err(end) => end,
         };

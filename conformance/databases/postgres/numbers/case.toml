@@ -8,30 +8,30 @@ stdout = "app.sky: ok (0 screens, 6 effects)\nshop: 5 statements, 10 mistakes\n"
 stderr = "app.sky:32:3: shop: a Text is read from text, and id is integer; read it as cast(id as text)\napp.sky:32:3: shop: rate is numeric, which a Float holds only nearly; read it as a Decimal, or as cast(rate as double precision)\napp.sky:32:3: shop: a numeric may hold a fraction; read it as a whole number, cast(price as bigint)\napp.sky:32:3: shop: level is double precision, which is not exact; read it as a Float\napp.sky:32:3: shop: a u8 is read from an integer, and near is real\napp.sky:32:3: shop: big is bigint, which a Float holds only nearly; read it as a Decimal, or as cast(big as double precision)\napp.sky:32:3: shop: wide may be NULL, and is not an Option of Wrong; make the field an Option, or the column not null\napp.sky:36:3: shop: $1: a Decimal is given where double precision is asked for\napp.sky:36:3: shop: $2: a Float is given where numeric is asked for\napp.sky:36:3: shop: $3: a whole number is given where real is asked for\n"
 
 [[step]]
-run = ["call", "reading", "app.sky", "1"]
+run = ["call", "app.sky", "reading", "1"]
 env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
 stdout = "ok\nsome({ big: 9007199254740993, id: 1, level: 0.30000000000000004, near: 0.10000000149011612, price: 12.5, rate: 0.12345678901234567890123456789012345678, small: 200, wide: some(340282366920938463463374607431768211455) })\n"
 stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["call", "reading", "app.sky", "2"]
+run = ["call", "app.sky", "reading", "2"]
 env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
 exit = 1
 stderr = "reading: shop: rate of row 1 of a query of shop is \"NaN\", where Decimal is asked for (line 24)\nunavailable\n"
 
 [[step]]
-run = ["call", "reading", "app.sky", "3"]
+run = ["call", "app.sky", "reading", "3"]
 env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
 exit = 1
 stderr = "reading: shop: level of row 1 of a query of shop is Infinity, which is not finite, where Float is asked for (line 24)\nunavailable\n"
 
 [[step]]
-run = ["call", "reading", "app.sky", "4"]
+run = ["call", "app.sky", "reading", "4"]
 env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
 exit = 1
 stderr = "reading: shop: small of row 1 of a query of shop is the number 300, which u8 does not hold, where u8 is asked for (line 24)\nunavailable\n"
 
 [[step]]
-run = ["call", "found", "app.sky", "0.12345678901234567890123456789012345678", "0.30000000000000004", "9007199254740993", "340282366920938463463374607431768211455"]
+run = ["call", "app.sky", "found", "0.12345678901234567890123456789012345678", "0.30000000000000004", "9007199254740993", "340282366920938463463374607431768211455"]
 env = { SKELPY_TEST_POSTGRES = "postgres://postgres:skelpy@127.0.0.1:5432/postgres" }
 stdout = "ok\n[{ big: 9007199254740993, id: 1, level: 0.30000000000000004, near: 0.10000000149011612, price: 12.5, rate: 0.12345678901234567890123456789012345678, small: 200, wide: some(340282366920938463463374607431768211455) }]\n"

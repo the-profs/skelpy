@@ -579,9 +579,7 @@ impl World {
         }
         if let Some(key) = &after.key {
             let key = self.eval(key, frame, mode, caller)?;
-            let (Some(key), Some(undo)) = (crossing_text(&key), &after.undo) else {
-                return Err(Thrown::halt("unavailable"));
-            };
+            let Some(key) = crossing_text(&key) else { return Err(Thrown::halt("unavailable")) };
             // The key is scoped to the effect it calls, so one value may name two intentions.
             op.push(("key", Value::text(format!("{name}|{key}"))));
             op.push(("hash", Value::text(self.hash_args(&hashed))));
@@ -592,10 +590,14 @@ impl World {
                 op.push(("thenArgs", Value::List(args.into())));
             }
             op.push(("from", Value::text(self.origin.as_str())));
-            let given = self.eval_all(&undo.args, frame, mode, caller)?;
-            let args = self.filed(&undo.name, given, at);
-            op.push(("undo", Value::text(&*undo.name)));
-            op.push(("undoArgs", Value::List(args.into())));
+            if let Some(undo) = &after.undo {
+                let given = self.eval_all(&undo.args, frame, mode, caller)?;
+                let args = self.filed(&undo.name, given, at);
+                op.push(("undo", Value::text(&*undo.name)));
+                op.push(("undoArgs", Value::List(args.into())));
+            } else {
+                op.push(("settles", Value::Bool(true)));
+            }
         }
         self.turn.schedule.push(record(op));
         Ok(())

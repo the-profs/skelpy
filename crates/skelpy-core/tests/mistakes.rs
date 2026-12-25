@@ -8,7 +8,7 @@ use skelpy_core::syntax::view::parse_view;
 
 fn told(read: Result<Vec<Item>>) -> Vec<String> {
     let Err(err) = read else { return Vec::new() };
-    let all = if err.all.is_empty() { vec![err] } else { err.all };
+    let all = err.into_each();
     all.iter().map(|err| format!("{}:{} {}", err.span.line, err.span.col, err.reason)).collect()
 }
 

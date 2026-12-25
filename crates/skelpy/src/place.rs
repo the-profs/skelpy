@@ -3,13 +3,13 @@
 
 use crate::End;
 use crate::args::Parsed;
-use crate::check::{compiled, entry_of};
+use crate::check::{compiled, entry_given};
 use skelpy_core::check::place::{place_text, plan};
 use skelpy_runtime::cluster::{group_domain, node_of, parse_nodes};
 
 /// Runs `skelpy place`.
 pub fn run(args: &Parsed) -> End {
-    let file = match entry_of(&args.pos[0]) {
+    let file = match entry_given(args) {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
     };

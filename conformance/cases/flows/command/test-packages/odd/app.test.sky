@@ -1,0 +1,9 @@
+use tax
+
+effect more() {
+  allow anyone
+}
+
+test "a tax" {
+  expect tax.tax(5) == 1
+}

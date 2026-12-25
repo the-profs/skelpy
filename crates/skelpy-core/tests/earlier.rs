@@ -173,6 +173,7 @@ fn a_checkpoint_of_before_is_read_as_one_of_now() {
         key: "hold|t:1".into(),
         else_name: "hold".into(),
         else_args: args(2),
+        settles: false,
         at: 5,
         hash: String::new(),
         kind: String::new(),

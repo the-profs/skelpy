@@ -5,7 +5,7 @@
 
 use crate::End;
 use crate::args::Parsed;
-use crate::check::{compiled, entry_of};
+use crate::check::{compiled, entry_given};
 use crate::map::{EffectMap, Entry, ProgramMap, kept_text, members_text, one_of, program_map};
 use crate::reaches::{field_owner, people_in, tied_readers};
 use skelpy_core::check::given::Said;
@@ -441,7 +441,7 @@ pub fn surface_text(surface: &Surface) -> String {
 
 /// Runs `skelpy surface`.
 pub fn run(args: &Parsed) -> End {
-    let file = match entry_of(&args.pos[0]) {
+    let file = match entry_given(args) {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
     };
@@ -449,7 +449,7 @@ pub fn run(args: &Parsed) -> End {
         Ok(prog) => prog,
         Err(end) => return end,
     };
-    let one = args.pos.get(1).map(String::as_str);
+    let one = args.pos.first().map(String::as_str);
     let surfaces = match surfaces_of(&prog, one) {
         Ok(surfaces) => surfaces,
         Err(why) => return End::Failed(why),

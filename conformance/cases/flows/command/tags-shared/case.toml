@@ -23,12 +23,12 @@ exit = 1
 stderr = "error: Circle is a record here, and the tag of Shape is Shape.Circle\n --> records.sky:4:38\n  |\n4 | pure pa(x: Shape) -> Int { match x { Circle(c) -> c.r, Dot -> 2 } }\n  |                                      ^^^^^^\n  = help: write Shape.Circle\n  = see: skelpy explain name-taken\n\nerror: Circle is a record here, and the tag of Shape is Shape.Circle\n --> records.sky:5:22\n  |\n5 | pure pb() -> Shape { Circle(Circle { r: 2 }) }\n  |                      ^^^^^^\n  = help: write Shape.Circle\n  = see: skelpy explain name-taken\n\nerror: Circle is a record here, and the tag of Shape is Shape.Circle\n --> records.sky:6:31\n  |\n6 | pure pc(x: Shape) -> Bool { x is Circle(_) }\n  |                               ^^\n  = help: write Shape.Circle\n  = see: skelpy explain name-taken\n\nerror: Circle is a record here, and the tag of Shape is Shape.Circle\n --> records.sky:8:34\n  |\n8 | pure pe(x: Shape) -> Bool { x == Circle }\n  |                                  ^^^^^^\n  = help: write Shape.Circle\n  = see: skelpy explain name-taken\n\n4 errors\n"
 
 [[step]]
-run = ["call", "shop.add", "one/app.sky", "Open"]
+run = ["call", "one/app.sky", "shop.add", "Open"]
 stdout = "ok\n"
 stderr = "skelpy: one/app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["call", "shop.add", "one/app.sky", "{\"Paid\": 3}"]
+run = ["call", "one/app.sky", "shop.add", '{"Paid": 3}']
 stdout = "ok\n"
 
 [[step]]
@@ -36,16 +36,16 @@ run = ["copy", "one/app.sky", "two/app.sky.log"]
 stdout = "copied {{int}} bytes, 2 events, to two/app.sky.log\n"
 
 [[step]]
-run = ["call", "shop.shut", "two/app.sky", "Shut", "Ada"]
+run = ["call", "two/app.sky", "shop.shut", "Shut", "Ada"]
 stdout = "ok\n"
 stderr = "this program says other records or kinds than the one before it: the log as that one left it, up to event 2, is kept in two/app.sky.log/before, which restore puts back for it\n"
 
 [[step]]
-run = ["call", "shop.add", "two/app.sky", "{\"Paid\": 4}"]
+run = ["call", "two/app.sky", "shop.add", '{"Paid": 4}']
 stdout = "ok\n"
 
 [[step]]
-run = ["call", "shop.paid", "two/app.sky"]
+run = ["call", "two/app.sky", "shop.paid"]
 stdout = "ok\n2\n"
 
 [[step]]
@@ -58,7 +58,7 @@ exit = 1
 stderr = "error: the log would read shop.Open as kinds.Open, and shop.Open is a tag of shop.Door now\n --> apart/kinds.sky:1:24\n  |\n1 | export enum Status was shop.Status { Open, Paid(Int) }\n  |                        ^^^^\n  = help: keep the enums that share a tag in one module, as the log writes a tag by its module\n"
 
 [[step]]
-run = ["call", "add", "round/before.sky"]
+run = ["call", "round/before.sky", "add"]
 stdout = "ok\n"
 stderr = "skelpy: round/before.sky.log is new: this call is the first the program has\n"
 
@@ -67,12 +67,12 @@ run = ["copy", "round/before.sky", "round/after.sky.log"]
 stdout = "copied {{int}} bytes, 1 event, to round/after.sky.log\n"
 
 [[step]]
-run = ["call", "add", "round/after.sky"]
+run = ["call", "round/after.sky", "add"]
 stdout = "ok\n"
 stderr = "this program says other records or kinds than the one before it: the log as that one left it, up to event 1, is kept in round/after.sky.log/before, which restore puts back for it\n"
 
 [[step]]
-run = ["call", "is_circle", "round/after.sky"]
+run = ["call", "round/after.sky", "is_circle"]
 stdout = "ok\ntrue\n"
 
 [[step]]

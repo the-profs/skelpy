@@ -6,9 +6,10 @@
 //! that says a program is there. The command reads its own end when it starts, and serves what it finds.
 
 use crate::End;
-use crate::args::{COMMANDS, Command, Flag, Kind, Parsed, Usage, command, parse_args, usage_of};
-use crate::check::{self, entry_of, lines_of};
+use crate::args::{COMMANDS, Command, Flag, Kind, Parsed, Usage, command, listed, parse_args, usage_of};
+use crate::check::{self, entry_given, lines_of};
 use crate::dev::{Started, launch, port_of};
+use crate::reader::Reader;
 use crate::site::{self, OPERATED, Site, log_in};
 use skelpy_core::errors::render::{COMMAND, render_errors};
 use skelpy_core::errors::suggest::nearest;
@@ -250,7 +251,7 @@ fn written(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// Runs `skelpy build`.
 #[allow(clippy::too_many_lines, reason = "the build as the first build makes it, step by step")]
 pub fn run(args: &Parsed) -> End {
-    let file = match entry_of(&args.pos[0]) {
+    let file = match entry_given(args) {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
     };
@@ -388,6 +389,7 @@ const DATA: Flag = Flag {
 // What `check` is of a built server, whose program was checked when it was built: its log is what is left to check.
 const CHECK: Command<'static> = Command {
     name: "check",
+    program: false,
     args: "",
     min: 0,
     max: 0,
@@ -401,6 +403,7 @@ pub fn run_carried(program: Carried, bin: &str, words: &[String]) -> End {
     let Some(name) = words.first().filter(|word| !word.starts_with("--")) else {
         let command = Command {
             name: "",
+            program: false,
             args: "",
             min: 0,
             max: 0,
@@ -411,7 +414,7 @@ pub fn run_carried(program: Carried, bin: &str, words: &[String]) -> End {
     };
     if name == CHECK.name {
         return asked_of(program, (bin, &CHECK), &words[1..], |program, args| {
-            check::of_log(&carried_site(program, bin, args)?.0, args.has("--json"))
+            check::of_log(&carried_site(program, bin, args)?.0, Reader::of(args))
         });
     }
     let Some(found) = OPERATED.iter().find(|one| *one == name).and_then(|name| command(name)) else {
@@ -420,9 +423,8 @@ pub fn run_carried(program: Carried, bin: &str, words: &[String]) -> End {
         eprintln!("skelpy: {name} is not a command. {near}{bin} --help lists them");
         return End::Code(2);
     };
-    let args = found.args_of_its_program();
     let flags: Vec<Flag> = found.flags.iter().map(|flag| if flag.name == DATA.name { DATA } else { *flag }).collect();
-    let command = Command { args: &args, min: found.min - 1, max: found.max - 1, flags: &flags, ..*found };
+    let command = Command { program: false, flags: &flags, ..*found };
     asked_of(program, (bin, &command), &words[1..], |program, args| {
         Ok(site::run(found.name, &carried_site(program, bin, args)?.0, args))
     })
@@ -457,11 +459,10 @@ fn asked_of(
 fn operated_text(bin: &str) -> String {
     let mut lines = vec!["  It runs the operator's commands too, on its log:".to_string(), String::new()];
     let commands = COMMANDS.iter().filter(|one| OPERATED.contains(&one.name));
-    let listed: Vec<(String, &str)> = std::iter::once((CHECK.name.to_string(), CHECK.help))
-        .chain(commands.map(|one| (format!("{} {}", one.name, one.args_of_its_program()), one.help)))
+    let named: Vec<(String, &str)> = std::iter::once((CHECK.name.to_string(), CHECK.help))
+        .chain(commands.map(|one| (format!("{} {}", one.name, one.args).trim_end().to_string(), one.help)))
         .collect();
-    let width = listed.iter().map(|(written, _)| written.chars().count()).max().unwrap_or(0);
-    lines.extend(listed.iter().map(|(written, help)| format!("  {written:<width$}   {help}")));
+    lines.extend(listed(named.iter().map(|(written, help)| (written.as_str(), *help))));
     lines.extend([String::new(), format!("{bin} <command> --help says more of one command.")]);
     lines.join("\n")
 }

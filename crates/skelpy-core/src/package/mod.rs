@@ -8,6 +8,7 @@ pub mod manifest;
 pub mod read;
 
 use crate::errors::CompileError;
+use std::collections::{BTreeSet, HashMap};
 
 /// The largest file of code a program or a package holds.
 pub const FILE_BYTES: u64 = 1 << 20;
@@ -94,5 +95,46 @@ impl Tree for MapTree {
 
     fn at(&self, _relative: &str) -> Option<Box<dyn Tree>> {
         None
+    }
+}
+
+/// The files of a program as they would be, over the folder as it is: what a move would write, or a text an agent asks
+/// about before it writes it.
+pub struct Overlay<'a> {
+    /// The folder as it is.
+    pub tree: &'a dyn Tree,
+    /// The texts of the files that are not as they are there, by their paths.
+    pub files: &'a HashMap<String, String>,
+}
+
+impl Tree for Overlay<'_> {
+    fn read(&self, path: &str) -> Result<Option<String>, String> {
+        match self.files.get(path) {
+            Some(text) => Ok(Some(text.clone())),
+            None => self.tree.read(path),
+        }
+    }
+
+    fn list(&self, dir: &str) -> Vec<String> {
+        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+        let mut names: BTreeSet<String> = self.tree.list(dir).into_iter().collect();
+        for path in self.files.keys() {
+            if let Some(rest) = path.strip_prefix(&prefix) {
+                names.insert(rest.split('/').next().unwrap_or(rest).to_string());
+            }
+        }
+        names.into_iter().collect()
+    }
+
+    // An asset a view names, a stylesheet or an image, is read as bytes, and is there as it is.
+    fn bytes(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        match self.files.get(path) {
+            Some(text) => Ok(Some(text.as_bytes().to_vec())),
+            None => self.tree.bytes(path),
+        }
+    }
+
+    fn at(&self, relative: &str) -> Option<Box<dyn Tree>> {
+        self.tree.at(relative)
     }
 }

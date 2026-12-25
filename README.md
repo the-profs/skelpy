@@ -265,7 +265,7 @@ cargo test --workspace
 cargo run --release -p skelpy -- dev examples/bistro/bistro.sky
 ```
 
-`cargo run --release -p skelpy --` is the `skelpy` command, and `cargo build --release -p skelpy` writes it to `target/release/skelpy`. The commands you will use most:
+`cargo run --release -p skelpy --` is the `skelpy` command, and `cargo build --release -p skelpy` writes it to `target/release/skelpy`. A command of a program takes the program first, by its file or its folder, and in its folder it may be left out: `skelpy check`. The commands you will use most:
 
 | Command | What it does |
 | --- | --- |
@@ -279,10 +279,10 @@ cargo run --release -p skelpy -- dev examples/bistro/bistro.sky
 | `skelpy explain <kind>` | Print the page of a kind of mistake, with the program fixed |
 | `skelpy build <file.sky>` | Write a standalone server for each system under `dist/` |
 | `skelpy status <file.sky>` | Say how the running server goes, what waits, and why |
-| `skelpy person <id> <file.sky>` | Print as JSON everything held about one person |
+| `skelpy person <file.sky> <id>` | Print as JSON everything held about one person |
 | `skelpy processing <file.sky>` | Print the record of processing (GDPR article 30) |
 | `skelpy security <file.sky>` | Write the security report the Cyber Resilience Act asks for, and the software bill of materials |
-| `skelpy forget <id> <file.sky>` | Clear everything personal about one person; with `lost-keys` for the Id, go on without the people's keys a log lost |
+| `skelpy forget <file.sky> <id>` | Clear everything personal about one person; with `lost-keys` for the Id, go on without the people's keys a log lost |
 | `skelpy mcp` | Serve the language to an AI agent |
 
 `skelpy --help` lists all of them, and the [reference](docs/reference.md#commands) explains each one.

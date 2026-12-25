@@ -5,14 +5,14 @@ serve = ["dev","app.sky","--port","{{free:a}}"]
 server = "a"
 cwd = "a"
 env = { SKELPY_NODES = "a=http://127.0.0.1:{{free:a}},b=http://127.0.0.1:{{free:b}}", SKELPY_NODE = "a", SKELPY_CLUSTER_KEY = "a key of the cluster, at least 32 characters" }
-stdout = "skelpy dev app.sky on http://localhost:{{port}}, this machine only\n"
+stdout = "skelpy dev app.sky on http://localhost:{{port}} for this machine only\n"
 
 [[step]]
 serve = ["dev","app.sky","--port","{{free:b}}"]
 server = "b"
 cwd = "b"
 env = { SKELPY_NODES = "a=http://127.0.0.1:{{free:a}},b=http://127.0.0.1:{{free:b}}", SKELPY_NODE = "b", SKELPY_CLUSTER_KEY = "a key of the cluster, at least 32 characters" }
-stdout = "skelpy dev app.sky on http://localhost:{{port}}, this machine only\n"
+stdout = "skelpy dev app.sky on http://localhost:{{port}} for this machine only\n"
 
 [[step]]
 server = "a"

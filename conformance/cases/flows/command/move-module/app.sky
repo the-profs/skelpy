@@ -1,0 +1,14 @@
+import seats
+
+export effect book(course: Id) {
+  allow anyone
+  after 0.ms seats.take(course) key course else nothing
+}
+
+test "a seat is taken" {
+  session anna
+  let course = Id.new()
+  seats.add(course, 2) as operator
+  book(course) as anna
+  expect seats.left[course] == some(1)
+}

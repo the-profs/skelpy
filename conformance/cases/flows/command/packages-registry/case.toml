@@ -10,7 +10,7 @@ stderr = "skelpy: shop.tax is not a folder here, and no registry is set: set SKE
 run = ["add","shop.tax"]
 cwd = "app"
 env = { SKELPY_REGISTRY = "../registry" }
-stdout = "shop.tax 1.0.0 c1c496b3c3b304cd81bb6064e500989dcf9b9d983251329120d157b8167f55dc\n"
+stdout = "shop.tax 1.0.0 c1c496b3c3b304cd81bb6064e500989dcf9b9d983251329120d157b8167f55dc\n  with shop.round 1.2.0, which it requires\n"
 files = { "app/sky.json" = "{\n  \"name\": \"app\",\n  \"version\": \"0.1.0\",\n  \"main\": \"app.sky\",\n  \"require\": {\n    \"shop.tax\": \"1.0.0\"\n  }\n}\n", "app/sky.lock.json" = "{\n  \"format\": 2,\n  \"packages\": {\n    \"shop.round\": {\n      \"version\": \"1.2.0\",\n      \"hash\": \"245edf7ab257cf053da0476c6221723fe565ccffbc0be45ea9c1358572eb8f4a\",\n      \"path\": \"../registry/shop.round\"\n    },\n    \"shop.tax\": {\n      \"version\": \"1.0.0\",\n      \"hash\": \"c1c496b3c3b304cd81bb6064e500989dcf9b9d983251329120d157b8167f55dc\",\n      \"path\": \"../registry/shop.tax\"\n    }\n  }\n}\n", "app/packages/shop.round/sky.json" = "{\n  \"name\": \"shop.round\",\n  \"version\": \"1.2.0\"\n}\n" }
 
 [[step]]
@@ -58,7 +58,7 @@ stderr = "skelpy: http://example.com/shop: a package is fetched over https, and 
 run = ["add","shop.tax"]
 cwd = "greedy"
 env = { SKELPY_REGISTRY = "../registry" }
-stdout = "shop.tax 1.0.0 c1c496b3c3b304cd81bb6064e500989dcf9b9d983251329120d157b8167f55dc\n"
+stdout = "shop.tax 1.0.0 c1c496b3c3b304cd81bb6064e500989dcf9b9d983251329120d157b8167f55dc\n  with shop.round 1.2.0, which it requires\n"
 
 [[step]]
 run = ["check","greedy"]

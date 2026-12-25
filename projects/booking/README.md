@@ -3,8 +3,8 @@
 Evening bookings for one restaurant. The host opens slots with a number of seats. A guest asks for a slot. The seats are held on the slot and the booking is confirmed. A guest can cancel, and can ask to be forgotten.
 
 ```sh
-skelpy call open_slot projects/booking/booking.sky 19:00 4
-skelpy call open_slot projects/booking/booking.sky 21:00 6
+skelpy call projects/booking/booking.sky open_slot 19:00 4
+skelpy call projects/booking/booking.sky open_slot 21:00 6
 skelpy dev projects/booking/booking.sky
 ```
 

@@ -3,6 +3,7 @@
 use crate::End;
 use crate::args::{Parsed, Usage};
 use crate::fix::fix_program;
+use crate::reader::Reader;
 use crate::site::{Site, refused};
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::diagnostics::diagnostics;
@@ -35,11 +36,8 @@ pub fn entry_of(path: &str) -> Result<String, String> {
     if at.file_name().is_some_and(|name| name == "sky.json") && at.is_file() {
         return entry_of(&folder_of(path).to_string_lossy());
     }
-    // A view is of the program of its folder, or of the nearest one above, and none is a program by itself.
     if path.ends_with(".skyview") && at.is_file() {
-        let folder = folder_of(path);
-        let of = program_folder(at).unwrap_or(folder);
-        return entry_of(&of.to_string_lossy());
+        return entry_of_view(path);
     }
     if !at.is_dir() {
         return Ok(reader_of(at).unwrap_or_else(|| path.to_string()));
@@ -53,6 +51,32 @@ pub fn entry_of(path: &str) -> Result<String, String> {
             "{path} is a folder without sky.json: give the program's .sky file, or write \"main\" in its sky.json"
         )),
     }
+}
+
+/// The `.sky` file of the program a view is of, that of its folder or of the nearest one above, since none is a program
+/// by itself. The view need not be there yet.
+///
+/// # Errors
+/// As [`entry_of`] has.
+pub fn entry_of_view(path: &str) -> Result<String, String> {
+    entry_of(&program_folder(Path::new(path)).unwrap_or_else(|| folder_of(path)).to_string_lossy())
+}
+
+/// The file of the program a command is of: the one that it names, or without one that of this folder, or of the nearest
+/// above with a `sky.json`.
+///
+/// # Errors
+/// No program there, saying what to write.
+pub fn entry_given(args: &Parsed) -> Result<String, String> {
+    if let Some(given) = &args.program {
+        return entry_of(given);
+    }
+    let Some(folder) = program_folder(Path::new("sky.json")) else {
+        return Err("no program is given, and neither this folder nor one above has a sky.json: \
+                    give the program first, by its .sky file or its folder"
+            .into());
+    };
+    entry_of(&folder.to_string_lossy())
 }
 
 // The file of the program in a folder: the main its sky.json names, or the front of a package, which names none.
@@ -198,9 +222,16 @@ pub fn run(args: &Parsed) -> End {
     if let Some(log) = args.value("--log").filter(|log| !Path::new(log).exists()) {
         return End::Usage(Usage(format!("{log} is not there")));
     }
-    let mut report = Report { json: args.has("--json"), ..Report::default() };
-    let done = check(args, &mut report);
-    if report.json {
+    let mut report = Report::to(Reader::of(args));
+    let done = entry_given(args).and_then(|file| {
+        if args.has("--fix") {
+            fix(&file, &mut report)?;
+        }
+        let tree = DiskTree::new(folder_of(&file));
+        let asked = Asked { file: &file, tree: &tree, log: args.value("--log"), databases: args.has("--db") };
+        check(&asked, &mut report)
+    });
+    if report.reader.is_json() {
         // What stopped the check is one more mistake, of no file: whoever reads this reads one JSON document whatever
         // was wrong.
         if let Err(why) = done {
@@ -219,21 +250,33 @@ pub fn run(args: &Parsed) -> End {
 ///
 /// # Errors
 /// No log is there.
-pub fn of_log(site: &Site, json: bool) -> Result<End, End> {
+pub fn of_log(site: &Site, reader: Reader) -> Result<End, End> {
     site.has_log()?;
-    let mut report = Report { json, ..Report::default() };
+    let mut report = Report::to(reader);
     check_log(&site.prog, &site.log, &mut report);
-    if json {
+    if report.reader.is_json() {
         println!("{}", report.json().line());
     }
     Ok(End::Code(u8::from(!report.is_ok())))
 }
 
-// What a check found, each part when it was asked for: said on the terminal as it is found, and as one JSON document at
-// the end when that is asked.
+/// What a check is of, and what it reads beside the program.
+pub struct Asked<'a> {
+    /// The program's file.
+    pub file: &'a str,
+    /// Its folder.
+    pub tree: &'a dyn Tree,
+    /// A log to read with it.
+    pub log: Option<&'a str>,
+    /// Whether its databases are asked about its statements.
+    pub databases: bool,
+}
+
+/// What a check found, each part when it was asked for: said to who reads it as it is found, and kept as JSON.
 #[derive(Default)]
-struct Report {
-    json: bool,
+pub struct Report {
+    /// Who reads it.
+    pub reader: Reader,
     errors: Vec<Json>,
     fixed: Option<Vec<Json>>,
     notes: Vec<String>,
@@ -256,31 +299,24 @@ struct DatabaseRead {
 }
 
 impl Report {
+    /// Nothing found yet.
+    pub fn to(reader: Reader) -> Report {
+        Report { reader, ..Report::default() }
+    }
+
     fn is_ok(&self) -> bool {
         self.errors.is_empty()
             && self.log.as_ref().is_none_or(|log| log.read.is_ok())
             && self.databases.iter().flatten().all(DatabaseRead::is_ok)
     }
 
-    // A line for the terminal, which JSON says in a part of its own.
-    fn say(&self, line: &str) {
-        if !self.json {
-            println!("{line}");
-        }
-    }
-
-    fn warn(&self, line: &str) {
-        if !self.json {
-            eprintln!("{line}");
-        }
-    }
-
     fn note(&mut self, note: String) {
-        self.say(&format!("note: {note}"));
+        self.reader.say(&format!("note: {note}"));
         self.notes.push(note);
     }
 
-    fn json(&self) -> Json {
+    /// What was found, as JSON.
+    pub fn json(&self) -> Json {
         let texts = |all: &[String]| Json::List(all.iter().cloned().map(Json::Text).collect());
         let mut fields =
             vec![("ok".to_string(), Json::Bool(self.is_ok())), ("errors".into(), Json::List(self.errors.clone()))];
@@ -337,47 +373,58 @@ fn placed(file: &str, line: u32, col: u32, said: (&str, &str)) -> Json {
     ])
 }
 
-fn check(args: &Parsed, report: &mut Report) -> Result<(), String> {
-    let file = entry_of(&args.pos[0])?;
-    if args.has("--fix") {
-        let (made, _, notes) = fix_program(&file)?;
-        for item in &made {
-            report.say(&format!("{}:{}:{}: {}", item.file, item.line, item.col, item.title));
-        }
-        if made.is_empty() {
-            report.say("nothing the compiler is sure how to mend");
-        }
-        report.fixed =
-            Some(made.iter().map(|one| placed(&one.file, one.line, one.col, ("title", &one.title))).collect());
-        for note in notes {
-            report.note(note);
-        }
+/// Makes the edits the compiler is sure of in a program's files, and says each.
+///
+/// # Errors
+/// As [`fix_program`] has.
+pub fn fix(file: &str, report: &mut Report) -> Result<(), String> {
+    let (made, _, notes) = fix_program(file)?;
+    for item in &made {
+        report.reader.say(&format!("{}:{}:{}: {}", item.file, item.line, item.col, item.title));
     }
-    let (source, result, reading) = read_program(&file, false)?;
+    if made.is_empty() {
+        report.reader.say("nothing the compiler is sure how to mend");
+    }
+    report.fixed = Some(made.iter().map(|one| placed(&one.file, one.line, one.col, ("title", &one.title))).collect());
+    for note in notes {
+        report.note(note);
+    }
+    Ok(())
+}
+
+/// Checks a program, and what is asked beside it when it compiles. Its mistakes are in the report.
+///
+/// # Errors
+/// A file that could not be read.
+pub fn check(asked: &Asked<'_>, report: &mut Report) -> Result<(), String> {
+    let file = asked.file;
+    let named = report.reader.name(file);
+    let (source, result, reading) = read_from(asked.tree, file, false)?;
     let prog = match result {
         Ok(prog) => prog,
         Err(Failure::Said(why)) => return Err(why),
         Err(Failure::Mistake(err)) => {
-            report.warn(&render_errors(&err, &file, &lines_of(&source, &reading), &COMMAND));
-            let Json::List(all) = diagnostics(&err, &file, &lines_of(&source, &reading)) else { unreachable!() };
+            let lines = lines_of(&source, &reading);
+            report.reader.warn(&render_errors(&err, &named, &lines, report.reader.pointers()));
+            let Json::List(all) = diagnostics(&err, &named, &lines) else { unreachable!("a list of mistakes") };
             report.errors = all;
             return Ok(());
         }
     };
-    report.say(&format!(
-        "{file}: ok ({}, {})",
+    report.reader.say(&format!(
+        "{named}: ok ({}, {})",
         counted(prog.screens.len(), "screen"),
         counted(prog.effects.len() - 1, "effect")
     ));
-    for left in left_out(&file, &reading) {
+    for left in left_out(file, asked.tree, &reading) {
         report.note(left);
     }
     let prog = Arc::new(prog);
-    if let Some(log) = args.value("--log") {
+    if let Some(log) = asked.log {
         check_log(&prog, log, report);
     }
-    if args.has("--db") {
-        check_databases(&prog, &file, report);
+    if asked.databases {
+        check_databases(&prog, file, report);
     }
     Ok(())
 }
@@ -385,14 +432,15 @@ fn check(args: &Parsed, report: &mut Report) -> Result<(), String> {
 // `--log`: the log read as a server opens it, without its lock and without running what waits in it: what it refuses,
 // this says.
 fn check_log(prog: &Arc<Program>, log: &str, report: &mut Report) {
+    let named = report.reader.name(log);
     let read = match World::reading(prog, Path::new(log)) {
         Ok(world) => {
             let events = world.log().len();
-            report.say(&format!("{log}: the program reads it whole ({})", counted(events, "event")));
+            report.reader.say(&format!("{named}: the program reads it whole ({})", counted(events, "event")));
             let plain = world.held_plain();
             if plain > 0 {
                 report.note(format!(
-                    "{log}: {} of an earlier version hold what a call was given as it was, where forget cannot clear it: the server that opens it next seals them, and a copy made before is to be made again",
+                    "{named}: {} of an earlier version hold what a call was given as it was, where forget cannot clear it: the server that opens it next seals them, and a copy made before is to be made again",
                     counted(plain, "event")
                 ));
             }
@@ -400,7 +448,7 @@ fn check_log(prog: &Arc<Program>, log: &str, report: &mut Report) {
                 SealedAway::All => report.note(lost::lost(Path::new(log))),
                 SealedAway::People(0) => {}
                 SealedAway::People(people) => report.note(format!(
-                    "{log}: what it holds of {} reads as forgotten, though nobody forgot them: {log}/keys lacks their keys, as a file kept from before they came does",
+                    "{named}: what it holds of {} reads as forgotten, though nobody forgot them: {named}/keys lacks their keys, as a file kept from before they came does",
                     counted(people, "person")
                 )),
             }
@@ -410,26 +458,25 @@ fn check_log(prog: &Arc<Program>, log: &str, report: &mut Report) {
             let problems = refused(prog, log, problems);
             let lines: Vec<String> = problems.iter().flat_map(|line| line.split('\n')).map(str::to_string).collect();
             for line in &lines {
-                report.warn(&format!("{log}: {line}"));
+                report.reader.warn(&format!("{named}: {line}"));
             }
             Err(lines)
         }
     };
-    report.log = Some(LogRead { file: log.to_string(), read });
+    report.log = Some(LogRead { file: named, read });
 }
 
 // The files of code beside a program that are no part of it, of a folder that is one program's: a module that no file
 // imports, and the tests of one that is not there. Of a file that is not the program of its folder, that it is not.
-fn left_out(file: &str, reading: &Reading) -> Vec<String> {
-    let dir = folder_of(file);
-    let Ok(Some(main)) = main_in(&dir) else { return Vec::new() };
+fn left_out(file: &str, tree: &dyn Tree, reading: &Reading) -> Vec<String> {
+    let Ok(Some(main)) = main_in(&folder_of(file)) else { return Vec::new() };
     let entry = Path::new(file).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     if entry != main {
         return vec![format!("{entry} is checked by itself: {main}, the program of its folder, does not import it")];
     }
     let read = |path: &str| path == entry || reading.own.iter().any(|one| one == path);
     let mut out = Vec::new();
-    for path in files_of(&DiskTree::new(&dir), ".sky") {
+    for path in files_of(tree, ".sky") {
         match path.strip_suffix(".test.sky") {
             Some(of) if read(&format!("{of}.sky")) => {}
             Some(of) => out.push(format!("{path} is not run: {of}.sky is no part of the program")),
@@ -455,7 +502,7 @@ fn check_databases(prog: &Program, file: &str, report: &mut Report) {
         let mut link = match reach(secret, file) {
             Ok(link) => link,
             Err(why) => {
-                report.warn(&format!("{name}: not checked, since {why}"));
+                report.reader.warn(&format!("{name}: not checked, since {why}"));
                 all.push(DatabaseRead { name, statements, problems: Vec::new(), unchecked: Some(why) });
                 continue;
             }
@@ -469,12 +516,12 @@ fn check_databases(prog: &Program, file: &str, report: &mut Report) {
             let at = statement.at.file().unwrap_or(file);
             let (row, col) = (statement.at.line, statement.at.col);
             for problem in &found {
-                report.warn(&format!("{at}:{row}:{col}: {name}: {problem}"));
+                report.reader.warn(&format!("{at}:{row}:{col}: {name}: {problem}"));
                 problems.push(placed(at, row, col, ("reason", problem)));
             }
         }
         let said = if problems.is_empty() { "ok".to_string() } else { counted(problems.len(), "mistake") };
-        report.say(&format!("{name}: {}, {said}", counted(statements, "statement")));
+        report.reader.say(&format!("{name}: {}, {said}", counted(statements, "statement")));
         all.push(DatabaseRead { name, statements, problems, unchecked: None });
     }
     report.databases = Some(all);

@@ -49,7 +49,7 @@ impl Program {
 
     // A call of the operator that is done: what it gives back.
     fn call(&self, effect: &str, args: &[&str]) -> String {
-        let words: Vec<&str> = ["call", effect, "app.sky"].into_iter().chain(args.iter().copied()).collect();
+        let words: Vec<&str> = ["call", "app.sky", effect].into_iter().chain(args.iter().copied()).collect();
         let (ok, said) = self.run(&words);
         assert!(ok, "{effect} {args:?}: {said}");
         said.lines().nth(1).unwrap_or("").to_string()
@@ -235,9 +235,9 @@ effect enter(personal name of caller: Text) {
     drop(second);
     let _third = shop.serve(port, &[]);
     let operator = "01000000000000000000000000000000";
-    let (ok, said) = shop.run(&["forget", operator, "app.sky"]);
+    let (ok, said) = shop.run(&["forget", "app.sky", operator]);
     assert!(ok && said.starts_with("forgotten"), "{said}");
-    let (_, person) = shop.run(&["person", operator, "app.sky"]);
+    let (_, person) = shop.run(&["person", "app.sky", operator]);
     assert!(!person.contains("Anna"), "{person}");
 }
 
@@ -354,12 +354,12 @@ effect pay(bank: secret, cents: Int) -> Int {{
         std::fs::write(shop.0.join("app.sky"), more).expect("saved");
         // The server that waits runs the program as it is saved, before the call has ended.
         let until = Instant::now() + Duration::from_secs(20);
-        while !shop.run(&["call", "total", "app.sky"]).0 {
+        while !shop.run(&["call", "app.sky", "total"]).0 {
             assert!(Instant::now() < until, "it runs");
         }
         assert_eq!(paying.join().expect("it is answered"), "7");
         let _new = taking.join().expect("it took over");
-        while !shop.run(&["call", "total", "app.sky"]).1.contains('7') {
+        while !shop.run(&["call", "app.sky", "total"]).1.contains('7') {
             assert!(Instant::now() < until, "the new version runs it too");
         }
     });
@@ -494,7 +494,7 @@ fn a_device_signed_out_is_signed_out_on_a_node_that_was_down_though_the_other_st
     let first_b = b.serve(at_b, &env("b"));
     // The operator's person, on a device whose account is on a and on one whose account is on b.
     let code = |program: &Program| {
-        let (ok, said) = program.run(&["operator", "link", "app.sky"]);
+        let (ok, said) = program.run(&["operator", "app.sky", "link"]);
         assert!(ok, "{said}");
         format!("{{\"code\":\"{}\"}}", said.lines().next().expect("a code"))
     };
@@ -539,7 +539,7 @@ effect enter(personal name of caller: Text) {
     let first_b = b.serve(at_b, &env("b"));
     a.call("enter", &["Anna"]);
     let operator = "01000000000000000000000000000000";
-    let forget = || a.run(&["forget", operator, "app.sky"]);
+    let forget = || a.run(&["forget", "app.sky", operator]);
     assert_eq!(forget(), (true, "forgotten\n".into()));
     // Who comes back is someone to forget again.
     a.call("enter", &["Anna"]);
@@ -579,7 +579,7 @@ effect enter(personal name of caller: Text) {
     a.call("enter", &["Anna"]);
     drop(first_a);
     let operator = "01000000000000000000000000000000";
-    let forget = ["forget", operator, "app.sky"];
+    let forget = ["forget", "app.sky", operator];
     let (ok, said) = a.run(&forget);
     assert!(!ok && said.contains("app.sky.log is the log of a, a node of a cluster: give SKELPY_NODES"), "{said}");
     let (ok, said) = a.run_as(&forget, &env("a"));
@@ -587,8 +587,8 @@ effect enter(personal name of caller: Text) {
     // The server says it to the other node once it runs.
     let _a = a.serve(at_a, &env("a"));
     let until = Instant::now() + Duration::from_secs(20);
-    while !a.run(&["person", operator, "app.sky"]).1.contains("\"forgotten\": true") {
-        assert!(Instant::now() < until, "b is told: {}", a.run(&["person", operator, "app.sky"]).1);
+    while !a.run(&["person", "app.sky", operator]).1.contains("\"forgotten\": true") {
+        assert!(Instant::now() < until, "b is told: {}", a.run(&["person", "app.sky", operator]).1);
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -620,7 +620,7 @@ effect enter(crm: secret, personal name of caller: Text) for support {{
     let _server = shop.serve(port, &[("CRM_KEY", "k")]);
     for round in 1..=2 {
         shop.call("enter", &["Anna"]);
-        let (ok, said) = shop.run(&["forget", "01000000000000000000000000000000", "app.sky"]);
+        let (ok, said) = shop.run(&["forget", "app.sky", "01000000000000000000000000000000"]);
         assert!(ok, "{said}");
         let until = Instant::now() + Duration::from_secs(20);
         while asked.load(Ordering::SeqCst) < 2 * round {
@@ -663,7 +663,7 @@ fn a_node_whose_log_was_put_back_from_a_copy_gives_the_others_what_it_holds() {
     }
     until("8");
     drop(first);
-    let (ok, said) = b.run(&["restore", "copy/app.sky.log", "app.sky"]);
+    let (ok, said) = b.run(&["restore", "app.sky", "copy/app.sky.log"]);
     assert!(ok, "{said}");
     let _b = b.serve(at_b, &env("b"));
     until("3");

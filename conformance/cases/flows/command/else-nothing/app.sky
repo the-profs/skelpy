@@ -1,0 +1,34 @@
+shared left = 2
+shared told = 0
+
+// A person who asks when there is none left is told nothing: the window shows what is left.
+export effect ask(n: Int) {
+  allow anyone
+  after 0.ms take(n) key n else nothing
+  after 0.ms count(n) key n then nothing() else nothing
+}
+
+effect take(n: Int) {
+  allow caller == clock
+  if left < 1 { reject "none left" }
+  left <- left - 1
+}
+
+effect count(n: Int) {
+  allow caller == clock
+  if n == 2 { reject "not counted" }
+  told <- told + 1
+}
+
+// A name is one of the program's as any other.
+effect nothing() {
+  allow caller == clock
+}
+
+test "one refused is done, and what comes after it in its call goes on" {
+  ask(1) as anna
+  ask(2) as anna
+  ask(3) as anna
+  expect left == 0
+  expect told == 2
+}

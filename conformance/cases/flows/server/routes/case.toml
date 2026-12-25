@@ -2,7 +2,7 @@ about = "dev serves the stock example: its page, its sheet, its account page, it
 
 [[step]]
 serve = ["dev",".","--port","0"]
-stdout = "skelpy dev stock.sky on http://localhost:{{port}}, this machine only\n"
+stdout = "skelpy dev stock.sky on http://localhost:{{port}} for this machine only\n"
 
 [[step]]
 http = { path = "/" }

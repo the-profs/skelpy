@@ -13,7 +13,7 @@ const problems: string[] = [];
 const dev = await startDev("examples/notes/notes.sky", (copy) => {
   const [program, ...before] = skelpyCommand();
   for (let n = 1; n <= 30; n++) {
-    const out = spawnSync(program!, [...before, "call", "write", copy, String(n), `text ${n}`], { encoding: "utf8" });
+    const out = spawnSync(program!, [...before, "call", copy, "write", String(n), `text ${n}`], { encoding: "utf8" });
     if (out.status !== 0) throw new Error(`call write ${n}: ${out.stderr}`);
   }
 });

@@ -23,7 +23,8 @@ cargo run -p skelpy-conformance -- --steps check conformance/cases -- target/deb
 `--skip` leaves out the cases it names, and a name that is not a case of the folders given is a mistake of the list.
 
 `--write` writes into each case what its runs give where it differs from what the case says: the exit code, the
-outputs, and the files a run step names, each in its step, the rest of `case.toml` as it was. A new case is written so:
+outputs, and the files a run step names, each in its step, the rest of `case.toml` as it was, and a line whose
+placeholders still match what was given too. A new case is written so:
 its files and its steps, run once with `--write`, and read before it is kept; what a server, a window, or a request
 gives is written by hand.
 

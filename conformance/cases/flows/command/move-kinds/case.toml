@@ -5,7 +5,7 @@ run = ["test","app"]
 stdout = "app/app.sky: ok\n1 test in 1 program\n"
 
 [[step]]
-run = ["move","orders.State,orders.is_done","states","app"]
+run = ["move","app","orders.State,orders.is_done","states"]
 files = { "app/app.sky" = "import orders\nimport orders { Order }\nimport reports\nimport states { Paid }\n\ntest \"a paid order is counted\" {\n  let id = orders.place(3)\n  orders.pay(id)\n  expect reports.paid() == 1\n  expect orders.orders[id] == some(Order { id: id, qty: 3, state: Paid })\n}\n", "app/orders.sky" = "import states { State }\n\nexport record Order {\n  id: Id\n  qty: Int\n  state: State\n}\n\nexport shared orders: List[Order] = []\n\nexport effect place(qty: Int) -> Id {\n  allow anyone\n  let id = Id.new()\n  orders[id] <- Order { id: id, qty: qty, state: Open }\n  id\n}\n\nexport effect pay(id: Id) {\n  allow anyone\n  if orders[id] is some(_) { orders[id].state <- Paid }\n}\n", "app/reports.sky" = "import limits\nimport orders\nimport states { is_done }\n\nexport pure paid() -> Int {\n  min(limits.most(), count(orders.orders) { order in is_done(order.state) })\n}\n", "app/states.sky" = "export enum State was orders.State { Open, Paid, Sent(Text) }\n\nexport pure is_done(state: State) -> Bool {\n  match state {\n    Open -> false\n    Paid | Sent(_) -> true\n  }\n}\n" }
 stdout = "State, is_done moved to states.sky, with was orders.State\napp.sky: names them in states.sky\nreports.sky: names them in states.sky\n"
 
@@ -14,12 +14,12 @@ run = ["test","app"]
 stdout = "app/app.sky: ok\n1 test in 1 program\n"
 
 [[step]]
-run = ["move","limits.most","states","app"]
+run = ["move","app","limits.most","states"]
 files = { "app/reports.sky" = "import orders\nimport states { is_done }\nimport states\n\nexport pure paid() -> Int {\n  min(states.most(), count(orders.orders) { order in is_done(order.state) })\n}\n", "app/states.sky" = "export enum State was orders.State { Open, Paid, Sent(Text) }\n\nexport pure is_done(state: State) -> Bool {\n  match state {\n    Open -> false\n    Paid | Sent(_) -> true\n  }\n}\n\nexport pure most() -> Int { 9 }\n" }
 stdout = "most moved to states.sky\nreports.sky: names them in states.sky\nlimits.sky: nothing is left in it, so it is taken away\n"
 
 [[step]]
-run = ["move","orders.pay","states","app"]
+run = ["move","app","orders.pay","states"]
 exit = 1
 stderr = "after the move the program would not compile, so nothing was written:\nstates.sky:1:1: the modules import each other: orders -> states -> orders\n"
 
@@ -32,7 +32,7 @@ run = ["publish","rates"]
 stdout = "published 2 exports\nset SKELPY_REGISTRY to a folder and publish puts it there for others to add\n"
 
 [[step]]
-run = ["move","half","halves","rates"]
+run = ["move","rates","half","halves"]
 files = { "rates/lib.sky" = "export import halves { half }\n\nexport pure rate(n: Int) -> Int { half(n) + 1 }\n", "rates/halves.sky" = "export pure half(n: Int) -> Int { n / 2 }\n" }
 stdout = "half moved to halves.sky\n"
 

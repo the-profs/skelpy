@@ -1133,7 +1133,7 @@ effect recount() locks seats {
 
 ## crossing
 
-A message to another effect, `after ... key k else undo(k)`, is sent once, by its key, and says what runs if it is refused. The key is a literal, `caller`, a parameter, or a fresh `Id` from `let k = Id.new()`. `then` follows a message that is taken, so it needs the key too.
+A message to another effect, `after ... key k else undo(k)`, is sent once, by its key, and says what runs if it is refused, or `else nothing` when there is nothing to do then. The key is a literal, `caller`, a parameter, or a fresh `Id` from `let k = Id.new()`. `then` follows a message that is taken, so it needs the key too.
 
 ```sky wrong
 shared n = 0
@@ -1918,7 +1918,7 @@ effect go_on() {
 
 ## unused-import
 
-An import that nothing in the file uses says something false about the file, so it does not compile. The compiler takes it away when it is a line of its own: `skelpy check --fix`. An import is used without being named when the file calls a method of the interface it imports, `room.price()`, and when the module does something by being in the program, `import reminders`: it declares a `shared`, an effect, an `every`, a gate, an invariant, or an `implement`. An import of names of such a module, none of which is used, has no sure edit: it becomes `import reminders`, or goes when another file imports it. A program of many files is shown in the [modules](reference.md#modules) section of the reference; these pages are one file each, so this one shows the form only.
+An import that nothing in the file uses says something false about the file, so it does not compile. The compiler takes it away when it is a line of its own in a file with no other mistake: `skelpy check --fix`. Beside another mistake, look there first: the name that the import brings may be misspelled. An import is used without being named when the file calls a method of the interface it imports, `room.price()`, and when the module does something by being in the program, `import reminders`: it declares a `shared`, an effect, an `every`, a gate, an invariant, or an `implement`. An import of names of such a module, none of which is used, has no sure edit: it becomes `import reminders`, or goes when another file imports it. A program of many files is shown in the [modules](reference.md#modules) section of the reference; these pages are one file each, so this one shows the form only.
 
 ```sky fragment
 import billing          // nothing in the file says billing.
@@ -1932,6 +1932,15 @@ A declaration is private to its file unless it is written with `export`. Export 
 // orders.sky
 pure double(n: Int) -> Int { n * 2 }          // private
 export pure doubled(n: Int) -> Int { n * 2 }  // reached as orders.doubled(2)
+```
+
+## missing-file
+
+A file that the program names is in its folder: the folder of its `sky.json`, or of its entry when there is none. An `import` names a module by its path from there, `import shop.prices` for `shop/prices.sky`, written with a dot for each folder and without `.sky`; a view names an image, a style, a font, a widget, and its texts by their path from there too, `asset logo = "img/logo.svg"`, whatever folder the view is in. A package is brought by `use`, and not by `import`.
+
+```sky fragment
+import shop.prices { price }    // shop/prices.sky, beside sky.json or in a folder of it
+use tax { rate }                // the package tax, which skelpy add puts there
 ```
 
 ## import-cycle

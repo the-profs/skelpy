@@ -1,0 +1,12 @@
+shared count = 0
+shared said = ""
+
+export effect add(by: Int) {
+  allow anyone
+  count <- count + by
+}
+
+export effect say(what: Text) {
+  allow anyone
+  said <- what
+}

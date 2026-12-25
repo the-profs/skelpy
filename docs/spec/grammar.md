@@ -259,7 +259,7 @@ asked_with = "_" | value
 after = "after" (duration | "(" value ")") qname arguments(text) ("in" postfix(text, record(text), bare_aggregate(text)))?
   ("key" starting(text, record(text), bare_aggregate(text), statement_name, text))?
   ("then" qname arguments(text))?
-  ("else" qname arguments(text))?
+  ("else" ("nothing" | qname arguments(text)))?
 if_statement = "if" condition statements ("else" (if_statement | statements))?
 match_statement = "match" condition cases(text, statement_name, statement_case)
 statement_case(t) = statements | statement

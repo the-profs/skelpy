@@ -1,0 +1,17 @@
+import orders
+
+record Parts {
+  goods: Int
+  post: Int
+  gift: Int
+}
+
+pure whole(goods: Int) -> Int {
+  let parts = Parts { goods: goods, post: 5, gift: 1 }
+  parts.goods + parts.post + parts.gift
+}
+
+export effect buy(goods: Int) {
+  allow anyone
+  orders.place(whole(goods))
+}

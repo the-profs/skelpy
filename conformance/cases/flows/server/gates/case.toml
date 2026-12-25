@@ -3,7 +3,7 @@ about = "a gate is a door another system knocks at over HTTP, each message signe
 [[step]]
 serve = ["dev","app.sky","--port","0"]
 env = { PAY_HOOK = "whsec_case" }
-stdout = "skelpy dev app.sky on http://localhost:{{port}}, this machine only\n"
+stdout = "skelpy dev app.sky on http://localhost:{{port}} for this machine only\n"
 
 [[step]]
 http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "f1b45e5bf497ae2e694c59f2368ea73d0fefe2b456b6f13f96702297bfe2a6f9" }, body = "{\"key\":\"evt_1\",\"call\":\"paid\",\"args\":[\"250\"]}" }

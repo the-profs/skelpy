@@ -19,14 +19,20 @@ const PROGRAM: &str = "export shared count = 0\n\nexport effect add() {\n  allow
 
 // What this machine serves over TLS, and the certificate it served.
 async fn fetch(tls: &tokio_rustls::TlsConnector, port: u16) -> (String, rustls::pki_types::CertificateDer<'static>) {
+    let asked = format!("GET / HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\n\r\n");
+    ask(tls, port, asked.as_bytes()).await
+}
+
+async fn ask(
+    tls: &tokio_rustls::TlsConnector,
+    port: u16,
+    asked: &[u8],
+) -> (String, rustls::pki_types::CertificateDer<'static>) {
     let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.expect("it connects");
     let name = rustls::pki_types::ServerName::try_from("localhost").expect("a name");
     let mut stream = tls.connect(name, stream).await.expect("the handshake");
     let served = stream.get_ref().1.peer_certificates().expect("a certificate")[0].clone().into_owned();
-    stream
-        .write_all(format!("GET / HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\n\r\n").as_bytes())
-        .await
-        .expect("sent");
+    stream.write_all(asked).await.expect("sent");
     let mut answer = Vec::new();
     let _ = stream.read_to_end(&mut answer).await;
     (String::from_utf8_lossy(&answer).into_owned(), served)
@@ -44,6 +50,7 @@ fn a_server_serves_tls_with_the_certificate_on_disk_and_a_renewed_one_from_the_n
         port: 0,
         hostname: Some("127.0.0.1".into()),
         operator_token: "t".into(),
+        log: Some(dir.join("app.sky.log")),
         tls: Some(files),
         ..Options::default()
     };
@@ -95,12 +102,18 @@ fn a_server_serves_tls_with_the_certificate_on_disk_and_a_renewed_one_from_the_n
         assert!(page.starts_with("HTTP/1.1 200"), "{page}");
         assert_eq!(shown, second);
 
-        // One that cannot be read leaves the one before served.
+        // One that cannot be read leaves the one before served, and the server's log says it once.
         std::fs::write(dir.join("cert.pem"), "not a certificate").expect("written");
         tokio::time::sleep(Duration::from_millis(1100)).await;
         let (page, shown) = fetch(&authority.client(), port).await;
         assert!(page.starts_with("HTTP/1.1 200"), "{page}");
         assert_eq!(shown, second);
+        let read = record(vec![("read", Value::text("logs")), ("args", Value::List(vec![Value::text("20")].into()))]);
+        let body = codec::encode(&read).expect("a value");
+        let head = format!("POST /operator HTTP/1.1\r\nhost: localhost:{port}\r\nx-skelpy-operator: t");
+        let head = format!("{head}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+        let (said, _) = ask(&authority.client(), port, &[head.as_bytes(), &body].concat()).await;
+        assert_eq!(said.matches("; the certificate before it is served").count(), 1, "{said}");
     });
 }
 

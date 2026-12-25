@@ -6,7 +6,7 @@
 
 use crate::End;
 use crate::args::Parsed;
-use crate::check::{compiled, entry_of};
+use crate::check::{compiled, entry_given};
 use crate::map::{program_map, system_text};
 use crate::reaches::Ways;
 use skelpy_core::check::program::Program;
@@ -188,7 +188,7 @@ pub fn processing_of(prog: &Program) -> Processing {
         purposes,
         unstated: personal.iter().filter(|(_, field)| field.purposes.is_none()).map(|(record, field)| kept(record, field)).collect(),
         where_: "the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted".into(),
-        rights: "skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values".into(),
+        rights: "skelpy person exports what is held about a person; skelpy forget, or forget in the program, deletes their key and clears their values".into(),
     }
 }
 
@@ -271,7 +271,7 @@ fn sent_for(prog: &Program, purpose: &str) -> Vec<Sent> {
 
 /// Runs `skelpy processing`.
 pub fn run(args: &Parsed) -> End {
-    let file = match entry_of(&args.pos[0]) {
+    let file = match entry_given(args) {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
     };

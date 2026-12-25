@@ -148,6 +148,44 @@ effect plan(id: Id) {
 }
 ";
 
+#[test]
+fn a_message_that_says_else_nothing_is_done_once_refused_on_any_node() {
+    holds_on_nodes(&format!(
+        "{}
+test \"another under its key, and one its effect refuses\" {{
+  session anna
+  session bruno
+  let x = start() as anna
+  let y = start() as bruno
+  ask(x, 1) as anna
+  expect total == 1
+  ask(y, 2) as bruno
+  ask(x, 3) as anna
+  expect total == 1
+  expect asks[x] is some(a) and a.times == 2
+  expect asks[y] is some(b) and b.times == 1
+  expect after_it == 3
+}}
+",
+        ASKS.replace(
+            "    after 0.ms add(k) key 7 else no(id)\n",
+            "    after 0.ms add(k) key 7 else nothing\n    let one = Id.new()\n    after 0.ms refused() key one else nothing\n    after 0.ms went() key one else nothing\n"
+        ) + "
+shared after_it = 0
+
+effect refused() {
+  allow caller == clock
+  reject \"no\"
+}
+
+effect went() {
+  allow caller == clock
+  after_it <- after_it + 1
+}
+"
+    ));
+}
+
 // The second message was answered as a duplicate by the node it went to, handed to it again without end, and its `else`
 // never ran.
 #[test]

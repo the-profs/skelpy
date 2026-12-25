@@ -643,7 +643,7 @@ impl World {
             self.server_log(format!("gate {gate} refused a message: {what}"));
             refused("unavailable", Some(why))
         };
-        let Some(Json::Object(message)) = parse_json(body) else {
+        let Ok(Json::Object(message)) = parse_json(body) else {
             return wrong("its body is not JSON", "the body is not JSON".into());
         };
         let field = |name: &str| message.iter().find(|(held, _)| held == name).map(|(_, value)| value);

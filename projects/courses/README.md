@@ -14,9 +14,9 @@ skelpy dev courses.sky
 Open `http://localhost:4173` in three windows. One is the teacher: it shows "Your number: ...". The office opens the course with that number, and `skelpy call` prints the course's `Id` for the next call:
 
 ```sh
-course=$(skelpy call catalog.open_course courses.sky "Spanish A1" <the teacher's number> | tail -1)
-skelpy call seats.add_seats courses.sky $course 1
-skelpy call enrolments.registrations courses.sky $course
+course=$(skelpy call courses.sky catalog.open_course "Spanish A1" <the teacher's number> | tail -1)
+skelpy call courses.sky seats.add_seats $course 1
+skelpy call courses.sky enrolments.registrations $course
 ```
 
 ## What is in it

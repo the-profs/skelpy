@@ -30,7 +30,7 @@ use super::walk::{
     any_stmt, children, each_stmt, each_ui, inner_blocks, inner_uis_mut, values_of, walk_expr, walk_stmts, walk_ui,
 };
 use crate::bounds::FOR_ITEMS_MOST;
-use crate::errors::suggest::{did_you_mean, slip, slip_in_file};
+use crate::errors::suggest::{did_you_mean, slip};
 use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
@@ -868,8 +868,15 @@ impl<'a> Checker<'a> {
         }
         let message = message.into();
         let ours = if message.starts_with("unknown type") { foreign::kind(word) } else { foreign::value(word) };
-        let mut found = ours.map_or_else(|| slip_in_file(span, word, names), |ours| foreign::written(span, word, ours));
-        if let Some(module) = self.prog.import_of(word).filter(|_| message.starts_with("unknown name")) {
+        let is_root = message.starts_with("unknown name");
+        // What stands before a dot may be a module that the file imports.
+        let mut names: Vec<&str> = names.into_iter().collect();
+        if let Some(brought) = self.prog.brought_to(span).filter(|_| is_root) {
+            names.extend(brought.modules.iter().map(String::as_str));
+        }
+        let near = || self.prog.near(span, word, names);
+        let mut found = ours.map_or_else(near, |ours| foreign::written(span, word, ours));
+        if let Some(module) = self.prog.import_of(word).filter(|_| is_root) {
             (found.help, found.replace) = (Some(module), Vec::new());
         }
         self.err_edit(span, message, found.help, found.replace);
@@ -1173,7 +1180,7 @@ impl<'a> Checker<'a> {
                 (K::Zoned, K::Date) => "the day of a Zoned is its date()",
                 (K::Zoned, K::Time) => "the instant of a Zoned is its time()",
                 (K::Time, K::Zoned) => "a Time is read in a zone: time.in_zone(\"Europe/Rome\")",
-                (K::List(_), K::Set(_)) => "a Set is made of a List: Set.of([1, 2])",
+                (K::List(_), K::Set(_)) => "a Set is made of a List, Set.of([1, 2]), and an empty one is Set.of([])",
                 (K::List(_), K::Map(..)) => "a Map is made of a List of pairs, Map.of(pairs), and an empty one is [:]",
                 (K::Set(_), K::List(_)) => "the values of a Set are a List: set.list()",
                 (K::Map(..), K::List(_)) => "a Map gives a List of its keys(), its values(), or its entries()",
@@ -2487,7 +2494,7 @@ impl<'a> Checker<'a> {
                 TyKind::Opt(of) if !matches!(want.kind, TyKind::Opt(_)) && fits(of, &want) => {
                     Some("it may be missing: test it with is some(found) first, and write found".into())
                 }
-                _ => None,
+                _ => self.turned(&got, &want),
             };
             self.err(&expr.span, format!("{} is {}, found {}", describe(path), show(&want), show(&got)), help);
         }
@@ -2557,8 +2564,8 @@ impl<'a> Checker<'a> {
         if let Some(then) = &after.then {
             self.call_effect(&then.name, &then.args, scope, span, "then");
         }
-        if let Some(compensate) = &after.compensate {
-            self.call_effect(&compensate.name, &compensate.args, scope, span, "else");
+        if let Some(undo) = after.undo() {
+            self.call_effect(&undo.name, &undo.args, scope, span, "else");
         }
     }
 

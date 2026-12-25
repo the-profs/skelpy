@@ -25,8 +25,9 @@ pub struct Signature {
     pub exported: bool,
 }
 
-/// What a package promises. `units` are its files, and `items` what they declare, linked, with what the package uses.
-pub fn promised(package: &str, units: &[Unit], items: &[Item]) -> Vec<Signature> {
+/// What a package promises, and the records of it that a program may keep rows of, by their names in the whole program.
+/// `units` are its files, and `items` what they declare, linked, with what the package uses.
+pub fn promised(package: &str, units: &[Unit], items: &[Item]) -> (Vec<Signature>, HashSet<String>) {
     let by_name: HashMap<&str, &Item> =
         items.iter().filter_map(|item| Some((declared_name(&item.kind)?, item))).collect();
     let mut out = Vec::new();
@@ -89,7 +90,11 @@ pub fn promised(package: &str, units: &[Unit], items: &[Item]) -> Vec<Signature>
             });
         }
     }
-    out
+    let kept = seen
+        .into_iter()
+        .filter(|name| of_package(package, name).is_some() && matches!(by_name[name].kind, ItemKind::Record(_)));
+    let kept = kept.map(str::to_string).collect();
+    (out, kept)
 }
 
 // The names that a file gives, its own and those it gives again, each with the declaration's name in the whole program.

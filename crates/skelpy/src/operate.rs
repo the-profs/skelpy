@@ -7,7 +7,7 @@ use crate::args::{Parsed, Usage};
 use crate::dev::{Taking, opened};
 use crate::site::Site;
 use skelpy_core::check::program::Program;
-use skelpy_core::errors::suggest::nearest;
+use skelpy_core::errors::suggest::nearest_in_modules;
 use skelpy_core::log::event::record;
 use skelpy_core::syntax::show::{show_type, written_name};
 use skelpy_core::text::counted;
@@ -232,8 +232,8 @@ pub fn operator_call_of(
     within: Option<&str>,
 ) -> Result<Called, CallMistake> {
     let Some(decl) = prog.effect(effect) else {
-        let near =
-            nearest(effect, prog.effects.keys()).map(|near| format!("; did you mean {near}?")).unwrap_or_default();
+        let near = nearest_in_modules(effect, prog.effects.keys()).map(|near| format!("; did you mean {near}?"));
+        let near = near.unwrap_or_default();
         return Err(CallMistake::Said(format!("{place} has no effect {effect}{near}")));
     };
     let args = words_args(prog, effect, &decl.params, words).map_err(CallMistake::Words)?;
@@ -288,7 +288,7 @@ fn reached(site: &Site, asked: &Value) -> Result<Reached, End> {
 
 fn read_answer((status, text): (u16, String), who: &str) -> Result<Answered, String> {
     let answer = match parse_json(&text) {
-        Some(Json::Object(fields)) => Some(Answered(fields)),
+        Ok(Json::Object(fields)) => Some(Answered(fields)),
         // A refusal of the route is a word, not JSON.
         _ => None,
     };
@@ -359,7 +359,7 @@ pub fn call(site: &Site, args: &Parsed) -> Result<End, End> {
                 .map(|param| format!(" <{}: {}>", written_name(&param.name), show_type(&param.ty)))
                 .collect();
             // Its own usage, with what this effect takes, in place of the command's.
-            eprintln!("skelpy: {why}. usage: {}{}", site.command(&format!("call {effect}")), params.concat());
+            eprintln!("skelpy: {why}. usage: {}{}", site.command("call", effect), params.concat());
             return Ok(End::Code(2));
         }
     };
@@ -566,7 +566,7 @@ pub fn restore(site: &Site, args: &Parsed) -> Result<End, End> {
     println!("restored {}", counted(events, "event"));
     if let Some(replaced) = replaced {
         let kept = replaced.path.display();
-        let back = site.command(&format!("restore {kept}"));
+        let back = site.command("restore", &kept.to_string());
         println!("the log that was there{} is kept in {kept}: {back} puts it back", up_to(&replaced));
     }
     if lost::are_lost_of(log) {

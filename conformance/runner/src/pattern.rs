@@ -174,6 +174,25 @@ pub fn first_difference(expected: &str, got: &str) -> String {
     }
 }
 
+/// What a command gave, as a case that expected `expected` is written again to expect it: the folder of the case is
+/// `{{dir}}`, two braces are `{{open}}`, and a line that one with placeholders still matches stays that one.
+pub fn written(expected: &str, given: &str) -> String {
+    let literal = |text: &str| text.replace("{{", "{{open}}").replace(DIR, "{{dir}}");
+    let held: Vec<(&str, Pattern)> = expected
+        .split('\n')
+        .filter(|line| line.contains("{{") && !line.contains("{{any"))
+        .filter_map(|line| Some((line, Pattern::new(line).ok()?)))
+        .collect();
+    let lines = given.split('\n').map(|line| {
+        held.iter()
+            .find(|(_, pattern)| pattern.matches(line))
+            .map_or_else(|| literal(line), |(old, _)| (*old).to_string())
+    });
+    let kept = lines.collect::<Vec<_>>().join("\n");
+    // Two lines may name one placeholder, and no longer hold the same there.
+    if Pattern::new(&kept).is_ok_and(|pattern| pattern.matches(given)) { kept } else { literal(given) }
+}
+
 fn shown(line: &str) -> String {
     format!("`{}`", line.replace(DIR, "{{dir}}"))
 }
@@ -184,6 +203,20 @@ mod tests {
 
     fn at(dirs: &[&str]) -> Place {
         Place { dirs: dirs.iter().map(ToString::to_string).collect(), inside: Vec::new() }
+    }
+
+    #[test]
+    fn a_text_written_again_keeps_the_placeholders_that_still_match() {
+        let old = "skelpy 0.6.0 ({{commit}})\n#1 {{time}} add\n{{id:a}} is {{id:a}}\n";
+        let same = "0123456789abcdef0123456789abcdef";
+        let given =
+            format!("skelpy 0.6.0 (source)\n\n#1 2026-12-25T10:00:00Z add\n{same} is {same}\n{DIR}/app: {{{{ n }}}}\n");
+        assert_eq!(
+            written(old, &given),
+            "skelpy 0.6.0 ({{commit}})\n\n#1 {{time}} add\n{{id:a}} is {{id:a}}\n{{dir}}/app: {{open}} n }}\n"
+        );
+        assert!(Pattern::new(&written(old, &given)).unwrap().matches(&given));
+        assert_eq!(written("{{int:n}}\nand {{int:n}}", "1\nand 2"), "1\nand 2");
     }
 
     #[test]

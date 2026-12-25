@@ -4,7 +4,7 @@
 use skelpy_core::package::{ASSET_BYTES, FILE_BYTES, Tree};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek as _, SeekFrom, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The files of a folder on the disk.
 #[derive(Clone, Debug)]
@@ -68,16 +68,18 @@ impl Tree for DiskTree {
     }
 }
 
-// A path with its `.` and `..` worked out, as a path resolved from a folder is.
-fn normal(path: &Path) -> PathBuf {
+/// A path with its `.` and `..` worked out, the links on the way kept: `a/../b` is `b`. One from the folder the command
+/// runs in keeps the `..` that lead out of it, `../tax`.
+#[must_use]
+pub fn normal(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
-        match part {
-            std::path::Component::ParentDir => {
+        match (part, out.components().next_back()) {
+            (Component::CurDir, _) | (Component::ParentDir, Some(Component::RootDir | Component::Prefix(_))) => {}
+            (Component::ParentDir, Some(Component::Normal(_))) => {
                 out.pop();
             }
-            std::path::Component::CurDir => {}
-            other => out.push(other),
+            (part, _) => out.push(part),
         }
     }
     out

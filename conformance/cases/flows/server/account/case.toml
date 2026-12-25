@@ -2,7 +2,7 @@ about = "the account of a window: a code to link another device, given only to t
 
 [[step]]
 serve = ["dev",".","--port","0"]
-stdout = "skelpy dev stock.sky on http://localhost:{{port}}, this machine only\n"
+stdout = "skelpy dev stock.sky on http://localhost:{{port}} for this machine only\n"
 
 [[step]]
 http = { method = "POST", path = "/account/link", headers = { "origin" = "http://evil.example" } }

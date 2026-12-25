@@ -12,8 +12,8 @@ skelpy dev teams.sky
 Open `http://localhost:4173` in two windows of two browsers, make a company in each, and give one person's number to the other's company. The operator works in a company by naming it:
 
 ```sh
-company=$(skelpy call open_company teams.sky "Acme" | tail -1)
-skelpy call add_project teams.sky "Rockets" --in $company
+company=$(skelpy call teams.sky open_company "Acme" | tail -1)
+skelpy call teams.sky add_project "Rockets" --in $company
 ```
 
 ## What is in it

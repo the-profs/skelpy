@@ -1050,7 +1050,47 @@ pub struct After {
     /// What records it was done.
     pub then: Option<CallRef>,
     /// What runs if it is refused.
-    pub compensate: Option<CallRef>,
+    pub compensate: Option<Else>,
+}
+
+/// What a message says of its refusal.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Else {
+    /// `else nothing`: it is done.
+    Nothing,
+    /// `else failed(k)`: this effect runs.
+    Call(CallRef),
+}
+
+impl After {
+    /// The effect that runs if it is refused.
+    #[must_use]
+    pub fn undo(&self) -> Option<&CallRef> {
+        match &self.compensate {
+            Some(Else::Call(call)) => Some(call),
+            Some(Else::Nothing) | None => None,
+        }
+    }
+
+    /// What runs after it, its `then` and its `else`.
+    pub fn follows(&self) -> impl Iterator<Item = &CallRef> {
+        self.then.iter().chain(self.undo())
+    }
+
+    /// As `follows`, to change them.
+    pub fn follows_mut(&mut self) -> impl Iterator<Item = &mut CallRef> {
+        self.then.iter_mut().chain(self.compensate.as_mut().and_then(Else::call_mut))
+    }
+}
+
+impl Else {
+    /// The effect it runs, to change it.
+    pub fn call_mut(&mut self) -> Option<&mut CallRef> {
+        match self {
+            Else::Call(call) => Some(call),
+            Else::Nothing => None,
+        }
+    }
 }
 
 /// A name the log knew for a declaration.
@@ -1383,6 +1423,14 @@ pub enum ItemKind {
     Gate(Gate),
     /// `invariant expr`.
     Invariant(Invariant),
+}
+
+impl ItemKind {
+    /// Whether it brings names of other files: an import of a module, or a use of a package.
+    #[must_use]
+    pub const fn brings(&self) -> bool {
+        matches!(self, ItemKind::Import { .. } | ItemKind::Use { .. })
+    }
 }
 
 /// `shared name: Type = init was old`, or a replica, `replica name of source = init`.

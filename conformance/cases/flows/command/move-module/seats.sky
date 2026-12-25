@@ -1,0 +1,35 @@
+// The seats of the school, and what it does to them.
+
+import counts { least }
+import reports
+
+export shared left: Map[Id, Int] = [:]
+
+shared emptied = 0
+
+// No course gives a seat it does not have.
+invariant left.values().all(|n| n >= 0)
+
+export effect add(course: Id, n: Int) {
+  allow caller == operator
+  left[course] <- least(n)
+}
+
+export effect take(course: Id) {
+  allow caller == clock
+  let free = left[course].default(0)
+  if free < 1 {
+    reject "no seat left"
+  }
+  left[course] <- free - 1
+}
+
+// The seats nobody took are given back each night.
+every 1.day {
+  empty()
+}
+
+effect empty() {
+  allow caller == clock
+  emptied <- emptied + 1
+}

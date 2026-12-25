@@ -122,8 +122,8 @@ pub struct Event {
     pub reads: Value,
     /// What it changed.
     pub writes: Value,
-    /// The version of each record when it was written, by its name, in the order the event gives them: shared by the
-    /// events written at the same versions.
+    /// The version of each record when it was written, by its name, as an event of a format before 6 gives them: a row
+    /// says its own.
     pub schema: Arc<Vec<(String, i64)>>,
     /// What it sends.
     pub schedule: Value,
@@ -202,33 +202,41 @@ pub fn event_from(value: &Value) -> Event {
     event
 }
 
-/// The value an event is written as.
+/// The value an event is written as: a field that holds nothing is left out, and read back as nothing.
 #[must_use]
 pub fn event_value(event: &Event) -> Value {
-    let schema = Value::Rec(Rec::sorted(
-        event.schema.iter().map(|(name, version)| (name.as_str().into(), Value::Int(*version))).collect(),
-    ));
-    let schedule = if matches!(event.schedule, Value::List(_)) { event.schedule.clone() } else { list(Vec::new()) };
     let mut fields = vec![
         ("seq", Value::Int(event.seq)),
         ("time", Value::Int(event.time)),
         ("caller", event.caller.clone()),
         ("name", Value::text(event.name.as_str())),
-        ("args", event.args.clone()),
-        ("result", event.result.clone()),
-        ("reads", event.reads.clone()),
-        ("writes", event.writes.clone()),
-        ("schema", schema),
-        ("schedule", schedule),
-        ("gate", Value::text(event.gate_key.as_str())),
-        ("declassify", event.declassify.clone()),
         ("next", Value::Int(event.next)),
     ];
-    if !event.call.is_empty() {
-        fields.push(("call", Value::text(event.call.as_str())));
-    }
-    if !matches!(event.answers, Value::None) {
-        fields.push(("answers", event.answers.clone()));
+    let held = [
+        ("args", &event.args),
+        ("result", &event.result),
+        ("reads", &event.reads),
+        ("writes", &event.writes),
+        ("schedule", &event.schedule),
+        ("declassify", &event.declassify),
+        ("answers", &event.answers),
+    ];
+    // What a call gave back may be an empty list, which is not nothing.
+    let is_nothing = |name: &str, value: &Value| match value {
+        Value::None => true,
+        Value::List(items) => name != "result" && items.is_empty(),
+        Value::Rec(rec) => name != "result" && rec.is_empty(),
+        _ => false,
+    };
+    let held = held.into_iter().filter(|(name, value)| !is_nothing(name, value));
+    fields.extend(held.map(|(name, value)| (name, value.clone())));
+    let texts = [("gate", &event.gate_key), ("call", &event.call)];
+    fields.extend(
+        texts.into_iter().filter(|(_, text)| !text.is_empty()).map(|(name, text)| (name, Value::text(text.as_str()))),
+    );
+    if !event.schema.is_empty() {
+        let versions = event.schema.iter().map(|(name, version)| (name.as_str().into(), Value::Int(*version)));
+        fields.push(("schema", Value::Rec(Rec::sorted(versions.collect()))));
     }
     record(fields)
 }
@@ -303,6 +311,8 @@ pub struct Crossing {
     pub else_name: String,
     /// The arguments of its `else`.
     pub else_args: Vec<Value>,
+    /// Whether it is done once it is refused, as `else nothing` says.
+    pub settles: bool,
     /// When it is due.
     pub at: i64,
     /// The hash of its arguments.
@@ -373,6 +383,7 @@ pub fn crossing_from(event: &Event, op: &Value, ord: i64) -> Crossing {
         key: text_of(op, "key").to_string(),
         else_name: text_of(op, "undo").to_string(),
         else_args: list_of(op.field("undoArgs")),
+        settles: op.field("settles") == Some(&Value::Bool(true)),
         at: int_of(op, "at"),
         hash,
         kind: kind.to_string(),
@@ -404,6 +415,9 @@ pub fn crossing_value(crossing: &Crossing) -> Value {
         ("thenName", Value::text(crossing.then_name.as_str())),
         ("thenArgs", list(crossing.then_args.clone())),
     ];
+    if crossing.settles {
+        fields.push(("settles", Value::Bool(true)));
+    }
     if let Some((db, sql)) = &crossing.exec {
         fields.push(("db", Value::text(db.as_str())));
         fields.push(("sql", Value::text(sql.as_str())));
@@ -435,6 +449,7 @@ pub fn crossing_of(value: &Value) -> Crossing {
         key: text_of(value, "key").to_string(),
         else_name: text_of(value, "elseName").to_string(),
         else_args: list_of(value.field("elseArgs")),
+        settles: value.field("settles") == Some(&Value::Bool(true)),
         at: int_of(value, "at"),
         hash: text_of(value, "hash").to_string(),
         kind: kind.to_string(),

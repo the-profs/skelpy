@@ -2,6 +2,8 @@
 //! `skelpy --help` and `skelpy <command> --help` say it; and the reading of a command's words against it.
 
 use skelpy_core::errors::suggest::nearest;
+use std::ffi::OsStr;
+use std::path::Path;
 
 /// A mistake in how a command is called. It says the usage and exits 2.
 #[derive(Debug)]
@@ -42,7 +44,9 @@ pub struct Flag {
 pub struct Command<'a> {
     /// Its name.
     pub name: &'static str,
-    /// Its arguments, as the usage names them.
+    /// Whether it is of a program, which comes before its arguments, and is the one of this folder when it is left out.
+    pub program: bool,
+    /// Its arguments after the program, as the usage names them.
     pub args: &'a str,
     /// The fewest arguments it takes.
     pub min: usize,
@@ -55,18 +59,11 @@ pub struct Command<'a> {
 }
 
 impl Command<'_> {
-    /// Which of its arguments names the program, by its place among them.
+    /// What is written after its name: the program, and its arguments.
     #[must_use]
-    pub fn program_at(&self) -> Option<usize> {
-        let before = &self.args[..self.args.find(PROGRAM)?];
-        Some(before.matches(['<', '[']).count())
-    }
-
-    /// Its arguments without the one that names the program, as a built server takes them.
-    #[must_use]
-    pub fn args_of_its_program(&self) -> String {
-        let words: Vec<&str> = self.args.split(PROGRAM).map(str::trim).filter(|words| !words.is_empty()).collect();
-        words.join(" ")
+    pub fn takes(&self) -> String {
+        let words = [if self.program { PROGRAM } else { "" }, self.args];
+        words.into_iter().filter(|words| !words.is_empty()).collect::<Vec<_>>().join(" ")
     }
 
     // How it is written after the name of the program that has it: a built server is a command itself.
@@ -76,7 +73,7 @@ impl Command<'_> {
 }
 
 // How the usage of a command names the program it is of.
-const PROGRAM: &str = "<file.sky | folder>";
+const PROGRAM: &str = "[file.sky | folder]";
 
 // The flag of a command of the operator, whose program may be one that was built.
 const DATA: Flag = Flag {
@@ -90,9 +87,10 @@ const DATA: Flag = Flag {
 pub const COMMANDS: &[Command<'static>] = &[
     Command {
         name: "dev",
-        args: "<file.sky | folder>",
-        min: 1,
-        max: 1,
+        program: true,
+        args: "",
+        min: 0,
+        max: 0,
         help: "serve a program while it is written, on this machine",
         flags: &[
             Flag {
@@ -124,9 +122,10 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "check",
-        args: "<file.sky | folder>",
-        min: 1,
-        max: 1,
+        program: true,
+        args: "",
+        min: 0,
+        max: 0,
         help: "compile a program and say every mistake, without running it",
         flags: &[
             Flag {
@@ -157,9 +156,10 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "security",
-        args: "<file.sky | folder>",
-        min: 1,
-        max: 1,
+        program: true,
+        args: "",
+        min: 0,
+        max: 0,
         help: "write the program's security report, as the Cyber Resilience Act asks a product's technical documentation, and its software bill of materials in CycloneDX, running its tests and their simulation as evidence",
         flags: &[
             Flag {
@@ -190,6 +190,7 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "agents",
+        program: false,
         args: "[folder]",
         min: 0,
         max: 1,
@@ -203,6 +204,7 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "mcp",
+        program: false,
         args: "[folder]",
         min: 0,
         max: 1,
@@ -216,14 +218,16 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "move",
-        args: "<from> <to> <file.sky | folder>",
-        min: 3,
-        max: 3,
-        help: "move a declaration to another module, orders.place to billing.place: every file that names it is rewritten, and a stored name gets the was that keeps the log readable",
+        program: true,
+        args: "<from> <to>",
+        min: 2,
+        max: 2,
+        help: "move a declaration to another module, orders.place to billing, or a whole module with its tests, seats to rooms: every file that names it is rewritten, and a stored name gets the was that keeps the log readable",
         flags: &[],
     },
     Command {
         name: "explain",
+        program: false,
         args: "[name]",
         min: 0,
         max: 1,
@@ -232,9 +236,10 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "map",
-        args: "<file.sky | folder>",
-        min: 1,
-        max: 1,
+        program: true,
+        args: "",
+        min: 0,
+        max: 0,
         help: "print the rules of a program in its own words: who may call each effect, what it changes and sends, what each screen shows",
         flags: &[
             Flag { name: "--json", kind: Kind::Switch, value: None, help: "print the map as JSON" },
@@ -254,25 +259,28 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "surface",
-        args: "<file.sky | folder> [Screen]",
-        min: 1,
-        max: 2,
+        program: true,
+        args: "[Screen]",
+        min: 0,
+        max: 1,
         help: "print what a screen receives and may do: each name it reads and where it lives, each effect it may call and what that changes",
         flags: &[Flag { name: "--json", kind: Kind::Switch, value: None, help: "print the surface as JSON" }],
     },
     Command {
         name: "processing",
-        args: "<file.sky | folder>",
-        min: 1,
-        max: 1,
+        program: true,
+        args: "",
+        min: 0,
+        max: 0,
         help: "print the record of processing (GDPR article 30): each purpose, the personal data kept for it, who receives it, and how long it is kept",
         flags: &[Flag { name: "--json", kind: Kind::Switch, value: None, help: "print the record as JSON" }],
     },
     Command {
         name: "place",
-        args: "<file.sky | folder>",
-        min: 1,
-        max: 1,
+        program: true,
+        args: "",
+        min: 0,
+        max: 0,
         help: "print where each domain of a program runs on many nodes: what stays together, what is spread by row, and why",
         flags: &[Flag {
             name: "--nodes",
@@ -283,25 +291,28 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "why",
-        args: "<file.sky | folder> [Screen] <name>",
-        min: 2,
-        max: 3,
+        program: true,
+        args: "[Screen] <name>",
+        min: 1,
+        max: 2,
         help: "say why a value is what it is: with a screen, through which flow, view, and allow it reaches the screen; without, which events of the log changed it, who called them, and when",
         flags: &[DATA],
     },
     Command {
         name: "graph",
-        args: "<file.sky | folder>",
-        min: 1,
-        max: 1,
+        program: true,
+        args: "",
+        min: 0,
+        max: 0,
         help: "print the files of a program and what each one imports and uses",
         flags: &[],
     },
     Command {
         name: "test",
-        args: "[file.sky | folder]",
+        program: true,
+        args: "",
         min: 0,
-        max: 1,
+        max: 0,
         help: "run the tests of a program, or of every program under a folder",
         flags: &[
             Flag {
@@ -344,9 +355,10 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "build",
-        args: "<file.sky | folder>",
-        min: 1,
-        max: 1,
+        program: true,
+        args: "",
+        min: 0,
+        max: 0,
         help: "write dist/: the screens, the browser runtime, and a server of the program for each system",
         flags: &[
             Flag { name: "--host", kind: Kind::Switch, value: None, help: "build the server for this system only" },
@@ -358,9 +370,18 @@ pub const COMMANDS: &[Command<'static>] = &[
             },
         ],
     },
-    Command { name: "package", args: "<name>", min: 1, max: 1, help: "make a package in a new folder", flags: &[] },
+    Command {
+        name: "package",
+        program: false,
+        args: "<name>",
+        min: 1,
+        max: 1,
+        help: "make a package in a new folder",
+        flags: &[],
+    },
     Command {
         name: "install",
+        program: false,
         args: "",
         min: 0,
         max: 0,
@@ -369,6 +390,7 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "add",
+        program: false,
         args: "<folder | url | name[@version]>",
         min: 1,
         max: 1,
@@ -377,6 +399,7 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "publish",
+        program: false,
         args: "[folder]",
         min: 0,
         max: 1,
@@ -385,8 +408,9 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "call",
-        args: "<effect> <file.sky | folder> [arguments...]",
-        min: 2,
+        program: true,
+        args: "<effect> [arguments...]",
+        min: 1,
         max: usize::MAX,
         help: "call an effect as the operator, on the log or through the server that holds it",
         flags: &[
@@ -407,9 +431,10 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "status",
-        args: "<file.sky | folder>",
-        min: 1,
-        max: 1,
+        program: true,
+        args: "",
+        min: 0,
+        max: 0,
         help: "say how the server of a program goes: since when it runs, the windows open, what waits to run and why it did not, and the last lines of its log",
         flags: &[
             Flag { name: "--json", kind: Kind::Switch, value: None, help: "print it as JSON" },
@@ -424,41 +449,46 @@ pub const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "operator",
-        args: "<link | unlink> <file.sky | folder>",
-        min: 2,
-        max: 2,
+        program: true,
+        args: "<link | unlink>",
+        min: 1,
+        max: 1,
         help: "link prints a code that makes a window the operator, given at /account; unlink makes every window that is the operator a stranger again",
         flags: &[DATA],
     },
     Command {
         name: "person",
-        args: "<id-hex> <file.sky | folder>",
-        min: 2,
-        max: 2,
+        program: true,
+        args: "<id-hex>",
+        min: 1,
+        max: 1,
         help: "print as JSON everything the program holds about one person: their values, the rows that name them, and the calls they made",
         flags: &[DATA],
     },
     Command {
         name: "forget",
-        args: "<id-hex | lost-keys> <file.sky | folder>",
-        min: 2,
-        max: 2,
+        program: true,
+        args: "<id-hex | lost-keys>",
+        min: 1,
+        max: 1,
         help: "clear what is personal of one person, named by the 32 hex digits of their Id; with lost-keys, open the log without the people's keys it lost",
         flags: &[DATA],
     },
     Command {
         name: "copy",
-        args: "<file.sky | folder> <dest>",
-        min: 2,
-        max: 2,
+        program: true,
+        args: "<dest>",
+        min: 1,
+        max: 1,
         help: "write the log of a program to another file, or into a folder",
         flags: &[DATA],
     },
     Command {
         name: "restore",
-        args: "<copy> <file.sky | folder>",
-        min: 2,
-        max: 2,
+        program: true,
+        args: "<copy>",
+        min: 1,
+        max: 1,
         help: "put a copy back as the log of a program, while nothing holds the log",
         flags: &[DATA],
     },
@@ -470,9 +500,12 @@ pub fn command(name: &str) -> Option<&'static Command<'static>> {
     COMMANDS.iter().find(|command| command.name == name)
 }
 
-/// A command's words, read: its arguments in their order, and each flag given with its value, or none for a switch.
+/// A command's words, read: the program it is of, its arguments in their order, and each flag given with its value, or
+/// none for a switch.
 #[derive(Debug, Default)]
 pub struct Parsed {
+    /// The program, as it is named; none when it is left out, or when the command is of none.
+    pub program: Option<String>,
     /// The arguments.
     pub pos: Vec<String>,
     /// The flags given.
@@ -568,19 +601,52 @@ fn instant(value: &str) -> bool {
     clock_fine && zone_fine
 }
 
-/// A command's words, written after `bin`, read against what it takes: every flag is one the command has, every value is of its kind, and
-/// the arguments are as many as it takes. After `--`, every word is an argument, for an argument of `call` that starts
-/// with dashes.
+// Whether a word names a program: a file of one, or a folder that holds one.
+fn names_program(word: &str) -> bool {
+    let at = Path::new(word);
+    let ending = at.extension().and_then(OsStr::to_str);
+    matches!(ending, Some("sky" | "skyview"))
+        || at.join("sky.json").is_file()
+        || (at.ends_with("sky.json") && at.is_file())
+}
+
+// A word as it is typed: in quotes when it holds a space, or nothing.
+fn typed(word: &str) -> String {
+    if word.is_empty() || word.contains(char::is_whitespace) { format!("\"{word}\"") } else { word.to_string() }
+}
+
+// Which of a command's words, those before `--`, is its program: the first, when it names one, or when there is a word
+// more than the arguments it takes. Otherwise it was left out, and then no other word names one: written after an
+// argument, it would be given to an effect as a text, on the log of the program that is here.
+fn program_of(written: &str, command: &Command, words: &[String], given: usize) -> Result<Option<String>, Usage> {
+    let Some(first) = words.first() else { return Ok(None) };
+    if names_program(first) {
+        return Ok(Some(first.clone()));
+    }
+    if let Some(at) = words.iter().position(|word| names_program(word)) {
+        let others = words.iter().enumerate().filter(|(one, _)| *one != at).map(|(_, word)| word);
+        let again: Vec<String> = std::iter::once(&words[at]).chain(others).map(|word| typed(word)).collect();
+        return Err(Usage(format!("{written} takes the program first: {written} {}", again.join(" "))));
+    }
+    Ok((given > command.max).then(|| first.clone()))
+}
+
+/// A command's words, written after `bin`, read against what it takes: every flag is one the command has, every value is
+/// of its kind, and the arguments are as many as it takes. After `--`, every word is an argument, for an argument of
+/// `call` that starts with dashes, or that names a program.
 ///
 /// # Errors
 ///
-/// A flag the command does not have, one given twice, a value that is not of its kind, or too few or too many
-/// arguments.
+/// A flag the command does not have, one given twice, a value that is not of its kind, too few or too many arguments, or
+/// a program that does not come first.
 pub fn parse_args(bin: &str, command: &Command, argv: &[String]) -> Result<Parsed, Usage> {
     let mut parsed = Parsed::default();
     let mut words = argv.iter();
+    // How many of the words that are no flags come before `--`.
+    let mut before = None;
     while let Some(token) = words.next() {
         if token == "--" {
+            before = Some(parsed.pos.len());
             parsed.pos.extend(words.by_ref().cloned());
             break;
         }
@@ -613,8 +679,14 @@ pub fn parse_args(bin: &str, command: &Command, argv: &[String]) -> Result<Parse
         };
         parsed.flags.push((spec.name, Some(flag_value(flag, spec.kind, &value)?)));
     }
+    if command.program {
+        let before = before.unwrap_or(parsed.pos.len());
+        parsed.program = program_of(&command.written(bin), command, &parsed.pos[..before], parsed.pos.len())?;
+        parsed.pos.drain(..usize::from(parsed.program.is_some()));
+    }
     if parsed.pos.len() < command.min || parsed.pos.len() > command.max {
-        let takes = if command.args.is_empty() { "nothing" } else { command.args };
+        let takes = command.takes();
+        let takes = if takes.is_empty() { "nothing" } else { &takes };
         return Err(Usage(format!("{} takes {takes}", command.written(bin))));
     }
     Ok(parsed)
@@ -623,33 +695,40 @@ pub fn parse_args(bin: &str, command: &Command, argv: &[String]) -> Result<Parse
 /// What a command takes and does, as `skelpy <command> --help` says it, `bin` in place of `skelpy`.
 #[must_use]
 pub fn usage_of(bin: &str, command: &Command) -> String {
-    let args = if command.args.is_empty() { String::new() } else { format!(" {}", command.args) };
-    let mut lines =
-        vec![format!("usage: {}{args}", command.written(bin)), String::new(), format!("  {}", command.help)];
+    let usage = format!("usage: {} {}", command.written(bin), command.takes());
+    let mut lines = vec![usage.trim_end().to_string(), String::new(), format!("  {}", command.help)];
     if !command.flags.is_empty() {
         lines.push(String::new());
-        for flag in command.flags {
-            let named = match flag.value {
-                Some(value) => format!("{} {value}", flag.name),
-                None => flag.name.to_string(),
-            };
-            lines.push(format!("  {named:<22} {}", flag.help));
-        }
+        let named: Vec<String> = command
+            .flags
+            .iter()
+            .map(|flag| flag.value.map_or_else(|| flag.name.to_string(), |value| format!("{} {value}", flag.name)))
+            .collect();
+        lines.extend(listed(named.iter().zip(command.flags).map(|(named, flag)| (named.as_str(), flag.help))));
     }
     lines.join("\n")
+}
+
+/// What commands and flags do, each beside its name, one under the other.
+#[must_use]
+pub fn listed<'a>(all: impl Iterator<Item = (&'a str, &'a str)> + Clone) -> Vec<String> {
+    let width = all.clone().map(|(name, _)| name.chars().count()).max().unwrap_or(0);
+    all.map(|(name, help)| format!("  {name:<width$}   {help}")).collect()
 }
 
 /// Every command, as `skelpy --help` says them.
 #[must_use]
 pub fn usage(version: &str) -> String {
-    let width =
-        COMMANDS.iter().map(|command| format!("{} {}", command.name, command.args).chars().count()).max().unwrap_or(0);
+    let named: Vec<String> =
+        COMMANDS.iter().map(|command| format!("{} {}", command.name, command.takes()).trim_end().to_string()).collect();
     let mut lines =
         vec![format!("skelpy {version}"), String::new(), "usage: skelpy <command> [arguments]".into(), String::new()];
-    for command in COMMANDS {
-        lines.push(format!("  {:<width$}   {}", format!("{} {}", command.name, command.args), command.help));
-    }
-    lines.push(String::new());
-    lines.push("skelpy <command> --help says more of one command. skelpy --version says the version.".into());
+    lines.extend(listed(named.iter().zip(COMMANDS).map(|(named, command)| (named.as_str(), command.help))));
+    lines.extend([
+        String::new(),
+        "A command of a program takes it first; without it, it is the program of this folder, or of the nearest above."
+            .into(),
+        "skelpy <command> --help says more of one command. skelpy --version says the version.".into(),
+    ]);
     lines.join("\n")
 }

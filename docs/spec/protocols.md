@@ -49,7 +49,7 @@ its page would then be the server's own origin to a browser. A built server, and
 answers to any name.
 
 A page is never kept by a cache, never drawn in another site's frame, and never read as another kind than it says.
-The `/runtime.js` of the Rust build loads the window, compiled to WebAssembly, from `/runtime.<hash>.wasm`, at an
+`/runtime.js` loads the window, compiled to WebAssembly, from `/runtime.<hash>.wasm`, at an
 address with the first 12 hex digits of the SHA-256 of its bytes. Both are sent compressed as the request's
 `Accept-Encoding` takes, Brotli first, then gzip, compressed once as the server was built; `/runtime.js` is never kept
 by a cache, and the module is kept a year, since its address changes with its bytes.

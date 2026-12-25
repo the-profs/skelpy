@@ -24,20 +24,20 @@ exit = 1
 stderr = "error: this ? may end the effect after it has changed something, which would be kept\n  --> kept.sky:13:41\n   |\n13 |   let order = orders[id].or_err(Unknown)?\n   |                                         ^\n   = help: ask it before the first change, or match it, and reject what cannot be done, which keeps nothing\n   = see: skelpy explain question-mark\n"
 
 [[step]]
-run = ["call", "give", "results.sky", "ok(3)"]
+run = ["call", "results.sky", "give", "ok(3)"]
 stdout = "ok\nok(4)\n"
 stderr = "skelpy: results.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["call", "give", "results.sky", "err(SoldOut)"]
+run = ["call", "results.sky", "give", "err(SoldOut)"]
 stdout = "ok\nerr(SoldOut)\n"
 
 [[step]]
-run = ["call", "give", "results.sky", "3"]
+run = ["call", "results.sky", "give", "3"]
 exit = 2
-stderr = "skelpy: state is Result[Int, Reason]: \"3\" is not ok(...) or err(...). usage: skelpy call give results.sky <state: Result[Int, Reason]>\n"
+stderr = "skelpy: state is Result[Int, Reason]: \"3\" is not ok(...) or err(...). usage: skelpy call results.sky give <state: Result[Int, Reason]>\n"
 
 [[step]]
-run = ["call", "give", "results.sky", "err(Lost)"]
+run = ["call", "results.sky", "give", "err(Lost)"]
 exit = 2
-stderr = "skelpy: state is Reason: \"Lost\" is not one of Unknown, SoldOut. usage: skelpy call give results.sky <state: Result[Int, Reason]>\n"
+stderr = "skelpy: state is Reason: \"Lost\" is not one of Unknown, SoldOut. usage: skelpy call results.sky give <state: Result[Int, Reason]>\n"

@@ -254,7 +254,7 @@ pub fn serve(world: World, opts: Options, old: Option<OldServer>) -> Result<Serv
 fn addresses(host: Option<&str>, port: u16, scheme: &str) -> (String, String) {
     let where_ = match host {
         None | Some("0.0.0.0" | "::") => format!("{scheme}://localhost:{port} and every address of this machine"),
-        Some("127.0.0.1" | "localhost") => format!("{scheme}://localhost:{port}, this machine only"),
+        Some("127.0.0.1" | "localhost") => format!("{scheme}://localhost:{port} for this machine only"),
         Some(name) if name.contains(':') => format!("{scheme}://[{name}]:{port}"),
         Some(name) => format!("{scheme}://{name}:{port}"),
     };

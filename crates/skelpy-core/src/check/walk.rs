@@ -4,7 +4,8 @@
 use crate::errors::Span;
 use crate::syntax::ast;
 use crate::syntax::ast::{
-    Action, Expr, ExprKind, Item, ItemKind, Part, Pattern, Reply, Shape, Step, Stmt, StmtKind, Ui, UiKind, Wait,
+    Action, After, Else, Expr, ExprKind, Item, ItemKind, Part, Pattern, Reply, Shape, Step, Stmt, StmtKind, Ui, UiKind,
+    Wait,
 };
 use std::collections::BTreeSet;
 
@@ -430,12 +431,7 @@ pub fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
             out.extend(&after.args);
             out.extend(after.in_.as_ref());
             out.extend(after.key.as_ref());
-            if let Some(then) = &after.then {
-                out.extend(&then.args);
-            }
-            if let Some(compensate) = &after.compensate {
-                out.extend(&compensate.args);
-            }
+            out.extend(after.follows().flat_map(|call| &call.args));
         }
         _ => {}
     }
@@ -481,18 +477,15 @@ pub fn stmt_exprs_mut(stmt: &mut Stmt) -> Vec<&mut Expr> {
             }
         }
         StmtKind::After(after) => {
-            if let Wait::Worked(wait) = &mut after.wait {
+            let After { wait, args, in_, key, then, compensate, .. } = &mut **after;
+            if let Wait::Worked(wait) = wait {
                 out.push(wait);
             }
-            out.extend(after.args.iter_mut());
-            out.extend(after.in_.as_mut());
-            out.extend(after.key.as_mut());
-            if let Some(then) = &mut after.then {
-                out.extend(then.args.iter_mut());
-            }
-            if let Some(compensate) = &mut after.compensate {
-                out.extend(compensate.args.iter_mut());
-            }
+            out.extend(args.iter_mut());
+            out.extend(in_.as_mut());
+            out.extend(key.as_mut());
+            let follows = then.iter_mut().chain(compensate.as_mut().and_then(Else::call_mut));
+            out.extend(follows.flat_map(|call| &mut call.args));
         }
         _ => {}
     }

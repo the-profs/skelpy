@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":3,\"reason\":\"a crossing names the effect that runs if the other rejects\",\"kind\":\"crossing\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":3,\"reason\":\"a crossing names the effect that runs if the other rejects\",\"help\":\"else refused(...) runs when take refuses it; else nothing, when that is all\",\"kind\":\"crossing\"}]}\n"

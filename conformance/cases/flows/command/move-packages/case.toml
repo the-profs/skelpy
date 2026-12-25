@@ -1,0 +1,15 @@
+about = "what moves takes with it what it uses of a package, and what is left in a file that no file imports any more keeps only what it uses"
+
+[[step]]
+run = ["move", "app", "prices.full", "costs"]
+files = { "app/costs.sky" = "use tax { with_tax }\n\nexport pure full(n: Int) -> Int { with_tax(n) }\n", "app/app.sky" = "import prices\nimport costs\n\nshared last: Int = 0\n\neffect set(n: Int) {\n  allow anyone\n  last <- costs.full(n) + prices.round(n)\n}\n\ntest \"a price\" {\n  session anna\n  set(100) as anna\n  expect last == 220\n}\n", "app/prices.sky" = "use tax { without_tax }\nuse tax.rounding as tens\n\nexport pure round(n: Int) -> Int { tens.to_tens(n) }\n\nexport pure bare(n: Int) -> Int { without_tax(n) }\n" }
+stdout = "full moved to costs.sky\napp.sky: names them in costs.sky\n"
+
+[[step]]
+run = ["move", "app", "prices.round", "costs"]
+files = { "app/costs.sky" = "use tax { with_tax }\nuse tax.rounding as tens\n\nexport pure full(n: Int) -> Int { with_tax(n) }\n\nexport pure round(n: Int) -> Int { tens.to_tens(n) }\n", "app/app.sky" = "import costs\n\nshared last: Int = 0\n\neffect set(n: Int) {\n  allow anyone\n  last <- costs.full(n) + costs.round(n)\n}\n\ntest \"a price\" {\n  session anna\n  set(100) as anna\n  expect last == 220\n}\n", "app/prices.sky" = "use tax { without_tax }\n\nexport pure bare(n: Int) -> Int { without_tax(n) }\n" }
+stdout = "round moved to costs.sky\napp.sky: names them in costs.sky\nprices.sky: no file imports it any more\n"
+
+[[step]]
+run = ["test", "app"]
+stdout = "app/app.sky: ok\n1 test in 1 program\n"

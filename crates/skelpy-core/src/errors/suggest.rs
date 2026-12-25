@@ -61,6 +61,19 @@ pub fn nearest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Opti
     best
 }
 
+/// The nearest of names that are written with their module, `seats.add_seats`, to a word that may leave it out, as
+/// `add_seats` and `add_seat` do.
+pub fn nearest_in_modules<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let names: Vec<&str> = names.into_iter().collect();
+    // As much of a name's end as the word has parts.
+    let parts = word.matches('.').count() + 1;
+    let end = |name: &'a str| name.rmatch_indices('.').nth(parts - 1).map_or(name, |(at, _)| &name[at + 1..]);
+    let of = |found: &str| names.iter().copied().find(|name| end(name) == found);
+    of(word)
+        .or_else(|| nearest(word, names.iter().copied()))
+        .or_else(|| of(nearest(word, names.iter().copied().map(end))?))
+}
+
 /// `did you mean ...?` for the nearest name, when there is one.
 pub fn did_you_mean<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Option<String> {
     nearest(word, names).map(|found| format!("did you mean `{found}`?"))
@@ -116,24 +129,6 @@ pub fn slip<'a>(span: &Span, word: &str, names: impl IntoIterator<Item = &'a str
     Slip { help, replace }
 }
 
-/// A name of a module is written in its file by itself, `place`, and known to the program as `orders.place`, so in a
-/// module a short name is held to the module's own names too, written short.
-pub fn slip_in_file<'a>(span: &Span, word: &str, names: impl IntoIterator<Item = &'a str>) -> Slip {
-    let module = span
-        .file()
-        .and_then(|file| file.strip_suffix(".sky"))
-        .map(|path| path.split('/').collect::<Vec<_>>().join("."))
-        .unwrap_or_default();
-    let all: Vec<&str> = names.into_iter().collect();
-    let prefix = format!("{module}.");
-    let own: Vec<&str> = if module.is_empty() || word.contains('.') {
-        Vec::new()
-    } else {
-        all.iter().filter_map(|name| name.strip_prefix(prefix.as_str())).collect()
-    };
-    slip(span, word, all.iter().copied().chain(own))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +142,12 @@ mod tests {
         assert_eq!(nearest("A", ["a"]), Some("a"));
         assert_eq!(nearest("b.Tool", ["b.tools"]), None, "a kind and a value");
         assert_eq!(nearest("b.tool", ["b.Tool"]), Some("b.Tool"));
+        let effects = ["buy", "seats.add_seats", "shop.seats.take"];
+        assert_eq!(nearest_in_modules("add_seats", effects), Some("seats.add_seats"));
+        assert_eq!(nearest_in_modules("add_seat", effects), Some("seats.add_seats"));
+        assert_eq!(nearest_in_modules("seat.take", effects), Some("shop.seats.take"));
+        assert_eq!(nearest_in_modules("bui", effects), Some("buy"));
+        assert_eq!(nearest_in_modules("leave", effects), None);
         let span = Span::default();
         assert_eq!(slip(&span, "lable", ["label"]).replace.len(), 1);
         assert!(slip(&span, "cat", ["bat", "rat"]).replace.is_empty());

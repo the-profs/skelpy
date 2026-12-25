@@ -5,7 +5,6 @@
 
 use crate::End;
 use crate::args::Parsed;
-use skelpy_core::errors::kinds::codes;
 use skelpy_core::value::json::{Json, parse_json};
 use std::path::Path;
 
@@ -15,29 +14,28 @@ const END: &str = "<!-- skelpy:end -->";
 const SKILLS: [&str; 2] = [".agents/skills/skelpy/SKILL.md", ".claude/skills/skelpy/SKILL.md"];
 /// The skill's metadata says skelpy wrote it, so a skill of the same name that someone else wrote is kept.
 const MARK: &str = "generated-by: \"skelpy agents\"";
-/// The texts, files both builds read, so each writes the same.
-const RULES: &str = include_str!("../../../docs/agents/rules.md");
+/// What AGENTS.md says, which an agent reads at every task: that there is a skill, and the few rules that hold of
+/// every change.
+const RULES: &str = include_str!("../../../docs/agents/agents.md");
+/// What the skill says, which an agent reads when a task touches Skelpy: how to work, and what is unlike other
+/// languages.
 const SKILL: &str = include_str!("../../../docs/agents/skill.md");
-
-// The rules every agent reads, in AGENTS.md and in the skill: few, and the ones that are not in other languages.
-fn rules(version: &str) -> String {
-    RULES.trim_end().replace("{{version}}", version)
-}
 
 fn agents_section(version: &str) -> String {
     format!(
         "{BEGIN}\n## Skelpy\n\n{}\n\nThis section is written by `skelpy agents`, which rewrites it after an update of skelpy; write your own notes outside it.\n{END}",
-        rules(version)
+        RULES.trim_end().replace("{{version}}", version)
     )
 }
 
 fn skill(version: &str) -> String {
-    let kinds: Vec<String> = codes().iter().map(|code| format!("`{code}`")).collect();
-    SKILL.replacen("{{rules}}", &rules(version), 1).replace("{{version}}", version).replacen(
-        "{{kinds}}",
-        &kinds.join(", "),
-        1,
-    )
+    SKILL.replace("{{version}}", version)
+}
+
+/// The skill without its header, as `skelpy mcp` gives it to an agent that has no files of the folder.
+pub fn skill_text() -> String {
+    let body = SKILL.splitn(3, "---\n").nth(2).unwrap_or(SKILL);
+    body.trim().replace("{{version}}", skelpy_core::VERSION)
 }
 
 /// What each file should hold now, given what it holds: its text, or why it is kept as it is.
@@ -51,12 +49,12 @@ fn wanted(file: &str, now: Option<&str>, version: &str) -> Wanted {
         let mut config: Vec<(String, Json)> = Vec::new();
         if let Some(now) = now {
             match parse_json(now) {
-                Some(Json::Object(fields)) => config = fields,
-                Some(_) => return Wanted::Kept(".mcp.json does not hold an object".into()),
-                None => {
-                    return Wanted::Kept(
-                        ".mcp.json is not JSON, so skelpy does not write into it; add the server skelpy by hand".into(),
-                    );
+                Ok(Json::Object(fields)) => config = fields,
+                Ok(_) => return Wanted::Kept(".mcp.json does not hold an object".into()),
+                Err(why) => {
+                    return Wanted::Kept(format!(
+                        ".mcp.json is {why}, so skelpy does not write into it; add the server skelpy by hand"
+                    ));
                 }
             }
         }

@@ -5,9 +5,10 @@
 //! of old calls.
 
 use skelpy_core::check::program::Program;
+use skelpy_core::log::event::{record, set_field};
 use skelpy_core::value::Value;
 use skelpy_runtime::disk::{refuse, steps};
-use skelpy_runtime::log::store::read_root;
+use skelpy_runtime::log::store::{Reading, Store, read_root};
 use skelpy_runtime::world::serve::token_key;
 use skelpy_runtime::world::{Ids, Outcome, World};
 use std::path::{Path, PathBuf};
@@ -219,12 +220,57 @@ fn a_record_changed_again_at_the_same_version_is_told_once_an_event_of_it_is_wri
     assert_eq!(root().field("version"), Some(&Value::Int(2)));
     let why = opened(&tax, &log).err().expect("refused");
     assert!(why.contains("write migrate Item 2 -> 3 { tax: ... }"), "{why}");
-    assert!(
-        why.contains("schema header does not match: migrate Item 1 -> 2 is not the one that made the rows"),
-        "{why}"
-    );
+    assert!(why.contains("migrate Item 1 -> 2 is not the one that made the rows of the log"), "{why}");
     let world = opened(&city, &log).expect("it opens as it was written");
     assert_eq!(world.read("items").map(|items| items.items().len()), Some(2));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A record that only a pure makes is in no log: it changes, and goes, as a pure does.
+#[test]
+fn a_record_that_no_log_holds_changes_without_a_step() {
+    let base = folder("computed");
+    let log = base.join("app.log");
+    let of = |record: &str, sum: &str| {
+        format!(
+            "record Item {{ id: Id, price: Int }}\n{record}\nshared items: List[Item] = []\n\
+             pure doubled(n: Int) -> Int {{ {sum} }}\n\
+             effect add(price: Int) {{\n  allow anyone\n  let id = Id.new()\n  items[id] <- Item {{ id: id, price: doubled(price) }}\n}}\n"
+        )
+    };
+    let two = of("record Sum { a: Int, b: Int }", "let sum = Sum { a: n, b: n }\n  sum.a + sum.b");
+    done(&mut opened(&two, &log).expect("made"), "add", vec![Value::Int(1)]);
+    let records = || {
+        let header = read_root(&log).expect("a root").field("header").expect("a header").clone();
+        header.items().iter().map(|record| record.field("name").expect("a name").show()).collect::<Vec<_>>()
+    };
+    assert_eq!(records(), ["Item"]);
+    let three =
+        of("record Sum { a: Int, b: Int, c: Int }", "let sum = Sum { a: n, b: n, c: 0 }\n  sum.a + sum.b + sum.c");
+    for text in [&three, &of("", "n * 2")] {
+        let mut world = opened(text, &log).expect("it opens");
+        done(&mut world, "add", vec![Value::Int(2)]);
+        // The log says nothing that the version before does not read, so it is not kept as it was.
+        assert!(!log.join("before").exists());
+    }
+    // One of an earlier build says every record, and holds no row of this one either.
+    let mut root = read_root(&log).expect("a root");
+    let said = |name: &str, field: &str| {
+        record(vec![
+            ("name", Value::text(name)),
+            ("version", Value::Int(1)),
+            ("hash", Value::text("")),
+            ("fields", Value::List(vec![Value::text(field)].into())),
+        ])
+    };
+    let held = root.field("header").expect("a header").items()[0].clone();
+    for (name, is_read) in [("Sum", true), ("Gone", true), ("Item", false)] {
+        let of_item = if name == "Item" { Vec::new() } else { vec![held.clone()] };
+        let header = of_item.into_iter().chain([said(name, "z: Int")]).collect::<Vec<_>>();
+        root = set_field(&root, "header", Value::List(header.into()));
+        Store::open(&log, Reading::Whole).expect("the store").0.write_root(&root).expect("the root");
+        assert_eq!(opened(&three, &log).is_ok(), is_read, "{name}");
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 

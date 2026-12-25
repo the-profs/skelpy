@@ -39,15 +39,11 @@ export effect enrol(course: Id, personal name of caller: Text) {
   }
   if courses[course] is some(found) {
     let attempt = Id.new()
-    after 0.ms enrolments.ask(course, found.teacher, caller, name) key attempt else not_enrolled(attempt)
+    // One refused, because the student holds one in the course already, leaves nothing to undo.
+    after 0.ms enrolments.ask(course, found.teacher, caller, name) key attempt else nothing
   } else {
     reject "no such course"
   }
-}
-
-// An enrolment refused, because the student holds one in the course already, leaves nothing to undo.
-effect not_enrolled(attempt: Id) {
-  allow caller == clock
 }
 
 // The copy of a course, a moment after it was opened: what other modules read, which may be that moment old.

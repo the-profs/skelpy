@@ -68,7 +68,7 @@ effect admitted(registry: secret, id: Id) {
       after 0.ms seats.give_back(held.course)
     } else {
       enrolments[id].state <- Admitted
-      after 0.ms registry.exec("insert into registrations (enrolment, course, student) values ($1, $2, $3)", id, held.course, held.student) key id then registered(id) else not_registered(id)
+      after 0.ms registry.exec("insert into registrations (enrolment, course, student) values ($1, $2, $3)", id, held.course, held.student) key id then registered(id) else nothing
     }
   }
 }
@@ -90,10 +90,6 @@ effect registered(id: Id) {
   }
 }
 
-effect not_registered(id: Id) {
-  allow caller == clock
-}
-
 // A student withdraws. A seat held passes to the first who waits for the course, or back to the course.
 export effect withdraw(registry: secret, id: Id) locks enrolments {
   allow enrolments[id] is some(held) and held.student == caller
@@ -104,12 +100,12 @@ export effect withdraw(registry: secret, id: Id) locks enrolments {
     enrolments[id].state <- Withdrawn
     if held.state == Admitted {
       let gone = Id.new()
-      after 0.ms registry.exec("delete from registrations where enrolment = $1", id) key gone else not_registered(id)
+      after 0.ms registry.exec("delete from registrations where enrolment = $1", id) key gone else nothing
       // The first who waits for the course, by their place in the line.
       if first(enrolments) { e in e.course == held.course and e.state == Waiting } by turn is some(promoted) {
         enrolments[promoted.id].state <- Admitted
         let entry = Id.new()
-        after 0.ms registry.exec("insert into registrations (enrolment, course, student) values ($1, $2, $3)", promoted.id, promoted.course, promoted.student) key entry then registered(promoted.id) else not_registered(promoted.id)
+        after 0.ms registry.exec("insert into registrations (enrolment, course, student) values ($1, $2, $3)", promoted.id, promoted.course, promoted.student) key entry then registered(promoted.id) else nothing
       } else {
         after 0.ms seats.give_back(held.course)
       }

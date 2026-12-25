@@ -1,0 +1,16 @@
+about = "a record of a module that changed is told the step to write in its file, with its kinds by their own names, and one that only a pure makes, which no log holds, is told nothing"
+
+[[step]]
+run = ["call", "was/app.sky", "buy", "40"]
+stdout = "ok\n"
+stderr = "skelpy: was/app.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["copy", "was/app.sky", "kept.log"]
+stdout = "copied {{int}} bytes, 1 event, to kept.log\n"
+
+[[step]]
+run = ["check", "now/app.sky", "--log", "kept.log"]
+exit = 1
+stdout = "now/app.sky: ok (0 screens, 2 effects)\n"
+stderr = "kept.log: record orders.Order adds weight: Float and removes size: orders.Size without a migration, and the log holds rows of it as they were: write migrate Order 1 -> 2 (size: Size) { weight: ... } in orders.sky\n"

@@ -1,23 +1,8 @@
 //! Paths as the command line reads them: resolved from a folder with their `.` and `..` worked out and their links kept,
 //! as Node's `path` does, and the way from one folder to another.
 
+use skelpy_runtime::disk::normal;
 use std::path::{Component, Path, PathBuf};
-
-/// A path with its `.` and `..` worked out, as a path resolved from a folder is: the links on the way are kept.
-#[must_use]
-pub fn normal(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            other => out.push(other),
-        }
-    }
-    out
-}
 
 /// A path from a folder, worked out; one that is absolute is itself.
 #[must_use]
@@ -35,6 +20,12 @@ pub fn relative(from: &Path, to: &Path) -> String {
     let mut parts: Vec<String> = vec!["..".to_string(); a.len() - same];
     parts.extend(b[same..].iter().map(|part| part.as_os_str().to_string_lossy().into_owned()));
     parts.join(std::path::MAIN_SEPARATOR_STR)
+}
+
+/// A path written with `/`, as Skelpy writes the files of a program on every system.
+#[must_use]
+pub fn written_with_slashes(path: &str) -> String {
+    path.replace(std::path::MAIN_SEPARATOR, "/")
 }
 
 /// Whether a way from a folder leaves it: `..`, a way that starts with it, or another root.

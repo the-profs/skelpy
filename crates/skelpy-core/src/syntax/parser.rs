@@ -3,10 +3,10 @@
 
 use super::ast;
 use super::ast::{
-    Action, Aggregate, Alias, Arg, Base, CallPurpose, CallRef, Daily, Expr, ExprKind, Field, FieldValue, ForHead, Form,
-    GateCall, Item, ItemKind, KindParam, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param,
-    Part, PartName, Path, Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Ui,
-    UiKind, Unop, WasName, WidgetEvent,
+    Action, Aggregate, Alias, Arg, Base, CallPurpose, CallRef, Daily, Else, Expr, ExprKind, Field, FieldValue, ForHead,
+    Form, GateCall, Item, ItemKind, KindParam, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned,
+    Param, Part, PartName, Path, Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind,
+    Ui, UiKind, Unop, WasName, WidgetEvent,
 };
 use super::ast::{FUNCTION, NO_NAME, SELF, Signature, TUPLE};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read_source};
@@ -822,7 +822,7 @@ impl Parser {
             if err.help.is_none() && err.all.is_empty() {
                 err.help = self.foreign(&err.span).map(str::to_string);
             }
-            met.extend(if err.all.is_empty() { vec![err] } else { err.all });
+            met.extend(err.into_each());
         }
         met
     }
@@ -3034,7 +3034,9 @@ impl Parser {
                 };
                 let compensate = if self.is_kw("else") {
                     self.eat_kw("else")?;
-                    Some(self.call_ref()?)
+                    let is_nothing = self.is_id("nothing") && !self.sym_at(1, "(");
+                    self.i += usize::from(is_nothing);
+                    Some(if is_nothing { Else::Nothing } else { Else::Call(self.call_ref()?) })
                 } else {
                     None
                 };

@@ -1523,7 +1523,7 @@ impl World {
             result: filed.keep(&result),
             reads: Value::List(reads.into()),
             writes: Value::Rec(Rec::sorted(logged)),
-            schema: self.schema(),
+            schema: Arc::default(),
             schedule: Value::List(schedule.clone().into()),
             gate_key,
             declassify,
@@ -1746,12 +1746,6 @@ impl World {
             return row_patch_at(before, after, slots);
         }
         row_patch(&item.before, &item.sealed)
-    }
-
-    /// The version of each record, in the order of their names, as an event says the schema it was written in: one
-    /// list, shared by every event this world writes.
-    pub(crate) fn schema(&self) -> Arc<Vec<(String, i64)>> {
-        self.c.schema.clone()
     }
 
     // The arguments as the log keeps them: a secret not at all, and, of a call that wrote, sent, or gave back anything as a

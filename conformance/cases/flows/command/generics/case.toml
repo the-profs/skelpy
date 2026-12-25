@@ -54,30 +54,30 @@ exit = 1
 stderr = "error: a personal value needs a personal field\n  --> copied.sky:13:34\n   |\n13 |   for one in people limit 10 { n <- held(Box { value: one.name }) }\n   |                                  ^\n   = see: skelpy explain personal-leak\n"
 
 [[step]]
-run = ["call", "add", "generics.sky", '["tea", "milk"]', '{"Moved": [2, "up"]}']
+run = ["call", "generics.sky", "add", '["tea", "milk"]', '{"Moved": [2, "up"]}']
 stdout = "ok\n"
 stderr = "skelpy: generics.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["call", "add", "generics.sky", "[]", '{"Moved": ["up", 2]}']
+run = ["call", "generics.sky", "add", "[]", '{"Moved": ["up", 2]}']
 exit = 2
-stderr = "skelpy: item 1 of Moved of change is a string, where Int is asked for. usage: skelpy call add generics.sky <names: List[Text]> <change: Change[Int, Text]>\n"
+stderr = "skelpy: item 1 of Moved of change is a string, where Int is asked for. usage: skelpy call generics.sky add <names: List[Text]> <change: Change[Int, Text]>\n"
 
 [[step]]
-run = ["call", "said", "generics.sky"]
+run = ["call", "generics.sky", "said"]
 stdout = "ok\nMoved(2, up)\n"
 
 [[step]]
-run = ["call", "shelve", "generics.sky", "top", '{"Moved": [1, {"Moved": ["tea", true]}]}']
+run = ["call", "generics.sky", "shelve", "top", '{"Moved": [1, {"Moved": ["tea", true]}]}']
 stdout = "ok\n"
 
 [[step]]
-run = ["call", "shelve", "generics.sky", "top", '{"Moved": [1, {"Moved": [3, true]}]}']
+run = ["call", "generics.sky", "shelve", "top", '{"Moved": [1, {"Moved": [3, true]}]}']
 exit = 2
-stderr = "skelpy: item 1 of Moved of item 2 of Moved of change is a number, where Text is asked for. usage: skelpy call shelve generics.sky <name: Text> <change: Change[Int, Change[Text, Bool]]>\n"
+stderr = "skelpy: item 1 of Moved of item 2 of Moved of change is a number, where Text is asked for. usage: skelpy call generics.sky shelve <name: Text> <change: Change[Int, Change[Text, Bool]]>\n"
 
 [[step]]
-run = ["call", "prices", "generics.sky"]
+run = ["call", "generics.sky", "prices"]
 stdout = "ok\n[[3, 3]]\n"
 
 [[step]]

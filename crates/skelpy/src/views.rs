@@ -230,11 +230,8 @@ fn left_import(item: &Item, items: &[Item], lines: &[String], cut: &[(usize, usi
         return Left::Stays;
     }
     let own = import_lines(lines, item);
-    let imports: Vec<(usize, usize)> = items
-        .iter()
-        .filter(|one| matches!(one.kind, ItemKind::Import { .. } | ItemKind::Use { .. }))
-        .map(|one| import_lines(lines, one))
-        .collect();
+    let imports: Vec<(usize, usize)> =
+        items.iter().filter(|one| one.kind.brings()).map(|one| import_lines(lines, one)).collect();
     let mut words: HashSet<String> = HashSet::new();
     for (index, line) in lines.iter().enumerate() {
         if imports.iter().chain(cut).any(|(first, last)| index >= *first && index <= *last) {

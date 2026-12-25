@@ -1,0 +1,13 @@
+export record Order {
+  id: Id
+  total: Int
+  weight: Float
+}
+
+export shared orders: List[Order] = []
+
+export effect place(total: Int) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total, weight: 1.5 }
+}

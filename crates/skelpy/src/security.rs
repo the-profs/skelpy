@@ -7,7 +7,7 @@
 
 use crate::End;
 use crate::args::Parsed;
-use crate::check::{compiled, entry_of};
+use crate::check::{compiled, entry_given};
 use crate::map::{program_map, system_text, tenant_guarantees};
 use crate::processing::processing_of;
 use crate::surface::{surface_text, surfaces_of};
@@ -743,7 +743,7 @@ pub fn program_report(
         .unwrap_or_else(|| PathBuf::from("."));
     let read_json = |name: &str| -> Result<Option<Json>, String> {
         match std::fs::read_to_string(dir.join(name)) {
-            Ok(text) => parse_json(&text).map(Some).ok_or_else(|| format!("{name} is not JSON")),
+            Ok(text) => parse_json(&text).map(Some).map_err(|why| format!("{name} is {why}")),
             Err(_) => Ok(None),
         }
     };
@@ -793,7 +793,7 @@ pub fn program_report(
 
 /// Runs `skelpy security`.
 pub fn run(args: &Parsed) -> End {
-    let file = match entry_of(&args.pos[0]) {
+    let file = match entry_given(args) {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
     };

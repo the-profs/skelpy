@@ -286,7 +286,7 @@ impl Client {
                     return Err(status_failed(status, "the model"));
                 }
                 let text = bounded(answer)?;
-                let data = parse_json(&text).ok_or_else(|| refused("the answer of the model is not JSON"))?;
+                let data = parse_json(&text).map_err(|_| refused("the answer of the model is not JSON"))?;
                 let mut said = String::new();
                 if let Json::Object(fields) = &data
                     && let Some((_, Json::List(blocks))) = fields.iter().find(|(name, _)| name == "content")

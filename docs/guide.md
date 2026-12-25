@@ -578,7 +578,7 @@ A personal value goes to another effect, in a call or a message, only to be file
 
 ```sky fragment
 // catalog.sky
-effect enrol(course: Id, personal name of caller: Text) { ... after 0.ms enrolments.ask(course, found.teacher, caller, name) key attempt else not_enrolled(attempt) }
+effect enrol(course: Id, personal name of caller: Text) { ... after 0.ms enrolments.ask(course, found.teacher, caller, name) key attempt else nothing }
 // enrolments.sky
 effect ask(course: Id, teacher: Id, student: Id, personal name of student: Text) for teaching locks enrolments { allow caller == clock ... }
 ```

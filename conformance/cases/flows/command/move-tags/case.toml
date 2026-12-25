@@ -5,12 +5,12 @@ run = ["test", "."]
 stdout = "app.sky: ok\n1 test in 1 program\n"
 
 [[step]]
-run = ["call", "add", "."]
+run = ["call", ".", "add"]
 stdout = "ok\n"
 stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["move", "tokens.Node", "nodes", "."]
+run = ["move", ".", "tokens.Node", "nodes"]
 files = { "nodes.sky" = "export enum Node was tokens.Node { If(Int, Int), Word(Text) }\n", "tokens.sky" = "import nodes { Node }\n\nexport enum Token { If, Let, End }\n\nexport enum Leaf { Bud, Green }\n\nexport enum Season { Green, White }\n\nexport pure first_of(t: Token) -> Text {\n  match t {\n    Token.If -> \"if\"\n    Let -> \"let\"\n    End -> \"end\"\n  }\n}\n\nexport pure cost(n: Node) -> Int {\n  match n {\n    Node.If(a, b) -> a + b\n    Word(_) -> 1\n  }\n}\n", "app.sky" = "import tokens { Token, Leaf, Season, first_of, cost }\nimport nodes { Node }\n\nshared last: Token = End\nshared leaf: Leaf = Bud\nshared season: Season = White\n\neffect add() {\n  allow anyone\n  last <- Token.If\n}\n\npure all() -> Int {\n  cost(Node.If(1, 2)) + cost(Word(\"a\"))\n}\n\ntest \"tags\" {\n  session anna\n  add() as anna\n  expect all() == 4\n  expect first_of(Token.If) == \"if\"\n}\n" }
 stdout = "Node moved to nodes.sky, with was tokens.Node\napp.sky: names them in nodes.sky\n"
 
@@ -23,7 +23,7 @@ run = ["check", ".", "--log", "app.sky.log"]
 stdout = "app.sky: ok (0 screens, 1 effect)\napp.sky.log: the program reads it whole (1 event)\n"
 
 [[step]]
-run = ["move", "tokens.Leaf", "nodes", "."]
+run = ["move", ".", "tokens.Leaf", "nodes"]
 stdout = ""
 exit = 1
 stderr = "after the move the program would not compile, so nothing was written:\nnodes.sky:3:22: the log would read tokens.Green as nodes.Green, and tokens.Green is a tag of tokens.Season now\n"

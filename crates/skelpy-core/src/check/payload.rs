@@ -22,7 +22,7 @@ pub fn check_payload(prog: &Program, effect: &ast::Effect) -> Result<()> {
         if after.key.is_none() || found.is_err() {
             return;
         }
-        let then = after.then.iter().chain(&after.compensate).flat_map(|call| &call.args);
+        let then = after.follows().flat_map(|call| &call.args);
         found = after.args.iter().chain(then).try_for_each(|arg| carries_none(prog, arg));
     });
     found
@@ -101,9 +101,16 @@ pub fn check_crossings(effect: &ast::Effect, prog: &Program) -> Result<()> {
                 }
                 if after.key.is_some() || after.compensate.is_some() {
                     let Some(key) = &after.key else { return fail(span, "a crossing names a key") };
-                    let Some(compensate) = &after.compensate else {
-                        return fail(span, "a crossing names the effect that runs if the other rejects");
-                    };
+                    if after.compensate.is_none() {
+                        return fail_help(
+                            span,
+                            "a crossing names the effect that runs if the other rejects",
+                            format!(
+                                "else refused(...) runs when {} refuses it; else nothing, when that is all",
+                                after.name
+                            ),
+                        );
+                    }
                     if !crossing_key(key, effect, items) {
                         return fail(
                             &key.span,
@@ -118,8 +125,10 @@ pub fn check_crossings(effect: &ast::Effect, prog: &Program) -> Result<()> {
                     {
                         return fail(span, format!("unknown effect {}", then.name));
                     }
-                    if !prog.effects.contains(&compensate.name) {
-                        return fail(span, format!("unknown effect {}", compensate.name));
+                    if let Some(undo) = after.undo()
+                        && !prog.effects.contains(&undo.name)
+                    {
+                        return fail(span, format!("unknown effect {}", undo.name));
                     }
                     // The same key to two effects is two keys. To one effect twice it is a mistake.
                     if let Some(mark) = crossing_mark(key)

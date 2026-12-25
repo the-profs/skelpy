@@ -1,0 +1,6 @@
+import paid
+
+export effect pay(n: Int) {
+  allow anyone
+  paid.add(n)
+}

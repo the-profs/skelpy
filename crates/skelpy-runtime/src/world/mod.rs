@@ -533,9 +533,9 @@ pub struct World {
     operator: operator::Operator,
     // Why a row of the log could not be brought to the version of its record now, which refuses the log.
     unmigrated: Option<String>,
-    // The records whose fields the header of the log being read does not say, whose rows are held to the record as they
-    // are read.
-    unsaid_rows: HashSet<String>,
+    // The version of each record whose fields the header of the log being read says, while it is read: a row of another
+    // record, or at a version after, is held to its record. None when every row is of what the header says.
+    rows_said: Option<HashMap<String, i64>>,
     // What is said of the log the world was read from; of a log of today's, for one it began.
     read_from: journal::ReadFrom,
     // Whether commits are held for the server's turn, to share one wait for the disk.
@@ -658,7 +658,7 @@ impl World {
             audited: HashSet::new(),
             disk_failed: None,
             unmigrated: None,
-            unsaid_rows: HashSet::new(),
+            rows_said: None,
             read_from: journal::ReadFrom::default(),
             holding: false,
             forgetting: Vec::new(),

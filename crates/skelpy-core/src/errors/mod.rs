@@ -134,6 +134,18 @@ impl CompileError {
         first.all = all;
         first
     }
+
+    /// Each mistake of a pass: this one alone, or all those it reads as the first of.
+    #[must_use]
+    pub fn each(&self) -> &[CompileError] {
+        if self.all.is_empty() { std::slice::from_ref(self) } else { &self.all }
+    }
+
+    /// Each mistake of a pass, to keep.
+    #[must_use]
+    pub fn into_each(self) -> Vec<CompileError> {
+        if self.all.is_empty() { vec![self] } else { self.all }
+    }
 }
 
 impl fmt::Display for CompileError {
@@ -147,6 +159,15 @@ impl fmt::Display for CompileError {
 
 impl std::error::Error for CompileError {}
 
+/// An import that nothing in its file uses: the names it brings that are not used, and the mistake that says so.
+#[derive(Clone, Debug)]
+pub struct Unused {
+    /// The names, as the file writes them.
+    pub names: Vec<String>,
+    /// The mistake.
+    pub err: CompileError,
+}
+
 /// The mistakes a pass finds, gathered so that one mistake does not hide the others.
 #[derive(Debug, Default)]
 pub struct Found(Vec<CompileError>);
@@ -154,11 +175,7 @@ pub struct Found(Vec<CompileError>);
 impl Found {
     /// A mistake.
     pub fn push(&mut self, err: CompileError) {
-        if err.all.is_empty() {
-            self.0.push(err);
-        } else {
-            self.0.extend(err.all);
-        }
+        self.0.extend(err.into_each());
     }
 
     /// A mistake at a place, with what to try when there is something.
@@ -173,6 +190,27 @@ impl Found {
         if let Err(err) = found {
             self.push(err);
         }
+    }
+
+    /// The imports that nothing uses, beside what else is found: not one that is a mistake itself, nor one whose name
+    /// another mistake is a slip of, which is used there. The edit that takes one away is sure only in a file with no
+    /// other mistake.
+    pub fn unused(&mut self, imports: Vec<Unused>) {
+        let mut left = Vec::new();
+        for Unused { names, mut err } in imports {
+            let mut others = self.0.iter().filter(|other| other.span.file() == err.span.file()).peekable();
+            if others.peek().is_some() {
+                err.replace.clear();
+            }
+            let meant = |other: &CompileError| {
+                let writes = |edit: &Replace| matches!(edit, Replace::Text { text, .. } if names.contains(text));
+                other.span == err.span || other.replace.iter().any(writes)
+            };
+            if !others.any(meant) {
+                left.push(err);
+            }
+        }
+        self.0.extend(left);
     }
 
     /// Whether nothing is found yet.

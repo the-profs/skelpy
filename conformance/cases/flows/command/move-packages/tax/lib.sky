@@ -1,0 +1,2 @@
+export pure with_tax(n: Int) -> Int { n + n / 5 }
+export pure without_tax(n: Int) -> Int { n * 5 / 6 }

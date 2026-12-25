@@ -3,12 +3,12 @@
 //! keeps its byte order mark and its line endings.
 
 use crate::check::read_program;
+use crate::form::Form;
 use crate::views::move_to_views;
 use skelpy_core::errors::fix::{Edit, apply_edits, fix_of};
 use skelpy_core::package::Failure;
 use skelpy_core::package::read::read_units;
 use skelpy_core::syntax::ast::ItemKind;
-use skelpy_core::syntax::lexer::read_source;
 use skelpy_runtime::disk::DiskTree;
 use std::path::Path;
 
@@ -59,7 +59,8 @@ pub fn fix_program(path: &str) -> Result<(Vec<Made>, bool, Vec<String>), String>
 fn move_screens(dir: &Path, entry: &str, made: &mut Vec<Made>) -> Result<Vec<String>, String> {
     let tree = DiskTree::new(dir);
     let source =
-        read_source(&String::from_utf8_lossy(&std::fs::read(dir.join(entry)).map_err(|_| format!("no file {entry}"))?));
+        Form::read(&String::from_utf8_lossy(&std::fs::read(dir.join(entry)).map_err(|_| format!("no file {entry}"))?))
+            .0;
     if !dir.join("sky.json").exists() {
         // The folder becomes the program's, so a program of one file among others is moved to a folder of its own
         // first. A file of tests is its module's: `courses.test.sky` of `courses.sky`.
@@ -130,7 +131,7 @@ fn rounds(path: &str, dir: &Path, entry: &str, made: &mut Vec<Made>) -> Result<b
         // its path inside the program's folder, is not the program's to change.
         let mine = |file: &str| file == entry || reading.own.iter().any(|one| one == file);
         let mut by_file: Vec<(String, Vec<(Edit, String)>)> = Vec::new();
-        let all = if err.all.is_empty() { std::slice::from_ref(&err) } else { err.all.as_slice() };
+        let all = err.each();
         // An edit is in its mistake's file, or in the file it names, where a name is declared; a fix is made whole or not
         // at all, so one with an edit in a file that is not the program's is left.
         for error in all {
@@ -154,16 +155,13 @@ fn rounds(path: &str, dir: &Path, entry: &str, made: &mut Vec<Made>) -> Result<b
         for (file, edits) in by_file {
             let full = file.split('/').fold(dir.to_path_buf(), |out, part| out.join(part));
             let Ok(bytes) = std::fs::read(&full) else { continue };
-            let raw = String::from_utf8_lossy(&bytes).into_owned();
-            let bom = if raw.starts_with('\u{feff}') { "\u{feff}" } else { "" };
-            let crlf = raw.contains("\r\n");
+            let (text, form) = Form::read(&String::from_utf8_lossy(&bytes));
             let only: Vec<Edit> = edits.iter().map(|(edit, _)| edit.clone()).collect();
-            let (text, done) = apply_edits(&read_source(&raw), &only);
+            let (text, done) = apply_edits(&text, &only);
             if done.is_empty() {
                 continue;
             }
-            let text = if crlf { text.replace('\n', "\r\n") } else { text };
-            std::fs::write(&full, format!("{bom}{text}")).map_err(|err| format!("{file}: {err}"))?;
+            std::fs::write(&full, form.write(&text)).map_err(|err| format!("{file}: {err}"))?;
             changed = true;
             // Only what was made is said: an edit that overlapped another waits for the next round.
             for edit in done {

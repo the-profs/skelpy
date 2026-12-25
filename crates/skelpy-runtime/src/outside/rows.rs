@@ -413,7 +413,7 @@ pub fn row_value(
 /// # Errors
 /// An answer that is not JSON, or not of the kind, said with where.
 pub fn answer_value(prog: &Program, kind: &SType, text: &str, at: &str) -> Result<Value, String> {
-    let data = parse_json(text).ok_or_else(|| format!("{at} is not JSON"))?;
+    let data = parse_json(text).map_err(|_| format!("{at} is not JSON"))?;
     json_value(prog, Said::new(kind), &data, at)
 }
 
@@ -482,7 +482,7 @@ fn json_value(prog: &Program, said: Said, data: &Json, at: &str) -> Result<Value
         let mut read = Vec::with_capacity(entries.len());
         for (name, item) in entries {
             let at = format!("\"{name}\" of {at}");
-            let written = if plain { None } else { parse_json(name) };
+            let written = if plain { None } else { parse_json(name).ok() };
             let found = json_value(prog, key, &written.unwrap_or_else(|| Json::Text(name.clone())), &at)?;
             let found = Key::of(found.clone()).ok_or_else(|| no_key(found))?;
             read.push((found, json_value(prog, value, item, &at)?));
@@ -582,17 +582,10 @@ fn cell_of(type_: &SType, data: &Json, at: &str) -> Result<Cell, String> {
             let get = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, value)| value);
             let currency = match get("currency") {
                 Some(Json::Text(currency)) if currency.to_ascii_uppercase() == code => Currency::of(&code),
-                other => {
-                    let said = match other {
-                        Some(Json::Text(text)) => text.clone(),
-                        Some(Json::Null) => "null".into(),
-                        Some(Json::Int(n)) => n.to_string(),
-                        Some(Json::Bool(truth)) => truth.to_string(),
-                        None => "undefined".into(),
-                        Some(_) => "[object Object]".into(),
-                    };
-                    return Err(format!("{at} is in {said}, where {code} is asked for"));
+                Some(Json::Text(currency)) => {
+                    return Err(format!("{at} is in {currency}, where {code} is asked for"));
                 }
+                _ => return Err(format!("{at} says no currency, where {code} is asked for")),
             };
             let digits = currency.map_or(2, Currency::digits);
             match (get("amount"), currency) {

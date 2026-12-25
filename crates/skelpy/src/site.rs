@@ -3,7 +3,7 @@
 //! carries its program, and has the same commands of its own log (docs/reference.md#commands).
 
 use crate::args::Parsed;
-use crate::check::{compiled, entry_of, folder_of};
+use crate::check::{compiled, entry_given, folder_of};
 use crate::{End, operate, person, status, why};
 use skelpy_core::check::program::Program;
 use skelpy_runtime::log::before::before_of;
@@ -30,12 +30,13 @@ pub struct Site {
 }
 
 impl Site {
-    /// The program of a file, a folder, or a view, with its log beside it, or in the folder of a built server's data.
+    /// The program that a command is of, with its log beside it, or in the folder of a built server's data.
     ///
     /// # Errors
     /// No program there, or one that does not compile, whose mistakes are said.
-    pub fn of(given: &str, data: Option<&str>) -> Result<Site, End> {
-        let file = entry_of(given).map_err(End::Failed)?;
+    pub fn of(args: &Parsed) -> Result<Site, End> {
+        let file = entry_given(args).map_err(End::Failed)?;
+        let data = args.value("--data");
         let prog = Arc::new(compiled(&file, false)?);
         let at = data.map(str::to_string);
         let (log, data) = match data {
@@ -48,10 +49,15 @@ impl Site {
         Ok(Site { prog, name: file, log, data, built: false, at })
     }
 
-    /// A command as it is written of this program: `skelpy` with its file last, or the built server with its words.
-    pub fn command(&self, words: &str) -> String {
+    /// A command as it is written of this program, by its name and its words: `skelpy` with the program's file first, or
+    /// the built server, which is of its own.
+    pub fn command(&self, name: &str, words: &str) -> String {
         let at = self.at.as_ref().map(|at| format!(" --data {at}")).unwrap_or_default();
-        if self.built { format!("{} {words}{at}", self.name) } else { format!("skelpy {words} {}{at}", self.name) }
+        if self.built {
+            format!("{} {name} {words}{at}", self.name)
+        } else {
+            format!("skelpy {name} {} {words}{at}", self.name)
+        }
     }
 
     /// That there is a log.
@@ -93,7 +99,7 @@ pub fn refused(prog: &Arc<Program>, log: &str, mut why: Vec<String>) -> Vec<Stri
     why
 }
 
-/// A command of the operator run, its words without the program's.
+/// A command of the operator run.
 pub fn run(name: &str, site: &Site, args: &Parsed) -> End {
     let ran = match name {
         "call" => operate::call(site, args),

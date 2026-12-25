@@ -100,7 +100,7 @@ fn the_documents_show_programs_that_compile() {
             let dir = folder(document, line, &[("app.sky".into(), entry.clone())]);
             let (ok, said) = skelpy(&dir, &["test", "app.sky"]);
             // A program with no test compiles, and has nothing to run.
-            if !ok && first_line(&said) != "app.sky: no tests" {
+            if !ok && !first_line(&said).starts_with("no tests in app.sky: ") {
                 wrong.push(format!("{document}:{line}: {}", first_line(&said)));
             }
             let _ = std::fs::remove_dir_all(dir);

@@ -14,7 +14,7 @@ stdout = "Screen Box, at /, open to anyone\n\nReads\n- all_letters: rows of lett
 
 [[step]]
 run = ["processing","app.sky"]
-stdout = "Record of processing (GDPR article 30), from the program\n\nPurpose replying: Answering a letter: the sender's name, for whom it is written to\n  data:\n  - Letter.name, of the person sender names, kept until forget\n    received by: the person reader names, through flow all_letters; the person sender names, through flow all_letters\n  used by: effect write, view LetterRow\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+stdout = "Record of processing (GDPR article 30), from the program\n\nPurpose replying: Answering a letter: the sender's name, for whom it is written to\n  data:\n  - Letter.name, of the person sender names, kept until forget\n    received by: the person reader names, through flow all_letters; the person sender names, through flow all_letters\n  used by: effect write, view LetterRow\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person exports what is held about a person; skelpy forget, or forget in the program, deletes their key and clears their values.\n"
 
 [[step]]
 run = ["place","app.sky"]

@@ -563,7 +563,10 @@ impl Link {
         let asking = self.cluster.others().map(|node| self.to_node(&node.name, DEVICES, asked.clone()));
         let mut out = Vec::new();
         for answer in futures_util::future::join_all(asking).await.into_iter().flatten() {
-            let Some(Json::List(devices)) = std::str::from_utf8(&answer).ok().and_then(parse_json) else { continue };
+            let Some(Json::List(devices)) = std::str::from_utf8(&answer).ok().and_then(|text| parse_json(text).ok())
+            else {
+                continue;
+            };
             for device in devices {
                 let Json::Object(fields) = device else { continue };
                 let field = |name: &str| fields.iter().find(|(held, _)| held == name).map(|(_, value)| value);

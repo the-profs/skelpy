@@ -19,7 +19,7 @@ use crate::log::restore::{self, Replaced};
 use crate::log::store::{Checkpoint, Opened, Reading, SEGMENT_BYTES, Store, Trouble, checkpoint_spacing, new_salt};
 use crate::log::takeover::{key_bytes, take_over};
 use skelpy_core::check::program::Program;
-use skelpy_core::check::schema::{RecordHeader, schema_header};
+use skelpy_core::check::schema::{RecordHeader, logged_records, schema_header};
 use skelpy_core::log::checkpoint::{CheckpointData, checkpoint_of, checkpoint_value};
 use skelpy_core::log::earlier::Earlier;
 use skelpy_core::log::event::{Event, LOG_FORMAT, event_from, event_value, int_of, record, text_of};
@@ -109,7 +109,7 @@ struct Says {
 
 // The process a log's holder names.
 fn holder_pid(said: Option<&str>) -> Option<String> {
-    match skelpy_core::value::json::parse_json(said?)? {
+    match skelpy_core::value::json::parse_json(said?).ok()? {
         skelpy_core::value::json::Json::Object(fields) => {
             fields.into_iter().find(|(name, _)| name == "pid").map(|(_, pid)| pid.line())
         }
@@ -1221,9 +1221,13 @@ impl Says {
             }
             record(said)
         };
+        // A record that no log of the program holds a row of is none of what the log says: one more, or one changed,
+        // leaves the log as it was.
+        let logged = logged_records(prog);
+        let records = schema_header(prog).into_iter().filter(|record| logged.contains(record.name.as_str()));
         let kinds = kind_hashes(prog).into_iter().map(|(name, hash)| (name.into(), Value::text(hash))).collect();
         Says {
-            header: Value::List(schema_header(prog).iter().map(item).collect()),
+            header: Value::List(records.map(|record| item(&record)).collect()),
             kinds: Value::Rec(Rec::sorted(kinds)),
         }
     }

@@ -422,6 +422,12 @@ fn run_step(
     Ok(stdout)
 }
 
+// A stream as the case is to say it, when what it says is not what the run gave.
+fn write_text(expected: Option<&str>, given: &str) -> Option<String> {
+    let expected = expected.unwrap_or("");
+    text("", expected, given).is_err().then(|| pattern::written(expected, given))
+}
+
 // What a run step gave, kept where it differs from what the step says, for `--write`.
 fn write_given(
     step: &Step,
@@ -444,19 +450,17 @@ fn write_given(
             _ => false,
         };
         if !same {
-            given.stdout_json = Some(stdout.trim_end().to_string());
+            given.stdout_json = Some(pattern::written(expected, stdout.trim_end()));
         }
-    } else if text("stdout", step.stdout.as_deref().unwrap_or(""), stdout).is_err() {
-        given.stdout = Some(stdout.to_string());
+    } else {
+        given.stdout = write_text(step.stdout.as_deref(), stdout);
     }
-    if text("stderr", step.stderr.as_deref().unwrap_or(""), stderr).is_err() {
-        given.stderr = Some(stderr.to_string());
-    }
+    given.stderr = write_text(step.stderr.as_deref(), stderr);
     for (name, expected) in &step.files {
         let got = std::fs::read_to_string(dir.join(name)).map_err(|err| format!("file {name}: {err}"))?;
         let got = pattern::normalize(&got, place);
         if text(name, expected, &got).is_err() {
-            given.files.push((name.clone(), got));
+            given.files.push((name.clone(), pattern::written(expected, &got)));
         }
     }
     if let Some(name) = step.absent.iter().find(|name| dir.join(name).exists()) {

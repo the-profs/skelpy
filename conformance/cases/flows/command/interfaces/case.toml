@@ -42,20 +42,20 @@ run = ["surface", "plots"]
 stdout = "Screen Plots, at /, open to anyone\n\nReads\n- wide: rows of plots through view PlotView: id, name, side; open to anyone; rows where is_wide(side), at most 10, kept current\n\nRuns\n- shapes.Shape.area, run in the window\n- shapes.titled, run in the window\n\nCalls\n- add(name: Text, side: Float), allowed to anyone\n  changes plots (a row)\n"
 
 [[step]]
-run = ["call", "add", "plots", "yard", "3"]
+run = ["call", "plots", "add", "yard", "3"]
 stdout = "ok\n"
 stderr = "skelpy: plots/plots.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["call", "draw", "plots", '{"Many": [{"Square": 2}, "Dot"]}']
+run = ["call", "plots", "draw", '{"Many": [{"Square": 2}, "Dot"]}']
 stdout = "ok\n"
 
 [[step]]
-run = ["call", "areas", "plots"]
+run = ["call", "plots", "areas"]
 stdout = "ok\n[9, 16, 4]\n"
 
 [[step]]
-run = ["call", "add", "plots", "nothing", "0"]
+run = ["call", "plots", "add", "nothing", "0"]
 exit = 1
 stderr = "a plot has an area\n"
 
@@ -73,7 +73,7 @@ run = ["check", "app"]
 stdout = "app/app.sky: ok (0 screens, 1 effect)\n"
 
 [[step]]
-run = ["call", "show", "app"]
+run = ["call", "app", "show"]
 stdout = "ok\n[1.5, 5, 4, 2.5]\n"
 stderr = "skelpy: app/app.sky.log is new: this call is the first the program has\n"
 

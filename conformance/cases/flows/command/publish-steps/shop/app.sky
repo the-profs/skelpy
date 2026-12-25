@@ -1,0 +1,9 @@
+use loyalty { Card, tier_of }
+
+shared cards: List[Card] = []
+
+export effect start() {
+  allow anyone
+  let id = Id.new()
+  cards[id] <- Card { id: id, owner: id, points: 0, tier: tier_of(0) }
+}

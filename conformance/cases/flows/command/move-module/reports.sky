@@ -1,0 +1,10 @@
+shared reports = 0
+
+effect report() {
+  allow caller == clock
+  reports <- reports + 1
+}
+
+every 1.day {
+  report()
+}

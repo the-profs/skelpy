@@ -14,7 +14,7 @@ use super::growing::check_turns;
 use super::interfaces::{Seen, asks, settle_interfaces};
 use super::lines::check_lines;
 use super::markup::check_markup;
-use super::modules::{Unit, link_modules};
+use super::modules::{Brought, Linked, Unit, link_modules};
 use super::payload::{check_crossings, check_payload};
 use super::personal::{check_owned, check_personal};
 use super::plain::{plain_tag, plain_tags};
@@ -63,7 +63,7 @@ fn operator_forget() -> Item {
 ///
 /// Every mistake of the program.
 pub fn compile(items: Vec<Item>) -> Result<Program> {
-    link_modules(vec![Unit { items, ..Unit::default() }]).and_then(compile_linked).map_err(written)
+    compile_units(vec![Unit { items, ..Unit::default() }])
 }
 
 /// A program of many files, checked: the files are linked first, each name resolved to its declaration.
@@ -72,7 +72,14 @@ pub fn compile(items: Vec<Item>) -> Result<Program> {
 ///
 /// Every mistake of the program.
 pub fn compile_units(units: Vec<Unit>) -> Result<Program> {
-    link_modules(units).and_then(compile_linked).map_err(written)
+    let checked = link_modules(units).and_then(|Linked { items, seen, brought, unused }| {
+        let mut found = Found::default();
+        let prog = compile_linked(items, seen, brought).map_err(|err| found.push(err));
+        found.unused(unused);
+        found.settle()?;
+        Ok(prog.expect("a program with no mistake"))
+    });
+    checked.map_err(written)
 }
 
 // Each start of a shared, worked out as the program will when it starts: one that stops there, as a number its kind does
@@ -248,9 +255,9 @@ fn written(mut err: CompileError) -> CompileError {
 
 // A program whose pures ask something of the kinds they take is read as it is written, which finds the kinds that each
 // use of one gives, and then with a pure of its own for each of those kinds (`versions.rs`).
-fn compile_linked((items, seen): (Vec<Item>, Seen)) -> Result<Program> {
+fn compile_linked(items: Vec<Item>, seen: Seen, brought: HashMap<Option<String>, Brought>) -> Result<Program> {
     let mut found = Found::default();
-    let mut prog = settled(items, seen, &mut found)?;
+    let mut prog = settled(items, seen, brought, &mut found)?;
     let mut prog = if asks(&prog) {
         let written = checked(prog.clone(), &mut found)?;
         let made = write_versions(&mut prog, &written)?;
@@ -264,7 +271,12 @@ fn compile_linked((items, seen): (Vec<Item>, Seen)) -> Result<Program> {
 
 // The items of a program, each name of them known, and what a line or a node says made what it stands for.
 #[allow(clippy::too_many_lines)]
-fn settled(mut items: Vec<Item>, seen: Seen, found: &mut Found) -> Result<Program> {
+fn settled(
+    mut items: Vec<Item>,
+    seen: Seen,
+    brought: HashMap<Option<String>, Brought>,
+    found: &mut Found,
+) -> Result<Program> {
     // A screen or a component of a `.sky` file is written with the nodes of before 3.9, which a view replaces.
     for item in &items {
         let (word, name) = match &item.kind {
@@ -285,7 +297,7 @@ fn settled(mut items: Vec<Item>, seen: Seen, found: &mut Found) -> Result<Progra
     found.settle()?;
     items.push(operator_forget());
     let interfaces = settle_interfaces(&mut items, seen)?;
-    let mut prog = Program { interfaces, ..index_items(items)? };
+    let mut prog = Program { interfaces, brought, ..index_items(items)? };
     found.attempt(settle_copies(&mut prog));
     settle_results(&mut prog);
     settle_entries(&mut prog);
@@ -904,7 +916,7 @@ fn check_secrets(prog: &Program) -> Result<()> {
                 StmtKind::After(after) if after.key.is_some() => {
                     let follow = [
                         ("the then of a write", after.then.as_ref().filter(|_| after.exec.is_some())),
-                        ("an else", after.compensate.as_ref()),
+                        ("an else", after.undo()),
                     ];
                     let waits = follow.into_iter().find_map(|(what, one)| {
                         let name = &one?.name;

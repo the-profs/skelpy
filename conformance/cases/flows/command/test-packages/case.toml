@@ -1,0 +1,19 @@
+about = "a test file uses a package, one its module uses too or one that only its tests use, also from inside the folder of the program, and declares nothing of the program"
+
+[[step]]
+run = ["test", "app"]
+stdout = "app/app.sky: ok\n2 tests in 1 program\n"
+
+[[step]]
+run = ["check", "app"]
+stdout = "app/app.sky: ok (0 screens, 2 effects)\n"
+
+[[step]]
+run = ["test", "odd"]
+exit = 1
+stderr = "error: a test file holds tests, the pures they use, and imports, and not an effect\n --> odd/app.test.sky:3:8\n  |\n3 | effect more() {\n  |        ^^^^\n  = help: declare it in app.sky\n"
+
+[[step]]
+run = ["test"]
+cwd = "app"
+stdout = "app.sky: ok\n2 tests in 1 program\n"

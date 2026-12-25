@@ -1,7 +1,7 @@
 about = "a step of migrate that says only what changed: a log goes through two of them, and is the one of the program whose steps say every field, which reads it and writes in it in its turn; one whose steps say something else of the rows is refused, one without a step is told the step to write, and a mistake of a step is said"
 
 [[step]]
-run = ["call", "add", "first.sky", "Paint", "3"]
+run = ["call", "first.sky", "add", "Paint", "3"]
 stdout = "ok\n"
 stderr = "skelpy: first.sky.log is new: this call is the first the program has\n"
 
@@ -20,11 +20,11 @@ run = ["check", "app.sky", "--log", "app.sky.log"]
 stdout = "app.sky: ok (0 screens, 2 effects)\napp.sky.log: the program reads it whole (1 event)\n"
 
 [[step]]
-run = ["call", "shown", "app.sky"]
+run = ["call", "app.sky", "shown"]
 stdout = "ok\nPaint 3h false. \n"
 
 [[step]]
-run = ["call", "add", "app.sky", "Sand", "2"]
+run = ["call", "app.sky", "add", "Sand", "2"]
 stdout = "ok\n"
 stderr = "this program says other records or kinds than the one before it: the log as that one left it, up to event 1, is kept in app.sky.log/before, which restore puts back for it\n"
 
@@ -33,11 +33,11 @@ run = ["copy", "app.sky", "whole.sky.log"]
 stdout = "copied {{int}} bytes, 2 events, to whole.sky.log\n"
 
 [[step]]
-run = ["call", "add", "whole.sky", "Wax", "1"]
+run = ["call", "whole.sky", "add", "Wax", "1"]
 stdout = "ok\n"
 
 [[step]]
-run = ["call", "shown", "whole.sky"]
+run = ["call", "whole.sky", "shown"]
 stdout = "ok\nPaint 3h false. Sand 2h true. Wax 1h true. \n"
 
 [[step]]
@@ -48,7 +48,7 @@ stdout = "app.sky: ok (0 screens, 2 effects)\nwhole.sky.log: the program reads i
 run = ["check", "other.sky", "--log", "whole.sky.log"]
 exit = 1
 stdout = "other.sky: ok (0 screens, 2 effects)\n"
-stderr = "whole.sky.log: schema header does not match: migrate Job 1 -> 2 is not the one that made the rows of the log; put it back as it was, and say what else changes in migrate Job 3 -> 4\n"
+stderr = "whole.sky.log: migrate Job 1 -> 2 is not the one that made the rows of the log; put it back as it was, and say what else changes in migrate Job 3 -> 4\n"
 
 [[step]]
 run = ["check", "mistakes.sky"]

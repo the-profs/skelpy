@@ -53,7 +53,7 @@ impl Made {
     /// what is wrong in it is wrong for these kinds, which whoever calls it gave.
     pub(super) fn told(&self, err: CompileError) -> CompileError {
         let mut found = Found::default();
-        let all = if err.all.is_empty() { vec![err] } else { err.all };
+        let all = err.into_each();
         for mut err in all {
             if let Some(Told { pure, used }) = (err.span.version() as usize).checked_sub(1).map(|at| &self.0[at]) {
                 err.reason = in_version(pure, &err.span, used, &err.reason);

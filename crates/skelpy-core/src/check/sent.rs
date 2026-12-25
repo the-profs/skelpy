@@ -304,7 +304,7 @@ impl<'a> Sent<'a> {
         super::walk::each_stmt(&effect.body, &mut |stmt| {
             let StmtKind::After(after) = &stmt.kind else { return };
             let first = (after.exec.is_none()).then_some((&after.name, &after.args));
-            let others = after.then.iter().chain(&after.compensate).map(|call| (&call.name, &call.args));
+            let others = after.follows().map(|call| (&call.name, &call.args));
             for (name, args) in first.into_iter().chain(others) {
                 let Some(callee) = self.prog.effect(name) else { continue };
                 let files = self.effect(name).files;
@@ -425,7 +425,7 @@ impl<'a> Sent<'a> {
                 } else {
                     self.message(&after.name, &after.args, names, does);
                 }
-                for call in after.then.iter().chain(&after.compensate) {
+                for call in after.follows() {
                     self.message(&call.name, &call.args, names, does);
                 }
                 if let Some(key) = &after.key {

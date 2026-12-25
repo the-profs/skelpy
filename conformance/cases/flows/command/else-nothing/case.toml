@@ -1,0 +1,39 @@
+about = "a message that says else nothing is done once it is refused: it does not wait, what its call sent after it goes on, and a log opened again does not send it; nothing is a name of the program's as any other"
+
+[[step]]
+run = ["test", "app.sky"]
+stdout = "app.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["test", "app.sky", "--simulate", "--nodes", "3", "--runs", "50"]
+stdout = "app.sky: \"one refused is done, and what comes after it in its call goes on\" holds in 50 runs\n1 test in 1 program\n"
+
+[[step]]
+run = ["map", "app.sky"]
+stdout = "Effects\n- ask(n: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: take(n) after 0.ms once by n else nothing; count(n) after 0.ms once by n then nothing else nothing\n- take(n: Int)\n  allowed when: caller == clock\n  refuses: \"none left\", when left < 1\n  run by: after, from ask\n  changes: left\n- count(n: Int)\n  allowed when: caller == clock\n  refuses: \"not counted\", when n == 2\n  run by: after, from ask\n  changes: told\n- nothing()\n  allowed when: caller == clock\n  run by: then, from ask\n  changes nothing\n\nState\n- left: Int\n  changed by: take\n  shown on: no screen\n- told: Int\n  changed by: count\n  shown on: no screen\n\nScreens\n\nGuarantees\n- left reaches no window\n- told reaches no window\n"
+
+[[step]]
+run = ["call", "app.sky", "ask", "1"]
+stdout = "ok\n"
+stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["call", "app.sky", "ask", "2"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "app.sky", "ask", "3"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "app.sky", "ask", "3"]
+stdout = "ok\n"
+
+[[step]]
+run = ["check", "app.sky", "--log", "app.sky.log"]
+stdout = "app.sky: ok (0 screens, 4 effects)\napp.sky.log: the program reads it whole (11 events)\n"
+
+[[step]]
+run = ["check", "wrong.sky"]
+exit = 1
+stderr = "error: a crossing names the effect that runs if the other rejects\n --> wrong.sky:5:3\n  |\n5 |   after 0.ms take() key caller\n  |   ^^^^^\n  = help: else refused(...) runs when take refuses it; else nothing, when that is all\n  = see: skelpy explain crossing\n"

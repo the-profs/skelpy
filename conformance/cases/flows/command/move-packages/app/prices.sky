@@ -1,0 +1,8 @@
+use tax { with_tax, without_tax }
+use tax.rounding as tens
+
+export pure full(n: Int) -> Int { with_tax(n) }
+
+export pure round(n: Int) -> Int { tens.to_tens(n) }
+
+export pure bare(n: Int) -> Int { without_tax(n) }

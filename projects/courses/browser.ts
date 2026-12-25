@@ -13,7 +13,7 @@ const report = reporter();
 const problems: string[] = [];
 const call = (copy: string, ...args: string[]) => {
   const [program, ...before] = skelpyCommand();
-  const out = spawnSync(program!, [...before, "call", args[0]!, copy, ...args.slice(1)], { encoding: "utf8", env: { ...process.env, COURSES_DB: "registry.db" } });
+  const out = spawnSync(program!, [...before, "call", copy, ...args], { encoding: "utf8", env: { ...process.env, COURSES_DB: "registry.db" } });
   if (out.status !== 0) throw new Error(`${args[0]} failed: ${out.stderr}`);
   return out.stdout.trim().split("\n").at(-1)!;
 };

@@ -568,7 +568,7 @@ fn a_call_that_writes_all_its_effect_may_commit_is_within_what_a_caller_and_a_wi
 fn every_bound_past_its_line_is_said_at_its_number_with_the_edit_that_mends_it() {
     use skelpy_core::errors::Replace;
     let edits = |err: &CompileError| -> Vec<(u32, u32, String, String)> {
-        let all = if err.all.is_empty() { vec![err.clone()] } else { err.all.clone() };
+        let all = err.each();
         all.iter()
             .flat_map(|one| one.replace.iter())
             .map(|replace| match replace {

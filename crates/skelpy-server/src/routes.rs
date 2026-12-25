@@ -584,7 +584,7 @@ async fn account(shared: &Arc<Shared>, req: &Request<Bytes>, peer: SocketAddr, s
     let address = address_of(shared, req, peer);
     let secure = secure(shared, req);
     // What it says, as JSON, none when it is not JSON.
-    let body = std::str::from_utf8(req.body()).ok().and_then(parse_json);
+    let body = std::str::from_utf8(req.body()).ok().and_then(|text| parse_json(text).ok());
     if account_known(shared, &token, false).await.is_none() {
         return no_node();
     }

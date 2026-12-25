@@ -7,7 +7,7 @@
 
 use super::number::Whole;
 use super::{Value, base64};
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
 /// JSON, with the fields of an object in the order they were given, as it is written.
 #[derive(Clone, Debug, PartialEq)]
@@ -205,14 +205,36 @@ pub fn js_number(n: f64) -> String {
 }
 
 /// JSON read as JavaScript's `JSON.parse` reads it: the fields of an object in the order they come, a field given
-/// twice keeping its first place and its last value, and a whole number a double holds exactly an `Int`. None when the
-/// text is not JSON.
-#[must_use]
-pub fn parse_json(text: &str) -> Option<Json> {
+/// twice keeping its first place and its last value, and a whole number a double holds exactly an `Int`.
+///
+/// # Errors
+/// A text that is not JSON, with where it stops being it.
+pub fn parse_json(text: &str) -> Result<Json, NotJson> {
     let mut reader = Reader { text: text.as_bytes(), at: 0, depth: 0 };
-    let value = reader.value()?;
+    let value = reader.value();
     reader.space();
-    (reader.at == reader.text.len()).then_some(value)
+    if let Some(value) = value.filter(|_| reader.at == text.len()) {
+        return Ok(value);
+    }
+    // The last place read may be inside a letter of several bytes.
+    let read = String::from_utf8_lossy(&reader.text[..reader.at.min(text.len())]);
+    let last = read.rsplit('\n').next().unwrap_or_default();
+    Err(NotJson { line: read.matches('\n').count() + 1, col: last.chars().count() + 1 })
+}
+
+/// Where a text stops being JSON: its line and its column, from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotJson {
+    /// The line.
+    pub line: usize,
+    /// The column, in characters.
+    pub col: usize,
+}
+
+impl fmt::Display for NotJson {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "not JSON: line {}, column {}", self.line, self.col)
+    }
 }
 
 struct Reader<'a> {
@@ -496,7 +518,17 @@ mod tests {
         // A number a double does not hold keeps its digits, where JavaScript changes it.
         assert_eq!(list.line(), "[1,2.5,0,100,9007199254740993,\"é😀\"]");
         for wrong in ["", "{", "[1,]", "{\"a\" 1}", "01", "1.", "-", "\"a", "{a: 1}", "[1] 2", "'a'", "\"\t\"", "NaN"] {
-            assert_eq!(parse_json(wrong), None, "{wrong}");
+            assert!(parse_json(wrong).is_err(), "{wrong}");
+        }
+        for (wrong, line, col) in [
+            ("", 1, 1),
+            ("{\n  \"a\": 1,\n}", 3, 1),
+            ("{\n  \"è\" 1 }", 2, 7),
+            ("[1, tru]", 1, 5),
+            ("[1]\n// no", 2, 1),
+            ("\"é", 1, 3),
+        ] {
+            assert_eq!(parse_json(wrong), Err(NotJson { line, col }), "{wrong}");
         }
     }
 

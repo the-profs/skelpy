@@ -27,6 +27,7 @@
 {"file":"flows/command/lines/lines.sky","records":[{"name":"Order","version":1,"hash":"","fields":["id: Id","state: State","note: Option[Text]"],"written":"","legacy":""}]}
 {"file":"flows/command/map-diff/after/app.sky","records":[{"name":"Book","version":2,"hash":"3:b82db396b1168b1a","fields":["id: Id","title: Text","state: State","price: Money[eur]","copies: Int"],"written":"2:c1ec8964","legacy":"1baa3d8b","renamed":"3:b82db396b1168b1a","written-renamed":"2:c1ec8964"},{"name":"Count","version":1,"hash":"","fields":["id: Id","n: Int"],"written":"","legacy":"","renamed":"","written-renamed":""}]}
 {"file":"flows/command/map-diff/before/app.sky","records":[{"name":"Book","version":1,"hash":"","fields":["id: Id","title: Text","state: State","price: Money[eur]"],"written":"","legacy":""},{"name":"Count","version":1,"hash":"","fields":["id: Id","n: Int"],"written":"","legacy":""}]}
+{"file":"flows/command/mcp-work/shop/app.sky","records":[{"name":"orders.Order","version":1,"hash":"","fields":["id: Id","n: Int"],"written":"","legacy":""}]}
 {"file":"flows/command/mcp/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","name: Text","qty: Int"],"written":"","legacy":""}]}
 {"file":"flows/command/migrate/mended.sky","records":[{"name":"Box","version":5,"hash":"3:55f511d01aec6752.cc867b20fa9471bf.1b36128d2898657c.44136fa355b3678a","fields":["id: Id","size: Int"],"written":"2:45d5e4d0","legacy":"cc3c510e"}]}
 {"file":"flows/command/missing-rows/missing.sky","records":[{"name":"Address","version":1,"hash":"","fields":["city: Text"],"written":"","legacy":""},{"name":"Order","version":1,"hash":"","fields":["id: Id","qty: Int","open: Bool","note: Option[Text]","to: Option[Address]"],"written":"","legacy":""}]}
@@ -67,6 +68,8 @@
 {"file":"flows/examples/rooms/rooms.sky","records":[{"name":"Room","version":1,"hash":"","fields":["id: Id","title: Text","seats: Int"],"written":"","legacy":""}]}
 {"file":"flows/logs/archive-found/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","personal body: Text"],"written":"","legacy":""}]}
 {"file":"flows/logs/archive/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","personal body: Text"],"written":"","legacy":""}]}
+{"file":"flows/logs/changed-in-a-module/now/app.sky","records":[{"name":"Parts","version":1,"hash":"","fields":["goods: Int","post: Int","gift: Int"],"written":"","legacy":""},{"name":"orders.Order","version":1,"hash":"","fields":["id: Id","total: Int","weight: Float"],"written":"","legacy":""}]}
+{"file":"flows/logs/changed-in-a-module/was/app.sky","records":[{"name":"Parts","version":1,"hash":"","fields":["goods: Int","post: Int"],"written":"","legacy":""},{"name":"orders.Order","version":1,"hash":"","fields":["id: Id","total: Int","size: orders.Size"],"written":"","legacy":""}]}
 {"file":"flows/logs/checkpoint/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal text: Text"],"written":"","legacy":""}]}
 {"file":"flows/logs/file/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal text: Text"],"written":"","legacy":""}]}
 {"file":"flows/logs/format-1-0.1/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal body: Text"],"written":"","legacy":""}]}

@@ -1,44 +1,44 @@
 about = "forget says whether the log held anything of the person, and which service has not yet said it deleted them, asked of a log and of the server that holds it; person says so until it does, also of a log opened again"
 
 [[step]]
-run = ["call", "write", "app.sky", "00000000000000000000000000000001", "first"]
+run = ["call", "app.sky", "write", "00000000000000000000000000000001", "first"]
 env = { MAIL_KEY = "k" }
 stdout = "ok\n"
 stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
 
 [[step]]
-run = ["forget", "00000000000000000000000000000001", "app.sky"]
+run = ["forget", "app.sky", "00000000000000000000000000000001"]
 env = { MAIL_KEY = "k" }
 stdout = "forgotten here; mail has not yet said it deleted the person, and the server asks again until it does\n"
 stderr = "mail: nothing answers at its address\nmail.forget was not delivered, and is tried again in 2 s\n"
 
 [[step]]
-run = ["person", "00000000000000000000000000000001", "app.sky"]
+run = ["person", "app.sky", "00000000000000000000000000000001"]
 stdout = "{\n  \"person\": \"00000000000000000000000000000001\",\n  \"forgotten\": false,\n  \"erasing\": [\n    \"mail\"\n  ],\n  \"values\": [],\n  \"waiting\": [],\n  \"history\": [],\n  \"rows\": [\n    {\n      \"where\": \"notes[00000000000000000000000000000001]\",\n      \"value\": {\n        \"body\": \"forgotten\",\n        \"id\": \"00000000000000000000000000000001\"\n      }\n    }\n  ],\n  \"calls\": []\n}\n"
 
 [[step]]
-run = ["forget", "00000000000000000000000000000002", "app.sky"]
+run = ["forget", "app.sky", "00000000000000000000000000000002"]
 env = { MAIL_KEY = "k" }
 stdout = "nothing personal of theirs was here; mail has not yet said it deleted the person, and the server asks again until it does\n"
 stderr = "mail: nothing answers at its address\nmail.forget was not delivered, and is tried again in 2 s\n"
 
 [[step]]
-run = ["person", "00000000000000000000000000000002", "app.sky"]
+run = ["person", "app.sky", "00000000000000000000000000000002"]
 stdout = "{\n  \"person\": \"00000000000000000000000000000002\",\n  \"forgotten\": false,\n  \"erasing\": [\n    \"mail\"\n  ],\n  \"values\": [],\n  \"waiting\": [],\n  \"history\": [],\n  \"rows\": [],\n  \"calls\": []\n}\n"
 
 [[step]]
 serve = ["dev", "app.sky", "--port", "0"]
 env = { MAIL_KEY = "k" }
-stdout = "skelpy dev app.sky on http://localhost:{{port}}, this machine only\n"
+stdout = "skelpy dev app.sky on http://localhost:{{port}} for this machine only\n"
 
 [[step]]
-run = ["call", "write", "app.sky", "00000000000000000000000000000003", "third"]
+run = ["call", "app.sky", "write", "00000000000000000000000000000003", "third"]
 stdout = "ok\n"
 
 [[step]]
-run = ["forget", "00000000000000000000000000000003", "app.sky"]
+run = ["forget", "app.sky", "00000000000000000000000000000003"]
 stdout = "forgotten here; mail has not yet said it deleted the person, and the server asks again until it does\n"
 
 [[step]]
-run = ["forget", "00000000000000000000000000000004", "app.sky"]
+run = ["forget", "app.sky", "00000000000000000000000000000004"]
 stdout = "nothing personal of theirs was here; mail has not yet said it deleted the person, and the server asks again until it does\n"
