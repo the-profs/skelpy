@@ -346,6 +346,15 @@ pub fn expr_json(e: &crate::syntax::ast::Expr, how: Fields, before: &Renames) ->
         ExprKind::Phrase { set, key, args } => {
             node("phrase", vec![("set", text(set)), ("key", text(key)), ("args", all(args))])
         }
+        ExprKind::Asked(asked) => node(
+            "asked",
+            vec![
+                ("system", name_of(&asked.system)),
+                ("method", text(&asked.method)),
+                // None for what may be anything.
+                ("args", Json::List(asked.args.iter().map(|arg| arg.as_ref().map_or(Json::Null, &sub)).collect())),
+            ],
+        ),
         ExprKind::Offline => node("offline", Vec::new()),
         // As the program calls it, before a view is told a flow from a pure.
         ExprKind::Rows { flow, args, .. } => node("call", vec![("name", name_of(flow)), ("args", all(args))]),

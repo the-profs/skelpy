@@ -1,15 +1,15 @@
-{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"01d9dd5d3070ccaa6718525e"}
-{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"2b03e45628dd735bc16a514a"}
-{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"0ba44b8baa161ad4b81c5cee"}
-{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":3,"seed":1,"broken":null,"steps":32,"trace":"15041e3042456a9c36e1e514"}
-{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"79dc3d05b0f044762c224fc7"}
-{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":3,"seed":3,"broken":null,"steps":21,"trace":"b63d88961a342ad760ffb5f1"}
-{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":2,"seed":1,"broken":null,"steps":20,"trace":"11a62b34c8cbeb1d98d7b907"}
-{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":2,"seed":2,"broken":null,"steps":18,"trace":"804664933842eda4c50e6c4e"}
-{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":2,"seed":3,"broken":null,"steps":20,"trace":"0a356283e586735116033650"}
-{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":3,"seed":1,"broken":null,"steps":23,"trace":"c2d228357a5534ff2b8e8fda"}
-{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"6f169ad0d81421703b37248a"}
-{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":3,"seed":3,"broken":null,"steps":21,"trace":"e6c9f3dbbc81212428f3f4af"}
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":2,"seed":1,"broken":null,"steps":38,"trace":"24bc8f1770bd6af88dabca06"}
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":2,"seed":2,"broken":null,"steps":36,"trace":"2f46c052a0e5efea9012006c"}
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":2,"seed":3,"broken":null,"steps":33,"trace":"f2cfa33843f0c413d10272b2"}
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":3,"seed":1,"broken":null,"steps":41,"trace":"205f434a6a2d105a5928fd89"}
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":3,"seed":2,"broken":null,"steps":42,"trace":"dcd78773d9a062f8d682e296"}
+{"file":"databases/sqlite/data/app.sky","test":"a row of each kind is read, and one that holds no day or no instant is not","nodes":3,"seed":3,"broken":null,"steps":37,"trace":"7407cf60f8b88cd8ff07601a"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":2,"seed":1,"broken":null,"steps":29,"trace":"40110374eec6cdb4e0580dee"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":2,"seed":2,"broken":null,"steps":25,"trace":"0a346e6dbe3ae28626364f2f"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":2,"seed":3,"broken":null,"steps":25,"trace":"9357a9343d08fe58ac4c69f8"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":3,"seed":1,"broken":null,"steps":31,"trace":"05ad11f253c199a4cd22604e"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":3,"seed":2,"broken":null,"steps":43,"trace":"08832fd5e3c51e3ee7084b2b"}
+{"file":"databases/sqlite/data/app.sky","test":"what is written comes back the same, and a query finds it","nodes":3,"seed":3,"broken":null,"steps":29,"trace":"fd8b366a5b4d4aae362af2d4"}
 {"file":"databases/sqlite/data/app.sky","test":"a service gives back each kind it was sent","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"b01f9e1ae0f59e4095110694"}
 {"file":"databases/sqlite/data/app.sky","test":"a service gives back each kind it was sent","nodes":2,"seed":2,"broken":null,"steps":33,"trace":"57ece9ffb3681a72793dfe00"}
 {"file":"databases/sqlite/data/app.sky","test":"a service gives back each kind it was sent","nodes":2,"seed":3,"broken":null,"steps":26,"trace":"826f6b8a7a8f570c2d2518a6"}
@@ -94,30 +94,30 @@
 {"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"a4459574c3e4594fff8fe901"}
 {"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"e18f6c911f1e13eabdd49b5a"}
 {"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"f24553c13a1ccbbd07d4f294"}
-{"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"d36c34ffd43ed73def49ad0d"}
-{"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":2,"broken":null,"steps":20,"trace":"fb47c2b80b9a9ef991c64d0a"}
-{"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"f17f1f0c8d7cd958afb502f8"}
-{"file":"flows/command/copies/app.sky","test":"copies","nodes":3,"seed":1,"broken":null,"steps":25,"trace":"ad2a75a4103e8c173bba5faf"}
-{"file":"flows/command/copies/app.sky","test":"copies","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"5c291544deed1b171d4b35db"}
-{"file":"flows/command/copies/app.sky","test":"copies","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"48acc89c84cc44570fc3c573"}
-{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":2,"seed":1,"broken":null,"steps":34,"trace":"a618caf1808ccd9a34bb178f"}
-{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":2,"seed":2,"broken":null,"steps":33,"trace":"67253f4a24e4770631d4d422"}
-{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":2,"seed":3,"broken":null,"steps":28,"trace":"9b348ab5dcab729a565d8932"}
-{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":3,"seed":1,"broken":null,"steps":42,"trace":"d05c624e28cd8865214a49da"}
-{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":3,"seed":2,"broken":null,"steps":47,"trace":"74f23dc31950afc73d7292aa"}
-{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":3,"seed":3,"broken":null,"steps":34,"trace":"b11a97f0c934fbe381f57315"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":1,"broken":null,"steps":24,"trace":"164af6c2ea9f2ed9e68d578b"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"4fc6a9f6d7c13be7625386ea"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":3,"broken":null,"steps":18,"trace":"c5aa6a4dbbf7237ba1c6f01d"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"ab1d3ff57d11b7190dc98e2c"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":3,"seed":2,"broken":null,"steps":28,"trace":"2c41191a82959058b72f0b93"}
+{"file":"flows/command/copies/app.sky","test":"copies","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"598f2d29b3042a4983e7a35c"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":2,"seed":1,"broken":null,"steps":41,"trace":"a6f4b56123e0255dd93aba5d"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":2,"seed":2,"broken":null,"steps":39,"trace":"efc4854853ff71087d3a454b"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":2,"seed":3,"broken":null,"steps":33,"trace":"868de1aa62335e53580717df"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":3,"seed":1,"broken":null,"steps":50,"trace":"0823a4c32ed9b8bf997b9e91"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":3,"seed":2,"broken":null,"steps":53,"trace":"97aebc7cbe708dfb318bb8cb"}
+{"file":"flows/command/copies/lines.sky","test":"an order with its lines","nodes":3,"seed":3,"broken":null,"steps":40,"trace":"b3f87de99619bb96ef849f47"}
 {"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":2,"seed":1,"broken":null,"steps":42,"trace":"3c0f87c5afc8177d91baacf7"}
 {"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":2,"seed":2,"broken":null,"steps":34,"trace":"d6a4be35ce96d9670155a279"}
 {"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":2,"seed":3,"broken":null,"steps":36,"trace":"b82e1b6765edd5d9db46c403"}
 {"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":3,"seed":1,"broken":null,"steps":50,"trace":"c0413f5d81247ca1cd0e6a7a"}
 {"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":3,"seed":2,"broken":null,"steps":47,"trace":"818536c330e5e10cedc74677"}
 {"file":"flows/command/copies/people.sky","test":"a person's fields are copied","nodes":3,"seed":3,"broken":null,"steps":56,"trace":"f1a8034952a9289cba737d08"}
-{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"95ce093d7d654887ce23d1db"}
-{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"f04307cf3f80e009e1e64643"}
-{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"435004b3521922980a366ce0"}
-{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":1,"broken":null,"steps":31,"trace":"fecae3c58082f54cae35345f"}
-{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":2,"broken":null,"steps":31,"trace":"8a7f5f9b8a151b87a39815fb"}
-{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":3,"broken":null,"steps":23,"trace":"083a6b9557bed52758f201ba"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"8a583a40ba7372ad3e453117"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":2,"broken":null,"steps":25,"trace":"5da4e97ee5a019e7a4a94a7b"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":3,"broken":null,"steps":17,"trace":"443ab633036be9c8de1b975a"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"792d470ca2d127a0bf2715ce"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":2,"broken":null,"steps":33,"trace":"533b5bda2ccf8ab75e48f41e"}
+{"file":"flows/command/copies/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"f61039b53b10973b7d3fa113"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"9dd8bc28c1c173bdab9e4e0e"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"d5cb4f7f9cba7bd361885ef8"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"0c80176a3785c747c4b53bf2"}
@@ -184,12 +184,12 @@
 {"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":1,"broken":null,"steps":38,"trace":"38519671fa39fbf750118f58"}
 {"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":2,"broken":null,"steps":42,"trace":"32d9cb78963f91321ba2fa5c"}
 {"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":3,"broken":null,"steps":30,"trace":"9a8bcf6d41a8aed54f8b36a0"}
-{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"95ce093d7d654887ce23d1db"}
-{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"f04307cf3f80e009e1e64643"}
-{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"435004b3521922980a366ce0"}
-{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":1,"broken":null,"steps":31,"trace":"fecae3c58082f54cae35345f"}
-{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":2,"broken":null,"steps":31,"trace":"8a7f5f9b8a151b87a39815fb"}
-{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":3,"broken":null,"steps":23,"trace":"083a6b9557bed52758f201ba"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"8a583a40ba7372ad3e453117"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":2,"broken":null,"steps":25,"trace":"5da4e97ee5a019e7a4a94a7b"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":3,"broken":null,"steps":17,"trace":"443ab633036be9c8de1b975a"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"792d470ca2d127a0bf2715ce"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":2,"broken":null,"steps":33,"trace":"533b5bda2ccf8ab75e48f41e"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"f61039b53b10973b7d3fa113"}
 {"file":"flows/command/due/due.sky","test":"a message is due at a time of the state","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"e6add70dffaada2fa690d641"}
 {"file":"flows/command/due/due.sky","test":"a message is due at a time of the state","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"6e7075861d0700781e7b88d8"}
 {"file":"flows/command/due/due.sky","test":"a message is due at a time of the state","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"a931710bd40a109ce6653e3c"}
@@ -304,12 +304,12 @@
 {"file":"flows/command/for-all/late.sky","test":"the last number is the one that was said last","nodes":3,"seed":1,"broken":null,"steps":23,"trace":"0fa4189666bc6827ff571fdc"}
 {"file":"flows/command/for-all/late.sky","test":"the last number is the one that was said last","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"532eeaf1483d540fe67ee199"}
 {"file":"flows/command/for-all/late.sky","test":"the last number is the one that was said last","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"613531eee7fd455bc35036f2"}
-{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":1,"broken":null,"steps":38,"trace":"be1738e68f63498f768dd920"}
-{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":2,"broken":null,"steps":36,"trace":"4566313ee02b75d53f8bb404"}
-{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":3,"broken":null,"steps":29,"trace":"866ff687e662c63ca2e541a8"}
-{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":1,"broken":null,"steps":46,"trace":"8499f3fe2613807955b4ece3"}
-{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":2,"broken":null,"steps":42,"trace":"42e8567ecb08ea6980c60a19"}
-{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":3,"broken":null,"steps":39,"trace":"8ae33470341fe2f4598c4ed6"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":1,"broken":null,"steps":51,"trace":"1fc706affce33cb40bfcd811"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":2,"broken":null,"steps":40,"trace":"db46ad3997c5e4880f72292a"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":3,"broken":null,"steps":41,"trace":"7ab2f7865987cc42f50ee17f"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":1,"broken":null,"steps":59,"trace":"be116b6d8de7ddc07ed44342"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":2,"broken":null,"steps":51,"trace":"fecb4bb59cb6b430ef207bcd"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":3,"broken":null,"steps":54,"trace":"830a7ede0da4813bb80e885b"}
 {"file":"flows/command/generics/generics.sky","test":"a pure is given values of any kind, and gives them back","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"16c0ee9632e77975323c33b4"}
 {"file":"flows/command/generics/generics.sky","test":"a pure is given values of any kind, and gives them back","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"7aa24ae895111897696a4bc3"}
 {"file":"flows/command/generics/generics.sky","test":"a pure is given values of any kind, and gives them back","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"7aa24ae895111897696a4bc3"}
@@ -634,24 +634,24 @@
 {"file":"flows/command/move/app.sky","test":"an order","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"f38a3fe86e1f9f5b636cbb34"}
 {"file":"flows/command/move/app.sky","test":"an order","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"ba124ef9cab1da007127c4a4"}
 {"file":"flows/command/move/app.sky","test":"an order","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"76beeb240cba14c11323fa6c"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":2,"seed":1,"broken":null,"steps":22,"trace":"f20cb997bd054ac2fcd447ea"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"97ae3a87ceca9913dbcd452c"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"d4e03994c2c20de51eb0f093"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":3,"seed":1,"broken":null,"steps":31,"trace":"ea121d26e29c7cd520c15cb7"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"90ce4dd00b701da044a670e3"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":3,"seed":3,"broken":null,"steps":20,"trace":"f375d627eb2988515da07661"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"783b16f311100e278367f817"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":2,"seed":2,"broken":null,"steps":14,"trace":"c1a93a74ec3d7255bec59d1f"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":2,"seed":3,"broken":null,"steps":18,"trace":"e723becd7ff38df14e46d735"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"bccfec176e94e7685168bfec"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":3,"seed":2,"broken":null,"steps":21,"trace":"a5d9147d6dce2eb44b3bcfc1"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"6b385ef65913a84893c985cf"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":2,"seed":1,"broken":null,"steps":38,"trace":"d06febf86cad6b29e9e3c002"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":2,"seed":2,"broken":null,"steps":29,"trace":"8e8b7526877441cdfe3e55a4"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":2,"seed":3,"broken":null,"steps":28,"trace":"d5a895afccbc576bbb2256dd"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":3,"seed":1,"broken":null,"steps":41,"trace":"cf12f8e583d4971a5b96428c"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":3,"seed":2,"broken":null,"steps":41,"trace":"d43971b5e4f8a65a0fe17904"}
-{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":3,"seed":3,"broken":null,"steps":41,"trace":"5a369f35802b64dda5208e91"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":2,"seed":1,"broken":null,"steps":37,"trace":"4fed1f67f79c50bf8a20682f"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":2,"seed":2,"broken":null,"steps":35,"trace":"9287225022d2c294c8ec32ad"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":2,"seed":3,"broken":null,"steps":32,"trace":"e625b0979d4d21aa5988a8d1"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":3,"seed":1,"broken":null,"steps":40,"trace":"50336f8838cf93bf58db90e2"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":3,"seed":2,"broken":null,"steps":41,"trace":"5d9f8e01fa21903369e3eff3"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a row of each kind is read, and one a kind does not hold is not","nodes":3,"seed":3,"broken":null,"steps":36,"trace":"ac59b863b4475d3db64dec47"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":2,"seed":1,"broken":null,"steps":30,"trace":"9f799030697a9b32e33d308e"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":2,"seed":2,"broken":null,"steps":25,"trace":"63a353f61c11c04c13527426"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":2,"seed":3,"broken":null,"steps":23,"trace":"d879e36ec128f87d5e0c6c6b"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":3,"seed":1,"broken":null,"steps":38,"trace":"9bc286338ce805c2df4eda3e"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":3,"seed":2,"broken":null,"steps":34,"trace":"401f61d0ae8399d663b5e289"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number written comes back the same, and a query finds it","nodes":3,"seed":3,"broken":null,"steps":30,"trace":"6c41c8c7dd0a5f32f8e90c8c"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":2,"seed":1,"broken":null,"steps":58,"trace":"e7bea6df6d3c1c0c1d825735"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":2,"seed":2,"broken":null,"steps":53,"trace":"c4b05081fc4b1329aac2df67"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":2,"seed":3,"broken":null,"steps":40,"trace":"8d841b1e0328ef7323aefecf"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":3,"seed":1,"broken":null,"steps":71,"trace":"4fa108f11b0cd0786221a1fc"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":3,"seed":2,"broken":null,"steps":73,"trace":"884ed52dba7892d8d7b5f14f"}
+{"file":"flows/command/numbers-outside/app.sky","test":"a number that a column would keep as a float is refused, written or read","nodes":3,"seed":3,"broken":null,"steps":68,"trace":"1d937234d239dcad192503f2"}
 {"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"37159082eebbca0727a4e8f7"}
 {"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":2,"seed":2,"broken":null,"steps":17,"trace":"3c40d3b2f07820bd2f338308"}
 {"file":"flows/command/numbers-outside/app.sky","test":"a service gives back each number it was sent","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"e8b356d97ef39609f5a3ed09"}
@@ -748,12 +748,12 @@
 {"file":"flows/command/results/results.sky","test":"a season is of a month","nodes":3,"seed":1,"broken":null,"steps":8,"trace":"79036a11386966c752fcd09d"}
 {"file":"flows/command/results/results.sky","test":"a season is of a month","nodes":3,"seed":2,"broken":null,"steps":8,"trace":"93022df873b284730036d187"}
 {"file":"flows/command/results/results.sky","test":"a season is of a month","nodes":3,"seed":3,"broken":null,"steps":8,"trace":"442fcbb6261a7f6619896843"}
-{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":2,"seed":1,"broken":null,"steps":16,"trace":"846ad6be4e09b331e97fffc0"}
-{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"49e457176b6961085571cb51"}
-{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"9f6c5890f0304793ac20ee15"}
-{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":3,"seed":1,"broken":null,"steps":25,"trace":"af29cacf4672cb837c95bcdb"}
-{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":3,"seed":2,"broken":null,"steps":24,"trace":"1765b97384a1d10a23f9f7e9"}
-{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"2eb1ceca0a397e950db03f4d"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":2,"seed":1,"broken":null,"steps":17,"trace":"6c6d9ae5ba4722c2930b14f8"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":2,"seed":2,"broken":null,"steps":16,"trace":"0d6825f3b641c0c6bde0a39c"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"b83a710f53a8739dda279005"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":3,"seed":1,"broken":null,"steps":26,"trace":"362b14c79af98f79303bf8dd"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"961b0af0dc92ce7a28c53496"}
+{"file":"flows/command/results/results.sky","test":"what a match reads of a person's is gone with them","nodes":3,"seed":3,"broken":null,"steps":23,"trace":"41ee82100c5fc2ebc983a056"}
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"d9199b0e022fd2d512b788f0"}
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":2,"seed":2,"broken":null,"steps":16,"trace":"74b5e2f4759120142f5cfdf5"}
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"6e8b928178070fa938f87f2e"}
@@ -856,6 +856,30 @@
 {"file":"flows/command/signatures/app.sky","test":"hashes","nodes":3,"seed":1,"broken":null,"steps":8,"trace":"331464d82e95e53ed52ef8aa"}
 {"file":"flows/command/signatures/app.sky","test":"hashes","nodes":3,"seed":2,"broken":null,"steps":8,"trace":"52d121f996872b5ea2577713"}
 {"file":"flows/command/signatures/app.sky","test":"hashes","nodes":3,"seed":3,"broken":null,"steps":8,"trace":"991580f1a4650a2af6fed799"}
+{"file":"flows/command/simulate-outside/once.sky","test":"a game is paid once","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"a08c8b6c63751d55d628d329"}
+{"file":"flows/command/simulate-outside/once.sky","test":"a game is paid once","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"a2958dee3c19305a1cda226d"}
+{"file":"flows/command/simulate-outside/once.sky","test":"a game is paid once","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"307f0c152e09d4d16632be60"}
+{"file":"flows/command/simulate-outside/once.sky","test":"a game is paid once","nodes":3,"seed":1,"broken":null,"steps":32,"trace":"4284b2b348b65124b9e77fa1"}
+{"file":"flows/command/simulate-outside/once.sky","test":"a game is paid once","nodes":3,"seed":2,"broken":null,"steps":21,"trace":"fc65ad91dc54ee9a8cf459dc"}
+{"file":"flows/command/simulate-outside/once.sky","test":"a game is paid once","nodes":3,"seed":3,"broken":null,"steps":20,"trace":"53fcb26bc7c2707460c3cc49"}
+{"file":"flows/command/simulate-outside/once.sky","test":"one is sold and one is shown","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"354f152b26f65d2cc8786cfa"}
+{"file":"flows/command/simulate-outside/once.sky","test":"one is sold and one is shown","nodes":2,"seed":2,"broken":null,"steps":18,"trace":"906360b5c5f81d82920bfa92"}
+{"file":"flows/command/simulate-outside/once.sky","test":"one is sold and one is shown","nodes":2,"seed":3,"broken":null,"steps":17,"trace":"a9e8cb94db7fb375df9c25fd"}
+{"file":"flows/command/simulate-outside/once.sky","test":"one is sold and one is shown","nodes":3,"seed":1,"broken":null,"steps":35,"trace":"9a5ccb8b6ed7303b542acbb6"}
+{"file":"flows/command/simulate-outside/once.sky","test":"one is sold and one is shown","nodes":3,"seed":2,"broken":null,"steps":32,"trace":"b2cf6d6fa92b4dc4bb4301b6"}
+{"file":"flows/command/simulate-outside/once.sky","test":"one is sold and one is shown","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"3bc45fee28de3f06dc2d1359"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"a game is paid once","nodes":2,"seed":1,"broken":"expected history.of(bank.post(\"/charges\", _)) == 1","steps":26,"trace":"a08c8b6c63751d55d628d329"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"a game is paid once","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"a2958dee3c19305a1cda226d"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"a game is paid once","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"307f0c152e09d4d16632be60"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"a game is paid once","nodes":3,"seed":1,"broken":null,"steps":32,"trace":"4284b2b348b65124b9e77fa1"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"a game is paid once","nodes":3,"seed":2,"broken":null,"steps":21,"trace":"fc65ad91dc54ee9a8cf459dc"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"a game is paid once","nodes":3,"seed":3,"broken":null,"steps":20,"trace":"53fcb26bc7c2707460c3cc49"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"one is sold and one is shown","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"354f152b26f65d2cc8786cfa"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"one is sold and one is shown","nodes":2,"seed":2,"broken":null,"steps":18,"trace":"906360b5c5f81d82920bfa92"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"one is sold and one is shown","nodes":2,"seed":3,"broken":null,"steps":17,"trace":"a9e8cb94db7fb375df9c25fd"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"one is sold and one is shown","nodes":3,"seed":1,"broken":null,"steps":35,"trace":"9a5ccb8b6ed7303b542acbb6"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"one is sold and one is shown","nodes":3,"seed":2,"broken":null,"steps":32,"trace":"b2cf6d6fa92b4dc4bb4301b6"}
+{"file":"flows/command/simulate-outside/twice.sky","test":"one is sold and one is shown","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"3bc45fee28de3f06dc2d1359"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":1,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":22,"trace":"ba077e601499786fc5a6c718"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":2,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":16,"trace":"d0522c4591c79bf8df56d842"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":3,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":19,"trace":"9ca008e67317fb75778da847"}
@@ -1060,12 +1084,12 @@
 {"file":"flows/command/test-failures/read.sky","test":"a ? on an item that is not there","nodes":3,"seed":1,"broken":"shelves[id]?.labels[7] is none, and a ? goes on with what it holds","steps":12,"trace":"bd358cbabe3621ceb7855d9d"}
 {"file":"flows/command/test-failures/read.sky","test":"a ? on an item that is not there","nodes":3,"seed":2,"broken":"shelves[id]?.labels[7] is none, and a ? goes on with what it holds","steps":11,"trace":"426515b58a74ff42be7d1cd8"}
 {"file":"flows/command/test-failures/read.sky","test":"a ? on an item that is not there","nodes":3,"seed":3,"broken":"shelves[id]?.labels[7] is none, and a ? goes on with what it holds","steps":9,"trace":"f1f1b5168a4d78285eda3f48"}
-{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":2,"seed":1,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":8,"trace":"1b6db69bab8b3d542137bd47"}
-{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":2,"seed":2,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":6,"trace":"aec42eb8bc3d4bbc175865f5"}
-{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":2,"seed":3,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":6,"trace":"53b2e344291b7dab61943b77"}
-{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":3,"seed":1,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":12,"trace":"ef913c478d1f7f7f2e2e7b2c"}
-{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":3,"seed":2,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":11,"trace":"91cff0e108fb7b994b7981b5"}
-{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":3,"seed":3,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":9,"trace":"ee9fef880bedf9c2db99ad66"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":2,"seed":1,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":9,"trace":"bb3dbdbd644437673bc307ca"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":2,"seed":2,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":7,"trace":"41bc4adc005ba637b5da5d14"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":2,"seed":3,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":7,"trace":"f1f3329b54f642b759a230a1"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":3,"seed":1,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":13,"trace":"d8904e67eb34a0ceb1a2d579"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":3,"seed":2,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":12,"trace":"5d87410d15fde7a96c09daba"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":3,"seed":3,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":10,"trace":"851ac5ffc40f9e39221d3311"}
 {"file":"flows/command/test-failures/read.sky","test":"a ? on a line of its own","nodes":2,"seed":1,"broken":"store(id, 5) is err(\"only 2\"), and a ? goes on with what it holds","steps":17,"trace":"e3ece73ea8e6e56127e5dfb5"}
 {"file":"flows/command/test-failures/read.sky","test":"a ? on a line of its own","nodes":2,"seed":2,"broken":"store(id, 5) is err(\"only 2\"), and a ? goes on with what it holds","steps":16,"trace":"2468a4195bd59a73a638750d"}
 {"file":"flows/command/test-failures/read.sky","test":"a ? on a line of its own","nodes":2,"seed":3,"broken":"store(id, 5) is err(\"only 2\"), and a ? goes on with what it holds","steps":14,"trace":"da29778659cc410e641d98e8"}
@@ -1078,30 +1102,30 @@
 {"file":"flows/command/test-failures/read.sky","test":"a none in an expect","nodes":3,"seed":1,"broken":"Int.parse(\"x3\") is none, and a ? goes on with what it holds","steps":7,"trace":"620ce99928a6280f1c7ca696"}
 {"file":"flows/command/test-failures/read.sky","test":"a none in an expect","nodes":3,"seed":2,"broken":"Int.parse(\"x3\") is none, and a ? goes on with what it holds","steps":7,"trace":"df1d2fbe436c40db18ec6f1b"}
 {"file":"flows/command/test-failures/read.sky","test":"a none in an expect","nodes":3,"seed":3,"broken":"Int.parse(\"x3\") is none, and a ? goes on with what it holds","steps":7,"trace":"3b583d57b07c1bd9fa598a2e"}
-{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":2,"seed":1,"broken":null,"steps":47,"trace":"d19087e7fdbce062496546dc"}
-{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":2,"seed":2,"broken":null,"steps":41,"trace":"64cf9c342a61364a37fcc239"}
-{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":2,"seed":3,"broken":null,"steps":38,"trace":"417c59882f25e95924c2ff38"}
-{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":3,"seed":1,"broken":null,"steps":55,"trace":"b37e859acbb8019c3efccd70"}
-{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":3,"seed":2,"broken":null,"steps":64,"trace":"6208b1ec0b6b9a5fbfc86f83"}
-{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":3,"seed":3,"broken":null,"steps":53,"trace":"8b13eeffad2f73c3724201d1"}
-{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"484a100509d472c599518f70"}
-{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":2,"seed":2,"broken":null,"steps":17,"trace":"198067ad45e5cfeabce28f05"}
-{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":2,"seed":3,"broken":null,"steps":17,"trace":"ff46f733d01770f17aeeec78"}
-{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":3,"seed":1,"broken":null,"steps":32,"trace":"19a5341f6292c000de6010d2"}
-{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":3,"seed":2,"broken":null,"steps":23,"trace":"f83c552f71e152249de7477f"}
-{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":3,"seed":3,"broken":null,"steps":23,"trace":"4a2e82a85cb3f7ce650a2926"}
-{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":2,"seed":1,"broken":null,"steps":29,"trace":"b26a55333a7b72f5d790a357"}
-{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":2,"seed":2,"broken":null,"steps":17,"trace":"7701cae7306cb4138c76de50"}
-{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"87cf64684c63a0fbfc27d45a"}
-{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":3,"seed":1,"broken":null,"steps":36,"trace":"af6005331a7d10aef8e7f0b8"}
-{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":3,"seed":2,"broken":null,"steps":27,"trace":"0e5d09c3ad0790d450030dd6"}
-{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":3,"seed":3,"broken":null,"steps":29,"trace":"c75a42324f38fa1dcdad4aa5"}
-{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":2,"seed":1,"broken":"ask failed: unavailable","steps":25,"trace":"8a2904e1f41ac90903c3fc9e"}
-{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":2,"seed":2,"broken":"ask failed: unavailable","steps":13,"trace":"b82d0e8dd111d6a43f70d5ea"}
-{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":2,"seed":3,"broken":"ask failed: unavailable","steps":11,"trace":"f19d28398cceda35d9096e5b"}
-{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":3,"seed":1,"broken":"ask failed: unavailable","steps":25,"trace":"c700e23bbf54bc51445cc770"}
-{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":3,"seed":2,"broken":"ask failed: unavailable","steps":23,"trace":"7520dde5175a5e95f8f9b0c0"}
-{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":3,"seed":3,"broken":"ask failed: unavailable","steps":19,"trace":"235b097c1d07f047eb7a040c"}
+{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":2,"seed":1,"broken":null,"steps":72,"trace":"641173a52cdd6eee97d3d7d2"}
+{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":2,"seed":2,"broken":null,"steps":46,"trace":"61878f2ea01915cd5160aa9d"}
+{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":2,"seed":3,"broken":null,"steps":53,"trace":"eaf8deeadce63483751a14e5"}
+{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":3,"seed":1,"broken":null,"steps":75,"trace":"af1e388792e50fcb8bc029ad"}
+{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":3,"seed":2,"broken":null,"steps":69,"trace":"fe296120d90da99ba6975a61"}
+{"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":3,"seed":3,"broken":null,"steps":71,"trace":"f80f81b17814933da47e54d2"}
+{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":2,"seed":1,"broken":null,"steps":32,"trace":"34f52c42cb9d28e6eaf3203d"}
+{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"a07824f765760a40322b71f2"}
+{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":2,"seed":3,"broken":null,"steps":26,"trace":"641aab077a917883cb88f363"}
+{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":3,"seed":1,"broken":null,"steps":37,"trace":"74f88a79e30b4e6b0c1b3f4f"}
+{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":3,"seed":2,"broken":null,"steps":31,"trace":"8a7a4e5ae4a1d5ee99f662aa"}
+{"file":"flows/command/test-outside/app.sky","test":"a carrier that is down is asked again","nodes":3,"seed":3,"broken":null,"steps":26,"trace":"f4ca449547a2440a134ed7b4"}
+{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":2,"seed":1,"broken":null,"steps":36,"trace":"d934db2ec68e2895be615288"}
+{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":2,"seed":2,"broken":null,"steps":31,"trace":"14644237ca833ff73ae3659b"}
+{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":2,"seed":3,"broken":null,"steps":33,"trace":"c58f631d30db326b66500f89"}
+{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":3,"seed":1,"broken":null,"steps":50,"trace":"c5fcbe3c27cd2a5e02314811"}
+{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":3,"seed":2,"broken":null,"steps":45,"trace":"81ee7ebce8b5f1127443b4f9"}
+{"file":"flows/command/test-outside/app.sky","test":"a database of the test's own","nodes":3,"seed":3,"broken":null,"steps":41,"trace":"3f154bab016d69a318015765"}
+{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":2,"seed":1,"broken":"ask failed: unavailable","steps":34,"trace":"26d3b70de98daf3bb55e8da2"}
+{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":2,"seed":2,"broken":"ask failed: unavailable","steps":22,"trace":"44c44c7da41d6de55dc90dd8"}
+{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":2,"seed":3,"broken":"ask failed: unavailable","steps":21,"trace":"0c7c665d922e0af2c373a503"}
+{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":3,"seed":1,"broken":"ask failed: unavailable","steps":39,"trace":"670ea6d97f62a0c90b6c3396"}
+{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":3,"seed":2,"broken":"ask failed: unavailable","steps":30,"trace":"1498a70a1f1814173a12b146"}
+{"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":3,"seed":3,"broken":"ask failed: unavailable","steps":38,"trace":"3985c8ac04cbf65513cd8568"}
 {"file":"flows/command/texts/app.sky","test":"a line is read into its tokens","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"2e8b79e52f7c6b1b3e2eece0"}
 {"file":"flows/command/texts/app.sky","test":"a line is read into its tokens","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"e96d5408e02cc422b6cd9e17"}
 {"file":"flows/command/texts/app.sky","test":"a line is read into its tokens","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"e96d5408e02cc422b6cd9e17"}
@@ -1258,42 +1282,42 @@
 {"file":"flows/examples/stock/stock.sky","test":"two windows are present","nodes":3,"seed":1,"broken":null,"steps":24,"trace":"d9eeda70fe1603415afdc2f4"}
 {"file":"flows/examples/stock/stock.sky","test":"two windows are present","nodes":3,"seed":2,"broken":null,"steps":20,"trace":"1dc59b094277d2c0e8c9f949"}
 {"file":"flows/examples/stock/stock.sky","test":"two windows are present","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"82edb3e6f96a2bc77f8f75d9"}
-{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":2,"seed":1,"broken":null,"steps":22,"trace":"bfa99e0a235da3f1b76af13c"}
-{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":2,"seed":2,"broken":null,"steps":14,"trace":"596b5025ebbe760b30cc2344"}
-{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"9dd5b1d940e7ce06d1c135cd"}
-{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":3,"seed":1,"broken":null,"steps":27,"trace":"33ee74449b3d1ff4c59b77d4"}
-{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":3,"seed":2,"broken":null,"steps":20,"trace":"7c63ab7b3f965d171000a061"}
-{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":3,"seed":3,"broken":null,"steps":24,"trace":"7b1cf28f34c948196769ccee"}
-{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":1,"broken":null,"steps":32,"trace":"6f155a24dfec19a754bd0c31"}
-{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"87b9d98c84294d512b31fb1f"}
-{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":3,"broken":null,"steps":24,"trace":"c2b587d18a549d945e9b22cf"}
-{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":1,"broken":null,"steps":36,"trace":"541de79ae32e22417fd58752"}
-{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":2,"broken":null,"steps":32,"trace":"c2c51704ef23fe7385c697ca"}
-{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":3,"broken":null,"steps":35,"trace":"249e070192c42331cb64ba44"}
-{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"8e114fed2f94944decdf758d"}
-{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"0e90917dc2d67541983fac2d"}
-{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":3,"broken":null,"steps":23,"trace":"32bb8185e592620e0d749855"}
-{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":1,"broken":null,"steps":31,"trace":"23c23b8f057513d8ebf9e550"}
-{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"fa1a1d3ed7da3ff6bfd09b0a"}
-{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":3,"broken":null,"steps":31,"trace":"8423330fa1cc8f968b166cae"}
-{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":1,"broken":null,"steps":35,"trace":"4f62553d80081e663eb40712"}
-{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"9172311ba3240611ab73b36e"}
-{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":3,"broken":null,"steps":28,"trace":"9dc1ee11a1b5524bd677ed8f"}
-{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":1,"broken":null,"steps":42,"trace":"eb774190d91709368178d778"}
-{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":2,"broken":null,"steps":37,"trace":"fe19af36c6131964a082a030"}
-{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":3,"broken":null,"steps":40,"trace":"7a7bd884284a83eeae61dc4b"}
+{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"5ab8917559dda791e68b6c77"}
+{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"b3d5bd55bf4d4017cb5df15a"}
+{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"4094ed9da74ba15102f5a48a"}
+{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"962104a5b3a009096b40c647"}
+{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":3,"seed":2,"broken":null,"steps":21,"trace":"369cd7ff5beb9f7f6e75df50"}
+{"file":"flows/projects/booking/booking.sky","test":"a guest books and the seats are taken","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"1e7e04d7d516838287fea67b"}
+{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":1,"broken":null,"steps":33,"trace":"6ae0f075d1078aaa9f60e32b"}
+{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":2,"broken":null,"steps":25,"trace":"ce304baafc1f84e83b480c1f"}
+{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":3,"broken":null,"steps":25,"trace":"4ac4dea2d1ae85ab17cdf9c9"}
+{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":1,"broken":null,"steps":37,"trace":"9fe98443461001cf204ecc5f"}
+{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":2,"broken":null,"steps":33,"trace":"0d73c05d111044ae1ce0d291"}
+{"file":"flows/projects/booking/booking.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":3,"broken":null,"steps":36,"trace":"72fbe8df73246d29eb67ca5f"}
+{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"a17572b10dba303deb9a999d"}
+{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"4c5a5637ca2e74b4ec9f344e"}
+{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":3,"broken":null,"steps":24,"trace":"ffdb6515d72ccd3f8d82c1b4"}
+{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":1,"broken":null,"steps":32,"trace":"847b8df466086d9a5dd6dec8"}
+{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":2,"broken":null,"steps":27,"trace":"dfa4bd72f6cdf09d23cd8947"}
+{"file":"flows/projects/booking/booking.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":3,"broken":null,"steps":32,"trace":"72938796a93acb520b64f1ea"}
+{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":1,"broken":null,"steps":36,"trace":"64b36758dd0cff191a23087a"}
+{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":2,"broken":null,"steps":25,"trace":"82bd5e8b3bfc81ad0b35ea6b"}
+{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":3,"broken":null,"steps":29,"trace":"9e17dae34681e87685829679"}
+{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":1,"broken":null,"steps":43,"trace":"40e1537e275baed8c684378b"}
+{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":2,"broken":null,"steps":38,"trace":"3369a088f36c85cdc35c8c0d"}
+{"file":"flows/projects/booking/booking.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":3,"broken":null,"steps":41,"trace":"2eb7bbd877b79981b0c20d3c"}
 {"file":"flows/projects/booking/booking.sky","test":"only the host opens slots","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"12eb4429b117534a82629bbf"}
 {"file":"flows/projects/booking/booking.sky","test":"only the host opens slots","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"698e290f8acd9bdf7fd07464"}
 {"file":"flows/projects/booking/booking.sky","test":"only the host opens slots","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"ba29b23c71724bdb3caf1e7b"}
 {"file":"flows/projects/booking/booking.sky","test":"only the host opens slots","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"4231625ec924ddb44b6a279f"}
 {"file":"flows/projects/booking/booking.sky","test":"only the host opens slots","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"6f3273acea7b6be75dff10f4"}
 {"file":"flows/projects/booking/booking.sky","test":"only the host opens slots","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"d764a071eab7c45cb3e2a168"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"4f035ad36fec832ce26b010e"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":2,"broken":null,"steps":20,"trace":"78802b45a09c0eaa0d201d07"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"42a25b600239d791fb2d0d39"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":1,"broken":null,"steps":34,"trace":"6578dd45a5f08722105ab618"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"b642b7fa6b320248b71cbf57"}
-{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":3,"broken":null,"steps":29,"trace":"e95b311cd9d38762fa54cc79"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":1,"broken":null,"steps":28,"trace":"987bd012cc554fcfb517a4e2"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":2,"broken":null,"steps":21,"trace":"ee5e5f6888d74edb85cb5669"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":3,"broken":null,"steps":22,"trace":"d6ff0eb3ef226305f298f110"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":1,"broken":null,"steps":35,"trace":"e844897b67d63fc2a4bef70b"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"d409fbb9e48ba1897cf69d09"}
+{"file":"flows/projects/booking/booking.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":3,"broken":null,"steps":30,"trace":"042c5fa437f33e7f4b55e3eb"}
 {"file":"flows/projects/booking/booking.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":1,"broken":null,"steps":19,"trace":"8763d80245639503c2d3c834"}
 {"file":"flows/projects/booking/booking.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"f6b60cee374c3a2bcfb2e048"}
 {"file":"flows/projects/booking/booking.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"89ad77259c7f08c4d10f2912"}
@@ -1444,48 +1468,48 @@
 {"file":"harvest/34a643945634/app.sky","test":"every day reconciles","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"351ed01d2e75f9dd63b28a62"}
 {"file":"harvest/34a643945634/app.sky","test":"every day reconciles","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"538ea75da16a8d8a1685e499"}
 {"file":"harvest/34a643945634/app.sky","test":"every day reconciles","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"d2ec632a42482afd51a77191"}
-{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":2,"seed":1,"broken":null,"steps":18,"trace":"987a05876200d2e3ef963474"}
-{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":2,"seed":2,"broken":null,"steps":17,"trace":"46e031eb2a7d27987a17b1b0"}
-{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"efe06f501bf64e0d92d95dda"}
-{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":3,"seed":1,"broken":null,"steps":22,"trace":"8f0e01f9222b8b4b417b153b"}
-{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":3,"seed":2,"broken":null,"steps":23,"trace":"8b7a426aed1070a6091cbace"}
-{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":3,"seed":3,"broken":null,"steps":20,"trace":"df7abeb3ba6fa0f71e55e725"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":2,"seed":1,"broken":null,"steps":22,"trace":"bfa99e0a235da3f1b76af13c"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":2,"seed":2,"broken":null,"steps":14,"trace":"596b5025ebbe760b30cc2344"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"9dd5b1d940e7ce06d1c135cd"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":3,"seed":1,"broken":null,"steps":27,"trace":"33ee74449b3d1ff4c59b77d4"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":3,"seed":2,"broken":null,"steps":20,"trace":"7c63ab7b3f965d171000a061"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":3,"seed":3,"broken":null,"steps":24,"trace":"7b1cf28f34c948196769ccee"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":1,"broken":null,"steps":32,"trace":"6f155a24dfec19a754bd0c31"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"87b9d98c84294d512b31fb1f"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":3,"broken":null,"steps":24,"trace":"c2b587d18a549d945e9b22cf"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":1,"broken":null,"steps":36,"trace":"541de79ae32e22417fd58752"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":2,"broken":null,"steps":32,"trace":"c2c51704ef23fe7385c697ca"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":3,"broken":null,"steps":35,"trace":"249e070192c42331cb64ba44"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"8e114fed2f94944decdf758d"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"0e90917dc2d67541983fac2d"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":3,"broken":null,"steps":23,"trace":"32bb8185e592620e0d749855"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":1,"broken":null,"steps":31,"trace":"23c23b8f057513d8ebf9e550"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"fa1a1d3ed7da3ff6bfd09b0a"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":3,"broken":null,"steps":31,"trace":"8423330fa1cc8f968b166cae"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":1,"broken":null,"steps":35,"trace":"4f62553d80081e663eb40712"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"9172311ba3240611ab73b36e"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":3,"broken":null,"steps":28,"trace":"9dc1ee11a1b5524bd677ed8f"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":1,"broken":null,"steps":42,"trace":"eb774190d91709368178d778"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":2,"broken":null,"steps":37,"trace":"fe19af36c6131964a082a030"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":3,"broken":null,"steps":40,"trace":"7a7bd884284a83eeae61dc4b"}
+{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"c6efe26b700cf746f20b2232"}
+{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"e827e933bb306c87ef856421"}
+{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"cf879c37faa7498a4bb0f055"}
+{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":3,"seed":1,"broken":null,"steps":27,"trace":"aa5804f26c87f2560db10d46"}
+{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":3,"seed":2,"broken":null,"steps":33,"trace":"dc0a471ed0bbd815073a9d5d"}
+{"file":"harvest/34a643945634/app.sky","test":"stripe delivers once","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"e0bda48c45bb227bd5276dd4"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"5ab8917559dda791e68b6c77"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"b3d5bd55bf4d4017cb5df15a"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"4094ed9da74ba15102f5a48a"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"962104a5b3a009096b40c647"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":3,"seed":2,"broken":null,"steps":21,"trace":"369cd7ff5beb9f7f6e75df50"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a guest books and the seats are taken","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"1e7e04d7d516838287fea67b"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":1,"broken":null,"steps":33,"trace":"6ae0f075d1078aaa9f60e32b"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":2,"broken":null,"steps":25,"trace":"ce304baafc1f84e83b480c1f"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":2,"seed":3,"broken":null,"steps":25,"trace":"4ac4dea2d1ae85ab17cdf9c9"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":1,"broken":null,"steps":37,"trace":"9fe98443461001cf204ecc5f"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":2,"broken":null,"steps":33,"trace":"0d73c05d111044ae1ce0d291"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a full slot declines and leaves the seats alone","nodes":3,"seed":3,"broken":null,"steps":36,"trace":"72fbe8df73246d29eb67ca5f"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"a17572b10dba303deb9a999d"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"4c5a5637ca2e74b4ec9f344e"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":2,"seed":3,"broken":null,"steps":24,"trace":"ffdb6515d72ccd3f8d82c1b4"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":1,"broken":null,"steps":32,"trace":"847b8df466086d9a5dd6dec8"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":2,"broken":null,"steps":27,"trace":"dfa4bd72f6cdf09d23cd8947"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a party is one to eight, and a guest holds one booking","nodes":3,"seed":3,"broken":null,"steps":32,"trace":"72938796a93acb520b64f1ea"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":1,"broken":null,"steps":36,"trace":"64b36758dd0cff191a23087a"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":2,"broken":null,"steps":25,"trace":"82bd5e8b3bfc81ad0b35ea6b"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":2,"seed":3,"broken":null,"steps":29,"trace":"9e17dae34681e87685829679"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":1,"broken":null,"steps":43,"trace":"40e1537e275baed8c684378b"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":2,"broken":null,"steps":38,"trace":"3369a088f36c85cdc35c8c0d"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"a cancelled booking gives the seats back and frees the guest","nodes":3,"seed":3,"broken":null,"steps":41,"trace":"2eb7bbd877b79981b0c20d3c"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"only the host opens slots","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"12eb4429b117534a82629bbf"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"only the host opens slots","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"698e290f8acd9bdf7fd07464"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"only the host opens slots","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"ba29b23c71724bdb3caf1e7b"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"only the host opens slots","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"4231625ec924ddb44b6a279f"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"only the host opens slots","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"6f3273acea7b6be75dff10f4"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"only the host opens slots","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"d764a071eab7c45cb3e2a168"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"4f035ad36fec832ce26b010e"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":2,"broken":null,"steps":20,"trace":"78802b45a09c0eaa0d201d07"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"42a25b600239d791fb2d0d39"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":1,"broken":null,"steps":34,"trace":"6578dd45a5f08722105ab618"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"b642b7fa6b320248b71cbf57"}
-{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":3,"broken":null,"steps":29,"trace":"e95b311cd9d38762fa54cc79"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":1,"broken":null,"steps":28,"trace":"987bd012cc554fcfb517a4e2"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":2,"broken":null,"steps":21,"trace":"ee5e5f6888d74edb85cb5669"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":2,"seed":3,"broken":null,"steps":22,"trace":"d6ff0eb3ef226305f298f110"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":1,"broken":null,"steps":35,"trace":"e844897b67d63fc2a4bef70b"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"d409fbb9e48ba1897cf69d09"}
+{"file":"harvest/3dcddc085d96/app.sky","test":"forgetting a guest removes the name and keeps the seats taken","nodes":3,"seed":3,"broken":null,"steps":30,"trace":"042c5fa437f33e7f4b55e3eb"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":1,"broken":null,"steps":19,"trace":"8763d80245639503c2d3c834"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"f6b60cee374c3a2bcfb2e048"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"the quoted deposit moves when the host publishes it","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"89ad77259c7f08c4d10f2912"}
@@ -1498,18 +1522,18 @@
 {"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":3,"seed":1,"broken":null,"steps":26,"trace":"6a5bb4bb98347156c2973b09"}
 {"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":3,"seed":2,"broken":null,"steps":28,"trace":"7af57c7c88c46fb3c91b2ffd"}
 {"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":3,"seed":3,"broken":null,"steps":27,"trace":"91b21fe7b24d0eefb60c4dae"}
-{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"b1c4f82add78e45d6a47c328"}
-{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected listed.length() == 2","steps":16,"trace":"1670cc9ce08507c2d2a4bd5b"}
-{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"e1e32d2f17bbc7f06176c886"}
-{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"aeecdd70ef1a3227cf8a5d2c"}
-{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected listed.length() == 2","steps":20,"trace":"f5158ea2e21207e00dacdc30"}
-{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected listed.length() == 2","steps":25,"trace":"16d0ee4936dc1fdd94bddcc3"}
-{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"695df59094277eec90408165"}
-{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"84b37ca5836e3301dfea9f82"}
-{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"69f6d7cec26841cd81e03b80"}
-{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"1f893c65b0f59d9ee5e3407a"}
-{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"a5158ab18f191f565aab0b5c"}
-{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"f9845a894c5f1c92424fea02"}
+{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":2,"seed":1,"broken":null,"steps":33,"trace":"59c73ff3fe75977f6ee53156"}
+{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected listed.length() == 2","steps":23,"trace":"4672a702f96b58bad5748cd4"}
+{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":2,"seed":3,"broken":null,"steps":25,"trace":"b7271c0c9701b40d9a7335e8"}
+{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":3,"seed":1,"broken":null,"steps":37,"trace":"655370ffaeefb0d666de7863"}
+{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected listed.length() == 2","steps":32,"trace":"f9c6d6cd1371758cd858464b"}
+{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected listed.length() == 2","steps":35,"trace":"7329d67c0ab1169e56efa8ed"}
+{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":2,"seed":1,"broken":null,"steps":18,"trace":"8d96dcb119e8c718cee72ef8"}
+{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"d265096e5b018715a9c9a4f3"}
+{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"9d2c952876dcc6bfe067e59d"}
+{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":3,"seed":1,"broken":null,"steps":22,"trace":"972776d21c1152687541adaa"}
+{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":3,"seed":2,"broken":null,"steps":24,"trace":"e494247a17a95da2fbfba044"}
+{"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"262285862f4682817c937707"}
 {"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":1,"broken":"expected xs.count(|x| x > 0) == 3","steps":3,"trace":"3e513f1e2cbf002bc9e58d02"}
 {"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":2,"broken":"expected xs.count(|x| x > 0) == 3","steps":3,"trace":"0abd9e24a76ae679fb09651e"}
 {"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":3,"broken":"expected xs.count(|x| x > 0) == 3","steps":3,"trace":"0abd9e24a76ae679fb09651e"}
@@ -1546,18 +1570,18 @@
 {"file":"harvest/4fd92fdee0b1/app.sky","test":"t","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"2e41727b5164ec6244c5e16a"}
 {"file":"harvest/4fd92fdee0b1/app.sky","test":"t","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"1b5d5609cd4ce724de7276d6"}
 {"file":"harvest/4fd92fdee0b1/app.sky","test":"t","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"58e9de1f7eb0137f2043cf30"}
-{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":2,"seed":1,"broken":null,"steps":17,"trace":"19c1912232fce2a6ee594078"}
-{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"fcc342a8d070d4be93e6c102"}
-{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"4b933a57446ee7978c5a6504"}
-{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":3,"seed":1,"broken":null,"steps":21,"trace":"1fcab40071711b52abc654cc"}
-{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"127d59f14555529a35b9c842"}
-{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"9286c5ac14873ae8caac79f6"}
-{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":2,"seed":1,"broken":null,"steps":19,"trace":"2ad4fa70d7eb10ff15a82750"}
-{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"7016a15596eabc0857162f62"}
-{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":2,"seed":3,"broken":null,"steps":11,"trace":"fd410f6dcbb2f6f595fa4232"}
-{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":3,"seed":1,"broken":null,"steps":24,"trace":"8dc0ffe1486ea1db9ca88215"}
-{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"cf2afe7b005d5b5c7a64a5fe"}
-{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"7dd537796561b9f94c0c4fa5"}
+{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":2,"seed":1,"broken":null,"steps":16,"trace":"f4152b1771d15ad293204119"}
+{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"0bb50478f9ea960307d1b65d"}
+{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"baa54e0f39197b0ac2a58807"}
+{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":3,"seed":1,"broken":null,"steps":21,"trace":"4e49cc241f5dd1593c757e8f"}
+{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"04e3389b898833cb5aa09aa4"}
+{"file":"harvest/5374ea84502e/app.sky","test":"delivered once","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"cccdea6d152c525b4daad6cd"}
+{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":2,"seed":1,"broken":null,"steps":19,"trace":"97486b8f030fc472d6d5c77a"}
+{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":2,"seed":2,"broken":null,"steps":16,"trace":"851dd4b75e7e99003b99018b"}
+{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"f594039ace31bcd8a077c79b"}
+{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":3,"seed":1,"broken":null,"steps":27,"trace":"76caacdedd44f66ea8a9a30c"}
+{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":3,"seed":2,"broken":null,"steps":27,"trace":"60a79382cc3e786b30228c63"}
+{"file":"harvest/538bbe92292a/app.sky","test":"a full stock queue is busy","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"15330f0f106a24e4d2581463"}
 {"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected items[a].n == 1: items[a] is not there","steps":8,"trace":"759b738a1c596562ce65171f"}
 {"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected items[a].n == 1: items[a] is not there","steps":6,"trace":"a543fb50627b0f09c12c0b8b"}
 {"file":"harvest/53b2e692990c/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected items[a].n == 1: items[a] is not there","steps":6,"trace":"d018c9c781e27695ea55380a"}
@@ -1612,30 +1636,30 @@
 {"file":"harvest/669b648518ea/app.sky","test":"nothing left","nodes":3,"seed":1,"broken":null,"steps":24,"trace":"a8b516e2bf59dbe422073551"}
 {"file":"harvest/669b648518ea/app.sky","test":"nothing left","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"fab6620c602330d9a904300b"}
 {"file":"harvest/669b648518ea/app.sky","test":"nothing left","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"bdfe177b3d69e5f93e960628"}
-{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":2,"seed":1,"broken":null,"steps":19,"trace":"602ae0ea6f4a03e6df620538"}
-{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"1417d3f0385730249d3a12c8"}
-{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":2,"seed":3,"broken":null,"steps":11,"trace":"9094f5a6befa53abff0dd07a"}
-{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":3,"seed":1,"broken":null,"steps":24,"trace":"bc15e4b07442556e5c8c28a1"}
-{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"0259081c3b7c35f72f657aa0"}
-{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"ff43b7d0034018bd92ccf121"}
-{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"fb22ea74b43029196376b73b"}
-{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"484c4911135657402702dc91"}
-{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"098183d066bb11a51e189663"}
-{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"b794b74b2b976d67b8a14f93"}
-{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"afd13eef78d6988c2fdb135e"}
-{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"1b1fca506932a36bb29c5709"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":2,"seed":1,"broken":"expected listed.length() == 2","steps":19,"trace":"41acaea474eef94530740357"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected listed.length() == 2","steps":19,"trace":"57e05b7cd1723c66dce6e5d6"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"3754f64ef4539e8380d8d1cc"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":3,"seed":1,"broken":null,"steps":30,"trace":"f5188d69dd0d88e668f42ee4"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected listed.length() == 2","steps":22,"trace":"51b24376b72f274085e39142"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected listed.length() == 2","steps":26,"trace":"37af4a22722a4718df884770"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"94a3171159111a332c453ddb"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"51e456d4515af3d14477d919"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"6423b538da5b1a4b5a34e7f5"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"9bdcfea9cef3b528452b7fbf"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"984e8f2b7610879d5bbd9299"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"0bb853e9d35367d8f393fc4e"}
+{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"9cb19585329fc38c3917e493"}
+{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"67f3b2520560f5203c84f016"}
+{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"73fff2c8cac1996979ca7a06"}
+{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":3,"seed":1,"broken":null,"steps":26,"trace":"67804b6d1a7877be989b3b3e"}
+{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":3,"seed":2,"broken":null,"steps":27,"trace":"0a364337eb77c66b902cf8d6"}
+{"file":"harvest/669b648518ea/app.sky","test":"a full queue is busy","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"8840dd3a463a183ea2cff710"}
+{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":2,"seed":1,"broken":null,"steps":12,"trace":"2f0642108b3eb151be04ef54"}
+{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"f752396fa2da28f9c6603306"}
+{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"d353fedefb780956bd013628"}
+{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"e83189e1e31e196757753384"}
+{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"58fbb510ce615b8b78e3cc4c"}
+{"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"9a8af62fe6b27b7cc1eaf1b4"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":2,"seed":1,"broken":"expected listed.length() == 2","steps":37,"trace":"84d3f5a79ed6a8f9f5880307"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected listed.length() == 2","steps":30,"trace":"a80634bcee4443f709cf4d5b"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":2,"seed":3,"broken":"expected listed.length() == 2","steps":28,"trace":"dbf9283c55c7ac0b796ee2ee"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":3,"seed":1,"broken":null,"steps":39,"trace":"87c8e88f618b7c63eb322313"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected listed.length() == 2","steps":32,"trace":"e247502f5a3eda9676456281"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected listed.length() == 2","steps":34,"trace":"135af6cdb3b1e6e1fb21ab71"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":2,"seed":1,"broken":null,"steps":18,"trace":"e1b98daf42791ed759683871"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"0bdbc01d70367b7f58a58fab"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"bdf9c79426e2bed97f0d1fad"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":3,"seed":1,"broken":null,"steps":22,"trace":"dd8cea792149f1a0abc3e513"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":3,"seed":2,"broken":null,"steps":24,"trace":"51d99472e74a98e2fc41bc7d"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"ba3dba207eab4e55ab063cbb"}
 {"file":"harvest/713384711fe8/app.sky","test":"each line is taken","nodes":2,"seed":1,"broken":null,"steps":28,"trace":"72591beb69963e93109fd4a4"}
 {"file":"harvest/713384711fe8/app.sky","test":"each line is taken","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"d83fed6af948d29beda49fa1"}
 {"file":"harvest/713384711fe8/app.sky","test":"each line is taken","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"9ae85069452b23bcb8d3299f"}
@@ -1654,12 +1678,12 @@
 {"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected stock == 7 and history.last.name == \"sell\"","steps":14,"trace":"ff4a3df1373e20d9b77ac03a"}
 {"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected stock == 7 and history.last.name == \"sell\"","steps":14,"trace":"b97dd1f15b88db639941bf76"}
 {"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected stock == 7 and history.last.name == \"sell\"","steps":11,"trace":"ce1d3da8fd948bd7365c7e6c"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"8da0e2f5313bbd91d1da2b85"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"188e04b1701645513c4af538"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"ac42f41a286aa48b406ad5d2"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":1,"broken":null,"steps":27,"trace":"7ed4c43d193480a24ee68bf3"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"710f99f00de056a4a85cb647"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"b2d63910b66491877c7328fd"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"a798ff291ea13c643766ecdc"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"2380cb2625d7ddbdc67cb38d"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"ad17bf1a43bc3c028fead123"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"d42372106a9806146fab9c29"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":2,"broken":null,"steps":30,"trace":"c09b030847f5be71dbe9eaa8"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":3,"broken":null,"steps":20,"trace":"44c1994bc9ccab4ca8da2657"}
 {"file":"harvest/8965b744cc45/app.sky","test":"a total","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"cf46f42e84433f00355af736"}
 {"file":"harvest/8965b744cc45/app.sky","test":"a total","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"153a685e7ea2bab49abc1542"}
 {"file":"harvest/8965b744cc45/app.sky","test":"a total","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"153a685e7ea2bab49abc1542"}
@@ -1684,18 +1708,18 @@
 {"file":"harvest/8c5fc01f0a0b/app.sky","test":"a where keeps the rows an aggregate reads","nodes":3,"seed":1,"broken":null,"steps":25,"trace":"6894effde35dcd6c71e7c6a2"}
 {"file":"harvest/8c5fc01f0a0b/app.sky","test":"a where keeps the rows an aggregate reads","nodes":3,"seed":2,"broken":null,"steps":30,"trace":"056164587494b13170816ecf"}
 {"file":"harvest/8c5fc01f0a0b/app.sky","test":"a where keeps the rows an aggregate reads","nodes":3,"seed":3,"broken":null,"steps":21,"trace":"d24dc51dcabd0525c03eacfc"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"b1c4f82add78e45d6a47c328"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected listed.length() == 2","steps":16,"trace":"1670cc9ce08507c2d2a4bd5b"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"e1e32d2f17bbc7f06176c886"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"aeecdd70ef1a3227cf8a5d2c"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected listed.length() == 2","steps":20,"trace":"f5158ea2e21207e00dacdc30"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected listed.length() == 2","steps":25,"trace":"16d0ee4936dc1fdd94bddcc3"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"695df59094277eec90408165"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"84b37ca5836e3301dfea9f82"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"69f6d7cec26841cd81e03b80"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"1f893c65b0f59d9ee5e3407a"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"a5158ab18f191f565aab0b5c"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"f9845a894c5f1c92424fea02"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":2,"seed":1,"broken":"expected listed.length() == 2","steps":42,"trace":"a45988d15d3aa4f54aad4cd5"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected listed.length() == 2","steps":24,"trace":"221976633a1975cd4091f384"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":2,"seed":3,"broken":"expected listed.length() == 2","steps":25,"trace":"e0dded874daff1b96dbc187b"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":3,"seed":1,"broken":"expected listed.length() == 2","steps":47,"trace":"7c674e7452594b26aff7c4e5"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected listed.length() == 2","steps":32,"trace":"f9c6d6cd1371758cd858464b"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected listed.length() == 2","steps":32,"trace":"d273328a85790ededf948480"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":2,"seed":1,"broken":null,"steps":18,"trace":"8d96dcb119e8c718cee72ef8"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"d265096e5b018715a9c9a4f3"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"9d2c952876dcc6bfe067e59d"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":3,"seed":1,"broken":null,"steps":22,"trace":"972776d21c1152687541adaa"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":3,"seed":2,"broken":null,"steps":24,"trace":"e494247a17a95da2fbfba044"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"262285862f4682817c937707"}
 {"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected stock == 5","steps":9,"trace":"a8390cb8f60fe7c4159378a4"}
 {"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected stock == 5","steps":9,"trace":"b8e2de8f493cf6af38e7cd5e"}
 {"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected stock == 5","steps":9,"trace":"a695be70f458fe3bbc8f26c7"}
@@ -1846,12 +1870,12 @@
 {"file":"harvest/f72951b6405e/app.sky","test":"a refund goes to the service and back","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"f78852f1156052077f26b607"}
 {"file":"harvest/f72951b6405e/app.sky","test":"a refund goes to the service and back","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"a034d6b39c2a9e8356f8b496"}
 {"file":"harvest/f72951b6405e/app.sky","test":"a refund goes to the service and back","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"81840805cb447675adbf3f7d"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"8da0e2f5313bbd91d1da2b85"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"188e04b1701645513c4af538"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"ac42f41a286aa48b406ad5d2"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":1,"broken":null,"steps":27,"trace":"7ed4c43d193480a24ee68bf3"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"710f99f00de056a4a85cb647"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"b2d63910b66491877c7328fd"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"a798ff291ea13c643766ecdc"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"2380cb2625d7ddbdc67cb38d"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"ad17bf1a43bc3c028fead123"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"d42372106a9806146fab9c29"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":2,"broken":null,"steps":30,"trace":"c09b030847f5be71dbe9eaa8"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":3,"broken":null,"steps":20,"trace":"44c1994bc9ccab4ca8da2657"}
 {"file":"harvest/fc9d2bc26450/stock.sky","test":"two buys drop the stock","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"36ff9271787a099e03431b10"}
 {"file":"harvest/fc9d2bc26450/stock.sky","test":"two buys drop the stock","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"cc28edc1dee2e031d4cfc8e7"}
 {"file":"harvest/fc9d2bc26450/stock.sky","test":"two buys drop the stock","nodes":2,"seed":3,"broken":null,"steps":20,"trace":"4e330d8cd2abad3af5c61100"}

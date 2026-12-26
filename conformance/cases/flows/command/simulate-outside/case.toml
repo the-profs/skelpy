@@ -1,0 +1,35 @@
+about = "test --simulate answers late what a program asks of another system, so a server that stops meanwhile pays twice where no key tells the service, and --seed replays it"
+
+[[step]]
+run = ["test", "."]
+stdout = "once.sky: ok\ntwice.sky: ok\n4 tests in 2 programs\n"
+
+[[step]]
+run = ["test", "once.sky", "--simulate", "--runs", "300"]
+timeout = 300
+stdout = "once.sky: \"a game is paid once\" holds in 300 runs\nonce.sky: \"one is sold and one is shown\" holds in 300 runs\n2 tests in 1 program\n"
+
+[[step]]
+run = ["test", "once.sky", "--simulate", "--nodes", "3", "--runs", "100"]
+timeout = 300
+stdout = "once.sky: \"a game is paid once\" holds in 100 runs\nonce.sky: \"one is sold and one is shown\" holds in 100 runs\n2 tests in 1 program\n"
+
+[[step]]
+run = ["test", "twice.sky", "--simulate", "--runs", "300"]
+timeout = 300
+exit = 1
+stdout = "twice.sky: \"one is sold and one is shown\" holds in 300 runs\n2 tests in 1 program, 1 failed\n"
+stderr = "error: \"a game is paid once\", with seed 3: expected history.of(bank.post(\"/charges\", _)) == 1\n  --> twice.sky:42:3\n   |\n42 |   expect history.of(bank.post(\"/charges\", _)) == 1\n   |   ^^^^^^\n   = history.of(bank.post(\"/charges\", _)) is 2\n  the last steps:\n    line 39\n    the server stops and starts again from its log\n    the server stops and starts again from its log\n    line 40\n    buy asks bank\n    the server stops and starts again from its log\n    bank did what buy asked, and is not heard\n    buy is called again\n    buy asks bank\n    bank answers buy\n    line 41\n    line 42\n  replay it: skelpy test twice.sky --simulate --seed 3\n"
+
+[[step]]
+run = ["test", "twice.sky", "--simulate", "--seed", "3"]
+stdout = "twice.sky: \"one is sold and one is shown\" holds with seed 3\n2 tests in 1 program, 1 failed\n"
+exit = 1
+stderr = "error: \"a game is paid once\", with seed 3: expected history.of(bank.post(\"/charges\", _)) == 1\n  --> twice.sky:42:3\n   |\n42 |   expect history.of(bank.post(\"/charges\", _)) == 1\n   |   ^^^^^^\n   = history.of(bank.post(\"/charges\", _)) is 2\n  the steps:\n    the server stops and starts again from its log\n    line 38\n    the server stops and starts again from its log\n    line 39\n    the server stops and starts again from its log\n    the server stops and starts again from its log\n    line 40\n    buy asks bank\n    the server stops and starts again from its log\n    bank did what buy asked, and is not heard\n    buy is called again\n    buy asks bank\n    bank answers buy\n    line 41\n    line 42\n"
+
+[[step]]
+run = ["test", "twice.sky", "--simulate", "--nodes", "3", "--runs", "300"]
+timeout = 300
+exit = 1
+stdout = "twice.sky: \"one is sold and one is shown\" holds in 300 runs\n2 tests in 1 program, 1 failed\n"
+stderr = "error: \"a game is paid once\", with seed 11: expected history.of(bank.post(\"/charges\", _)) == 1\n  --> twice.sky:42:3\n   |\n42 |   expect history.of(bank.post(\"/charges\", _)) == 1\n   |   ^^^^^^\n   = history.of(bank.post(\"/charges\", _)) is 3\n  the last steps:\n    bank did what buy asked, and is not heard, at b\n    buy is called again, at b\n    buy asks bank, at b\n    lose the copy of b to a\n    bank answers buy, at b\n    copy c to b: 0\n    copy b to a: 2\n    copy a to b: 0\n    copy c to a: 0\n    copy b to c: 2\n    line 41 at node b\n    line 42 at node b\n  replay it: skelpy test twice.sky --simulate --nodes 3 --seed 11\n"

@@ -2,6 +2,7 @@
 //! each line every invariant of the program holds. A test that stops says where, what the line read, and what the calls
 //! before it came to.
 
+use super::call::Kept;
 use super::compile::{Compiled, Ex, Looked, Sk, St};
 use super::scope::Mode;
 use super::{Ids, Outcome, Thrown, World};
@@ -11,6 +12,7 @@ use skelpy_core::errors::Span;
 use skelpy_core::syntax::show::quoted;
 use skelpy_core::value::Value;
 use skelpy_core::value::apart::apart;
+use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -46,6 +48,36 @@ pub(crate) struct Called {
     pub(crate) unread: bool,
     // Whether a line of the test said how it ended, as one must of a call that was not done.
     pub(crate) said: bool,
+}
+
+/// What a block of a test says of the lines in it: the queues that are full, `queue stock full { ... }`, and the gate
+/// whose message makes their calls, with the key it came with, `gate stripe key "evt_1" { ... }`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Posed {
+    pub(crate) full: HashSet<String>,
+    pub(crate) gate: Option<(Arc<str>, String)>,
+}
+
+/// What the lines of a test keep of its world between them.
+#[derive(Debug, Default)]
+pub(crate) struct Testing {
+    /// The last call a line made.
+    pub(crate) called: Option<Called>,
+    /// What the blocks the line is in say of it.
+    pub(crate) posed: Posed,
+    /// The number of the line that runs, in a simulation, by which its call is known once it ends: a call there waits off
+    /// the world for what it asks, as a server's does. None where a call is answered at once.
+    pub(crate) line: Option<u64>,
+    /// What the call of the last line holds of its queue, until its answer is sent.
+    pub(crate) kept: Kept,
+}
+
+impl Testing {
+    /// What a server that started again keeps of it, which is what the test knows and not what the server held.
+    pub(crate) fn again(&self) -> Testing {
+        let Testing { called, posed, line, kept: _ } = self;
+        Testing { called: called.clone(), posed: posed.clone(), line: *line, kept: Kept::default() }
+    }
 }
 
 impl Called {
@@ -254,9 +286,24 @@ impl World {
 
     /// What the log of the node that ran the last call said of it, when that was another node.
     pub(crate) fn ran_elsewhere(&mut self, logged: Vec<String>) {
-        if let Some(called) = &mut self.called {
+        if let Some(called) = &mut self.test.called {
             called.detail.extend(logged);
         }
+    }
+
+    /// Whether the call the last line made waits for its answer.
+    pub(crate) fn line_waits(&self) -> bool {
+        self.test.called.as_ref().is_some_and(|called| matches!(called.outcome, Outcome::Waiting))
+    }
+
+    /// The call of a line that waited has ended, and the line does what it does with the answer of one that ends at once;
+    /// with what the server's log said of it.
+    pub(crate) fn line_ended(&mut self, stmt: &St, frame: &mut [Value], outcome: Outcome, logged: Vec<String>) {
+        if let Some(called) = &mut self.test.called {
+            called.outcome = outcome.clone();
+            called.detail.extend(logged);
+        }
+        self.keep_gave(stmt, frame, outcome.gave(), Mode::Test);
     }
 
     /// Before a line of a test that does not say how the call before it ended: that call was done, and gave no `err`.
@@ -264,7 +311,7 @@ impl World {
     /// # Errors
     /// A call that was refused or failed, or gave an `err`, which the test did not say, at its own line.
     pub(crate) fn all_said(&mut self) -> Result<(), Thrown> {
-        let Some(called) = self.called.as_mut().filter(|called| !called.said) else { return Ok(()) };
+        let Some(called) = self.test.called.as_mut().filter(|called| !called.said) else { return Ok(()) };
         let help = match &called.outcome {
             Outcome::Rejected(text) => format!("say so on the next line: expect reject {}", quoted(text)),
             Outcome::Failed(failure) => format!("say so on the next line: expect failure {failure}"),
@@ -289,7 +336,7 @@ impl World {
     /// When it did not end so, with how it did.
     pub(crate) fn ended_so(&mut self, span: &Span, want: &str, so: impl Fn(&Outcome) -> bool) -> Result<(), Thrown> {
         let mut found = Vec::new();
-        match self.called.as_mut().filter(|called| !called.said) {
+        match self.test.called.as_mut().filter(|called| !called.said) {
             Some(called) => {
                 called.said = true;
                 if so(&called.outcome) {

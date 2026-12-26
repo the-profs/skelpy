@@ -140,7 +140,7 @@ Here is what each part does.
 | `near.count(\|...\| ...)` | What is asked of a list is a method that takes a function: `filter`, `map`, `find`, `any`, `all`, `count`, `sum`, `fold`. A chain of them goes over the list once. |
 | `match` | One case for each value. Leave out `_`, and the program does not compile: the compiler says which value has no case. |
 | `effect step` | A transaction. It writes all that it writes, as one event of the log, or nothing. `allow` says who may call it. |
-| `test` | The test runs with `skelpy test`. `skelpy test --simulate` runs it a thousand times, each time with messages delayed, reordered, or delivered twice, and the server stopped and started again, in between. |
+| `test` | The test runs with `skelpy test`. `skelpy test --simulate` runs it a thousand times, each time with messages delayed, reordered, or delivered twice, other systems that answer late, and the server stopped and started again, in between. |
 
 ## A program that knows people
 

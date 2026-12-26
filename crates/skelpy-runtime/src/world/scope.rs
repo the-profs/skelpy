@@ -49,6 +49,15 @@ pub(crate) fn sent(value: &Value) -> Result<Option<String>, String> {
     if sealed { Err("a sealed value is not sent".into()) } else { Ok(line) }
 }
 
+/// What a test says a system is asked with or answers, as it is sent: a path, a prompt, and an answer that is a text are
+/// themselves, and any other value the JSON it is.
+pub(crate) fn text_sent(system: &str, value: &Value, itself: bool) -> Result<String, String> {
+    if itself && let Value::Text(text) = value.reveal() {
+        return Ok(text.to_string());
+    }
+    sent(value)?.ok_or_else(|| format!("what a test says {system} is posted or answers is too long"))
+}
+
 // The answer of a model or a service as the call reads it: its text, or the kind it asks for. What it says may be a
 // person's, so a mistake of it, which the server's log says, shows none of it.
 fn read_answer(prog: &Program, name: &str, reads: Option<&Reads>, answer: &str) -> Result<Value, Stop> {
@@ -422,7 +431,6 @@ impl Server<'_> {
     ) -> Result<Value, Stop> {
         let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
         let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
-        let data_dir = self.outside.data_dir.clone();
         // A server's call waits for a database off the world: it is run again with the rows, which are read once for the
         // call however often it is run again. A file of SQLite is asked here first, and answers most reads at once.
         if self.outside.waits && matches!(secret.source, Reached::Postgres | Reached::Mysql | Reached::Sqlite) {
@@ -443,10 +451,8 @@ impl Server<'_> {
                         return checked_rows(self.prog, name, read, &rows, cells);
                     }
                     let ask = crate::outside::Ask::Read {
-                        pools: self.outside.pools.clone(),
+                        way: self.outside.way(address),
                         secret: secret.clone(),
-                        address,
-                        data_dir,
                         sql: sql.to_string(),
                         params: params.to_vec(),
                     };
@@ -456,7 +462,7 @@ impl Server<'_> {
             };
         }
         let mut databases = self.outside.databases();
-        let rows = match databases.link(name, secret, &address, &data_dir) {
+        let rows = match databases.link(name, secret, &address, &self.outside.data_dir) {
             Ok(link) => link.read(sql, params, QUERY_ROWS).map(|rows| (rows, link.cells())),
             Err(why) => Err(Fault::for_now(why)),
         };
@@ -466,7 +472,8 @@ impl Server<'_> {
     }
 
     // The rows a file of SQLite gives in a moment: none when it takes longer, and while a write of it is off the world,
-    // which a read made after it reads what it wrote of.
+    // which a read made after it reads what it wrote of. A test's is asked off the world each time, so what happens
+    // before it answers is a simulation's to choose, and not the machine's.
     fn read_at_once(
         &mut self,
         name: &str,
@@ -475,7 +482,7 @@ impl Server<'_> {
         sql: &str,
         params: &[Value],
     ) -> Option<Result<Read, Fault>> {
-        if secret.source != Reached::Sqlite || self.outside.writing.to(name) > 0 {
+        if secret.source != Reached::Sqlite || self.outside.writing.to(name) > 0 || self.outside.is_of_a_test() {
             return None;
         }
         let mut databases = self.outside.databases();
@@ -632,16 +639,16 @@ impl Hooks for Server<'_> {
                 Held::Value(read) => read,
                 Held::Failed(fault) => return Err(self.unanswered(name, &fault)),
                 Held::Missing => {
-                    let client = match self.outside.client(secret, key) {
-                        Ok(client) => client,
+                    let by = match self.outside.answers(secret, key) {
+                        Ok(by) => by,
                         Err(fault) => return Err(self.unanswered(name, &fault)),
                     };
-                    self.outside.asking.asked = Some((asking, crate::outside::Ask::Answer { client, asked }));
+                    self.outside.asking.asked = Some((asking, crate::outside::Ask::Answer { by, asked }));
                     return Err(Stop::Wait);
                 }
             }
         } else {
-            let answer = match self.outside.answer(secret, key, &asked) {
+            let answer = match self.outside.answers(secret, key).and_then(|by| by.answer(&asked)) {
                 Ok(answer) => answer,
                 Err(fault) => return Err(self.unanswered(name, &fault)),
             };
@@ -663,6 +670,14 @@ impl Hooks for Server<'_> {
         }
         let held = self.held(key)?;
         Ok(held.is_some_and(|held| is_signed(by, held.as_bytes(), message, signature)))
+    }
+
+    fn times_asked(&self, system: &str, method: &str, with: &[Option<Value>]) -> Result<i64, Stop> {
+        let mut texts = Vec::with_capacity(with.len());
+        for (at, value) in with.iter().enumerate() {
+            texts.push(value.as_ref().map(|value| text_sent(system, value, at == 0)).transpose().map_err(Stop::said)?);
+        }
+        Ok(self.outside.stand_ins().times(system, method, &texts))
     }
 
     fn id_new(&mut self) -> Result<Value, Stop> {

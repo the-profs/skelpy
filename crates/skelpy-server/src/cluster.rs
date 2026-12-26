@@ -83,16 +83,9 @@ const ANSWER_WAIT: Duration = Duration::from_secs(30);
 /// program that asks nothing, a second and the 30 s, where it was two minutes for every program.
 fn call_wait(prog: &skelpy_core::check::program::Program, effect: &str) -> Duration {
     use skelpy_core::bounds;
-    use skelpy_core::syntax::ast::{self, Source};
+    use skelpy_core::syntax::ast;
     let queue = prog.effects().find(|one| one.name == effect).map_or(bounds::WAIT_MS_MOST, ast::Effect::wait_ms);
-    let ask = prog
-        .secrets()
-        .filter_map(|secret| match secret.source {
-            Source::Model | Source::Http => Some(bounds::ask_ms(secret.wait_ms())),
-            Source::Postgres | Source::Mysql | Source::Sqlite => Some(bounds::DATABASE_ASK_MS),
-            _ => None,
-        })
-        .max();
+    let ask = prog.secrets().filter_map(ast::Secret::ask_ms).max();
     let ms = u64::try_from(bounds::call_ms(queue, ask)).unwrap_or(u64::MAX);
     Duration::from_millis(ms).saturating_add(ANSWER_WAIT)
 }

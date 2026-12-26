@@ -1505,10 +1505,13 @@ impl Resolver<'_> {
                     call.name = self.reference(&call.name.clone(), &span);
                 }
             }
-            StmtKind::Answers(answers) => answers.system = self.reference(&answers.system.clone(), &span),
+            StmtKind::Answers(answers) => {
+                answers.asked.system = self.reference(&answers.asked.system.clone(), &span);
+            }
             StmtKind::Stop { name, .. }
             | StmtKind::Database { name, .. }
             | StmtKind::GateCall { name, .. }
+            | StmtKind::QueueFull { name, .. }
             | StmtKind::ExpectFailure(name) => {
                 *name = self.reference(&name.clone(), &span);
             }
@@ -1735,6 +1738,7 @@ impl Resolver<'_> {
             ExprKind::Preview { name, .. } | ExprKind::Record { name, .. } => {
                 *name = self.reference(&name.clone(), &span);
             }
+            ExprKind::Asked(asked) => asked.system = self.reference(&asked.system.clone(), &span),
             ExprKind::Pending { name, .. } => *name = self.call_asked("pending", name, &span),
             ExprKind::Refusal { name, .. } => *name = self.call_asked("refusal", name, &span),
             ExprKind::Field { a, name, .. } => {

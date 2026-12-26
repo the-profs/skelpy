@@ -190,12 +190,20 @@ impl World {
     /// # Errors
     /// When a call that falls due stops with a mistake the program cannot answer.
     pub fn advance(&mut self, ms: i64) -> Result<(), Thrown> {
+        self.advance_to(self.st.time + ms, false)
+    }
+
+    /// The clock moves on to `until`, and what falls due runs, up to the first that asks another system when it
+    /// `stops_to_ask`: the clock then stands where that was due.
+    ///
+    /// # Errors
+    /// When a call that falls due stops with a mistake the program cannot answer.
+    pub(crate) fn advance_to(&mut self, mut until: i64, stops_to_ask: bool) -> Result<(), Thrown> {
         // What falls due runs as calls of its own, outside the call that moved the clock.
         let writes = self.writes.take();
         let draft = self.st.draft.take();
         // What falls due runs in the order it falls due, each event at the time it was due, so a job of `every` runs
         // once for each of its periods, however short, and what a job schedules runs at its time too.
-        let until = self.st.time + ms;
         let mut ran = Ok(());
         while let Some(due) = self.job_due().filter(|due| *due <= until) {
             self.due_now = Some(due);
@@ -208,6 +216,10 @@ impl World {
                 break;
             }
             self.st.time = self.st.time.max(due);
+            if stops_to_ask && !self.asks.is_empty() {
+                until = due;
+                break;
+            }
         }
         self.st.time = self.st.time.max(until);
         let ran = ran.and_then(|()| {
@@ -224,6 +236,15 @@ impl World {
             self.maybe_checkpoint();
         }
         ran
+    }
+
+    /// What is due by now and did not run yet, run: what a server that started again finds, and what waited for as many
+    /// as ask a system at once.
+    ///
+    /// # Errors
+    /// When a call that falls due stops with a mistake the program cannot answer.
+    pub(crate) fn run_due(&mut self) -> Result<(), Thrown> {
+        if self.job_due().is_some_and(|due| due <= self.st.time) { self.advance(0) } else { Ok(()) }
     }
 
     // The earliest time a job of `after` or of `every` is due that may run now: one whose effect asks a system that is
@@ -463,8 +484,14 @@ impl World {
         self.made_by = origin;
         self.parked = None;
         let asked = Asked { waits: true, ..Asked::default() };
-        let (outcome, _) = self.call_asked(name, "clock", args, Some(clock), asked);
+        // A test stops at a mistake the program cannot answer, which a server says and goes on.
+        let ended = if self.outside.is_of_a_test() {
+            self.call_with(name, "clock", args, Some(clock), asked)
+        } else {
+            Ok(self.call_asked(name, "clock", args, Some(clock), asked))
+        };
         self.made_by = Origin::Reply;
+        let (outcome, _) = ended?;
         Ok(if self.parked.take().is_some() { None } else { Some(outcome) })
     }
 

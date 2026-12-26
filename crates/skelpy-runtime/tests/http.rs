@@ -181,14 +181,15 @@ fn a_path_stays_under_the_service_address() {
 fn the_world_asks_a_stand_in_at_memory_and_a_client_elsewhere() {
     let mut outside = Outside::default();
     let stand_in = secret(Source::Http, "memory://crm");
-    outside.answer(&stand_in, "", &Asked::Post("/a".into(), "1".into(), String::new())).unwrap();
-    assert_eq!(outside.answer(&stand_in, "", &Asked::Get("/a".into())).unwrap(), "1");
+    let mut answer = |secret, key, asked| outside.answers(secret, key).unwrap().answer(&asked).unwrap();
+    answer(&stand_in, "", Asked::Post("/a".into(), "1".into(), String::new()));
+    assert_eq!(answer(&stand_in, "", Asked::Get("/a".into())), "1");
     let server = serve(vec![(200, "first".into()), (200, "second".into())]);
     let mut real = secret(Source::Http, &server.address);
     real.name = "billing".into();
-    assert_eq!(outside.answer(&real, "token", &Asked::Get("/a".into())).unwrap(), "first");
+    assert_eq!(answer(&real, "token", Asked::Get("/a".into())), "first");
     // The client is made once, with the key it was first given.
-    assert_eq!(outside.answer(&real, "", &Asked::Get("/b".into())).unwrap(), "second");
+    assert_eq!(answer(&real, "", Asked::Get("/b".into())), "second");
 }
 
 // A world whose program reaches a service on this machine, with the effects of the first build's tests of a service's

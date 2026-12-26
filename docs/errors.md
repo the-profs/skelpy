@@ -2026,7 +2026,9 @@ test "a buy is refused when nothing is left" {
 
 A line that only a test holds, or that a test does not. `session`, `close session`, `database`, `expect`, `at`, and what another system answers are lines of a test, which says what happens around the program; an effect is given its database and its services by who runs it. A test holds no `for`, no `allow`, and no value on a line of its own, which nothing would read: `expect` checks it, and a `?` after it, `shelves[id]?`, says that it is there. Nor does it hold what a call does once it commits, `tell`, `after`, `stop`, and `forget`, as a test is no call: it calls the effect that does.
 
-What a model or a service answers a test is said as the program asks it, `helper.ask(_) -> "..."`, `bank.get("/rate") -> 7`, `bank.post("/charges", _) -> "taken"`, each `_` standing for whatever is sent. The answer is a text, a value sent as JSON, `status 402`, from 400 to 599, or `nothing`. A database is given its tables, `database shop "create table ..."`, and a secret of `env` what it holds, `pin = "1234"` ([Tests](reference.md#tests)).
+What a model or a service answers a test is said as the program asks it, `helper.ask(_) -> "..."`, `bank.get("/rate") -> 7`, `bank.post("/charges", _) -> "taken"`, each `_` standing for whatever is sent. The answer is a text, a value sent as JSON, `status 402`, from 400 to 599, or `nothing`. A database is given its tables, `database shop "create table ..."`, and a secret of `env` what it holds, `pin = "1234"` ([Tests](reference.md#tests)). `history.of(bank.post("/charges", _))`, how many times it was asked so, is written the same way ([What other systems are asked](reference.md#what-other-systems-are-asked)).
+
+A message of a gate is what the other system sends: one call, of an effect that the gate names, whose caller is the gate, `gate stripe key "evt_1" { paid(4) }`. Two messages are two blocks, each with its key. `queue stock full` names shared state, whose queue it is.
 
 ```sky wrong
 secret bank = http("https://bank.example.com", env("BANK_KEY")) keeps nothing

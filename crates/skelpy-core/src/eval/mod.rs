@@ -254,6 +254,15 @@ pub trait Hooks {
         Err(Stop::said(format!("{method} is only available on the server")))
     }
 
+    /// How many times a model or a service was asked so, `history.of(bank.post("/charges", _))`, with none for what may be
+    /// anything.
+    ///
+    /// # Errors
+    /// When there is no test here, or what it was asked with is not sent.
+    fn times_asked(&self, _system: &str, _method: &str, _with: &[Option<Value>]) -> Result<i64, Stop> {
+        Err(Stop::said("history is only available in a test"))
+    }
+
     /// Whether a name is a message's, which a call projects.
     fn is_message(&self, _name: &str) -> bool {
         false

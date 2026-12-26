@@ -300,6 +300,8 @@ pub enum ExprKind {
         /// Whether it is the `err` that the effect gives, and no text, as the checker finds.
         err: bool,
     },
+    /// `history.of(bank.post("/charges", _))`, in a test: how many times a model or a service was asked so.
+    Asked(Box<Request>),
     /// The rows of a flow of the arguments, `named(search)` in a view, made by the checker.
     Rows {
         /// The flow.
@@ -991,14 +993,21 @@ pub enum Wait {
 /// What a model or a service answers a test when it is asked what is said.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answers {
+    /// What it is asked.
+    pub asked: Request,
+    /// What it answers.
+    pub reply: Reply,
+}
+
+/// What a model or a service is asked, as a test says it: `bank.post("/charges", _)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
     /// The secret that names it.
     pub system: String,
     /// `ask`, `get`, or `post`.
     pub method: String,
     /// What it is asked with; none for `_`, whatever it is.
     pub args: Vec<Option<Expr>>,
-    /// What it answers.
-    pub reply: Reply,
 }
 
 /// The answer of a model or a service, as a test says it.
@@ -1968,6 +1977,17 @@ impl Secret {
         let default =
             if self.source == Source::Model { crate::bounds::MODEL_WAIT_MS } else { crate::bounds::SERVICE_WAIT_MS };
         self.waits.as_ref().map_or(default, |bound| bound.value)
+    }
+
+    /// The longest one ask of the system takes, in milliseconds: none for one that is asked nothing, or that answers at
+    /// once.
+    #[must_use]
+    pub fn ask_ms(&self) -> Option<i64> {
+        match self.source {
+            Source::Model | Source::Http => Some(crate::bounds::ask_ms(self.wait_ms())),
+            Source::Postgres | Source::Mysql | Source::Sqlite => Some(crate::bounds::DATABASE_ASK_MS),
+            _ => None,
+        }
     }
 }
 

@@ -257,8 +257,8 @@ keyword_statement = "allow" value
   | "stop" qname arguments(text)
   | "drop" path(statement_name)
   | "at" duration statements
-  | "gate" ~ name "key" plain statements
-  | "queue" name "full" statements
+  | "gate" ~ qname "key" plain statements
+  | "queue" qname "full" statements
   | "let" let_name "=" (value | acting(name)) | "let" let_asked(text) "=" value "else" statements
   | if_statement
   | match_statement
@@ -274,8 +274,9 @@ named_statement(n, s) = path(n) "<-" value | n "=" value
   | starting(text, record(text), n, s) | acting(n)
 acting(n) = n ("." name)* ~ arguments(text) "as" name ("in" postfix(text, record(text)))?
   (~ "?" step(text, record(text))*)?
-answered = name ("." name)+ ~ "(" (asked_with ("," asked_with)* ","?)? ")" ~ "->" ("nothing" | "status" ~ int | value)
-asked_with = "_" | value
+answered = request ~ "->" ("nothing" | "status" ~ int | value)
+request = name ("." name)+ ~ "(" (request_with ("," request_with)* ","?)? ")"
+request_with = "_" | value
 after = "after" (duration | "(" value ")") qname arguments(text) ("in" postfix(text, record(text)))?
   ("key" starting(text, record(text), statement_name, text))?
   ("then" qname arguments(text))?
@@ -308,6 +309,7 @@ starting(t, r, n, s) = range(t, r, leading(t, r, n, s))
 leading(t, r, n, s) = "not" unary(t, r) | "~" unary(t, r) | prefixed(t, r) | number(t, r)
   | leading_atom(t, r, n, s) step(t, r)*
 leading_atom(t, r, n, s) = s | literal(t, r) | r | n | "history" | "presence" | call(t)
+  | "history" "." "of" ~ "(" request ","? ")"
 ```
 
 ## Lines that give a value
@@ -395,6 +397,7 @@ step(t, r) = "." field_name
   | ~ currency
   | ~ "?"
 atom(t, r) = t | literal(t, r) | r | name | "history" | "presence" | call(t) | bracketed(t)
+  | "history" "." "of" ~ "(" request ","? ")"
 bracketed(t) = "[" (full(t) ("," full(t))* ","? | entry(t) ("," entry(t))* ","? | ":")? "]"
   | "(" full(t) (("," full(t))+ ","?)? ")"
 entry(t) = full(t) ":" full(t)

@@ -1225,6 +1225,15 @@ impl Parser {
         Ok(name)
     }
 
+    // Whether a line goes on from `queue` as a queue that is full does, `queue orders.stock full`.
+    fn a_queue_is_full(&self) -> bool {
+        let mut end = 2;
+        while self.sym_at(end, ".") {
+            end += 2;
+        }
+        self.is_id_tok(1) && self.is_id_at(end, "full")
+    }
+
     // The effect whose calls `pending` or `refusal` asks about, and what they were given first, when it says so.
     fn call_named(&mut self) -> Result<(String, Vec<Expr>)> {
         let name = self.qname()?;
@@ -3324,7 +3333,7 @@ impl Parser {
             }
             Some("gate") => {
                 let span = self.eat_kw("gate")?;
-                let name = self.eat_id()?;
+                let name = self.qname()?;
                 self.eat_word("key")?;
                 let key = self.eat_str()?;
                 return Ok(stmt(span, StmtKind::GateCall { name, key, body: self.stmts()? }));
@@ -3375,12 +3384,10 @@ impl Parser {
             let ms = self.duration()?;
             return Ok(stmt(t.span, StmtKind::At { ms, body: self.stmts()? }));
         }
-        if id.as_deref() == Some("queue") && self.is_id_tok(1) && self.is_id_at(2, "full") {
+        if id.as_deref() == Some("queue") && self.a_queue_is_full() {
             self.i += 1;
-            let name = self.eat_id()?;
-            if self.eat_id()? != "full" {
-                return fail(&t.span, "expected full");
-            }
+            let name = self.qname()?;
+            self.eat_word("full")?;
             return Ok(stmt(t.span, StmtKind::QueueFull { name, body: self.stmts()? }));
         }
         if id.as_deref() == Some("database") && self.is_id_tok(1) && self.on_line_at(1) {
@@ -3479,8 +3486,23 @@ impl Parser {
     // `bank.post("/charge", _) -> "paid"`, in a test: what a model or a service answers from here on, a value, `status
     // 402`, or `nothing`.
     fn answers(&mut self, path: &ast::Path) -> Result<Stmt> {
-        let (system, method) =
-            path_name(path).rsplit_once('.').map(|(a, b)| (a.to_string(), b.to_string())).expect("a field");
+        let asked = self.request(&path_name(path))?;
+        self.eat_sym("->")?;
+        let reply = if self.is_id("nothing") {
+            self.i += 1;
+            ast::Reply::Nothing
+        } else if self.is_id("status") && matches!(self.peek_at(1).kind, TokKind::Num(_)) && self.on_line_at(1) {
+            self.i += 1;
+            ast::Reply::Status(self.eat_num()?)
+        } else {
+            ast::Reply::Value(self.expr()?)
+        };
+        Ok(stmt(path.span.clone(), StmtKind::Answers(Box::new(ast::Answers { asked, reply }))))
+    }
+
+    // What a model or a service is asked, after its name and how, `bank.post`: `("/charge", _)`, where `_` is anything.
+    fn request(&mut self, asked: &str) -> Result<ast::Request> {
+        let (system, method) = asked.rsplit_once('.').map(|(a, b)| (a.to_string(), b.to_string())).expect("a method");
         let args = self.bracketed(|p| {
             p.eat_sym("(")?;
             let one = |p: &mut Parser| {
@@ -3494,18 +3516,23 @@ impl Parser {
             p.eat_sym(")")?;
             Ok(args)
         })?;
-        self.eat_sym("->")?;
-        let reply = if self.is_id("nothing") {
-            self.i += 1;
-            ast::Reply::Nothing
-        } else if self.is_id("status") && matches!(self.peek_at(1).kind, TokKind::Num(_)) && self.on_line_at(1) {
-            self.i += 1;
-            ast::Reply::Status(self.eat_num()?)
-        } else {
-            ast::Reply::Value(self.expr()?)
-        };
-        let answers = ast::Answers { system, method, args, reply };
-        Ok(stmt(path.span.clone(), StmtKind::Answers(Box::new(answers))))
+        Ok(ast::Request { system, method, args })
+    }
+
+    // Whether `history` goes on as how many times a system was asked something does, `history.of(bank.get("/rate"))`,
+    // and not as how many times an effect was called, `history.of(orders.place)`.
+    fn of_a_request(&self) -> bool {
+        let called = |at: isize| self.sym_at(at, "(") && self.on_line_at(at);
+        if !(self.sym_at(1, ".") && self.is_id_at(2, "of") && called(3) && self.is_id_tok(4)) {
+            return false;
+        }
+        let mut end = 5;
+        while self.sym_at(end, ".") {
+            end += 2;
+        }
+        // A database is asked neither, and is told so.
+        let asks = ["ask", "get", "post", "query", "one"].iter().any(|method| self.is_id_at(end - 1, method));
+        end > 5 && asks && called(end)
     }
 
     fn tell(&mut self) -> Result<Stmt> {
@@ -5010,6 +5037,14 @@ impl Parser {
             TokKind::Pattern(written) => {
                 self.i += 1;
                 return Ok(plain(t.span, ExprKind::Pattern(written.clone())));
+            }
+            TokKind::Kw(word) if word == "history" && self.of_a_request() => {
+                self.i += 4;
+                let asked = self.qname()?;
+                let asked = self.request(&asked)?;
+                self.i += usize::from(self.is_sym(","));
+                self.eat_sym(")")?;
+                return holding(t.span, ExprKind::Asked(Box::new(asked)));
             }
             TokKind::Kw(word) => {
                 if let Some(kind) = match word.as_str() {

@@ -40,6 +40,7 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
         | ExprKind::Refusal { args, .. } => {
             out.extend(args);
         }
+        ExprKind::Asked(asked) => out.extend(asked.args.iter().flatten()),
         ExprKind::Method { recv, args, in_, .. } => {
             out.push(recv);
             out.extend(args);
@@ -103,6 +104,7 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
         | ExprKind::Refusal { args, .. } => {
             out.extend(args.iter_mut());
         }
+        ExprKind::Asked(asked) => out.extend(asked.args.iter_mut().flatten()),
         ExprKind::Method { recv, args, in_, .. } => {
             out.push(recv);
             out.extend(args.iter_mut());
@@ -417,7 +419,7 @@ pub fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
         }
         StmtKind::Stop { args, .. } => out.extend(args),
         StmtKind::Answers(answers) => {
-            out.extend(answers.args.iter().flatten());
+            out.extend(answers.asked.args.iter().flatten());
             if let Reply::Value(value) = &answers.reply {
                 out.push(value);
             }
@@ -469,7 +471,7 @@ pub fn stmt_exprs_mut(stmt: &mut Stmt) -> Vec<&mut Expr> {
         }
         StmtKind::Stop { args, .. } => out.extend(args.iter_mut()),
         StmtKind::Answers(answers) => {
-            out.extend(answers.args.iter_mut().flatten());
+            out.extend(answers.asked.args.iter_mut().flatten());
             if let Reply::Value(value) = &mut answers.reply {
                 out.push(value);
             }

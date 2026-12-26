@@ -2,9 +2,9 @@
 //! "What a line may do"): what they write goes to the call's draft, what they send to its schedule, and a line of a test that
 //! does not hold stops the test with what it expected.
 
-use super::compile::{After, Invoke, Looked, Replied, Shape, Sk, St, Wait, Write};
-use super::scope::{Mode, sent};
-use super::test::{Called, SHOWN};
+use super::compile::{After, Cond, Invoke, Looked, Replied, Shape, Sk, St, Wait, Write};
+use super::scope::{Mode, text_sent};
+use super::test::{Called, Posed, SHOWN};
 use super::{Outcome, Tell, Thrown, Touched, World};
 use crate::outside::stand_in::Reply;
 use skelpy_core::bounds::{COMMIT_BYTES_MOST, GIVEN_BYTES_MOST};
@@ -76,18 +76,27 @@ impl World {
         if mode == Mode::Test {
             self.may_run(stmt)?;
         }
-        self.do_stmt(stmt, frame, session, caller, mode).map_err(|thrown| match thrown {
-            Thrown::Gave(_) if mode == Mode::Test => self.held_nothing(stmt, frame, caller),
-            Thrown::Halt { .. } | Thrown::Error(_) if mode == Mode::Test => {
-                Thrown::stopped(&stmt.span, thrown.said().to_string(), Vec::new())
+        self.do_stmt(stmt, frame, session, caller, mode).map_err(|thrown| {
+            if mode == Mode::Test {
+                return self.stops_test(stmt, frame, caller, thrown);
             }
-            Thrown::Halt { .. } | Thrown::Error(_) => {
+            if matches!(thrown, Thrown::Halt { .. } | Thrown::Error(_)) {
                 // The place the server's log says is the innermost statement's, which ends first.
                 self.turn.stopped_at.get_or_insert_with(|| stmt.span.clone());
-                thrown
+            }
+            thrown
+        })
+    }
+
+    // What stops a line of a test, with where.
+    fn stops_test(&mut self, stmt: &St, frame: &[Value], caller: &Value, thrown: Thrown) -> Thrown {
+        match thrown {
+            Thrown::Gave(_) => self.held_nothing(stmt, frame, caller),
+            Thrown::Halt { .. } | Thrown::Error(_) => {
+                Thrown::stopped(&stmt.span, thrown.said().to_string(), Vec::new())
             }
             thrown => thrown,
-        })
+        }
     }
 
     // Why a test stops at a `?`: what it asks that holds nothing to go on with.
@@ -126,14 +135,9 @@ impl World {
                 }
             }
             Sk::Answers { system, method, args, reply } => {
-                // A path, a prompt, and an answer that is a text are themselves, and any other value the JSON it is.
                 let said = |world: &mut World, ex, itself: bool| {
                     let value = world.eval(ex, frame, mode, caller)?;
-                    if itself && let Value::Text(text) = value.reveal() {
-                        return Ok(text.to_string());
-                    }
-                    let long = || format!("what a test says {system} is posted or answers is too long");
-                    sent(&value).and_then(|line| line.ok_or_else(long)).map_err(Thrown::Error)
+                    text_sent(system, &value, itself).map_err(Thrown::Error)
                 };
                 let mut with = Vec::new();
                 for (at, arg) in args.iter().enumerate() {
@@ -155,20 +159,15 @@ impl World {
                 let value = self.eval(value, frame, mode, caller)?;
                 frame[usize::from(*slot)] = value;
             }
-            Sk::LetCall { slot, call } => {
-                let value = self.invoke(call, &stmt.span, frame, session, caller, mode)?;
-                frame[usize::from(*slot)] = value;
-            }
-            Sk::Call(call) => {
+            Sk::LetCall { call, .. } | Sk::Call(call) => {
                 let gave = self.invoke(call, &stmt.span, frame, session, caller, mode)?;
-                if let Some(called) = self.called.as_mut().filter(|_| mode == Mode::Test) {
-                    called.unread = matches!(gave, Value::Err(_));
-                }
+                self.keep_gave(stmt, frame, gave, mode);
             }
-            Sk::QueueFull { name, body } => {
-                self.forced_full.insert(name.clone());
+            Sk::QueueFull { .. } | Sk::GateCall { .. } => {
+                let (body, posed) = self.posed_by(stmt);
+                let outer = std::mem::replace(&mut self.test.posed, posed);
                 let ran = self.run_stmts(body, frame, session, caller, mode);
-                self.forced_full.remove(name);
+                self.test.posed = outer;
                 ran?;
             }
             Sk::Assign { name, slot, value, shared } => {
@@ -243,23 +242,6 @@ impl World {
                 self.advance(*ms)?;
                 self.run_stmts(body, frame, session, caller, mode)?;
             }
-            Sk::GateCall { name, key, body } => {
-                let token = format!("{name}\0{key}");
-                let now = self.st.now();
-                self.gate_keys.let_go(now);
-                if !self.gate_keys.contains(&token) {
-                    let gate = self.st.gates.iter().find(|(gate, _)| gate == name).map(|(_, id)| id.clone());
-                    let gate = gate.unwrap_or_else(|| self.st.clock_id.clone());
-                    let prev_caller = self.forced_caller.replace(gate.clone());
-                    let prev_as = self.forced_as.replace(name.clone());
-                    let prev_key = std::mem::replace(&mut self.turn.gate_key, token.clone());
-                    self.session(name, Some(gate));
-                    self.run_stmts(body, frame, name, caller, mode)?;
-                    self.forced_caller = prev_caller;
-                    self.forced_as = prev_as;
-                    self.turn.gate_key = prev_key;
-                }
-            }
             Sk::Expect { value, shown, looked, sides } => {
                 let why = match self.eval(value, frame, Mode::Expect, caller) {
                     Ok(held) if held.is_truthy() => return Ok(()),
@@ -309,19 +291,66 @@ impl World {
                 }
             }
             Sk::If { cond, then, els } => {
-                let mut binds = Vec::new();
-                let held = self.eval_bound(&cond.ex, frame, mode, caller, &mut binds)?;
-                if held.is_truthy() {
-                    for (slot, value) in cond.binds.iter().zip(binds) {
-                        frame[usize::from(*slot)] = value;
-                    }
-                    self.run_stmts(then, frame, session, caller, mode)?;
-                } else {
-                    self.run_stmts(els, frame, session, caller, mode)?;
-                }
+                let body = self.branch(cond, then, els, frame, caller, mode)?;
+                self.run_stmts(body, frame, session, caller, mode)?;
             }
         }
         Ok(())
+    }
+
+    /// The lines of an `if` of a test that run.
+    pub(crate) fn branch_of<'a>(&mut self, stmt: &'a St, frame: &mut [Value]) -> Result<&'a [St], Thrown> {
+        let Sk::If { cond, then, els } = &stmt.kind else { return Ok(&[]) };
+        let ran = self.branch(cond, then, els, frame, &Value::None, Mode::Test);
+        ran.map_err(|thrown| self.stops_test(stmt, frame, &Value::None, thrown))
+    }
+
+    // The lines of an `if` that run, with what its condition binds.
+    fn branch<'a>(
+        &mut self,
+        cond: &Cond,
+        then: &'a [St],
+        els: &'a [St],
+        frame: &mut [Value],
+        caller: &Value,
+        mode: Mode,
+    ) -> Result<&'a [St], Thrown> {
+        let mut binds = Vec::new();
+        if !self.eval_bound(&cond.ex, frame, mode, caller, &mut binds)?.is_truthy() {
+            return Ok(els);
+        }
+        for (slot, value) in cond.binds.iter().zip(binds) {
+            frame[usize::from(*slot)] = value;
+        }
+        Ok(then)
+    }
+
+    /// The lines of a block of a test, `queue stock full { ... }` or `gate stripe key "evt_1" { ... }`, and what it says
+    /// of them beside what the blocks around it do.
+    pub(crate) fn posed_by<'a>(&self, stmt: &'a St) -> (&'a [St], Posed) {
+        let mut posed = self.test.posed.clone();
+        let body: &[St] = match &stmt.kind {
+            Sk::QueueFull { name, body } => {
+                posed.full.insert(name.clone());
+                body
+            }
+            Sk::GateCall { name, key, body } => {
+                posed.gate = Some((name.clone(), format!("{name}\0{key}")));
+                body
+            }
+            _ => &[],
+        };
+        (body, posed)
+    }
+
+    /// What a line does with what its call gave: `let x = effect(...)` names it, and a line of a test that is only a
+    /// call lets it go, which it may not of an `err`.
+    pub(crate) fn keep_gave(&mut self, stmt: &St, frame: &mut [Value], gave: Value, mode: Mode) {
+        if let Sk::LetCall { slot, .. } = &stmt.kind {
+            frame[usize::from(*slot)] = gave;
+        } else if let Some(called) = self.test.called.as_mut().filter(|_| mode == Mode::Test) {
+            called.unread = matches!(gave, Value::Err(_));
+        }
     }
 
     fn eval_all(
@@ -345,20 +374,25 @@ impl World {
         caller: &Value,
         mode: Mode,
     ) -> Result<Value, Thrown> {
-        let as_: Arc<str> = match (&call.as_, &self.forced_as) {
-            (Some(as_), _) | (None, Some(as_)) => as_.clone(),
+        let gate = if mode == Mode::Test { self.test.posed.gate.clone() } else { None };
+        let as_: Arc<str> = match (&call.as_, &gate) {
+            (Some(as_), _) => {
+                self.session(as_, None);
+                as_.clone()
+            }
+            (None, Some((name, _))) => {
+                self.session(name, Some(self.gate_caller(name)));
+                name.clone()
+            }
             (None, None) => self.st.sessions.last().cloned().unwrap_or_else(|| session.into()),
         };
-        if let Some(as_) = &call.as_ {
-            self.session(as_, None);
-        }
         let args = self.eval_all(&call.args, frame, mode, caller)?;
         let caller_of_line = caller;
         // In a test `as operator` is the operator, the same name the program reads in `allow`.
         let caller = match &call.as_ {
             Some(as_) if &**as_ == "operator" => Some(self.st.operator_id.clone()),
             Some(_) => None,
-            None => self.forced_caller.clone(),
+            None => gate.as_ref().map(|(name, _)| self.gate_caller(name)),
         };
         let given = match &call.in_ {
             Some(place) => super::tenant::Given::In(self.eval(place, frame, mode, caller_of_line)?),
@@ -372,6 +406,10 @@ impl World {
                 let routed = self.routed(&call.name, &as_, away.caller, args, away.tenant);
                 Ok(self.route(&away.node, routed))
             }
+            None if mode == Mode::Test => {
+                let key = gate.map(|(_, key)| key);
+                self.call_of_line(&call.name, &as_, args, caller, key.as_deref())
+            }
             None => self.call_in(&call.name, &as_, args, caller),
         };
         self.given_tenant = outer;
@@ -379,12 +417,10 @@ impl World {
         if mode == Mode::Test {
             let detail = self.logs.lines.split_off(logged.min(self.logs.lines.len()));
             let (span, effect) = (span.clone(), call.name.to_string());
-            self.called = Some(Called { span, effect, outcome: outcome.clone(), detail, unread: false, said: false });
+            self.test.called =
+                Some(Called { span, effect, outcome: outcome.clone(), detail, unread: false, said: false });
         }
-        Ok(match outcome {
-            Outcome::Done(result) => result,
-            _ => Value::None,
-        })
+        Ok(outcome.gave())
     }
 
     // A value written to a shared name: in the call's draft, with what it touched, or, outside a call, in the state.

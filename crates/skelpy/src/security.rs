@@ -406,7 +406,7 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
             let mut out = vec![format!("{}, run once{failed}.", counted(evidence.tests.len(), "test"))];
             out.extend(evidence.failures.iter().map(|one| format!("  - {}: {}", one.test, one.stopped.why)));
             out.push(format!(
-                "Each run {} times under `skelpy test --simulate`, with messages delayed, repeated, and reordered, the clock moving, and the server stopping between commits, the invariants checked after each step:",
+                "Each run {} times under `skelpy test --simulate`, with messages delayed, repeated, and reordered, other systems answering late, the clock moving, and the server stopping between commits, the invariants checked after each step:",
                 evidence.runs
             ));
             out.extend(evidence.simulated.iter().map(|one| match &one.broken {

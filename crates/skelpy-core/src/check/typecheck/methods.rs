@@ -685,6 +685,24 @@ impl<'a> Checker<'a> {
         })
     }
 
+    // `history.of(orders.place)`, in a test: how many times an effect was called and committed, by its name.
+    fn times_called(&mut self, e: &Expr, args: &'a [Expr], scope: &mut Scope) -> Ty {
+        let named = match args {
+            [Expr { kind: ExprKind::Name(name) | ExprKind::Call { name, .. }, .. }] => {
+                self.prog.effect(name).map(|_| name)
+            }
+            _ => None,
+        };
+        let said = named.is_some() && matches!(args[0].kind, ExprKind::Name(_));
+        // A name that is not there is told so, and is all that is wrong with it.
+        let unknown = named.is_none() && args.iter().any(|arg| self.expr(arg, scope).is_any());
+        if !said && !unknown {
+            let help = named.map_or("history.of(name), of an effect".into(), |name| format!("history.of({name})"));
+            self.err(&e.span, "history.of takes an effect, and is how many times it was called", Some(help));
+        }
+        int()
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn method(&mut self, e: &'a Expr, scope: &mut Scope) -> Ty {
         let ExprKind::Method { recv, name, args, kind, .. } = &e.kind else { unreachable!() };
@@ -730,6 +748,9 @@ impl<'a> Checker<'a> {
             return self.of_itself(e, (kind, methods), args, scope);
         }
         let t = self.expr(recv, scope);
+        if name == "of" && t == rec("History") {
+            return self.times_called(e, args, scope);
+        }
         self.is_known(e, recv, name, &t);
         if let Some(interface) = self.of_interface(e, name, &t) {
             let args: Vec<&Expr> = std::iter::once(&**recv).chain(args).collect();
@@ -811,10 +832,6 @@ impl<'a> Checker<'a> {
                 self.err(&recv.span, format!("contains is asked of a Text, found {}", show(&t)), help);
             }
             return boolean();
-        }
-        // How many times the history of a test has a name.
-        if name == "of" && (t.is_any() || t == rec("History")) {
-            return int();
         }
         if name == "short" {
             if !fits(&t, &id()) || !given.is_empty() {

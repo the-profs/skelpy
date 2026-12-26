@@ -1,6 +1,6 @@
 # Tests
 
-Status: built in part, on main and not released yet, step D7 of the [foundation roadmap](../foundation-roadmap.md): [tests for all the values of a kind](#for-all-the-values-of-a-kind) are built. How a test is written is in the [reference](../reference.md#tests).
+Status: built in part, on main and not released yet, step D7 of the [foundation roadmap](../foundation-roadmap.md): [tests for all the values of a kind](#for-all-the-values-of-a-kind), and a simulation of [what other systems answer](#while-another-system-answers), are built. How a test is written is in the [reference](../reference.md#tests).
 
 A test is a block of the language, beside what it tests, and runs in a world of its own that starts from nothing. So it needs no library, no server, and no order between two of them, and every rule of the program, its invariants among them, is held after each of its lines. `--simulate` runs the same test as a server would, many times, with what one meets between two lines.
 
@@ -22,3 +22,16 @@ A test of examples holds what its author thought of. The empty list, the amount 
 A smaller value counts only when the test stops at the same line for the same reason. Without that, a search that starts from an amount that is wrong ends at a division by zero that was there too, and says the wrong one of the two.
 
 **What it costs.** A run of a test that calls a few effects takes about a tenth of a millisecond, so a hundred are not noticed, and they share the processors. A test that fills a file of SQLite takes some milliseconds each time, and is better left to one example, or to a few values of a list. At most 2000 smaller rows are tried, so a test that is slow and broken still ends.
+
+## While another system answers
+
+`expect history.of(bank.post("/charges", _)) == 1` says that the bank is asked to take the money once, and `--simulate` tries to have it taken twice.
+
+A call that asks a bank, a model, or a database waits for it, and a server does not stand still meanwhile. The mistakes are made there: the last copy of a game is gone when the money for it has been taken, or the server stops with the money taken and nothing written, and the call that comes again takes it once more. A test that is answered at once never sees that moment, and the person who does has paid twice.
+
+- **The seed chooses when an answer comes.** The program asks as it does on a server, by the same code, and what it asked is on its way: any step may come before the answer, a message, a job, the clock, a stop. What an answer is stays the test's to say. So does a failure: a simulation that made the bank fail by itself would break every test that did not think of it, and would say nothing of the program.
+- **What was asked may be done, or not, when the server stops.** Of what is on its way, half is done when it is sent, and only the answer is late. A server that stops cannot tell the two apart, and a program must be right in both.
+- **The call comes again.** A window that lost its server sends its call again when it is back, a job or a message is run again from the log, and all of them ask again. The key of `once by` is then the same, as it is on a server, so what a test counts is what the service would do.
+- **A test counts what was asked.** What a program writes is in its state, and what it did to another system was nowhere to be read. It is read where the run is, in `history`, and written as the line that says the answer is, so there is nothing else to learn.
+
+**The lines of a test stay one after another.** What happens while one waits is what the program does by itself. Two windows that ask at once are not tried yet: a test would have to say which of its lines come together.

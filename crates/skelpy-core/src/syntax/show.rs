@@ -3,8 +3,8 @@
 //! operation, so what is shown reads as it is evaluated.
 
 use super::ast::{
-    After, CallRef, Case, Else, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Named, Param, Part, Path, Pattern, SType,
-    Shape, ShapeKind, Signature, Step, Stmt, StmtKind, TUPLE, Tag, Unop, Wait, copied_from,
+    After, CallRef, Case, Else, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Named, Param, Part, Path, Pattern,
+    Request, SType, Shape, ShapeKind, Signature, Step, Stmt, StmtKind, TUPLE, Tag, Unop, Wait, copied_from,
 };
 use super::lexer::prec;
 use crate::bounds::whole_ms;
@@ -306,6 +306,13 @@ pub fn show_expr(expr: &Expr) -> String {
     show(expr, false)
 }
 
+/// What a test says a model or a service is asked, `bank.post("/charges", _)`.
+#[must_use]
+pub fn show_request(asked: &Request) -> String {
+    let args = asked.args.iter().map(|arg| arg.as_ref().map_or_else(|| NO_NAME.into(), show_expr));
+    format!("{}.{}({})", asked.system, asked.method, args.collect::<Vec<_>>().join(", "))
+}
+
 // An expression as a program writes it: each name as the checker holds it, or as the program wrote it.
 #[allow(clippy::too_many_lines)]
 fn show(expr: &Expr, written: bool) -> String {
@@ -466,6 +473,7 @@ fn show(expr: &Expr, written: bool) -> String {
         ExprKind::Pending { name, args } => format!("pending {name}({})", all(args)),
         ExprKind::Refusal { name, args, .. } if args.is_empty() => format!("refusal {name}"),
         ExprKind::Refusal { name, args, .. } => format!("refusal {name}({})", all(args)),
+        ExprKind::Asked(asked) => format!("history.of({})", show_request(asked)),
         ExprKind::Offline => "offline".to_string(),
         ExprKind::Rows { flow, args, .. } => format!("{}({})", name(flow), all(args)),
         ExprKind::Phrase { key, args, .. } => {

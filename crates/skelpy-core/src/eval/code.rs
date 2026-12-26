@@ -180,6 +180,8 @@ pub(crate) enum Op {
     SecretOr { src: Src, text: u32 },
     /// A model or a service, of it and the values in places one after another.
     Outside { dst: u16, at: u32, first: u16, n: u16 },
+    /// How many times a model or a service was asked something, of what it was asked with in places one after another.
+    Asked { dst: u16, at: u32, first: u16, n: u16 },
     /// `secret.verify(text)`.
     Verify { dst: u16, secret: Src, text: Src },
     /// `key.verify(message, signature, "ed25519")`, of the key, the message, and the signature in three places.
@@ -345,6 +347,14 @@ pub(crate) struct OutsideCode {
     pub(crate) personal: bool,
 }
 
+/// What a test says a model or a service was asked: the system, the method, and whether each value it was asked with is
+/// said, or may be any.
+pub(crate) struct AskedCode {
+    pub(crate) system: u32,
+    pub(crate) method: u32,
+    pub(crate) said: Vec<bool>,
+}
+
 /// A pure whose body is small, which is written where it is called.
 pub(super) struct Small {
     pub(super) params: Vec<String>,
@@ -387,6 +397,7 @@ pub struct Code {
     pub(crate) totals: Vec<Totalled>,
     pub(crate) queries: Vec<QueryCode>,
     pub(crate) outside: Vec<OutsideCode>,
+    pub(crate) asked: Vec<AskedCode>,
     pub(crate) reads: Vec<Arc<Reads>>,
     // The functions of the expressions that are worked out once, and where that of each number is.
     pub(crate) once: Vec<u32>,
@@ -455,6 +466,7 @@ impl Code {
             totals: Vec::new(),
             queries: Vec::new(),
             outside: Vec::new(),
+            asked: Vec::new(),
             reads: Vec::new(),
             once: Vec::new(),
             once_at: HashMap::new(),

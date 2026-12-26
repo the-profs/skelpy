@@ -1,8 +1,8 @@
 //! The compiler of an expression to the operations of a function (`code`).
 
 use super::code::{
-    Code, CopyCode, Func, HeldCode, Op, OutsideCode, PhraseCode, Piece, QueryCode, RecordCode, RelationCode, Shape,
-    Src, place,
+    AskedCode, Code, CopyCode, Func, HeldCode, Op, OutsideCode, PhraseCode, Piece, QueryCode, RecordCode, RelationCode,
+    Shape, Src, place,
 };
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
@@ -1059,6 +1059,13 @@ impl Builder<'_> {
                     let global = self.code.global(name);
                     self.op(Op::Name { dst, global, tag });
                 }
+            }
+            ExprKind::Asked(asked) => {
+                let (system, method) = (self.code.str(asked.system.clone()), self.code.str(asked.method.clone()));
+                let (first, n) = self.all(asked.args.iter().flatten());
+                let said = asked.args.iter().map(Option::is_some).collect();
+                self.code.asked.push(AskedCode { system, method, said });
+                self.op(Op::Asked { dst, at: place(self.code.asked.len() - 1), first, n });
             }
             ExprKind::Pending { name, args } => {
                 let name = self.code.str(name.clone());

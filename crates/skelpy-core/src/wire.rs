@@ -384,6 +384,7 @@ pub fn expr_value(e: &Expr) -> Value {
         }
         // What a window never evaluates is sent as what it is.
         ExprKind::Declassify { .. } => node("declassify", Vec::new()),
+        ExprKind::Asked(_) => node("asked", Vec::new()),
     }
 }
 

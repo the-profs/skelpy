@@ -2,8 +2,10 @@
 //! with its own log, and a message whose effect runs on another node crosses this network, which, by a seed, delays
 //! it, delivers another first, loses it on the way there or its answer on the way back, delivers it twice, or stops a
 //! node and starts it again from its log. A sender keeps a message until the other node has said it took it, so
-//! nothing is lost: what the network loses is sent again.
+//! nothing is lost: what the network loses is sent again. What a node asks of a model, a service, or a database is
+//! answered at a moment the seed chooses too, `Awaited`.
 
+use super::awaited::Awaited;
 use super::compile::Compiled;
 use super::node::{Node, Reach, Routed, said};
 use super::simulate::Random;
@@ -107,6 +109,8 @@ pub struct SimNetwork {
     nodes: Arc<Nodes>,
     /// The seed's generator, which chooses what the network does.
     pub roll: Random,
+    // What each node asked of other systems and was not answered yet.
+    awaited: Vec<Awaited>,
     // The nodes that do not answer now, in the order they stopped: what is sent to them, or from them, is lost until
     // they answer again.
     silent: Vec<String>,
@@ -138,6 +142,7 @@ impl SimNetwork {
                     world.delivery.auto = false;
                     world.logs.echo = false;
                     world.outside = outside.sharing();
+                    world.ask_off_world();
                     Mutex::new(world)
                 })
                 .collect();
@@ -148,7 +153,8 @@ impl SimNetwork {
                 ran_on: Mutex::new(None),
             }
         });
-        SimNetwork { nodes, roll, silent: Vec::new(), presence_sent: HashMap::new() }
+        let awaited = placed.iter().map(|_| Awaited::default()).collect();
+        SimNetwork { nodes, roll, awaited, silent: Vec::new(), presence_sent: HashMap::new() }
     }
 
     /// The names of the nodes.
@@ -178,17 +184,68 @@ impl SimNetwork {
         lock(&self.nodes.ran_on).take()
     }
 
-    /// A node stopped and started again from its log, as after a crash between two commits.
-    pub fn restart(&mut self, name: &str) {
-        {
-            let mut world = self.node(name);
-            let again = world.restarted();
-            *world = again;
-        }
+    /// A node stopped and started again from its log, as after a crash between two commits, or while a call of its waits
+    /// for another system.
+    ///
+    /// # Errors
+    /// When what falls due as it starts stops with a mistake the program cannot answer.
+    pub fn restart(&mut self, name: &str) -> Result<(), Thrown> {
+        self.say(format!("restart {name}"));
+        let at = self.nodes.at(name);
+        self.awaited[at].restart(&mut lock(&self.nodes.worlds[at]), &mut self.roll)?;
         // A node started again knows nothing of the other nodes' windows, and is told again.
         let suffix = format!(">{name}");
         self.presence_sent.retain(|key, _| !key.ends_with(&suffix));
-        self.say(format!("restart {name}"));
+        Ok(())
+    }
+
+    /// The clock of each node moves on, and what falls due runs, each at its time.
+    ///
+    /// # Errors
+    /// When what falls due stops with a mistake the program cannot answer.
+    pub fn move_on(&mut self, ms: i64) -> Result<(), Thrown> {
+        for at in 0..self.awaited.len() {
+            self.awaited[at].move_on(&mut lock(&self.nodes.worlds[at]), &mut self.roll, ms)?;
+        }
+        self.take_asks();
+        Ok(())
+    }
+
+    /// How the call of a line ended, by the line's number, once it has: with what the log of the node it ran on said.
+    pub fn ended(&self, line: u64) -> Option<(Outcome, Vec<String>)> {
+        self.awaited.iter().zip(&self.nodes.worlds).find_map(|(awaited, world)| awaited.ended(&mut lock(world), line))
+    }
+
+    /// Whether a node waits for another system.
+    #[must_use]
+    pub fn awaits(&self) -> bool {
+        self.awaited.iter().any(|awaited| !awaited.is_empty())
+    }
+
+    // What each node asked since the last step is on its way, and what came of what it asked is said.
+    fn take_asks(&mut self) {
+        for (at, awaited) in self.awaited.iter_mut().enumerate() {
+            awaited.take(&mut lock(&self.nodes.worlds[at]), &mut self.roll);
+            for said in awaited.said() {
+                lock(&self.nodes.trace).push(format!("{said}, at {}", self.nodes.names[at]));
+            }
+        }
+    }
+
+    // A node that waits for another system hears its answer, or stops before, when one waits.
+    fn answer(&mut self, stops: bool) -> Result<bool, Thrown> {
+        if !self.awaits() {
+            return Ok(false);
+        }
+        let waiting: Vec<usize> = (0..self.awaited.len()).filter(|at| !self.awaited[*at].is_empty()).collect();
+        let at = self.pick(&waiting);
+        let name = self.nodes.names[at].clone();
+        if stops && self.roll.roll() < 0.2 {
+            self.restart(&name)?;
+            return Ok(true);
+        }
+        self.awaited[at].answer(&mut lock(&self.nodes.worlds[at]), &mut self.roll)?;
+        Ok(true)
     }
 
     // The messages first of their intention that the node that sent them delivers itself, as a server delivers them.
@@ -281,11 +338,24 @@ impl SimNetwork {
         self.node(from).settle_handed(job, result)
     }
 
-    /// One step of the network: a message waiting, chosen by the seed, meets one fault, or none. False when none waits.
+    /// One step of the network: a message waiting, chosen by the seed, meets one fault, or none; or what a node waits for
+    /// is answered. False when nothing waits.
     ///
     /// # Errors
     /// When a message delivered at its own node stops.
     pub fn step(&mut self, faults: &[Fault]) -> Result<bool, Thrown> {
+        self.take_asks();
+        let stepped = if self.awaits() && self.roll.roll() < 0.5 {
+            self.answer(faults.contains(&Fault::Restart))?
+        } else {
+            self.carry(faults)? || self.answer(false)?
+        };
+        self.take_asks();
+        Ok(stepped)
+    }
+
+    // One step of what goes between the nodes, and of what a node sent itself.
+    fn carry(&mut self, faults: &[Fault]) -> Result<bool, Thrown> {
         // A node that stops answering, or one that answers again.
         if faults.contains(&Fault::Silent) && self.roll.roll() < 0.05 {
             let node = self.pick(&self.nodes.names.clone());
@@ -363,7 +433,7 @@ impl SimNetwork {
             }
             Fault::Restart => {
                 let node = if self.roll.below(2) == 0 { from } else { to };
-                self.restart(&node);
+                self.restart(&node)?;
             }
             _ => {
                 let result = self.hand(&from, &to, &job);

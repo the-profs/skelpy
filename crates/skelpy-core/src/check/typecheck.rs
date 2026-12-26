@@ -40,7 +40,7 @@ use crate::syntax::ast::{
     Pattern, SType, Source, Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
 };
 use crate::syntax::show::{
-    asked_of, show_expr, show_kinds, show_param, show_tag, show_type, show_written, written_name,
+    asked_of, show_expr, show_kinds, show_param, show_request, show_tag, show_type, show_written, written_name,
 };
 use crate::text::own_name;
 use crate::value::Value;
@@ -1693,6 +1693,9 @@ impl<'a> Bodies<'a> {
 // How deep a kind is learned from what is written: one deeper is said by the program.
 const LEARNED: usize = 16;
 
+// What a test reads of its run is asked elsewhere.
+const HISTORY: &str = "history is read in a test, which asks what the program did";
+
 // The kind two sayings of one value share, when it is more known than what was known: never deeper than one a program
 // means, so that a value written from itself, `xs <- [xs]`, is not learned without end.
 fn more_known(known: &Ty, said: &Ty) -> Option<Ty> {
@@ -2996,6 +2999,13 @@ impl<'a> Checker<'a> {
                 text()
             }
             ExprKind::Bool(_) | ExprKind::Offline => boolean(),
+            ExprKind::Asked(asked) => {
+                if scope.get("history").is_none() {
+                    self.err(&e.span, HISTORY, None);
+                }
+                self.request(asked, &e.span, scope, |asked| format!("history.of({asked})"));
+                int()
+            }
             ExprKind::Pending { name, args } => {
                 self.begins(e, name, args, scope);
                 boolean()
@@ -3392,7 +3402,7 @@ impl<'a> Checker<'a> {
         }
         // The run so far is a test's to ask, and the windows on a screen are the screen's.
         let whose = match n {
-            "history" => Some("history is read in a test, which asks what the program did"),
+            "history" => Some(HISTORY),
             "presence" => Some("presence is read on a screen, and a test reads presence.count"),
             _ => None,
         };
@@ -4477,25 +4487,58 @@ impl<'a> Checker<'a> {
 
     // What a test says a model or a service answers: asked as the program asks it, each `_` whatever is sent.
     fn answers(&mut self, answers: &'a ast::Answers, span: &Span, scope: &mut Scope) {
-        let ast::Answers { system, method, args, reply } = answers;
+        if !self.request(&answers.asked, span, scope, |asked| format!("{asked} -> \"...\"")) {
+            return;
+        }
+        match &answers.reply {
+            ast::Reply::Value(value) => self.sent(value, scope),
+            ast::Reply::Status(status) if !(400..=599).contains(status) => self.err(
+                span,
+                format!("{status} is no status a system fails with, which is from 400 to 599"),
+                Some("one that answers is said by its answer, -> \"...\"".into()),
+            ),
+            ast::Reply::Status(_) | ast::Reply::Nothing => {}
+        }
+    }
+
+    // What a test says a model or a service is asked: whether the program could ask it so. An example is said as `so`
+    // writes it.
+    fn request(
+        &mut self,
+        asked: &'a ast::Request,
+        span: &Span,
+        scope: &mut Scope,
+        so: impl Fn(&str) -> String,
+    ) -> bool {
+        let ast::Request { system, method, args } = asked;
         let source = self.prog.secret(system).map(|secret| &secret.source);
         let (methods, example) = match source {
-            Some(Source::Model) => (&["ask"][..], format!("{system}.ask(_) -> \"...\"")),
+            Some(Source::Model) => (&["ask"][..], so(&format!("{system}.ask(_)"))),
             Some(Source::Http) => {
-                (&["get", "post"][..], format!("{system}.get(\"/path\") -> ..., or {system}.post(\"/path\", _) -> ..."))
+                let [get, post] = [format!("{system}.get(\"/path\")"), format!("{system}.post(\"/path\", _)")];
+                (&["get", "post"][..], format!("{}, or {}", so(&get), so(&post)))
             }
             _ => {
-                let sql = matches!(source, Some(Source::Sqlite | Source::Postgres | Source::Mysql));
-                let help = sql.then(|| format!("a test gives it its tables: database {system} \"create table ...\""));
+                let help = match source {
+                    Some(Source::Sqlite | Source::Postgres | Source::Mysql) => {
+                        Some(format!("a test gives it its tables: database {system} \"create table ...\""))
+                    }
+                    Some(_) => None,
+                    None => {
+                        let asked = |it: &&ast::Secret| matches!(it.source, Source::Model | Source::Http);
+                        did_you_mean(system, self.prog.secrets().filter(asked).map(|it| &*it.name))
+                    }
+                };
                 self.err(span, format!("{system} is not a model or a service of this program"), help);
-                return;
+                return false;
             }
         };
         let takes = if method == "post" { 2 } else { 1 };
         if !methods.contains(&method.as_str()) || args.len() != takes {
-            let asked = args.iter().map(|arg| arg.as_ref().map_or_else(|| "_".into(), show_expr)).collect::<Vec<_>>();
-            self.err(span, format!("{system} is not asked {method}({})", asked.join(", ")), Some(example));
-            return;
+            let asked = show_request(asked);
+            let so = asked.strip_prefix(&format!("{system}.")).unwrap_or(&asked);
+            self.err(span, format!("{system} is not asked {so}"), Some(example));
+            return false;
         }
         for (at, arg) in args.iter().enumerate() {
             let Some(arg) = arg else { continue };
@@ -4505,15 +4548,7 @@ impl<'a> Checker<'a> {
                 self.sent(arg, scope);
             }
         }
-        match reply {
-            ast::Reply::Value(value) => self.sent(value, scope),
-            ast::Reply::Status(status) if !(400..=599).contains(status) => self.err(
-                span,
-                format!("{status} is no status a system fails with, which is from 400 to 599"),
-                Some("one that answers is said by its answer, -> \"...\"".into()),
-            ),
-            ast::Reply::Status(_) | ast::Reply::Nothing => {}
-        }
+        true
     }
 
     // A value sent as JSON, any but a secret.

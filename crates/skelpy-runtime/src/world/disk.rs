@@ -1087,11 +1087,11 @@ impl World {
     }
 
     /// Which log the world's commits are numbered in: the salt of its root, the same after a restart and in a log put
-    /// back from a copy of it, or, of a world on no disk, a number drawn when it was made.
+    /// back from a copy of it, or, of a world on no disk, a number drawn when its log began.
     #[must_use]
     pub fn log_name(&self) -> String {
         let salt = self.disk.as_ref().map(Disk::salt);
-        salt.unwrap_or_else(|| self.opened.to_string())
+        salt.unwrap_or_else(|| self.begun.to_string())
     }
 
     /// The events after which the world's store takes a checkpoint, when it has grown by as many bytes as the last one

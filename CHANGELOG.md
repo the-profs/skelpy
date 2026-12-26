@@ -7,6 +7,9 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 ### Added
 
 - `test "..." for all (items in 0..1000, size in 1..50) where items > size { ... }` says what is right of every value ([reference](docs/reference.md#a-test-for-all-the-values-of-a-kind), [design](docs/design/tests.md), [test-values](docs/errors.md#test-values)). A value is one of a list or of a kind, a record or an enum of the program too. `skelpy test` runs it with a hundred values, the same each time: small ones, the ends of the kind, and those the program writes. `--simulate` chooses others for each seed. What breaks it is said by the smallest values that do, `with items = 0`.
+- `skelpy test --simulate` answers late what a program asks of a model, a service, or a database, as a server is answered ([reference](docs/reference.md#what-other-systems-are-asked), [design](docs/design/tests.md#while-another-system-answers)): what the program does meanwhile comes first, and the server may stop before it hears the answer, whether the other system did what it was asked or not. Each was answered in the step that asked, so nothing ever happened in between.
+- `history.of(bank.post("/charges", _))`, in a test, is how many times a model or a service was asked so. With `--simulate` it finds a payment made twice, by a server that stopped between the payment and the commit.
+- `gate billing.stripe key "evt_1" { ... }` and `queue orders.stock full { ... }` name what a module holds, as other lines of a test do.
 - `return` ends an effect before its last line, with what it gives, `return err(NoShelf)`, or alone when it gives nothing ([reference](docs/reference.md#what-a-line-may-do), [design](docs/design/results.md#results)). A way out in the middle was a `reject`, which undoes the call, or everything after it one brace deeper.
 - A test reads what is there with a `?`, `let shelf = shelves[id]?` and `store(id, 2)?`, and stops at that line where nothing is ([Tests](docs/reference.md#tests)). Each `expect` on a row began with `shelves[id] is some(shelf) and`.
 - `rows[0]?[1]`, a place of what a place holds, as `rows[0]?.name` is a field of it.
@@ -258,6 +261,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- A test whose `gate` or `queue` block names none of the program does not compile, nor one whose gate's message is no call of an effect that the gate names ([test-line](docs/errors.md#test-line)). A name that was mistyped was taken, and the block ran as if nothing were said.
+- `history.of` of what is no effect, `history.of("place")` or `history.of()`, does not compile. It was taken, and was 0 for a name that no effect has.
 - A time after the year 9999 or before the year 0 is read back from what is written of it, `+010000-01-01T00:00:00.000Z`. Its JSON was read by nothing, and one in a zone ahead of UTC on the last day of 9999 was written with a year of five digits and no sign.
 - A test that fails writes a set, and bytes that are none, as a program does, `Set.of([1, 2])` and `Bytes.of([])`; it said `{1, 2}`, and nothing.
 - An hour that the clocks show twice, or skip, was that of the day before or after in a zone more than twelve hours ahead of UTC, `Pacific/Auckland`; and `plus_days(0)` of the second of two such hours gave the first.

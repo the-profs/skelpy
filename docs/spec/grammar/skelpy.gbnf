@@ -406,7 +406,7 @@ unit ::= "ms" | "min" | "s" | "hour" | "hours" | "day" | "days" | "year" | "year
 fraction ::= digits "." digits exponent? | digits exponent
 exponent ::= [Ee] [+\-]? digits
 # atom(text, NOTHING)
-atom-text-nothing ::= text | literal-text-nothing | name | "history" | "presence" | call-text | bracketed-text
+atom-text-nothing ::= text | literal-text-nothing | name | "history" | "presence" | call-text | bracketed-text | "history" space? "." space? "of" line-space? "(" space? request (space? ",")? space? ")"
 text ::= "\"" (text-char | escape | hole)* "\"" | long-text | pattern
 text-char ::= [^\n"\\{}]
 escape ::= "\\" (["\\nrt{}] | by-number)
@@ -511,7 +511,7 @@ number-text-nothing-inline ::= int (line-space currency (inline-space? "." inlin
 # after_int(text, NOTHING), inline
 after-int-text-nothing-inline ::= "." inline-space? name | "." inline-space? after-int-word line-space? arguments-text-inline (line-space? "for" inline-space name)?
 # atom(text, NOTHING), inline
-atom-text-nothing-inline ::= text | literal-text-nothing-inline | name | "history" | "presence" | call-text-inline | bracketed-text-inline
+atom-text-nothing-inline ::= text | literal-text-nothing-inline | name | "history" | "presence" | call-text-inline | bracketed-text-inline | "history" inline-space? "." inline-space? "of" line-space? "(" inline-space? request-inline (inline-space? ",")? inline-space? ")"
 # literal(text, NOTHING), inline
 literal-text-nothing-inline ::= "true" | "false" | "anyone" | "none" | "some" inline-space? "(" inline-space? expr-text-nothing-inline inline-space? ")"
 # call(text), inline
@@ -520,6 +520,12 @@ call-text-inline ::= name line-space? arguments-text-inline
 bracketed-text-inline ::= "[" (inline-space? (full-text-inline (inline-space? "," inline-space? full-text-inline)* (inline-space? ",")? | entry-text-inline (inline-space? "," inline-space? entry-text-inline)* (inline-space? ",")? | ":"))? inline-space? "]" | "(" inline-space? full-text-inline (inline-space? "," inline-space? full-text-inline (inline-space? "," inline-space? full-text-inline)* (inline-space? ",")?)? inline-space? ")"
 # entry(text), inline
 entry-text-inline ::= full-text-inline inline-space? ":" inline-space? full-text-inline
+# request, inline
+request-inline ::= name inline-space? "." inline-space? name (inline-space? "." inline-space? name)* line-space? "(" (inline-space? request-with-inline (inline-space? "," inline-space? request-with-inline)* (inline-space? ",")?)? inline-space? ")"
+# request_with, inline
+request-with-inline ::= "_" | value-inline
+# value, inline
+value-inline ::= full-text-inline
 # match_expression(text), inline
 match-expression-text-inline ::= "match" (inline-space? function-text-nothing-inline | inline-space range-text-nothing-unary-inline) inline-space? cases-text-name-value-case-inline
 # cases(text, name, value_case), inline
@@ -627,7 +633,7 @@ number-text-record-inline ::= int (line-space currency (inline-space? "." inline
 # after_int(text, record(text)), inline
 after-int-text-record-inline ::= "." inline-space? name | "." inline-space? after-int-word line-space? arguments-text-inline (line-space? "for" inline-space name)?
 # atom(text, record(text)), inline
-atom-text-record-inline ::= text | literal-text-record-inline | record-text-inline | name | "history" | "presence" | call-text-inline | bracketed-text-inline
+atom-text-record-inline ::= text | literal-text-record-inline | record-text-inline | name | "history" | "presence" | call-text-inline | bracketed-text-inline | "history" inline-space? "." inline-space? "of" line-space? "(" inline-space? request-inline (inline-space? ",")? inline-space? ")"
 # literal(text, record(text)), inline
 literal-text-record-inline ::= "true" | "false" | "anyone" | "none" | "some" inline-space? "(" inline-space? expr-text-record-inline inline-space? ")"
 # record(text), inline
@@ -665,7 +671,7 @@ product-text-record-leading-inline-2 ::= leading-text-record-line-name-on-line-n
 # leading(text, record(text), line_name_on_line, NOTHING), inline
 leading-text-record-line-name-on-line-nothing-inline ::= "not" inline-space unary-text-record-inline | "~" inline-space? unary-text-record-inline | prefixed-text-record-inline | number-text-record-inline | leading-atom-text-record-line-name-on-line-nothing-inline (inline-space? "." inline-space? field-name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask" | "read") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline (inline-space? "," inline-space? type-inline)* (inline-space? ",")? inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline (inline-space? "," inline-space? type-inline)* (inline-space? ",")? inline-space? "]")? | sized | "(" inline-space? type-inline inline-space? "," inline-space? type-inline (inline-space? "," inline-space? type-inline)* (inline-space? ",")? inline-space? ")") inline-space? "]" line-space? arguments-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-text-record-inline inline-space? "]" | line-space currency | line-space? "?")*
 # leading_atom(text, record(text), line_name_on_line, NOTHING), inline
-leading-atom-text-record-line-name-on-line-nothing-inline ::= literal-text-record-inline | record-text-inline | line-name-on-line | "history" | "presence" | call-text-inline
+leading-atom-text-record-line-name-on-line-nothing-inline ::= literal-text-record-inline | record-text-inline | line-name-on-line | "history" | "presence" | call-text-inline | "history" inline-space? "." inline-space? "of" line-space? "(" inline-space? request-inline (inline-space? ",")? inline-space? ")"
 line-name-on-line ::= [A-Z_] line-name-on-line-1 | [j-lqu-vx-z] line-name-on-line-2 | [a] line-name-on-line-3 | [b] line-name-on-line-4 | [c] line-name-on-line-5 | [d] line-name-on-line-6 | [e] line-name-on-line-7 | [f] line-name-on-line-8 | [g] line-name-on-line-9 | [h] line-name-on-line-10 | [i] line-name-on-line-11 | [m] line-name-on-line-12 | [n] line-name-on-line-13 | [o] line-name-on-line-14 | [p] line-name-on-line-15 | [r] line-name-on-line-16 | [s] line-name-on-line-17 | [t] line-name-on-line-18 | [w] line-name-on-line-19
 line-name-on-line-1 ::= ([0-9A-Z_a-z] line-name-on-line-1)?
 line-name-on-line-2 ::= ([0-9A-Z_] line-name-on-line-1 | [a-z] line-name-on-line-20)?
@@ -798,7 +804,7 @@ product-text-record-leading-inline ::= leading-text-record-line-name-line-start-
 # leading(text, record(text), line_name, line_start(text)), inline
 leading-text-record-line-name-line-start-inline ::= "not" inline-space unary-text-record-inline | "~" inline-space? unary-text-record-inline | prefixed-text-record-inline | number-text-record-inline | leading-atom-text-record-line-name-line-start-inline (inline-space? "." inline-space? field-name | inline-space? "." inline-space? place | inline-space? "." inline-space? name line-space? arguments-text-inline (line-space? "for" inline-space name)? | inline-space? "." inline-space? ("query" | "one" | "get" | "post" | "ask" | "read") inline-space? "[" inline-space? (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name (inline-space? "[" inline-space? type-inline (inline-space? "," inline-space? type-inline)* (inline-space? ",")? inline-space? "]")? | capital-name (inline-space? "[" inline-space? type-inline (inline-space? "," inline-space? type-inline)* (inline-space? ",")? inline-space? "]")? | sized | "(" inline-space? type-inline inline-space? "," inline-space? type-inline (inline-space? "," inline-space? type-inline)* (inline-space? ",")? inline-space? ")") inline-space? "]" line-space? arguments-text-inline (line-space? "for" inline-space name)? | line-space? "[" inline-space? expr-text-record-inline inline-space? "]" | line-space currency | line-space? "?")*
 # leading_atom(text, record(text), line_name, line_start(text)), inline
-leading-atom-text-record-line-name-line-start-inline ::= line-start-text-inline | literal-text-record-inline | record-text-inline | line-name | "history" | "presence" | call-text-inline
+leading-atom-text-record-line-name-line-start-inline ::= line-start-text-inline | literal-text-record-inline | record-text-inline | line-name | "history" | "presence" | call-text-inline | "history" inline-space? "." inline-space? "of" line-space? "(" inline-space? request-inline (inline-space? ",")? inline-space? ")"
 # line_start(text), inline
 line-start-text-inline ::= text | bracketed-text-inline
 line-name ::= [A-Z_j-kqux-z] line-name-1 | [g] line-name-2 | [a] line-name-3 | [b] line-name-4 | [c] line-name-5 | [d] line-name-6 | [e] line-name-7 | [f] line-name-8 | [h] line-name-9 | [i] line-name-10 | [l] line-name-11 | [m] line-name-12 | [n] line-name-13 | [o] line-name-14 | [p] line-name-15 | [r] line-name-16 | [s] line-name-17 | [t] line-name-18 | [v] line-name-19 | [w] line-name-20
@@ -914,6 +920,8 @@ call-text ::= name line-space? arguments-text
 bracketed-text ::= "[" (space? (full-text (space? "," space? full-text)* (space? ",")? | entry-text (space? "," space? entry-text)* (space? ",")? | ":"))? space? "]" | "(" space? full-text (space? "," space? full-text (space? "," space? full-text)* (space? ",")?)? space? ")"
 # entry(text)
 entry-text ::= full-text space? ":" space? full-text
+request ::= name space? "." space? name (space? "." space? name)* line-space? "(" (space? request-with (space? "," space? request-with)* (space? ",")?)? space? ")"
+request-with ::= "_" | value
 # match_expression(text)
 match-expression-text ::= "match" (space? function-text-nothing | space range-text-nothing-unary) space? cases-text-name-value-case
 # cases(text, name, value_case)
@@ -1016,7 +1024,7 @@ number-text-record ::= int (line-space currency (space? "." space? field-name | 
 # after_int(text, record(text))
 after-int-text-record ::= "." space? name | "." space? after-int-word line-space? arguments-text (line-space? "for" space name)?
 # atom(text, record(text))
-atom-text-record ::= text | literal-text-record | record-text | name | "history" | "presence" | call-text | bracketed-text
+atom-text-record ::= text | literal-text-record | record-text | name | "history" | "presence" | call-text | bracketed-text | "history" space? "." space? "of" line-space? "(" space? request (space? ",")? space? ")"
 # literal(text, record(text))
 literal-text-record ::= "true" | "false" | "anyone" | "none" | "some" space? "(" space? expr-text-record space? ")"
 # record(text)
@@ -1054,7 +1062,7 @@ product-text-record-leading-5 ::= leading-text-record-line-name-on-line-nothing 
 # leading(text, record(text), line_name_on_line, NOTHING)
 leading-text-record-line-name-on-line-nothing ::= "not" space unary-text-record | "~" space? unary-text-record | prefixed-text-record | number-text-record | leading-atom-text-record-line-name-on-line-nothing (space? "." space? field-name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask" | "read") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | sized | "(" space? type space? "," space? type (space? "," space? type)* (space? ",")? space? ")") space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record space? "]" | line-space currency | line-space? "?")*
 # leading_atom(text, record(text), line_name_on_line, NOTHING)
-leading-atom-text-record-line-name-on-line-nothing ::= literal-text-record | record-text | line-name-on-line | "history" | "presence" | call-text
+leading-atom-text-record-line-name-on-line-nothing ::= literal-text-record | record-text | line-name-on-line | "history" | "presence" | call-text | "history" space? "." space? "of" line-space? "(" space? request (space? ",")? space? ")"
 # line(text, line_name_on_line, NOTHING, on_line(text))
 line-text-line-name-on-line-nothing-on-line ::= range-text-record-match-expression | if-line-text-on-line | "return" | (line-name-on-line space? "=" space? full-text | "let" space let-name space? "=" space? full-text | "let" (space "none" | space "some" | space ("some" | "ok" | "err") line-space? "(" space? shape-text-name space? ")" | space (name space? "." (space? name space? ".")* space? capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")") | space? "(" space? shape-text-name space? "," space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | space record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}") space? "=" space? full-text space "else" space? maybe-block-text | "var" space name (space? ":" space? type)? space? "=" space? full-text | "return" line-space full-text | "while" (space? function-text-nothing | space range-text-nothing-unary) space? maybe-block-text | "break" | "continue") (line-space on-line-text)?
 # next_line(text)
@@ -1084,7 +1092,7 @@ product-text-record-leading ::= leading-text-record-line-name-line-start (space?
 # leading(text, record(text), line_name, line_start(text))
 leading-text-record-line-name-line-start ::= "not" space unary-text-record | "~" space? unary-text-record | prefixed-text-record | number-text-record | leading-atom-text-record-line-name-line-start (space? "." space? field-name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask" | "read") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | sized | "(" space? type space? "," space? type (space? "," space? type)* (space? ",")? space? ")") space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record space? "]" | line-space currency | line-space? "?")*
 # leading_atom(text, record(text), line_name, line_start(text))
-leading-atom-text-record-line-name-line-start ::= line-start-text | literal-text-record | record-text | line-name | "history" | "presence" | call-text
+leading-atom-text-record-line-name-line-start ::= line-start-text | literal-text-record | record-text | line-name | "history" | "presence" | call-text | "history" space? "." space? "of" line-space? "(" space? request (space? ",")? space? ")"
 # line_start(text)
 line-start-text ::= text | bracketed-text
 # line(text, line_name, for_line(text), on_line(text))
@@ -1268,7 +1276,7 @@ size ::= int "." ("kib" | "mib")
 statements ::= "{" (space? statements-on-line (new-line statements-on-line)*)? space? "}"
 statements-on-line ::= statement (line-space statement-on-line)* (line-space "return")? | "return"
 statement ::= keyword-statement | for-statement | named-statement-statement-name-line-start
-keyword-statement ::= "allow" space value | "reject" space text | "forget" space value | "return" line-space value | after | "stop" space qname space? arguments-text | "drop" space path-statement-name | "at" space duration space? statements | "gate" line-space name space "key" space? plain space? statements | "queue" space name space "full" space? statements | "let" space let-name space? "=" space? (value | acting-name) | "let" (space "none" | space "some" | space ("some" | "ok" | "err") line-space? "(" space? shape-text-name space? ")" | space (name space? "." (space? name space? ".")* space? capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")") | space? "(" space? shape-text-name space? "," space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | space record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}") space? "=" space? value space "else" space? statements | if-statement | match-statement | "session" line-space name | "close" line-space "session" space name | "database" line-space qname (space "from" space? plain | space? plain) | answered | tell | "expect" space ("failure" space qname | "reject" space? plain | value)
+keyword-statement ::= "allow" space value | "reject" space text | "forget" space value | "return" line-space value | after | "stop" space qname space? arguments-text | "drop" space path-statement-name | "at" space duration space? statements | "gate" line-space qname space "key" space? plain space? statements | "queue" space qname space "full" space? statements | "let" space let-name space? "=" space? (value | acting-name) | "let" (space "none" | space "some" | space ("some" | "ok" | "err") line-space? "(" space? shape-text-name space? ")" | space (name space? "." (space? name space? ".")* space? capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")") | space? "(" space? shape-text-name space? "," space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | space record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}") space? "=" space? value space "else" space? statements | if-statement | match-statement | "session" line-space name | "close" line-space "session" space name | "database" line-space qname (space "from" space? plain | space? plain) | answered | tell | "expect" space ("failure" space qname | "reject" space? plain | value)
 after ::= "after" (space duration space | space? "(" space? value space? ")" space?) qname space? arguments-text (space? "in" space postfix-text-record)? (space "key" space starting-text-record-statement-name-text)? (space "then" space qname space? arguments-text)? (space "else" space ("nothing" | qname space? arguments-text))?
 # starting(text, record(text), statement_name, text)
 starting-text-record-statement-name-text ::= range-text-record-leading-4
@@ -1295,7 +1303,7 @@ product-text-record-leading-4 ::= leading-text-record-statement-name-text (space
 # leading(text, record(text), statement_name, text)
 leading-text-record-statement-name-text ::= "not" space unary-text-record | "~" space? unary-text-record | prefixed-text-record | number-text-record | leading-atom-text-record-statement-name-text (space? "." space? field-name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask" | "read") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | sized | "(" space? type space? "," space? type (space? "," space? type)* (space? ",")? space? ")") space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record space? "]" | line-space currency | line-space? "?")*
 # leading_atom(text, record(text), statement_name, text)
-leading-atom-text-record-statement-name-text ::= text | literal-text-record | record-text | statement-name | "history" | "presence" | call-text
+leading-atom-text-record-statement-name-text ::= text | literal-text-record | record-text | statement-name | "history" | "presence" | call-text | "history" space? "." space? "of" line-space? "(" space? request (space? ",")? space? ")"
 statement-name ::= [A-Z_jux-z] statement-name-1 | [g] statement-name-2 | [k] statement-name-3 | [q] statement-name-4 | [a] statement-name-5 | [b] statement-name-6 | [c] statement-name-7 | [d] statement-name-8 | [e] statement-name-9 | [f] statement-name-10 | [h] statement-name-11 | [i] statement-name-12 | [l] statement-name-13 | [m] statement-name-14 | [n] statement-name-15 | [o] statement-name-16 | [p] statement-name-17 | [r] statement-name-18 | [s] statement-name-19 | [t] statement-name-20 | [v] statement-name-21 | [w] statement-name-22
 statement-name-1 ::= ([0-9A-Z_a-z] statement-name-1)?
 statement-name-2 ::= ([0-9A-Z_b-z] statement-name-1 | [a] statement-name-23)?
@@ -1422,8 +1430,7 @@ shape-text-statement-name ::= one-shape-text-statement-name (space? "|" space? o
 one-shape-text-statement-name ::= asking-text | statement-name | value-shape-text | record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}"
 # statement_case(text)
 statement-case-text ::= statements | statement | "return"
-answered ::= name space? "." space? name (space? "." space? name)* line-space? "(" (space? asked-with (space? "," space? asked-with)* (space? ",")?)? space? ")" line-space? "->" space? ("nothing" | "status" line-space int | value)
-asked-with ::= "_" | value
+answered ::= request line-space? "->" space? ("nothing" | "status" line-space int | value)
 tell ::= "tell" space "go" space qname (space? arguments-text)? (space "in" space postfix-text-record)? | "tell" space ("back" | name) (line-space? plain)? (line-space? arguments-text)?
 for-statement ::= "for" (space name space | space? "(" space? part-name space? "," space? part-name (space? "," space? part-name)* (space? ",")? space? ")" space? | space record-name space? part-fields space?) "in" space condition space "limit" space int space? statements
 # named_statement(statement_name, line_start(text))
@@ -1453,7 +1460,7 @@ product-text-record-leading-2 ::= leading-text-record-statement-name-line-start 
 # leading(text, record(text), statement_name, line_start(text))
 leading-text-record-statement-name-line-start ::= "not" space unary-text-record | "~" space? unary-text-record | prefixed-text-record | number-text-record | leading-atom-text-record-statement-name-line-start (space? "." space? field-name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask" | "read") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | sized | "(" space? type space? "," space? type (space? "," space? type)* (space? ",")? space? ")") space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record space? "]" | line-space currency | line-space? "?")*
 # leading_atom(text, record(text), statement_name, line_start(text))
-leading-atom-text-record-statement-name-line-start ::= line-start-text | literal-text-record | record-text | statement-name | "history" | "presence" | call-text
+leading-atom-text-record-statement-name-line-start ::= line-start-text | literal-text-record | record-text | statement-name | "history" | "presence" | call-text | "history" space? "." space? "of" line-space? "(" space? request (space? ",")? space? ")"
 # acting(statement_name)
 acting-statement-name ::= statement-name (space? "." space? name)* line-space? arguments-text space? "as" space name (space "in" space postfix-text-record)? (line-space? "?" (space? "." space? field-name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask" | "read") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | sized | "(" space? type space? "," space? type (space? "," space? type)* (space? ",")? space? ")") space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record space? "]" | line-space currency | line-space? "?")*)?
 statement-on-line ::= keyword-statement | named-statement-name-on-line-nothing
@@ -1601,7 +1608,7 @@ product-text-record-leading-3 ::= leading-text-record-name-on-line-nothing (spac
 # leading(text, record(text), name_on_line, NOTHING)
 leading-text-record-name-on-line-nothing ::= "not" space unary-text-record | "~" space? unary-text-record | prefixed-text-record | number-text-record | leading-atom-text-record-name-on-line-nothing (space? "." space? field-name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask" | "read") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | sized | "(" space? type space? "," space? type (space? "," space? type)* (space? ",")? space? ")") space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record space? "]" | line-space currency | line-space? "?")*
 # leading_atom(text, record(text), name_on_line, NOTHING)
-leading-atom-text-record-name-on-line-nothing ::= literal-text-record | record-text | name-on-line | "history" | "presence" | call-text
+leading-atom-text-record-name-on-line-nothing ::= literal-text-record | record-text | name-on-line | "history" | "presence" | call-text | "history" space? "." space? "of" line-space? "(" space? request (space? ",")? space? ")"
 # acting(name_on_line)
 acting-name-on-line ::= name-on-line (space? "." space? name)* line-space? arguments-text space? "as" space name (space "in" space postfix-text-record)? (line-space? "?" (space? "." space? field-name | space? "." space? place | space? "." space? name line-space? arguments-text (line-space? "for" space name)? | space? "." space? ("query" | "one" | "get" | "post" | "ask" | "read") space? "[" space? (name space? "." (space? name space? ".")* space? capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | capital-name (space? "[" space? type (space? "," space? type)* (space? ",")? space? "]")? | sized | "(" space? type space? "," space? type (space? "," space? type)* (space? ",")? space? ")") space? "]" line-space? arguments-text (line-space? "for" space name)? | line-space? "[" space? expr-text-record space? "]" | line-space currency | line-space? "?")*)?
 flow ::= "flow" space name space? "(" space? qname (space? "," space? name space? ":" space? type)* (space? ",")? space? ")" space? "as" space qname (space "limit" space int)? (space "from" space "end")? (space flow-clause)*

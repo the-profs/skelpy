@@ -6,6 +6,7 @@
 //! names and hooks of a call, `call` runs and commits a call, `stmt` runs the statements, `clock` runs what falls due,
 //! `forget` takes a person away, `session` keeps the windows, and `test` runs the tests.
 
+mod awaited;
 mod call;
 mod checkpoint;
 mod clock;
@@ -459,12 +460,9 @@ pub struct World {
     domain_checked: Vec<usize>,
     depth: usize,
     slots: Slots,
-    forced_full: HashSet<String>,
-    forced_caller: Option<Value>,
-    forced_as: Option<Arc<str>>,
     tells: Vec<Tell>,
-    // The last call a line of a test made; none outside a test.
-    called: Option<test::Called>,
+    // What the lines of a test keep of it between them.
+    test: test::Testing,
     gate_keys: gatekeys::GateKeys,
     usage: queue::Buckets,
     // The messages this log sent and took, by their keys.
@@ -530,6 +528,8 @@ pub struct World {
     // What the world calls itself in the messages it sends; and a number of this opening of its log, which no other has.
     origin: String,
     opened: i64,
+    // Which log its commits are numbered in, of a world on no disk: `opened` as it was when the log began.
+    begun: i64,
     // The messages of other logs this one took, by their keys, with the people in them.
     deliveries: Vec<skelpy_core::log::event::Delivery>,
     /// The server's log.
@@ -605,6 +605,7 @@ impl World {
     // as a node of a cluster when it is one.
     fn made(prog: Arc<Program>, c: Arc<Compiled>, ids: Ids, origin: String, node: Option<Box<node::Node>>) -> World {
         let gate_keys = gatekeys::GateKeys::new(&prog);
+        let opened = opening(ids);
         let count = c.shared.len();
         let effect_texts = c.effect_at.keys().map(|name| (name.clone(), Value::text(&**name))).collect();
         let screen = c.screens.first().map_or_else(|| Arc::from("Page"), |screen| screen.name.clone());
@@ -629,11 +630,8 @@ impl World {
             domain_checked: vec![0; count],
             depth: 0,
             slots: Slots::default(),
-            forced_full: HashSet::new(),
-            forced_caller: None,
-            forced_as: None,
             tells: Vec::new(),
-            called: None,
+            test: test::Testing::default(),
             gate_keys,
             usage: queue::Buckets::default(),
             sent: Sent::default(),
@@ -666,7 +664,8 @@ impl World {
             delivery: Delivery { auto: true, running: false },
             last_crossing: None,
             origin,
-            opened: opening(ids),
+            opened,
+            begun: opened,
             deliveries: Vec::new(),
             logs: ServerLog::default(),
             screen,

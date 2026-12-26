@@ -109,6 +109,7 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::Rows { dst, first, n, .. }
         | Op::Pending { dst, first, n, .. }
         | Op::Refusal { dst, first, n, .. }
+        | Op::Asked { dst, first, n, .. }
         | Op::Message { dst, first, n, .. }
         | Op::Call { dst, first, n, .. }
         | Op::Closure { dst, first, n, .. } => none().all(*first, *n).to(*dst),

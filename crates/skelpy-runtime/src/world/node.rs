@@ -43,8 +43,9 @@ pub struct Routed {
     pub tenant: Option<Value>,
     /// A gate's message, by the gate's name and the key it came with, which the node that runs it takes once.
     pub gate: Option<(String, String)>,
-    /// The queues the line holds full, `queue stock full { ... }`.
-    pub full: HashSet<String>,
+    /// The number of the line, in a simulation, where a call that asks another system waits for it: it is answered by
+    /// this number once it ends.
+    pub line: Option<u64>,
 }
 
 /// A call whose domain another node holds: that node, the person who made it, and the organisation it was made in.
@@ -259,7 +260,7 @@ impl World {
     }
 
     /// The call a test's line routes to another node: as whom, and, for a gate's message, the gate and the key it came
-    /// with, and the queues the line holds full.
+    /// with.
     pub(crate) fn routed(
         &self,
         effect: &str,
@@ -268,9 +269,9 @@ impl World {
         args: Vec<Value>,
         tenant: Option<Value>,
     ) -> Routed {
-        let gate = (self.forced_as.as_deref() == Some(as_) && self.st.gates.iter().any(|(gate, _)| **gate == *as_))
-            .then(|| (as_.to_string(), self.turn.gate_key.clone()));
-        Routed { effect: effect.to_string(), caller, args, tenant, gate, full: self.forced_full.clone() }
+        let gate = self.test.posed.gate.as_ref().filter(|(gate, _)| **gate == *as_);
+        let gate = gate.map(|(gate, token)| (gate.to_string(), token.clone()));
+        Routed { effect: effect.to_string(), caller, args, tenant, gate, line: self.test.line }
     }
 
     /// A call routed to another node, through what this node reaches.
@@ -283,18 +284,14 @@ impl World {
 
     /// A call a test's line routed here from another node: a gate's message is taken once for its key, as here.
     pub fn take_routed(&mut self, call: &Routed) -> Outcome {
-        let outer = self.forced_full.clone();
-        self.forced_full.extend(call.full.iter().cloned());
-        let given = super::tenant::Given::of(call.tenant.as_ref());
-        let outer_tenant = std::mem::replace(&mut self.given_tenant, given);
-        let outcome = if let Some((gate, token)) = &call.gate {
-            self.take_gate(gate, &call.effect, call.args.clone(), token, None).outcome
-        } else {
-            let as_ = format!("@{}", call.caller.key());
-            self.call(&call.effect, &as_, call.args.clone(), Some(call.caller.clone()))
+        let Routed { effect, caller, args, tenant, gate, line } = call;
+        let Some((gate, token)) = gate else {
+            let id = line.map(|line| line.to_string());
+            return self.call_from(effect, caller.clone(), args.clone(), id.as_deref(), tenant.as_ref(), *line).0;
         };
-        self.given_tenant = outer_tenant;
-        self.forced_full = outer;
+        let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(tenant.as_ref()));
+        let outcome = self.take_gate(gate, effect, args.clone(), token, *line).outcome;
+        self.given_tenant = outer;
         outcome
     }
 
@@ -308,41 +305,38 @@ impl World {
         token: &str,
         reply: Option<u64>,
     ) -> super::serve::Delivered {
+        let asked = super::call::Asked {
+            waits: self.outside.off_world && reply.is_some(),
+            replies: reply.into_iter().collect(),
+            ..super::call::Asked::default()
+        };
+        let ran = self.once_for_key(token, |world| {
+            let caller = world.gate_caller(gate);
+            world.call_asked(effect, gate, args, Some(caller), asked).0
+        });
+        let duplicate = ran.is_none();
+        super::serve::Delivered { outcome: ran.unwrap_or(Outcome::Done(Value::None)), duplicate, why: None, away: None }
+    }
+
+    /// What a gate's message does, done as the gate's, unless its key was taken before.
+    pub(crate) fn once_for_key<R>(&mut self, key: &str, run: impl FnOnce(&mut World) -> R) -> Option<R> {
         let now = self.st.now();
         self.gate_keys.let_go(now);
-        let duplicate = self.gate_keys.contains(token);
-        let outcome = self.take_once(gate, effect, args, token, reply);
-        super::serve::Delivered { outcome, duplicate, why: None, away: None }
+        if self.gate_keys.contains(key) {
+            return None;
+        }
+        let outer = std::mem::replace(&mut self.turn.gate_key, key.to_string());
+        self.made_by = super::call::Origin::Gate;
+        let ran = run(self);
+        self.made_by = super::call::Origin::Reply;
+        self.turn.gate_key = outer;
+        Some(ran)
     }
 
     /// Who a gate's message calls as: the gate's Id, or the clock's.
     pub(crate) fn gate_caller(&self, gate: &str) -> Value {
         let id = self.st.gates.iter().find(|(name, _)| **name == *gate).map(|(_, id)| id.clone());
         id.unwrap_or_else(|| self.st.clock_id.clone())
-    }
-
-    // A gate's message run as the gate, unless its key was taken before.
-    fn take_once(&mut self, gate: &str, effect: &str, args: Vec<Value>, token: &str, reply: Option<u64>) -> Outcome {
-        if self.gate_keys.contains(token) {
-            return Outcome::Done(Value::None);
-        }
-        let outer = std::mem::replace(&mut self.turn.gate_key, token.to_string());
-        let caller = self.gate_caller(gate);
-        let outcome = if self.outside.off_world && reply.is_some() {
-            self.made_by = super::call::Origin::Gate;
-            let asked = super::call::Asked {
-                waits: true,
-                replies: reply.into_iter().collect(),
-                ..super::call::Asked::default()
-            };
-            let (outcome, _) = self.call_asked(effect, gate, args, Some(caller), asked);
-            self.made_by = super::call::Origin::Reply;
-            outcome
-        } else {
-            self.call(effect, gate, args, Some(caller))
-        };
-        self.turn.gate_key = outer;
-        outcome
     }
 
     /// A test's start, `stock = 5`: on a node of a cluster, a collection whose rows are placed by row or by
@@ -999,6 +993,15 @@ impl World {
         frame: &mut Vec<Value>,
     ) -> Result<(), super::Thrown> {
         self.seeing(|world| world.run_stmt(stmt, frame, "test", &Value::None, super::scope::Mode::Test))
+    }
+
+    /// The lines of an `if` of a test that run, by the state as the node's windows see it.
+    pub(crate) fn branch_seen<'a>(
+        &mut self,
+        stmt: &'a super::compile::St,
+        frame: &mut [Value],
+    ) -> Result<&'a [super::compile::St], super::Thrown> {
+        self.seeing(|world| world.branch_of(stmt, frame))
     }
 
     /// Whether every invariant holds of what this node's windows see, with the copy of the other nodes.

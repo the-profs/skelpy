@@ -100,6 +100,7 @@ impl World {
         if matches!(self.ids, super::Ids::Seeded(_)) {
             next.opened = self.opened + 1;
         }
+        next.begun = self.begun;
         next.keys = self.keys.clone();
         next.logs.echo = self.logs.echo;
         next.delivery.auto = self.delivery.auto;
@@ -125,7 +126,7 @@ impl World {
         }
         // The people of a test were given their identities in memory, and keep them: none is handed out twice.
         next.next_id = next.next_id.max(self.next_id);
-        next.called.clone_from(&self.called);
+        next.test = self.test.again();
         next.logs.lines.clone_from(&self.logs.lines);
         next
     }

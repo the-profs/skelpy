@@ -257,6 +257,11 @@ impl Flying {
         Some(key)
     }
 
+    /// The database and the key of a write in flight, by its ticket.
+    pub(crate) fn of(&self, ticket: u64) -> Option<(&str, &str)> {
+        self.by_ticket.get(&ticket).map(|(db, key)| (db.as_str(), key.as_str()))
+    }
+
     /// Whether the write of a key is in flight.
     pub(crate) fn holds(&self, key: &str) -> bool {
         self.keys.contains(key)
@@ -354,41 +359,130 @@ impl Pools {
     }
 }
 
+/// The way to a database that is not the stand-in: one of the connections a server holds to it, or the database a test
+/// gives.
+pub enum Way {
+    /// A connection of the server, taken for one read or write.
+    Pool {
+        /// The connections of the server.
+        pools: Arc<Pools>,
+        /// The address of the database.
+        address: String,
+        /// The folder a relative path is read from.
+        data_dir: std::path::PathBuf,
+    },
+    /// The database a test gives.
+    Given(Arc<Mutex<Databases>>),
+}
+
+impl Way {
+    // What is done with a connection to the database of a secret, which goes back to the server's when it `worked`.
+    fn linked<T>(
+        &self,
+        secret: &skelpy_core::syntax::ast::Secret,
+        work: impl FnOnce(&mut Link) -> Result<T, Fault>,
+        worked: impl Fn(&Result<T, Fault>) -> bool,
+    ) -> Result<T, Fault> {
+        match self {
+            Way::Pool { pools, address, data_dir } => {
+                // An address that is not set is a server that is not ready yet, which an operator mends.
+                let mut link = pools.take(secret, address, data_dir).map_err(Fault::for_now)?;
+                let done = work(&mut link);
+                pools.give(&secret.name, link, worked(&done));
+                done
+            }
+            Way::Given(databases) => {
+                let mut databases = databases.lock().unwrap_or_else(PoisonError::into_inner);
+                work(databases.link(&secret.name, secret, "", std::path::Path::new(".")).map_err(Fault::for_now)?)
+            }
+        }
+    }
+
+    // The rows of a query, at most one more than a query reads, and how the database's columns read.
+    fn read(&self, secret: &skelpy_core::syntax::ast::Secret, sql: &str, params: &[Value]) -> Result<Answer, Fault> {
+        let read = |link: &mut Link| {
+            let rows = link.read(sql, params, skelpy_core::bounds::QUERY_ROWS)?;
+            Ok(Answer::Rows(rows, link.cells()))
+        };
+        self.linked(secret, read, Result::is_ok)
+    }
+
+    // A write, once by its key.
+    fn write(
+        &self,
+        secret: &skelpy_core::syntax::ast::Secret,
+        sql: &str,
+        params: &[Value],
+        key: &str,
+        hash: &str,
+    ) -> Result<Written, Fault> {
+        let mut took = None;
+        let write = |link: &mut Link| {
+            let began = Instant::now();
+            let written = link.exec(sql, params, key, hash)?;
+            took = Some(began.elapsed());
+            Ok(written)
+        };
+        // A write the database refused leaves the connection as it was; one that may be done again did not reach it.
+        let worked = |written: &Result<Written, Fault>| !matches!(written, Err(Fault { again: Again::Helps, .. }));
+        let written = self.linked(secret, write, worked);
+        if let (Way::Pool { pools, .. }, Some(took)) = (self, took) {
+            pools.wrote(&secret.name, took);
+        }
+        written
+    }
+}
+
+/// Who answers what a model or a service is asked: its client, or what stands in for it, at `memory://` and in a test.
+pub enum Answers {
+    /// Its client.
+    Client(http::Client),
+    /// Its stand-in.
+    StandIn(Arc<Mutex<stand_in::StandIns>>, Box<skelpy_core::syntax::ast::Secret>),
+}
+
+impl Answers {
+    /// What it answers.
+    ///
+    /// # Errors
+    /// Why it did not answer, as the client or the stand-in says.
+    pub fn answer(&self, asked: &Asked) -> Result<String, Fault> {
+        match self {
+            Answers::Client(client) => client.answer(asked),
+            Answers::StandIn(stand_ins, secret) => {
+                stand_ins.lock().unwrap_or_else(PoisonError::into_inner).answer(secret, asked)
+            }
+        }
+    }
+}
+
 /// What a call asks of another system off the world, while the call waits: a read of a database, or a model or a service
 /// asked. It holds what it is done with, and is done on any thread.
 pub enum Ask {
     /// The rows of a query of a database that is not the stand-in.
     Read {
-        /// The connections of the server, one of which the read takes.
-        pools: Arc<Pools>,
+        /// The way to the database.
+        way: Way,
         /// The secret that names the database.
         secret: skelpy_core::syntax::ast::Secret,
-        /// Its address.
-        address: String,
-        /// The folder a relative path is read from.
-        data_dir: std::path::PathBuf,
-        /// The query, and its values.
+        /// The query.
         sql: String,
         /// The values of its parameters.
         params: Vec<Value>,
     },
     /// What a model or a service answers.
     Answer {
-        /// Its client.
-        client: http::Client,
+        /// Who answers.
+        by: Answers,
         /// What it is asked.
         asked: Asked,
     },
     /// A write sent through the outbox to a database, once by its key.
     Write {
-        /// The connections of the server, one of which the write takes.
-        pools: Arc<Pools>,
+        /// The way to the database.
+        way: Way,
         /// The secret that names the database.
         secret: skelpy_core::syntax::ast::Secret,
-        /// Its address.
-        address: String,
-        /// The folder a relative path is read from.
-        data_dir: std::path::PathBuf,
         /// The statement.
         sql: String,
         /// The values of its parameters.
@@ -400,8 +494,8 @@ pub enum Ask {
     },
     /// What a service holds of a person deleted, as `forget` asks it.
     Delete {
-        /// Its client.
-        client: http::Client,
+        /// Who answers.
+        by: Answers,
         /// The path.
         path: String,
     },
@@ -436,36 +530,12 @@ impl Ask {
     /// What the system said, or why it was not reached.
     pub fn perform(self) -> Result<Answer, Fault> {
         match self {
-            Ask::Read { pools, secret, address, data_dir, sql, params } => {
-                let mut link = pools.take(&secret, &address, &data_dir).map_err(Fault::for_now)?;
-                let rows = link.read(&sql, &params, skelpy_core::bounds::QUERY_ROWS);
-                let cells = link.cells();
-                pools.give(&secret.name, link, rows.is_ok());
-                Ok(Answer::Rows(rows?, cells))
+            Ask::Read { way, secret, sql, params } => way.read(&secret, &sql, &params),
+            Ask::Answer { by, asked } => by.answer(&asked).map(Answer::Text),
+            Ask::Write { way, secret, sql, params, key, hash } => {
+                Ok(Answer::Written(way.write(&secret, &sql, &params, &key, &hash)))
             }
-            Ask::Answer { client, asked } => client.answer(&asked).map(Answer::Text),
-            Ask::Write { pools, secret, address, data_dir, sql, params, key, hash } => {
-                // An address that is not set is a server that is not ready yet, which an operator mends.
-                let written = match pools.take(&secret, &address, &data_dir) {
-                    Ok(mut link) => {
-                        let began = Instant::now();
-                        let written = link.exec(&sql, &params, &key, &hash);
-                        if written.is_ok() {
-                            pools.wrote(&secret.name, began.elapsed());
-                        }
-                        // A write the database refused leaves the connection as it was; one that may be done again
-                        // did not reach it.
-                        let worked = !matches!(written, Err(Fault { again: Again::Helps, .. }));
-                        pools.give(&secret.name, link, worked);
-                        written
-                    }
-                    Err(why) => Err(Fault::for_now(why)),
-                };
-                Ok(Answer::Written(written))
-            }
-            Ask::Delete { client, path } => {
-                Ok(Answer::Written(client.answer(&Asked::Delete(path)).map(|_| Written::Done)))
-            }
+            Ask::Delete { by, path } => Ok(Answer::Written(by.answer(&Asked::Delete(path)).map(|_| Written::Done))),
         }
     }
 }
@@ -572,6 +642,7 @@ impl Outside {
     /// model or a service answers what it says.
     pub(crate) fn of_a_test(&self) {
         self.databases().of_a_test = true;
+        self.stand_ins().of_a_test();
     }
 
     /// Whether the world is a test's, which reaches no system of the program and reads no environment.
@@ -590,36 +661,31 @@ impl Outside {
         !secret.address.as_deref().is_some_and(|address| address.starts_with("memory://"))
     }
 
-    /// The client of a model or a service, made when it is first asked, with the key the secret's variable holds.
+    /// Who answers for a model or a service: its stand-in, or its client, made when it is first asked, with the key the
+    /// secret's variable holds.
     ///
     /// # Errors
     /// A key that is not set, or an address that does not read.
-    pub fn client(&mut self, secret: &skelpy_core::syntax::ast::Secret, key: &str) -> Result<http::Client, Fault> {
-        Ok(match self.clients.entry(secret.name.clone()) {
+    pub fn answers(&mut self, secret: &skelpy_core::syntax::ast::Secret, key: &str) -> Result<Answers, Fault> {
+        if !Outside::reached(secret) || self.is_of_a_test() {
+            return Ok(Answers::StandIn(self.stand_ins.clone(), Box::new(secret.clone())));
+        }
+        Ok(Answers::Client(match self.clients.entry(secret.name.clone()) {
             std::collections::hash_map::Entry::Occupied(held) => held.get().clone(),
             std::collections::hash_map::Entry::Vacant(free) => free.insert(http::Client::new(secret, key)?).clone(),
-        })
+        }))
+    }
+
+    /// The way to a database at an address: to the one the test gives, in a test.
+    pub(crate) fn way(&self, address: String) -> Way {
+        if self.is_of_a_test() {
+            return Way::Given(self.databases.clone());
+        }
+        Way::Pool { pools: self.pools.clone(), address, data_dir: self.data_dir.clone() }
     }
 
     /// The databases, to read or write.
     pub fn databases(&self) -> std::sync::MutexGuard<'_, Databases> {
         self.databases.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// What a model or a service answers: its client's answer, with the key the secret's variable of the environment
-    /// holds, or its stand-in's.
-    ///
-    /// # Errors
-    /// Why it did not answer: a key that is not set, or what the client or the stand-in says.
-    pub fn answer(
-        &mut self,
-        secret: &skelpy_core::syntax::ast::Secret,
-        key: &str,
-        asked: &Asked,
-    ) -> Result<String, Fault> {
-        if !Outside::reached(secret) || self.is_of_a_test() {
-            return self.stand_ins().answer(secret, asked);
-        }
-        self.client(secret, key)?.answer(asked)
     }
 }

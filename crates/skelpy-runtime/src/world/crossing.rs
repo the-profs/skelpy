@@ -346,7 +346,8 @@ impl World {
         if let Some(secret) = secret.filter(|secret| secret.source == Source::Http && job.erases().is_some()) {
             let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
             let key = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
-            return Some(self.outside.answer(secret, &key, &Asked::Delete(sql.to_string())).map(|_| Written::Done));
+            let by = self.outside.answers(secret, &key);
+            return Some(by.and_then(|by| by.answer(&Asked::Delete(sql.to_string()))).map(|_| Written::Done));
         }
         Some(self.send_to_database(job, db, sql))
     }
@@ -366,8 +367,8 @@ impl World {
             if !crate::outside::Outside::reached(secret) {
                 return None;
             }
-            let client = self.outside.client(secret, &material).ok()?;
-            return Some(crate::outside::Ask::Delete { client, path: sql.to_string() });
+            let by = self.outside.answers(secret, &material).ok()?;
+            return Some(crate::outside::Ask::Delete { by, path: sql.to_string() });
         }
         // A database that is down, and a write of a person forgotten before it was sent, are answered here.
         let forgotten = job.args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Forgotten)));
@@ -382,10 +383,8 @@ impl World {
             return None;
         }
         Some(crate::outside::Ask::Write {
-            pools: self.outside.pools.clone(),
+            way: self.outside.way(material),
             secret: secret.clone(),
-            address: material,
-            data_dir: self.outside.data_dir.clone(),
             sql: sql.to_string(),
             params: job.args.clone(),
             key: job.key.clone(),
@@ -394,7 +393,8 @@ impl World {
     }
 
     // What a write of a file of SQLite came to, made here: none when another writer holds the file, when it does not end
-    // in a moment, or when the last one did not.
+    // in a moment, or when the last one did not; and none in a test, where what happens before it ends is a simulation's
+    // to choose.
     fn write_at_once(
         &mut self,
         job: &Crossing,
@@ -403,7 +403,7 @@ impl World {
         address: &str,
         sql: &str,
     ) -> Option<Result<Written, Fault>> {
-        if !self.outside.pools.quick(db) {
+        if !self.outside.pools.quick(db) || self.outside.is_of_a_test() {
             return None;
         }
         let mut databases = self.outside.databases();

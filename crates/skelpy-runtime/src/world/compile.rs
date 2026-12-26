@@ -543,9 +543,9 @@ impl Compiled {
                     Sk::Database { name: name.clone(), sql: sql.clone().unwrap_or_default() }
                 }
                 StmtKind::Answers(answers) => Sk::Answers {
-                    system: answers.system.clone(),
-                    method: answers.method.clone(),
-                    args: answers.args.iter().map(|arg| arg.as_ref().map(|arg| self.ex(arg, scope))).collect(),
+                    system: answers.asked.system.clone(),
+                    method: answers.asked.method.clone(),
+                    args: answers.asked.args.iter().map(|arg| arg.as_ref().map(|arg| self.ex(arg, scope))).collect(),
                     reply: match &answers.reply {
                         Reply::Value(value) => Replied::Value(self.ex(value, scope)),
                         Reply::Status(status) => Replied::Status(u16::try_from(*status).unwrap_or(500)),

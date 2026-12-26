@@ -1,0 +1,51 @@
+// A shop of games takes the money at a bank that does each payment once, by the key it comes with.
+secret bank = http("https://bank.example.com", env("BANK_KEY")) keeps nothing once by "Idempotency-Key"
+
+record Game {
+  id: Id
+  copies: Int
+}
+
+shared games: List[Game] = []
+
+effect stock(copies: Int) -> Id locks games {
+  allow caller == operator
+  let id = Id.new()
+  games <- games + [Game { id: id, copies: copies }]
+  id
+}
+
+effect show(id: Id) {
+  allow caller == operator
+  after 0.ms display(id) key id else nothing
+}
+
+// One copy goes in the window of the shop, when there is one.
+effect display(id: Id) locks games {
+  allow caller == clock
+  if games[id] is some(game) and game.copies > 0 { games[id].copies <- game.copies - 1 }
+}
+
+effect buy(bank: secret, id: Id) locks games {
+  allow anyone
+  let some(game) = games[id] else { reject "no such game" }
+  if game.copies < 1 { reject "sold out" }
+  if bank.post("/charges", 40) != "taken" { reject "the card was not taken" }
+  games[id].copies <- game.copies - 1
+}
+
+test "a game is paid once" {
+  bank.post("/charges", 40) -> "taken"
+  let chess = stock(2) as operator
+  buy(chess) as anna
+  expect games[chess].copies == 1
+  expect history.of(bank.post("/charges", _)) == 1
+}
+
+test "one is sold and one is shown" {
+  bank.post("/charges", 40) -> "taken"
+  let chess = stock(2) as operator
+  show(chess) as operator
+  buy(chess) as anna
+  expect games[chess].copies == 0
+}

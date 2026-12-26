@@ -43,6 +43,14 @@ impl Outcome {
     pub fn ok(&self) -> bool {
         matches!(self, Outcome::Done(_))
     }
+
+    /// What it gave back: none when it did not commit.
+    pub(crate) fn gave(self) -> Value {
+        match self {
+            Outcome::Done(gave) => gave,
+            _ => Value::None,
+        }
+    }
 }
 
 /// A write of a call, planned: the name, what it was, and what it will be, sealed.
@@ -85,12 +93,31 @@ impl Asked {
     }
 }
 
+/// The call of a line of a test, as who made it sends it again: with the key of the gate it came through, if any.
+pub(crate) struct SentByLine {
+    call: Waiter,
+    gate_key: String,
+}
+
+impl SentByLine {
+    pub(crate) fn effect(&self) -> &str {
+        &self.call.effect
+    }
+}
+
 /// What is left of a call that ended to who made it: what it still holds of its queue, when a window made it, which is
 /// given back to `unlock` once its answer is sent; and what it tells a window that is on another node.
 #[derive(Debug, Default)]
 pub struct Kept {
     needs: Vec<Need>,
     pub(crate) told: Vec<Tell>,
+}
+
+impl Kept {
+    /// Whether it holds something of the queue.
+    pub(crate) fn holds(&self) -> bool {
+        !self.needs.is_empty()
+    }
 }
 
 /// A call that waits behind another, run when the queue lets it.
@@ -598,6 +625,80 @@ impl World {
         asked.into_iter().collect()
     }
 
+    /// The call of a line of a test, or, with its key, of a gate's message, which is taken once: answered at once, or, in
+    /// a simulation, made as a window or the message's sender makes it, which waits for what it asks of other systems,
+    /// and a window's holds its queue until it is answered.
+    pub(crate) fn call_of_line(
+        &mut self,
+        effect: &str,
+        as_: &str,
+        args: Vec<Value>,
+        caller: Option<Value>,
+        gate_key: Option<&str>,
+    ) -> Result<Outcome, Thrown> {
+        let of_gate = gate_key.is_some();
+        let asked = self.test.line.map_or_else(Asked::default, |line| Asked {
+            id: (!of_gate).then(|| line.to_string()),
+            keep: !of_gate,
+            waits: true,
+            replies: vec![line],
+            ..Asked::default()
+        });
+        let call = |world: &mut World| world.call_with(effect, as_, args, caller, asked);
+        let ended = match gate_key {
+            Some(key) => {
+                self.once_for_key(key, call).unwrap_or_else(|| Ok((Outcome::Done(Value::None), Kept::default())))
+            }
+            None => call(self),
+        };
+        let (outcome, kept) = ended?;
+        self.test.kept = kept;
+        Ok(outcome)
+    }
+
+    /// The call of a line of a test that waits here, as who made it sends it again: only those are answered by a number.
+    pub(crate) fn sent_by_line(&self) -> Option<SentByLine> {
+        let of_line = |call: &Waiter| !call.asked.replies.is_empty();
+        let suspended = self.suspended.values().find(|held| of_line(&held.call));
+        let found = suspended.map(|held| (&held.call, held.gate_key.as_str())).or_else(|| {
+            let queued = self.waiters.iter().find(|call| of_line(call))?;
+            Some((queued, queued.resumed.as_ref().map_or("", |resumed| resumed.gate_key.as_str())))
+        });
+        found.map(|(call, gate_key)| SentByLine { call: call.clone(), gate_key: gate_key.to_string() })
+    }
+
+    /// A call of a line sent again to a server that stopped before it answered it: it waits again, or has ended.
+    pub(crate) fn send_again(&mut self, sent: SentByLine) {
+        let SentByLine { call, gate_key } = sent;
+        let outer = std::mem::replace(&mut self.given_tenant, call.tenant);
+        self.made_by = if gate_key.is_empty() { Origin::Reply } else { Origin::Gate };
+        let outer_key = std::mem::replace(&mut self.turn.gate_key, gate_key);
+        let asked = Asked { keep: false, began: None, ..call.asked };
+        let (outcome, kept) = self.call_asked(&call.effect, &call.as_, call.args, call.caller, asked.clone());
+        self.turn.gate_key = outer_key;
+        self.made_by = Origin::Reply;
+        self.given_tenant = outer;
+        if !matches!(outcome, Outcome::Waiting) {
+            self.wake(call.as_, asked, outcome, kept.told);
+        }
+    }
+
+    /// The system a ticket was asked of, and what asked it: the effect of a call, or the message that writes.
+    pub(crate) fn asked_of(&self, ticket: u64) -> Option<(String, String)> {
+        if let Some((db, key)) = self.outside.writing.of(ticket) {
+            return Some((db.to_string(), format!("the write {key}")));
+        }
+        let held = self.suspended.get(&ticket)?;
+        // What a call asked is known by the system first.
+        let system = held.key.split('\0').next().unwrap_or_default();
+        Some((system.to_string(), held.call.effect.clone()))
+    }
+
+    /// Whether the effect of a message, or its write, waits for the answer of another system.
+    pub(crate) fn asks_for(&self, key: &str) -> bool {
+        self.calling.contains(key) || self.outside.writing.holds(key)
+    }
+
     /// The calls of windows that waited behind another and have run since, each to be answered.
     pub fn take_woken(&mut self) -> Vec<Woken> {
         std::mem::take(&mut self.woken)
@@ -648,7 +749,7 @@ impl World {
         self.call_with(effect, as_, args, caller_id, Asked::default()).map(|(outcome, _)| outcome)
     }
 
-    fn call_with(
+    pub(crate) fn call_with(
         &mut self,
         effect: &str,
         as_: &str,
@@ -941,7 +1042,8 @@ impl World {
 
     // Whether a test fills what an effect holds, so a call of it is refused as busy.
     fn forced(&self, needs: &[skelpy_core::check::program::QueueNeed]) -> bool {
-        !self.forced_full.is_empty() && needs.iter().any(|need| self.forced_full.contains(&need.name))
+        let full = &self.test.posed.full;
+        !full.is_empty() && needs.iter().any(|need| full.contains(&need.name))
     }
 
     // How long a call of an effect waits behind another, as it says.

@@ -579,6 +579,14 @@ impl Machine {
                 let method = &code.strs[asked.method as usize];
                 put!(self, at, dst, run.hooks.outside(system, method, args, asked.reads.as_deref(), asked.personal)?);
             }
+            Op::Asked { dst, at: asked, first, n } => {
+                let mut given = self.take_all(at, first, n).into_iter();
+                let asked = &code.asked[asked as usize];
+                let with: Vec<Option<Value>> =
+                    asked.said.iter().map(|said| if *said { given.next() } else { None }).collect();
+                let (system, method) = (&code.strs[asked.system as usize], &code.strs[asked.method as usize]);
+                put!(self, at, dst, Value::Int(run.hooks.times_asked(system, method, &with)?));
+            }
             Op::Verify { dst, secret, text } => {
                 let (secret, text) = (get!(self, code, at, secret), get!(self, code, at, text));
                 let Value::Text(text) = text else {

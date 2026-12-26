@@ -114,6 +114,7 @@ fn weight(op: &Op, code: &Code) -> u64 {
         | Op::Declassify { .. }
         | Op::Query { .. }
         | Op::Outside { .. }
+        | Op::Asked { .. }
         | Op::Verify { .. }
         | Op::Signed { .. }
         | Op::IdNew { .. }

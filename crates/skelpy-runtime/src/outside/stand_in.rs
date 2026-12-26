@@ -26,6 +26,15 @@ struct Said {
     reply: Reply,
 }
 
+// What one was asked, by a method, with these texts, in a test, and the key a post is done once by, empty when it has
+// none.
+struct Was {
+    system: String,
+    method: String,
+    with: Vec<String>,
+    known: String,
+}
+
 /// The stand-ins of a program's models and services. The nodes of a test on many share them, as servers do.
 #[derive(Default)]
 pub struct StandIns {
@@ -35,9 +44,39 @@ pub struct StandIns {
     said: Vec<Said>,
     // What the test says each secret of the environment holds.
     held: HashMap<String, String>,
+    // What each was asked, in a test, which reads it.
+    asked: Option<Vec<Was>>,
+}
+
+// Whether what a test says one is asked with is what it was.
+fn as_said(said: &[Option<String>], with: &[String]) -> bool {
+    said.iter().zip(with).all(|(said, sent)| said.as_ref().is_none_or(|said| said == sent))
 }
 
 impl StandIns {
+    /// They stand in a test from now on, which reads what each was asked.
+    pub(super) fn of_a_test(&mut self) {
+        self.asked = Some(Vec::new());
+    }
+
+    /// How many times one was asked so, whatever it answered. A post that came again with the key it is done once by is
+    /// one, and what did not reach it is none.
+    pub(crate) fn times(&self, system: &str, method: &str, with: &[Option<String>]) -> i64 {
+        let asked = self.asked.iter().flatten();
+        let times =
+            asked.filter(|was| was.system == system && was.method == method && as_said(with, &was.with)).count();
+        i64::try_from(times).unwrap_or(i64::MAX)
+    }
+
+    // It was asked this, and heard it.
+    fn heard(&mut self, system: &str, method: &str, with: &[String], known: &str) {
+        let Some(asked) = &mut self.asked else { return };
+        if known.is_empty() || !asked.iter().any(|was| was.system == system && was.known == known) {
+            let (system, method, known) = (system.to_string(), method.to_string(), known.to_string());
+            asked.push(Was { system, method, with: with.to_vec(), known });
+        }
+    }
+
     /// A secret of the environment holds this in the test.
     pub(crate) fn hold(&mut self, secret: &str, text: &str) {
         self.held.insert(secret.to_string(), text.to_string());
@@ -74,15 +113,16 @@ impl StandIns {
                 return Ok(String::new());
             }
         };
-        let holds = |said: &&Said| {
-            said.system == *name
-                && said.method == method
-                && said.with.iter().zip(&with).all(|(said, sent)| said.as_ref().is_none_or(|said| said == sent))
-        };
+        let holds = |said: &&Said| said.system == *name && said.method == method && as_said(&said.with, &with);
         let model = secret.source == Source::Model;
-        if let Some(said) = self.said.iter().rev().find(holds) {
+        let reply = self.said.iter().rev().find(holds).map(|said| said.reply.clone());
+        if !matches!(reply, Some(Reply::Nothing)) {
+            let known = if let Asked::Post(_, _, known) = asked { known } else { "" };
+            self.heard(name, method, &with, known);
+        }
+        if let Some(reply) = reply {
             let who = if model { "the model" } else { "the service" };
-            return match &said.reply {
+            return match &reply {
                 Reply::Text(text) => Ok(text.clone()),
                 Reply::Status(status) => Err(status_failed(*status, who).fault(asked)),
                 Reply::Nothing => Err(Fault::for_now(format!("{who} is not reached"))),

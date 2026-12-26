@@ -11,7 +11,7 @@ use crate::errors::suggest::did_you_mean;
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{Expr, ExprKind, FieldValue, ForAll, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
 use crate::syntax::parser::stmt_kind;
-use crate::syntax::show::{show_expr, show_type};
+use crate::syntax::show::{quoted, show_expr, show_type};
 use std::collections::{BTreeSet, HashMap};
 
 fn not_in_effect(kind: &str) -> Option<&'static str> {
@@ -43,6 +43,52 @@ fn not_in_test(kind: &str) -> Option<&'static str> {
         "forget" => "an effect forgets a person, `forget caller`; a test calls the effect",
         _ => return None,
     })
+}
+
+// The effect a line of a test calls, and who it says calls it, whether or not it names what the call gives.
+fn called<'a>(prog: &Program, stmt: &'a Stmt) -> Option<(&'a str, Option<&'a str>)> {
+    match &stmt.kind {
+        StmtKind::Call { name, as_, .. } => Some((name, as_.as_deref())),
+        StmtKind::Let { expr, .. } => match &expr.kind {
+            ExprKind::Call { name, as_, .. } if prog.effects.contains(name) => Some((name, as_.as_deref())),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+// A message of a gate, in a test, `gate stripe key "evt_1" { paid(...) }`, as the gate takes it: one call, once for its
+// key, of an effect the gate names, whose caller is the gate.
+fn message_of_a_gate(prog: &Program, at: &Span, name: &str, key: &str, body: &[Stmt]) -> Result<()> {
+    let Some((_, gate)) = prog.gates().find(|(_, gate)| gate.name == name) else {
+        return Err(CompileError {
+            help: did_you_mean(name, prog.gates().map(|(_, gate)| &*gate.name)),
+            ..CompileError::new(at.clone(), format!("{name} is not a gate of this program"))
+        });
+    };
+    let takes: Vec<String> = gate.calls.iter().map(|call| format!("{}(...)", call.name)).collect();
+    let mut calls = Vec::new();
+    each_stmt(body, &mut |stmt| calls.extend(called(prog, stmt).map(|call| (call, &stmt.span))));
+    let [((effect, as_), line)] = calls[..] else {
+        let made = if calls.is_empty() { "none".to_string() } else { calls.len().to_string() };
+        let wrong = format!("a message of {name} makes one call, and this one makes {made}");
+        let first = takes.first().map_or("", String::as_str);
+        let help = if calls.is_empty() {
+            format!("gate {name} key {} {{ {first} }}", quoted(key))
+        } else {
+            format!("a block for each call, with a key of its own: gate {name} key \"...\" {{ {first} }}")
+        };
+        return fail_help(at, wrong, help);
+    };
+    if !gate.calls.iter().any(|call| call.name == effect) {
+        let help = format!("gate {name} takes {}, and nothing else", takes.join(", "));
+        return fail_help(line, format!("a message of {name} does not call {effect}"), help);
+    }
+    if let Some(as_) = as_ {
+        let help = format!("{effect}(...), whose caller is {name}");
+        return fail_help(line, format!("a message of {name} calls as {name}, and not as {as_}"), help);
+    }
+    Ok(())
 }
 
 // A first mistake found while walking, kept until the walk ends.
@@ -155,15 +201,24 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
                                 format!("move it above line {line}"),
                             );
                         }
-                        let effect_call =
-                            |e: &Expr| matches!(&e.kind, ExprKind::Call { name, .. } if prog.effects.contains(name));
+                        if let StmtKind::GateCall { name, key, body } = &stmt.kind {
+                            message_of_a_gate(prog, &stmt.span, name, key, body)?;
+                        }
+                        if let StmtKind::QueueFull { name, .. } = &stmt.kind
+                            && !prog.shared.contains(name)
+                        {
+                            return Err(CompileError {
+                                help: did_you_mean(name, prog.shared.keys()),
+                                ..CompileError::new(
+                                    stmt.span.clone(),
+                                    format!("{name} is not shared state, and has no queue"),
+                                )
+                            });
+                        }
                         let acts = matches!(
                             stmt.kind,
-                            StmtKind::Call { .. }
-                                | StmtKind::GateCall { .. }
-                                | StmtKind::At { .. }
-                                | StmtKind::QueueFull { .. }
-                        ) || matches!(&stmt.kind, StmtKind::Let { expr, .. } if effect_call(expr));
+                            StmtKind::GateCall { .. } | StmtKind::At { .. } | StmtKind::QueueFull { .. }
+                        ) || called(prog, stmt).is_some();
                         if acted.is_none() && acts {
                             acted = Some(stmt.span.line);
                         }
