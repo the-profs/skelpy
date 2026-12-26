@@ -14,20 +14,36 @@ use super::types::TyKind;
 use super::walk::children;
 use super::whose::shown;
 use crate::errors::{Result, Span, fail_help};
-use crate::syntax::ast::{self, Expr, ExprKind, Lambda, Path, Step, Stmt, StmtKind};
+use crate::syntax::ast::{self, Expr, ExprKind, Path, Step, Stmt, StmtKind};
 use crate::syntax::show::{show_expr, show_type};
 use crate::value::tree::Tree;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 // What a value came from outside the program, and which part of it: a parameter, `lines`, and the path into it, or the
-// answer of another system, by the place that asked.
+// answer of another system, by the place that asked. And the part of the value that came from it, when that is no more
+// than one: the `1` of each tuple of `lines.enumerate()`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Origin {
     root: String,
     path: Vec<String>,
+    within: Vec<String>,
 }
 
 impl Origin {
+    // What is left of it where a part of the value is read; nothing when it is of another part of a tuple.
+    fn beside(&self, step: &str) -> Option<Origin> {
+        match self.within.split_first() {
+            None => Some(self.clone()),
+            Some((at, rest)) if at == step => Some(Origin { within: rest.to_vec(), ..self.clone() }),
+            Some((at, _)) if at != ITEM && step != ITEM => None,
+            Some(_) => Some(self.whole()),
+        }
+    }
+
+    fn of(root: String) -> Origin {
+        Origin { root, path: Vec::new(), within: Vec::new() }
+    }
+
     // Whether two hold something in common: one is the other, or a part of it.
     fn meets(&self, other: &Origin) -> bool {
         let shared = self.path.len().min(other.path.len());
@@ -40,7 +56,12 @@ impl Origin {
         if path.len() < PATH_LONG {
             path.push(step.to_string());
         }
-        Origin { root: self.root.clone(), path }
+        Origin { path, ..self.clone() }
+    }
+
+    // The same, as what a whole value came from.
+    fn whole(&self) -> Origin {
+        Origin { within: Vec::new(), ..self.clone() }
     }
 
     // As a mistake names it: `lines[...].name`.
@@ -95,6 +116,10 @@ impl Adds for Made {
         self.files |= other.files;
         *self != before
     }
+
+    fn decides(self) -> Made {
+        Made::of([self])
+    }
 }
 
 impl Made {
@@ -104,26 +129,25 @@ impl Made {
 
     // A value made from others: it came from all they came from.
     fn of(all: impl IntoIterator<Item = Made>) -> Made {
-        all.into_iter().fold(Made::default(), Made::decided)
+        all.into_iter().fold(Made::default(), |all, one| all.decided(&one))
     }
 
     // The same value, which another decided: which of several it is, or how many it holds.
-    fn decided(mut self, by: Made) -> Made {
-        self.plain.extend(by.itself);
-        self.plain.extend(by.plain);
-        self.filed.extend(by.filed);
+    fn decided(mut self, by: &Made) -> Made {
+        self.plain.extend(by.open());
+        self.filed.extend(by.filed.iter().map(Origin::whole));
         self.files |= by.files;
         self
     }
 
     // What it came from, and holds as no person's.
     fn open(&self) -> Origins {
-        self.itself.union(&self.plain).cloned().collect()
+        self.itself.union(&self.plain).map(Origin::whole).collect()
     }
 
     // All it came from, wherever it holds it.
     fn from(&self) -> Origins {
-        self.open().union(&self.filed).cloned().collect()
+        self.itself.iter().chain(&self.plain).chain(&self.filed).map(Origin::whole).collect()
     }
 
     // The same, and none of it as a person's.
@@ -138,7 +162,55 @@ impl Made {
     }
 
     fn part(&self, step: &str) -> Made {
-        Made { itself: self.itself.iter().map(|one| one.part(step)).collect(), ..self.clone() }
+        let mut out = Made { files: self.files, ..Made::default() };
+        for one in &self.itself {
+            let is_there = one.within.first().is_none_or(|at| at == step);
+            let of = if one.within.is_empty() { Some(one.part(step)) } else { one.beside(step) };
+            if is_there { &mut out.itself } else { &mut out.plain }.extend(of);
+        }
+        out.plain.extend(self.plain.iter().filter_map(|one| one.beside(step)));
+        out.filed.extend(self.filed.iter().filter_map(|one| one.beside(step)));
+        out
+    }
+
+    // A value that holds this one at a part of it, and nothing else.
+    fn within(&self, step: &str) -> Made {
+        let mut out = Made { files: self.files, ..Made::default() };
+        let there = |one: &Origin| {
+            let within = std::iter::once(step.to_string()).chain(one.within.iter().cloned()).collect();
+            Origin { within, ..one.clone() }
+        };
+        for one in &self.itself {
+            // As far in as this, it came from the whole.
+            let deep = one.within.len() >= PATH_LONG;
+            if deep {
+                out.plain.insert(one.whole())
+            } else {
+                out.itself.insert(there(one))
+            };
+        }
+        let put = |one: &Origin| if one.within.len() >= PATH_LONG { one.whole() } else { there(one) };
+        out.plain.extend(self.plain.iter().map(put));
+        out.filed.extend(self.filed.iter().map(put));
+        out
+    }
+
+    // A tuple of these.
+    fn tuple(all: impl IntoIterator<Item = Made>) -> Made {
+        let mut out = Made::default();
+        for (at, one) in all.into_iter().enumerate() {
+            out.add(&one.within(&at.to_string()));
+        }
+        out
+    }
+
+    // What decided which value it is, and nothing of the value.
+    fn deciding(&self) -> Made {
+        Made {
+            itself: Origins::new(),
+            plain: self.plain.iter().filter(|one| one.within.is_empty()).cloned().collect(),
+            ..Made::default()
+        }
     }
 
     // The same, from parts no further in than `long`, which is made less until they are few.
@@ -541,7 +613,7 @@ impl<'a> Sent<'a> {
     fn of(&mut self, e: &Expr, names: &Names) -> Made {
         if waits_on(self.prog, e).is_some() {
             let root = show_expr(e).split('(').next().unwrap_or_default().to_string();
-            return Made::origin(Origin { root: format!("the answer of {root}#{}", e.id), path: Vec::new() });
+            return Made::origin(Origin::of(format!("the answer of {root}#{}", e.id)));
         }
         match &e.kind {
             ExprKind::Name(n) => names.get(n).cloned().unwrap_or_default(),
@@ -558,6 +630,14 @@ impl<'a> Sent<'a> {
                 let made = self.made(a, names).part(name);
                 // What is read of a person's field is out of it.
                 if personal_of(self.prog, rec.as_deref(), name) == Some(true) { made.bare() } else { made }
+            }
+            ExprKind::Tuple(items) => Made::tuple(items.iter().map(|item| self.made(item, names)).collect::<Vec<_>>()),
+            ExprKind::List(items) => {
+                let mut out = Made::default();
+                for item in items {
+                    out.add(&self.made(item, names).within(ITEM));
+                }
+                out
             }
             ExprKind::Index { a, i } => {
                 let (of, at) = (self.made(a, names).part(ITEM), self.made(i, names));
@@ -591,7 +671,7 @@ impl<'a> Sent<'a> {
                 let (cond, inner) = self.asked(cond, names);
                 let mut one = self.made(then, &inner);
                 one.add(&self.made(els, names));
-                one.decided(cond)
+                one.decided(&cond)
             }
             ExprKind::Is { .. } => self.asked(e, names).0,
             ExprKind::Binop { op, .. } if op == "and" => self.asked(e, names).0,
@@ -612,7 +692,7 @@ impl<'a> Sent<'a> {
             }
             ExprKind::Lambda(it) => {
                 let mut inner = names.clone();
-                let given = |at: usize| Origin { root: format!("{GIVEN}{}#{at}", e.id), path: Vec::new() };
+                let given = |at: usize| Origin::of(format!("{GIVEN}{}#{at}", e.id));
                 for (at, param) in it.params.iter().enumerate() {
                     inner.put(param.name.clone(), Made::origin(given(at)));
                 }
@@ -643,21 +723,37 @@ impl<'a> Sent<'a> {
                 if made.len() == 1 { made.remove(0) } else { Made::of(made) }
             }
             _ => {
-                if let Some(asked) = each::asked(e)
-                    && let Some(it) = asked.by.and_then(written)
-                {
-                    return self.of_each(&asked, it, names);
+                if let Some(asked) = each::asked(e).filter(|asked| asked.by.is_none_or(|by| written(by).is_some())) {
+                    return self.of_each(&asked, names);
                 }
-                Made::of(children(e).into_iter().map(|child| self.made(child, names)).collect::<Vec<_>>())
+                let all: Vec<Made> = children(e).into_iter().map(|child| self.made(child, names)).collect();
+                match (&e.kind, all.as_slice()) {
+                    (ExprKind::Method { name, .. }, [of, given @ ..]) => of_library(name, of, given),
+                    _ => Made::of(all),
+                }
             }
         }
     }
 
-    // What a method makes of the values of a list with the function written in it.
-    fn of_each(&mut self, asked: &Asked, it: &Lambda, names: &Names) -> Made {
+    // What a method makes of the values of a list, with the function written in it if it is given one.
+    fn of_each(&mut self, asked: &Asked, names: &Names) -> Made {
         let of = self.made(asked.list, names);
+        let Some(it) = asked.by.and_then(written) else {
+            let given = asked.given.map(|given| self.made(given, names)).unwrap_or_default();
+            return match asked.what {
+                // The place of each is of no value, and of what decided which there are.
+                Each::Enumerate => Made::tuple([of.deciding(), of.part(ITEM)]).within(ITEM),
+                Each::Zip => {
+                    let both = [of.part(ITEM).decided(&given.deciding()), given.part(ITEM).decided(&of.deciding())];
+                    Made::tuple(both).within(ITEM)
+                }
+                Each::Min | Each::Max => of.part(ITEM),
+                what if what.keeps() => of.decided(&given),
+                _ => Made::of([of, given]),
+            };
+        };
         let mut inner = names.clone();
-        if let (Each::Fold, Some(start), [acc, item]) = (asked.what, asked.start, it.params.as_slice()) {
+        if let (Each::Fold, Some(start), [acc, item]) = (asked.what, asked.given, it.params.as_slice()) {
             let mut carried = self.made(start, names);
             inner.put(item.name.clone(), of.part(ITEM));
             let place = acc.name.as_ptr().addr();
@@ -677,11 +773,45 @@ impl<'a> Sent<'a> {
         }
         let made = self.gives(&it.body, &inner);
         match asked.what {
-            Each::Filter => of.decided(made),
-            Each::Find | Each::MinBy | Each::MaxBy => of.part(ITEM).decided(made),
-            // A map holds what its function makes of each value, and a sum, a count, and a mean are made of that.
+            Each::Find | Each::Min | Each::Max => of.part(ITEM).decided(&made),
+            what if what.keeps() => of.decided(&made),
+            Each::Partition => {
+                let one = of.decided(&made);
+                Made::tuple([one.clone(), one])
+            }
+            // A list of some of the values, under what its function gives of each.
+            Each::Group => of.part(ITEM).within(ITEM).within(ITEM).decided(&made),
+            // A `Result` of a list holds what the list does.
+            Each::Map | Each::FilterMap | Each::TryMap | Each::MapValues => made.within(ITEM),
+            // Of what is in the lists that its function gives.
+            Each::FlatMap => made,
+            // A sum, a count, and a mean are made of what the function gives.
             _ => Made::of([made]),
         }
+    }
+}
+
+// What a method of the library that takes no function gives of a value and of what it is given.
+fn of_library(name: &str, of: &Made, given: &[Made]) -> Made {
+    match (name, given) {
+        ("first" | "last", []) => of.part(ITEM),
+        ("reverse" | "values", []) => of.clone(),
+        ("slice", _) => given.iter().fold(of.clone(), Made::decided),
+        ("chunks" | "windows", _) => given.iter().fold(of.part(ITEM).within(ITEM).within(ITEM), Made::decided),
+        ("entries", []) => Made::tuple([Made::of([of.clone()]), of.part(ITEM)]).within(ITEM),
+        // What a list has at a place, or a map under a key.
+        ("with", [at, item]) => {
+            let mut out = of.clone().decided(at);
+            out.add(&item.within(ITEM));
+            out
+        }
+        // What an `Option` holds, or a value instead.
+        ("default", [other]) => {
+            let mut out = of.clone();
+            out.add(other);
+            out
+        }
+        _ => Made::of(std::iter::once(of).chain(given).cloned()),
     }
 }
 
@@ -743,7 +873,7 @@ impl<'e> Reads<'e> for Lines<'_, '_, '_> {
 }
 
 fn parts(from: &Origins, long: usize) -> Origins {
-    let part = |one: &Origin| Origin { root: one.root.clone(), path: one.path[..one.path.len().min(long)].to_vec() };
+    let part = |one: &Origin| Origin { path: one.path[..one.path.len().min(long)].to_vec(), ..one.clone() };
     from.iter().map(part).collect()
 }
 
@@ -752,7 +882,7 @@ fn of_few(from: &Origins) -> Origins {
 }
 
 fn param_of(param: &ast::Param) -> Made {
-    Made::origin(Origin { root: param.name.clone(), path: Vec::new() })
+    Made::origin(Origin::of(param.name.clone()))
 }
 
 fn params_of<'p>(params: impl IntoIterator<Item = &'p ast::Param>) -> Names {
@@ -766,7 +896,10 @@ fn params_of<'p>(params: impl IntoIterator<Item = &'p ast::Param>) -> Names {
 fn here(from: &Origins, given: &Given) -> Origins {
     from.iter()
         .flat_map(|one| match given.get(&one.root) {
-            Some(made) => made.at(&one.path).from(),
+            Some(made) => {
+                let there = |from: Origin| Origin { within: one.within.clone(), ..from };
+                made.at(&one.path).from().into_iter().map(there).collect()
+            }
             None => BTreeSet::from([one.clone()]),
         })
         .collect()
@@ -774,10 +907,14 @@ fn here(from: &Origins, given: &Given) -> Origins {
 
 fn given_to(made: &Made, given: &Given) -> Made {
     // What a value it was given already held in a person's field it holds there still.
-    let there = |one: &Origin| given.get(&one.root).map_or_else(|| Made::origin(one.clone()), |of| of.at(&one.path));
+    let there = |one: &Origin| given.get(&one.root).map_or_else(|| Made::origin(one.whole()), |of| of.at(&one.path));
+    let put = |made: Made, one: &Origin| one.within.iter().rev().fold(made, |made, step| made.within(step));
     let mut out = Made { filed: here(&made.filed, given), files: made.files, ..Made::default() };
     for one in &made.itself {
-        out.add(&there(one));
+        out.add(&put(there(one), one));
     }
-    made.plain.iter().fold(out, |out, one| out.decided(there(one)))
+    for one in &made.plain {
+        out.add(&put(Made::of([there(one)]), one));
+    }
+    out
 }

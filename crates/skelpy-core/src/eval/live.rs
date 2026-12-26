@@ -75,7 +75,9 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::OfKind { dst, src, .. }
         | Op::Place { dst, src, .. }
         | Op::Short { dst, src }
+        | Op::InZone { dst, src, .. }
         | Op::Sum { dst, start: src }
+        | Op::Valued { dst, map: src }
         | Op::FieldTotal { dst, list: src, .. }
         | Op::FieldsOf { dst, list: src, .. } => Does::of([Some(src), None]).to(*dst),
         Op::Bin { dst, a, b, .. }
@@ -93,6 +95,7 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::Phrase { dst, .. }
         | Op::IdNew { dst }
         | Op::Gathered { dst }
+        | Op::Settled { dst, .. }
         | Op::Count { dst }
         | Op::Mean { dst } => none().to(*dst),
         Op::Related { dst, first, .. } => none().all(*first, 3).to(*dst),
@@ -116,11 +119,14 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         Op::ListOf { src, .. }
         | Op::SecretOr { src, .. }
         | Op::Walk { src, .. }
+        | Op::SkipRows { many: src }
         | Op::Keep(src)
         | Op::KeepValue(src) => Does::of([Some(src), None]),
+        Op::KeepBy { key, value } => Does::of([Some(key), Some(value)]),
         Op::Server(_) | Op::Leave { .. } | Op::Gather | Op::Totalled(_) => none(),
         // What it keeps, and what that goes by.
         Op::Best { kept, value, key, .. } => Does::of([Some(value), Some(key)]).all(*kept, 2).writing(*kept, 2),
+        Op::Kept { dst, kept } => none().all(*kept, 2).to(*dst),
         Op::Tally { total, src } | Op::AddTo { total, src } => {
             Does { counts: Some(*total), ..Does::of([Some(src), None]) }
         }
@@ -137,6 +143,7 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         Op::BindAt { dst, held, key, to } => Does::of([Some(held), Some(key)]).to(*dst).or(*to, On::Next),
         Op::FieldOr { dst, src, to, .. } => Does::of([Some(src), None]).to(*dst).or(*to, On::Jump),
         Op::IfMessage { other, .. } => none().or(*other, On::Both),
+        Op::Along { to, .. } => none().or(*to, On::Both),
         Op::Next { top, .. } => none().or(*top, On::Both),
         Op::UpTo { item, to, top, .. } => Does { counts: Some(*item), ..Does::of([Some(to), None]) }.or(*top, On::Both),
         Op::Jump(to) | Op::Loop { top: to, .. } => none().or(*to, On::Both).ends(),

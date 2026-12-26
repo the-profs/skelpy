@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":11,\"reason\":\"max takes two numbers of one kind, two amounts of one currency, two times of one kind, or two Texts, found Money[eur] and Money[usd]\",\"kind\":\"wrong-kind\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":11,\"reason\":\"max takes two values of one kind that is put in order, a number, an amount, a time, a Text, a Bool, or a tuple of these, found Money[eur] and Money[usd]\",\"kind\":\"wrong-kind\"}]}\n"

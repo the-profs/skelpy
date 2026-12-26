@@ -463,10 +463,10 @@ const ROW: &str = "|row|";
 // shows them all (`screen::check_total`). What it reads elsewhere, through a pure or in a row it finds, is held to the same:
 // nothing that is a person's but the caller's own, nor what the view shows only to some.
 fn check_total(prog: &Program, total: &Total) -> Result<()> {
-    let Some(Totalled { what, parts, .. }) = total_of(&total.expr) else { return Ok(()) };
+    let Some(Totalled { name, parts, .. }) = total_of(&total.expr) else { return Ok(()) };
     let Some(flow) = prog.flow(&total.flow) else { return Ok(()) };
     let Some(view) = prog.view(&flow.view) else { return Ok(()) };
-    let what = format!("{} of {}", what.name(), total.flow);
+    let what = format!("{name} of {}", total.flow);
     let mut known = Known::new(prog);
     known.param(ROW);
     for field in view.fields.iter().filter(|field| reaches_each_window(prog, flow, view, &field.name)) {

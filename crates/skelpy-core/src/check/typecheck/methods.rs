@@ -9,12 +9,13 @@ use super::super::given::Given;
 use super::super::library::{Asked, Method, Takes, asked, kinds_with, library};
 use super::uses::Placed;
 use super::{
-    Checker, Scope, any_kind, asked_name, asked_of, boolean, id, int, is_literal, number, rec, refine, text, unnumbered,
+    Checker, Scope, any_kind, asked_name, asked_of, boolean, compared, id, int, is_literal, number, rec, refine, text,
+    unnumbered,
 };
 use crate::check::types::{Ask, Ty, TyKind, fits, join, show};
 use crate::errors::suggest::{Slip, slip};
 use crate::errors::{Replace, Span, foreign};
-use crate::syntax::ast::{Expr, ExprKind, Lambda, Source};
+use crate::syntax::ast::{Expr, ExprKind, KindParam, Lambda, Source};
 use crate::syntax::show::show_expr;
 use crate::value::Currency;
 use crate::value::Value;
@@ -147,6 +148,11 @@ impl<'a> Checker<'a> {
         {
             return self.fold(start, (each, it), &known.put(&Ty::taken(&kinds[0]), &Ty::any()), scope);
         }
+        if let ("sort_by" | "min_by" | "max_by", [by], Some((recv, _))) = (name.as_str(), args, recv)
+            && self.compares_two(recv, name, by)
+        {
+            return known.put(gives, &Ty::any());
+        }
         let places = args.iter().zip(takes).filter_map(|(arg, takes)| Some((arg, takes.kind()?)));
         let places: Vec<Placed> = places.collect();
         let found = self.find(kinds, &places, None, Some(known), scope);
@@ -176,8 +182,15 @@ impl<'a> Checker<'a> {
                 self.mean(args.first().map_or(&e.span, given_at), made.inner().expect("an Option of what is added"));
                 made
             }
+            // Each value is compared whole with one, as `==` compares two.
+            "has" | "index_of" if matches!(of.kind, TyKind::List(_)) => {
+                let item = given.put(&Ty::taken(&kinds[0]), &Ty::any());
+                self.compared_whole(&item, &e.span);
+                made.with_marks([&compared(self.prog, &item)])
+            }
             _ => {
-                self.held_to(name, kinds, &given.args(), &e.span);
+                let by = recv.and_then(|(recv, t)| self.by_a_part(recv, name, kinds, t));
+                self.held_to(name, kinds, &given.args(), &e.span, by.as_deref());
                 // A value made of others says what its keys are.
                 if let TyKind::Set(of) | TyKind::Map(of, _) = &made.kind
                     && recv.is_none_or(|(_, t)| t.holds().first().is_some_and(|key| key.is_any()))
@@ -198,9 +211,40 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // What is asked of the values of a list by what a function gives of each, where the values themselves are not of what
+    // the method takes: `sort_by` for `sort`, with a field that is.
+    fn by_a_part(&mut self, recv: &Expr, name: &str, kinds: &[KindParam], t: &Ty) -> Option<String> {
+        let by = format!("{name}_by");
+        let (TyKind::List(item), false) = (&t.kind, kinds_with(&by).is_empty()) else { return None };
+        let ask = &kinds.first()?.asks.first()?.name;
+        self.lack(item, ask)?;
+        let mut part = "...".to_string();
+        if let TyKind::Rec(of) = &item.kind {
+            let fields = self.fields_of(&of.name);
+            let fits = |field: &String| self.field_type(of, field).is_some_and(|t| self.lack(&t, ask).is_none());
+            part = fields.into_iter().find(fits).map_or(part, |field| format!("x.{field}"));
+        }
+        Some(format!("{}.{by}(|x| {part}) goes by what its function gives of each", asked_of(recv)))
+    }
+
+    // Whether a function says how two values compare, as another language puts them in order, where one that says what each
+    // goes by is asked for.
+    fn compares_two(&mut self, recv: &Expr, by: &str, function: &Expr) -> bool {
+        let Some([one, _]) = written(function).map(|it| it.params.as_slice()) else { return false };
+        let help = format!("{}.{by}(|{one}| {one}), or what of {one} it goes by", asked_of(recv), one = one.name);
+        let message = format!("{by} goes by what its function gives of one value, and this one is given two");
+        self.err(&function.span, message, Some(help));
+        true
+    }
+
     // A method given more or fewer values than it takes.
     fn not_so_many(&mut self, e: &Expr, recv: Option<&Expr>, method: &Method, args: &[Expr], known: &Given) {
         let name = &method.name;
+        if let ("sort" | "min" | "max", [by], Some(recv)) = (name.as_str(), args, recv)
+            && self.compares_two(recv, &format!("{name}_by"), by)
+        {
+            return;
+        }
         // One that takes no function, for one that does, and the other way round.
         let meant = match (name.as_str(), args) {
             ("count", []) => Some(("length", "count says which it counts, and length how many there are")),
@@ -209,6 +253,27 @@ impl<'a> Checker<'a> {
             }
             ("first", [by]) if written(by).is_some() => {
                 Some(("find", "first gives the first of all, and find the first that its function says yes of"))
+            }
+            ("sort", [by]) if written(by).is_some() => {
+                Some(("sort_by", "sort puts values in their own order, and sort_by in that of what its function gives"))
+            }
+            ("min", [by]) if written(by).is_some() => {
+                Some(("min_by", "min gives the least value, and min_by the one its function gives the least of"))
+            }
+            ("max", [by]) if written(by).is_some() => {
+                Some(("max_by", "max gives the greatest value, and max_by the one its function gives the most of"))
+            }
+            ("unique", [by]) if written(by).is_some() => Some((
+                "unique_by",
+                "unique keeps one of each value, and unique_by one of those its function gives the same of",
+            )),
+            ("sort_by", []) => {
+                Some(("sort", "sort_by goes by what its function gives, and sort by the values themselves"))
+            }
+            ("min_by", []) => Some(("min", "min_by goes by what its function gives, and min by the values themselves")),
+            ("max_by", []) => Some(("max", "max_by goes by what its function gives, and max by the values themselves")),
+            ("unique_by", []) => {
+                Some(("unique", "unique_by goes by what its function gives, and unique by the values themselves"))
             }
             _ => None,
         };
@@ -484,7 +549,12 @@ impl<'a> Checker<'a> {
         }
         if name == "contains" {
             if !t.is_any() {
-                self.err(&recv.span, format!("contains is asked of a Text, found {}", show(&t)), None);
+                let has = matches!(t.kind, TyKind::List(_) | TyKind::Set(_) | TyKind::Map(..));
+                let help = has.then(|| {
+                    let given: Vec<String> = args.iter().map(show_expr).collect();
+                    format!("{}.has({})", asked_of(recv), given.join(", "))
+                });
+                self.err(&recv.span, format!("contains is asked of a Text, found {}", show(&t)), help);
             }
             return boolean();
         }
@@ -527,15 +597,18 @@ impl<'a> Checker<'a> {
             let help = if let TyKind::Taken(kind) = &t.kind { Some(any_kind(kind)) } else { ours.map(str::to_string) };
             self.err(&e.span, format!("{shown} has no methods"), self.not_had(&t, name, &e.span).or(help));
         } else if near.replace.is_empty() {
-            let mut has = format!("the methods of {shown} are {}", names.join(", "));
+            let mut help: Vec<String> = ours.map(str::to_string).into_iter().collect();
             if !others.is_empty() {
-                has = format!("{name} is a method of {}; {has}", others.join(", "));
+                help.push(format!("{name} is a method of {}", others.join(", ")));
+            }
+            // What is written here for it is all there is to know.
+            if ours.is_none() {
+                help.push(format!("the methods of {shown} are {}", names.join(", ")));
             }
             if let TyKind::Taken(kind) = &t.kind {
-                has = format!("{has}; {}", any_kind(kind));
+                help.push(any_kind(kind));
             }
-            let help = ours.map_or_else(|| has.clone(), |ours| format!("{ours}; {has}"));
-            let help = self.not_had(&t, name, &e.span).unwrap_or(help);
+            let help = self.not_had(&t, name, &e.span).unwrap_or_else(|| help.join("; "));
             self.err(&e.span, format!("{shown} has no method {name}"), Some(help));
         } else {
             self.err_edit(&e.span, format!("{shown} has no method {name}"), near.help, near.replace);

@@ -8,7 +8,7 @@ stderr = "error: declassify reads who, which the call brings, and could single o
 [[step]]
 run = ["check", "an_id.sky"]
 exit = 1
-stderr = "error: declassify tests p.id, an Id, which singles one person out of the total\n --> an_id.sky:8:61\n  |\n8 | pure is_boss(p: Person) -> Bool { if boss is some(b) { p.id == b } else { false } }\n  |                                                             ^\n  = help: tell the rows apart by what many of them share, such as where c.city == home\n  = see: skelpy explain personal-leak\n"
+stderr = "error: declassify tests p.id, an Id, which singles one person out of the total\n --> an_id.sky:8:61\n  |\n8 | pure is_boss(p: Person) -> Bool { if boss is some(b) { p.id == b } else { false } }\n  |                                                             ^\n  = help: tell the rows apart by what many of them share, such as |c| c.city == home\n  = see: skelpy explain personal-leak\n"
 
 [[step]]
 run = ["check", "fine.sky"]

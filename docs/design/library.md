@@ -1,6 +1,6 @@
 # The library
 
-Status: built in part, on main and not released yet, step D6 of the [foundation roadmap](../foundation-roadmap.md): [what is asked of a list](#what-is-asked-of-a-list). Text and regular expressions, more of lists and of numbers, days that give an `Option`, JSON, hashes, and signatures follow, in that order. The [reference](../reference.md#the-library) lists every method.
+Status: built in part, on main and not released yet, step D6 of the [foundation roadmap](../foundation-roadmap.md): [what is asked of a list](#what-is-asked-of-a-list) and [of a number](#numbers). Text and regular expressions, days that give an `Option`, JSON, hashes, and signatures follow, in that order. The [reference](../reference.md#the-library) lists every method.
 
 The library is what the language's own kinds can do. It is closed, as the kinds are: a method that is not in it does not compile, a program adds pures and interfaces of its own beside it, and a package can change what neither means. It does no I/O and reads no clock, so what it gives follows from what it is given, on a server, in a window, and on a replay of the log.
 
@@ -21,16 +21,35 @@ There were three ways. `filter`, `find`, `any`, and `all` were methods that took
 - **A sum of none is the zero of its kind.** The kind of what is added is known before the program runs, so an empty list of amounts sums to `0 eur` with nothing said of where it starts, and a `Text` or a record is not summed. A `fold` says where it starts, since it makes a value of any kind.
 - **What may tie is said.** `min_by` gives the first of those that have the least, `max_by` the last of those that have the most, as a sort would leave them at its two ends.
 
+### Which there are
+
+A method is there when programs of every kind write it, or when what they would write in its place is slower or easy to get wrong. So a list is put in order, in groups, in parts, and beside another; and what two of them say one after another has no name of its own: `flatten` is `flat_map(|x| x)`, how many of each there are is `group_by(f).map_values(|all| all.length())`, and an item goes in or out at a place by the two parts around it.
+
+- **What is outside a list is not there.** `take`, `skip`, and `slice` give what there is of what they are asked for, and a count below zero is none: a page past the last is empty, and `xs.take(3)` asks nothing before it. `xs[i]` says that an item may be missing. Two things cannot mean anything, and stop: a part of no items, `chunks(0)`, and `with` at a place the list does not have, which would lose what it was given.
+- **An order is one thing.** What `<` compares is what `sort`, `min`, and `max` put in order: numbers, amounts, times, texts, `false` before `true`, and tuples, by what they hold first. So a sort by two things is a sort by a tuple, `(card.suit, card.rank)`, from the greatest is by a negated number or `reverse()`, and there is no function that compares two items, which can contradict itself. A sort leaves what ties in its order. An enum has no order that a reader would know, so a pure says it, and a text is ordered by its characters, the same on every machine.
+- **`has` is of a list, a map, and a set alike,** and `contains` is of a text, whose part it looks for.
+- **A group is a value of a map.** `group_by` gives a `Map` from what each group shares to its items, so what is made of the groups is what is made of any map, and they come in the order of what they share, the same each time.
+- **The first mistake ends a `try_map`.** Each line of a file read into a `Result` gives the list of them all, or why the first that is wrong is.
+- **What was forgotten stands in no order.** It comes last in a sort, is in no group, and is equal to nothing, as everywhere.
+
 ### One walk
 
-A chain is one loop. The compiler reads `filter`, `map`, and what ends the chain together, and writes the functions given there in the loop, so a chain makes no list on its way and costs what the loop that a person would write costs. Each item goes through every function before the next item does.
+A chain is one loop. The compiler reads the methods of a chain together, and writes the functions given there in the loop, so a chain makes no list on its way and costs what the loop that a person would write costs. Each item goes through every function before the next item does.
 
-- **It ends when the answer is known.** `find`, `any`, `all`, and `first()` leave the rest of the list. A program written step by step would have worked all of it out, so no result can depend on the order: a pure changes nothing, and what a function gives follows from its item. The two things that can tell are a mistake of arithmetic at an item the walk does not reach, which does not happen, and the steps, which are fewer.
+- **It ends when the answer is known.** `take`, `take_while`, `find`, `any`, `all`, `try_map`, and `first()` leave the rest of the list, so `(0..n).map(f).take(3)` calls `f` three times and makes no list of `n` numbers. A program written step by step would have worked all of it out, so no result can depend on the order: a pure changes nothing, and what a function gives follows from its item. The two things that can tell are a mistake of arithmetic at an item the walk does not reach, which does not happen, and the steps, which are fewer.
 - **A `for` over a chain is that loop too:** its lines run at each item as it comes, unless a function of the chain reads a `var` that the lines change. There the list is worked out first, since `for x in xs.filter(|x| x > most) { most = x }` says what is kept by the `most` before the loop.
+- **What a function gives in parts stays in parts.** The tuple of `enumerate`, of `zip`, and of `map(|x| (x.name, x.size))` is not made when the next function names what it holds, nor is the `Option` that `filter_map(|x| if x > 0 { some(x) } else { none })` gives. A `zip` goes over both lists at once.
+- **What needs every item is made at the end.** `sort_by`, `unique`, `group_by`, and `partition` keep each item with what the function gave of it, once, and put them in order when the walk is over.
 - **An index is still found.** `lines.filter(|line| line.order == id)` over the state reads the rows of that order alone where the program keeps an index of the field, and the rows are not gone over; a total on a screen is brought on by the rows a commit changed.
 
 ### Whose a value is
 
-What holds of a pure holds of these, since they are such calls: what a function gives of a person's value is that person's, `people.map(|one| one.name)` a list of values of many people; and how many a `filter` keeps says something of whoever its function asks about, so a `count` by a personal field is personal. The first row of a list chosen by a person's field, `min_by(|one| one.age)`, tells of the field as much as the field does, and a row so chosen is refused where the field would be.
+What holds of a pure holds of these, since they are such calls: what a function gives of a person's value is that person's, `people.map(|one| one.name)` a list of values of many people; and how many a `filter` keeps says something of whoever its function asks about, so a `count` by a personal field is personal. The first row of a list chosen by a person's field, `min_by(|one| one.age)`, tells of the field as much as the field does, and a row so chosen is refused where the field would be. So do the order of a `sort_by`, the groups of a `group_by`, and which rows a `take_while` left, whatever is asked of the list after.
 
 `declassify` publishes a `sum`, a `count`, or a `mean` of enough people, and counts the rows that the chain before it kept, to say that they are enough.
+
+## Numbers
+
+- **What is left over has two answers, and each has its name.** `-1 % 7` is `-1`, as the processor gives it and as `/` rounds toward zero; `(-1).modulo(7)` is `6`, which a clock, a calendar, and a board whose edges meet need.
+- **`clamp` holds a number between two,** `level.clamp(0, 100)`, where `max(0, min(level, 100))` is written wrong as often as right. A least above the most is a mistake of the program, and stops it.
+- **`pow` is exact.** Of a whole number and of a `Decimal` it is to a whole power from 0, and gives every digit or stops as `*` does; a `Float` is raised to a `Float`.

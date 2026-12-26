@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":19,\"col\":10,\"reason\":\"Int has no method fold\",\"help\":\"xs.fold(0, |total, x| total + x); fold is a method of List; the methods of Int are abs, count_ones, leading_zeros, trailing_zeros, rotate_left, rotate_right, wrapping_add, wrapping_sub, wrapping_mul\",\"kind\":\"unknown-name\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":19,\"col\":10,\"reason\":\"Int has no method fold\",\"help\":\"xs.fold(0, |total, x| total + x); fold is a method of List\",\"kind\":\"unknown-name\"}]}\n"

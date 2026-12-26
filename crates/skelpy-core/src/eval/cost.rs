@@ -58,6 +58,8 @@ fn weight(op: &Op, code: &Code) -> u64 {
         | Op::Least { .. }
         | Op::Place { .. }
         | Op::Walk { .. }
+        | Op::SkipRows { .. }
+        | Op::Along { .. }
         | Op::Tally { .. }
         | Op::AddTo { .. } => 2,
         Op::Some { .. }
@@ -75,8 +77,12 @@ fn weight(op: &Op, code: &Code) -> u64 {
         | Op::Gather
         | Op::Keep(_)
         | Op::KeepValue(_)
+        | Op::KeepBy { .. }
         | Op::Gathered { .. }
+        | Op::Settled { .. }
+        | Op::Valued { .. }
         | Op::Best { .. }
+        | Op::Kept { .. }
         | Op::Totalled(_)
         | Op::Count { .. }
         | Op::Mean { .. }
@@ -90,7 +96,8 @@ fn weight(op: &Op, code: &Code) -> u64 {
         | Op::Held { .. }
         | Op::Tuple { .. }
         | Op::OfKind { kind: Number::Int | Number::Fixed(_), asks: Asks::Of | Asks::Holds | Asks::Wrap, .. }
-        | Op::Short { .. } => 8,
+        | Op::Short { .. }
+        | Op::InZone { .. } => 8,
         Op::Library { lib, .. } => of_method(*lib),
         // Each value it shows, besides the bytes of it.
         Op::Interp { at, .. } => {
@@ -120,6 +127,8 @@ fn of_method(lib: Lib) -> u64 {
         | Lib::StartsWith
         | Lib::EndsWith
         | Lib::Abs
+        | Lib::Modulo
+        | Lib::Clamp
         | Lib::One(_)
         | Lib::Wrapping(_)
         | Lib::Rotate(_) => 4,

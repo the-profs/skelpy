@@ -286,6 +286,24 @@
 {"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":1,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":8,"trace":"509b8518065ac2b54ebb381e"}
 {"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":2,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":8,"trace":"5914e62b0b5a201c58e47e75"}
 {"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":3,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":8,"trace":"c43c79e0a5c839a08fd91a26"}
+{"file":"flows/command/lists/lists.sky","test":"a hand of cards","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"83f873603554b55d8a9b272a"}
+{"file":"flows/command/lists/lists.sky","test":"a hand of cards","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"ff3939c38d1daae3780ea0ec"}
+{"file":"flows/command/lists/lists.sky","test":"a hand of cards","nodes":2,"seed":3,"broken":null,"steps":11,"trace":"ff3939c38d1daae3780ea0ec"}
+{"file":"flows/command/lists/lists.sky","test":"a hand of cards","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"bdd09a1d37a7d69255d2eb02"}
+{"file":"flows/command/lists/lists.sky","test":"a hand of cards","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"babb0c5f825e82bb307acb1f"}
+{"file":"flows/command/lists/lists.sky","test":"a hand of cards","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"ee53f6890d2f884f94ba0103"}
+{"file":"flows/command/lists/lists.sky","test":"levels, words, and lines","nodes":2,"seed":1,"broken":null,"steps":7,"trace":"6377684534c6bdb1a4021fec"}
+{"file":"flows/command/lists/lists.sky","test":"levels, words, and lines","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"fae57cf6eca27e4b2cfc7a73"}
+{"file":"flows/command/lists/lists.sky","test":"levels, words, and lines","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"fae57cf6eca27e4b2cfc7a73"}
+{"file":"flows/command/lists/lists.sky","test":"levels, words, and lines","nodes":3,"seed":1,"broken":null,"steps":11,"trace":"2ff625d5a3142e604862c2ff"}
+{"file":"flows/command/lists/lists.sky","test":"levels, words, and lines","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"541fdf283e7d5c38af6a4e58"}
+{"file":"flows/command/lists/lists.sky","test":"levels, words, and lines","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"d2802e66962606a44b457a18"}
+{"file":"flows/command/lists/lists.sky","test":"places","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"5b831da9fabe029be5b7da23"}
+{"file":"flows/command/lists/lists.sky","test":"places","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"87d608742990d425b6340dfd"}
+{"file":"flows/command/lists/lists.sky","test":"places","nodes":2,"seed":3,"broken":null,"steps":11,"trace":"87d608742990d425b6340dfd"}
+{"file":"flows/command/lists/lists.sky","test":"places","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"20b6262b51aa2d2b397ace78"}
+{"file":"flows/command/lists/lists.sky","test":"places","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"0a17fbfbae12269e15d2e367"}
+{"file":"flows/command/lists/lists.sky","test":"places","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"5b5b25abc85cee10a5d68dc9"}
 {"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"09e38109dc3833db3e24f423"}
 {"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"9ec2da9c20e7240a82ce14e1"}
 {"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"aa3fec6c2eb257d43d96b7b2"}

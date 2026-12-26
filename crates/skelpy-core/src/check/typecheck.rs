@@ -82,9 +82,10 @@ fn rec(name: &str) -> Ty {
     Ty::of(TyKind::Rec(Named::plain(name)))
 }
 
-// The kinds whose values are put in order: by `<`, by `min` and `max`, and by a field of a row, `first ... by`.
+// The kinds whose values are put in order: by `<`, by `min` and `max`, by `sort`, and by a field of a row, `first ... by`.
 fn ordered(t: &Ty) -> bool {
     match &t.kind {
+        TyKind::Tuple(all) => all.iter().all(ordered),
         TyKind::Number(_)
         | TyKind::Money(_)
         | TyKind::Time
@@ -92,6 +93,7 @@ fn ordered(t: &Ty) -> bool {
         | TyKind::Date
         | TyKind::Zoned
         | TyKind::Text
+        | TyKind::Bool
         | TyKind::Any => true,
         TyKind::Taken(kind) => Ask::Ordered.is_asked(kind),
         _ => false,
@@ -1054,7 +1056,7 @@ impl<'a> Checker<'a> {
         let used = |checker: &mut Self| {
             let args = (0..kinds.len()).map(|at| ty.args.get(at).map_or_else(Ty::any, |arg| checker.declared(arg)));
             let args: Vec<Ty> = args.collect();
-            checker.held_to(&ty.name, kinds, &args, &ty.span);
+            checker.held_to(&ty.name, kinds, &args, &ty.span, None);
             Named { name: ty.name.clone(), args }
         };
         if prog.enums.contains(&ty.name) {
@@ -4187,11 +4189,9 @@ impl<'a> Checker<'a> {
         if name == "min" || name == "max" {
             let given: Vec<Ty> = args.iter().map(|arg| self.expr(arg, scope)).collect();
             let [a, b] = given.as_slice() else {
-                self.err(
-                    &e.span,
-                    format!("{name} takes two values, found {}", given.len()),
-                    Some(format!("{name}(a, b)")),
-                );
+                let of_list = matches!(given.as_slice(), [one] if matches!(one.kind, TyKind::List(_)));
+                let help = if of_list { format!("{}.{name}()", asked_of(&args[0])) } else { format!("{name}(a, b)") };
+                self.err(&e.span, format!("{name} takes two values, found {}", given.len()), Some(help));
                 return Ty::any();
             };
             let (a, b) = &self.settle_pair((&args[0], a), (&args[1], b));
@@ -4199,7 +4199,7 @@ impl<'a> Checker<'a> {
                 self.err(
                     &e.span,
                     format!(
-                        "{name} takes two numbers of one kind, two amounts of one currency, two times of one kind, or two Texts, found {} and {}",
+                        "{name} takes two values of one kind that is put in order, a number, an amount, a time, a Text, a Bool, or a tuple of these, found {} and {}",
                         show(a),
                         show(b)
                     ),

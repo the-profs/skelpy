@@ -5,7 +5,7 @@
 //! each `var` the loop changes. And a pure gives what its last line does, or what a `return` or a `?` ends it with: what
 //! decides which of them is reached is in what it gives.
 
-use super::each::Each;
+use super::each::asked;
 use super::lines::never_ends;
 use super::walk::{children, inner_blocks, stmt_exprs};
 use crate::syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
@@ -18,6 +18,11 @@ pub(super) trait Adds: Clone {
 
     /// Adds what another value came from, and says whether that is more than was known.
     fn add(&mut self, other: &Self) -> bool;
+
+    /// The same of a condition, as what decided a value, which holds nothing of it.
+    fn decides(self) -> Self {
+        self
+    }
 }
 
 /// What the `var`s of the lines being read came from, as far as it is known: the lines are read until it grows no more.
@@ -64,7 +69,7 @@ impl<T: Adds> Through<T> {
 
     /// What is read next is under a condition, until `past`.
     pub(super) fn under(&mut self, cond: T) {
-        self.under.push(cond);
+        self.under.push(cond.decides());
     }
 
     /// The end of what is under a condition.
@@ -103,7 +108,7 @@ impl<T: Adds> Through<T> {
     pub(super) fn part(&mut self, e: &Expr, from: &T) {
         let Some((place, _)) = self.loops.last() else { return };
         if self.deciding.get(place).is_some_and(|parts| parts.contains(&e.id)) {
-            self.more |= self.cuts.entry(*place).or_insert_with(T::nothing).add(from);
+            self.more |= self.cuts.entry(*place).or_insert_with(T::nothing).add(&from.clone().decides());
         }
     }
 
@@ -371,7 +376,7 @@ pub(super) fn guards(e: &Expr) -> Vec<&Expr> {
         // What an Option or a Result has instead is worked out when it holds nothing, and what is asked of each value of a
         // list as often as it has some.
         ExprKind::Method { recv, name, .. }
-            if matches!(name.as_str(), "default" | "or_err") || Each::of(name).is_some() =>
+            if matches!(name.as_str(), "default" | "or_err") || asked(e).is_some_and(|asked| asked.by.is_some()) =>
         {
             vec![recv]
         }

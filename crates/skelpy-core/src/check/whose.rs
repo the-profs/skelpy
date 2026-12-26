@@ -585,6 +585,19 @@ impl<'a> Known<'a> {
                 self.people(b);
                 None
             }
+            // As one is with each value of a list.
+            ExprKind::Method { recv, name, args, .. }
+                if matches!(name.as_str(), "has" | "index_of")
+                    && self.marked(e)
+                    && !self.marked(recv)
+                    && !args.iter().any(|arg| self.marked(arg)) =>
+            {
+                self.people(recv);
+                for arg in args {
+                    self.people(arg);
+                }
+                None
+            }
             ExprKind::Call { name, args, .. } | ExprKind::Preview { name, args } if self.prog.pures.contains(name) => {
                 let out = args.iter().map(|arg| self.people(arg)).fold(People::nothing(), both);
                 // What a pure gives that is no person's by its kind was read of no one inside it.
@@ -618,18 +631,36 @@ impl<'a> Known<'a> {
         }
     }
 
-    // Whose what a method makes of the values of a list is, by the function written in it; none of what is no such method.
+    // Whose what a method makes of the values of a list is, by the function written in it; none of what is no such method,
+    // and of one that is given a function a name holds.
     fn asked_of_each(&self, e: &Expr) -> Option<People> {
-        let each::Asked { what, list, by: Some(by), start } = each::asked(e)? else { return None };
-        if let Some(start) = start.filter(|_| what == Each::Fold) {
+        let asked = each::asked(e)?;
+        if let (Each::Fold, Some(start), Some(by)) = (asked.what, asked.given, asked.by) {
             let it = written(by).filter(|it| it.params.len() == 2)?;
-            return Some(self.folding(list, start, it).0);
+            return Some(self.folding(asked.list, start, it).0);
         }
-        let (item, body) = of_one(by)?;
-        let mut items = self.items(list);
-        items.go_on(what, item, body);
+        let items = self.past(&asked)?;
         self.reading.borrow_mut().values = Some((e.id, items.values()));
         Some(items.seen_from_outside())
+    }
+
+    // The values of a list past one method that goes over them.
+    fn past(&self, asked: &each::Asked) -> Option<Items<'a>> {
+        let written = if let Some(by) = asked.by { Some(of_one(by)?) } else { None };
+        let mut items = self.items(asked.list);
+        match (asked.what, written, asked.given) {
+            (what, Some((item, body)), _) => items.go_on(what, item, body),
+            (Each::Enumerate, ..) => items.beside(Vec::new(), "1"),
+            (Each::Zip, _, Some(other)) => {
+                let other = self.items(other);
+                items.of = both(std::mem::take(&mut items.of), other.seen_from_outside());
+                items.beside(moved(&other.values(), "1"), "0");
+            }
+            // How many are taken says something of what decided it.
+            (_, _, Some(given)) => items.of = both(std::mem::take(&mut items.of), self.people(given)),
+            _ => {}
+        }
+        Some(items)
     }
 
     // What is known of each value that a list or an `Option` holds, whose people were just found.
@@ -660,15 +691,12 @@ impl<'a> Known<'a> {
         }
     }
 
-    // The values of a list, one after the other, past the functions written where it is made that keep some of them and
-    // make others: `orders.filter(|o| o.owner == caller)`.
+    // The values of a list, one after the other, past the methods written where it is made that keep some of them and make
+    // others: `orders.filter(|o| o.owner == caller)`.
     fn items(&self, list: &Expr) -> Items<'a> {
-        if let Some(each::Asked { what: what @ (Each::Filter | Each::Map), list: before, by: Some(by), .. }) =
-            each::asked(list)
-            && let Some((item, body)) = of_one(by)
+        if let Some(asked) = each::asked(list).filter(|asked| asked.what.goes_on() || asked.what.keeps())
+            && let Some(items) = self.past(&asked)
         {
-            let mut items = self.items(before);
-            items.go_on(what, item, body);
             self.part(list, &items.seen_from_outside());
             return items;
         }
@@ -1007,8 +1035,8 @@ impl<'a> Known<'a> {
 
     // The function written in a method that goes over a list, its body, and what is known there.
     fn given_each<'e>(&self, e: &'e Expr) -> Option<(&'e Expr, &'e Expr, Known<'a>)> {
-        let each::Asked { what, list, by: Some(by), start } = each::asked(e)? else { return None };
-        if let Some(start) = start.filter(|_| what == Each::Fold) {
+        let each::Asked { what, list, by: Some(by), given, .. } = each::asked(e)? else { return None };
+        if let Some(start) = given.filter(|_| what == Each::Fold) {
             let it = written(by).filter(|it| it.params.len() == 2)?;
             return Some((by, &it.body, self.folding(list, start, it).1));
         }
@@ -1045,7 +1073,13 @@ impl<'a> Known<'a> {
     }
 }
 
-/// One value of a list after the other, past the functions written over it so far: whose the list is, and what is known of
+// What is known of values, said of tuples that hold them at a place.
+fn moved(values: &Values, at: &str) -> Vec<(Of, Of)> {
+    let there = |of: &Of| if let Of::Value(rest) = of { Of::Value(format!(".{at}{rest}")) } else { of.clone() };
+    values.iter().map(|(a, b)| (there(a), there(b))).collect()
+}
+
+/// One value of a list after the other, past the methods written over it so far: whose the list is, and what is known of
 /// the value that goes on.
 pub(super) struct Items<'a> {
     of: People,
@@ -1079,9 +1113,15 @@ impl<'a> Items<'a> {
     /// Goes on past a function given the value under a name: with those it says yes of, or with what it makes of each.
     pub(super) fn go_on(&mut self, what: Each, item: &str, body: &Expr) {
         let inner = self.inside(item);
-        self.place = if what == Each::Map { inner.place(body) } else { inner.root(item) };
+        self.place = match what {
+            Each::Map | Each::FilterMap => inner.place(body),
+            Each::Find | Each::Min | Each::Max => inner.root(item),
+            _ if what.keeps() => inner.root(item),
+            _ => None,
+        };
         // What is learnt of a condition is learnt of its last line, and not where a `return` says yes before it.
-        let people = if matches!(what, Each::Filter | Each::Find) && leaving(body).is_empty() {
+        let learns = matches!(what, Each::Filter | Each::TakeWhile | Each::Find) && leaving(body).is_empty();
+        let people = if learns {
             let asked = inner.asked(body);
             self.known = asked.yes;
             asked.people
@@ -1094,9 +1134,15 @@ impl<'a> Items<'a> {
         self.of = both(std::mem::take(&mut self.of), people);
     }
 
+    // Goes on with tuples of the value, at a place of each, and of what more is known.
+    fn beside(&mut self, mut known: Vec<(Of, Of)>, at: &str) {
+        known.extend(moved(&self.values(), at));
+        (self.place, self.values) = (None, Rc::new(known));
+    }
+
     // What is known of each value that goes on, past the names of the functions.
     fn values(&self) -> Values {
-        let Some(place) = &self.place else { return Values::default() };
+        let Some(place) = &self.place else { return Rc::clone(&self.values) };
         let said = |text: &String| match text.strip_prefix(&place.text) {
             Some(rest) if !rest.starts_with(|c: char| in_a_name(c) || c == '#') => Some(Of::Value(rest.to_string())),
             _ => (newest(text) < self.first).then(|| Of::Place(text.clone())),

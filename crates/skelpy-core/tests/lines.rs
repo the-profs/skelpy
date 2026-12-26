@@ -268,7 +268,7 @@ fn a_method_of_another_kind_is_said_to_be_of_it_and_is_never_changed_for_one_nea
     let text = |line: &str| format!("pure f(day: Date) -> Date {{ {line} }}");
     let err = refused(&[("s.sky", &text("day.plus_days(1)"))]);
     let help = err.help.expect("a help");
-    assert!(help.starts_with("a Date moves by a number of days, day + 1; plus_days is a method of Zoned; "), "{help}");
+    assert_eq!(help, "a Date moves by a number of days, day + 1; plus_days is a method of Zoned");
     assert!(err.replace.is_empty());
     let err = refused(&[("s.sky", &text("day.plus_yaers(1)"))]);
     assert!(matches!(&err.replace[..], [Replace::Text { text, .. }] if text == "plus_years"));

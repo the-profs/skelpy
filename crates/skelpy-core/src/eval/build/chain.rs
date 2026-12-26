@@ -3,9 +3,12 @@
 //! makes no list of those that are paid, and `find` stops at the one it finds.
 
 use super::super::code::{NO_FIELD, Op, Src, place};
+use super::super::data::Ask;
+use super::super::library::{Bin, Lib};
+use super::super::lists::Keyed;
 use super::super::{Site, Totalled};
-use super::{Builder, Held, Over, ends_early, name_of, places, row_field};
-use crate::check::each::{Asked, Each, asked, of_one};
+use super::{Builder, Held, Over, Rows, ends_early, name_of, places, row_field};
+use crate::check::each::{Asked, Each, asked, of_one, written};
 use crate::check::walk::{each_stmt, free_names};
 use crate::syntax::ast::{Expr, ExprKind, Lambda, Stmt, StmtKind};
 use crate::syntax::show::show_expr;
@@ -15,8 +18,8 @@ use std::collections::BTreeSet;
 /// A method that goes over a list, with the ones before it that say what it goes over.
 pub(super) struct Chain<'e> {
     list: &'e Expr,
-    // What is done with each value on its way, in order: a `filter`, or a `map`.
-    stages: Vec<(Each, &'e Expr)>,
+    // What is done with each value on its way, in order.
+    stages: Vec<Asked<'e>>,
     end: End<'e>,
 }
 
@@ -38,15 +41,22 @@ enum By<'e> {
 }
 
 impl<'e> Chain<'e> {
-    /// The chain an expression ends.
+    /// The chain an expression ends; none of what the library makes of a list as it is, such as `rows.take(10)`, which is no
+    /// walk of it.
     pub(super) fn of(e: &'e Expr) -> Option<Chain<'e>> {
         let ExprKind::Method { recv, name, args, .. } = &e.kind else { return None };
         if let Some(mut asked) = asked(e) {
-            if matches!(asked.what, Each::Filter | Each::Map) {
-                return Some(Chain::over(e, End::List));
+            if asked.what.goes_on() {
+                let chain = Chain::over(e, End::List);
+                let is_walk = asked.by.is_some()
+                    || chain.stages.len() > 1
+                    // No list is made of its numbers.
+                    || matches!(chain.list.kind, ExprKind::Range { .. });
+                return is_walk.then_some(chain);
             }
             // The sum of what a `map` makes is the sum by its function.
             if asked.by.is_none()
+                && asked.what.is_total()
                 && let Some(Asked { what: Each::Map, list, by, .. }) = crate::check::each::asked(asked.list)
             {
                 (asked.list, asked.by) = (list, by);
@@ -64,10 +74,9 @@ impl<'e> Chain<'e> {
 
     fn over(mut list: &'e Expr, end: End<'e>) -> Chain<'e> {
         let mut stages = Vec::new();
-        while let Some(Asked { what: what @ (Each::Filter | Each::Map), list: before, by: Some(by), .. }) = asked(list)
-        {
-            stages.push((what, by));
-            list = before;
+        while let Some(stage) = asked(list).filter(|stage| stage.what.goes_on()) {
+            stages.push(stage);
+            list = stage.list;
         }
         stages.reverse();
         Chain { list, stages, end }
@@ -84,45 +93,67 @@ impl<'e> Chain<'e> {
             }
         });
         let reads = |by: &Expr| free_names(by, &BTreeSet::new()).iter().any(|name| changed.contains(name.as_str()));
-        if chain.stages.iter().any(|(_, by)| reads(by)) {
+        if chain.stages.iter().filter_map(|stage| stage.by).any(reads) {
             return Chain { list, stages: Vec::new(), end: End::List };
         }
         chain
     }
 
+    // The lists its `zip`s go over with its own.
+    fn beside(&self) -> Vec<&'e Expr> {
+        self.stages.iter().filter(|stage| stage.what == Each::Zip).filter_map(|stage| stage.given).collect()
+    }
+
     /// How many places of its frame it takes at one time, at most.
     pub(super) fn places(&self) -> usize {
-        let mut parts: Vec<&Expr> = self.stages.iter().map(|(_, by)| *by).collect();
-        parts.push(self.list);
-        if let End::Asked(Asked { by, start, .. }) = self.end {
-            parts.extend(by);
-            parts.extend(start);
+        let end = if let End::Asked(end) = self.end { Some(end) } else { None };
+        let mut parts = vec![self.list];
+        // What the loop keeps, with what a stage does and what its function gives, which stay for those after it.
+        let mut stay = 12;
+        for Asked { what, by, given, .. } in self.stages.iter().copied().chain(end) {
+            parts.extend(by.into_iter().chain(given));
+            let made = by.and_then(written).map(|it| &it.body);
+            stay += 6 + match made.map(|made| &made.kind) {
+                Some(ExprKind::Tuple(items)) => items.len(),
+                // The loop over the list it gives is around what comes after it.
+                Some(_) if what == Each::FlatMap => by.map_or(0, places),
+                _ => 0,
+            };
         }
-        // What each function gives, or the function itself, and what the loop keeps.
-        8 + 3 * parts.len() + parts.into_iter().map(places).max().unwrap_or(0)
+        stay + parts.into_iter().map(places).max().unwrap_or(0)
     }
 }
 
-// A chain whose loop was begun: what it goes over, the row it is at, and the functions of its stages.
+// What is done with each value of a chain whose loop was begun, with the place it keeps something in from one value to the
+// next, or, of a `zip`, which of the walks is that of the other list.
+struct Stage<'e> {
+    what: Each,
+    by: Option<By<'e>>,
+    kept: u16,
+}
+
+// A chain whose loop was begun: what it goes over, the row it is at, and its stages.
 pub(super) struct Gone<'e> {
     over: Over,
     row: Src,
-    stages: Vec<(Each, By<'e>)>,
+    stages: Vec<Stage<'e>>,
 }
 
-impl Gone<'_> {
-    // How many walks are left when it stops before its end.
-    fn walks(&self) -> u16 {
-        u16::from(matches!(self.over, Over::Walk))
-    }
+// Where a loop is left for good before its end: how many walks are around it, and the operations that leave it.
+struct Out {
+    walks: u16,
+    from: Vec<usize>,
 }
+
+// What is done with a value at the end of its way.
+type Body<'b, 'c> = &'b mut dyn FnMut(&mut Builder<'c>, Held);
 
 // What a place holds, which is read there as often as it is asked for.
 fn stays(src: Src) -> Src {
     if let Src::Take(slot) = src { Src::Slot(slot) } else { src }
 }
 
-impl Builder<'_> {
+impl<'c> Builder<'c> {
     /// What a chain gives, to a place.
     pub(super) fn chain(&mut self, e: &Expr, chain: &Chain, dst: u16) {
         let released = self.released.contains(&e.id);
@@ -130,41 +161,45 @@ impl Builder<'_> {
             return;
         }
         let word = if let ExprKind::Method { name, .. } = &e.kind { name } else { "a chain" };
+        if let End::Asked(Asked { what: Each::MapValues, by: Some(by), .. }) = chain.end {
+            self.map_values(chain.list, by, dst);
+            return;
+        }
         let gone = if released {
             // The rows of a total that a `declassify` releases are kept, which those of a walk are.
-            self.walk(chain.list, word);
-            self.gone(Over::Walk, chain)
+            let over = self.walk(chain.list, word, &chain.beside());
+            self.gone(over, chain)
         } else {
             self.goes_over(chain, word)
         };
         match chain.end {
-            End::List => {
-                self.gathering(|builder| {
-                    builder.turns(&gone, |builder, value| builder.op(Op::KeepValue(value)));
-                });
-                self.op(Op::Gathered { dst });
-            }
+            End::List => self.listed(&gone, None, dst),
             End::First => self.until(&gone, Each::Find, None, dst),
             End::Last => {
                 let last = self.slot();
                 let none = self.constant(Value::None);
                 self.op(Op::Move { dst: last, src: none });
-                self.turns(&gone, |builder, value| builder.op(Op::Some { dst: last, src: value }));
+                self.turns(&gone, &mut |builder, value| {
+                    let src = builder.whole(value);
+                    builder.op(Op::Some { dst: last, src });
+                });
                 self.op(Op::Move { dst, src: Src::Take(last) });
             }
             End::Length => self.streamed(&gone, (Each::Count, None), None, dst),
-            End::Asked(Asked { what, by, start, .. }) => {
+            End::Asked(Asked { what, by, given, .. }) => {
                 let by = by.map(|by| self.before_rows(gone.over, |builder| builder.by(by)));
-                match (what, by, start) {
-                    (Each::Find | Each::Any | Each::All, by, _) => self.until(&gone, what, by.as_ref(), dst),
-                    (Each::Fold, Some(by), Some(start)) => self.fold(&gone, &by, start, dst),
-                    (Each::MinBy | Each::MaxBy, Some(by), _) => self.best(&gone, &by, what == Each::MaxBy, dst),
-                    (Each::Count | Each::Sum, by, start) if !released => {
-                        self.streamed(&gone, (what, by.as_ref()), start, dst);
-                    }
-                    (_, by, start) => {
-                        self.kept(&gone, (what, by.as_ref()), start, released.then_some((e, chain.list)), dst);
-                    }
+                let by = by.as_ref();
+                match (what, by, given) {
+                    (Each::Find | Each::FindIndex | Each::Any | Each::All, ..) => self.until(&gone, what, by, dst),
+                    (Each::Fold, Some(by), Some(start)) => self.fold(&gone, by, start, dst),
+                    (Each::Min | Each::Max, ..) => self.best(&gone, by, what == Each::Max, dst),
+                    (Each::Sort, ..) => self.settled(&gone, by, Keyed::Sorted, dst),
+                    (Each::Unique, ..) => self.settled(&gone, by, Keyed::Unique, dst),
+                    (Each::Group, ..) => self.settled(&gone, by, Keyed::Grouped, dst),
+                    (Each::Partition, ..) => self.settled(&gone, by, Keyed::Parted, dst),
+                    (Each::TryMap, ..) => self.listed(&gone, by, dst),
+                    (Each::Count | Each::Sum, ..) if !released => self.streamed(&gone, (what, by), given, dst),
+                    _ => self.kept(&gone, (what, by), given, released.then_some((e, chain.list)), dst),
                 }
             }
         }
@@ -175,9 +210,9 @@ impl Builder<'_> {
     fn in_one_step(&mut self, chain: &Chain, dst: u16) -> bool {
         let field = |by: &Expr| of_one(by).and_then(|(item, body)| row_field(item, body)).map(str::to_string);
         let (field, total) = match (chain.end, chain.stages.as_slice()) {
-            (End::List, [(Each::Map, by)]) => (field(by), None),
-            (End::Asked(Asked { what: what @ (Each::Count | Each::Sum), by, start, .. }), []) => {
-                let Src::Const(start) = self.zero(start) else { return false };
+            (End::List, [Asked { what: Each::Map, by: Some(by), .. }]) => (field(by), None),
+            (End::Asked(Asked { what: what @ (Each::Count | Each::Sum), by, given, .. }), []) => {
+                let Src::Const(start) = self.zero(given) else { return false };
                 // The values themselves, when no function is given.
                 (by.map_or_else(|| Some(String::new()), field), Some((start, what == Each::Sum)))
             }
@@ -197,15 +232,52 @@ impl Builder<'_> {
 
     /// The loop of a chain, begun.
     pub(super) fn goes_over<'e>(&mut self, chain: &Chain<'e>, word: &str) -> Gone<'e> {
-        let over = self.over(chain.list, word);
+        let over = self.over(chain.list, word, &chain.beside());
         self.gone(over, chain)
     }
 
     fn gone<'e>(&mut self, over: Over, chain: &Chain<'e>) -> Gone<'e> {
-        let stages = self.before_rows(over, |builder| {
-            chain.stages.iter().map(|(what, function)| (*what, builder.by(function))).collect()
-        });
+        let mut stages = chain.stages.as_slice();
+        // Rows left out before any other thing is done are not gone over.
+        if let (Rows::Walk, [Asked { what: Each::Skip, given: Some(many), .. }, rest @ ..]) = (over.rows, stages) {
+            let before = self.next;
+            let many = self.before_rows(over, |builder| builder.src(many));
+            self.next = before;
+            self.op(Op::SkipRows { many });
+            stages = rest;
+        }
+        let mut beside = self.loops;
+        let stages =
+            self.before_rows(over, |builder| stages.iter().map(|stage| builder.stage(stage, &mut beside)).collect());
         Gone { over, row: self.row(over), stages }
+    }
+
+    // What a stage keeps is worked out before the first row. The walks of the lists beside are in the order of the stages.
+    fn stage<'e>(&mut self, Asked { what, by, given, .. }: &Asked<'e>, beside: &mut u16) -> Stage<'e> {
+        let by = by.map(|by| self.by(by));
+        let kept = match (what, given) {
+            (Each::Take | Each::Skip, Some(many)) => {
+                let left = self.slot();
+                self.into(many, left);
+                left
+            }
+            (Each::SkipWhile, _) => self.starts(Value::Bool(false)),
+            // The place it is at.
+            (Each::Enumerate, _) => self.starts(Value::Int(-1)),
+            (Each::Zip, _) => {
+                *beside += 1;
+                *beside - 1
+            }
+            _ => 0,
+        };
+        Stage { what: *what, by, kept }
+    }
+
+    // A place that begins as a constant.
+    fn starts(&mut self, value: Value) -> u16 {
+        let (dst, src) = (self.slot(), self.constant(value));
+        self.op(Op::Move { dst, src });
+        dst
     }
 
     // One that a name holds, or that is worked out, is so once, before the first row.
@@ -218,61 +290,171 @@ impl Builder<'_> {
         By::Held(func)
     }
 
-    /// What is done for each row of a chain, with the value it comes to; of one that a `filter` leaves out, nothing.
-    pub(super) fn turns<T>(&mut self, gone: &Gone, body: impl FnOnce(&mut Self, Src) -> T) -> T {
-        self.each(gone.over, |builder| {
-            let mut unless = Vec::new();
-            let mut value = gone.row;
-            for (what, by) in &gone.stages {
-                if *what == Each::Filter {
-                    builder.holds(by, value, &mut unless);
-                } else {
-                    value = stays(builder.made(by, value));
-                }
+    /// What is done for each row of a chain, with the value it comes to; of one that a stage leaves out, nothing.
+    pub(super) fn turns(&mut self, gone: &Gone, body: Body<'_, 'c>) {
+        let mut out = Out { walks: self.loops, from: Vec::new() };
+        self.each(gone.over, |builder| builder.on(&gone.stages, Held::At(gone.row), &mut out, body));
+        self.patch_all(out.from);
+    }
+
+    // The rest of the way of one value.
+    fn on(&mut self, stages: &[Stage], value: Held, out: &mut Out, body: Body<'_, 'c>) {
+        let Some((Stage { what, by, kept }, rest)) = stages.split_first() else { return body(self, value) };
+        let (kept, zero) = (*kept, self.constant(Value::Int(0)));
+        let (one, less) = (self.constant(Value::Int(1)), self.constant(Value::Int(-1)));
+        // Where the code goes on to the next value from, and where it leaves the loop.
+        let (mut past, mut ends) = (Vec::new(), Vec::new());
+        match (what, by) {
+            (Each::Filter, Some(by)) => {
+                self.holds(by, value, &mut past);
+                self.on(rest, value, out, body);
             }
-            let made = body(builder, value);
-            builder.patch_all(unless);
-            made
-        })
+            (Each::Map, Some(by)) => {
+                let made = self.made(by, value);
+                self.on(rest, made, out, body);
+            }
+            (Each::FilterMap, Some(by)) => {
+                let made = self.something(by, value, &mut past);
+                self.on(rest, made, out, body);
+            }
+            (Each::FlatMap, Some(by)) => {
+                self.inner(by, value, &mut |builder, value| builder.on(rest, value, out, body));
+            }
+            (Each::TakeWhile, Some(by)) => {
+                self.holds(by, value, &mut ends);
+                self.on(rest, value, out, body);
+            }
+            (Each::SkipWhile, Some(by)) => {
+                let begun = self.op(Op::When { src: Src::Slot(kept), to: 0 });
+                let mut unless = Vec::new();
+                self.holds(by, value, &mut unless);
+                past.push(self.op(Op::Jump(0)));
+                self.patch_all(unless);
+                let yes = self.constant(Value::Bool(true));
+                self.op(Op::Move { dst: kept, src: yes });
+                self.patch(begun);
+                self.on(rest, value, out, body);
+            }
+            (Each::Skip, _) => {
+                let left = Src::Slot(kept);
+                let none = self.op(Op::UnlessBin { op: Bin::Gt, a: left, b: zero, to: 0 });
+                self.op(Op::AddTo { total: kept, src: less });
+                past.push(self.op(Op::Jump(0)));
+                self.patch(none);
+                self.on(rest, value, out, body);
+            }
+            (Each::Take, _) => {
+                let left = Src::Slot(kept);
+                ends.push(self.op(Op::UnlessBin { op: Bin::Gt, a: left, b: zero, to: 0 }));
+                self.op(Op::AddTo { total: kept, src: less });
+                self.on(rest, value, out, body);
+                // The last of them ends the loop, and the value after it is not looked for.
+                ends.push(self.op(Op::UnlessBin { op: Bin::Gt, a: left, b: zero, to: 0 }));
+            }
+            (Each::Enumerate, _) => {
+                self.op(Op::AddTo { total: kept, src: one });
+                let value = stays(self.whole(value));
+                self.on(rest, Held::Pair([Src::Slot(kept), value]), out, body);
+            }
+            (Each::Zip, _) => {
+                ends.push(self.op(Op::Along { walk: kept, to: 0 }));
+                let value = stays(self.whole(value));
+                self.on(rest, Held::Pair([value, Src::Row(kept)]), out, body);
+            }
+            _ => unreachable!("{what:?} is the end of a chain"),
+        }
+        if !ends.is_empty() {
+            past.push(self.op(Op::Jump(0)));
+            self.patch_all(ends);
+            self.leave(self.loops - out.walks, 0);
+            out.from.push(self.op(Op::Jump(0)));
+        }
+        self.patch_all(past);
     }
 
     // What a function gives of a value.
-    fn made(&mut self, by: &By, value: Src) -> Src {
+    fn made(&mut self, by: &By, value: Held) -> Held {
         match by {
             By::Here(it) => {
                 let names = self.scope.len();
                 let param = it.params.first().map_or("", |param| &param.name);
-                self.scope.push((param.to_string(), Held::At(value)));
+                self.scope.push((param.to_string(), value));
                 let made = if ends_early(&it.body) {
                     let made = self.slot();
                     self.written(&it.body, made);
-                    Src::Take(made)
+                    Held::At(Src::Slot(made))
+                } else if let ExprKind::Tuple(items) = &it.body.kind {
+                    // Its parts are most often all that is read of it.
+                    let (first, n) = self.all(items);
+                    Held::Parts { first, n }
                 } else {
-                    self.src(&it.body)
+                    Held::At(stays(self.src(&it.body)))
                 };
                 self.scope.truncate(names);
                 made
             }
             By::Held(func) => {
                 let made = self.slot();
-                self.op(Op::Move { dst: made, src: value });
+                self.whole_to(value, made);
                 self.op(Op::Apply { dst: made, func: Src::Slot(*func), first: made, n: 1 });
-                Src::Take(made)
+                Held::At(Src::Slot(made))
+            }
+        }
+    }
+
+    // What is in the `Option` that a function gives of a value: the code goes on when there is something.
+    fn something(&mut self, by: &By, value: Held, unless: &mut Vec<usize>) -> Held {
+        let dst = self.slot();
+        match by {
+            By::Here(it) if !ends_early(&it.body) => {
+                let names = self.scope.len();
+                self.scope.push((it.params.first().map_or(String::new(), |param| param.name.clone()), value));
+                self.found(&it.body, dst, unless);
+                self.scope.truncate(names);
+            }
+            by => {
+                let made = self.made(by, value);
+                let src = self.whole(made);
+                unless.push(self.op(Op::BindSome { dst, src, to: 0 }));
+            }
+        }
+        Held::At(Src::Slot(dst))
+    }
+
+    // The values of the list that a function gives of a value, one after the other. A chain written there is a loop of this
+    // one, and its list is not made either.
+    fn inner(&mut self, by: &By, value: Held, body: Body<'_, 'c>) {
+        match by {
+            By::Here(it) if !ends_early(&it.body) => {
+                let names = self.scope.len();
+                self.scope.push((it.params.first().map_or(String::new(), |param| param.name.clone()), value));
+                let gone = self.goes_over(&Chain::over(&it.body, End::List), "flat_map");
+                self.turns(&gone, body);
+                self.scope.truncate(names);
+            }
+            by => {
+                let made = self.made(by, value);
+                let src = self.whole(made);
+                let text = self.code.str("flat_map expects a list");
+                self.op(Op::Walk { src, text });
+                let gone = Gone { over: Over::WALK, row: self.row(Over::WALK), stages: Vec::new() };
+                self.turns(&gone, body);
             }
         }
     }
 
     // Whether a function says yes of a value: the code goes on when it does, and elsewhere when it does not.
-    fn holds(&mut self, by: &By, value: Src, unless: &mut Vec<usize>) {
+    fn holds(&mut self, by: &By, value: Held, unless: &mut Vec<usize>) {
         let (before, names) = (self.next, self.scope.len());
         match by {
             By::Here(it) if !ends_early(&it.body) => {
                 let param = it.params.first().map_or("", |param| &param.name);
-                self.scope.push((param.to_string(), Held::At(value)));
+                self.scope.push((param.to_string(), value));
                 self.when(&it.body, unless);
             }
             by => {
-                let src = self.made(by, value);
+                let made = self.made(by, value);
+                let src = self.whole(made);
                 unless.push(self.op(Op::Unless { src, to: 0 }));
             }
         }
@@ -280,10 +462,116 @@ impl Builder<'_> {
         self.next = before;
     }
 
-    // `find`, `any`, and `all`, and the first of all when nothing is asked, which end as soon as what they give is known.
+    // A value as an operation reads it: a tuple is made of one that is in parts.
+    fn whole(&mut self, value: Held) -> Src {
+        if let Held::At(src) = value {
+            return src;
+        }
+        let dst = self.slot();
+        self.whole_to(value, dst);
+        Src::Slot(dst)
+    }
+
+    /// The same, to a place.
+    pub(super) fn whole_to(&mut self, value: Held, dst: u16) {
+        let parts = match value {
+            Held::At(src) => {
+                self.op(Op::Move { dst, src });
+                return;
+            }
+            Held::Parts { first, n } => (first..first + n).map(Src::Slot).collect(),
+            Held::Pair(both) => Vec::from(both),
+            Held::Maybe { .. } => unreachable!("what may be missing is no tuple"),
+        };
+        let before = self.next;
+        for src in &parts {
+            let dst = self.slot();
+            self.op(Op::Move { dst, src: *src });
+        }
+        self.next = before;
+        let n = u16::try_from(parts.len()).expect("a tuple of few");
+        self.op(Op::Tuple { dst, first: before, n });
+    }
+
+    // The values that come to the end, or what a `try_map` makes of them, which its first mistake is given instead of.
+    fn listed(&mut self, gone: &Gone, tried: Option<&By>, dst: u16) {
+        let (around, mut wrong) = (self.loops, Vec::new());
+        self.gathering(|builder| {
+            builder.turns(gone, &mut |builder, value| {
+                let Some(by) = tried else {
+                    let src = builder.whole(value);
+                    builder.op(Op::KeepValue(src));
+                    return;
+                };
+                let made = builder.made(by, value);
+                let (made, held) = (builder.whole(made), builder.slot());
+                let mistake = builder.op(Op::BindSome { dst: held, src: made, to: 0 });
+                builder.op(Op::KeepValue(Src::Slot(held)));
+                let on = builder.op(Op::Jump(0));
+                builder.patch(mistake);
+                builder.op(Op::Move { dst, src: made });
+                builder.leave(builder.loops - around, 1);
+                wrong.push(builder.op(Op::Jump(0)));
+                builder.patch(on);
+            });
+        });
+        self.op(Op::Gathered { dst });
+        if tried.is_some() {
+            self.op(Op::Ok { dst, src: Src::Slot(dst) });
+        }
+        self.patch_all(wrong);
+    }
+
+    // The values with what a function gives of each, or by themselves, put in order, in groups, or apart at their end.
+    fn settled(&mut self, gone: &Gone, by: Option<&By>, how: Keyed, dst: u16) {
+        self.gathering(|builder| {
+            builder.turns(gone, &mut |builder, value| {
+                let key = by.map(|by| {
+                    let key = builder.made(by, value);
+                    builder.whole(key)
+                });
+                let value = builder.whole(value);
+                builder.op(match key {
+                    Some(key) => Op::KeepBy { key, value },
+                    None => Op::KeepValue(value),
+                });
+            });
+        });
+        self.op(Op::Settled { dst, how });
+    }
+
+    // What a function makes of each value of a map, under the keys it has.
+    fn map_values(&mut self, map: &Expr, by: &Expr, dst: u16) {
+        let held = self.slot();
+        self.into(map, held);
+        let values = self.slot();
+        let name = self.code.str("map_values expects a map");
+        let lib = Lib::Data(Ask::Values);
+        self.op(Op::Library { dst: values, recv: Src::Slot(held), lib, first: values, n: 0, name });
+        self.op(Op::Walk { src: Src::Slot(values), text: name });
+        let gone = Gone { over: Over::WALK, row: self.row(Over::WALK), stages: Vec::new() };
+        let by = self.before_rows(gone.over, |builder| builder.by(by));
+        self.gathering(|builder| {
+            builder.turns(&gone, &mut |builder, value| {
+                let made = builder.made(&by, value);
+                let src = builder.whole(made);
+                builder.op(Op::KeepValue(src));
+            });
+        });
+        self.op(Op::Valued { dst, map: Src::Slot(held) });
+    }
+
+    // `find`, `find_index`, `any`, and `all`, and the first of all when nothing is asked, which end as soon as what they
+    // give is known.
     fn until(&mut self, gone: &Gone, what: Each, by: Option<&By>, dst: u16) {
         let (yes, no) = (self.constant(Value::Bool(true)), self.constant(Value::Bool(false)));
-        let found = self.turns(gone, |builder, value| {
+        let one = self.constant(Value::Int(1));
+        let (around, mut found) = (self.loops, Vec::new());
+        let at = (what == Each::FindIndex).then(|| self.starts(Value::Int(-1)));
+        self.turns(gone, &mut |builder, value| {
+            if let Some(at) = at {
+                builder.op(Op::AddTo { total: at, src: one });
+            }
             let mut unless = Vec::new();
             if let Some(by) = by {
                 builder.holds(by, value, &mut unless);
@@ -293,15 +581,17 @@ impl Builder<'_> {
             if what == Each::All {
                 builder.patch_all(std::mem::take(&mut unless));
             }
-            builder.op(match what {
-                Each::Any => Op::Move { dst, src: yes },
-                Each::All => Op::Move { dst, src: no },
-                _ => Op::Some { dst, src: value },
-            });
-            builder.leave(gone.walks(), 0);
-            let found = builder.op(Op::Jump(0));
+            let src = match (what, at) {
+                (Each::Any, _) => yes,
+                (Each::All, _) => no,
+                (_, Some(at)) => Src::Slot(at),
+                _ => builder.whole(value),
+            };
+            let says = matches!(what, Each::Any | Each::All);
+            builder.op(if says { Op::Move { dst, src } } else { Op::Some { dst, src } });
+            builder.leave(builder.loops - around, 0);
+            found.push(builder.op(Op::Jump(0)));
             on.into_iter().chain(unless).for_each(|at| builder.patch(at));
-            found
         });
         let src = match what {
             Each::Any => no,
@@ -309,18 +599,18 @@ impl Builder<'_> {
             _ => self.constant(Value::None),
         };
         self.op(Op::Move { dst, src });
-        self.patch(found);
+        self.patch_all(found);
     }
 
     // What is carried from one value to the next, in a place of the frame.
     fn fold(&mut self, gone: &Gone, by: &By, start: &Expr, dst: u16) {
         let carried = self.slot();
         self.before_rows(gone.over, |builder| builder.into(start, carried));
-        self.turns(gone, |builder, value| match by {
+        self.turns(gone, &mut |builder, value| match by {
             By::Here(it) => {
                 let names = builder.scope.len();
-                for (param, at) in it.params.iter().zip([Src::Slot(carried), value]) {
-                    builder.scope.push((param.name.clone(), Held::At(at)));
+                for (param, held) in it.params.iter().zip([Held::At(Src::Slot(carried)), value]) {
+                    builder.scope.push((param.name.clone(), held));
                 }
                 if ends_early(&it.body) {
                     builder.written(&it.body, carried);
@@ -332,24 +622,25 @@ impl Builder<'_> {
             By::Held(func) => {
                 let (first, second) = (builder.slot(), builder.slot());
                 builder.op(Op::Move { dst: first, src: Src::Take(carried) });
-                builder.op(Op::Move { dst: second, src: value });
+                builder.whole_to(value, second);
                 builder.op(Op::Apply { dst: carried, func: Src::Slot(*func), first, n: 2 });
             }
         });
         self.op(Op::Move { dst, src: Src::Take(carried) });
     }
 
-    // The value a function gives the least or the most of, kept in a place of the frame beside what it gives.
-    fn best(&mut self, gone: &Gone, by: &By, last: bool, dst: u16) {
-        let (kept, key) = (self.slot(), self.slot());
-        let none = self.constant(Value::None);
-        self.op(Op::Move { dst: kept, src: none });
-        self.op(Op::Move { dst: key, src: none });
-        self.turns(gone, |builder, value| {
-            let key = builder.made(by, value);
+    // The least or the most of the values, or the one a function gives the least or the most of, kept in a place of the
+    // frame beside what it goes by.
+    fn best(&mut self, gone: &Gone, by: Option<&By>, last: bool, dst: u16) {
+        let kept = self.starts(Value::None);
+        self.starts(Value::None);
+        self.turns(gone, &mut |builder, value| {
+            let key = by.map(|by| builder.made(by, value));
+            let value = stays(builder.whole(value));
+            let key = key.map_or(value, |key| builder.whole(key));
             builder.op(Op::Best { kept, value, key, last });
         });
-        self.op(Op::Move { dst, src: Src::Take(kept) });
+        self.op(Op::Kept { dst, kept });
     }
 
     // A count or a sum, worked out as the values go by: the total is in a place of the frame, from its start, and no value
@@ -359,16 +650,18 @@ impl Builder<'_> {
         let start = self.zero(start);
         self.op(Op::Move { dst: total, src: start });
         let yes = self.constant(Value::Bool(true));
-        self.turns(gone, |builder, value| {
+        self.turns(gone, &mut |builder, value| {
             if what == Each::Sum {
-                let src = by.map_or(value, |by| builder.made(by, value));
+                let added = by.map_or(value, |by| builder.made(by, value));
+                let src = builder.whole(added);
                 builder.op(Op::AddTo { total, src });
                 return;
             }
             match by {
                 // A value that says whether is one more or none, and a condition makes no such value first.
                 Some(By::Here(it)) if matches!(it.body.kind, ExprKind::Name(_) | ExprKind::Field { .. }) => {
-                    let src = builder.made(&By::Here(it), value);
+                    let held = builder.made(&By::Here(it), value);
+                    let src = builder.whole(held);
                     builder.op(Op::Tally { total, src });
                 }
                 _ => {
@@ -397,13 +690,15 @@ impl Builder<'_> {
         let start = self.zero(start);
         let yes = self.constant(Value::Bool(true));
         self.gathering(|builder| {
-            builder.turns(gone, |builder, value| {
-                let value = match by {
-                    Some(by) => builder.made(by, value),
+            builder.turns(gone, &mut |builder, value| {
+                let src = match by {
                     None if what == Each::Count => yes,
-                    None => value,
+                    by => {
+                        let made = by.map_or(value, |by| builder.made(by, value));
+                        builder.whole(made)
+                    }
                 };
-                builder.op(if released.is_some() { Op::Keep(value) } else { Op::KeepValue(value) });
+                builder.op(if released.is_some() { Op::Keep(src) } else { Op::KeepValue(src) });
             });
         });
         if let Some((e, list)) = released {

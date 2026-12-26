@@ -310,6 +310,81 @@ fn the_rows_that_are_asked_to_be_of_one_person_are_that_person_s() {
     refused(&into_open("", &format!("{mine}.sum(|t| t.note.length())")), NEEDS);
 }
 
+// So it is past the methods that keep some of the rows, put them in another order, or put something beside each.
+#[test]
+fn whose_a_row_is_goes_with_it_through_each_method_of_a_list() {
+    let mine = "tickets.filter(|t| t.owner == caller)";
+    let joined = "fold(\"\", |all, t| all + t.note)";
+    for value in [
+        &format!("{mine}.take(3).{joined}"),
+        &format!("{mine}.skip(1).take(3).{joined}"),
+        &format!("tickets.skip(1).filter(|t| t.owner == caller).{joined}"),
+        &format!("tickets.take_while(|t| t.owner == caller).{joined}"),
+        &format!("{mine}.skip_while(|t| t.days > 3).{joined}"),
+        &format!("{mine}.sort_by(|t| t.days).{joined}"),
+        &format!("{mine}.sort_by(|t| t.note).{joined}"),
+        &format!("{mine}.unique_by(|t| t.days).{joined}"),
+        &format!("if true {{ let rows = {mine}.sort_by(|t| t.days).take(2)  rows.{joined} }} else {{ \"\" }}"),
+        &format!("if {mine}.take(3).last() is some(t) {{ t.note }} else {{ \"\" }}"),
+        &format!("{mine}.enumerate().fold(\"\", |all, (at, t)| if at > 0 {{ all + t.note }} else {{ all }})"),
+        &format!("{mine}.enumerate().filter(|(at, _)| at > 0).fold(\"\", |all, pair| all + pair.1.note)"),
+        "tickets.enumerate().filter(|(_, t)| t.owner == caller).fold(\"\", |all, (_, t)| all + t.note)",
+        &format!("{mine}.zip({mine}).fold(\"\", |all, (a, b)| all + a.note + b.note)"),
+        &format!("{mine}.zip(tickets).fold(\"\", |all, (a, _)| all + a.note)"),
+        &format!("{mine}.filter_map(|t| if t.days > 3 {{ some(t.note) }} else {{ none }}).join(\", \")"),
+        &format!("{mine}.flat_map(|t| [t.note, t.note]).join(\", \")"),
+        &format!("{mine}.map(|t| t.note).sort().join(\", \")"),
+        &format!("{mine}.map(|t| t.note).min().default(\"\")"),
+        &format!(
+            "{mine}.map(|t| t.note).group_by(|note| note.length()).map_values(|all| all.join(\"\")).values().join(\"\")"
+        ),
+    ] {
+        passes(&into_own("", value));
+    }
+    for value in [
+        &format!("tickets.take(3).{joined}"),
+        &format!("tickets.sort_by(|t| t.days).{joined}"),
+        &format!("tickets.unique_by(|t| t.owner).{joined}"),
+        &format!("tickets.skip_while(|t| t.owner == caller).{joined}"),
+        &format!("tickets.take_while(|t| t.owner != caller).{joined}"),
+        &format!("{mine}.zip(tickets).fold(\"\", |all, (_, b)| all + b.note)"),
+        "tickets.enumerate().fold(\"\", |all, (_, t)| all + t.note)",
+        "tickets.filter_map(|t| if t.days > 3 { some(t.note) } else { none }).join(\", \")",
+        &format!("{mine}.flat_map(|t| tickets.map(|o| o.note)).join(\", \")"),
+        "tickets.map(|t| t.note).max().default(\"\")",
+        "tickets.map(|t| t.note).sort().take(1).join(\"\")",
+    ] {
+        refused(&into_own("", value), "is made from that of");
+    }
+    // What a note decides is not for everyone: which rows are kept, their order, how they are put together, and whether
+    // one is the same as another.
+    for value in [
+        "tickets.sort_by(|t| t.note).first().default(own_of(tickets)).days",
+        "tickets.group_by(|t| t.note.length()).length()",
+        "tickets.unique_by(|t| t.note).length()",
+        "tickets.take_while(|t| t.note == \"\").length()",
+        "tickets.find_index(|t| t.note == \"ill\").default(0)",
+        "tickets.take(tickets.count(|t| t.note == \"ill\")).length()",
+        "tickets.partition(|t| t.note == \"ill\").0.length()",
+        "tickets.map(|t| t.note).join(\"\").length()",
+        "if tickets.has(own_of(tickets)) { 1 } else { 0 }",
+        "tickets.index_of(own_of(tickets)).default(0)",
+    ] {
+        let own_of =
+            "pure own_of(rows: List[Ticket]) -> Ticket { if rows.first() is some(t) { t } else { own_of(rows) } }";
+        refused(&into_open(own_of, value), NEEDS);
+    }
+    for value in [
+        "tickets.sort_by(|t| t.days).take(2).sum(|t| t.days)",
+        "tickets.group_by(|t| t.days).length()",
+        "tickets.enumerate().sum(|(at, t)| at * t.days)",
+        "tickets.zip(tickets.skip(1)).count(|(a, b)| a.days < b.days)",
+        "tickets.map(|t| t.owner).unique().length()",
+    ] {
+        passes(&into_open("", value));
+    }
+}
+
 #[test]
 fn a_pure_that_calls_itself_gives_what_it_reads_on_the_way() {
     let longest = "pure longest(rows: List[Ticket], at: Int) -> Int {
@@ -421,6 +496,52 @@ effect write(id: Id, note: Text) {{
         ),
         kept,
     );
+}
+
+// Of what it is given, a message is told what its lists were made from, a part at a time.
+#[test]
+fn a_message_says_what_it_carries_through_each_method_of_a_list() {
+    let sends = |sent: &str| {
+        format!(
+            "record Line {{ name: Text  note: Text }}
+effect log(what: Text) {{ allow caller == clock }}
+effect write(id: Id, note: Text, lines: List[Line]) {{
+  allow tickets[id] is some(t) and t.owner == caller
+  tickets[id].note <- note + lines.map(|l| l.note).join(\"\")
+  after 0.ms log({sent})
+}}"
+        )
+    };
+    for sent in [
+        "lines.take(2).map(|l| l.name).join(\"\")",
+        "lines.sort_by(|l| l.name).skip(1).map(|l| l.name).join(\"\")",
+        "lines.enumerate().map(|(at, l)| if at > 0 { l.name } else { \"\" }).join(\"\")",
+        "lines.zip([1, 2]).map(|(l, n)| if n > 1 { l.name } else { \"\" }).join(\"\")",
+        "lines.partition(|l| l.name == \"\").1.map(|l| l.name).join(\"\")",
+        "lines.min_by(|l| l.name).default(Line { name: \"\", note: \"\" }).name",
+        "lines.filter_map(|l| if l.name != \"\" { some(l.name) } else { none }).join(\"\")",
+    ] {
+        passes(&sends(sent));
+    }
+    for sent in [
+        "[note].take(1).join(\"\")",
+        "[\"a\"].take(note.length()).join(\"\")",
+        "[note].enumerate().map(|(_, n)| n).join(\"\")",
+        "[1].zip([note]).map(|(_, n)| n).join(\"\")",
+        "[\"a\"].zip([note]).map(|(a, _)| a).join(note)",
+        "[\"a\", \"b\"].sort_by(|a| note.contains(a)).join(\"\")",
+        "[note].sort().reverse().join(\"\")",
+        "[\"a\"].group_by(|a| note).keys().join(\"\")",
+        "[[note]].flat_map(|n| n).chunks(1).first().default([]).join(\"\")",
+        "lines.sort_by(|l| l.note).map(|l| l.name).join(\"\")",
+        "lines.enumerate().map(|(_, l)| l.note).join(\"\")",
+        "lines.partition(|l| l.note == \"\").1.map(|l| l.name).join(\"\")",
+        "lines.unique_by(|l| l.note).map(|l| l.name).join(\"\")",
+        "lines.map(|l| l.note).max().default(\"\")",
+        "(\"a\", note).1",
+    ] {
+        refused(&sends(sent), "is written as a person's, and goes to log in a message");
+    }
 }
 
 #[test]

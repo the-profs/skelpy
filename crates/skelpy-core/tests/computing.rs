@@ -353,6 +353,8 @@ pure p(n: Int) -> Int {{
         "if t == u { c = c + 1 }",
         "if min(t, u) == \"\" { c = c + 1 }",
         "if t.contains(\"z\") { c = c + 1 }",
+        "if [t].join(\"\") == \"\" { c = c + 1 }",
+        "if [t].has(u) { c = c + 1 }",
         "if t.starts_with(u) { c = c + 1 }",
         "if words[t] is some(at) { c = c + at }",
         "if seen.has(t) { c = c + 1 }",
@@ -379,6 +381,46 @@ pure p(n: Int) -> Int {{ var c = 0  for i in 0..n {{ let made = {what}  c = c + 
     {
         assert_eq!(more(&written(what), 100, 200), 100 * (turn + items), "{what}");
     }
+}
+
+#[test]
+fn a_method_of_a_list_takes_the_steps_of_the_values_it_reads_and_makes() {
+    // How many more steps a thousand values more take, besides those of the list they are of.
+    let costs = |asked: &str| {
+        let text = |asked: &str| {
+            format!("pure p(n: Int) -> Int {{ let xs = (0..n).map(|i| i * 7919 % 10_007)  let made = {asked}  1 }}")
+        };
+        more(&text(asked), 1_000, 2_000) - more(&text("1"), 1_000, 2_000)
+    };
+    for (asked, least, most) in [
+        // One for each.
+        ("xs.take(n)", 1_000, 1_000),
+        ("xs.skip(1)", 1_000, 1_000),
+        ("xs.slice(1, n)", 1_000, 1_000),
+        ("xs.reverse()", 1_000, 1_000),
+        ("xs.chunks(3)", 1_000, 1_000),
+        ("xs.min()", 1_000, 1_000),
+        ("xs.partition(|x| x > 7)", 1_000, 1_000),
+        ("xs.join(\", \")", 1_000, 1_000),
+        // Those of each pair it makes too, and of each list.
+        ("xs.enumerate()", 2_000, 2_000),
+        ("xs.zip(xs)", 2_000, 2_000),
+        ("xs.windows(30)", 30_000, 30_000),
+        ("xs.flat_map(|x| xs.take(100))", 100_000, 102_000),
+        // How they stand to one another, and to those of the other groups.
+        ("xs.sort()", 3_500, 5_000),
+        ("xs.sort_by(|x| x % 7)", 3_500, 5_000),
+        ("xs.unique()", 10_000, 13_000),
+        ("xs.group_by(|x| x % 7)", 3_500, 5_000),
+        // A value beside another is read in less than a step, and one put in a place copies few of the others.
+        ("xs.has(-1)", 100, 200),
+        ("xs.with(4, 5)", 0, 2),
+    ] {
+        let steps = costs(asked);
+        assert!((least..=most).contains(&steps), "{asked}: {steps}");
+    }
+    // Nothing after the last value asked for is read.
+    assert_eq!(takes("pure p(n: Int) -> Int { (0..n).map(|i| i * i).take(3).sum() }", 1_000_000_000), ("5".into(), 4));
 }
 
 #[test]

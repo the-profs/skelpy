@@ -32,7 +32,7 @@ pub(super) enum Takes {
 pub(super) struct Method {
     /// Its name.
     pub(super) name: String,
-    /// The kinds it takes: those of what it is asked of, the `T` of a `List[T]`, and its own.
+    /// The kinds it takes: those of what it is asked of, the `T` of a `List[T]`, with what it asks of each, and its own.
     pub(super) kinds: Vec<KindParam>,
     /// What it is asked of.
     pub(super) of: Ty,
@@ -82,7 +82,30 @@ static OF_VALUES: [Asked; 14] = [
         last() -> Option[T]
         filter(test: pure(T) -> Bool) -> List[T]
         map[U](each: pure(T) -> U) -> List[U]
+        filter_map[U](each: pure(T) -> Option[U]) -> List[U]
+        flat_map[U](each: pure(T) -> List[U]) -> List[U]
+        try_map[U, E](each: pure(T) -> Result[U, E]) -> Result[List[U], E]
+        take(many: Int) -> List[T]
+        skip(many: Int) -> List[T]
+        take_while(test: pure(T) -> Bool) -> List[T]
+        skip_while(test: pure(T) -> Bool) -> List[T]
+        slice(start: Int, end: Int) -> List[T]
+        enumerate() -> List[(Int, T)]
+        zip[U](other: List[U]) -> List[(T, U)]
+        chunks(size: Int) -> List[List[T]]
+        windows(size: Int) -> List[List[T]]
+        reverse() -> List[T]
+        sort[T: Ordered]() -> List[T]
+        sort_by[Key: Ordered](key: pure(T) -> Key) -> List[T]
+        unique[T: Key]() -> List[T]
+        unique_by[Group: Key](key: pure(T) -> Group) -> List[T]
+        group_by[Group: Key](key: pure(T) -> Group) -> Map[Group, List[T]]
+        partition(test: pure(T) -> Bool) -> (List[T], List[T])
+        with(at: Int, item: T) -> List[T]
+        has(item: T) -> Bool
+        index_of(item: T) -> Option[Int]
         find(test: pure(T) -> Bool) -> Option[T]
+        find_index(test: pure(T) -> Bool) -> Option[Int]
         any(test: pure(T) -> Bool) -> Bool
         all(test: pure(T) -> Bool) -> Bool
         count(test: pure(T) -> Bool) -> Int
@@ -91,8 +114,11 @@ static OF_VALUES: [Asked; 14] = [
         mean() -> Option[T]
         mean[U](each: pure(T) -> U) -> Option[U]
         fold[A](start: A, next: pure(A, T) -> A) -> A
+        min[T: Ordered]() -> Option[T]
+        max[T: Ordered]() -> Option[T]
         min_by[Key: Ordered](key: pure(T) -> Key) -> Option[T]
-        max_by[Key: Ordered](key: pure(T) -> Key) -> Option[T]",
+        max_by[Key: Ordered](key: pure(T) -> Key) -> Option[T]
+        join[T: Shown](between: Text) -> Text",
     ),
     asked_of(
         "Money",
@@ -106,6 +132,9 @@ static OF_VALUES: [Asked; 14] = [
     asked_of(
         "Int",
         "abs() -> Self
+        pow(to: Int) -> Self
+        modulo(by: Self) -> Self
+        clamp(least: Self, most: Self) -> Self
         count_ones() -> Int
         leading_zeros() -> Int
         trailing_zeros() -> Int
@@ -118,6 +147,8 @@ static OF_VALUES: [Asked; 14] = [
     asked_of(
         "Decimal",
         "abs() -> Decimal
+        pow(to: Int) -> Decimal
+        clamp(least: Decimal, most: Decimal) -> Decimal
         divide(by: Decimal, places: Int, how: Rounding) -> Decimal
         round(places: Int, how: Rounding) -> Decimal
         fixed(places: Int) -> Text",
@@ -125,6 +156,8 @@ static OF_VALUES: [Asked; 14] = [
     asked_of(
         "Float",
         "abs() -> Float
+        modulo(by: Float) -> Float
+        clamp(least: Float, most: Float) -> Float
         floor() -> Float
         ceil() -> Float
         trunc() -> Float
@@ -193,7 +226,8 @@ static OF_VALUES: [Asked; 14] = [
         without(key: K) -> Map[K, V]
         keys() -> List[K]
         values() -> List[V]
-        entries() -> List[(K, V)]",
+        entries() -> List[(K, V)]
+        map_values[W](each: pure(V) -> W) -> Map[K, W]",
     ),
     asked_of(
         "Set[T]",
@@ -252,7 +286,15 @@ impl Asked {
         let of =
             if kind.args.is_empty() { held.first().map_or_else(Ty::any, Ty::taken) } else { kind_of(&kind, &held) };
         let (own, one) = parse_signature(written).expect("a method of the library");
-        let kinds: Vec<KindParam> = held.into_iter().chain(own).collect();
+        let mut kinds = held;
+        for kind in own {
+            // `sort[T: Ordered]` asks something of the `T` that the list holds.
+            if let Some(held) = kinds.iter_mut().find(|held| held.name == kind.name) {
+                held.asks = kind.asks;
+            } else {
+                kinds.push(kind);
+            }
+        }
         let (names, takes) = one.params.into_iter().map(|param| (param.name, takes(&param.ty, &kinds))).unzip();
         Method { name: one.name, takes, names, gives: kind_of(&one.ret, &kinds), of, kinds }
     }
@@ -303,6 +345,7 @@ fn kind_of(ty: &SType, kinds: &[KindParam]) -> Ty {
     match (ty.name.as_str(), held.pop()) {
         (FUNCTION, one) => Ty::func(held.into_iter().chain(one).collect(), last),
         ("Map", Some(key)) => Ty::map(key, last),
+        ("Result", Some(ok)) => Ty::result(ok, last),
         ("Set", None) => Ty::set(last),
         ("Option", None) => Ty::opt(last),
         ("List", None) => Ty::list(last),

@@ -9,6 +9,7 @@ use super::library::{
     Bin, Lib, bin, compared, depth, goes_before, held_bytes, library, mean, of_kind, one, order, step, steps_of,
     unknown, walked, whole, written,
 };
+use super::lists;
 use super::machine::{At, Copied, Machine, Run};
 use super::read::{Fields, at_key, field_ref, field_total, is, read};
 use super::{Global, Stop};
@@ -17,6 +18,7 @@ use crate::text;
 use crate::value::codec::VALUE_DEPTH;
 use crate::value::func::Func as Function;
 use crate::value::key::map_of;
+use crate::value::tree::Tree;
 use crate::value::{Held, Rec, Shape, Value};
 use crate::wire::rows_name;
 use std::fmt::Write;
@@ -168,12 +170,16 @@ impl Machine {
         (lib, name): (Lib, u32),
         (first, n): (u16, u8),
     ) -> Result<(), Box<Stop>> {
-        // A map or a set changed is the operand's to take, so one nothing else holds is changed where it is.
+        // A list, a map, or a set changed is the operand's to take, so one nothing else holds is changed where it is.
         if let Lib::Data(what @ (Ask::With | Ask::Without)) = lib {
             let recv = self.own(code, at, recv)?;
             let recv = if let Value::Personal(_) = recv { recv.reveal().clone() } else { recv };
             step!(self, walked(&recv, lib, self.revealed(at, first, n)));
-            match data::changed(recv, what, self.revealed(at, first, n))? {
+            let made = match recv {
+                Value::List(items) => lists::changed(items, self.revealed(at, first, n))?,
+                recv => data::changed(recv, what, self.revealed(at, first, n))?,
+            };
+            match made {
                 Some(value) => put!(self, at, dst, value),
                 None => return Err(Stop::said(&*code.strs[name as usize]).into()),
             }
@@ -184,10 +190,35 @@ impl Machine {
         let first = at.base + usize::from(first);
         let args = &self.frames[first..first + usize::from(n)];
         step!(self, walked(recv, lib, args));
-        let Some(value) = library(recv, lib, args)? else {
+        let Some(value) = library(recv, lib, args, &mut self.left)? else {
             return Err(Stop::said(&*code.strs[name as usize]).into());
         };
         put!(self, at, dst, value);
+        Ok(())
+    }
+
+    // A value kept when it goes before the one that is, with what each goes by, which is none before the first
+    // (`Op::Best`).
+    #[inline(never)]
+    pub(super) fn best(
+        &mut self,
+        code: &Code,
+        at: At,
+        kept: u16,
+        (value, key): (Src, Src),
+        last: bool,
+    ) -> Result<(), Box<Stop>> {
+        let key = get!(self, code, at, key).clone();
+        let kept = at.base + usize::from(kept);
+        let before = &self.frames[kept + 1];
+        let better = matches!(before, Value::None) || {
+            step!(self, compared(&key, before));
+            goes_before(&key, before, last)?
+        };
+        if better {
+            self.frames[kept] = self.own(code, at, value)?;
+            self.frames[kept + 1] = key;
+        }
         Ok(())
     }
 
@@ -335,6 +366,13 @@ impl Machine {
                     return Err(Stop::said(&*code.strs[text as usize]).into());
                 };
                 self.walks.push(rows.cursor());
+            }
+            // What is not known of how many is none.
+            Op::SkipRows { many } => {
+                if let Value::Int(many) = get!(self, code, at, many) {
+                    let many = usize::try_from(*many).unwrap_or(if *many < 0 { 0 } else { usize::MAX });
+                    self.walks.last_mut().expect("a walk").skip(many);
+                }
             }
             Op::List { dst, first, n } => {
                 step!(self, u64::from(n));
@@ -590,22 +628,21 @@ impl Machine {
                 let (_, each) = self.gathered.pop().expect("a map gathers");
                 put!(self, at, dst, Value::List(each.into()));
             }
-            Op::Best { kept, value, key, last } => {
-                let key = get!(self, code, at, key).clone();
-                let best = at.base + usize::from(kept);
-                let better = match &self.frames[best..best + 2] {
-                    [Value::None, _] => true,
-                    [_, before] => {
-                        step!(self, compared(&key, before));
-                        goes_before(&key, before, last)?
-                    }
-                    _ => unreachable!("a value and its key"),
-                };
-                if better {
-                    let value = self.own(code, at, value)?;
-                    self.frames[best] = Value::Some(Arc::new(value));
-                    self.frames[best + 1] = key;
-                }
+            Op::Settled { dst, how } => {
+                let (keys, each) = self.gathered.pop().expect("a loop gathers");
+                put!(self, at, dst, lists::settled(how, keys, each, &mut self.left)?);
+            }
+            Op::Valued { dst, map } => {
+                let (_, each) = self.gathered.pop().expect("a loop gathers");
+                let Value::Map(map) = get!(self, code, at, map).reveal() else { unreachable!("a map walked") };
+                let map = Tree::from_sorted(map.iter().map(|(key, _)| key.clone()).zip(each));
+                put!(self, at, dst, Value::Map(map));
+            }
+            Op::Kept { dst, kept } => {
+                let kept = at.base + usize::from(kept);
+                let found = !matches!(self.frames[kept + 1], Value::None);
+                let value = std::mem::take(&mut self.frames[kept]);
+                put!(self, at, dst, if found { Value::Some(Arc::new(value)) } else { Value::None });
             }
             Op::Totalled(total) => {
                 let (rows, each) = self.gathered.last().expect("a map gathers");
@@ -653,10 +690,10 @@ impl Machine {
     }
 }
 
-// A value shown after the text a hole of one is in, as far as a text may go: what was forgotten shows nothing. It gives
-// the steps it takes besides those of the bytes it adds: a number or a date is written out digit by digit, and a text
-// is copied.
-fn show_after(out: &mut String, value: &Value) -> Result<u64, Stop> {
+/// A value shown after the text a hole of one is in, as far as a text may go: what was forgotten shows nothing. It gives
+/// the steps it takes besides those of the bytes it adds: a number or a date is written out digit by digit, and a text
+/// is copied.
+pub(super) fn show_after(out: &mut String, value: &Value) -> Result<u64, Stop> {
     let before = out.len();
     let mut steps = 0;
     match value {

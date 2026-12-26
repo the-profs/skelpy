@@ -783,7 +783,7 @@ export shared seen = 0
     let kinds = [
         ("floats", "Float", 0, 3.0),
         ("bits", "u32", 0, 3.0),
-        ("decimals", "Decimal", 0, 9.0),
+        ("decimals", "Decimal", 0, 6.0),
         ("sines", "sines", 1, 4.0),
     ];
     let costs = in_turns(kinds.len() + 1, |at| {
@@ -835,8 +835,8 @@ export shared seen = 0
     }
     let kinds = [
         ("old", "how old each is", 5.0),
-        ("hours", "its hour in Rome", 9.0),
-        ("by_day", "a map by its day", 12.0),
+        ("hours", "its hour in Rome", 6.0),
+        ("by_day", "a map by its day", 10.0),
         ("grouped", "a map of 10000 keys", 20.0),
     ];
     let costs = in_turns(kinds.len() + 1, |at| {

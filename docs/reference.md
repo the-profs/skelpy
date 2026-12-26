@@ -843,7 +843,7 @@ test "what each kind does" {
 
 | Asked for | What a value of `T` does | Who has it |
 | --- | --- | --- |
-| `T: Ordered` | `<`, `>`, `<=`, `>=`, `min`, `max` | Numbers, amounts, kinds of time, and `Text` |
+| `T: Ordered` | `<`, `>`, `<=`, `>=`, `min`, `max`, `sort` | Numbers, amounts, kinds of time, `Text`, `Bool`, and tuples of these |
 | `T: Key` | Is a key of a `Map`, and what a `Set` holds | What is a key ([Tuples, maps, and sets](#tuples-maps-and-sets)) |
 | `T: Shown` | Is shown in a text, `"{value}"` | Numbers, `Text`, `Bool`, `Id`, kinds of time, amounts, `Bytes`, and tags that hold nothing |
 | `T: Number` | `+`, `-`, `*`, `sum`, and all that the other three say; a whole number from 0 to 127 is written where a `T` goes | `Int`, `Decimal`, `Float`, and the fixed sizes |
@@ -872,6 +872,13 @@ pure longest(words: List[Text]) -> Int {
   words.fold(0, |most, word| max(most, word.length()))
 }
 
+pure most_used(words: List[Text], many: Int) -> List[(Text, Int)] {
+  words.group_by(|word| word).map_values(|all| all.length())
+    .entries().sort_by(|(word, times)| (-times, word)).take(many)
+}
+
+pure is_rising(levels: List[Int]) -> Bool { levels.zip(levels.skip(1)).all(|(level, next)| level < next) }
+
 test "three planets" {
   let all = [
     Planet { name: "Venus", moons: 0, day: 5832.hours },
@@ -883,21 +890,60 @@ test "three planets" {
   expect slowest(all) is some(planet) and planet.name == "Venus"
   expect longest(names(all)) == 5
 }
+
+test "words and levels" {
+  expect most_used(["to", "be", "or", "not", "to", "be", "that"], 2) == [("be", 2), ("to", 2)]
+  expect is_rising([3, 5, 8]) and not is_rising([3, 5, 5])
+}
 ```
+
+A list of others, in their order:
 
 | Of a `List[T]` | Gives |
 | --- | --- |
-| `filter(f)` | The items for which `f` is true, in their order, a `List[T]` |
-| `map(f)` | What `f` gives for each, in their order, a `List` of it |
-| `find(f)` | The first for which `f` is true, an `Option[T]` |
+| `filter(f)` | The items for which `f` is true, a `List[T]` |
+| `map(f)` | What `f` gives for each, a `List` of it |
+| `filter_map(f)` | What the `Option`s hold that `f` gives, without those that are `none` |
+| `flat_map(f)` | The items of the lists that `f` gives, one list after another; `rows.flat_map(\|row\| row)` makes one list of a list of lists |
+| `try_map(f)` | What `f` gives for each, a `Result`: `ok` of the list of what they hold, or the first `err` |
+| `take(n)`, `skip(n)` | The first `n`, and all after them |
+| `take_while(f)`, `skip_while(f)` | Those before the first for which `f` is false, and that one with all after it |
+| `slice(from, to)` | Those from the place `from` up to the place `to`, without it; the first is at 0 |
+| `chunks(n)`, `windows(n)` | A `List[List[T]]`: parts of `n` one after another, the last with what is left; and each `n` that stand together, from every place that has as many |
+| `enumerate()` | Each with its place before it, `(0, x)`, a `List[(Int, T)]` |
+| `zip(other)` | Each with the item of the other list at the same place, a `List[(T, U)]` as long as the shorter |
+| `with(i, x)` | The list with `x` in place of the item at `i`; a place it does not have stops the effect |
+
+One put in order, or apart:
+
+| Of a `List[T]` | Gives |
+| --- | --- |
+| `reverse()` | The items from the last |
+| `sort()`, `sort_by(f)` | The items from the least, or from the one for which `f` gives the least; those that tie stay in their order |
+| `unique()`, `unique_by(f)` | The first of each that are equal, or for which `f` gives the same |
+| `group_by(f)` | A `Map` from each value that `f` gives to the list of the items it is given for |
+| `partition(f)` | `(List[T], List[T])`: those for which `f` is true, and the others |
+
+One value:
+
+| Of a `List[T]` | Gives |
+| --- | --- |
+| `length()`, `first()`, `last()` | How many there are; an `Option[T]` |
+| `find(f)`, `find_index(f)` | The first for which `f` is true, an `Option[T]`; its place, an `Option[Int]` |
+| `has(x)`, `index_of(x)` | Whether an item is equal to `x`; the place of the first that is, an `Option[Int]` |
 | `any(f)`, `all(f)` | Whether `f` is true of one, and of each: of an empty list `false`, and `true` |
 | `count(f)` | For how many `f` is true, an `Int`; how many there are is `length()` |
 | `sum()`, `sum(f)` | The items added, or what `f` gives for each: numbers of any one kind, `Duration`s, or amounts of one currency, in the order of the list; of none, the zero of that kind |
 | `mean()`, `mean(f)` | Their mean, an `Option`, `none` of an empty list: of whole numbers, amounts, or `Duration`s to the nearest unit, a half going up, and of `Float`s |
 | `fold(start, f)` | What `f` makes, `|sum, x| ...`, of what it made last, `start` at first, and of each item in turn |
-| `min_by(f)`, `max_by(f)` | The item for which `f` gives the least, the first of those that tie, and the most, the last of those that tie, an `Option[T]`: a number of any kind, an amount, a `Time`, a `Duration`, a `Date`, a `Zoned`, or a `Text`; an item whose value `forget` cleared is given when there is no other |
+| `min()`, `max()`, `min_by(f)`, `max_by(f)` | The least and the greatest item, or the one for which `f` gives the least and the most, an `Option[T]`: of those that tie the first for the least, and the last for the most |
+| `join(between)` | The items as a text shows them, with a text between each two, a `Text` |
 
-- **A chain goes over its list once.** Each item goes through every function of the chain before the next one does, and no list is made between two of them; `find`, `any`, `all`, and `first()` after another end the walk at the item that answers. A function changes nothing, so the order is seen only in how many [steps](#steps) a chain takes, and in a mistake of arithmetic that an item not reached does not make.
+- **What is put in order** is a number of any kind, an amount, a `Time`, a `Duration`, a `Date`, a `Zoned`, a `Text`, by its characters, a `Bool`, `false` first, or a tuple of these, by what it holds first and then by what is next: `cards.sort_by(|card| (card.suit, card.rank))`. From the greatest is `sort_by(|card| -card.rank)`, or `sort().reverse()`.
+- **What a list does not have is not there.** `take(9)` of three items is the three, `slice(2, 9)` those from the third, `take(-1)` none; parts of less than one item, `chunks(0)`, stop the effect. A place that may not be there is read by `xs[i]`, an `Option`.
+- **An item goes in or out at a place** by the parts around it: `xs.slice(0, i) + [x] + xs.skip(i)`, and `xs.slice(0, i) + xs.skip(i + 1)`.
+- **What `forget` cleared** comes last in a sort and before no other in a `min_by`, is in no group, and is equal to nothing.
+- **A chain goes over its list once.** Each item goes through every function of the chain before the next one does, and no list is made between two of them; `take`, `take_while`, `find`, `any`, `all`, `try_map`, and `first()` after another end the walk at the item that answers, so `(0..n).map(f).take(3)` calls `f` three times. A function changes nothing, so the order is seen only in how many [steps](#steps) a chain takes, and in a mistake of arithmetic that an item not reached does not make.
 - **A `for` over a chain** takes its items one at a time as well: `for planet in all.filter(|planet| planet.moons > 0) { ... }`.
 - **`?` and `return` in a function end that function,** and not the pure around it.
 - **A map is walked by its `entries()`,** `stock.entries().sum(|(product, left)| left)`, whose names between parentheses are what each tuple holds ([Shapes](#shapes)), and a set by its `list()`.
@@ -1655,17 +1701,18 @@ The library is closed: a method not on it does not compile.
 | `Text` | `length()`, in characters; `trim()`, `lower()`, `upper()`; `contains(t)`, `starts_with(t)`, `ends_with(t)`; `bytes()`, in UTF-8 | `Int`; `Text`; `Bool`; `Bytes` |
 | an `Option`, a `Result` | `default(v)`: what it holds, or `v` | what it holds |
 | an `Option` | `or_err(why)`: `ok` of what it holds, or `err(why)` | a `Result` |
-| a `List` | `length()`; `first()`, `last()`; `filter`, `map`, `find`, `any`, `all`, `count`, `sum`, `mean`, `fold`, `min_by`, `max_by`: [Lists](#lists) | `Int`; an `Option` of an item; as each says |
+| a `List` | what is in [Lists](#lists): `length()`, `first()`, `filter(f)`, `sort_by(f)`, and the others | as each says |
 | an amount | `percent(p, "half_even")`: `p` percent, an `Int` or a `Decimal`, rounded to the smallest unit as it says | the amount |
 | an amount | `times(rate, "half_even")`: the amount times a `Decimal`, rounded once, to the smallest unit, as it says | the amount |
 | an amount | `divide(n, "half_even")`: the amount over an `Int` or a `Decimal`, rounded once, to the smallest unit, as it says | the amount |
 | an amount | `divide(b, places, "half_even")`: how many times the amount `b`, of its currency, goes in it, with at most `places` digits after the point | `Decimal` |
 | an amount | `split(n)`: `n` parts, from 1 to 10000, which sum back to the amount; the units left over go one each to the first parts | a `List` of amounts |
 | an `Id` | `short()`: eight letters to read | `Text` |
-| `Int`, a fixed size | `abs()`; `wrapping_add(b)`, `wrapping_sub(b)`, `wrapping_mul(b)`, which keep the bits that fit; `rotate_left(n)`, `rotate_right(n)` | its kind |
+| `Int`, a fixed size | `abs()`; `pow(n)`, to a power from 0; `modulo(b)`, what is left over with the sign of `b`, `(-1).modulo(7) == 6`, where `-1 % 7` is `-1`; `clamp(least, most)`, the nearest from the least to the most | its kind |
+| `Int`, a fixed size | `wrapping_add(b)`, `wrapping_sub(b)`, `wrapping_mul(b)`, which keep the bits that fit; `rotate_left(n)`, `rotate_right(n)` | its kind |
 | `Int`, a fixed size | `count_ones()`, `leading_zeros()`, `trailing_zeros()`, of its bits | `Int` |
-| `Decimal` | `abs()`; `divide(b, places, "half_even")`; `round(places, "half_even")`: with at most `places` digits after the point, rounded as it says | `Decimal` |
-| `Float` | `abs()`; `floor()`, `ceil()`, `trunc()`; `round()`, to the nearest whole, the even one at a half; `sqrt()`, `cbrt()`, `pow(b)`, `hypot(b)`; `exp()`, `ln()`, `log2()`, `log10()`; `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2(x)`, in radians; `sinh()`, `cosh()`, `tanh()` | `Float` |
+| `Decimal` | `abs()`; `pow(n)`, to a power from 0, every digit kept; `clamp(least, most)`; `divide(b, places, "half_even")`; `round(places, "half_even")`: with at most `places` digits after the point, rounded as it says | `Decimal` |
+| `Float` | `abs()`; `modulo(b)`, `clamp(least, most)`; `floor()`, `ceil()`, `trunc()`; `round()`, to the nearest whole, the even one at a half; `sqrt()`, `cbrt()`, `pow(b)`, `hypot(b)`; `exp()`, `ln()`, `log2()`, `log10()`; `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2(x)`, in radians; `sinh()`, `cosh()`, `tanh()` | `Float` |
 | `Decimal`, `Float` | `fixed(places)`: exactly `places` digits after the point, rounded to the nearer and to the even one when halfway | `Text` |
 | a kind of number | `K.of(x)`, `K.wrap(x)`; `K.holds(x)`; `K.parse(t)` ([Numbers](#numbers)) | its kind; `Bool`; an `Option` of its kind |
 | `Id` | `Id.parse(t)`: the identity `t` writes in 32 hex digits, as a page shows `caller` and `skelpy call` prints one, with spaces around it | `Option[Id]`, `none` for anything else |
@@ -1681,13 +1728,14 @@ The library is closed: a method not on it does not compile.
 | `Bytes` | `hex()`, `base64()`; `text()`, of bytes that are UTF-8 | `Text`; `Option[Text]` |
 | a `Map` | `length()`; `has(key)`; `with(key, value)`, `without(key)` | `Int`; `Bool`; the kind of the map |
 | a `Map` | `keys()`; `values()`; `entries()`, each a tuple of a key and its value | a `List` of each, in the order of the keys |
+| a `Map` | `map_values(f)`: the same keys, each with what `f` gives of its value | a `Map` |
 | a `Set` | `length()`; `has(x)`; `within(other)`; `with(x)`, `without(x)`; `list()` | `Int`; `Bool`; `Bool`; the kind of the set; a `List` |
 | `Time`, `Duration`, `Date`, `Zoned` | `Time.parse(t)`, `Duration.parse(t)`, `Date.parse(t)`, `Zoned.parse(t)` | an `Option` of its kind |
 | `Date` | `Date.of(year, month, day)` | `Date` |
 | `Bytes` | `Bytes.of(list)`, of a `List[u8]`; `Bytes.of_hex(t)`, `Bytes.of_base64(t)` | `Bytes`; `Option[Bytes]` |
 | `Map`, `Set` | `Map.of(pairs)`, of a list of tuples of two; `Set.of(list)` | a `Map`; a `Set` |
 
-A tuple has no methods. `places` is an `Int` from 0 to 38. `min(a, b)` and `max(a, b)` take two numbers of one kind, two amounts of one currency, two `Time`s, two `Duration`s, two `Date`s, two `Zoned`s, or two `Text`s; neither a pure nor an effect takes their names. A rounding is `"half_even"`, to the nearer and to the even one when halfway; `"half_up"`, to the nearer and away from zero when halfway; `"down"`, toward zero; or `"up"`, away from zero. A minus reads after a method, as in arithmetic: `(-100 eur).split(3)`, since `-100 eur.split(3)` is the minus of a list. `-75 eur` is an amount below zero.
+A tuple has no methods. `places` is an `Int` from 0 to 38. `min(a, b)` and `max(a, b)` take two numbers of one kind, two amounts of one currency, two `Time`s, two `Duration`s, two `Date`s, two `Zoned`s, two `Text`s, two `Bool`s, or two tuples of these; neither a pure nor an effect takes their names. A rounding is `"half_even"`, to the nearer and to the even one when halfway; `"half_up"`, to the nearer and away from zero when halfway; `"down"`, toward zero; or `"up"`, away from zero. A minus reads after a method, as in arithmetic: `(-100 eur).split(3)`, since `-100 eur.split(3)` is the minus of a list. `-75 eur` is an amount below zero.
 
 ## Tests
 
@@ -1827,7 +1875,7 @@ A write of a row records that row: the collection, its id, the value before, and
 
 `locks orders` reads every row of that collection and may write the whole collection; an effect that needs two holds each by a clause of its own, `locks orders locks stock`. It stays on this log. It is not a per-row operation, and it does not cross to another log.
 
-`rows.sum(|r| r.total)` adds a value of each row, `rows.count(|r| r.open)` counts the rows for which it is true, and `rows.mean(|r| r.total)` is their mean; the start of a `sum` is `0` when it is not given, and each reads only the rows its `where` keeps. `declassify` publishes one of them, and not a `first` or a `last`, which is one row over a collection that the effect `locks`, when its body reads a personal field: written there or through a `let`. The rows counted are those whose value is not zero; there must be at least as many as it says, `declassify(total, 10)`, five when it says none, none may make more than half of it, and the rows of a new release must differ from those of every earlier release of that collection, whatever it added up, by none or by as many, or the call fails `too_few`; a second release of the same total over the same rows fails too. The body and its `where` read the row and the state: a value the call brings, or a test of an `Id`, of a part or a text of one, of a row whole, or of whether a row is there under one, in them or in a pure they call, could single a person out and does not compile. A pure that publishes a total is held to the same, what it is given is what the call brings, and only an effect calls it: a flow, an invariant, or a screen that did would publish on its own. [What it promises](design/personal.md#what-declassify-lets-out), and what it does not, is in the design. A row is known by the key it answers to, its `id`, with its value, so one that changed differs once, as one that came or went does. A collection is released at most once a minute, through a restart too, counted from a release that committed to the time of the call; a call releases one total. A number below three or above a million does not compile ([bound](errors.md#bound)), and `skelpy map` says the number of each.
+`rows.sum(|r| r.total)` adds a value of each row, `rows.count(|r| r.open)` counts the rows for which it is true, and `rows.mean(|r| r.total)` is their mean; the start of a `sum` is `0` when it is not given, and each reads only the rows that a `filter` before it keeps. `declassify` publishes one of them, and not a `first` or a `last`, which is one row over a collection that the effect `locks`, when its body reads a personal field: written there or through a `let`. The rows counted are those whose value is not zero; there must be at least as many as it says, `declassify(total, 10)`, five when it says none, none may make more than half of it, and the rows of a new release must differ from those of every earlier release of that collection, whatever it added up, by none or by as many, or the call fails `too_few`; a second release of the same total over the same rows fails too. The functions of the total, and of a `filter` or a `map` before it, read the row and the state: a value the call brings, or a test of an `Id`, of a part or a text of one, of a row whole, or of whether a row is there under one, in them or in a pure they call, could single a person out and does not compile. A pure that publishes a total is held to the same, what it is given is what the call brings, and only an effect calls it: a flow, an invariant, or a screen that did would publish on its own. [What it promises](design/personal.md#what-declassify-lets-out), and what it does not, is in the design. A row is known by the key it answers to, its `id`, with its value, so one that changed differs once, as one that came or went does. A collection is released at most once a minute, through a restart too, counted from a release that committed to the time of the call; a call releases one total. A number below three or above a million does not compile ([bound](errors.md#bound)), and `skelpy map` says the number of each.
 
 ### Copies that may be old
 

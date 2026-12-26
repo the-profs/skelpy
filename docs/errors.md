@@ -30,7 +30,7 @@ effect buy() {
 
 A name of another module is reached through it, `orders.place`, and must be exported there: see `private`. What `locks` names is a `shared`, and so is what a flow or a relation is of.
 
-A kind has the methods of [the library](reference.md#forms) and no others, and the mistake lists them, and says the kind that has the one asked for: a `Time` has no `hour()`, since an hour is of a zone, `now.in_zone("Europe/Rome").hour()`. A kind is asked only what it has, `Date.of(...)` and `Date.parse(...)`, and its name alone is not a value. The units of a length of time are `ms`, `s`, `min`, `hour`, `hours`, `day`, `days`, `year`, and `years`.
+A kind has the methods of [the library](reference.md#forms) and no others: the mistake lists them, or writes what is said here for a name of another language, and says the kind that has the one asked for: a `Time` has no `hour()`, since an hour is of a zone, `now.in_zone("Europe/Rome").hour()`. A kind is asked only what it has, `Date.of(...)` and `Date.parse(...)`, and its name alone is not a value. The units of a length of time are `ms`, `s`, `min`, `hour`, `hours`, `day`, `days`, `year`, and `years`.
 
 ## no-field
 
@@ -1855,6 +1855,8 @@ effect find(shop: secret, name: Text) -> List[Product] {
 ## arguments
 
 A call gives as many values as the effect, the pure, the flow, or the screen takes, in the order of its parameters, and the mistake shows them with their kinds, `add(a: Int, b: Int)`; a record names every field it has.
+
+What is asked of a list takes a function or none, and has a name for each: `sort()` puts the values in their own order, and `sort_by(|card| card.rank)` in that of what the function gives of one of them, not of how two compare; so do `min` and `min_by`, `unique` and `unique_by`, and `length()` says how many there are where `count(f)` says of how many `f` is true ([Lists](reference.md#lists)).
 
 ```skyview wrong
 <!-- app.sky -->

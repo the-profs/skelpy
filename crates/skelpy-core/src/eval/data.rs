@@ -12,7 +12,7 @@ use crate::value::{Value, base64, hex, unbase64, unhex};
 use crate::zones::{Zone, read_time};
 use std::sync::Arc;
 
-/// A method of a kind of data.
+/// A method of a kind of data, or of a list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
     InZone,
@@ -45,6 +45,15 @@ pub(crate) enum Ask {
     Keys,
     Values,
     Entries,
+    Take,
+    Skip,
+    Reverse,
+    Enumerate,
+    Zip,
+    Chunks,
+    Windows,
+    IndexOf,
+    Join,
 }
 
 impl Ask {
@@ -81,6 +90,15 @@ impl Ask {
             "keys" => Ask::Keys,
             "values" => Ask::Values,
             "entries" => Ask::Entries,
+            "take" => Ask::Take,
+            "skip" => Ask::Skip,
+            "reverse" => Ask::Reverse,
+            "enumerate" => Ask::Enumerate,
+            "zip" => Ask::Zip,
+            "chunks" => Ask::Chunks,
+            "windows" => Ask::Windows,
+            "index_of" => Ask::IndexOf,
+            "join" => Ask::Join,
             _ => return None,
         })
     }
@@ -388,20 +406,18 @@ pub(crate) fn no_moment(op: Bin, b: &Value) -> Stop {
 /// An operator of two values that are not both numbers, amounts, times, texts, or lists; none when it is not of them.
 pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Option<Result<Value, Stop>> {
     use Value as V;
-    let held = |n: Option<i64>, of: fn(i64) -> Value| Some(n.map(of).ok_or_else(|| past(op)));
+    let held = |n: Option<i64>, of: &dyn Fn(i64) -> Value| Some(n.map(of).ok_or_else(|| past(op)));
     let days = |day: Date, n: Option<i64>| {
         let made = n.and_then(|n| day.plus_days(n));
         Some(self::day(made).map(V::Date))
     };
     match (op, a, b) {
-        (Bin::Sub, V::Zoned(x), V::Zoned(y)) => held(x.at.checked_sub(y.at), V::Duration),
+        (Bin::Sub, V::Zoned(x), V::Zoned(y)) => held(x.at.checked_sub(y.at), &V::Duration),
         (Bin::Add, V::Zoned(x), V::Duration(y)) | (Bin::Add, V::Duration(y), V::Zoned(x)) => {
-            let zone = x.zone;
-            Some(held(x.at.checked_add(*y), V::Time)?.map(|at| in_zone(&at, zone)))
+            held(x.at.checked_add(*y), &|at| V::Zoned(Zoned { at, zone: x.zone }))
         }
         (Bin::Sub, V::Zoned(x), V::Duration(y)) => {
-            let zone = x.zone;
-            Some(held(x.at.checked_sub(*y), V::Time)?.map(|at| in_zone(&at, zone)))
+            held(x.at.checked_sub(*y), &|at| V::Zoned(Zoned { at, zone: x.zone }))
         }
         (Bin::Add, V::Date(x), V::Int(n)) | (Bin::Add, V::Int(n), V::Date(x)) => days(*x, Some(*n)),
         (Bin::Sub, V::Date(x), V::Int(n)) => days(*x, n.checked_neg()),
@@ -439,6 +455,11 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Option<Result<Value, Stop>> 
     }
 }
 
-fn in_zone(at: &Value, zone: Zone) -> Value {
-    if let Value::Time(at) = at { Value::Zoned(Zoned { at: *at, zone }) } else { Value::None }
+/// A `Time` as the clocks of a zone show it, and what is unknown as it is; none of any other value.
+pub(super) fn in_zone(at: &Value, zone: Zone) -> Option<Value> {
+    match at.reveal() {
+        Value::Time(at) => Some(Value::Zoned(Zoned { at: *at, zone })),
+        Value::Forgotten => Some(Value::Forgotten),
+        _ => None,
+    }
 }

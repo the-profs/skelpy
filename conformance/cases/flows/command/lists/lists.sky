@@ -1,0 +1,85 @@
+// What is asked of a list, by programs of several kinds: a measuring station, a deck of cards, words, and the pages of a
+// shelf that people read together.
+enum Suit { Clubs, Hearts }
+record Card { suit: Suit, rank: Int }
+
+pure place(suit: Suit) -> Int { match suit { Clubs -> 0, Hearts -> 1 } }
+
+pure sorted(hand: List[Card]) -> List[Card] { hand.sort_by(|card| (place(card.suit), card.rank)) }
+
+pure straight(hand: List[Card]) -> Bool {
+  let ranks = hand.map(|card| card.rank).sort()
+  ranks.zip(ranks.skip(1)).all(|(rank, next)| next == rank + 1)
+}
+
+// The mean of each three levels that follow one another, where a level is known.
+pure smooth(levels: List[Option[Float]]) -> List[Float] {
+  levels.filter_map(|level| level).windows(3).filter_map(|three| three.mean())
+}
+
+pure used(text: List[Text]) -> List[(Text, Int)] {
+  text.group_by(|word| word).map_values(|all| all.length()).entries().sort_by(|(word, times)| (-times, word))
+}
+
+pure read(line: Text) -> Result[Int, Text] { Int.parse(line).or_err("{line} is not a number") }
+
+// A ring of places, where the one before the first is the last.
+pure beside(at: Int, size: Int) -> (Int, Int) { ((at - 1).modulo(size), (at + 1).modulo(size)) }
+
+test "a hand of cards" {
+  let hand = [
+    Card { suit: Hearts, rank: 4 }, Card { suit: Clubs, rank: 6 }, Card { suit: Clubs, rank: 5 },
+    Card { suit: Hearts, rank: 3 }
+  ]
+  expect sorted(hand).map(|card| card.rank) == [5, 6, 3, 4]
+  expect straight(hand) and not straight(hand.skip(1))
+  let (red, black) = hand.partition(|card| card.suit == Hearts)
+  expect red.length() == 2 and black.max_by(|card| card.rank) is some(best) and best.rank == 6
+  expect hand.unique_by(|card| card.suit).map(|card| card.rank) == [4, 6]
+  expect hand.with(0, Card { suit: Clubs, rank: 1 }).min_by(|card| card.rank) is some(Card { rank: 1 })
+}
+
+test "levels, words, and lines" {
+  expect smooth([some(1), none, some(2), some(6), some(4)]) == [3, 4]
+  expect used(["a", "rose", "is", "a", "rose", "is", "a", "rose"]).take(2) == [("a", 3), ("rose", 3)]
+  expect ["3", "4"].try_map(read) == ok([3, 4])
+  expect ["3", "x", "y"].try_map(read) == err("x is not a number")
+  expect ["ab", "c"].flat_map(|word| [word, word.upper()]).join("-") == "ab-AB-c-C"
+}
+
+test "places" {
+  let xs = [10, 20, 30, 40, 50]
+  expect xs.slice(1, 3) == [20, 30] and xs.slice(3, 99) == [40, 50] and xs.take(-1) == []
+  expect xs.chunks(2) == [[10, 20], [30, 40], [50]]
+  expect xs.enumerate().filter(|(at, x)| at * 10 != x).length() == 5
+  expect xs.has(30) and xs.index_of(30) == some(2) and xs.find_index(|x| x > 50) == none
+  expect xs.take_while(|x| x < 30) + xs.skip_while(|x| x < 30) == xs
+  expect xs.reverse().max() == some(50) and [true, false].min() == some(false)
+  expect beside(0, 8) == (7, 1) and beside(7, 8) == (6, 0)
+  expect 2.pow(10) == 1024 and 130.clamp(0, 100) == 100
+}
+
+record Page { id: Id, title: Text, read: Int }
+shared pages: List[Page] = []
+
+effect add(title: Text, times: Int) {
+  allow anyone
+  let id = Id.new()
+  pages[id] <- Page { id: id, title: title, read: times }
+}
+
+// The pages read most, in parts of a size that the caller says.
+effect shelf(size: Int) -> List[List[Text]] locks pages {
+  allow anyone
+  pages.sort_by(|page| (-page.read, page.title)).map(|page| page.title).chunks(size)
+}
+
+effect put(at: Int) -> List[Int] {
+  allow anyone
+  [1, 2, 3].with(at, 0)
+}
+
+effect held(level: Int, least: Int, most: Int) -> Int {
+  allow anyone
+  level.clamp(least, most)
+}

@@ -10,7 +10,7 @@ use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{NoHooks, NoNames, Stop};
 use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::syntax::parser::parse;
-use skelpy_core::syntax::show::show_expr;
+use skelpy_core::syntax::show::show_written;
 use skelpy_core::value::key::{Key, map_of};
 use skelpy_core::value::{Held, Value};
 use skelpy_core::wire::{expr_of, expr_value};
@@ -32,6 +32,61 @@ enum Kind {
 
 // An enum some of whose tags hold values, as `Option` holds one, and a list among them.
 const HELD: [(&str, &[Kind]); 3] = [("Empty", &[]), ("One", &[Kind::Int]), ("Two", &[Kind::Int, Kind::List])];
+
+// A method of a list: its name, what comes after it where it gives no value of a kind drawn here, the kinds it is given,
+// how many values its function takes, and what that and it give.
+#[derive(Debug)]
+struct Method {
+    name: &'static str,
+    then: &'static str,
+    given: &'static [Kind],
+    by: Option<(usize, Kind)>,
+    gives: Kind,
+}
+
+const fn method(name: &'static str, takes: &'static [Kind], by: Option<Kind>, gives: Kind) -> Method {
+    let by = if let Some(by) = by { Some((1, by)) } else { None };
+    Method { name, then: "", given: takes, by, gives }
+}
+
+const EACH: [Method; 29] = [
+    method("take", &[Kind::Int], None, Kind::List),
+    method("skip", &[Kind::Int], None, Kind::List),
+    method("take_while", &[], Some(Kind::Bool), Kind::List),
+    method("skip_while", &[], Some(Kind::Bool), Kind::List),
+    method("slice", &[Kind::Int, Kind::Int], None, Kind::List),
+    method("reverse", &[], None, Kind::List),
+    method("sort", &[], None, Kind::List),
+    method("sort_by", &[], Some(Kind::Int), Kind::List),
+    method("unique", &[], None, Kind::List),
+    method("unique_by", &[], Some(Kind::Int), Kind::List),
+    method("filter_map", &[], Some(Kind::Opt), Kind::List),
+    method("flat_map", &[], Some(Kind::List), Kind::List),
+    // Each with its place or with one of another list, and what is made of the two.
+    Method { name: "enumerate", then: "map", given: &[], by: Some((2, Kind::Int)), gives: Kind::List },
+    Method { name: "zip", then: "map", given: &[Kind::List], by: Some((2, Kind::Int)), gives: Kind::List },
+    Method {
+        name: "group_by",
+        then: "values().flat_map(|all| all)",
+        given: &[],
+        by: Some((1, Kind::Int)),
+        gives: Kind::List,
+    },
+    Method { name: "partition", then: "1", given: &[], by: Some((1, Kind::Bool)), gives: Kind::List },
+    Method { name: "chunks", then: "flat_map(|all| all.reverse())", given: &[], by: None, gives: Kind::List },
+    method("last", &[], None, Kind::Opt),
+    method("min", &[], None, Kind::Opt),
+    method("max", &[], None, Kind::Opt),
+    method("min_by", &[], Some(Kind::Int), Kind::Opt),
+    method("max_by", &[], Some(Kind::Int), Kind::Opt),
+    method("find", &[], Some(Kind::Bool), Kind::Opt),
+    method("find_index", &[], Some(Kind::Bool), Kind::Opt),
+    method("index_of", &[Kind::Int], None, Kind::Opt),
+    method("any", &[], Some(Kind::Bool), Kind::Bool),
+    method("all", &[], Some(Kind::Bool), Kind::Bool),
+    method("has", &[Kind::Int], None, Kind::Bool),
+    method("count", &[], Some(Kind::Bool), Kind::Int),
+];
 
 impl Kind {
     fn written(self) -> &'static str {
@@ -79,6 +134,9 @@ enum E {
     Sum(Box<E>, String, Block),
     Fold(Box<E>, Box<E>, String, String, Block),
     Filter(Box<E>, Box<E>),
+    // Another method asked of a list, `EACH`, with what it is given and the function written in it.
+    Each(Box<E>, &'static Method, Vec<E>, Option<(Vec<String>, Block)>),
+    MapValues(Box<E>, String, Block),
     Function(String, Block),
     Apply(String, Box<E>),
     Call(usize, Vec<E>),
@@ -391,6 +449,19 @@ impl Drawing {
         S::Var(name, Kind::Int, value)
     }
 
+    // A method of a list that gives this kind.
+    fn each(&mut self, kind: Kind) -> E {
+        let fit: Vec<&Method> = EACH.iter().filter(|one| one.gives == kind).collect();
+        let method = fit[self.below(fit.len())];
+        let list = Box::new(self.value(Kind::List));
+        let given = method.given.iter().map(|kind| self.value(*kind)).collect();
+        let by = method.by.map(|(takes, gives)| {
+            let bound = self.bound(&[Kind::Int, Kind::Int][..takes]);
+            (names_of(&bound), self.function(bound, gives))
+        });
+        E::Each(list, method, given, by)
+    }
+
     #[allow(clippy::too_many_lines)]
     fn value(&mut self, kind: Kind) -> E {
         if (self.left == 0 || self.below(3) == 0)
@@ -430,7 +501,8 @@ impl Drawing {
             _ => {}
         }
         match kind {
-            Kind::Int => match self.below(12) {
+            Kind::Int => match self.below(13) {
+                12 => self.each(kind),
                 0..=2 => {
                     let op = ["+", "-", "*"][self.below(3)];
                     E::Math(op, Box::new(self.value(Kind::Int)), Box::new(self.value(Kind::Int)))
@@ -458,7 +530,8 @@ impl Drawing {
                 8 | 9 if self.tries => E::Try(Box::new(self.value(Kind::Opt))),
                 _ => E::Int(self.small()),
             },
-            Kind::Bool => match self.below(5) {
+            Kind::Bool => match self.below(7) {
+                5 | 6 => self.each(kind),
                 0 => E::Logic(
                     ["and", "or"][self.below(2)],
                     Box::new(self.value(Kind::Bool)),
@@ -474,7 +547,8 @@ impl Drawing {
                     E::Compare(op, Box::new(self.value(Kind::Int)), Box::new(self.value(Kind::Int)))
                 }
             },
-            Kind::List => match self.below(8) {
+            Kind::List => match self.below(18) {
+                8..=17 => self.each(kind),
                 0 | 1 => {
                     let n = 1 + self.below(3);
                     E::List((0..n).map(|_| self.value(Kind::Int)).collect())
@@ -495,7 +569,13 @@ impl Drawing {
                 }
                 _ => E::Values(Box::new(self.value(Kind::Map))),
             },
-            Kind::Map => match self.below(4) {
+            Kind::Map => match self.below(5) {
+                4 => {
+                    let map = Box::new(self.value(Kind::Map));
+                    let item = self.fresh(false);
+                    let body = self.function(vec![(item.clone(), Kind::Int)], Kind::Int);
+                    E::MapValues(map, item, body)
+                }
                 0 => E::Pairs(Box::new(self.value(Kind::Int)), Box::new(self.value(Kind::Int))),
                 1 | 2 => E::With(
                     Box::new(self.value(Kind::Map)),
@@ -504,7 +584,8 @@ impl Drawing {
                 ),
                 _ => E::Without(Box::new(self.value(Kind::Map)), Box::new(self.value(Kind::Int))),
             },
-            Kind::Opt => match self.below(4) {
+            Kind::Opt => match self.below(8) {
+                4..=7 => self.each(kind),
                 0 => E::First(Box::new(self.value(Kind::List))),
                 1 => E::At(Box::new(self.value(Kind::Map)), Box::new(self.value(Kind::Int))),
                 2 => E::Some(Box::new(self.value(Kind::Int))),
@@ -730,6 +811,29 @@ impl Text {
         self.put(")");
     }
 
+    // A method of a list, with what is asked of what it gives.
+    fn asked(&mut self, list: &E, method: &Method, given: &[E], by: Option<&(Vec<String>, Block)>) {
+        self.put("(");
+        let is_after = method.then == "map";
+        match by {
+            Some((names, body)) if !is_after => self.over(list, method.name, None, &names[0], body),
+            _ if method.name == "chunks" => self.method(list, method.name, &[&E::Int(2)]),
+            _ => self.method(list, method.name, &given.iter().collect::<Vec<_>>()),
+        }
+        match by {
+            Some((names, body)) if is_after => {
+                let _ = write!(self.0, ".map(|({})| ", names.join(", "));
+                self.block("", body);
+                self.put(")");
+            }
+            _ if method.then.is_empty() => {}
+            _ => {
+                let _ = write!(self.0, ".{}", method.then);
+            }
+        }
+        self.put(")");
+    }
+
     fn value(&mut self, e: &E) {
         match e {
             E::Int(n) if *n < 0 => {
@@ -807,6 +911,8 @@ impl Text {
                 self.over(list, "fold", Some(from), &format!("{sum}, {item}"), body);
             }
             E::Filter(list, keep) => self.method(list, "filter", &[keep]),
+            E::MapValues(map, item, body) => self.over(map, "map_values", None, item, body),
+            E::Each(list, method, given, by) => self.asked(list, method, given, by.as_ref()),
             E::Function(param, body) => {
                 let _ = write!(self.0, "|{param}: Int| ");
                 self.block("", body);
@@ -1036,6 +1142,82 @@ impl<'p> Reading<'p> {
         self.called(names, function.1)
     }
 
+    // What a method of `EACH` gives, each written out the plainest way: what its function gives of every value, and then
+    // what is made of those.
+    fn asked(
+        &mut self,
+        method: &Method,
+        list: Vec<i64>,
+        given: &[V<'p>],
+        by: Option<&'p (Vec<String>, Block)>,
+    ) -> Result<V<'p>, Leave<'p>> {
+        let place = |at: usize| i64::try_from(at).expect("small");
+        let size = |at: usize| usize::try_from(given[at].int()).unwrap_or(0);
+        let mut made = Vec::new();
+        if let Some((names, body)) = by {
+            for (at, n) in list.iter().enumerate() {
+                let values = match (names.len(), given) {
+                    (1, _) => vec![*n],
+                    (_, []) => vec![place(at), *n],
+                    (_, [other, ..]) => match other.clone().list().get(at) {
+                        Some(other) => vec![*n, *other],
+                        None => break,
+                    },
+                };
+                let names = names.iter().map(String::as_str).zip(values.into_iter().map(V::Int)).collect();
+                made.push(self.over(names, body)?);
+            }
+        }
+        let both = || made.iter().zip(&list);
+        let holding = || made.iter().take_while(|one| one.holds()).count();
+        let first_of = |keys: Vec<i64>| {
+            let first = keys.iter().enumerate().filter(|(at, key)| !keys[..*at].contains(key));
+            first.map(|(at, _)| list[at]).collect::<Vec<i64>>()
+        };
+        let keys = || made.iter().map(V::int).collect::<Vec<i64>>();
+        let ordered = || {
+            let mut all: Vec<(i64, i64)> = keys().into_iter().zip(list.iter().copied()).collect();
+            all.sort_by_key(|(key, _)| *key);
+            all.into_iter().map(|(_, n)| n).collect::<Vec<i64>>()
+        };
+        Ok(match method.name {
+            "take" => V::List(list.iter().copied().take(size(0)).collect()),
+            "skip" => V::List(list.iter().copied().skip(size(0)).collect()),
+            "take_while" => V::List(list[..holding()].to_vec()),
+            "skip_while" => V::List(list[holding()..].to_vec()),
+            "slice" => V::List(list.iter().copied().take(size(1)).skip(size(0)).collect()),
+            "reverse" => V::List(list.iter().rev().copied().collect()),
+            "sort" => {
+                let mut list = list;
+                list.sort_unstable();
+                V::List(list)
+            }
+            "sort_by" | "group_by" => V::List(ordered()),
+            "unique" => V::List(first_of(list.clone())),
+            "unique_by" => V::List(first_of(keys())),
+            "filter_map" => V::List(
+                made.iter().filter_map(|one| if let V::Opt(n) = one { *n } else { panic!("an option") }).collect(),
+            ),
+            "flat_map" => V::List(made.into_iter().flat_map(V::list).collect()),
+            "enumerate" | "zip" => V::List(keys()),
+            "partition" => V::List(both().filter(|(one, _)| !one.holds()).map(|(_, n)| *n).collect()),
+            "chunks" => V::List(list.chunks(2).flat_map(|two| two.iter().rev().copied()).collect()),
+            "last" => V::Opt(list.last().copied()),
+            "min" => V::Opt(list.iter().copied().min()),
+            "max" => V::Opt(list.iter().copied().max()),
+            "min_by" => V::Opt(both().min_by_key(|(key, _)| key.int()).map(|(_, n)| *n)),
+            "max_by" => V::Opt(both().max_by_key(|(key, _)| key.int()).map(|(_, n)| *n)),
+            "find" => V::Opt(both().find(|(one, _)| one.holds()).map(|(_, n)| *n)),
+            "find_index" => V::Opt(made.iter().position(V::holds).map(place)),
+            "index_of" => V::Opt(list.iter().position(|n| *n == given[0].int()).map(place)),
+            "any" => V::Bool(made.iter().any(V::holds)),
+            "all" => V::Bool(made.iter().all(V::holds)),
+            "has" => V::Bool(list.contains(&given[0].int())),
+            "count" => V::Int(place(made.iter().filter(|one| one.holds()).count())),
+            name => panic!("{name} is a method of a list"),
+        })
+    }
+
     #[allow(clippy::too_many_lines)]
     fn value(&mut self, e: &'p E) -> Result<V<'p>, Leave<'p>> {
         self.left = self.left.checked_sub(1).ok_or(Leave::Long)?;
@@ -1148,6 +1330,17 @@ impl<'p> Reading<'p> {
                 }
                 V::List(out)
             }
+            E::MapValues(map, item, body) => {
+                let V::Map(map) = self.value(map)? else { panic!("a map") };
+                let each = |(key, n)| Ok((key, self.over(vec![(item.as_str(), V::Int(n))], body)?.int()));
+                V::Map(map.into_iter().map(each).collect::<Result<_, Leave<'p>>>()?)
+            }
+            E::Each(list, method, given, by) => {
+                let list = self.value(list)?.list();
+                let given = given.iter().map(|e| self.value(e)).collect::<Result<Vec<V<'p>>, Leave<'p>>>()?;
+                self.left = self.left.checked_sub(list.len()).ok_or(Leave::Long)?;
+                self.asked(method, list, &given, by.as_ref())?
+            }
             E::Function(param, body) => V::Func(Rc::new((param.as_str(), body, self.names.clone()))),
             E::Apply(name, arg) => {
                 let function = self.names.iter().rev().find(|(held, _)| *held == name).expect("a function").1.clone();
@@ -1227,7 +1420,7 @@ fn hold(seed: u64) -> usize {
     let items = parse(&text, None).expect("it parses");
     let bodies: Vec<String> = items
         .iter()
-        .filter_map(|item| if let ItemKind::Pure(pure) = &item.kind { Some(show_expr(&pure.body)) } else { None })
+        .filter_map(|item| if let ItemKind::Pure(pure) = &item.kind { Some(show_written(&pure.body)) } else { None })
         .collect();
     let shown = written(&pures, Some(&bodies));
     // As a window is sent it.

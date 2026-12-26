@@ -1,8 +1,8 @@
 //! The operators and the library (docs/reference.md, "The library"): what each kind can be asked, and nothing else.
 //! The type checker holds a program to the list; a value that is not what a method asks for is said as it stops.
 
-use super::Stop;
 use super::data::{self, Ask};
+use super::{Stop, lists};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::text;
 use crate::value::list::List;
@@ -133,6 +133,8 @@ pub(crate) enum Lib {
     Divide,
     Round,
     Fixed,
+    Modulo,
+    Clamp,
     Float(FloatOp),
     Data(Ask),
 }
@@ -164,6 +166,8 @@ impl Lib {
             "divide" => Lib::Divide,
             "round" => Lib::Round,
             "fixed" => Lib::Fixed,
+            "modulo" => Lib::Modulo,
+            "clamp" => Lib::Clamp,
             _ => match Ask::of(name) {
                 Some(ask) => Lib::Data(ask),
                 None => Lib::Float(FloatOp::of(name)?),
@@ -304,12 +308,9 @@ fn numbers(op: Bin, a: &Value, b: &Value) -> Option<Result<Value, Stop>> {
             .map(Value::Float)
         }
         (Value::Decimal(x), Value::Decimal(y)) => match op {
-            Bin::Add => x.add(y),
-            Bin::Sub => x.add(&y.neg()),
-            Bin::Mul => x.mul(y),
+            Bin::Add | Bin::Sub | Bin::Mul => decimals(op, x, y),
             _ => return None,
-        }
-        .map(Value::Decimal),
+        },
         _ => whole_op(op.whole()?, a, b),
     };
     Some(held(result, text, kind))
@@ -332,7 +333,8 @@ pub(crate) fn one(op: OneOp, value: &Value) -> Result<Value, Stop> {
     held(result, text, Number::of_value(value).unwrap_or(Number::Int))
 }
 
-/// Two values of one kind in their order: numbers, amounts of one currency, times, and texts by their characters.
+/// Two values of one kind in their order: numbers, amounts of one currency, times, texts by their characters, `false` and
+/// then `true`, and tuples by what they hold first, and then by what is next.
 pub(crate) fn order(a: &Value, b: &Value) -> Result<Ordering, Stop> {
     match (a, b) {
         (Value::Int(left), Value::Int(right))
@@ -349,7 +351,37 @@ pub(crate) fn order(a: &Value, b: &Value) -> Result<Ordering, Stop> {
         (Value::Fixed(left), Value::Fixed(right)) if left.width() == right.width() => Ok(left.cmp(right)),
         (Value::Decimal(left), Value::Decimal(right)) => Ok(left.cmp(right)),
         (Value::Float(left), Value::Float(right)) => Ok(left.cmp(right)),
+        (Value::Bool(left), Value::Bool(right)) => Ok(left.cmp(right)),
+        (Value::Tuple(left), Value::Tuple(right)) if left.len() == right.len() => {
+            for (left, right) in left.iter().zip(right.iter()) {
+                let ordering = order(left.reveal(), right.reveal())?;
+                if ordering.is_ne() {
+                    return Ok(ordering);
+                }
+            }
+            Ok(Ordering::Equal)
+        }
         _ => Err(Stop::said(format!("cannot order {} and {}", kind(a), kind(b)))),
+    }
+}
+
+/// The same of two keys that values are put in order by, or the least or the most of which is looked for: one that was
+/// forgotten, or a part of one, stands to every other as `lost` says.
+pub(crate) fn order_of_keys(a: &Value, b: &Value, lost: Ordering) -> Result<Ordering, Stop> {
+    match (a.reveal(), b.reveal()) {
+        (Value::Forgotten, Value::Forgotten) => Ok(Ordering::Equal),
+        (Value::Forgotten, _) => Ok(lost),
+        (_, Value::Forgotten) => Ok(lost.reverse()),
+        (Value::Tuple(x), Value::Tuple(y)) if x.len() == y.len() => {
+            for (x, y) in x.iter().zip(y.iter()) {
+                let ordering = order_of_keys(x, y, lost)?;
+                if ordering.is_ne() {
+                    return Ok(ordering);
+                }
+            }
+            Ok(Ordering::Equal)
+        }
+        (a, b) => order(a, b),
     }
 }
 
@@ -358,6 +390,15 @@ pub(crate) fn order(a: &Value, b: &Value) -> Result<Ordering, Stop> {
 /// nothing that others count on.
 pub(crate) fn unknown(values: &[&Value]) -> bool {
     values.iter().any(|value| matches!(value, Value::Forgotten))
+}
+
+// Whether a tuple holds one, wherever in it, so that it stands in no order.
+fn holds_unknown(value: &Value) -> bool {
+    match value.reveal() {
+        Value::Forgotten => true,
+        Value::Tuple(items) => items.iter().any(holds_unknown),
+        _ => false,
+    }
 }
 
 /// So many steps taken from those left, or none left.
@@ -409,6 +450,7 @@ pub(crate) fn compared(a: &Value, b: &Value) -> u64 {
     match (a, b) {
         (Value::Text(a), Value::Text(b)) => steps_of(a.len().min(b.len())),
         (Value::Bytes(a), Value::Bytes(b)) => steps_of(a.len().min(b.len())),
+        (Value::Tuple(_), Value::Tuple(_)) => whole(a).min(whole(b)),
         _ => 0,
     }
 }
@@ -416,6 +458,8 @@ pub(crate) fn compared(a: &Value, b: &Value) -> u64 {
 /// How many steps a method takes for what it reads of the value it is asked of, and for what it makes.
 pub(crate) fn walked(recv: &Value, lib: Lib, args: &[Value]) -> u64 {
     match (recv, lib, args) {
+        // The nodes on the way to one of its values, as to one of a map; what else is asked of a list says its own.
+        (Value::List(items), Lib::Data(Ask::With), _) => u64::from(usize::BITS - items.len().leading_zeros()) / 4,
         (Value::List(_), ..) | (Value::Map(_) | Value::Set(_) | Value::Bytes(_), Lib::Length, _) => 0,
         (Value::Map(map), Lib::Data(Ask::Has | Ask::With | Ask::Without), [key, ..]) => sought(key, map.len()),
         (Value::Set(set), Lib::Data(Ask::Has | Ask::With | Ask::Without), [key, ..]) => sought(key, set.len()),
@@ -471,8 +515,8 @@ pub(crate) fn depth(value: &Value, left: &mut u64) -> Result<usize, Stop> {
     read(left, |values| value.depth_within(values))
 }
 
-// Whether two values are the same.
-fn same(a: &Value, b: &Value, left: &mut u64) -> Result<bool, Stop> {
+/// Whether two values are the same.
+pub(crate) fn same(a: &Value, b: &Value, left: &mut u64) -> Result<bool, Stop> {
     if !matches!(
         a,
         Value::List(_)
@@ -516,6 +560,17 @@ pub(crate) fn amounts(op: Bin, a: &Value, b: &Value) -> Option<Result<Value, Not
     Some(made.map(|amount| Value::Money { amount, currency: *currency }).ok_or(Nothing))
 }
 
+/// What an operator gives of two decimals: none when a `Decimal` does not hold it, and for one that is not of them.
+pub(crate) fn decimals(op: Bin, x: &Decimal, y: &Decimal) -> Option<Value> {
+    let made = match op {
+        Bin::Add => x.add(y),
+        Bin::Sub => x.add(&y.neg()),
+        Bin::Mul => x.mul(y),
+        _ => return op.order(x.cmp(y)).map(Value::Bool),
+    };
+    made.map(Value::Decimal)
+}
+
 /// An operator of two values, which takes the steps that what it walks of them costs from those left.
 pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value, Stop> {
     let text = op.text();
@@ -550,7 +605,7 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
             held_bytes(x.len() + y.len())?;
             steps_of(x.len() + y.len())
         }
-        (Value::Text(_), Value::Text(_)) if op.order(Ordering::Equal).is_some() => compared(a, b),
+        (Value::Text(_) | Value::Tuple(_), _) if op.order(Ordering::Equal).is_some() => compared(a, b),
         (Value::List(_), _) => whole(b),
         _ => 0,
     };
@@ -559,11 +614,13 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
         return result;
     }
     // What is worked out of a forgotten value is as unknown as it is, and stands in no order to any other.
-    if unknown(&[a, b]) {
+    if holds_unknown(a) || holds_unknown(b) {
         return Ok(if op.order(Ordering::Equal).is_some() { Value::Bool(false) } else { Value::Forgotten });
     }
     match (a, b, op) {
-        (Value::Date(_) | Value::Zoned(_) | Value::Text(_), _, op) if op.order(Ordering::Equal).is_some() => {
+        (Value::Date(_) | Value::Zoned(_) | Value::Text(_) | Value::Bool(_) | Value::Tuple(_), _, op)
+            if op.order(Ordering::Equal).is_some() =>
+        {
             return Ok(Value::Bool(op.order(order(a, b)?).unwrap_or_default()));
         }
         (Value::Text(x), Value::Text(y), Bin::Add) => return joined(x.clone(), y, left),
@@ -623,17 +680,16 @@ pub(crate) fn mean(values: &mut Vec<Value>) -> Result<Value, Stop> {
 /// Whether the value of a key goes before the one kept with another: the least of them, or the `last` of the greatest,
 /// and past every one that has a key, one whose key was forgotten.
 pub(crate) fn goes_before(key: &Value, kept: &Value, last: bool) -> Result<bool, Stop> {
-    match (unknown(&[key]), unknown(&[kept])) {
-        (true, of_kept) => Ok(last && of_kept),
-        (false, true) => Ok(true),
-        (false, false) if last => Ok(order(key, kept)?.is_ge()),
-        (false, false) => Ok(order(key, kept)?.is_lt()),
-    }
+    Ok(if last {
+        order_of_keys(key, kept, Ordering::Less)?.is_ge()
+    } else {
+        order_of_keys(key, kept, Ordering::Greater)?.is_lt()
+    })
 }
 
 /// A method of the library asked of a value with these arguments, each revealed; none when the value is not of a
-/// kind the method is of.
-pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<Value>, Stop> {
+/// kind the method is of. One of a list takes its steps from those left.
+pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value], left: &mut u64) -> Result<Option<Value>, Stop> {
     let text = |at: usize| match args.get(at) {
         Some(Value::Text(text)) => Some(&**text),
         _ => None,
@@ -678,6 +734,7 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<V
         },
         (Value::Duration(ms), Lib::Abs) => Some(Value::Duration(checked(ms.checked_abs(), "abs")?)),
         (Value::Forgotten, _) => Some(Value::Forgotten),
+        (Value::List(items), Lib::Data(what)) => lists::ask(items, what, args, left)?,
         (_, Lib::Data(what)) => data::ask(recv, what, args)?,
         (Value::Bytes(_) | Value::Map(_) | Value::Set(_), Lib::Length) => data::length(recv),
         _ => match number_library(recv, lib, args)? {
@@ -790,9 +847,27 @@ fn number_library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<Value
             // A turn of as many bits as there are is none, and one the other way is a turn of the rest.
             bits_op(op, recv, count.rem_euclid(i64::from(bits)))
         }
+        (_, Lib::Modulo) => return modulo(recv, args.first(), kind),
+        (_, Lib::Float(FloatOp::Pow)) => match int(0) {
+            Some(to) => power(recv, to)?,
+            None => return Ok(None),
+        },
+        (_, Lib::Clamp) => match args {
+            [least, most] if [least, most].iter().all(|one| Number::of_value(one) == Some(kind)) => {
+                if order(least, most)?.is_gt() {
+                    let (least, most) = (least.show(), most.show());
+                    let reason = format!("clamp takes the least and then the most, and {least} is more than {most}");
+                    return Err(Stop::said(reason));
+                }
+                let raised = if order(recv, least)?.is_lt() { least } else { recv };
+                Some(if order(raised, most)?.is_gt() { most.clone() } else { raised.clone() })
+            }
+            _ => return Ok(None),
+        },
         _ => return Ok(None),
     };
     let name = match lib {
+        Lib::Float(_) => "pow",
         Lib::Abs => "abs",
         Lib::Round => "round",
         Lib::Fixed => "fixed",
@@ -800,6 +875,42 @@ fn number_library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<Value
         _ => "a method",
     };
     held(result, name, kind).map(Some)
+}
+
+// What is left of a number divided by another, with the sign of that one, so that by one above zero it is from 0 up to it.
+fn modulo(of: &Value, by: Option<&Value>, kind: Number) -> Result<Option<Value>, Stop> {
+    let Some(by) = by.filter(|by| Number::of_value(by) == Some(kind)) else { return Ok(None) };
+    let Some(rest) = numbers(Bin::Rem, of, by).transpose()? else { return Ok(None) };
+    let zero = kind.zero();
+    if rest == zero || order(&rest, &zero)? == order(by, &zero)? {
+        return Ok(Some(rest));
+    }
+    numbers(Bin::Add, &rest, by).transpose()
+}
+
+// A number taken so many times as a factor; none when its kind does not hold it.
+fn power(of: &Value, to: i64) -> Result<Option<Value>, Stop> {
+    let mut left = u64::try_from(to)
+        .map_err(|_| Stop::said(format!("a number is taken to a power of 0 or more, and not of {to}")))?;
+    let times = |a: &Value, b: &Value| match (a, b) {
+        (Value::Decimal(a), Value::Decimal(b)) => a.mul(b).map(Value::Decimal),
+        _ => whole_op(WholeOp::Mul, a, b),
+    };
+    let Some(mut made) = Number::of_value(of).and_then(|kind| kind.convert(&Value::Int(1))) else { return Ok(None) };
+    let mut square = of.clone();
+    while left > 0 {
+        if left & 1 == 1 {
+            let Some(now) = times(&made, &square) else { return Ok(None) };
+            made = now;
+        }
+        left >>= 1;
+        // The last square is a factor of nothing.
+        if left > 0 {
+            let Some(now) = times(&square, &square) else { return Ok(None) };
+            square = now;
+        }
+    }
+    Ok(Some(made))
 }
 
 // How many parts an amount is split into at most.

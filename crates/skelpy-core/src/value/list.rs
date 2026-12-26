@@ -708,6 +708,28 @@ impl List {
         self.with_row(slot.0, self.row(slot), None)
     }
 
+    /// This list with the value at a place replaced, where it has one: one nothing else holds, and that no index was made
+    /// of, is changed where it is, so a table worked out one value after another copies nothing.
+    #[must_use]
+    pub fn with(mut self, at: usize, value: Value) -> Option<List> {
+        let slot = self.slot_at(at)?;
+        let plain = Arc::get_mut(&mut self.0).filter(|inner| {
+            inner.index.get().is_none() && inner.fields.get().is_none() && inner.orders.get().is_none()
+        });
+        let Some(inner) = plain else { return Some(self.set(slot, value)) };
+        inner.rows.put(slot.0, value);
+        Some(self)
+    }
+
+    /// The values from a place to the one before another, of those that are there, as a list of their own.
+    #[must_use]
+    pub fn slice(&self, from: usize, to: usize) -> List {
+        if from == 0 && to >= self.len() {
+            return self.clone();
+        }
+        self.0.rows.iter_from(from).take(to.saturating_sub(from)).map(|(_, value)| value.clone()).collect()
+    }
+
     /// This list and then another: the values of a short one put after a long one, and two alike copied into one.
     #[must_use]
     pub fn concat(self, other: &List) -> List {

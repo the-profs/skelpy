@@ -191,7 +191,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "arguments",
-        r" takes \d+ arguments?, found |^count says which it counts, |^(length|first) (says|gives) .+, and (count|find) | needs [a-z_, ]+$|^\S+ is given twice$|^\S+ of \S+ is (not )?an action$",
+        r" takes \d+ arguments?, found |^count says which it counts, |^(length|first) (says|gives) .+, and (count|find) |^(sort|min|max|unique)(_by)? (puts|gives|keeps|goes) | needs [a-z_, ]+$|^\S+ is given twice$|^\S+ of \S+ is (not )?an action$",
         Some(r"^if expression needs else$"),
     ),
     (
@@ -386,6 +386,9 @@ mod tests {
             ("a fold starts from Int and goes on with Text", "wrong-kind"),
             ("count says which it counts, and length how many there are", "arguments"),
             ("first gives the first of all, and find the first that its function says yes of", "arguments"),
+            ("sort puts values in their own order, and sort_by in that of what its function gives", "arguments"),
+            ("min_by goes by what its function gives, and min by the values themselves", "arguments"),
+            ("sort_by goes by what its function gives of one value, and this one is given two", "arguments"),
             ("what declassify reads of each row is written in it", "personal-leak"),
             ("what a sum reads of each row is written in it", "screen-total"),
             ("line is Item here, and it says Int", "wrong-kind"),

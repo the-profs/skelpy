@@ -219,7 +219,7 @@ fn tests_no_one<'a>(
         return fail_help(
             &e.span,
             format!("declassify tests {}, {what}, which singles one person out of the total", show_expr(tested)),
-            "tell the rows apart by what many of them share, such as where c.city == home",
+            "tell the rows apart by what many of them share, such as |c| c.city == home",
         );
     }
     for name in called {

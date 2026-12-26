@@ -373,7 +373,11 @@ pure longest_played(tracks: List[Track], least: Int) -> Option[Track] {
 }
 
 pure plays_of(tracks: List[Track]) -> Map[Text, Int] {
-  tracks.fold([:], |sums, track| sums.with(track.album, sums[track.album].default(0) + track.plays))
+  tracks.group_by(|track| track.album).map_values(|album| album.sum(|track| track.plays))
+}
+
+pure chart(tracks: List[Track]) -> List[Text] {
+  tracks.sort_by(|track| -track.plays).take(2).enumerate().map(|(place, track)| "{place + 1}. {track.title}")
 }
 
 test "an evening of music" {
@@ -384,13 +388,14 @@ test "an evening of music" {
   ]
   expect longest_played(tracks, 5) is some(track) and track.title == "Rust"
   expect plays_of(tracks) == ["Metals": 7, "Weather": 15]
+  expect chart(tracks) == ["1. Rain", "2. Rust"]
   expect tracks.sum(|track| track.length) == 19.min
   expect tracks.map(|track| track.title) == ["Rain", "Fog", "Rust"]
   expect not tracks.any(|track| track.plays == 0)
 }
 ```
 
-Beside them there are `find`, `all`, `count`, `mean`, and `min_by`. A chain goes over the list once, item by item, and stops as soon as the answer is known ([the reference](reference.md#lists)).
+A list is put in order, in groups, and in parts, set beside another with `zip`, and asked for one of its items or for a number: there are some forty methods, in [the reference](reference.md#lists). A chain goes over the list once, item by item, and stops as soon as the answer is known.
 
 A loop that never ends does not stop the server. A call may take ten million steps, each about a turn of a loop or a call of a pure, and one that takes more fails as `unavailable`, with nothing written and a line in the server's log. An effect that has more to do says so in its header, `steps 50_000_000`, up to a hundred million ([the reference](reference.md#steps)).
 

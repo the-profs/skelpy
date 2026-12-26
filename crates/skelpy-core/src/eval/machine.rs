@@ -4,8 +4,8 @@
 //! no program, and nothing a program is sent, holds a server for good.
 
 use super::code::{Code, Func, Op, Src};
-use super::data::moments;
-use super::library::{Bin, amounts, bin, joined, step};
+use super::data::{in_zone, moments};
+use super::library::{Bin, amounts, bin, decimals, joined, step};
 use super::read::{Known, ask_for, field_ref, is, read};
 use super::{Hooks, Names, Stop};
 use crate::bounds::{CALLS_DEEP, VALUES_HELD};
@@ -246,6 +246,13 @@ impl Machine {
                             continue;
                         }
                     }
+                    (Value::Decimal(x), Value::Decimal(y)) => {
+                        if let Some(value) = decimals($op, x, y) {
+                            step!(1);
+                            put(&mut frame[usize::from($dst)], value);
+                            continue;
+                        }
+                    }
                     _ => {}
                 }
             };
@@ -422,6 +429,7 @@ impl Machine {
                 }
                 Op::Return(src) => {
                     let value = own!(src);
+                    debug_assert_eq!(self.walks.len(), at.walk, "each walk begun was left");
                     if self.calls.len() == outer {
                         return Ok(value);
                     }
@@ -448,6 +456,12 @@ impl Machine {
                     let value = own!(src);
                     self.gathered.last_mut().expect("a map gathers").1.push(value);
                 }
+                Op::KeepBy { key, value } => {
+                    let (key, value) = (own!(key), own!(value));
+                    let (keys, each) = self.gathered.last_mut().expect("a loop gathers");
+                    keys.push(key);
+                    each.push(value);
+                }
                 Op::BindSome { dst, src, to } => {
                     if !apart!(self.bind_some(code, at, dst, src))? {
                         pc = to as usize;
@@ -463,8 +477,26 @@ impl Machine {
                         pc = to as usize;
                     }
                 }
+                Op::Along { walk, to } => {
+                    if !self.walks[at.walk + usize::from(walk)].advance(ask_for) {
+                        pc = to as usize;
+                    }
+                }
+                Op::Best { kept, value, key, last } => {
+                    // Most values do not go before the one kept.
+                    if let (Value::Int(key), Value::Int(before)) = (get!(key), &frame[usize::from(kept) + 1])
+                        && if last { key < before } else { key >= before }
+                    {
+                        continue;
+                    }
+                    apart!(self.best(code, at, kept, (value, key), last))?;
+                }
                 Op::Library { dst, recv, lib, first, n, name } => {
                     apart!(self.library(code, at, dst, recv, (lib, name), (first, n)))?;
+                }
+                Op::InZone { dst, src, zone } => {
+                    let value = in_zone(get!(src), zone).ok_or_else(|| Stop::said("in_zone is asked of a Time"))?;
+                    put(&mut frame[usize::from(dst)], value);
                 }
                 Op::Append { dst, list, item } => apart!(self.append(code, at, dst, list, item))?,
                 Op::Record { dst, at: record, first } => apart!(self.record(run, at, dst, record, first))?,

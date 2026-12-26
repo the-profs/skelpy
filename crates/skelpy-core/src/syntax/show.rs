@@ -196,11 +196,12 @@ fn place_name<'e>(of: &'e Expr, step: &str) -> Option<&'e str> {
     part_at(of, step).filter(|part| !part.contains(['(', '{']) && *part != NO_NAME)
 }
 
-/// Whether a line gives a part of a shape its name, as each name of `let (a, b) = pair` is after the whole.
+/// Whether a line gives a part of a shape its name, as each name of `let (a, b) = pair` is after the whole. A line that
+/// gives the part another name, `let c = a`, is one a program wrote.
 #[must_use]
 pub fn names_a_place(line: &Stmt) -> bool {
-    let StmtKind::Let { expr, .. } = &line.kind else { return false };
-    matches!(&expr.kind, ExprKind::Field { a, name, .. } if place_name(a, name).is_some())
+    let StmtKind::Let { name: given, expr, .. } = &line.kind else { return false };
+    matches!(&expr.kind, ExprKind::Field { a, name, .. } if place_name(a, name) == Some(written_name(given)))
 }
 
 /// A text with each name a local was bound again under said as the program wrote it, the marker and the number after

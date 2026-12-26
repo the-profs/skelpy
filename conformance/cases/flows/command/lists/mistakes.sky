@@ -1,0 +1,20 @@
+// What the compiler says of a list asked in another language's words, or for what it cannot give.
+record Track { title: Text, length: Duration }
+
+pure c1(all: List[Track]) -> List[Track] { all.sort() }
+pure c2(all: List[Track]) -> List[Track] { all.sort(|x, y| x.length < y.length) }
+pure c3(all: List[Track]) -> List[Track] { all.sort_by(|x, y| x.length < y.length) }
+pure c4(all: List[Int]) -> Bool { all.contains(3) }
+pure c5(all: List[List[Int]]) -> List[Int] { all.flatten() }
+pure c6(all: List[Int]) -> List[Int] { all.distinct() }
+pure c7(all: List[Track]) -> Map[Text, List[Track]] { all.groupBy(|track| track.title) }
+pure c8(all: List[Track]) -> Text { all.join(", ") }
+pure c9(all: List[Track]) -> List[Track] { all.unique() }
+pure d1(all: List[Int]) -> List[Int] { all.filter_map(|n| n * 2) }
+pure d2(all: List[Int]) -> List[Int] { all.flat_map(|n| n * 2) }
+pure d3(all: List[Int]) -> List[(Int, Text)] { all.zip("abc") }
+pure d4(all: List[Int]) -> Option[Int] { min(all) }
+pure d5(all: List[Int]) -> List[Int] { all.insert(0, 1) }
+pure d6(all: List[Int]) -> Int { all.min_by(|n| (n, none)).default(0) }
+pure d7(n: Int) -> Int { n.mod(7) }
+pure d8(all: List[Int]) -> List[Int] { all.take(2, 3) }

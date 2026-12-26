@@ -86,16 +86,33 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
         match self {
             Node::Leaf { keys, values } => Some((keys.get(at)?, values.get(at)?)),
             Node::Branch { children, ends, .. } => {
-                // Of nodes that hold as many each, as those of a list made in order do, the child is where a division says.
-                let even = at / ends[0];
-                let is_there = |child: usize| {
-                    ends.get(child).is_some_and(|end| at < *end) && (child == 0 || ends[child - 1] <= at)
-                };
-                let child = if is_there(even) { even } else { ends.partition_point(|end| *end <= at) };
-                let before = if child == 0 { 0 } else { ends[child - 1] };
+                let (child, before) = Self::child_at(ends, at);
                 children.get(child)?.nth(at - before)
             }
         }
+    }
+
+    // The child of a branch that an entry is under, by its place there, and how many entries are before those of the child.
+    fn child_at(ends: &[usize], at: usize) -> (usize, usize) {
+        // Of nodes that hold as many each, as those of a list made in order do, the child is where a division says.
+        let even = at / ends[0];
+        let is_there =
+            |child: usize| ends.get(child).is_some_and(|end| at < *end) && (child == 0 || ends[child - 1] <= at);
+        let child = if is_there(even) { even } else { ends.partition_point(|end| *end <= at) };
+        (child, if child == 0 { 0 } else { ends[child - 1] })
+    }
+
+    // The nodes a walk that goes on at an entry is in, from this one to its leaf, each with what it goes to next there.
+    fn way_to(mut node: &Arc<Node<K, V>>, mut at: usize) -> Vec<(&Arc<Node<K, V>>, usize)> {
+        let mut way = Vec::new();
+        while let Node::Branch { children, ends, .. } = &**node {
+            let (child, before) = Self::child_at(ends, at);
+            way.push((node, child + 1));
+            let Some(next) = children.get(child) else { return way };
+            (node, at) = (next, at - before);
+        }
+        way.push((node, at));
+        way
     }
 
     fn last(&self) -> Option<(&K, &V)> {
@@ -482,6 +499,13 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
         Iter { stack: self.root.iter().map(|root| (&**root, 0)).collect(), left: self.len }
     }
 
+    /// The entries from the one at a place on, at the cost of finding it and not of those before it.
+    #[must_use]
+    pub fn iter_from(&self, at: usize) -> Iter<'_, K, V> {
+        let way = self.root.iter().flat_map(|root| Node::way_to(root, at));
+        Iter { stack: way.map(|(node, next)| (&**node, next)).collect(), left: self.len.saturating_sub(at) }
+    }
+
     /// The values in the order of their keys, a leaf's at a time: a loop over each runs as fast as over a slice.
     #[must_use]
     pub fn leaves(&self) -> Leaves<'_, K, V> {
@@ -609,6 +633,17 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
     #[must_use]
     pub fn cursor(&self) -> Cursor<K, V> {
         Cursor { leaf: None, at: 0, stack: self.root.iter().map(|root| (Arc::clone(root), 0)).collect() }
+    }
+}
+
+impl<K: Ord + Clone, V: Clone> Cursor<K, V> {
+    /// A walk that has not begun put past so many of its values, at the cost of finding the one after them.
+    pub fn skip(&mut self, many: usize) {
+        let Some((root, _)) = self.stack.pop() else { return };
+        self.stack = Node::way_to(&root, many).into_iter().map(|(node, next)| (Arc::clone(node), next)).collect();
+        if let Some((leaf, at)) = self.stack.pop_if(|(node, _)| matches!(**node, Node::Leaf { .. })) {
+            (self.leaf, self.at) = (Some(leaf), at);
+        }
     }
 }
 
@@ -778,6 +813,28 @@ mod tests {
             }
         }
         assert_eq!(Tree::<u64, u64>::new().leaves().count(), 0);
+    }
+
+    #[test]
+    fn a_walk_goes_on_from_any_place() {
+        let mut draw = numbers(5);
+        for many in [0, 1, 31, 32, 33, 1_000, 5_000] {
+            let mut tree: Tree<u64, u64> =
+                (0..many).map(|n| (n, n)).fold(Tree::new(), |all, (at, n)| all.insert(at, n));
+            for _ in 0..many / 3 {
+                tree = tree.remove(&draw(many));
+            }
+            let all: Vec<u64> = tree.iter().map(|(_, value)| *value).collect();
+            for at in [0, 1, 31, 32, 33, all.len() / 2, all.len().saturating_sub(1), all.len(), all.len() + 7] {
+                let rest = tree.iter_from(at);
+                assert_eq!(rest.len(), all.len().saturating_sub(at));
+                assert_eq!(rest.map(|(_, value)| *value).collect::<Vec<_>>(), all[at.min(all.len())..]);
+                let mut walk = tree.cursor();
+                walk.skip(at);
+                let gone = std::iter::from_fn(|| walk.advance(|_| {}).then(|| *walk.current().expect("a value")));
+                assert_eq!(gone.collect::<Vec<_>>(), all[at.min(all.len())..]);
+            }
+        }
     }
 
     #[test]

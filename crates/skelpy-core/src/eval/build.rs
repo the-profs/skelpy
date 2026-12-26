@@ -9,7 +9,7 @@ use super::library::{Asks, Bin, Lib};
 use super::{Read, Site, Stop};
 use super::{cost, direct, live};
 use crate::bounds::TEXT_BYTES_MOST;
-use crate::check::walk::{children, free_names, inner_blocks, stmt_exprs, walk_own};
+use crate::check::walk::{children, free_names, inner_blocks, stmt_exprs, tuple_place, walk_own};
 use crate::syntax::ast::{
     Base, Expr, ExprKind, FieldValue, Lambda, Part, Pattern, SType, Stmt, StmtKind, Unop, copied_from,
 };
@@ -18,6 +18,7 @@ use crate::text::own_name;
 use crate::value::func;
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
+use crate::zones::Zone;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -84,8 +85,10 @@ enum Held {
     At(Src),
     // What a `match` reads that may be missing: whether it is there, and what it is. No `Option` is made for it.
     Maybe { there: u16, value: u16 },
-    // The parts of a tuple a `match` reads, in places one after another. No tuple is made for them.
+    // The parts of a tuple a `match` reads, or a function gives, in places one after another. No tuple is made for them.
     Parts { first: u16, n: u16 },
+    // The two of a tuple that a chain gives of a value and its place, or of the values of two lists, where they are kept.
+    Pair([Src; 2]),
 }
 
 // A loop of lines: how many walks and maps are around its body, and around itself, and the operations of a `break` and of
@@ -97,12 +100,27 @@ struct Turn {
     nexts: Vec<usize>,
 }
 
-// What a loop goes over: the list whose walk was begun, or the numbers from the one in a place to the one before another,
-// which make no list.
+// What a loop goes over, and how many lists that its `zip`s go over with it, whose walks were begun before its own.
 #[derive(Clone, Copy)]
-enum Over {
+struct Over {
+    rows: Rows,
+    beside: u16,
+}
+
+// The list whose walk was begun, or the numbers from the one in a place to the one before another, which make no list.
+#[derive(Clone, Copy)]
+enum Rows {
     Walk,
     Numbers { at: u16, to: Src },
+}
+
+impl Over {
+    // A walk begun, and nothing beside it.
+    const WALK: Over = Over { rows: Rows::Walk, beside: 0 };
+
+    fn walks(self) -> u16 {
+        self.beside + u16::from(matches!(self.rows, Rows::Walk))
+    }
 }
 
 // What a `?` or a `return` ends: a pure written here, whose value goes to `dst` and whose code goes on at its end, or
@@ -171,11 +189,6 @@ pub(crate) fn places_of(lines: &[Stmt]) -> usize {
         most = most.max(named + 2 + exprs + blocks);
     }
     most
-}
-
-// The place of a tuple a field names, `1` of `pair.1`; none for the field of a record, whose name starts with no digit.
-fn tuple_place(name: &str) -> Option<u32> {
-    name.parse().ok()
 }
 
 // The name an operation reads this operand of where it is kept, as it runs, and not from a place of its own: a name, or a
@@ -309,6 +322,7 @@ impl Builder<'_> {
             | Op::BindErr { to, .. }
             | Op::BindHeld { to, .. }
             | Op::BindAt { to, .. }
+            | Op::Along { to, .. }
             | Op::FieldOr { to, .. }
             | Op::IfMessage { other: to, .. } => *to = here,
             other => unreachable!("{other:?} does not go on elsewhere"),
@@ -398,34 +412,62 @@ impl Builder<'_> {
         if let Some(src) = self.fixed(e) {
             return src;
         }
-        if let Some(held) = read_in_place(e).and_then(|name| self.local(name)) {
-            match (&e.kind, held) {
-                (ExprKind::Field { name, .. }, Src::Slot(slot)) => return Src::Of(slot, self.field(name)),
-                (ExprKind::Field { name, .. }, Src::Row(depth)) => return Src::OfRow(depth, self.field(name)),
-                (ExprKind::Field { .. }, _) => {}
-                _ => return held,
-            }
+        if let Some(held) = self.in_place(e) {
+            return held;
         }
-        // A part of a tuple that is in a place of its own.
-        if let ExprKind::Field { a, name, base: Base::There, .. } = &e.kind
-            && let ExprKind::Name(held) = &a.kind
-            && let Some(Held::Parts { first, n }) = self.named(held)
-            && let Some(at) = tuple_place(name).and_then(|at| u16::try_from(at).ok()).filter(|at| *at < n)
+        if let ExprKind::Field { a, name, blank: None, base: Base::There, .. } = &e.kind
+            && tuple_place(name).is_none()
         {
-            return Src::Slot(first + at);
+            match self.in_place(a) {
+                Some(Src::Slot(slot)) => return Src::Of(slot, self.field(name)),
+                Some(Src::Row(depth)) => return Src::OfRow(depth, self.field(name)),
+                _ => {}
+            }
         }
         let slot = self.slot();
         self.into(e, slot);
         Src::Take(slot)
     }
 
-    // A walk of a list begun, once it is found to be one.
-    fn walk(&mut self, list: &Expr, word: &str) {
+    // Where the value of a name is kept, or a part of a tuple that is in a place of its own.
+    fn in_place(&self, e: &Expr) -> Option<Src> {
+        match &e.kind {
+            ExprKind::Name(name) => self.local(name),
+            ExprKind::Field { a, name, base: Base::There, .. } => {
+                let ExprKind::Name(held) = &a.kind else { return None };
+                let at = tuple_place(name)?;
+                match self.named(held)? {
+                    Held::Parts { first, n } => {
+                        u16::try_from(at).ok().filter(|at| *at < n).map(|at| Src::Slot(first + at))
+                    }
+                    Held::Pair(both) => both.get(at as usize).copied(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    // A walk of a list begun, once it is found to be one. Those beside it are worked out after it, and their walks begun
+    // before its own, which is the innermost.
+    fn walk(&mut self, list: &Expr, word: &str, others: &[&Expr]) -> Over {
         let before = self.next;
         let src = self.src(list);
+        let beside = self.beside(others);
         self.next = before;
         let text = self.code.str(format!("{word} expects a list"));
         self.op(Op::Walk { src, text });
+        Over { rows: Rows::Walk, beside }
+    }
+
+    // The walks of the lists a loop goes over beside its own, begun: how many they are.
+    fn beside(&mut self, others: &[&Expr]) -> u16 {
+        let around = self.loops;
+        for other in others {
+            self.walk(other, "zip", &[]);
+            self.loops += 1;
+        }
+        std::mem::replace(&mut self.loops, around) - around
     }
 
     // Whether a condition holds, as a value, its names left in the scope for what it guards.
@@ -582,6 +624,31 @@ impl Builder<'_> {
                 unless.push(self.op(Op::BindAt { dst, held, key, to: 0 }));
             }
             ExprKind::Some(value) => self.into(value, dst),
+            ExprKind::None | ExprKind::Unmatched => unless.push(self.op(Op::Jump(0))),
+            ExprKind::If { cond, then, els } => {
+                let names = self.scope.len();
+                let mut other = Vec::new();
+                self.when(cond, &mut other);
+                self.found(then, dst, unless);
+                self.scope.truncate(names);
+                self.next = before;
+                if matches!(els.kind, ExprKind::None | ExprKind::Unmatched) {
+                    unless.append(&mut other);
+                } else {
+                    let to_end = self.op(Op::Jump(0));
+                    self.patch_all(other);
+                    self.found(els, dst, unless);
+                    self.patch(to_end);
+                }
+            }
+            ExprKind::Match(it) => {
+                let names = self.scope.len();
+                if let Some(held) = &it.held {
+                    self.matched(&it.of, held);
+                }
+                self.found(&it.body, dst, unless);
+                self.scope.truncate(names);
+            }
             ExprKind::Name(_) if let Some((there, value)) = self.maybe(e) => {
                 unless.push(self.op(Op::Unless { src: Src::Slot(there), to: 0 }));
                 self.op(Op::Move { dst, src: Src::Slot(value) });
@@ -727,14 +794,15 @@ impl Builder<'_> {
                 let before = self.next;
                 let outside = (self.loops, self.gathers);
                 let gone = self.goes_over(&Chain::walked(list, body), "for");
-                let breaks = self.turns(&gone, |builder, value| {
-                    builder.scope.push((item.clone(), Held::At(value)));
+                let mut breaks = Vec::new();
+                self.turns(&gone, &mut |builder, value| {
+                    builder.scope.push((item.clone(), value));
                     let inside = (builder.loops, builder.gathers);
                     builder.turns.push(Turn { inside, outside, breaks: Vec::new(), nexts: Vec::new() });
                     builder.lines(body, None);
                     let turn = builder.turns.pop().expect("the loop begun");
                     builder.patch_all(turn.nexts);
-                    turn.breaks
+                    breaks = turn.breaks;
                 });
                 self.patch_all(breaks);
                 self.next = before;
@@ -955,13 +1023,8 @@ impl Builder<'_> {
                         self.patch(to_end);
                         return;
                     }
-                    Some(Held::Parts { first, n }) => {
-                        let copy = self.next;
-                        for at in first..first + n {
-                            let dst = self.slot();
-                            self.op(Op::Move { dst, src: Src::Slot(at) });
-                        }
-                        self.op(Op::Tuple { dst, first: copy, n });
+                    Some(held @ (Held::Parts { .. } | Held::Pair(_))) => {
+                        self.whole_to(held, dst);
                         return;
                     }
                     _ => {}
@@ -1124,8 +1187,7 @@ impl Builder<'_> {
             }
             ExprKind::Field { a, name, blank, .. } => {
                 if let Some(at) = tuple_place(name) {
-                    if matches!(&a.kind, ExprKind::Name(held) if matches!(self.named(held), Some(Held::Parts { .. }))) {
-                        let src = self.src(e);
+                    if let Some(src) = self.in_place(e) {
                         self.op(Op::Move { dst, src });
                         return;
                     }
@@ -1267,11 +1329,8 @@ impl Builder<'_> {
     }
 
     // What a loop goes over, worked out once: the numbers of a range written there, or a list, whose walk is begun.
-    fn over(&mut self, list: &Expr, word: &str) -> Over {
-        let ExprKind::Range { from, to } = &list.kind else {
-            self.walk(list, word);
-            return Over::Walk;
-        };
+    fn over(&mut self, list: &Expr, word: &str, others: &[&Expr]) -> Over {
+        let ExprKind::Range { from, to } = &list.kind else { return self.walk(list, word, others) };
         let at = self.slot();
         self.into(from, at);
         let to = match self.src(to) {
@@ -1284,23 +1343,22 @@ impl Builder<'_> {
                 Src::Slot(dst)
             }
         };
-        Over::Numbers { at, to }
+        Over { rows: Rows::Numbers { at, to }, beside: self.beside(others) }
     }
 
     // The row a loop over this is at.
     fn row(&self, over: Over) -> Src {
-        match over {
-            Over::Walk => Src::Row(self.loops),
-            Over::Numbers { at, .. } => Src::Slot(at),
+        match over.rows {
+            Rows::Walk => Src::Row(self.loops + over.beside),
+            Rows::Numbers { at, .. } => Src::Slot(at),
         }
     }
 
     // What is worked out between the start of a loop and its first row, which the walk begun is around.
     fn before_rows<T>(&mut self, over: Over, work_out: impl FnOnce(&mut Self) -> T) -> T {
-        let walks = u16::from(matches!(over, Over::Walk));
-        self.loops += walks;
+        self.loops += over.walks();
         let made = work_out(self);
-        self.loops -= walks;
+        self.loops -= over.walks();
         made
     }
 
@@ -1308,22 +1366,23 @@ impl Builder<'_> {
     fn each<T>(&mut self, over: Over, body: impl FnOnce(&mut Self) -> T) -> T {
         let (before, names) = (self.next, self.scope.len());
         // The loop goes on to its next row at its end, so a row costs no step of the machine to go back.
-        let first = match over {
-            Over::Walk => self.op(Op::Jump(0)),
-            Over::Numbers { at, to } => self.op(Op::UnlessBin { op: Bin::Lt, a: Src::Slot(at), b: to, to: 0 }),
+        let first = match over.rows {
+            Rows::Walk => self.op(Op::Jump(0)),
+            Rows::Numbers { at, to } => self.op(Op::UnlessBin { op: Bin::Lt, a: Src::Slot(at), b: to, to: 0 }),
         };
         let top = self.here();
         let made = self.before_rows(over, body);
-        match over {
-            Over::Walk => {
+        match over.rows {
+            Rows::Walk => {
                 self.patch(first);
                 self.op(Op::Next { top, steps: 0 });
             }
-            Over::Numbers { at, to } => {
+            Rows::Numbers { at, to } => {
                 self.op(Op::UpTo { item: at, to, top, steps: 0 });
                 self.patch(first);
             }
         }
+        self.leave(over.beside, 0);
         self.scope.truncate(names);
         self.next = before;
         made
@@ -1501,6 +1560,10 @@ impl Builder<'_> {
             ("short", [], _) => {
                 let src = self.src(recv);
                 self.op(Op::Short { dst, src });
+            }
+            ("in_zone", [Expr { kind: ExprKind::Text(zone), .. }], _) if let Some(zone) = Zone::of(zone) => {
+                let src = self.src(recv);
+                self.op(Op::InZone { dst, src, zone });
             }
             _ => {
                 if let Some(lib) = Lib::of(name) {

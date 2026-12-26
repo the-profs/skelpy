@@ -60,8 +60,48 @@ pub fn method(name: &str) -> Option<&'static str> {
         "reduce" | "fold" => "xs.fold(0, |total, x| total + x)",
         "sum" => "xs.sum(), or xs.sum(|x| x + 1)",
         "mean" | "average" | "avg" => "xs.mean() is an Option of it, as a list may be empty",
-        "min" => "min(a, b) is the least of two, and xs.min_by(|x| x) that of a list, an Option",
-        "max" => "max(a, b) is the most of two, and xs.max_by(|x| x) that of a list, an Option",
+        "min" | "minimum" | "least" => "min(a, b) is the least of two, and xs.min() that of a list, an Option",
+        "max" | "maximum" | "greatest" => "max(a, b) is the most of two, and xs.max() that of a list, an Option",
+        "minBy" | "maxBy" => {
+            "xs.min_by(|x| x.size) is the one of the least size, an Option, and xs.max_by the other end"
+        }
+        "sorted" | "sortBy" | "sort_by_key" | "sortedBy" | "sortWith" | "orderBy" | "order_by" => {
+            "xs.sort(), or xs.sort_by(|x| x.size)"
+        }
+        "reversed" | "rev" => "xs.reverse()",
+        "distinct" | "uniq" | "dedup" | "distinctBy" | "uniqBy" => "xs.unique(), or xs.unique_by(|x| x.name)",
+        "groupBy" | "group" | "groupingBy" | "countBy" | "count_by" => {
+            "xs.group_by(|x| x.kind) is a Map of the values of each kind"
+        }
+        "flatMap" | "flatten" | "flat" | "concatMap" | "concat_map" => {
+            "xs.flat_map(|x| x) is one list of those it holds"
+        }
+        "filterMap" | "compactMap" | "compact" | "mapNotNull" => {
+            "xs.filter_map(|x| x) is what the Options that it holds have"
+        }
+        "indexOf" | "index" | "position" | "findIndex" => {
+            "xs.index_of(x) is an Option of where it is first, and xs.find_index(|x| x > 1) of the first it finds"
+        }
+        "drop" | "tail" => "xs.skip(1) is without the first",
+        "limit" | "head" => "xs.take(2) is the first two",
+        "takeWhile" | "dropWhile" | "drop_while" | "skipWhile" => {
+            "xs.take_while(|x| x > 1) ends before the first that does not hold, and xs.skip_while(|x| x > 1) starts there"
+        }
+        "chunk" | "chunked" | "batch" | "windowed" | "window" | "pairwise" => {
+            "xs.chunks(2) is every two of them, and xs.windows(2) each with the next"
+        }
+        "withIndex" | "with_index" | "each_with_index" | "mapIndexed" | "enumerated" | "indexed" => {
+            "xs.enumerate() is each with its place, (0, x)"
+        }
+        "mod" | "rem" | "rem_euclid" | "floorMod" => {
+            "a.modulo(b), which is not less than 0 when b is more; a % b has the sign of a"
+        }
+        "joined" | "implode" | "joinToString" | "mkString" => "xs.join(\", \")",
+        "insert" => "xs.slice(0, at) + [x] + xs.skip(at)",
+        "remove" | "delete" | "removeAt" | "remove_at" | "pop" => {
+            "xs.filter(|x| x != 1) is without some, and xs.slice(0, at) + xs.skip(at + 1) without the one at a place"
+        }
+        "is_empty" | "isEmpty" | "empty" => "xs.length() == 0",
         "any" | "some" | "exists" | "every" | "all" => {
             "xs.any(|x| x > 1) says whether one does, and xs.all(|x| x > 1) whether each does"
         }
@@ -76,7 +116,7 @@ pub fn method(name: &str) -> Option<&'static str> {
         "strip" => "text.trim()",
         "startsWith" => "text.starts_with(\"a\")",
         "endsWith" => "text.ends_with(\"a\")",
-        "includes" => "text.contains(\"a\")",
+        "includes" => "text.contains(\"a\"), and xs.has(x) of a list",
         "plus_days" | "add_days" | "addDays" => "a Date moves by a number of days, day + 1",
         _ => return None,
     })

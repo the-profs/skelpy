@@ -468,7 +468,7 @@ fn totals(
 }
 
 fn check_total(prog: &Program, flow: &ast::Flow, of: &Totalled, at: &Span, window: &HashSet<String>) -> Result<()> {
-    let what = format!("{} of {}", of.what.name(), flow.name);
+    let what = format!("{} of {}", of.name, flow.name);
     let Some(view) = prog.view(&flow.view) else { return Ok(()) };
     let Some(record) = prog.record(&view.of.name) else { return Ok(()) };
     let shown: HashSet<&str> = view
@@ -485,7 +485,7 @@ fn check_total(prog: &Program, flow: &ast::Flow, of: &Totalled, at: &Span, windo
     let mut parts: Vec<(&Expr, BTreeSet<String>)> = Vec::new();
     for one in &of.parts {
         let Some((item, part)) = one.written() else {
-            let example = format!("{}.{}(|row| row.field)", show_expr(of.rows), one.what.name());
+            let example = format!("{}.{}(|row| row.field)", show_expr(of.rows), one.name);
             let wrong = format!("what a {what} reads of each row is written in it");
             return fail_help(&one.by.span, wrong, example);
         };

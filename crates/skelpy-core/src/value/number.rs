@@ -976,6 +976,14 @@ impl PartialOrd for Decimal {
 
 // A size, above zero, and its digits after the point, without the zeros at their end.
 fn without_zeros(mut size: u128, mut scale: u32) -> (u128, u32) {
+    // Most sizes end with no zero, or with one, and are of 64 bits, which are divided by a number known here in the time
+    // of a multiplication.
+    if let Ok(mut small) = u64::try_from(size) {
+        while scale > 0 && small.is_multiple_of(10) {
+            (small, scale) = (small / 10, scale - 1);
+        }
+        return (u128::from(small), scale);
+    }
     // Ten to a power has as many zeros at its end in bits.
     let mut most = scale.min(size.trailing_zeros());
     let mut many = 16;

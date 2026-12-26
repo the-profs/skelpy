@@ -259,10 +259,21 @@ fn a_pure_publishes_what_an_effect_may() {
             &program.replace("people.sum(|p| p.pay)", "people.sum(|p| 1)"),
             "declassify needs a personal aggregate",
         );
-        refused(
-            &program.replace("people.sum(", "(people + people).sum("),
-            "declassify adds up a collection that the effect locks",
-        );
+        // Rows by their place, or more than once, are not those of a collection.
+        for rows in [
+            "(people + people)",
+            "people.take(3)",
+            "people.filter(|p| p.pay > 9).skip(1)",
+            "people.sort_by(|p| p.pay).slice(0, 5)",
+            "people.take_while(|p| p.pay > 9)",
+            "people.flat_map(|p| [p, p])",
+            "people.unique_by(|p| p.pay)",
+        ] {
+            refused(
+                &program.replace("people.sum(", &format!("{rows}.sum(")),
+                "declassify adds up a collection that the effect locks",
+            );
+        }
     }
     // What a pure is given is what the call brings: which rows, and which one to weigh.
     for total in

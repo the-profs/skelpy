@@ -7,11 +7,13 @@
 use super::build::{Builder, Whole, small};
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
+use super::lists::Keyed;
 use super::{Read, Site, Totalled};
 use crate::check::program::Program;
 use crate::syntax::ast::{Expr, SType};
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
+use crate::zones::Zone;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -96,6 +98,8 @@ pub(crate) enum Op {
     /// What a list or a map has at a key, to a place; on at `to` when it has nothing there: `rows[id] is some(row)`,
     /// which makes no `Option`.
     BindAt { dst: u16, held: Src, key: Src, to: u32 },
+    /// On to the next row of a walk around the innermost, so many from the outermost, or elsewhere when it has none.
+    Along { walk: u16, to: u32 },
     /// On at the place.
     Jump(u32),
     /// On at the place when the value does not hold.
@@ -192,12 +196,16 @@ pub(crate) enum Op {
     /// A method of the library, of the values in places one after another; stops with the name when the value is not of
     /// its kind.
     Library { dst: u16, recv: Src, lib: Lib, first: u16, n: u8, name: u32 },
+    /// `at.in_zone("Europe/Rome")`, of a zone the program writes, which is looked up once, as it is compiled.
+    InZone { dst: u16, src: Src, zone: Zone },
     /// `text.contains(part)`.
     Contains { dst: u16, whole: Src, part: Src },
     /// `of`, the times a name is among the names.
     Of { dst: u16, names: Src, name: Src },
     /// A walk of a list begun, the innermost; stops with the text when it is not one.
     Walk { src: Src, text: u32 },
+    /// The innermost walk, which has not begun, put past so many of its rows.
+    SkipRows { many: Src },
     /// On to the next row of the innermost walk, and on at `top` for as many steps (`cost`), or, when there is none, the
     /// walk ended.
     Next { top: u32, steps: u32 },
@@ -214,11 +222,19 @@ pub(crate) enum Op {
     Keep(Src),
     /// A value is kept, without its row.
     KeepValue(Src),
+    /// A value is kept, with its key.
+    KeepBy { key: Src, value: Src },
     /// The values kept, as a list.
     Gathered { dst: u16 },
+    /// What is made of the values kept with their keys, or with none, where each is its own.
+    Settled { dst: u16, how: Keyed },
+    /// The values kept, each under the key of a map at the place it was made of.
+    Valued { dst: u16, map: Src },
     /// A value in the place of the one kept, with what it goes by in the next, when it goes before it, or after it for the
     /// `last`. One whose key was forgotten comes after every one that has one.
     Best { kept: u16, value: Src, key: Src, last: bool },
+    /// The value `Best` kept, if there was one.
+    Kept { dst: u16, kept: u16 },
     /// The rows kept are told to the hooks as an aggregate's.
     Totalled(u32),
     /// How many of the values kept hold.

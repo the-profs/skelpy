@@ -692,6 +692,12 @@ pub fn inner_blocks_mut(stmt: &mut Stmt) -> Vec<&mut Vec<Stmt>> {
     }
 }
 
+/// The place of a tuple a field names, `1` of `pair.1`; none for the field of a record, whose name starts with no digit.
+#[must_use]
+pub fn tuple_place(name: &str) -> Option<u32> {
+    name.parse().ok()
+}
+
 /// Each name a line gives something, a value or each item of a list, with what gives it.
 #[must_use]
 pub fn line_names(line: &Stmt) -> Vec<(&str, &Expr)> {
@@ -712,9 +718,9 @@ pub fn expr_names(e: &Expr) -> Vec<(&str, &Expr)> {
         ExprKind::Match(one) => one.held.iter().map(|held| (held.as_str(), &one.of)).collect(),
         // A function a method of a list is given is given each of its values, and one of a fold what it carries too.
         _ => {
-            let Some(Asked { list, by: Some(by), start, .. }) = asked(e) else { return Vec::new() };
+            let Some(Asked { list, by: Some(by), given, .. }) = asked(e) else { return Vec::new() };
             let Some(it) = written(by) else { return Vec::new() };
-            match (it.params.as_slice(), start) {
+            match (it.params.as_slice(), given) {
                 ([carried, item], Some(start)) => {
                     vec![(&item.name, list), (&carried.name, list), (&carried.name, start), (&carried.name, &it.body)]
                 }

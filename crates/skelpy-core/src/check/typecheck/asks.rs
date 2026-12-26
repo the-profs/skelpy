@@ -34,7 +34,7 @@ pub(super) struct Unknown<'a> {
 }
 
 // Why a kind has not what is asked of it: it is not known, or it, or one that it holds, has it not.
-enum Lack {
+pub(super) enum Lack {
     Unknown,
     Has { kind: Ty, ask: String },
     // A row of a view, whose record has it by a pure that reads what the row has not, or is not read with one.
@@ -44,7 +44,9 @@ enum Lack {
 // What the kinds of the language that have one of its interfaces are.
 fn having(ask: Ask) -> &'static str {
     match ask {
-        Ask::Ordered => "what is put in order is a number, an amount, a time of any kind, and a Text",
+        Ask::Ordered => {
+            "what is put in order is a number, an amount, a time of any kind, a Text, a Bool, or a tuple of these"
+        }
         Ask::Key => {
             "a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, an amount, Bytes, or a tuple or a \
              tag of these"
@@ -75,7 +77,7 @@ impl<'a> Checker<'a> {
         let wrong: HashSet<String> = self.errors.iter().map(|error| error.in_.clone()).collect();
         for one in all {
             self.at.clone_from(&one.within);
-            self.held_to(&one.of, one.kinds, &one.with, one.span);
+            self.held_to(&one.of, one.kinds, &one.with, one.span, None);
             // The pure of an interface is that of the kind it is given, so that kind is known there. What a record or a tag
             // holds is asked for where it is read.
             if !self.prog.pures.contains(&one.of) {
@@ -130,8 +132,8 @@ impl<'a> Checker<'a> {
     }
 
     /// Holds the kinds that a use of a declaration gives to what the declaration asks of each. One that is not known is
-    /// held to nothing.
-    pub(super) fn held_to(&mut self, of: &str, kinds: &[KindParam], with: &[Ty], span: &Span) {
+    /// held to nothing. What does the same of a kind that has nothing is said first, when there is one.
+    pub(super) fn held_to(&mut self, of: &str, kinds: &[KindParam], with: &[Ty], span: &Span, other: Option<&str>) {
         for (kind, with) in kinds.iter().zip(with) {
             for ask in &kind.asks {
                 let (lacks, what) = match self.lack(with, &ask.name) {
@@ -144,7 +146,10 @@ impl<'a> Checker<'a> {
                 };
                 let (given, wrong) = (show(with), show(&lacks));
                 let inside = if lacks == *with { String::new() } else { format!(", for {wrong} in it") };
-                let help = self.how(&lacks, &what, span);
+                let help = match (other, self.how(&lacks, &what, span)) {
+                    (Some(other), how) => format!("{other}; {how}"),
+                    (None, how) => how,
+                };
                 let asked = if kind.name == SELF {
                     format!("{of} is of a value that has {}", ask.name)
                 } else {
@@ -194,7 +199,7 @@ impl<'a> Checker<'a> {
     }
 
     // Why a kind has not an interface, of the program or of the language; none when it has.
-    fn lack(&mut self, t: &Ty, ask: &str) -> Option<Lack> {
+    pub(super) fn lack(&mut self, t: &Ty, ask: &str) -> Option<Lack> {
         if t.is_any() {
             return Some(Lack::Unknown);
         }

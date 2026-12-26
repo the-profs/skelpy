@@ -185,7 +185,7 @@ enum Suit { Hearts, Spades }
         (
             "pure p() -> Option[List[Int]] { most([[1]]) }",
             "T of most is a kind that has Ordered, and List[Int] has none",
-            "what is put in order is a number, an amount, a time of any kind, and a Text",
+            "what is put in order is a number, an amount, a time of any kind, a Text, a Bool, or a tuple of these",
         ),
         (
             "pure p() -> Int { counted([some(1)]).length() }",
@@ -722,4 +722,32 @@ implement Shape for Circle { pure area(self) -> Int { self.r * 100 } }",
     let said = "nothing in this file uses what it imports from a".to_string();
     let help = "remove its names, import a, or all of it when another file imports a".to_string();
     assert_eq!(found("import a { Shape }\npure p(c: Circle) -> Int { c.r }"), [(said, help)]);
+}
+
+// A program's own methods may have the names of those of a list, and are none of them.
+#[test]
+fn a_method_of_an_interface_with_the_name_of_one_of_a_list_is_its_own() {
+    let program = "
+record Pile { cards: List[Int] }
+interface Deck {
+  pure take(self, many: Int) -> Int
+  pure sort(self) -> Pile
+  pure min(self) -> Text
+  pure enumerate(self) -> List[Int]
+  pure map(self, by: pure(Int) -> Int) -> Pile
+}
+implement Deck for Pile {
+  pure take(self, many: Int) -> Int { self.cards.take(many).sum() }
+  pure sort(self) -> Pile { Pile { cards: self.cards.sort() } }
+  pure min(self) -> Text { \"low\" }
+  pure enumerate(self) -> List[Int] { self.cards }
+  pure map(self, by: pure(Int) -> Int) -> Pile { Pile { cards: self.cards.map(by) } }
+}
+pure first_two[T: Deck](of: T) -> Int { of.sort().take(2) }
+pure p() -> Text {
+  let pile = Pile { cards: [4, 2, 9, 1] }
+  let each = pile.enumerate().take(2).map(|n| n + 1).join(\" \")
+  \"{pile.take(3)} {first_two(pile)} {pile.min()} {pile.map(|n| n * 2).sort().take(1)} {each}\"
+}";
+    assert_eq!(gives(program), "15 3 low 2 5 3");
 }
