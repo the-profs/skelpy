@@ -1,6 +1,6 @@
 # Tests
 
-Status: built in part, on main and not released yet, step D7 of the [foundation roadmap](../foundation-roadmap.md): [tests for all the values of a kind](#for-all-the-values-of-a-kind), and a simulation of [what other systems answer](#while-another-system-answers), are built. How a test is written is in the [reference](../reference.md#tests).
+Status: built in part, on main and not released yet, step D7 of the [foundation roadmap](../foundation-roadmap.md): [tests for all the values of a kind](#for-all-the-values-of-a-kind), a simulation of [what other systems answer](#while-another-system-answers), and [calls made at the same moment](#calls-made-at-the-same-moment), are built. How a test is written is in the [reference](../reference.md#tests).
 
 A test is a block of the language, beside what it tests, and runs in a world of its own that starts from nothing. So it needs no library, no server, and no order between two of them, and every rule of the program, its invariants among them, is held after each of its lines. `--simulate` runs the same test as a server would, many times, with what one meets between two lines.
 
@@ -34,4 +34,18 @@ A call that asks a bank, a model, or a database waits for it, and a server does 
 - **The call comes again.** A window that lost its server sends its call again when it is back, a job or a message is run again from the log, and all of them ask again. The key of `once by` is then the same, as it is on a server, so what a test counts is what the service would do.
 - **A test counts what was asked.** What a program writes is in its state, and what it did to another system was nowhere to be read. It is read where the run is, in `history`, and written as the line that says the answer is, so there is nothing else to learn.
 
-**The lines of a test stay one after another.** What happens while one waits is what the program does by itself. Two windows that ask at once are not tried yet: a test would have to say which of its lines come together.
+**The lines of a test stay one after another.** What happens while one waits is what the program does by itself. What two windows do together, a test says.
+
+## Calls made at the same moment
+
+`at once { buy(chess) as anna  buy(chess) as bruno }` makes two calls at the same moment, and the lines after it say what is so whichever came first.
+
+A program is asked by many, and its author tries it alone. An effect that holds its queue from its first line to its last is right whoever else calls, and Skelpy makes most effects so. One that asks another system is not: it lets the queue go while it waits, or nobody could buy anything while the bank thinks, and what it read before may no longer be so. The language runs its body again when that happens, so the last copy is never sold twice. It cannot take back what the bank was asked.
+
+- **The test says which calls come together.** A simulation could make any two lines overlap, and would break every test that means the second to come after the first, as nearly all do. Said by a block, the lines around it keep their order.
+- **It holds calls and nothing else.** What is so between two calls of one moment is nobody's to say, so there is no `expect` in it, and nothing that one of them gives is given to another. What each is given is read before the first is made, as each window has its own page open before either is pressed.
+- **How each ended has no order either.** One of the two is refused, and which one is the seed's to choose. So a line after the block, `expect reject "sold out"`, is of any one that ended so, and each that was not done needs a line of its own. A test that could ask which of them it was would hold in some seeds and not in others.
+- **As it is run, they come one after the other.** `skelpy test` makes them in the order they are written, so that a test which holds, holds every time. `--simulate` makes them in every order, the next while those before it wait, and on a cluster at the nodes where their windows are.
+- **They are one moment for the clock.** A test's clock moves a second with each call, and a call waits for its queue no longer than its effect lets it, a second when it says nothing. Five calls that each took a second would have had the last refused as `busy`, by a test's clock and by no server. So the clock moves a second with the first of them, and no more than a millisecond with each of the others, by which the log tells them apart.
+
+**A gate's message is sent again.** A server has a window's call wait for its queue, and tells another system at once that it is `busy`, which then sends its message again. So does a simulation, by the same key, and the message is taken once.

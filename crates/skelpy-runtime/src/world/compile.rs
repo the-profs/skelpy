@@ -168,6 +168,8 @@ pub(crate) enum Sk {
         ms: i64,
         body: Vec<St>,
     },
+    /// `at once { ... }`: the calls, each a line of its own or in the block of its gate's message.
+    AtOnce(Vec<St>),
     GateCall {
         name: Arc<str>,
         key: String,
@@ -626,6 +628,7 @@ impl Compiled {
                     let ms = *ms as i64;
                     Sk::At { ms, body: self.block(prog, body, scope, in_test) }
                 }
+                StmtKind::AtOnce { body } => Sk::AtOnce(self.block(prog, body, scope, in_test)),
                 StmtKind::GateCall { name, key, body } => Sk::GateCall {
                     name: name.as_str().into(),
                     key: key.clone(),

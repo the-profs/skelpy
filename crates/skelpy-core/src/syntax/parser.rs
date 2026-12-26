@@ -851,6 +851,7 @@ pub fn stmt_kind(stmt: &StmtKind) -> &'static str {
         StmtKind::Stop { .. } => "stop",
         StmtKind::Drop(_) => "drop",
         StmtKind::At { .. } => "at",
+        StmtKind::AtOnce { .. } => "atOnce",
         StmtKind::GateCall { .. } => "gateCall",
         StmtKind::Result(_) => "result",
         StmtKind::QueueFull { .. } => "queueFull",
@@ -3383,6 +3384,10 @@ impl Parser {
             self.i += 1;
             let ms = self.duration()?;
             return Ok(stmt(t.span, StmtKind::At { ms, body: self.stmts()? }));
+        }
+        if id.as_deref() == Some("at") && self.is_id_at(1, "once") && self.sym_at(2, "{") {
+            self.i += 2;
+            return Ok(stmt(t.span, StmtKind::AtOnce { body: self.stmts()? }));
         }
         if id.as_deref() == Some("queue") && self.a_queue_is_full() {
             self.i += 1;

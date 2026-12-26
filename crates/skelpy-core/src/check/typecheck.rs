@@ -2318,6 +2318,8 @@ impl<'a> Checker<'a> {
             StmtKind::At { body, .. } | StmtKind::QueueFull { body, .. } | StmtKind::GateCall { body, .. } => {
                 self.stmts(body, &mut scope.inner(), in_effect);
             }
+            // What its calls give is read after it.
+            StmtKind::AtOnce { body } => self.stmts(body, scope, in_effect),
             StmtKind::Result(value) => self.gives_back(value, scope),
             StmtKind::Return(value) => self.returned(value.as_ref(), &stmt.span, scope),
             StmtKind::Expect(expr) => {

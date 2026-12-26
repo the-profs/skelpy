@@ -2,6 +2,6 @@
       shared price = 1250 eur
       effect bad() {
         allow anyone
-        at 0.ms { price <- price / 2 }
+        if true { price <- price / 2 }
       }
     

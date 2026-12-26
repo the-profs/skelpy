@@ -3,12 +3,13 @@
 //! does not hold stops the test with what it expected.
 
 use super::compile::{After, Cond, Invoke, Looked, Replied, Shape, Sk, St, Wait, Write};
+use super::node::Routed;
 use super::scope::{Mode, text_sent};
-use super::test::{Called, Posed, SHOWN};
+use super::tenant::Given;
+use super::test::{Called, Posed, Ready, SHOWN};
 use super::{Outcome, Tell, Thrown, Touched, World};
 use crate::outside::stand_in::Reply;
 use skelpy_core::bounds::{COMMIT_BYTES_MOST, GIVEN_BYTES_MOST};
-use skelpy_core::errors::Span;
 use skelpy_core::log::event::{crossing_text, record};
 use skelpy_core::syntax::show::quoted;
 use skelpy_core::value::list::same_row;
@@ -41,6 +42,9 @@ impl World {
     ) -> Result<(), Thrown> {
         for stmt in body {
             self.run_stmt(stmt, frame, session, caller, mode)?;
+            if mode == Mode::Test {
+                self.holds_after(stmt)?;
+            }
         }
         Ok(())
     }
@@ -159,9 +163,21 @@ impl World {
                 let value = self.eval(value, frame, mode, caller)?;
                 frame[usize::from(*slot)] = value;
             }
-            Sk::LetCall { call, .. } | Sk::Call(call) => {
-                let gave = self.invoke(call, &stmt.span, frame, session, caller, mode)?;
-                self.keep_gave(stmt, frame, gave, mode);
+            Sk::LetCall { .. } | Sk::Call(_) => {
+                let call = self.given_call(stmt, frame, session, caller, mode)?;
+                self.test.called.clear();
+                self.make_call(call, frame, mode)?;
+            }
+            // Each is given what is so before the first is made, which a simulation makes in any order.
+            Sk::AtOnce(calls) => {
+                let ready = calls.iter().map(|call| self.ready_line(call, frame));
+                let ready = ready.collect::<Result<Vec<Ready>, Thrown>>()?;
+                self.begin_calls(true);
+                for (call, line) in ready.into_iter().zip(calls) {
+                    self.make_line(call, frame)?;
+                    self.holds_after(line)?;
+                }
+                self.end_calls();
             }
             Sk::QueueFull { .. } | Sk::GateCall { .. } => {
                 let (body, posed) = self.posed_by(stmt);
@@ -343,16 +359,6 @@ impl World {
         (body, posed)
     }
 
-    /// What a line does with what its call gave: `let x = effect(...)` names it, and a line of a test that is only a
-    /// call lets it go, which it may not of an `err`.
-    pub(crate) fn keep_gave(&mut self, stmt: &St, frame: &mut [Value], gave: Value, mode: Mode) {
-        if let Sk::LetCall { slot, .. } = &stmt.kind {
-            frame[usize::from(*slot)] = gave;
-        } else if let Some(called) = self.test.called.as_mut().filter(|_| mode == Mode::Test) {
-            called.unread = matches!(gave, Value::Err(_));
-        }
-    }
-
     fn eval_all(
         &mut self,
         exs: &[super::compile::Ex],
@@ -363,17 +369,29 @@ impl World {
         exs.iter().map(|ex| self.eval(ex, frame, mode, caller).and_then(given)).collect()
     }
 
-    /// What a `let x = effect(...)` binds and what a line that calls an effect does: the call made as the window the
-    /// line names, or the one before, and its result, or none for a call that failed.
-    fn invoke(
+    /// The call of a line, as the window the line names, or the one before, or, in a test, of a gate's message, with what
+    /// it is given.
+    pub(crate) fn given_call(
         &mut self,
-        call: &Invoke,
-        span: &Span,
+        stmt: &St,
         frame: &[Value],
         session: &str,
         caller: &Value,
         mode: Mode,
-    ) -> Result<Value, Thrown> {
+    ) -> Result<Ready, Thrown> {
+        let (call, slot): (&Invoke, Option<u16>) = match &stmt.kind {
+            Sk::LetCall { slot, call } => (call, Some(*slot)),
+            Sk::Call(call) => (call, None),
+            // The block of a gate's message holds its call and nothing else.
+            Sk::GateCall { body, .. } => {
+                let posed = self.posed_by(stmt).1;
+                let outer = std::mem::replace(&mut self.test.posed, posed);
+                let ready = self.given_call(&body[0], frame, session, caller, mode);
+                self.test.posed = outer;
+                return ready;
+            }
+            _ => unreachable!("a line that makes no call, which the checker keeps out of `at once`"),
+        };
         let gate = if mode == Mode::Test { self.test.posed.gate.clone() } else { None };
         let as_: Arc<str> = match (&call.as_, &gate) {
             (Some(as_), _) => {
@@ -387,40 +405,65 @@ impl World {
             (None, None) => self.st.sessions.last().cloned().unwrap_or_else(|| session.into()),
         };
         let args = self.eval_all(&call.args, frame, mode, caller)?;
-        let caller_of_line = caller;
+        let given = match &call.in_ {
+            Some(place) => Given::In(self.eval(place, frame, mode, caller)?),
+            None => Given::Not,
+        };
         // In a test `as operator` is the operator, the same name the program reads in `allow`.
         let caller = match &call.as_ {
             Some(as_) if &**as_ == "operator" => Some(self.st.operator_id.clone()),
             Some(_) => None,
             None => gate.as_ref().map(|(name, _)| self.gate_caller(name)),
         };
-        let given = match &call.in_ {
-            Some(place) => super::tenant::Given::In(self.eval(place, frame, mode, caller_of_line)?),
-            None => super::tenant::Given::Not,
-        };
+        Ok(Ready { span: stmt.span.clone(), effect: call.name.clone(), as_, args, caller, given, gate, slot })
+    }
+
+    /// The call of a line of a test, or of the block of a gate's message, with what it is given.
+    pub(crate) fn ready_line(&mut self, line: &St, frame: &[Value]) -> Result<Ready, Thrown> {
+        let ready = self.given_call(line, frame, "test", &Value::None, Mode::Test);
+        ready.map_err(|thrown| self.stops_test(line, frame, &Value::None, thrown))
+    }
+
+    /// The call of a line of a test, made.
+    pub(crate) fn make_line(&mut self, call: Ready, frame: &mut [Value]) -> Result<(), Thrown> {
+        let line = call.span.clone();
+        self.make_call(call, frame, Mode::Test).map_err(|thrown| match thrown {
+            Thrown::Halt { .. } | Thrown::Error(_) => Thrown::stopped(&line, thrown.said().to_string(), Vec::new()),
+            thrown => thrown,
+        })
+    }
+
+    /// The call of a line made, and what it gave, or none for one that failed, named by its line. In a test, how it ended
+    /// is kept for the lines after it, and one that waits is answered later.
+    pub(crate) fn make_call(&mut self, call: Ready, frame: &mut [Value], mode: Mode) -> Result<(), Thrown> {
+        let Ready { span, effect, as_, args, caller, given, gate, slot } = call;
         let outer = std::mem::replace(&mut self.given_tenant, given);
         let logged = self.logs.lines.len();
         // On a node of a cluster, a call of a domain another node holds is routed there.
-        let outcome = match self.route_of(&call.name, &as_, &args, caller.clone()) {
+        let outcome = match self.route_of(&effect, &as_, &args, caller.clone()) {
             Some(away) => {
-                let routed = self.routed(&call.name, &as_, away.caller, args, away.tenant);
-                Ok(self.route(&away.node, routed))
+                let gate = gate.map(|(gate, key)| (gate.to_string(), key));
+                let line = self.test.line;
+                let (effect, caller, tenant) = (effect.to_string(), away.caller, away.tenant);
+                Ok(self.route(&away.node, Routed { effect, caller, args, tenant, gate, line }))
             }
             None if mode == Mode::Test => {
                 let key = gate.map(|(_, key)| key);
-                self.call_of_line(&call.name, &as_, args, caller, key.as_deref())
+                self.call_of_line(&effect, &as_, args, caller, key.as_deref())
             }
-            None => self.call_in(&call.name, &as_, args, caller),
+            None => self.call_in(&effect, &as_, args, caller),
         };
         self.given_tenant = outer;
         let outcome = outcome?;
         if mode == Mode::Test {
             let detail = self.logs.lines.split_off(logged.min(self.logs.lines.len()));
-            let (span, effect) = (span.clone(), call.name.to_string());
-            self.test.called =
-                Some(Called { span, effect, outcome: outcome.clone(), detail, unread: false, said: false });
+            let (effect, line, outcome) = (effect.to_string(), self.test.line, outcome.clone());
+            self.test.called.push(Called { span, effect, line, slot, outcome, detail, said: false });
         }
-        Ok(outcome.gave())
+        if let Some(slot) = slot {
+            frame[usize::from(slot)] = outcome.gave();
+        }
+        Ok(())
     }
 
     // A value written to a shared name: in the call's draft, with what it touched, or, outside a call, in the state.

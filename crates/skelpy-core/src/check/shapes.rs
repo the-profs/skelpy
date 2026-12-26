@@ -6,7 +6,9 @@ use super::expr::reject_of_an_effect;
 use super::lines::foreign_word;
 use super::program::Program;
 use super::pure::read_by_pures;
-use super::walk::{each_stmt, each_ui, free_names, idents, inner_blocks, stmt_exprs, walk_expr, walk_item, walk_own};
+use super::walk::{
+    each_stmt, each_ui, free_names, idents, inner_blocks, stmt_exprs, walk_expr, walk_item, walk_own, walk_stmts,
+};
 use crate::errors::suggest::did_you_mean;
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{Expr, ExprKind, FieldValue, ForAll, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
@@ -20,6 +22,11 @@ fn not_in_effect(kind: &str) -> Option<&'static str> {
         "close" => "a session is closed in a test",
         "database" => "a test gives a connection a database of its own",
         "answers" => "a test says what a model or a service answers",
+        "expect" => "a test says what is so; an effect refuses what is not, `if not so { reject \"why\" }`",
+        "at" => "a test goes on at another time; an effect sends a message that comes then, `after 5.min remind(id)`",
+        "atOnce" => "a test makes calls at the same moment; an effect calls one after another, in one commit",
+        "gateCall" => "a test says what another system sends to a gate",
+        "queueFull" => "a test says that a queue is full",
         "expectFailure" => "`expect failure` follows a call in a test",
         "expectReject" => "`expect reject` follows a call in a test",
         "local" => "a `local` belongs to a screen",
@@ -91,6 +98,46 @@ fn message_of_a_gate(prog: &Program, at: &Span, name: &str, key: &str, body: &[S
     Ok(())
 }
 
+// The calls of `at once { ... }`, in a test: two or more, each as the window that makes it, or a message of a gate; and
+// none reads what another gives, which is known once each has ended.
+fn made_at_once(prog: &Program, at: &Span, body: &[Stmt]) -> Result<()> {
+    let mut given: Vec<&str> = Vec::new();
+    for line in body {
+        let made = called(prog, line);
+        if let Some((effect, None)) = made {
+            let help = format!("{effect}(...) as anna");
+            return fail_help(&line.span, "a call made at once says whose window makes it", help);
+        }
+        // The block of a gate's message is its call, and no other line.
+        let of_a_gate = matches!(&line.kind, StmtKind::GateCall { body, .. }
+            if body.len() == 1 && called(prog, &body[0]).is_some());
+        if made.is_none() && !of_a_gate {
+            let help = "at once { buy(go) as anna  buy(go) as bruno }, and what is so once each has ended after it";
+            return fail_help(&line.span, "at once holds calls, and nothing else", help);
+        }
+        let mut read = None;
+        walk_stmts(std::slice::from_ref(line), &mut |expr| {
+            if let ExprKind::Name(name) = &expr.kind
+                && given.contains(&name.as_str())
+            {
+                read.get_or_insert((name, &expr.span));
+            }
+        });
+        if let Some((name, at)) = read {
+            let wrong = format!("{name} is what a call made at once gives, and is known once each has ended");
+            return fail_help(at, wrong, "read it after the block, or make that call on a line before it");
+        }
+        if let StmtKind::Let { name, .. } = &line.kind {
+            given.push(name);
+        }
+    }
+    if body.len() < 2 {
+        let help = "write the call on a line of its own, or another beside it: buy(go) as anna  buy(go) as bruno";
+        return fail_help(at, "at once is of two calls or more", help);
+    }
+    Ok(())
+}
+
 // A first mistake found while walking, kept until the walk ends.
 fn first(found: &mut Result<()>, check: impl FnOnce() -> Result<()>) {
     if found.is_ok() {
@@ -137,6 +184,10 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
                                 "expectFailure" => "expect failure",
                                 "expectReject" => "expect reject",
                                 "answers" => "an answer of another system",
+                                "at" => "another time",
+                                "atOnce" => "at once",
+                                "gateCall" => "a message of a gate",
+                                "queueFull" => "a full queue",
                                 other => other,
                             };
                             return fail_help(&stmt.span, format!("{said} cannot be in an effect"), why);
@@ -204,6 +255,9 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
                         if let StmtKind::GateCall { name, key, body } = &stmt.kind {
                             message_of_a_gate(prog, &stmt.span, name, key, body)?;
                         }
+                        if let StmtKind::AtOnce { body } = &stmt.kind {
+                            made_at_once(prog, &stmt.span, body)?;
+                        }
                         if let StmtKind::QueueFull { name, .. } = &stmt.kind
                             && !prog.shared.contains(name)
                         {
@@ -217,7 +271,10 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
                         }
                         let acts = matches!(
                             stmt.kind,
-                            StmtKind::GateCall { .. } | StmtKind::At { .. } | StmtKind::QueueFull { .. }
+                            StmtKind::GateCall { .. }
+                                | StmtKind::At { .. }
+                                | StmtKind::AtOnce { .. }
+                                | StmtKind::QueueFull { .. }
                         ) || called(prog, stmt).is_some();
                         if acted.is_none() && acts {
                             acted = Some(stmt.span.line);

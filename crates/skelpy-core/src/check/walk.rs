@@ -685,8 +685,8 @@ pub fn each_ui_mut(ui: &mut [Ui], visit: &mut impl FnMut(&mut Ui)) {
     }
 }
 
-/// The blocks a statement holds: the two branches of an `if`, and the body of a `for`, of a `while`, of `at`, of a
-/// gate's call, and of `queue ... full`.
+/// The blocks a statement holds: the two branches of an `if`, and the body of a `for`, of a `while`, of `at`, of
+/// `at once`, of a gate's call, and of `queue ... full`.
 #[must_use]
 pub fn inner_blocks(stmt: &Stmt) -> Vec<&Vec<Stmt>> {
     match &stmt.kind {
@@ -695,6 +695,7 @@ pub fn inner_blocks(stmt: &Stmt) -> Vec<&Vec<Stmt>> {
         | StmtKind::Each { body, .. }
         | StmtKind::While { body, .. }
         | StmtKind::At { body, .. }
+        | StmtKind::AtOnce { body }
         | StmtKind::GateCall { body, .. }
         | StmtKind::QueueFull { body, .. } => {
             vec![body]
@@ -711,6 +712,7 @@ pub fn inner_blocks_mut(stmt: &mut Stmt) -> Vec<&mut Vec<Stmt>> {
         | StmtKind::Each { body, .. }
         | StmtKind::While { body, .. }
         | StmtKind::At { body, .. }
+        | StmtKind::AtOnce { body }
         | StmtKind::GateCall { body, .. }
         | StmtKind::QueueFull { body, .. } => {
             vec![body]

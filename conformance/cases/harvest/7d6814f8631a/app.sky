@@ -4,6 +4,6 @@
       shared published = 0
       effect bad() locks customers {
         allow anyone
-        at 0.ms { published <- declassify(1) }
+        if true { published <- declassify(1) }
       }
     

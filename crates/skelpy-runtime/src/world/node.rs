@@ -259,21 +259,6 @@ impl World {
         Some(Elsewhere { node, caller, tenant })
     }
 
-    /// The call a test's line routes to another node: as whom, and, for a gate's message, the gate and the key it came
-    /// with.
-    pub(crate) fn routed(
-        &self,
-        effect: &str,
-        as_: &str,
-        caller: Value,
-        args: Vec<Value>,
-        tenant: Option<Value>,
-    ) -> Routed {
-        let gate = self.test.posed.gate.as_ref().filter(|(gate, _)| **gate == *as_);
-        let gate = gate.map(|(gate, token)| (gate.to_string(), token.clone()));
-        Routed { effect: effect.to_string(), caller, args, tenant, gate, line: self.test.line }
-    }
-
     /// A call routed to another node, through what this node reaches.
     pub(crate) fn route(&self, node: &str, call: Routed) -> Outcome {
         match self.node.as_ref().and_then(|own| own.reach.clone()) {
@@ -993,6 +978,24 @@ impl World {
         frame: &mut Vec<Value>,
     ) -> Result<(), super::Thrown> {
         self.seeing(|world| world.run_stmt(stmt, frame, "test", &Value::None, super::scope::Mode::Test))
+    }
+
+    /// The call of a line of a test, with what it is given by the state as the node's windows see it.
+    pub(crate) fn ready_line_seen(
+        &mut self,
+        call: &super::compile::St,
+        frame: &[Value],
+    ) -> Result<super::test::Ready, super::Thrown> {
+        self.seeing(|world| world.ready_line(call, frame))
+    }
+
+    /// The call of a line of a test made at a node, whose effect reads what the node of its domain holds.
+    pub(crate) fn make_line_seen(
+        &mut self,
+        call: super::test::Ready,
+        frame: &mut [Value],
+    ) -> Result<(), super::Thrown> {
+        self.seeing(|world| world.make_line(call, frame))
     }
 
     /// The lines of an `if` of a test that run, by the state as the node's windows see it.

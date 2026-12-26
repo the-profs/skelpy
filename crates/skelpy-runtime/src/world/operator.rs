@@ -218,6 +218,13 @@ impl World {
         out
     }
 
+    /// The name that a window was opened here with, by a person written as their key, or that the program has for them.
+    pub(crate) fn opened_as(&self, person: &str) -> Option<String> {
+        let opened = self.st.sessions.named().filter(|(name, _)| !name.starts_with('@'));
+        let opened = opened.map(|(name, session)| (name.to_string(), session.id.clone()));
+        opened.chain(self.named()).find(|(_, id)| id.key() == person).map(|(name, _)| name)
+    }
+
     /// A read of an agent, answered as JSON.
     ///
     /// # Errors

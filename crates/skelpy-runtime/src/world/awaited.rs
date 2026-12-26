@@ -4,7 +4,7 @@
 //! did what it was asked long before; and what a server that stops meanwhile never hears.
 
 use super::simulate::Random;
-use super::{Outcome, Thrown, World};
+use super::{Outcome, Thrown, Woken, World};
 use crate::outside::{Answer, Ask, Fault};
 
 /// What a server asked and was not answered yet.
@@ -25,6 +25,13 @@ struct Asked {
     // When its answer comes at the latest, since a server waits for it no longer.
     until: i64,
     done: Done,
+}
+
+/// The call of a line that waited and has ended: its number, how, and what the server's log said then.
+pub(crate) struct Ended {
+    pub(crate) line: u64,
+    pub(crate) outcome: Outcome,
+    pub(crate) logged: Vec<String>,
 }
 
 // Whether the system did what it was asked, and its answer is on the way back.
@@ -121,23 +128,40 @@ impl Awaited {
                 Done::Not(_) => format!("what {by} asks does not reach {system}"),
             });
         }
-        let waits = world.sent_by_line();
+        let mut waits = world.sent_by_lines();
+        roll.shuffle(&mut waits);
         *world = world.restarted();
         world.ask_off_world();
         self.logged = world.logs.lines.len();
         world.run_due()?;
-        if let Some(sent) = waits {
-            self.said.push(format!("{} is called again", sent.effect()));
+        for sent in waits {
+            self.said.push(format!("{} is called again", sent.said()));
             world.send_again(sent);
         }
         self.take(world, roll);
         Ok(())
     }
 
-    /// How the call of a line ended, by the line's number, once it has: with what the server's log said then.
-    pub(super) fn ended(&self, world: &mut World, line: u64) -> Option<(Outcome, Vec<String>)> {
-        let ended = world.take_woken().into_iter().find(|woken| woken.replies.contains(&line))?;
-        let from = self.logged.min(world.logs.lines.len());
-        Some((ended.outcome, world.logs.lines.split_off(from)))
+    /// The calls of lines that waited here and have ended since this was last asked, each with what the server's log said
+    /// then.
+    pub(super) fn ended(&mut self, world: &mut World) -> Vec<Ended> {
+        let woken = world.take_woken();
+        if woken.is_empty() {
+            return Vec::new();
+        }
+        let logged = world.logs.lines.split_off(self.logged.min(world.logs.lines.len()));
+        self.logged = world.logs.lines.len();
+        let of_line = |woken: Woken| {
+            Some(Ended { line: *woken.replies.first()?, outcome: woken.outcome, logged: logged.clone() })
+        };
+        woken.into_iter().filter_map(of_line).collect()
+    }
+
+    /// The answers of the calls that ended are sent, and what each held of its queue is free: what waited behind runs.
+    pub(super) fn free(&mut self, world: &mut World) {
+        self.logged = world.logs.lines.len();
+        for kept in std::mem::take(&mut world.test.kept) {
+            world.unlock(kept);
+        }
     }
 }

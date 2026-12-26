@@ -779,7 +779,8 @@ impl World {
     }
 
     // The time the next event gets: the time the clock's pass is at, when it runs a job, and a second after the last
-    // event when a call moves the time; always later than the last event.
+    // event when a call moves the time, or right after it when both are of the calls a test makes at once; always later
+    // than the last event.
     fn next_stamp(&self) -> i64 {
         // A server's call is stamped with the wall clock, and never before the last event.
         if let Some(now) = self.wall() {
@@ -788,6 +789,7 @@ impl World {
         match self.due_now {
             Some(due) if due > self.st.time => due,
             Some(_) => self.st.time + 1,
+            None if self.test.at_once.is_some_and(|began| began < self.st.time) => self.st.time + 1,
             None => self.st.time + 1000,
         }
     }

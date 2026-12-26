@@ -3,6 +3,6 @@
       shared saved = ""
       effect bad(db: secret) {
         allow anyone
-        at 0.ms { saved <- db }
+        if true { saved <- db }
       }
     

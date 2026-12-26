@@ -961,6 +961,11 @@ pub enum StmtKind {
         /// What happens then.
         body: Vec<Stmt>,
     },
+    /// `at once { buy(go) as anna  buy(go) as bruno }`: calls of a test, made at the same moment.
+    AtOnce {
+        /// The calls, each of a window, or a message of a gate.
+        body: Vec<Stmt>,
+    },
     /// `gate name key "k" { }`.
     GateCall {
         /// The gate.

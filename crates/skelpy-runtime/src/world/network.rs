@@ -5,7 +5,7 @@
 //! nothing is lost: what the network loses is sent again. What a node asks of a model, a service, or a database is
 //! answered at a moment the seed chooses too, `Awaited`.
 
-use super::awaited::Awaited;
+use super::awaited::{Awaited, Ended};
 use super::compile::Compiled;
 use super::node::{Node, Reach, Routed, said};
 use super::simulate::Random;
@@ -75,6 +75,18 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Nodes {
     fn at(&self, name: &str) -> usize {
         self.names.iter().position(|one| one == name).unwrap_or(0)
+    }
+
+    // A step of a node with the call of another node's window as that node opened it, `buy as anna`: a node knows such a
+    // window by its person alone, `buy as @<id>`.
+    fn as_opened(&self, step: String) -> String {
+        let Some((before, after)) = step.split_once(" as @") else { return step };
+        let end = after.find(|c: char| !c.is_ascii_hexdigit()).unwrap_or(after.len());
+        let (person, rest) = after.split_at(end);
+        match self.worlds.iter().find_map(|world| lock(world).opened_as(person)) {
+            Some(name) => format!("{before} as {name}{rest}"),
+            None => step,
+        }
     }
 }
 
@@ -211,9 +223,16 @@ impl SimNetwork {
         Ok(())
     }
 
-    /// How the call of a line ended, by the line's number, once it has: with what the log of the node it ran on said.
-    pub fn ended(&self, line: u64) -> Option<(Outcome, Vec<String>)> {
-        self.awaited.iter().zip(&self.nodes.worlds).find_map(|(awaited, world)| awaited.ended(&mut lock(world), line))
+    /// The calls of lines that waited and have ended since this was last asked, each with what the log of the node it ran
+    /// on said.
+    pub(crate) fn ended(&mut self) -> Vec<Ended> {
+        self.awaited.iter_mut().zip(&self.nodes.worlds).flat_map(|(at, world)| at.ended(&mut lock(world))).collect()
+    }
+
+    /// The answers of the calls that ended are sent, and what each held of its queue is free.
+    pub(crate) fn free(&mut self) {
+        self.awaited.iter_mut().zip(&self.nodes.worlds).for_each(|(at, world)| at.free(&mut lock(world)));
+        self.take_asks();
     }
 
     /// Whether a node waits for another system.
@@ -227,6 +246,7 @@ impl SimNetwork {
         for (at, awaited) in self.awaited.iter_mut().enumerate() {
             awaited.take(&mut lock(&self.nodes.worlds[at]), &mut self.roll);
             for said in awaited.said() {
+                let said = self.nodes.as_opened(said);
                 lock(&self.nodes.trace).push(format!("{said}, at {}", self.nodes.names[at]));
             }
         }

@@ -1,0 +1,46 @@
+// The money is asked for before the copy is taken off the shelf, so two who buy the last copy at once both pay for it.
+secret bank = http("https://bank.example.com", env("BANK_KEY")) keeps nothing once by "Idempotency-Key"
+
+record Game {
+  id: Id
+  copies: Int
+}
+
+shared games: List[Game] = []
+
+effect stock(copies: Int) -> Id locks games {
+  allow caller == operator
+  let id = Id.new()
+  games <- games + [Game { id: id, copies: copies }]
+  id
+}
+
+effect buy(bank: secret, id: Id) locks games {
+  allow anyone
+  let some(game) = games[id] else { reject "no such game" }
+  if game.copies < 1 { reject "sold out" }
+  let said = bank.post("/charges", 40)
+  games[id].copies <- game.copies - 1
+}
+
+test "the last copy is sold once" {
+  bank.post("/charges", _) -> "taken"
+  let chess = stock(1) as operator
+  at once {
+    buy(chess) as anna
+    buy(chess) as bruno
+  }
+  expect reject "sold out"
+  expect games[chess].copies == 0
+}
+
+test "the last copy is paid once" {
+  bank.post("/charges", _) -> "taken"
+  let chess = stock(1) as operator
+  at once {
+    buy(chess) as anna
+    buy(chess) as bruno
+  }
+  expect reject "sold out"
+  expect history.of(bank.post("/charges", _)) == 1
+}

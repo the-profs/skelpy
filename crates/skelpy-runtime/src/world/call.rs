@@ -99,9 +99,17 @@ pub(crate) struct SentByLine {
     gate_key: String,
 }
 
+impl Waiter {
+    // The call as a trace says it: that of a line as its window makes it, `buy as anna`.
+    fn said(&self) -> String {
+        if self.asked.id.is_some() { format!("{} as {}", self.effect, self.as_) } else { self.effect.clone() }
+    }
+}
+
 impl SentByLine {
-    pub(crate) fn effect(&self) -> &str {
-        &self.call.effect
+    /// The call, as a trace says it.
+    pub(crate) fn said(&self) -> String {
+        self.call.said()
     }
 }
 
@@ -652,19 +660,25 @@ impl World {
             None => call(self),
         };
         let (outcome, kept) = ended?;
-        self.test.kept = kept;
+        if kept.holds() {
+            self.test.kept.push(kept);
+        }
         Ok(outcome)
     }
 
-    /// The call of a line of a test that waits here, as who made it sends it again: only those are answered by a number.
-    pub(crate) fn sent_by_line(&self) -> Option<SentByLine> {
-        let of_line = |call: &Waiter| !call.asked.replies.is_empty();
-        let suspended = self.suspended.values().find(|held| of_line(&held.call));
-        let found = suspended.map(|held| (&held.call, held.gate_key.as_str())).or_else(|| {
-            let queued = self.waiters.iter().find(|call| of_line(call))?;
-            Some((queued, queued.resumed.as_ref().map_or("", |resumed| resumed.gate_key.as_str())))
-        });
-        found.map(|(call, gate_key)| SentByLine { call: call.clone(), gate_key: gate_key.to_string() })
+    /// The calls of the lines of a test that wait here, as who made them sends them again, in the order they were made:
+    /// only those are answered by a number.
+    pub(crate) fn sent_by_lines(&self) -> Vec<SentByLine> {
+        let suspended = self.suspended.values().map(|held| (&held.call, held.gate_key.as_str()));
+        let queued = self
+            .waiters
+            .iter()
+            .map(|call| (call, call.resumed.as_ref().map_or("", |resumed| resumed.gate_key.as_str())));
+        let of_lines = suspended.chain(queued).filter(|(call, _)| !call.asked.replies.is_empty());
+        let mut sent: Vec<SentByLine> =
+            of_lines.map(|(call, key)| SentByLine { call: call.clone(), gate_key: key.to_string() }).collect();
+        sent.sort_unstable_by_key(|sent| sent.call.asked.replies[0]);
+        sent
     }
 
     /// A call of a line sent again to a server that stopped before it answered it: it waits again, or has ended.
@@ -691,7 +705,7 @@ impl World {
         let held = self.suspended.get(&ticket)?;
         // What a call asked is known by the system first.
         let system = held.key.split('\0').next().unwrap_or_default();
-        Some((system.to_string(), held.call.effect.clone()))
+        Some((system.to_string(), held.call.said()))
     }
 
     /// Whether the effect of a message, or its write, waits for the answer of another system.

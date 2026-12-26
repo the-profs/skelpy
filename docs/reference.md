@@ -62,7 +62,7 @@ A command of a program takes the program first: its `.sky` file, its folder, whe
 
 `test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `release/`, `node_modules/`, and hidden folders. It says each program, each test that does not hold with its line and what was found there ([Tests](#tests)), then how many tests ran in how many programs; a program that does not compile is said, and the others run. A test `for all (...)` runs with a hundred values, the same each time ([Tests](#a-test-for-all-the-values-of-a-kind)). It exits 1 when a test fails, when a program does not compile, or when there was no test to run. `--json` prints it as one document.
 
-`test --simulate` runs each test a thousand times, or `--runs` times, each time with what a server meets between the lines of the test, chosen by a seed ([the generator of a seed](spec/seed.md)): the messages of `after` with a key delayed and delivered in another order, a message delivered a second time by its key, the clock moving on by up to a second, the server stopping and starting again from its log between two commits, and what it asks of [other systems](#what-other-systems-are-asked) answered late. After each step every `invariant` must hold, and a message delivered again must change nothing. Before each `expect` the messages that can be delivered are, in an order the seed chooses, so an `expect` checks what the program ends in; `expect reject` and `expect failure` check the answer of the call before them, as always. A test that breaks is said with its seed, the rule it broke, its last steps, and the command that replays it: `--seed <seed>` runs that seed alone and says each step. Two people who act at once have no order between them, as messages of two intents have none, so a test that needs Anna's booking to be confirmed before Luigi asks says so with an `expect` before Luigi's line; a simulation finds a test that leans on an order the server does not promise. A test that holds a time to the millisecond says it with `at`. With `--nodes 3` each test runs on three nodes of a cluster ([Many nodes](#many-nodes)): a person's window stays on a node the seed chooses, a line of no person runs at any, each call runs on the node of its domain, a gate's message taken there once for its key and a `queue ... full` holding that node's queue, the state a test starts from, `stock = 0`, is put where it is held, each row of a collection on the node of its row, and between two lines a node delivers what it sent itself, by the pass a server makes or one message alone, and the network loses, repeats, and reorders the messages and the copies between the nodes, starts a node again from its log, and leaves a node without answer for a while. Before each `expect` every message and copy arrives, and the check reads the state as the windows of the node the call ran on see it, with `history` that node's log; every invariant holds of what each node's windows see. The nodes reach the same databases.
+`test --simulate` runs each test a thousand times, or `--runs` times, each time with what a server meets between the lines of the test, chosen by a seed ([the generator of a seed](spec/seed.md)): the messages of `after` with a key delayed and delivered in another order, a message delivered a second time by its key, the clock moving on by up to a second, the server stopping and starting again from its log between two commits, what it asks of [other systems](#what-other-systems-are-asked) answered late, and the calls that a test makes [at once](#calls-made-at-the-same-moment) made in any order. After each step every `invariant` must hold, and a message delivered again must change nothing. Before each `expect` the messages that can be delivered are, in an order the seed chooses, so an `expect` checks what the program ends in; `expect reject` and `expect failure` check the answer of the call before them, as always. A test that breaks is said with its seed, the rule it broke, its last steps, and the command that replays it: `--seed <seed>` runs that seed alone and says each step. Two people who act at once have no order between them, as messages of two intents have none, so a test that needs Anna's booking to be confirmed before Luigi asks says so with an `expect` before Luigi's line; a simulation finds a test that leans on an order the server does not promise. A test that holds a time to the millisecond says it with `at`. With `--nodes 3` each test runs on three nodes of a cluster ([Many nodes](#many-nodes)): a person's window stays on a node the seed chooses, a line of no person runs at any, each call runs on the node of its domain, a gate's message taken there once for its key and a `queue ... full` holding that node's queue, the state a test starts from, `stock = 0`, is put where it is held, each row of a collection on the node of its row, and between two lines a node delivers what it sent itself, by the pass a server makes or one message alone, and the network loses, repeats, and reorders the messages and the copies between the nodes, starts a node again from its log, and leaves a node without answer for a while. Before each `expect` every message and copy arrives, and the check reads the state as the windows of the node the call ran on see it, with `history` that node's log; every invariant holds of what each node's windows see. The nodes reach the same databases.
 
 ### Reports
 
@@ -2055,7 +2055,7 @@ test "a card that is refused, and a bank that is down" {
 A `test` runs on a world of its own, line after line, and after each line every `invariant` holds. `skelpy test` runs them, and `skelpy test --simulate` runs each many times as a server would ([Commands](#commands)).
 
 - **What it starts from** is said on its first lines, before it calls an effect: `stock = 5` for a shared value, and `pin = "1234"` for what a secret of `env` holds, which a test reads from no environment. It is no event, and is there after a restart. A test does not write the state with `<-`, and a `stock =` after a call does not compile.
-- **Who calls.** `session anna` opens a window and names its person's `Id`, and `close session anna` closes it. `buy(2) as anna` calls an effect as that person, `as operator` as the operator, and with no `as` as the last session; `in acme` says the organisation. `let id = orders.place(2) as anna` keeps what the effect gave back. `gate stripe key "evt_1" { paid(anna) }` delivers what another system sends, a call of an effect the gate names, once for its key, and `queue stock full { ... }` runs its block as if the queue of `stock` were full.
+- **Who calls.** `session anna` opens a window and names its person's `Id`, and `close session anna` closes it. `buy(2) as anna` calls an effect as that person, `as operator` as the operator, and with no `as` as the last session; `in acme` says the organisation. `let id = orders.place(2) as anna` keeps what the effect gave back. `gate stripe key "evt_1" { paid(anna) }` delivers what another system sends, a call of an effect the gate names, once for its key, and `queue stock full { ... }` runs its block as if the queue of `stock` were full. `at once { ... }` makes [several calls at the same moment](#calls-made-at-the-same-moment).
 - **How a call ended.** One that is refused or fails is said by the next line, `expect reject "sold out"` or `expect failure forbidden`; one that no line says stops the test, as an effect that did not run is not what the lines after it check. So does a call on a line of its own whose `Result` is an `err`; one that should be is named, `let gave = store(id, 9)`, and `expect gave == err("only 3")`.
 - **What is there** is read by a `?`, on any line: `let shelf = shelves[id]?` goes on with the row, `let left = store(id, 2)?` with what the `ok` holds, and `store(id, 2) as anna?` with a call that did what was asked. A `none` or an `err` there stops the test, which says it.
 - **What is so** is `expect`, with any condition over the state, the pures, the names of the test, and `history`. A field of a row compares directly, `expect orders[id].total == 2`, and fails when the row is not there.
@@ -2129,7 +2129,53 @@ test "a game is paid once" {
 - **`history.of(bank.post("/charges", _))`** is how many times a model or a service was asked so, written as the line that says its answer: `_` is anything, and a value says what was sent. One that failed with a status was asked, and one that was not reached was not. A post that came again with the key it is [done `once by`](#models-and-services) is one, since the service does it once.
 - **`skelpy test` answers at once, and `--simulate` late.** What a call, a job, or a message asks of a model, a service, or a database, and what it writes to one, is on its way until the seed has it answered. Until then the program goes on, as on a server: its messages are delivered, its jobs run, the clock moves on, and the server may stop, whether the other system did what it was asked or never heard of it. A job or a message then asks again, and a call is sent again by the window that made it. The queue of a call is held until its answer is sent.
 - **So a test finds what is done twice, or for nothing.** Without its `once by`, the test above breaks under `--simulate`: the bank took the money, the server stopped before the call was committed, and the call that came again paid again. What only reads may be asked again, and is no mistake, so count what changes something.
-- **Nothing fails that the test does not say,** by `-> status 503` or `-> nothing`. The lines of a test run one after another, each once the one before has ended.
+- **Nothing fails that the test does not say,** by `-> status 503` or `-> nothing`. The lines of a test run one after another, each once the one before has ended, but for the calls that are made [at once](#calls-made-at-the-same-moment).
+
+### Calls made at the same moment
+
+```sky
+secret bank = http("https://bank.example.com", env("BANK_KEY")) keeps nothing once by "Idempotency-Key"
+
+record Game {
+  id: Id
+  copies: Int
+}
+
+shared games: List[Game] = []
+
+effect stock(copies: Int) -> Id locks games {
+  allow caller == operator
+  let id = Id.new()
+  games <- games + [Game { id: id, copies: copies }]
+  id
+}
+
+effect buy(bank: secret, id: Id) locks games {
+  allow anyone
+  let some(game) = games[id] else { reject "no such game" }
+  if game.copies < 1 { reject "sold out" }
+  let said = bank.post("/charges", 40)
+  games[id].copies <- game.copies - 1
+}
+
+test "the last copy is paid once" {
+  bank.post("/charges", _) -> "taken"
+  let chess = stock(1) as operator
+  at once {
+    buy(chess) as anna
+    buy(chess) as bruno
+  }
+  expect reject "sold out"
+  expect games[chess].copies == 0
+  expect history.of(bank.post("/charges", _)) == 1
+}
+```
+
+- **`at once { ... }`** holds two calls or more, made at the same moment ([design](design/tests.md#calls-made-at-the-same-moment)). Each says the window that makes it, `buy(chess) as anna`, or is what another system sends to a gate, `gate ring key "a" { rung(3) }`. One window may make two, as a button pressed twice does.
+- **What each is given is read before the first is made,** and what one gives, `let place = enter(race) as anna`, is named for the lines after the block.
+- **`skelpy test` makes them in the order they are written, and `--simulate` in any,** the next while those before it wait: for another system, for their queue, or for their answer to be sent. With `--nodes` each window is at a node of its own. The clock moves a second with the first of them, and a millisecond with each of the others.
+- **How they ended is said after the block,** by a line for each that was not done, `expect reject "sold out"` or `expect failure busy`, whichever it was. One that no line says stops the test. Which of them was first is not known, so what follows is what is so in every order.
+- **So a test finds what two do to each other.** The one above holds as it is run, and breaks under `--simulate`: both see the last copy, both pay, and one is told that it is sold out. An effect that takes the copy first, and has a message ask for the money, `after 0.ms charge(sale) key sale else give_back(sale)`, holds in every order.
 
 ## The log
 

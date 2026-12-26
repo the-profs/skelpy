@@ -12,15 +12,15 @@ What is unlike other languages, and how to work, for skelpy {{version}}. Skelpy 
 
 ## The loop
 
-Each step is a tool of the skelpy MCP server, and a command where there is no server.
+Each step is a tool of the skelpy MCP server, or a command without one.
 
-1. Read the sections the task needs: `list_sections`, then `get_documentation` with their ids, such as `reference/types/match` or `guide/personal-data`. Without the server, the reference and the guide that came with skelpy.
+1. Read the sections the task needs: `list_sections`, then `get_documentation` with their ids, such as `reference/types/match` or `guide/personal-data`. Without the server, those that came with skelpy.
 2. Write the change.
 3. Check, `check` or `skelpy check --json`, and mend every mistake. The edits the compiler is sure of are made by `fix`, or `skelpy check --fix`. A mistake with a `kind` has a page: `get_documentation errors/<kind>`, or `skelpy explain <kind>`.
 4. Test, `test` or `skelpy test`, and add one for the change. `simulate` runs each many times with messages late, repeated, and out of order: use it when effects send any or run by the clock.
 5. Show the person what changed in the rules, not the code: `map` with `diff_from`, or `skelpy map --diff <old>`. They review who may call each effect, what it changes, and who sees what.
 
-Never make a mistake go away by weakening a rule: an `allow`, a view, a `personal` mark, a `secret`. The mistake is the language saying the program would leak or break; mend where the value goes.
+Never make a mistake go away by weakening a rule: an `allow`, a view, a `personal` mark, a `secret`. It says that the program would leak or break: mend where the value goes.
 
 Ask what a screen receives and may call, do not guess: `surface`; and `why`, for how a value reaches a screen or which events made it.
 
@@ -66,7 +66,7 @@ Ask what a screen receives and may call, do not guess: `surface`; and `why`, for
 
 ## Tests
 
-Write them in the program, `test "..." { ... }`, or `test "..." for all (n: Int) { ... }` for any value. `let shelf = shelves[id]?` reads what is there. After a call refused or failed, the next line says so, `expect reject "sold out"` or `expect failure forbidden`. A test reaches no system: say what each answers, `bank.post("/charges", _) -> "taken"`, and give a connection its tables, `database shop "create table ..."` (`reference/tests`).
+Write `test "..." { ... }` in the program, or `test "..." for all (n: Int) { ... }` for any value. `let shelf = shelves[id]?` reads what is there. The line after a call that is not done says so, `expect reject "sold out"` or `expect failure forbidden`. A test reaches no system: say what each answers, `bank.post("/charges", _) -> "taken"`, and give a connection its tables, `database shop "create table ..."` (`reference/tests`). `at once { buy(id) as anna  buy(id) as bruno }` makes calls at the same moment, for `simulate`.
 
 ## On a program that runs
 
@@ -75,7 +75,7 @@ A program that runs is read through its server, never by opening its log: the on
 1. Read first: `server_events` and `server_log` for what happened, `server_state` for a value or a row, `why` for the events that made it, `server_status` for what waits to run and why. A person's value is never shown.
 2. Tell the person what you found, and which change would mend it.
 3. The state changes only by an effect the program has, `server_call`, as the operator; `map` says which effect changes what. A person is forgotten with `server_forget`. Each first asks the person, with what it will do, and runs only on their yes, once. After a no, stop: do not call it again, nor reach the same change another way.
-4. Read again, to see what the call did.
+4. Read again what it did.
 5. When no effect does it, change the program, not its data: write the effect, check, test, show the map, and `check` with the `log`. Then `skelpy dev --take-over`, or the built server with `--take-over`, takes the place of the one that runs without stopping it.
 
-Without the MCP server, the operator runs the same: `skelpy status`, `skelpy why`, `skelpy call`, `skelpy forget`.
+Without the server, the operator runs `skelpy status`, `skelpy why`, `skelpy call`, `skelpy forget`.

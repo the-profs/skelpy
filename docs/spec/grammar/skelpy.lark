@@ -878,10 +878,11 @@ statements_on_line: statement _statements_on_line_1 _statements_on_line_2 | "ret
 _statements_on_line_1: (LINE_SPACE statement_on_line)*
 _statements_on_line_2: (LINE_SPACE "return")?
 statement: keyword_statement | for_statement | named_statement_statement_name_line_start
-keyword_statement: "allow" SPACE value | "reject" SPACE text | "forget" SPACE value | "return" LINE_SPACE value | after | "stop" SPACE qname _module_2 arguments_text | "drop" SPACE path_statement_name | "at" SPACE DURATION _module_2 statements | "gate" LINE_SPACE qname SPACE "key" _module_2 plain _module_2 statements | "queue" SPACE qname SPACE "full" _module_2 statements | "let" SPACE let_name _module_2 "=" _module_2 _keyword_statement_1 | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 value SPACE "else" _module_2 statements | if_statement | match_statement | "session" LINE_SPACE NAME | "close" LINE_SPACE "session" SPACE NAME | "database" LINE_SPACE qname _keyword_statement_2 | answered | tell | "expect" SPACE _keyword_statement_3
-_keyword_statement_1: value | acting_name
-_keyword_statement_2: SPACE "from" _module_2 plain | _module_2 plain
-_keyword_statement_3: "failure" SPACE qname | "reject" _module_2 plain | value
+keyword_statement: "allow" SPACE value | "reject" SPACE text | "forget" SPACE value | "return" LINE_SPACE value | after | "stop" SPACE qname _module_2 arguments_text | "drop" SPACE path_statement_name | "at" SPACE _keyword_statement_1 _module_2 statements | "gate" LINE_SPACE qname SPACE "key" _module_2 plain _module_2 statements | "queue" SPACE qname SPACE "full" _module_2 statements | "let" SPACE let_name _module_2 "=" _module_2 _keyword_statement_2 | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 value SPACE "else" _module_2 statements | if_statement | match_statement | "session" LINE_SPACE NAME | "close" LINE_SPACE "session" SPACE NAME | "database" LINE_SPACE qname _keyword_statement_3 | answered | tell | "expect" SPACE _keyword_statement_4
+_keyword_statement_1: DURATION | "once"
+_keyword_statement_2: value | acting_name
+_keyword_statement_3: SPACE "from" _module_2 plain | _module_2 plain
+_keyword_statement_4: "failure" SPACE qname | "reject" _module_2 plain | value
 after: "after" _after_1 qname _module_2 arguments_text _after_2 _after_3 _after_4 _after_6
 _after_1: SPACE DURATION SPACE | _module_2 "(" _module_2 value _module_2 ")" _module_2
 _after_2: (_module_2 "in" SPACE postfix_text_record)?

@@ -9,14 +9,14 @@ use super::awaited::Awaited;
 use super::compile::{Sk, St};
 use super::network::SimNetwork;
 use super::scope::Mode;
-use super::test::{Posed, Stopped, Tests, first_of};
+use super::test::{Posed, Ready, Stopped, Tests, first_of};
 use super::{Ids, Thrown, World};
 use crate::cluster::Placed;
 use skelpy_core::errors::Span;
 use skelpy_core::log::event::Crossing;
 use skelpy_core::value::{Value, codec};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// So many deliveries at most before an expect, for a program whose messages never end.
@@ -90,10 +90,20 @@ impl Random {
     pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.roll() * n as f64).floor() as usize
     }
+
+    /// These in another order, each as likely.
+    pub(super) fn shuffle<T>(&mut self, all: &mut [T]) {
+        for last in (1..all.len()).rev() {
+            all.swap(last, self.below(last + 1));
+        }
+    }
 }
 
 /// What a simulation runs the lines of a test on: a server, or the nodes of a cluster.
 trait Place {
+    /// Where the window of a line's call is.
+    type At: Clone;
+
     /// So many things are met between two lines, or fewer.
     const MEETS: usize;
 
@@ -105,10 +115,13 @@ trait Place {
     /// One thing is met, chosen by the seed.
     fn meet(&mut self) -> Result<(), Thrown>;
 
-    /// Whether the call before holds its queue, since its answer is not sent yet, while another waits for its own.
+    /// Whether a call that ended holds its queue still, since its answer is not sent yet.
     fn holds_a_queue(&mut self) -> bool;
 
-    /// The answer of the call before is sent, and what it held of its queue is free.
+    /// Whether something that was asked of another system is on its way.
+    fn awaits(&self) -> bool;
+
+    /// The answers of the calls that ended are sent, and what each held of its queue is free.
     fn free(&mut self) -> Result<(), Thrown>;
 
     /// What can end before a check, ended, in an order the seed chooses.
@@ -126,17 +139,35 @@ trait Place {
     /// A block of the test ends, and what those around it say holds again.
     fn unpose(&mut self, outer: Posed);
 
-    /// A line that holds no other lines, run: its call may wait.
+    /// A line that holds no other lines, and makes no call, run.
     fn run(&mut self, stmt: &St, frame: &mut Vec<Value>) -> Result<(), Thrown>;
 
-    /// Whether the call of the line waits still; one that ended does what its line says.
-    fn waits(&mut self, stmt: &St, frame: &mut Vec<Value>) -> bool;
+    /// The calls a line makes begin, `at_once` or one alone. The lines after them say nothing of the calls before them.
+    fn begin_calls(&mut self, at_once: bool);
+
+    /// Where the window is that makes the call of a line.
+    fn place(&mut self, call: &St) -> Self::At;
+
+    /// The call of a line with what it is given, read there.
+    fn ready(&mut self, at: &Self::At, call: &St, frame: &[Value]) -> Result<Ready, Thrown>;
+
+    /// A call made there, which may wait.
+    fn make(&mut self, at: Self::At, call: Ready, frame: &mut [Value]) -> Result<(), Thrown>;
+
+    /// Whether the message of a gate just made found the queue held, and was not taken: its sender sends it again.
+    fn not_taken(&mut self) -> bool;
+
+    /// Whether a call that was made waits still; one that has ended gives its line what it names.
+    fn waits(&mut self, frame: &mut [Value]) -> bool;
+
+    /// The calls a line made have ended: how each did is there for the lines after it, in the order they are written.
+    fn end_calls(&mut self);
 
     /// What is met between two lines: each a chance, chosen by the seed.
     fn between(&mut self) -> Result<(), Thrown> {
         let steps = self.roll().below(Self::MEETS + 1);
-        // The answer another call waits for may come while the call before holds its queue.
-        let sent = if self.holds_a_queue() { self.roll().below(steps + 1) } else { 0 };
+        // The answer something else waits for may come while the call before holds its queue.
+        let sent = if self.awaits() && self.holds_a_queue() { self.roll().below(steps + 1) } else { 0 };
         for step in 0..steps {
             if step == sent {
                 self.free()?;
@@ -170,18 +201,53 @@ trait Place {
                 self.unpose(outer);
                 ran
             }
-            _ => {
-                self.run(stmt, frame)?;
-                // A call that waits is answered before the next line, and what a server meets meanwhile is met.
-                for _ in 0..SETTLE {
-                    if !self.waits(stmt, frame) {
-                        return Ok(());
-                    }
-                    self.meet()?;
+            Sk::AtOnce(calls) => self.calls(calls, frame),
+            Sk::Call(_) | Sk::LetCall { .. } => self.calls(std::slice::from_ref(stmt), frame),
+            _ => self.run(stmt, frame),
+        }
+    }
+
+    /// The call of a line, or those of `at once`, made and answered before the next line: each is given what is so
+    /// before the first is made, the seed makes them in an order of its own, the next as those before it wait or once
+    /// they have ended, and what a server meets meanwhile is met.
+    fn calls(&mut self, calls: &[St], frame: &mut Vec<Value>) -> Result<(), Thrown> {
+        let places: Vec<Self::At> = calls.iter().map(|call| self.place(call)).collect();
+        self.between()?;
+        self.begin_calls(calls.len() > 1);
+        let mut ready = Vec::new();
+        for (at, call) in places.into_iter().zip(calls) {
+            let call = self.ready(&at, call, frame)?;
+            ready.push((at, call));
+        }
+        self.roll().shuffle(&mut ready);
+        let mut ready = VecDeque::from(ready);
+        let mut next = ready.pop_front();
+        for _ in 0..SETTLE {
+            let waits = self.waits(frame);
+            if let Some((at, call)) = next.take() {
+                // A gate's message does not wait behind a call, and is sent again, as one that is not answered is.
+                let sent = (call.gate.is_some() && self.holds_a_queue()).then(|| (at.clone(), call.clone()));
+                self.make(at, call, frame)?;
+                if let Some(sent) = sent
+                    && self.not_taken()
+                {
+                    ready.push_back(sent);
                 }
-                Err(Thrown::Error(format!("the call did not end after {SETTLE} steps")))
+            } else if ready.is_empty() && !waits {
+                self.end_calls();
+                return Ok(());
+            } else if self.holds_a_queue() {
+                // What waits behind a call that ended waits for no more than its answer to be sent.
+                self.free()?;
+            } else {
+                self.meet()?;
+            }
+            // A call begins right after another, or after some of what the others meet.
+            if !ready.is_empty() && self.roll().roll() < 0.6 {
+                next = ready.pop_front();
             }
         }
+        Err(Thrown::Error(format!("a call did not end after {SETTLE} steps")))
     }
 }
 
@@ -192,7 +258,7 @@ struct Run {
     trace: Vec<String>,
     // What the calls of the server wait for.
     awaited: Awaited,
-    // The line that runs, or the last that ran, and how many did.
+    // The line that runs, or the last that ran, and how many calls the lines made.
     at: Span,
     lines: u64,
 }
@@ -246,6 +312,8 @@ impl Run {
 }
 
 impl Place for Run {
+    type At = ();
+
     const MEETS: usize = 3;
 
     fn roll(&mut self) -> &mut Random {
@@ -281,15 +349,18 @@ impl Place for Run {
     }
 
     fn holds_a_queue(&mut self) -> bool {
-        !self.awaited.is_empty() && self.world.test.kept.holds()
+        !self.world.test.kept.is_empty()
+    }
+
+    fn awaits(&self) -> bool {
+        !self.awaited.is_empty()
     }
 
     fn free(&mut self) -> Result<(), Thrown> {
-        let kept = std::mem::take(&mut self.world.test.kept);
-        if !kept.holds() {
+        if self.world.test.kept.is_empty() {
             return Ok(());
         }
-        self.world.unlock(kept);
+        self.awaited.free(&mut self.world);
         self.holds("the answer was sent")
     }
 
@@ -343,17 +414,47 @@ impl Place for Run {
             _ => self.between()?,
         }
         self.trace.push(format!("line {line}"));
-        self.lines += 1;
-        self.world.test.line = Some(self.lines);
         self.world.run_stmt(stmt, frame, "test", &Value::None, Mode::Test)?;
         self.holds(&format!("line {line}"))
     }
 
-    fn waits(&mut self, stmt: &St, frame: &mut Vec<Value>) -> bool {
-        if let Some((outcome, logged)) = self.awaited.ended(&mut self.world, self.lines) {
-            self.world.line_ended(stmt, frame, outcome, logged);
+    fn begin_calls(&mut self, at_once: bool) {
+        self.world.begin_calls(at_once);
+    }
+
+    fn place(&mut self, _: &St) {}
+
+    fn ready(&mut self, (): &(), call: &St, frame: &[Value]) -> Result<Ready, Thrown> {
+        self.world.ready_line(call, frame)
+    }
+
+    fn make(&mut self, (): (), call: Ready, frame: &mut [Value]) -> Result<(), Thrown> {
+        let line = call.span.line;
+        self.at.clone_from(&call.span);
+        self.trace.push(format!("line {line}"));
+        self.lines += 1;
+        self.world.test.line = Some(self.lines);
+        self.world.make_line(call, frame)?;
+        self.holds(&format!("line {line}"))
+    }
+
+    fn not_taken(&mut self) -> bool {
+        let busy = self.world.not_taken();
+        if busy {
+            self.trace.push("the queue is held, and the message comes again".into());
+        }
+        busy
+    }
+
+    fn waits(&mut self, frame: &mut [Value]) -> bool {
+        for ended in self.awaited.ended(&mut self.world) {
+            self.world.line_ended(frame, &ended);
         }
         self.world.line_waits()
+    }
+
+    fn end_calls(&mut self) {
+        self.world.end_calls();
     }
 }
 
@@ -422,7 +523,7 @@ struct OnNodes {
     at: String,
     ran: String,
     windows: HashMap<String, String>,
-    // The line that runs, or the last that ran, and how many did.
+    // The line that runs, or the last that ran, and how many calls the lines made.
     line: Span,
     lines: u64,
 }
@@ -441,6 +542,8 @@ impl OnNodes {
 }
 
 impl Place for OnNodes {
+    type At = String;
+
     const MEETS: usize = 5;
 
     fn roll(&mut self) -> &mut Random {
@@ -459,13 +562,15 @@ impl Place for OnNodes {
 
     // A call another node sent holds no queue there once it ended: only one made at the node of its domain does.
     fn holds_a_queue(&mut self) -> bool {
-        self.net.awaits() && self.net.node(&self.at).test.kept.holds()
+        self.net.names().iter().any(|name| !self.net.node(name).test.kept.is_empty())
+    }
+
+    fn awaits(&self) -> bool {
+        self.net.awaits()
     }
 
     fn free(&mut self) -> Result<(), Thrown> {
-        let mut node = self.net.node(&self.at);
-        let kept = std::mem::take(&mut node.test.kept);
-        node.unlock(kept);
+        self.net.free();
         Ok(())
     }
 
@@ -515,57 +620,85 @@ impl Place for OnNodes {
     fn run(&mut self, stmt: &St, frame: &mut Vec<Value>) -> Result<(), Thrown> {
         let line = stmt.span.line;
         // A check of an answer reads it where the call before it was made, and a line that reads the state, `expect` or
-        // `let`, where the call ran, whose log `history` reads. A person's window stays on the node it opened
-        // at, chosen by the seed, and a line of no person runs at a node of the seed.
-        let person = person_of(stmt);
-        let checks = matches!(stmt.kind, Sk::ExpectFailure(_) | Sk::ExpectReject(_));
-        let reads = matches!(stmt.kind, Sk::Expect { .. } | Sk::Let { .. });
-        let place = if reads {
-            self.ran.clone()
-        } else if checks {
-            self.at.clone()
-        } else if let Some(known) = person.as_ref().and_then(|person| self.windows.get(person)) {
-            known.clone()
-        } else {
-            let names = self.net.names().to_vec();
-            names[self.net.roll.below(names.len())].clone()
+        // `let`, where the call ran, whose log `history` reads.
+        let place = match stmt.kind {
+            Sk::ExpectFailure(_) | Sk::ExpectReject(_) => self.at.clone(),
+            Sk::Expect { .. } | Sk::Let { .. } => {
+                self.settle(&format!("the lines before line {line}"))?;
+                self.ran.clone()
+            }
+            _ => {
+                let place = self.place(stmt);
+                self.between()?;
+                self.at.clone_from(&place);
+                self.ran.clone_from(&place);
+                place
+            }
         };
+        self.net.say(format!("line {line} at node {place}"));
+        self.net.node(&place).test_line_seen(stmt, frame)
+    }
+
+    // A person's window stays on the node it opened at, chosen by the seed, and a line of no person, as a gate's message,
+    // is at a node of the seed.
+    fn place(&mut self, line: &St) -> String {
+        let person = person_of(line);
+        if let Some(known) = person.as_ref().and_then(|person| self.windows.get(person)) {
+            return known.clone();
+        }
+        let at = self.net.roll.below(self.net.names().len());
+        let place = self.net.names()[at].clone();
         if let Some(person) = person.filter(|person| person != "operator") {
             self.windows.insert(person, place.clone());
         }
-        if reads {
-            self.settle(&format!("the lines before line {line}"))?;
-        } else if !checks {
-            self.between()?;
-        }
-        let calls = !checks && !matches!(stmt.kind, Sk::Expect { .. } | Sk::Let { .. });
-        if calls {
-            self.at.clone_from(&place);
-        }
-        self.net.say(format!("line {line} at node {place}"));
+        place
+    }
+
+    fn begin_calls(&mut self, at_once: bool) {
+        self.net.names().iter().for_each(|name| self.net.node(name).begin_calls(at_once));
+    }
+
+    fn ready(&mut self, at: &String, call: &St, frame: &[Value]) -> Result<Ready, Thrown> {
+        self.net.node(at).ready_line_seen(call, frame)
+    }
+
+    fn make(&mut self, at: String, call: Ready, frame: &mut [Value]) -> Result<(), Thrown> {
+        self.line.clone_from(&call.span);
+        self.net.say(format!("line {} at node {at}", call.span.line));
         self.net.take_ran_on();
         self.lines += 1;
-        self.net.node(&place).test.line = Some(self.lines);
-        self.net.node(&place).test_line_seen(stmt, frame)?;
-        if calls {
-            self.ran = match self.net.take_ran_on() {
-                Some(ran) => {
-                    self.net.node(&place).ran_elsewhere(ran.logged);
-                    ran.node
-                }
-                None => place.clone(),
-            };
-        }
+        self.net.node(&at).test.line = Some(self.lines);
+        self.net.node(&at).make_line_seen(call, frame)?;
+        self.ran = match self.net.take_ran_on() {
+            Some(ran) => {
+                self.net.node(&at).ran_elsewhere(ran.logged);
+                ran.node
+            }
+            None => at.clone(),
+        };
+        self.at = at;
         Ok(())
     }
 
-    fn waits(&mut self, stmt: &St, frame: &mut Vec<Value>) -> bool {
-        let ended = self.net.ended(self.lines);
-        let mut node = self.net.node(&self.at);
-        if let Some((outcome, logged)) = ended {
-            node.line_ended(stmt, frame, outcome, logged);
+    fn not_taken(&mut self) -> bool {
+        self.net.node(&self.at).not_taken()
+    }
+
+    fn waits(&mut self, frame: &mut [Value]) -> bool {
+        for ended in self.net.ended() {
+            self.net.names().iter().for_each(|name| self.net.node(name).line_ended(frame, &ended));
         }
-        node.line_waits()
+        self.net.names().iter().any(|name| self.net.node(name).line_waits())
+    }
+
+    // The lines after them read how they ended at the node where the last was made.
+    fn end_calls(&mut self) {
+        let mut called = Vec::new();
+        for name in self.net.names() {
+            called.append(&mut self.net.node(name).test.called);
+        }
+        self.net.node(&self.at).test.called = called;
+        self.net.names().iter().for_each(|name| self.net.node(name).end_calls());
     }
 }
 

@@ -1,0 +1,34 @@
+// A heap of stones, of which each turn takes one, and whoever takes the last wins.
+shared heap = 3
+shared won: Option[Text] = none
+
+invariant heap >= 0
+
+effect take(hand: Text) -> Int locks heap locks won {
+  allow anyone
+  if heap == 0 { reject "the heap is empty" }
+  heap <- heap - 1
+  if heap == 0 { won <- some(hand) }
+  heap
+}
+
+test "each takes a stone of its own" {
+  at once {
+    let left = take("left") as anna
+    let right = take("right") as bruno
+  }
+  expect Set.of([left, right]) == Set.of([2, 1])
+  expect heap == 1 and won == none
+}
+
+test "one of two hands takes the last stone" {
+  take("left") as anna
+  take("right") as anna
+  at once {
+    take("left") as anna
+    take("right") as anna
+  }
+  expect reject "the heap is empty"
+  expect heap == 0
+  expect won is some(_)
+}

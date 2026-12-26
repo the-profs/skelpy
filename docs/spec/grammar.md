@@ -256,7 +256,7 @@ keyword_statement = "allow" value
   | after
   | "stop" qname arguments(text)
   | "drop" path(statement_name)
-  | "at" duration statements
+  | "at" (duration | "once") statements
   | "gate" ~ qname "key" plain statements
   | "queue" qname "full" statements
   | "let" let_name "=" (value | acting(name)) | "let" let_asked(text) "=" value "else" statements

@@ -105,7 +105,7 @@ test \"the last copy\" {{
     }
     let refused_after = |trace: &[String]| {
         let place = |said: &str| trace.iter().position(|step| step.contains(said));
-        let (asks, shown) = (place("buy asks bank"), place("deliver display"));
+        let (asks, shown) = (place("buy as anna asks bank"), place("deliver display"));
         asks.is_some() && asks < shown
     };
     let broken = (1..300).filter_map(|seed| Tests::of(&prog).simulate(1, seed).remove(0).broken);
@@ -150,20 +150,20 @@ test \"it is said\" {{
     let second = text.find("test \"it is said\"").expect("the second");
     for traces in steps(&format!("{}{}", &text[..first], &text[second..]), 200) {
         for step in [
-            "buy asks bank",
-            "bank answers buy",
-            "bank did what buy asked, and is not heard",
-            "what buy asks does not reach bank",
-            "buy is called again",
+            "buy as anna asks bank",
+            "bank answers buy as anna",
+            "bank did what buy as anna asked, and is not heard",
+            "what buy as anna asks does not reach bank",
+            "buy as anna is called again",
         ] {
             assert!(traces.iter().any(|trace| trace.iter().any(|said| said.starts_with(step))), "no seed says: {step}");
         }
         // Each run asks, and every ask is answered, or lost as its server stops.
         for trace in &traces {
             let count = |said: &str| trace.iter().filter(|step| step.starts_with(said)).count();
-            assert!(count("buy asks bank") > 0, "{trace:?}");
-            let lost = count("bank did what buy asked") + count("what buy asks does not reach");
-            assert_eq!(count("buy asks bank"), count("bank answers buy") + lost, "{trace:?}");
+            assert!(count("buy as anna asks bank") > 0, "{trace:?}");
+            let lost = count("bank did what buy as anna asked") + count("what buy as anna asks does not reach");
+            assert_eq!(count("buy as anna asks bank"), count("bank answers buy as anna") + lost, "{trace:?}");
         }
     }
 }
@@ -300,7 +300,7 @@ test \"rows\" {{
     };
     holds(&test("2"), 200);
     for traces in steps(&test("99"), 400) {
-        for step in ["shop did what the write", "what the write shop.exec", "look asks shop"] {
+        for step in ["shop did what the write", "what the write shop.exec", "look as a asks shop"] {
             assert!(traces.iter().any(|trace| trace.iter().any(|said| said.starts_with(step))), "no seed says: {step}");
         }
     }
@@ -499,7 +499,7 @@ test \"paid once\" {{
         let broken = run.broken.expect("no seed pays twice");
         assert!(broken.stopped.why.contains("history.of(bank.post(\"/charges\", "), "{:?}", broken.stopped);
         let at = |said: &str| broken.trace.iter().position(|step| step.starts_with(said));
-        let twice = at("bank did what buy asked, and is not heard");
-        assert!(twice.is_some() && twice < at("buy is called again"), "{:?}", broken.trace);
+        let twice = at("bank did what buy as anna asked, and is not heard");
+        assert!(twice.is_some() && twice < at("buy as anna is called again"), "{:?}", broken.trace);
     }
 }

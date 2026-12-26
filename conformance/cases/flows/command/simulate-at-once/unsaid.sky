@@ -1,0 +1,15 @@
+shared heap = 3
+
+effect take() -> Int locks heap {
+  allow anyone
+  heap <- heap - 1
+  heap
+}
+
+test "the first leaves two" {
+  at once {
+    let first = take() as anna
+    take()
+  }
+  expect first == 2
+}

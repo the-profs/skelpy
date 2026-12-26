@@ -148,3 +148,72 @@ fn what_was_asked_is_read_in_a_test_alone() {
         assert_eq!(one(text), told(read, ""), "{text}");
     }
 }
+
+#[test]
+fn at_once_holds_the_calls_of_windows_and_of_gates() {
+    let said = |calls: &str| format!("test \"at once\" {{\n  at once {{ {calls} }}\n  expect rings < 9\n}}");
+    for good in [
+        "other() as anna other() as anna",
+        "other() as anna other() as bruno gate ring key \"a\" { rung(3) } gate ring key \"a\" { rung(3) }",
+    ] {
+        assert_eq!(mistakes(&said(good)), [], "{good}");
+    }
+    let calls = "at once { buy(go) as anna  buy(go) as bruno }, and what is so once each has ended after it";
+    for (wrong, reason, help) in [
+        ("other() as anna", "at once is of two calls or more", {
+            "write the call on a line of its own, or another beside it: buy(go) as anna  buy(go) as bruno"
+        }),
+        ("", "at once is of two calls or more", {
+            "write the call on a line of its own, or another beside it: buy(go) as anna  buy(go) as bruno"
+        }),
+        ("other() as anna expect rings == 0", "at once holds calls, and nothing else", calls),
+        ("other() as anna let now_so = rings", "at once holds calls, and nothing else", calls),
+        ("other() as anna at 5.s { other() as anna }", "at once holds calls, and nothing else", calls),
+        ("other() as anna at once { other() as anna other() as anna }", "at once holds calls, and nothing else", calls),
+        ("other() as anna other()", "a call made at once says whose window makes it", "other(...) as anna"),
+        (
+            "let one = look() as anna put(one) as bruno",
+            "one is what a call made at once gives, and is known once each has ended",
+            "read it after the block, or make that call on a line before it",
+        ),
+    ] {
+        let given = "effect look() -> Int { allow anyone  rings }\neffect put(n: Int) { allow anyone }\n";
+        assert_eq!(one(&format!("{given}{}", said(wrong))), told(reason, help), "{wrong}");
+    }
+    // What each gives is named for the lines after the block.
+    let given = "effect look() -> Int { allow anyone  rings }\ntest \"after\" {
+  at once { let one = look() as anna let two = look() as bruno }
+  expect one == two
+}";
+    assert_eq!(mistakes(given), []);
+}
+
+#[test]
+fn a_line_of_a_test_is_not_one_of_an_effect() {
+    for (line, reason, help) in [
+        (
+            "expect rings == 0",
+            "expect cannot be in an effect",
+            "a test says what is so; an effect refuses what is not, `if not so { reject \"why\" }`",
+        ),
+        (
+            "at 5.s { other() }",
+            "another time cannot be in an effect",
+            "a test goes on at another time; an effect sends a message that comes then, `after 5.min remind(id)`",
+        ),
+        (
+            "at once { other() as anna other() as anna }",
+            "at once cannot be in an effect",
+            "a test makes calls at the same moment; an effect calls one after another, in one commit",
+        ),
+        (
+            "gate ring key \"a\" { rung(3) }",
+            "a message of a gate cannot be in an effect",
+            "a test says what another system sends to a gate",
+        ),
+        ("queue ticks full { other() }", "a full queue cannot be in an effect", "a test says that a queue is full"),
+    ] {
+        let text = format!("effect all() locks rings {{\n  allow anyone\n  {line}\n  rings <- 1\n}}");
+        assert_eq!(one(&text), told(reason, help), "{line}");
+    }
+}

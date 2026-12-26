@@ -544,6 +544,10 @@ impl Scoped<'_, '_> {
         if let Some((name, what)) = made {
             self.make(name, &stmt.span, what, true, false);
         }
+        // What the calls of `at once` give is read after it.
+        if let StmtKind::AtOnce { body } = &stmt.kind {
+            return self.stmts(body);
+        }
         for block in inner_blocks(stmt) {
             self.inner(|inner| {
                 // A `for` makes its row for its body.
