@@ -1,0 +1,10 @@
+{
+  "title": "Shelves",
+  "build": "Build a shelf",
+  "boxes": "Boxes",
+  "store": "Store",
+  "clear": "Clear",
+  "gone": "There is no such shelf",
+  "full": "The shelf is full",
+  "only": "Only {free} more fit"
+}

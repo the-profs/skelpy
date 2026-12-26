@@ -285,7 +285,12 @@ pub enum ExprKind {
     /// `pending name`.
     Pending(String),
     /// `refusal name`.
-    Refusal(String),
+    Refusal {
+        /// The effect.
+        name: String,
+        /// Whether it is the `err` that the effect gives, and no text, as the checker finds.
+        err: bool,
+    },
     /// The rows of a flow of the arguments, `named(search)` in a view, made by the checker.
     Rows {
         /// The flow.

@@ -4527,7 +4527,7 @@ impl Parser {
         if self.is_id("refusal") && self.is_id_tok(1) && self.on_line_at(1) {
             let span = self.peek().span.clone();
             self.i += 1;
-            return Ok(plain(span, ExprKind::Refusal(self.qname()?)));
+            return Ok(plain(span, ExprKind::Refusal { name: self.qname()?, err: false }));
         }
         // `pending name` asks whether a call of an effect is on its way.
         if self.is_kw("pending") {

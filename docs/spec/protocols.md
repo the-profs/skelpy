@@ -130,7 +130,7 @@ A value of `keeps` is the window's, and changes there: the server is told it as 
 | `snap` | as below | The screen whole |
 | `patch` | as below | What changed |
 | `ok` | `id` | The call of that `id` was done |
-| `fail` | `id`, `reject` or `failure` | It was not: what the program said when it refused it, which is for the person, or the word it failed with, one of `forbidden`, `busy`, `quota`, `unavailable`, and `too_few`, for which the window has a sentence |
+| `fail` | `id`, and `reject`, `err`, or `failure` | It was not: what the program said when it refused it, which is for the person; what the effect gave in its `err(why)`, a value for the page that reads it, `refusal`; or the word it failed with, one of `forbidden`, `busy`, `quota`, `unavailable`, and `too_few`, for which the window has a sentence |
 | `stays` | | The page it asked for, by a `go`, a `visit`, a `back`, or the `path` of its `hello`, or that its call sent it to, is not open to this person, and the window is where it was, or at the first screen |
 | `tell` | `op`, `arg`, `args` | A gesture an effect told the window: `focus`, `scroll`, or `download`; where a `go` or a `back` takes it is a `snap`, as is any screen it comes to |
 | `reload` | | Its page is of another version: it loads the page again, keeping what was typed |
@@ -198,7 +198,8 @@ a record whose `k` is its kind, as the parser reads it:
 | `money` | `cents`, `cur` |
 | `interp` | `parts`, as a text's |
 | `name` | `n` |
-| `pending`, `refusal` | `name` |
+| `pending` | `name` |
+| `refusal` | `name`, `err`: whether it is what the effect gives as its `err`, and no text |
 | `offline`, `none` | |
 | `phrase` | `set`, `key`, `args`: a text of the view's languages |
 | `forgotten` | `subject` |

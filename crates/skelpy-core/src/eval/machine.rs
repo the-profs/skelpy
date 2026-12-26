@@ -867,7 +867,7 @@ pure all(xs: List[Int]) -> Text {{
         // The second argument, which would divide by zero, is not worked out: the text does not show it.
         let func = code.add(&phrase, &[]);
         assert_eq!(machine.run(&code, func, Vec::new(), &mut Window, &names), Ok(Value::text("3 left of 3")));
-        let func = code.add(&expr(ExprKind::Refusal("place".into())), &[]);
+        let func = code.add(&expr(ExprKind::Refusal { name: "place".into(), err: false }), &[]);
         let refusal = machine.run(&code, func, Vec::new(), &mut Window, &names).map(|value| value.show());
         assert_eq!(refusal, Ok("some(sold out)".into()));
         let func = code.add(&expr(ExprKind::Pending("place".into())), &[]);

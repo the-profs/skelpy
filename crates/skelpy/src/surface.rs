@@ -210,10 +210,14 @@ fn window_reads(prog: &Program, screen: &ast::Screen, reads: &mut Reads) -> BTre
             lives: "window state",
             says: format!("whether a call of {effect} waits for the server"),
         }),
-        ExprKind::Refusal(effect) => reads.add(Reached {
+        ExprKind::Refusal { name: effect, err } => reads.add(Reached {
             name: format!("refusal {effect}"),
             lives: "window state",
-            says: format!("why the server refused the last call of {effect}"),
+            says: if *err {
+                format!("the err that the last call of {effect} gave")
+            } else {
+                format!("why the server refused the last call of {effect}")
+            },
         }),
         ExprKind::Offline => reads.add(Reached {
             name: "offline".into(),

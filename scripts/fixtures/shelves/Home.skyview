@@ -1,0 +1,24 @@
+<skelpy setup screen home>
+  import shelves { all, build, store, clear }
+  texts "i18n/en.json", "i18n/it.json"
+  allow anyone
+  local boxes = 1
+</skelpy>
+
+<template>
+  <main>
+    <h1>{t.title}</h1>
+    <button @click="build('Tea', 3)">{t.build}</button>
+    <section s-for="shelf in all key shelf.id">
+      <h2>{shelf.name}: {shelf.used}/{shelf.room}</h2>
+      <form s-form @submit="store(shelf.id, boxes)">
+        <label>{t.boxes} <input s-model="boxes" inputmode="numeric" /></label>
+        <button type="submit">{t.store}</button>
+        <p s-if="refusal store is some(why)" role="alert">
+          {match why { NoShelf -> t.gone, Full(0) -> t.full, Full(free) -> t.only(free) }}
+        </p>
+      </form>
+      <button @click="clear(shelf.id)">{t.clear}</button>
+    </section>
+  </main>
+</template>

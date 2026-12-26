@@ -28,7 +28,8 @@ use super::types::{
 };
 use super::value_kind::type_of;
 use super::walk::{
-    any_stmt, children, each_stmt, each_ui, inner_blocks, inner_uis_mut, values_of, walk_expr, walk_stmts, walk_ui,
+    any_stmt, children, each_stmt, each_ui, inner_blocks, inner_uis_mut, ui_actions, values_of, walk_expr, walk_stmts,
+    walk_ui,
 };
 use crate::bounds::FOR_ITEMS_MOST;
 use crate::errors::suggest::did_you_mean;
@@ -456,6 +457,8 @@ struct Notes {
     number: HashMap<u32, Value>,
     // The methods asked of a text.
     of_text: HashSet<u32>,
+    // The refusals that are what an effect gives as its `err`.
+    errs: HashSet<u32>,
     // How JSON is read as the kind that a call names.
     reads: HashMap<u32, Arc<Reads>>,
     // What is wrong with the numbers written, by the expression: said once every place has said its kind.
@@ -1612,6 +1615,8 @@ struct Bodies<'a> {
     calls: Vec<Vec<String>>,
     readers: HashMap<String, Vec<usize>>,
     callers: HashMap<String, Vec<usize>>,
+    // The effects a page calls, which is told the `err` they give.
+    paged: HashSet<&'a str>,
     effect_at: HashMap<&'a str, usize>,
 }
 
@@ -1628,7 +1633,22 @@ impl<'a> Bodies<'a> {
                 all.push(Body::Test(test));
             }
         }
+        let mut paged = HashSet::new();
+        for item in &prog.items {
+            let ui = match &item.kind {
+                ItemKind::Screen(screen) => &screen.ui,
+                ItemKind::Component(component) => &component.ui,
+                _ => continue,
+            };
+            each_ui(ui, &mut |node| {
+                paged.extend(ui_actions(node).into_iter().filter_map(|action| match action {
+                    Action::Call { name, .. } => Some(name.as_str()),
+                    _ => None,
+                }));
+            });
+        }
         let mut bodies = Bodies {
+            paged,
             writes: vec![Vec::new(); all.len()],
             calls: vec![Vec::new(); all.len()],
             readers: HashMap::new(),
@@ -1679,14 +1699,14 @@ impl<'a> Bodies<'a> {
         bodies
     }
 
-    // The effects that say no result, give one, and whose result a body reads, each after the effects whose results it
-    // reads. Effects that call each other are refused before kinds are read, so there is always such an order.
+    // The effects that say no result, give one, and whose result a body or a page reads, each after the effects whose
+    // results it reads. Effects that call each other are refused before kinds are read, so there is always such an order.
     fn result_order(&self) -> Vec<usize> {
         let needed: Vec<bool> = (0..self.all.len())
             .map(|at| match self.all[at] {
                 Body::Effect(effect, _) => {
                     effect.ret.is_none()
-                        && self.callers.contains_key(&effect.name)
+                        && (self.callers.contains_key(&effect.name) || self.paged.contains(effect.name.as_str()))
                         && any_stmt(&effect.body, &|stmt| matches!(stmt.kind, StmtKind::Result(_)))
                 }
                 Body::Test(_) => false,
@@ -3018,11 +3038,17 @@ impl<'a> Checker<'a> {
                 }
                 self.flow_rows.get(name).cloned().unwrap_or_else(Ty::any)
             }
-            ExprKind::Refusal(name) => {
+            ExprKind::Refusal { name, .. } => {
                 if !prog.effects.contains(name) {
                     self.err_name(&e.span, format!("unknown effect {name}"), name, prog.effects.keys());
                 }
-                Ty::opt(text())
+                // What an effect gives as its `err`, of the kind it says, or what a `reject` says, a text.
+                let why = match self.results.get(name).map(|gives| &gives.kind) {
+                    Some(TyKind::Result(_, why)) if !matches!(why.kind, TyKind::Text) => (**why).clone(),
+                    _ => return Ty::opt(text()),
+                };
+                self.found.errs.insert(e.id);
+                Ty::opt(why)
             }
             ExprKind::Phrase { args, set, key } => {
                 // Each argument is shown in a hole, as a text shows it.
@@ -5103,6 +5129,9 @@ fn note(e: &mut Expr, notes: &mut Notes, types: &mut HashMap<u32, Ty>) {
     if let ExprKind::Method { of_text, reads, .. } = &mut e.kind {
         *of_text = notes.of_text.contains(&id);
         *reads = notes.reads.remove(&id);
+    }
+    if let ExprKind::Refusal { err, .. } = &mut e.kind {
+        *err = notes.errs.contains(&id);
     }
     if let ExprKind::Field { rec, blank, base, .. } = &mut e.kind {
         *base = notes.base.get(&id).copied().unwrap_or(Base::There);

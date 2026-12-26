@@ -183,6 +183,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     ("view-rows", r" is a view, whose rows a window reads, |^\S+ keeps a row of view ", None),
     ("window-start", r", and a local or a presence starts before, on the server$", None),
+    ("unsaid-refusal", r"^\S+ may give err, which holds .+, and nothing in \S+ says why$", None),
     ("option-not-tested", r" may be missing|^an Option is tested|, found Option\[", None),
     (
         "secret",
@@ -512,6 +513,8 @@ mod tests {
                 "window-start",
             ),
             ("offline is on the device, and a local or a presence starts before, on the server", "window-start"),
+            ("store may give err, which holds Reason, and nothing in Home says why", "unsaid-refusal"),
+            ("a personal value cannot be given to a window by err", "personal-leak"),
             ("total is not a local or a presence of screen Home", "unknown-name"),
             ("total is not a local or an own value of screen Home", "unknown-name"),
         ] {

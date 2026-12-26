@@ -1,0 +1,28 @@
+// What an effect gives as its `err` is told to the window that called, as a value.
+export enum Reason { Closed, Full(Int) }
+
+shared used = 0
+
+export effect store(boxes: Int) -> Result[Int, Reason] {
+  allow anyone
+  if boxes < 1 { reject "one box or more" }
+  if boxes == 13 {
+    err(Closed)
+  } else if used + boxes > 3 {
+    err(Full(3 - used))
+  } else {
+    used <- used + boxes
+    ok(used + boxes)
+  }
+}
+
+export effect clear() -> Result[Int, Text] {
+  allow anyone
+  if used == 0 {
+    err("nothing is stored")
+  } else {
+    let before = used
+    used <- 0
+    ok(before)
+  }
+}

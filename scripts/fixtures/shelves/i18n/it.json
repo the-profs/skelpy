@@ -1,0 +1,10 @@
+{
+  "title": "Scaffali",
+  "build": "Monta uno scaffale",
+  "boxes": "Scatole",
+  "store": "Metti",
+  "clear": "Svuota",
+  "gone": "Lo scaffale non esiste",
+  "full": "Lo scaffale è pieno",
+  "only": "Ce ne stanno solo altre {free}"
+}

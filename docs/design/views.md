@@ -130,13 +130,13 @@ What a view-model handles by hand elsewhere, a frontend's loading, error, and st
 | Written | What it is |
 | --- | --- |
 | `pending book` | A `Bool`: a call of the effect `book` from this window is on its way, or its message has not committed |
-| `refusal book` | An `Option[Text]`: why this window's last call of `book` was refused, which a new call clears |
+| `refusal book` | Why this window's last call of `book` was refused, which a new call clears: an `Option[Text]`, or, of an effect that gives a `Result[T, Reason]`, an `Option[Reason]`, its `err` ([results](results.md#what-a-page-is-told)) |
 | `forgotten caller` | A `Bool`: the person at the window has been forgotten |
 | `offline` | A `Bool`: the window has lost the server, and what it shows is the last it was sent |
 
 So `<button :disabled="pending book">`, `<p s-if="refusal book is some(why)" role="alert">{why}</p>`, and `<div s-if="offline" class="banner">` are a view's whole handling of them. They are the window's own, and no effect reads them.
 
-A button whose call is refused and does nothing that a person can see is the worst answer a page gives, and the easiest to write: nothing is missing from the view until someone is refused. So a refusal that the page on the screen does not read is said by the window, at the foot of the page, as an alert a screen reader reads; one it reads is said there alone. The words a call fails with, `busy` or `forbidden`, are for a test and a log: a person is told a sentence, in the language of the page, which the client has for seven languages. What a program refuses with is its own text, in its own words.
+A button whose call is refused and does nothing that a person can see is the worst answer a page gives, and the easiest to write: nothing is missing from the view until someone is refused. So a refusal that the page on the screen does not read is said by the window, at the foot of the page, as an alert a screen reader reads; one it reads is said there alone. The words a call fails with, `busy` or `forbidden`, are for a test and a log: a person is told a sentence, in the language of the page, which the client has for seven languages. What a program refuses with is its own text, in its own words, or a value the page has words for in each language.
 
 ## The surface of a screen
 

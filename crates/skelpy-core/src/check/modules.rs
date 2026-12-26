@@ -1711,7 +1711,7 @@ impl Resolver<'_> {
             ExprKind::Preview { name, .. }
             | ExprKind::Record { name, .. }
             | ExprKind::Pending(name)
-            | ExprKind::Refusal(name) => {
+            | ExprKind::Refusal { name, .. } => {
                 *name = self.reference(&name.clone(), &span);
             }
             ExprKind::Field { a, name, .. } => {

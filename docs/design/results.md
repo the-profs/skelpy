@@ -9,9 +9,19 @@ A program had one way to say that there is nothing, `Option`, and one way to loo
 `Result[T, E]` is `ok(value)` of the kind `T`, or `err(why)` of the kind `E`. `E` is any kind, and an enum says best each way a thing fails.
 
 - **`ok` and `err` are written.** A value where an `Option` of it is asked for becomes `some(value)`, since there is one thing it can mean. A value where a `Result` is asked for does not become `ok`: an `err` whose kind is the same as the value's would read as success. So what a pure gives in the end says which it is.
-- **There are no exceptions.** What an effect may fail with is in its header, `-> Result[Money[eur], Reason]`, and whoever calls it reads it there. A `reject` stays what it is: the refusal of a call, with nothing kept, said to the person who made it. A mistake of the program, a division by zero, still stops the effect.
+- **There are no exceptions.** What an effect may fail with is in its header, `-> Result[Money[eur], Reason]`, and whoever calls it reads it there, an effect, a test, or a [page](#what-a-page-is-told). A `reject` stays what it is: the refusal of a call, with nothing kept, said to the person who made it in the program's one language. A mistake of the program, a division by zero, still stops the effect.
 - **`ok` and `err` are words only in their forms,** `ok(x)`, `err(x)`, `is ok`, `is err`. A program that has a pure called `ok` keeps it. `Result` is a name of a kind, as `Option` is, and `match` is a word of the language.
 - **A `Result` is a value:** a field, a parameter, what a service answers, a word of `skelpy call`. It is no key and no column, and it has no order, since `ok` is neither before nor after `err`.
+
+## What a page is told
+
+A page that called an effect was told that it was done, whatever it gave: an `err` never came to the window, and the button did nothing that a person could see. So each effect a page called had another around it, which matched the `Result` and refused with a text, in the one language the text was written in, though a page has [its texts in each](views.md#what-a-view-imports).
+
+- **The `err` an effect gives is why its call was refused,** `refusal store`, an `Option[Reason]` of the kind its header says. The page matches it and says it in its own words, with what it holds: `{match why { NoShelf -> t.gone, Full(free) -> t.only(free) }}`. The form keeps what was typed, as for any refusal.
+- **There is no `reject` of an enum.** It would be a second way to say what a header says already, known only by reading the body, and an effect that calls two others would refuse with the kinds of both. What differs between the two stays: a `reject` undoes what the call changed, and an `err` is a result, so what was written before it is kept, a payment that was tried, say.
+- **What the page has no words for the window says.** The `reject` of an effect that gives a `Result`, and a failure, `busy`, are texts, and are not in a `refusal` of another kind: the window says them itself, as it says any refusal that the page does not read.
+- **A page that says the `err` nowhere does not compile** ([unsaid-refusal](../errors.md#unsaid-refusal)). No one but the page has words for a `Reason`. An `err` that is a `Text` is one the window can say.
+- **It is told to whoever called,** so it holds nothing of a person's, as the text of a `reject` does not.
 
 ## The question mark
 

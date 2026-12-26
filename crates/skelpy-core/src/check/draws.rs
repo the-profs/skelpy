@@ -333,7 +333,7 @@ impl Around<'_> {
 
 /// Whether what an expression reads is known to the window alone, whatever it holds.
 pub(super) fn is_on_device(e: &Expr) -> bool {
-    matches!(e.kind, ExprKind::Pending(_) | ExprKind::Refusal(_) | ExprKind::Offline | ExprKind::Phrase { .. })
+    matches!(e.kind, ExprKind::Pending(_) | ExprKind::Refusal { .. } | ExprKind::Offline | ExprKind::Phrase { .. })
 }
 
 // What an expression reads that only the window knows.

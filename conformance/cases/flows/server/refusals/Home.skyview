@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+  import store { store, clear, Reason }
+  allow anyone
+</skelpy>
+
+<template>
+  <main>
+    <button @click="store(2)">Store two</button>
+    <p s-if="refusal store is some(why)" role="alert">
+      {match why { Closed -> "The store is closed", Full(free) -> "Only {free} more fit" }}
+    </p>
+    <button @click="clear()">Clear</button>
+  </main>
+</template>

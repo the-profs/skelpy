@@ -273,7 +273,7 @@ pub fn expr_value(e: &Expr) -> Value {
         ExprKind::Money { cents, cur } => node("money", vec![("cents", Value::Int(*cents)), ("cur", text(cur))]),
         ExprKind::Name(n) => node("name", vec![("n", text(n))]),
         ExprKind::Pending(name) => node("pending", vec![("name", text(name))]),
-        ExprKind::Refusal(name) => node("refusal", vec![("name", text(name))]),
+        ExprKind::Refusal { name, err } => node("refusal", vec![("name", text(name)), ("err", Value::Bool(*err))]),
         ExprKind::Offline => node("offline", Vec::new()),
         // Rows that are one for the window are the value of a name; else its name for them starts with this one.
         ExprKind::Rows { held, by, .. } if by.is_empty() => node("name", vec![("n", text(held))]),
@@ -446,7 +446,9 @@ pub fn expr_of(v: &Value) -> Expr {
         },
         "name" => ExprKind::Name(text_at("n", "")),
         "pending" => ExprKind::Pending(text_at("name", "")),
-        "refusal" => ExprKind::Refusal(text_at("name", "")),
+        "refusal" => {
+            ExprKind::Refusal { name: text_at("name", ""), err: matches!(v.field("err"), Some(Value::Bool(true))) }
+        }
         "offline" => ExprKind::Offline,
         "rows" => {
             let (held, args) = (text_at("name", ""), args("by"));

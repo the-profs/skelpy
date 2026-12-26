@@ -43,9 +43,9 @@ Ask what a screen receives and may call, do not guess: `surface`; and `why`, for
 - A record is a value, and another is made from it: `Order { ..order, total: 3 }`.
 - `Json.read[Order](text)` reads a text of JSON as a kind, a `Result` whose `err` says what is wrong and where, and `Json.write(order)` writes one. JSON whose form is not known is a `Json`, an enum to match, `Json.Object(fields)` (`reference/types/json`).
 - A hash is `text.bytes().sha256()`. An effect checks a signature, `key.verify(message, seal, "ed25519")`, or a code, `hook.verify(body, code, "hmac_sha256")` (`reference/types/hashes-and-signatures`).
-- What may be missing is an `Option`: a row read by its id, `orders[id]`, a field of it, `orders[id].total`, and an entry of a map. It is tested before it is used, `if orders[id] is some(order) { ... }`, and a condition is a `Bool`: `allow admins[caller] is some`, never `allow admins[caller]`. There is no `null`, no `!`, and no `==` of an `Option`; `orders[id].total.default(0)` gives a value in its place.
-- What may fail for a reason gives a `Result[Slot, Reason]`, `ok(slot)` or `err(SoldOut)`, with an enum for the reasons. `found?` gives what an `Option` or a `Result` holds, or ends the pure or the effect with it; in an effect it stands before the first write. There is no `throw` and no `try`.
-- A tag may hold values, `enum Shape { Circle(Float), Rect(Float, Float), Dot }`: use it for one of many kinds of a thing, each with its own parts, in place of a record of `Option`s.
+- What may be missing is an `Option`: a row read by its id, `orders[id]`, a field of it, `orders[id].total`, and an entry of a map. It is tested before it is used, `if orders[id] is some(order) { ... }`, and a condition is a `Bool`: `allow admins[caller] is some`, never `allow admins[caller]`. There is no `null`, `!`, or `==` of an `Option`; `orders[id].total.default(0)` gives a value instead.
+- What may fail for a reason gives a `Result[Slot, Reason]`, `ok(slot)` or `err(SoldOut)`, with an enum for the reasons, which its page says, `refusal take is some(why)`. `found?` gives what an `Option` or a `Result` holds, or ends the pure or the effect with it; in an effect it stands before the first write. There is no `throw` or `try`.
+- A tag may hold values, `enum Shape { Circle(Float), Rect(Float, Float), Dot }`: use it for a thing of many kinds, each with its own parts, not a record of `Option`s.
 - A value is taken apart by its shape, `some(order)`, `Rect(width, _)`, `Order { id, total }`, `(name, count)`, in a `match`, after `is`, and where a name is given, `for Order { id, total } in orders`. `match order.state { Paid -> 1, Open | Late -> 2 }` has a case for each value, and does not compile without one: name every tag rather than write `_`.
 
 ## Pures and effects
@@ -61,7 +61,7 @@ Ask what a screen receives and may call, do not guess: `surface`; and `why`, for
 ## Who sees and who changes
 
 - A screen shows rows only through a `flow` and a `view`. A `personal` value reaches only the window of its person.
-- A program used by many companies keeps them apart with `tenant Company members Member`: the compiler adds to each row the company it belongs to and fills it, and an effect and a window read their company's rows only. Do not add a company field or filter by company by hand (`reference/organisations`).
+- A program of many companies keeps them apart with `tenant Company members Member`: the compiler adds to each row the company it belongs to and fills it, and an effect and a window read their company's rows only. Add no company field and no filter by hand (`reference/organisations`).
 - Who may work on a row is a row of data: `relation members of Project in memberships by project`, and `allow caller in project.members as Owner` in an effect, a view, or a screen. An effect that reads it `locks memberships`. Do not repeat the membership test as a `where` or a `for`. A person of another organisation is a guest of a relation `across tenants`, let in only where an `allow` reads it (`reference/relations`).
 
 ## Tests

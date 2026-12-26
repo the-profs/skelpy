@@ -1,0 +1,53 @@
+// A store of shelves, and what it says when boxes do not fit: `store` gives why as its `err`, and the page says it in
+// the language it is in (scripts/refusal.ts).
+export enum Reason { NoShelf, Full(Int) }
+
+record Shelf {
+  id: Id
+  name: Text
+  room: Int
+  used: Int
+}
+
+export view Row(Shelf) {
+  allow anyone
+  id
+  name
+  room
+  used
+}
+
+export shared shelves: List[Shelf] = []
+
+export flow all(shelves) as Row limit 20 sort name
+
+export effect build(name: Text, room: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  shelves[id] <- Shelf { id: id, name: name, room: room, used: 0 }
+  id
+}
+
+export effect store(id: Id, boxes: Int) -> Result[Int, Reason] {
+  allow anyone
+  if boxes < 1 { reject "one box or more" }
+  let shelf = shelves[id].or_err(NoShelf)?
+  let free = shelf.room - shelf.used
+  if boxes > free {
+    err(Full(free))
+  } else {
+    shelves[id].used <- shelf.used + boxes
+    ok(free - boxes)
+  }
+}
+
+export effect clear(id: Id) -> Result[Int, Text] {
+  allow anyone
+  let shelf = shelves[id].or_err("no such shelf")?
+  if shelf.used == 0 {
+    err("{shelf.name} is empty")
+  } else {
+    shelves[id].used <- 0
+    ok(shelf.used)
+  }
+}

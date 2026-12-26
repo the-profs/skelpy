@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import store { store, clear }
+  allow anyone
+</skelpy>
+
+<template>
+  <main>
+    <button @click="store(2)">Store two</button>
+    <button @click="clear()">Clear</button>
+  </main>
+</template>

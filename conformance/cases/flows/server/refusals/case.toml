@@ -1,0 +1,66 @@
+about = "a window is told what an effect gives as its err as a value of its kind, what it refuses with a reject as a text, and is told it again when it sends the call again; the page that reads the err says so to the client, and one that calls the effect and reads it nowhere does not compile"
+
+[[step]]
+run = ["check", "unsaid"]
+exit = 1
+stderr = "error: store may give err, which holds Reason, and nothing in Home says why\n --> unsaid/Home.skyview:8:21\n  |\n8 |     <button @click=\"store(2)\">Store two</button>\n  |                     ^^^^^\n  = help: say it in the view: <p s-if=\"refusal store is some(why)\" role=\"alert\">{match why { Closed -> \"...\", Full(_) -> \"...\" }}</p>\n  = see: skelpy explain unsaid-refusal\n"
+
+[[step]]
+run = ["surface", ".", "Home"]
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- refusal store: the err that the last call of store gave\n\nCalls\n- clear(), allowed to anyone\n  changes used\n- store(boxes: Int), allowed to anyone\n  changes used\n"
+
+[[step]]
+serve = ["dev", ".", "--port", "{{free:p}}"]
+
+[[step]]
+window = "anna"
+
+[[step]]
+send = { window = "anna", frame = "{k: \"hello\", seq: 0, base: false}" }
+frames = [
+  "{{any}}err: true, k: \"refusal\", name: \"store\"{{any}}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"store\", args: [2], id: \"c1\"}" }
+frames = [
+  "{{any}}k: \"patch\"{{any}}",
+  "{id: \"c1\", k: \"ok\"}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"store\", args: [2], id: \"c2\"}" }
+frames = [
+  "{err: .Full(1), id: \"c2\", k: \"fail\"}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"store\", args: [2], id: \"c2\"}" }
+frames = [
+  "{err: .Full(1), id: \"c2\", k: \"fail\"}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"store\", args: [13], id: \"c3\"}" }
+frames = [
+  "{err: .Closed, id: \"c3\", k: \"fail\"}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"store\", args: [0], id: \"c4\"}" }
+frames = [
+  "{id: \"c4\", k: \"fail\", reject: \"one box or more\"}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"clear\", args: [], id: \"c5\"}" }
+frames = [
+  "{{any}}k: \"patch\"{{any}}",
+  "{id: \"c5\", k: \"ok\"}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"clear\", args: [], id: \"c6\"}" }
+frames = [
+  "{err: \"nothing is stored\", id: \"c6\", k: \"fail\"}",
+]

@@ -211,15 +211,16 @@ fn names(value: Option<&Value>) -> String {
         .join(", ")
 }
 
-// Whether a view says why the last call of an effect was refused, `refusal book`, somewhere in what it draws.
-fn reads_refusal(ui: &Value, effect: &str) -> bool {
+// Whether a view says why the last call of an effect was refused, `refusal book`, somewhere in what it draws; and
+// whether what it reads there is the `err` the effect gives, and no text.
+fn reads_refusal(ui: &Value, effect: &str) -> Option<bool> {
     match ui {
-        Value::Rec(node) => {
-            (text_of(node.get("k")) == "refusal" && text_of(node.get("name")) == effect)
-                || node.iter().any(|(_, held)| reads_refusal(held, effect))
+        Value::Rec(node) if text_of(node.get("k")) == "refusal" && text_of(node.get("name")) == effect => {
+            Some(matches!(node.get("err"), Some(Value::Bool(true))))
         }
-        Value::List(nodes) => nodes.iter().any(|held| reads_refusal(held, effect)),
-        _ => false,
+        Value::Rec(node) => node.iter().find_map(|(_, held)| reads_refusal(held, effect)),
+        Value::List(nodes) => nodes.iter().find_map(|held| reads_refusal(held, effect)),
+        _ => None,
     }
 }
 
@@ -476,12 +477,12 @@ impl Session {
                     let done = self.pending.remove(at);
                     happened.push(Happened::Answered { ok, from: done.from });
                     if !ok {
-                        // What the program says as it refuses, or what is read of the word a call fails with.
-                        let why = match msg.field("reject") {
-                            Some(Value::Text(reject)) => reject.to_string(),
-                            _ => sentence(text_of(msg.field("failure")), &self.language).to_string(),
-                        };
-                        self.refused(&done.name, &why);
+                        // What the effect gives as its `err`, what the program says as it refuses, or what is read of
+                        // the word a call fails with.
+                        match msg.field("err").or_else(|| msg.field("reject")) {
+                            Some(why) => self.refused(&done.name, why.clone()),
+                            None => self.failed(&done.name, text_of(msg.field("failure"))),
+                        }
                     }
                 }
                 happened.push(Happened::Changed);
@@ -495,13 +496,22 @@ impl Session {
         happened
     }
 
-    // Why a call was refused is kept for the window, under the effect's name, for `refusal name` to show; and a page that
-    // reads it nowhere does not say it, so the window does.
-    fn refused(&mut self, effect: &str, why: &str) {
-        self.env.insert(format!("refusal:{effect}"), Value::Some(Arc::new(Value::text(why))));
-        if !reads_refusal(&self.ui, effect) {
-            self.says.say(why);
+    // Why a call was refused is kept for the window, under the effect's name, for `refusal name` to show, when the page
+    // on the screen reads it there: the `err` the effect gives, or a text. What the page does not say the window does,
+    // and an `err` that is no text only a page has words for.
+    fn refused(&mut self, effect: &str, why: Value) {
+        match (reads_refusal(&self.ui, effect), &why) {
+            (Some(err), _) if err != matches!(why, Value::Text(_)) => {
+                self.env.insert(format!("refusal:{effect}"), Value::Some(Arc::new(why)));
+            }
+            (_, Value::Text(why)) => self.says.say(why),
+            _ => self.says.say(sentence("unavailable", &self.language)),
         }
+    }
+
+    // A call that failed, by the word it failed with, for which the window has a sentence in the language of the page.
+    fn failed(&mut self, effect: &str, failure: &str) {
+        self.refused(effect, Value::text(sentence(failure, &self.language)));
     }
 
     fn view(&mut self, kind: &str, msg: &Value, happened: &mut Vec<Happened>) {
@@ -887,7 +897,7 @@ impl Session {
         if sent {
             self.pending.push(item);
         } else {
-            self.refused(name, sentence("unavailable", &self.language));
+            self.failed(name, "unavailable");
         }
         sent
     }
@@ -1072,13 +1082,44 @@ mod tests {
     }
 
     #[test]
+    fn a_page_reads_the_err_of_an_effect_and_the_window_says_what_the_page_has_no_words_for() {
+        let mut session = Session::new(&[], "s");
+        // A page that reads the err of `store`, a value, the refusal of `clear`, a text, and none of `build`.
+        let reads = |name: &str, err: bool| {
+            record(vec![("k", Value::text("refusal")), ("name", Value::text(name)), ("err", Value::Bool(err))])
+        };
+        let ui = Value::List(vec![reads("store", true), reads("clear", false)].into());
+        receive(&mut session, vec![("k", Value::text("snap")), ("ui", ui)]);
+        let mut told = |name: &str, why: (&str, Value)| {
+            session.call(name, Value::List(Vec::new().into()), None, None);
+            let id = session.pending.last().expect("a call").id.clone();
+            receive(&mut session, vec![("k", Value::text("fail")), ("id", Value::text(id)), why]);
+            let kept = session.env.get(&format!("refusal:{name}")).cloned().expect("it is kept");
+            (kept, session.says.take().unwrap_or_default())
+        };
+        let some = |why: Value| Value::Some(Arc::new(why));
+        let no_room = sentence("unavailable", "en").to_string();
+        let full = Value::Tag("Full".into());
+        assert_eq!(told("store", ("err", full.clone())), (some(full.clone()), String::new()));
+        // Its page reads no text there.
+        assert_eq!(told("store", ("reject", Value::text("no"))), (Value::None, "no".into()));
+        assert_eq!(told("store", ("failure", Value::text("unavailable"))), (Value::None, no_room.clone()));
+        for why in ["err", "reject"] {
+            assert_eq!(told("clear", (why, Value::text("empty"))), (some(Value::text("empty")), String::new()));
+            assert_eq!(told("build", (why, Value::text("empty"))), (Value::None, "empty".into()));
+        }
+        // A page the call left, which has no words for it.
+        assert_eq!(told("build", ("err", full)), (Value::None, no_room));
+    }
+
+    #[test]
     fn a_call_larger_than_the_server_reads_is_refused_in_the_window_and_never_sent() {
         let mut session = Session::new(&[], "s");
         let args = Value::List(vec![Value::text("x".repeat(MESSAGE_BYTES))].into());
         assert!(!session.call("save", args, None, None));
         assert!(session.take_sent().is_empty() && !session.calling());
         let why = sentence("unavailable", "en");
-        assert_eq!(session.env.get("refusal:save"), Some(&Value::Some(Arc::new(Value::text(why)))));
+        assert_eq!(session.env.get("refusal:save"), Some(&Value::None));
         assert_eq!(session.says.take().as_deref(), Some(why));
     }
 }

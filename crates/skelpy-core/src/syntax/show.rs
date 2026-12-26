@@ -30,7 +30,7 @@ fn binds(expr: &Expr) -> u8 {
         | ExprKind::Preview { .. }
         | ExprKind::Forgotten(_)
         | ExprKind::Pending(_)
-        | ExprKind::Refusal(_) => SIGN,
+        | ExprKind::Refusal { .. } => SIGN,
         ExprKind::Int(n) if *n < 0 => SIGN,
         ExprKind::Number(n) if n.show().starts_with('-') => SIGN,
         ExprKind::Money { cents, .. } if *cents < 0 => SIGN,
@@ -409,7 +409,7 @@ fn show(expr: &Expr, written: bool) -> String {
         }
         ExprKind::Currency { a, cur } => format!("{} {}", operand(a, VALUE), cur.to_lowercase()),
         ExprKind::Pending(name) => format!("pending {name}"),
-        ExprKind::Refusal(name) => format!("refusal {name}"),
+        ExprKind::Refusal { name, .. } => format!("refusal {name}"),
         ExprKind::Offline => "offline".to_string(),
         ExprKind::Rows { flow, args, .. } => format!("{}({})", name(flow), all(args)),
         ExprKind::Phrase { key, args, .. } => {

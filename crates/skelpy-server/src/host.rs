@@ -920,14 +920,16 @@ impl Host {
             let patch = self.world.own_patch(name)?;
             self.send(name, &patch);
         }
-        let mut answer = vec![("k", Value::text(if outcome.ok() { "ok" } else { "fail" })), ("id", Value::text(id))];
-        // What a program says when it refuses is for the person, and what a call fails with is a word the window says.
-        match outcome {
-            Outcome::Failed(failure) => answer.push(("failure", Value::text(failure.as_str()))),
-            Outcome::Rejected(reject) => answer.push(("reject", Value::text(reject.as_str()))),
-            Outcome::Done(_) | Outcome::Waiting => {}
-        }
-        let answer = record(answer);
+        // What a program says when it refuses is for the person, what a call fails with is a word the window says, and
+        // what an effect gives as its `err` is a value the page reads.
+        let why = match outcome {
+            Outcome::Failed(failure) => Some(("failure", Value::text(failure.as_str()))),
+            Outcome::Rejected(reject) => Some(("reject", Value::text(reject.as_str()))),
+            Outcome::Done(Value::Err(err)) => Some(("err", (**err).clone())),
+            Outcome::Done(_) | Outcome::Waiting => None,
+        };
+        let k = Value::text(if outcome.ok() && why.is_none() { "ok" } else { "fail" });
+        let answer = record([("k", k), ("id", Value::text(id))].into_iter().chain(why).collect());
         // When the turn's commits go as one patch at its end, the window is told of its call after it.
         let telling = self.merging.then_some(self.out.len());
         self.send(name, &answer);

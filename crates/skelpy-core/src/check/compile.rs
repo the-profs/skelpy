@@ -21,6 +21,7 @@ use super::plain::{plain_tag, plain_tags};
 use super::program::{Program, Texts};
 use super::pure::{check_pures, check_signed};
 use super::purpose::check_purposes;
+use super::refusals::check_refusals;
 use super::relation::{makes_with_ties, settle_relations};
 use super::replica::{check_lookups, check_mixed, check_reads};
 use super::schema::check_migrates;
@@ -469,6 +470,9 @@ fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
         let effect = prog.effect(name).expect("an effect");
         after.attempt(check_reads(&prog, effect));
         after.attempt(check_payload(&prog, effect));
+    }
+    for name in prog.screens.keys() {
+        after.attempt(check_refusals(&prog, name));
     }
     after.attempt(check_mixed(&prog));
     found.beside(after.settle());

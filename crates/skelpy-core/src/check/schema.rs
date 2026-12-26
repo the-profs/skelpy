@@ -342,7 +342,7 @@ pub fn expr_json(e: &crate::syntax::ast::Expr, how: Fields, before: &Renames) ->
             node("declassify", vec![("expr", sub(expr)), ("rows", Json::Int(*rows))])
         }
         ExprKind::Pending(name) => node("pending", vec![("name", name_of(name))]),
-        ExprKind::Refusal(name) => node("refusal", vec![("name", name_of(name))]),
+        ExprKind::Refusal { name, .. } => node("refusal", vec![("name", name_of(name))]),
         ExprKind::Phrase { set, key, args } => {
             node("phrase", vec![("set", text(set)), ("key", text(key)), ("args", all(args))])
         }

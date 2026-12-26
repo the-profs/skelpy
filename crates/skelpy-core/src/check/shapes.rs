@@ -216,7 +216,7 @@ fn refusals(item: &Item) -> Result<()> {
     }
     let mut found = Ok(());
     walk_item(item, &mut |e| {
-        if let ExprKind::Refusal(name) = &e.kind {
+        if let ExprKind::Refusal { name, .. } = &e.kind {
             first(&mut found, || {
                 fail_help(
                     &e.span,

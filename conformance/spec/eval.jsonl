@@ -2186,6 +2186,7 @@
 {"file":"flows/server/deep/stock.sky","pure":"after_buy","args":[],"value":"020400000000000000"}
 {"file":"flows/server/gates/app.sky","shared":"total","value":"020000000000000000"}
 {"file":"flows/server/operator/notes.sky","shared":"notes","value":"0600000000"}
+{"file":"flows/server/refusals/store.sky","shared":"used","value":"020000000000000000"}
 {"file":"flows/server/rooms/rooms.sky","shared":"rooms","value":"0600000000"}
 {"file":"flows/server/rooms/rooms.sky","shared":"opened","value":"020000000000000000"}
 {"file":"flows/server/rooms/rooms.sky","pure":"summary","args":[],"value":"030800000030206f70656e6564"}

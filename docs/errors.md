@@ -1195,6 +1195,71 @@ export flow offers(seats) as Offer limit 50
 </template>
 ```
 
+## unsaid-refusal
+
+An effect says in its header what it may fail with, `-> Result[Int, Reason]`, and the `err` it gives is told to the window that called it, where a page reads it as `refusal store` ([what a page is told](design/results.md#what-a-page-is-told)). A `Reason` is a value of the program's, and only the page has words for it: one that calls the effect and reads its `refusal` nowhere, in no part of it, would leave a button that does nothing a person can see. An `err` that is a `Text` is said by the window when the page does not, as what a `reject` says is.
+
+```skyview wrong
+<!-- app.sky -->
+enum Reason { Closed, Full(Int) }
+
+shared used = 0
+
+export effect store(boxes: Int) -> Result[Int, Reason] {
+  allow anyone
+  if used + boxes > 30 {
+    err(Full(30 - used))
+  } else {
+    used <- used + boxes
+    ok(used + boxes)
+  }
+}
+
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import app { store }
+</skelpy>
+
+<template>
+  <main>
+    <button @click="store(12)">Store a pallet</button>
+  </main>
+</template>
+```
+
+The page says it where the person looks, and a `match` has a case for each reason, so one added to the enum later is a mistake here until it is said too.
+
+```skyview
+<!-- app.sky -->
+enum Reason { Closed, Full(Int) }
+
+shared used = 0
+
+export effect store(boxes: Int) -> Result[Int, Reason] {
+  allow anyone
+  if used + boxes > 30 {
+    err(Full(30 - used))
+  } else {
+    used <- used + boxes
+    ok(used + boxes)
+  }
+}
+
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import app { store }
+</skelpy>
+
+<template>
+  <main>
+    <button @click="store(12)">Store a pallet</button>
+    <p s-if="refusal store is some(why)" role="alert">
+      {match why { Closed -> "The store is closed", Full(left) -> "Only {left} more fit" }}
+    </p>
+  </main>
+</template>
+```
+
 ## two-rows
 
 An effect is one transaction on one row. One that writes two rows, or reads one and writes another, is two transactions, and does not compile. The second becomes a message with `after`, a key, and an `else` that undoes the first if the second is refused; `then` says what follows when it is taken.

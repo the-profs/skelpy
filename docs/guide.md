@@ -306,7 +306,7 @@ test "a shelf fills" {
 }
 ```
 
-A tag may hold values, as `Full(Int)` holds how many boxes still fit, and a case reads them by a name or another shape. Leave out `err(Full(free))` and the program does not compile: `match` says the value it has no case for. Add a tag to `Reason`, and every `match` that must say something of it is a mistake until it does. A refusal the person reads is still a `reject`, which keeps nothing of what the call did; a `Result` is for the caller that goes on. [The reference](reference.md#match) has every shape a case takes.
+A tag may hold values, as `Full(Int)` holds how many boxes still fit, and a case reads them by a name or another shape. Leave out `err(Full(free))` and the program does not compile: `match` says the value it has no case for. Add a tag to `Reason`, and every `match` that must say something of it is a mistake until it does. A `reject` refuses the call, keeps nothing of what it did, and is a sentence for the person. A `Result` is for whoever goes on from it: another effect, as `deliver` here, or a page that calls `store` itself, which reads the `err` as `refusal store` and says it in its own words, in each language it has ([Forms](#forms)). [The reference](reference.md#match) has every shape a case takes.
 
 ## What a pure works out
 

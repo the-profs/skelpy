@@ -1048,7 +1048,7 @@ impl Builder<'_> {
                 let name = self.code.str(name.clone());
                 self.op(Op::Pending { dst, name });
             }
-            ExprKind::Refusal(name) => {
+            ExprKind::Refusal { name, .. } => {
                 let name = self.code.global(&format!("refusal:{name}"));
                 self.op(Op::Refusal { dst, name });
             }
