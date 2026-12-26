@@ -69,7 +69,8 @@ pub fn package_name_error(name: Option<&Json>) -> Option<String> {
 }
 
 /// What is wrong with the name of a file of a package, when something is: a `.sky` or a `.skyview` file beside its
-/// manifest, or its one `.css` file. It is not a path, and not a name that Windows keeps for a device.
+/// manifest, or its one `.css` file. It is not a path, not a name that Windows keeps for a device, and not the tests of
+/// another, which are run where the package is written and which no program that uses it reads.
 #[must_use]
 pub fn package_file_error(name: &Json, ends: &[&str]) -> Option<String> {
     let text = match name {
@@ -92,6 +93,9 @@ pub fn package_file_error(name: &Json, ends: &[&str]) -> Option<String> {
             ));
         }
     };
+    if text.ends_with(".test.sky") {
+        return Some(format!("{text} is not a file of a package: it holds tests, which no program that uses it runs"));
+    }
     let first = text.split('.').next().unwrap_or(text);
     is_device(&first.to_lowercase())
         .then(|| format!("{text} is not a file of a package: {first} is a device on Windows"))

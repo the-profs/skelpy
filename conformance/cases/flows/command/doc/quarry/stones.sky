@@ -1,0 +1,43 @@
+// What a stone is, and how it is told from another.
+
+use weights { in_grams, kilo }
+
+// How large a stone is.
+export enum Size {
+  Pebble,
+  // Too heavy for one hand.
+  Block,
+}
+
+// A stone, by what it weighs.
+export record Stone {
+  id: Id
+  grams: Int
+}
+
+// What can be weighed.
+export interface Weighed {
+  pure weight(self) -> Int
+}
+
+implement Weighed for Stone {
+  pure weight(self) -> Int { self.grams }
+}
+
+// The size of a stone of some grams: up to a kilogram it is a pebble.
+//
+// ```
+// size_of(900) == Pebble
+// ```
+//
+// See [what a stone is](https://en.wikipedia.org/wiki/Rock_(geology)), and `cuts.cut` for how one is made.
+export pure size_of(
+  // What it weighs.
+  grams: Int,
+) -> Size {
+  if grams <= heaviest_pebble() { Pebble } else { Block }
+}
+
+export pure heavier[T: Weighed](a: T, b: T) -> T { if a.weight() < b.weight() { b } else { a } }
+
+pure heaviest_pebble() -> Int { in_grams(1, kilo()) }

@@ -1,0 +1,1 @@
+export pure one() -> Int { 1 }

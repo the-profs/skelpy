@@ -8,6 +8,7 @@ use crate::End;
 use crate::args::Parsed;
 use crate::check::{entry_given, folder_of};
 use crate::form::Form;
+use crate::written::all_lines;
 use regex::Regex;
 use skelpy_core::check::modules::{Unit, tags_alone, works_unnamed};
 use skelpy_core::check::names::declared_name;
@@ -197,31 +198,14 @@ fn tidy(text: &str) -> String {
     BLANK_RUNS.replace_all(text, "\n\n").trim_start_matches('\n').to_string()
 }
 
-// The lines a top-level declaration takes: from the comment lines just above it to the line before the next one,
-// without the blank lines at its end.
+// The lines a declaration takes, with the comment just above it, where they hold no other.
 fn item_lines(lines: &[&str], items: &[Item], item: &Item) -> Out<(usize, usize)> {
-    let start = item.span.line as usize - 1;
-    let later: Vec<usize> =
-        items.iter().map(|other| other.span.line as usize - 1).filter(|line| *line > start).collect();
-    if items.iter().any(|other| !std::ptr::eq(other, item) && other.span.line as usize - 1 == start) {
-        return said(format!("line {} holds more than one declaration; write each on its own line first", start + 1));
+    let shares = |other: &Item| other.lines.first <= item.lines.last && other.lines.last >= item.lines.first;
+    if items.iter().any(|other| !std::ptr::eq(other, item) && shares(other)) {
+        let line = item.lines.first;
+        return said(format!("line {line} holds more than one declaration; write each on its own line first"));
     }
-    let mut last = later.iter().min().copied().unwrap_or(lines.len()) - 1;
-    let without = |mut last: usize, gone: fn(&str) -> bool| {
-        while last > start && gone(lines[last].trim()) {
-            last -= 1;
-        }
-        last
-    };
-    // A comment just above the next declaration is that one's, not this one's.
-    last = without(last, str::is_empty);
-    last = without(last, |line| line.starts_with("//"));
-    last = without(last, str::is_empty);
-    let mut first = start;
-    while first > 0 && lines[first - 1].trim().starts_with("//") {
-        first -= 1;
-    }
-    Ok((first, last))
+    Ok(all_lines(lines, item))
 }
 
 static WAS: LazyLock<Regex> = LazyLock::new(|| {

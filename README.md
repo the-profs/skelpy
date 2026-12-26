@@ -56,10 +56,14 @@ Open that program in two windows and buy in one. The other one shows the new sto
 ```sky
 // A glider, which walks across the board and comes back on the other side.
 export shared alive: Set[(Int, Int)] = Set.of([(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)])
+
+// How many steps the board has made.
 export shared generation = 0
 
+// How many cells a side of the board has.
 export pure side() -> Int { 12 }
 
+// Every cell of the board, by its column and its row.
 export pure cells() -> List[(Int, Int)] { (0..side() * side()).map(|n| (n % side(), n / side())) }
 
 // How many of the eight cells around one are alive, on a board whose edges meet.
@@ -77,16 +81,19 @@ pure next(all: Set[(Int, Int)]) -> Set[(Int, Int)] {
   }))
 }
 
+// A row of the board as a text, a `#` for each cell that is alive.
 export pure row(y: Int) -> Text {
   (0..side()).fold("", |line, x| line + if alive.has((x, y)) { "#" } else { "." })
 }
 
+// Works out the next generation.
 export effect step() {
   allow anyone
   alive <- next(alive)
   generation <- generation + 1
 }
 
+// Turns a cell over: one that is alive is no more, and one that is not is.
 export effect turn(x: Int, y: Int) {
   allow anyone
   let cell = (x, y)
@@ -364,6 +371,7 @@ cargo run --release -p skelpy -- dev examples/bistro/bistro.sky
 | `skelpy test [file.sky \| folder]` | Run the tests; `--simulate` runs them with a network that misbehaves |
 | `skelpy bench [file.sky \| folder]` | Measure the benches: how long the lines of each take, and how that grows with what they are given |
 | `skelpy map <file.sky>` | Print the program's rules in plain words; `--field Record.field` says who sees one field, `--diff old.sky` what changed |
+| `skelpy doc <file.sky> [name]` | Write the pages of a program or a package from its comments, its signatures, and its tests; with a name, print what is said of it |
 | `skelpy surface <file.sky> [Screen]` | Print what a screen receives and may call, and where each value lives |
 | `skelpy why <file.sky> [Screen] <name>` | Say how a value reaches a screen, or which events of the log made it |
 | `skelpy place <file.sky>` | Print where each domain runs on many nodes, and why |
@@ -381,7 +389,7 @@ cargo run --release -p skelpy -- dev examples/bistro/bistro.sky
 ## More examples
 
 - [`examples/life/life.sky`](examples/life/life.sky): the Game of Life above, worked out with methods on lists and sets.
-- [`examples/stock/stock.sky`](examples/stock/stock.sky): the program at the top of this page, with a local panel, presence, a preview, and tests.
+- [`examples/stock/stock.sky`](examples/stock/stock.sky): a count that every window shares, with a local panel, presence, a preview, and tests.
 - [`examples/register/register.sky`](examples/register/register.sky): a list of records, a view that hides a field, and a second screen.
 - [`examples/rooms/rooms.sky`](examples/rooms/rooms.sky): forms, refusals shown in place, and a URL for each screen.
 - [`examples/notes/notes.sky`](examples/notes/notes.sky): a long list scrolled one window at a time, and a dialog.

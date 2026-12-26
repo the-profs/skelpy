@@ -1,0 +1,28 @@
+// A quarry, which cuts stones and keeps each on the pile of its size.
+//
+// - `cuts.cut` cuts one, and nothing puts it back.
+// - A stone is **never** lighter than a gram: see `Stone`.
+import cuts
+import stones { Size, Stone, size_of }
+
+// What the last stone was cut for.
+shared purpose_of_last = "a wall"
+
+// Says what the next stones are for.
+effect cut_for(what: Text) {
+  allow caller == operator
+  purpose_of_last <- what
+}
+
+// The heaviest stone of the pile, and `none` of an empty one.
+pure heaviest() -> Option[Stone] {
+  cuts.pile.max_by(|one| one.grams)
+}
+
+every 1.day at "06:00" in "Europe/Rome" { cuts.sweep() }
+
+test "a cut stone is on the pile" {
+  cuts.cut(2500) as operator
+  expect cuts.pile.map(|one| size_of(one.grams)) == [Block]
+  expect heaviest() is some(one) and one.grams == 2500
+}

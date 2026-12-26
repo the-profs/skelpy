@@ -161,8 +161,8 @@ pub fn read_from(
     Ok((source, result, reading))
 }
 
-// The text of a program's file, and its name in its folder.
-fn entry_in(tree: &dyn Tree, file: &str) -> Result<(String, String), String> {
+/// The text of a program's file, and its name in its folder.
+pub fn entry_in(tree: &dyn Tree, file: &str) -> Result<(String, String), String> {
     let entry = Path::new(file).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let Some(text) = tree.read(&entry)? else { return Err(format!("no file {file}")) };
     Ok((read_source(&text), entry))
@@ -182,7 +182,12 @@ pub fn lines_of<'a>(source: &'a str, reading: &'a Reading) -> impl Fn(Option<&st
 /// The program of a file, checked, as every command that loads one reads it: a mistake in it is shown with its line,
 /// and the command ends. With `tests`, its tests are read with it.
 pub fn compiled(file: &str, tests: bool) -> Result<Program, End> {
-    let (source, result, reading) = read_program(file, tests).map_err(End::Failed)?;
+    right(file, read_program(file, tests).map_err(End::Failed)?)
+}
+
+/// What was read of a program, when nothing in it is wrong: its mistakes are shown with their lines, and the command
+/// ends.
+pub fn right<T>(file: &str, (source, result, reading): (String, Result<T, Failure>, Reading)) -> Result<T, End> {
     result.map_err(|failure| Wrong::of(failure, file, &source, &reading).ends())
 }
 

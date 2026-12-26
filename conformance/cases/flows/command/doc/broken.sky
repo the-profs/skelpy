@@ -1,0 +1,2 @@
+// A stone that is not said to weigh anything.
+export pure weight() -> Int { stone }

@@ -154,6 +154,35 @@ pub(super) fn hole_end(markup: &[char], at: &Span) -> Result<Option<usize>> {
     }
 }
 
+/// A word of a text, or a comment, which is none, and the characters it is written with.
+pub struct Piece {
+    /// The first of its characters, counted from 0.
+    pub from: usize,
+    /// The one after its last.
+    pub to: usize,
+    /// The word; none for a comment.
+    pub tok: Option<Tok>,
+}
+
+/// The words and the comments of a text, in their order: what is between them is space. A text between quotes is one,
+/// with its holes in it.
+///
+/// # Errors
+///
+/// As `lex`.
+pub fn pieces(source: &str) -> Result<Vec<Piece>> {
+    let chars: Vec<char> = source.chars().collect();
+    let at = Span::at(1, 1, None);
+    let mut lexer = Lexer { places: Some(Vec::new()), ..Lexer::new(&chars, &at, false) };
+    let mut toks = lexer.toks(false)?.into_iter();
+    let places = lexer.places.unwrap_or_default();
+    let piece = |(from, to): (usize, usize)| {
+        let comment = chars[from..].starts_with(&['/', '/']);
+        Piece { from, to, tok: if comment { None } else { toks.next() } }
+    };
+    Ok(places.into_iter().map(piece).collect())
+}
+
 struct Lexer<'a> {
     chars: &'a [char],
     i: usize,
@@ -169,11 +198,25 @@ struct Lexer<'a> {
     on_line: bool,
     // Whether a hole was left open: what is read ended in it, or what comes next cannot be in one.
     ran_out: bool,
+    // The characters of each word and each comment that is in no hole, from the first to the one after the last, when
+    // they are asked for.
+    places: Option<Vec<(usize, usize)>>,
 }
 
 impl<'a> Lexer<'a> {
     fn new(chars: &'a [char], at: &'a Span, single: bool) -> Lexer<'a> {
-        Lexer { chars, i: 0, line: at.line, col: at.col, at, single, holes: 0, on_line: false, ran_out: false }
+        Lexer {
+            chars,
+            i: 0,
+            line: at.line,
+            col: at.col,
+            at,
+            single,
+            holes: 0,
+            on_line: false,
+            ran_out: false,
+            places: None,
+        }
     }
 
     fn here(&self) -> Span {
@@ -222,12 +265,14 @@ impl<'a> Lexer<'a> {
                 self.bump();
                 continue;
             }
+            let from = self.i;
             if ch == '/' && self.see(1) == Some('/') {
                 if in_hole {
                     return Err(CompileError::new(start, "a hole of a text holds no comment")
                         .help("write it on the line before the text"));
                 }
                 self.past(|ch| ch != '\n');
+                self.placed(from);
                 continue;
             }
             if in_hole && ch == '}' {
@@ -250,12 +295,7 @@ impl<'a> Lexer<'a> {
                     self.ran_out = true;
                     return Err(not_closed(start, "{"));
                 }
-                if self.run('"') >= 3 {
-                    let kind = self.long_text()?;
-                    out.push(tok(start, kind));
-                    continue;
-                }
-                let kind = self.text(quote)?;
+                let kind = if self.run('"') >= 3 { self.long_text()? } else { self.text(quote)? };
                 out.push(tok(start, kind));
             } else if ch == 'r'
                 && let Some(quote) = self.opens_text(1)
@@ -285,6 +325,7 @@ impl<'a> Lexer<'a> {
                 }
                 out.push(tok(start, TokKind::Sym(if of_two { two } else { ch.to_string() })));
             }
+            self.placed(from);
         }
         if in_hole && self.see(0).is_none() {
             self.ran_out = true;
@@ -292,6 +333,15 @@ impl<'a> Lexer<'a> {
         }
         out.push(Tok { span: self.here(), kind: TokKind::Eof, written: in_hole.then(|| "}".into()) });
         Ok(out)
+    }
+
+    // Keeps where a word or a comment that ends here is, when it is asked for, and in no hole.
+    fn placed(&mut self, from: usize) {
+        if self.holes == 0
+            && let Some(places) = &mut self.places
+        {
+            places.push((from, self.i));
+        }
     }
 
     // A text, from the quote that opens it to the one that closes it, on its line: a quote that is forgotten is a mistake
@@ -714,7 +764,7 @@ pub const PREC: &[(&str, u8)] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::{HOLES, Span, StrPart, Tok, TokKind, hole_end, lex, lex_view};
+    use super::{HOLES, Span, StrPart, Tok, TokKind, hole_end, lex, lex_view, pieces};
     use crate::syntax::ast::Form;
 
     // The tokens of a text, each number by its digits and its form.
@@ -732,6 +782,37 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_piece_is_a_word_or_a_comment_as_it_is_written() {
+        let text = "// é\npure a() -> Text { \"{b(\"c\")} é\" } // d\n\"\"\"\n{{e}}\n\"\"\"\t\"";
+        let chars: Vec<char> = text.chars().collect();
+        // One that does not end is of no text that is read.
+        assert!(pieces(text).is_err());
+        let read = pieces(&text[..text.len() - 1]).expect("it reads");
+        let said: Vec<String> = read.iter().map(|one| chars[one.from..one.to].iter().collect()).collect();
+        assert_eq!(
+            said,
+            [
+                "// é",
+                "pure",
+                "a",
+                "(",
+                ")",
+                "->",
+                "Text",
+                "{",
+                "\"{b(\"c\")} é\"",
+                "}",
+                "// d",
+                "\"\"\"\n{{e}}\n\"\"\"",
+            ]
+        );
+        let comments: Vec<usize> = (0..read.len()).filter(|at| read[*at].tok.is_none()).collect();
+        assert_eq!(comments, [0, 10]);
+        assert!(matches!(&read[1].tok, Some(Tok { kind: TokKind::Id(word), .. }) if word == "pure"));
+        assert!(matches!(&read[8].tok, Some(Tok { kind: TokKind::Str { .. }, .. })));
     }
 
     #[test]

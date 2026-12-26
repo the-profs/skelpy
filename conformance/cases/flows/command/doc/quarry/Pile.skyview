@@ -1,0 +1,11 @@
+<!-- The pile, a line for each of its stones.
+     It holds as many of `cuts.pile` as `cuts.newest` sends. -->
+<skelpy setup screen home>
+  import cuts { newest }
+</skelpy>
+
+<template>
+  <ul>
+    <li s-for="one in newest">{one.grams} g</li>
+  </ul>
+</template>

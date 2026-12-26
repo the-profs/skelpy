@@ -1,6 +1,7 @@
 // A form: two inputs, one of them a number, sent by a button or by Enter, once a press. The inputs are cleared when
 // the room is opened, and kept with the reason under them when it is refused. Each room has a screen with an
 // address, /Seats/<id>, which a link or a reload opens, and the desk is the operator's: its address opens nothing else.
+
 record Room {
   id: Id
   title: Text
@@ -17,6 +18,7 @@ view RoomCard(Room) {
 shared rooms: List[Room] = []
 shared opened = 0
 
+// Every room, by its title.
 export flow all_rooms(rooms) as RoomCard limit 50 sort title
 
 // Run by the window: what it reads is painted again when it changes.
@@ -24,6 +26,7 @@ export pure summary() -> Text {
   "{opened} opened"
 }
 
+// Opens a room, which needs a title and a seat.
 export effect open_room(title: Text, seats: Int) {
   allow anyone
   if title.trim() == "" {

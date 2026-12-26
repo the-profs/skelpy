@@ -5,6 +5,7 @@
 //! screens and components, export what the views read of them, and the program becomes a folder with a `sky.json`.
 //! What a view cannot say as the nodes did is said in `notes`, by its place, and not left out in silence.
 
+use crate::written::{all_lines, own_lines};
 use skelpy_core::check::modules::{Unit, tags_alone};
 use skelpy_core::check::names::declared_name;
 use skelpy_core::check::walk::{children, shapes};
@@ -154,7 +155,7 @@ pub fn move_to_views(tree: &dyn Tree, entry: &str, name: &str) -> Result<Moved, 
         let mut exported: HashSet<String> = HashSet::new();
         let mut cut: Vec<(usize, usize)> = Vec::new();
         for item in unit.items.iter().filter(|item| is_drawn(item)) {
-            cut.push(item_lines(&lines, &unit.items, item));
+            cut.push(all_lines(&lines, item));
             let mut writer = Writer::new(unit, &module_name, &components, &file, &units);
             let view = writer.view(item, home.is_some_and(|home| std::ptr::eq(home, item)))?;
             moved.notes.append(&mut writer.notes);
@@ -166,9 +167,9 @@ pub fn move_to_views(tree: &dyn Tree, entry: &str, name: &str) -> Result<Moved, 
         for item in &unit.items {
             match left_import(item, &unit.items, &lines, &cut, &units) {
                 Left::Stays => {}
-                Left::Goes => cut.push(import_lines(&lines, item)),
+                Left::Goes => cut.push(own_lines(item)),
                 Left::Kept(text) => {
-                    let range = import_lines(&lines, item);
+                    let range = own_lines(item);
                     cut.push((range.0 + 1, range.1));
                     lines[range.0] = text;
                 }
@@ -229,9 +230,8 @@ fn left_import(item: &Item, items: &[Item], lines: &[String], cut: &[(usize, usi
     if names.as_ref().is_some_and(Vec::is_empty) {
         return Left::Stays;
     }
-    let own = import_lines(lines, item);
-    let imports: Vec<(usize, usize)> =
-        items.iter().filter(|one| one.kind.brings()).map(|one| import_lines(lines, one)).collect();
+    let own = own_lines(item);
+    let imports: Vec<(usize, usize)> = items.iter().filter(|one| one.kind.brings()).map(own_lines).collect();
     let mut words: HashSet<String> = HashSet::new();
     for (index, line) in lines.iter().enumerate() {
         if imports.iter().chain(cut).any(|(first, last)| index >= *first && index <= *last) {
@@ -279,36 +279,6 @@ fn left_import(item: &Item, items: &[Item], lines: &[String], cut: &[(usize, usi
             })
             .collect();
     Left::Kept(format!("{indent}{word} {from} {{ {} }}", listed.join(", ")))
-}
-
-// The lines an import is written on: one, or until the brace that closes its names.
-fn import_lines(lines: &[String], item: &Item) -> (usize, usize) {
-    let first = item.span.line as usize - 1;
-    let mut last = first;
-    if lines[first].contains('{') {
-        while last < lines.len() - 1 && !lines[last].contains('}') {
-            last += 1;
-        }
-    }
-    (first, last)
-}
-
-// The lines a declaration is written on, with the comments just above it, as `move` reads them.
-fn item_lines(lines: &[String], items: &[Item], item: &Item) -> (usize, usize) {
-    let start = item.span.line as usize - 1;
-    let later = items.iter().map(|other| other.span.line as usize - 1).filter(|line| *line > start).min();
-    let mut last = later.unwrap_or(lines.len()) - 1;
-    while last > start && lines[last].trim().is_empty() {
-        last -= 1;
-    }
-    while last > start && lines[last].trim().starts_with("//") {
-        last -= 1;
-    }
-    let mut first = start;
-    while first > 0 && lines[first - 1].trim().starts_with("//") {
-        first -= 1;
-    }
-    (first, last)
 }
 
 // The flow whose rows a scroll holds: the first `for` over a flow inside it, through a table or a column.

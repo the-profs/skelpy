@@ -1,0 +1,2 @@
+// A file that the front does not import, which a program may use as any other.
+export pure of_books(n: Int) -> Int { n / 25 }

@@ -17,3 +17,21 @@ stderr = "error: a test file holds tests, benches, the pures they use, and impor
 run = ["test"]
 cwd = "app"
 stdout = "app.sky: ok\n2 tests in 1 program\n"
+
+[[step]]
+run = ["check", "tax"]
+stdout = "tax/lib.sky: ok (0 screens, 0 effects)\n"
+
+[[step]]
+run = ["test", "tax"]
+stdout = "tax/lib.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["publish"]
+cwd = "tax"
+stdout = "published 2 exports\nset SKELPY_REGISTRY to a folder and publish puts it there for others to add\n"
+
+[[step]]
+run = ["check", "listed"]
+exit = 1
+stderr = "skelpy: sky.json lists gone.sky, which is not there\n"

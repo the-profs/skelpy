@@ -1,5 +1,6 @@
 // A long list read a window at a time, and a dialog. The list shows five notes, and the wheel, a drag, or the
 // keyboard moves the window: the arrows a note, Page Up and Page Down a window, Home and End to either end.
+
 record Note {
   id: Id
   n: Int
@@ -15,6 +16,7 @@ view Line(Note) {
 
 shared notes: List[Note] = []
 
+// The notes in their order, five to a window.
 export flow lines(notes) as Line limit 5 sort n
 
 effect write(n: Int, body: Text) {

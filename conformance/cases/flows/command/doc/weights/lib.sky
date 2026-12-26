@@ -1,0 +1,13 @@
+// Weights, from one unit to another.
+
+import table { grams_of }
+
+// A unit of weight.
+enum Unit { Kilo, Pound }
+
+// So many units in grams, `in_grams(2, Kilo)` for two kilos.
+export pure in_grams(n: Int, unit: Unit) -> Int { n * grams_of(match unit { Kilo -> 1, Pound -> 2 }) }
+
+export pure kilo() -> Unit { Kilo }
+
+pure not_given() -> Int { 1 }

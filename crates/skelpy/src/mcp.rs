@@ -11,6 +11,7 @@ use crate::End;
 use crate::args::{Parsed, Usage};
 use crate::check::{self, entry_of, entry_of_view, folder_of, lines_of, read_program};
 use crate::confirm::{Confirmations, Refused, call_key};
+use crate::doc::{Unfound, read_book};
 use crate::documentation::{Section, sections};
 use crate::map::{between, diff_text, effect_text, field_line, map_text, program_map};
 use crate::moving::{MoveError, move_in};
@@ -30,6 +31,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::errors::render::{AGENT, render_errors};
 use skelpy_core::log::event::record;
 use skelpy_core::log::why::why_history;
+use skelpy_core::package::read::Reading;
 use skelpy_core::package::{Failure, Overlay};
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::syntax::show::written_name;
@@ -328,9 +330,13 @@ impl McpServer {
     // A program that must compile for the tool to run, its mistakes said as check says them; with `tests`, its tests
     // are read with it.
     fn compiled(&self, file: &str, tests: bool) -> Out<Arc<Program>> {
-        let (source, result, reading) = read_program(file, tests).map_err(Fault::Tool)?;
+        self.right(file, read_program(file, tests).map_err(Fault::Tool)?).map(Arc::new)
+    }
+
+    // What was read of a program, when nothing in it is wrong.
+    fn right<T>(&self, file: &str, (source, result, reading): (String, Result<T, Failure>, Reading)) -> Out<T> {
         match result {
-            Ok(prog) => Ok(Arc::new(prog)),
+            Ok(made) => Ok(made),
             Err(Failure::Said(why)) => Err(Fault::Tool(why)),
             Err(Failure::Mistake(err)) => {
                 let shown = render_errors(&err, &self.rel(file), &lines_of(&source, &reading), &AGENT);
@@ -576,6 +582,13 @@ impl McpServer {
                     return Ok((diff_text(&changes), Some(obj(vec![("changes", texts(&changes))]))));
                 }
                 Ok((map_text(&map), Some(map.json())))
+            }
+            "doc" => {
+                let file = self.inside(get(args, "path"))?;
+                let book = self.right(&file, read_book(&file).map_err(Fault::Tool)?)?;
+                let Some(name) = str_of(args, "name") else { return Ok((book.text(), None)) };
+                let found = book.find(name).map_err(|Unfound(why)| Fault::Tool(why))?;
+                Ok((found.text(), None))
             }
             "processing" => {
                 let file = self.inside(get(args, "path"))?;

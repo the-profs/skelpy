@@ -1,7 +1,7 @@
 //! Reading a program's files, as `skelpy check` and every command that loads a program reads them.
 
 use super::manifest::{
-    CODE, FILES_MAX, Lock, Manifest, Pinned, Require, check_lock, check_manifest, is_device, is_language,
+    CODE, FILES_MAX, FRONT, Lock, Manifest, Pinned, Require, check_lock, check_manifest, is_device, is_language,
     package_file_error, package_name_error, satisfies,
 };
 use super::{ASSET_BYTES, Failure, MANIFEST_BYTES, Tree};
@@ -239,7 +239,7 @@ fn as_import(item: &Item, pkg: &str, file: Option<&str>, units: &[Unit]) -> Out<
         }
     }
     let kind = ItemKind::Import { module: package.clone(), as_: as_.clone(), names: names.clone(), from_use: true };
-    Ok(Item { span: item.span.clone(), kind, exported: false })
+    Ok(Item { span: item.span.clone(), kind, exported: false, lines: item.lines })
 }
 
 /// The files of a package with each `use` as an import, `required` being the files of what it requires.
@@ -476,6 +476,17 @@ pub struct Contents {
     pub files: Vec<File>,
 }
 
+// The names of the files of a package: those its manifest lists, or each one beside it.
+fn package_files(tree: &dyn Tree, dir: &str, manifest: &Manifest) -> Vec<String> {
+    if let Some(files) = &manifest.files {
+        return files.clone();
+    }
+    let of_code = |name: &String| package_file_error(&Json::Text(name.clone()), &CODE).is_none();
+    let mut names: Vec<String> = tree.list(dir).into_iter().filter(of_code).collect();
+    names.sort_by(|a, b| order(a, b));
+    names
+}
+
 /// A package as its folder holds it: the manifest, the `.sky` files it lists or every one beside it, and its style.
 /// The `.sky` files are read as the compiler reads them, so the hash is the same on every system.
 ///
@@ -490,17 +501,7 @@ pub fn package_contents(tree: &dyn Tree, dir: &str, label: &str) -> Out<Contents
         return said(format!("{label}/sky.json is larger than {MANIFEST_BYTES} bytes"));
     }
     let manifest = check_manifest(&json_in(&text, &format!("{label}/sky.json"))?, false).map_err(Failure::Said)?;
-    let names: Vec<String> = if let Some(files) = &manifest.files {
-        files.clone()
-    } else {
-        let mut names: Vec<String> = tree
-            .list(dir)
-            .into_iter()
-            .filter(|name| package_file_error(&Json::Text(name.clone()), &CODE).is_none())
-            .collect();
-        names.sort_by(|a, b| order(a, b));
-        names
-    };
+    let names = package_files(tree, dir, &manifest);
     if names.is_empty() {
         return said(format!("{label} has no .sky or .skyview file"));
     }
@@ -891,6 +892,22 @@ fn program_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool, readin
     let items = modules.with_tests("", items)?;
     modules.parsed.push((String::new(), items));
     modules.visit("", &[String::new()])?;
+    // Any file of a package may be used, one that its front does not import too: read by itself, it is all of them.
+    if entry == FRONT
+        && let Some(package) = manifest_in(tree)?.filter(|manifest| manifest.main.is_none())
+    {
+        for file in package_files(tree, "", &package) {
+            let Some(module) = file.strip_suffix(".sky").filter(|_| file != FRONT) else { continue };
+            if modules.state.contains_key(module) {
+                continue;
+            }
+            if tree.read(&file).map_err(Failure::Said)?.is_none() {
+                return said(format!("sky.json lists {file}, which is not there"));
+            }
+            modules.read(module, &Span::NONE)?;
+            modules.visit(module, &[module.to_string()])?;
+        }
+    }
     let views = view_files(tree)?;
     // The views of the program, after the modules they import, which never import them. Views find each other by
     // owner, so a screen and the one it goes back to may each import the other.

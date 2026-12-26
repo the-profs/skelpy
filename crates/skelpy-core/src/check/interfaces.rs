@@ -12,7 +12,8 @@ use crate::errors::{CompileError, Found, Result, Span};
 use crate::hash::sha256_hex;
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    self, Expr, ExprKind, Implement, Interface, Item, ItemKind, KindParam, Named, Param, Pure, SELF, SType, Signature,
+    self, Expr, ExprKind, Implement, Interface, Item, ItemKind, KindParam, Lines, Named, Param, Pure, SELF, SType,
+    Signature,
 };
 use crate::syntax::show::{AGAIN, show_asked, show_signature, show_type};
 use crate::text::own_name;
@@ -274,7 +275,7 @@ fn asked_pure(interface: &str, asked: &Signature) -> Item {
     let kinds = vec![KindParam { name: SELF.into(), asks, span: asked.span.clone() }];
     let (params, ret) = (asked.params.clone(), asked.ret.clone());
     let pure = Pure { name, kinds, params, ret, body, purposes: None, declassify_rows: Vec::new() };
-    Item { span: asked.span.clone(), kind: ItemKind::Pure(pure), exported: false }
+    Item { span: asked.span.clone(), kind: ItemKind::Pure(pure), exported: false, lines: Lines::default() }
 }
 
 // Holds an implementation to its interface, and keeps it. Whether its pures can be read as those of its kind.

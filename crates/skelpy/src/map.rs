@@ -1586,21 +1586,51 @@ fn field_maps(prog: &Program, ways: &Ways) -> Vec<FieldMap> {
     records(prog).flat_map(|record| record.fields.iter().map(|item| field(record, item)).collect::<Vec<_>>()).collect()
 }
 
+/// A thing that the map says of a declaration: what it is about, and what is said, or nothing more when naming it says
+/// it, `forgets a person`.
+pub struct Fact {
+    pub of: &'static str,
+    pub said: String,
+}
+
+impl Fact {
+    fn new(of: &'static str, said: impl Into<String>) -> Fact {
+        Fact { of, said: said.into() }
+    }
+
+    // One of several things, or none when there are none to say.
+    fn listed(of: &'static str, items: &[String]) -> Option<Fact> {
+        (!items.is_empty()).then(|| Fact::new(of, items.join("; ")))
+    }
+
+    /// As a line says it.
+    pub fn line(&self) -> String {
+        if self.said.is_empty() { self.of.to_string() } else { format!("{}: {}", self.of, self.said) }
+    }
+}
+
+// What is said of a declaration, each on a line under its name.
+fn under(facts: impl IntoIterator<Item = Fact>) -> impl Iterator<Item = String> {
+    facts.into_iter().map(|fact| format!("  {}", fact.line()))
+}
+
 /// The line of one field, as the map says it, or none when the program has no such field.
 #[must_use]
 pub fn field_line(map: &ProgramMap, name: &str) -> Option<String> {
     let field = map.fields.iter().find(|item| item.name == name)?;
+    Some(format!("- {}: {}", field.name, field_text(field)))
+}
+
+/// What the map says of a field: whose personal data it is, and who sees it.
+#[must_use]
+pub fn field_text(field: &FieldMap) -> String {
     let whose = field.personal.as_ref().map(|whose| format!("personal data of {whose}; ")).unwrap_or_default();
     let seen = if field.seen.is_empty() {
         "no window sees it".to_string()
     } else {
         format!("seen by {}", field.seen.join("; "))
     };
-    Some(format!("- {}: {whose}{seen}", field.name))
-}
-
-fn list(label: &str, items: &[String]) -> Vec<String> {
-    if items.is_empty() { Vec::new() } else { vec![format!("  {label}: {}", items.join("; "))] }
+    format!("{whose}{seen}")
 }
 
 // The fields of a view as it is written: one that reaches only its owner says whose, and one read from a replica says
@@ -1621,31 +1651,33 @@ fn view_fields(view: &ast::View) -> Vec<String> {
 #[must_use]
 pub fn effect_text(effect: &EffectMap) -> Vec<String> {
     let result = effect.result.as_ref().map(|result| format!(" -> {result}")).unwrap_or_default();
-    let mut out = vec![format!("- {}({}){result}", effect.name, effect.params.join(", "))];
-    out.push(format!("  allowed when: {}", effect.allow));
-    if let Some(place) = &effect.place {
-        out.push(format!("  runs: {place}"));
-    }
-    if let Some(domain) = &effect.domain {
-        out.push(format!("  works in: {domain}"));
-    }
-    out.extend(list("holds whole", &effect.locks));
-    out.extend(list("refuses", &effect.refuses));
+    let header = format!("- {}({}){result}", effect.name, effect.params.join(", "));
+    std::iter::once(header).chain(under(effect_facts(effect))).collect()
+}
+
+/// Who may call an effect, and what it does.
+#[must_use]
+pub fn effect_facts(effect: &EffectMap) -> Vec<Fact> {
+    let mut out = vec![Fact::new("allowed when", &effect.allow)];
+    out.extend(effect.place.as_ref().map(|place| Fact::new("runs", place)));
+    out.extend(effect.domain.as_ref().map(|domain| Fact::new("works in", domain)));
+    out.extend(Fact::listed("holds whole", &effect.locks));
+    out.extend(Fact::listed("refuses", &effect.refuses));
     let run_by = if effect.from.is_empty() { vec!["a window or skelpy call".to_string()] } else { effect.from.clone() };
-    out.extend(list("run by", &run_by));
-    out.extend(list("changes", &effect.changes));
-    out.extend(list("calls", &effect.calls));
-    out.extend(list("schedules", &effect.schedules));
-    out.extend(list("reads a copy that may be old", &effect.copies));
-    out.extend(list("reads from a database", &effect.reads));
-    out.extend(list("writes to a database", &effect.writes));
-    out.extend(list("sends to another system", &effect.sends));
-    out.extend(list("bounds", &effect.bounds));
+    out.extend(Fact::listed("run by", &run_by));
+    out.extend(Fact::listed("changes", &effect.changes));
+    out.extend(Fact::listed("calls", &effect.calls));
+    out.extend(Fact::listed("schedules", &effect.schedules));
+    out.extend(Fact::listed("reads a copy that may be old", &effect.copies));
+    out.extend(Fact::listed("reads from a database", &effect.reads));
+    out.extend(Fact::listed("writes to a database", &effect.writes));
+    out.extend(Fact::listed("sends to another system", &effect.sends));
+    out.extend(Fact::listed("bounds", &effect.bounds));
     if effect.forgets {
-        out.push("  forgets a person".into());
+        out.push(Fact::new("forgets a person", ""));
     }
     if effect.declassifies {
-        out.push("  declassifies a value".into());
+        out.push(Fact::new("declassifies a value", ""));
     }
     if effect.changes.is_empty()
         && effect.schedules.is_empty()
@@ -1653,9 +1685,26 @@ pub fn effect_text(effect: &EffectMap) -> Vec<String> {
         && !effect.forgets
         && effect.calls.is_empty()
     {
-        out.push("  changes nothing".into());
+        out.push(Fact::new("changes nothing", ""));
     }
     out
+}
+
+/// What changes a value, and what shows it.
+#[must_use]
+pub fn state_facts(item: &StateMap) -> Vec<Fact> {
+    let by = if item.changed_by.is_empty() { "nothing".to_string() } else { item.changed_by.join(", ") };
+    let on = if item.shown_on.is_empty() { "no screen".to_string() } else { item.shown_on.join(", ") };
+    vec![Fact::new("changed by", by), Fact::new("shown on", on)]
+}
+
+/// What a screen shows, and what it runs and calls.
+#[must_use]
+pub fn screen_facts(screen: &ScreenMap) -> Vec<Fact> {
+    let runs = "runs code that is not Skelpy's, in a frame of its own, given only its props";
+    let shows = Fact::listed("shows", &screen.shows);
+    let runs = Fact::listed(runs, screen.runs.as_deref().unwrap_or_default());
+    shows.into_iter().chain(runs).chain(Fact::listed("calls", &screen.calls)).collect()
 }
 
 /// The map as a person reads it.
@@ -1668,10 +1717,7 @@ pub fn map_text(map: &ProgramMap) -> String {
     out.extend([String::new(), "State".into()]);
     for item in &map.state {
         out.push(format!("- {}: {}", item.name, item.ty));
-        let by = if item.changed_by.is_empty() { "nothing".to_string() } else { item.changed_by.join(", ") };
-        out.push(format!("  changed by: {by}"));
-        let on = if item.shown_on.is_empty() { "no screen".to_string() } else { item.shown_on.join(", ") };
-        out.push(format!("  shown on: {on}"));
+        out.extend(under(state_facts(item)));
     }
     if !map.flows.is_empty() {
         out.extend([String::new(), "Flows".into()]);
@@ -1716,12 +1762,7 @@ pub fn map_text(map: &ProgramMap) -> String {
     out.extend([String::new(), "Screens".into()]);
     for screen in &map.screens {
         out.push(format!("- {}, open to: {}", screen.name, screen.allow));
-        out.extend(list("shows", &screen.shows));
-        out.extend(list(
-            "runs code that is not Skelpy's, in a frame of its own, given only its props",
-            screen.runs.as_deref().unwrap_or_default(),
-        ));
-        out.extend(list("calls", &screen.calls));
+        out.extend(under(screen_facts(screen)));
     }
     for (title, lines) in [
         ("Migrations", &map.migrations),

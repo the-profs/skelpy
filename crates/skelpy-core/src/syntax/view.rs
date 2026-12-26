@@ -4,7 +4,7 @@
 //! mistake in it names that place. An icon, `icons/Trash.svg`, is read as a template is.
 
 use super::ast;
-use super::ast::{Action, Arg, Attr, El, Expr, ExprKind, Item, ItemKind, Model, On, Part, Slot, Ui, UiKind};
+use super::ast::{Action, Arg, Attr, El, Expr, ExprKind, Item, ItemKind, Lines, Model, On, Part, Slot, Ui, UiKind};
 use super::lexer::{Tok, check_order, hole_end, lex, lex_view, read_source};
 use super::parser::{
     ViewHead, js_space, js_trim, on_stack, parse_action_at, parse_condition_at, parse_expr_at, parse_for_at,
@@ -144,6 +144,9 @@ fn read_view(text: &str, file: &Arc<str>, pieces: Option<&Pieces>) -> Result<Vec
         Some(ItemKind::Component(ast::Component { ui: own, .. })) => *own = ui,
         _ => {}
     }
+    if let Some(view) = items.last_mut() {
+        view.lines = lines_of(&source);
+    }
     Ok(items)
 }
 
@@ -156,6 +159,12 @@ pub fn parse_icon(text: &str, file: &Arc<str>) -> Result<Item> {
     on_stack(|| read_icon(text, file))
 }
 
+// All the lines of a file, which a view is written on.
+fn lines_of(source: &[char]) -> Lines {
+    let ends = source.iter().filter(|ch| **ch == '\n').count();
+    Lines { first: 1, last: u32::try_from(ends + 1).unwrap_or(u32::MAX) }
+}
+
 fn read_icon(text: &str, file: &Arc<str>) -> Result<Item> {
     let source: Vec<char> = read_source(text).chars().collect();
     let name = base_name(file, ".svg").to_string();
@@ -165,7 +174,7 @@ fn read_icon(text: &str, file: &Arc<str>) -> Result<Item> {
     let ui = icon.read_whole(vec![root], &mut found);
     found.settle()?;
     let kind = ItemKind::Component(ast::Component { name, params: Vec::new(), own: Vec::new(), ui });
-    Ok(Item { span: first_line(file), kind, exported: false })
+    Ok(Item { span: first_line(file), kind, exported: false, lines: lines_of(&source) })
 }
 
 struct Raw {

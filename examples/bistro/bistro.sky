@@ -1,5 +1,6 @@
 // A small restaurant: bookings with a name that is the guest's own, a note only its guest sees, totals the screen
 // receives without the rows, and a guest who can be forgotten. The README walks through it.
+
 record Booking {
   id: Id
   personal name of id: Text
@@ -17,8 +18,10 @@ view Table(Booking) {
 shared bookings: List[Booking] = []
 shared tables = 12
 
+// The tables taken, the smallest first.
 export flow tonight(bookings) as Table limit 20 sort seats
 
+// Books a table, or changes the one the guest has.
 export effect book(personal name of caller: Text, seats: Int, note: Text) {
   allow anyone
   if seats < 1 or seats > tables {
@@ -27,6 +30,7 @@ export effect book(personal name of caller: Text, seats: Int, note: Text) {
   bookings[caller] <- Booking { id: caller, name: name, seats: seats, note: note }
 }
 
+// Forgets the guest: the name, the note, and the key they were kept with.
 export effect forget_me() {
   allow anyone
   forget caller

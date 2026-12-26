@@ -907,7 +907,7 @@ impl<'a> Checker<'a> {
         // What stands before a dot may be a module that the file imports.
         let mut names: Vec<&str> = names.into_iter().collect();
         if let Some(brought) = self.prog.brought_to(span).filter(|_| is_root) {
-            names.extend(brought.modules.iter().map(String::as_str));
+            names.extend(brought.modules.iter().map(|(alias, _)| alias.as_str()));
         }
         let near = || self.prog.near(span, word, names);
         let mut found = ours.map_or_else(near, |ours| foreign::written(span, word, ours));

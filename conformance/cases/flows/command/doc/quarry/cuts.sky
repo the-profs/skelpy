@@ -1,0 +1,30 @@
+import stones { Stone }
+
+// The stones that are cut, the last one last.
+export shared pile: List[Stone] = []
+
+// A stone as a window sees it.
+view Line(Stone) {
+  allow anyone
+  id
+  grams
+}
+
+export flow newest(pile) as Line limit 10 from end
+
+// Cuts a stone of some grams, and puts it on the pile.
+export effect cut(grams: Int) {
+  allow caller == operator
+  if grams < 1 { reject "a stone weighs something" }
+  let id = Id.new()
+  pile[id] <- Stone { id: id, grams: grams }
+}
+
+// Takes away the dust that `cut` leaves: stones of a gram.
+export effect sweep() locks pile {
+  allow caller == operator
+  pile <- pile.filter(|one| one.grams > 1)
+}
+
+// A stone does not weigh nothing.
+invariant pile.all(|one| one.grams > 0)

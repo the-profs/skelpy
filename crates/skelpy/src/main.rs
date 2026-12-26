@@ -20,6 +20,7 @@ mod build;
 mod check;
 mod confirm;
 mod dev;
+mod doc;
 mod documentation;
 mod explain;
 mod fix;
@@ -47,6 +48,7 @@ mod test;
 mod views;
 mod watch;
 mod why;
+mod written;
 
 use args::{COMMANDS, Usage, command, parse_args, usage, usage_of};
 use site::Site;
@@ -155,6 +157,7 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
         "build" => return build::run(&parsed),
         "check" => return check::run(&parsed),
         "dev" => return dev::run(&parsed),
+        "doc" => return doc::run(&parsed),
         "explain" => return explain::run(&parsed),
         "graph" => return graph::run(&parsed),
         "install" => return packages::install(&parsed),

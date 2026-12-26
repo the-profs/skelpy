@@ -30,6 +30,7 @@ An MCP server inside the `skelpy` command, so an agent needs nothing else: `skel
 | `fix` | The edits the compiler is sure of, made in the program's files, and the mistakes that are left |
 | `move` | A declaration, several, or a whole module moved to another file, with every file that names them rewritten, or the reason it cannot be |
 | `test` | The test blocks of a program or of every program of a folder, run in memory; each failure, and with `simulate` the seed that breaks a test |
+| `doc` | What a program or a package declares, a line for each thing; with a name, its signature, its comment, its rules, and a test that uses it ([documentation](documentation.md)) |
 | `map` | The program's rules (below); with `diff_from`, what changed from another version |
 
 The documentation is the reference and the guide of this version of `skelpy`, compiled into the binary, so what the model reads never disagrees with the compiler it is checked by. A section is at most 12 KB, so a question costs what its answer does: the reference is cut at its headings and at the headings within them, and a section with parts names them. The sections are also resources, `skelpy://docs/reference/databases`, for a client that reads resources, and a prompt, `write_program`, gives the instructions with a task.

@@ -184,6 +184,12 @@
 {"file":"flows/command/data/data.sky","test":"tuples","nodes":3,"seed":1,"broken":null,"steps":12,"trace":"c5b4c7f9136ec5780193a465"}
 {"file":"flows/command/data/data.sky","test":"tuples","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"5772efe1a7056242f601e3c8"}
 {"file":"flows/command/data/data.sky","test":"tuples","nodes":3,"seed":3,"broken":null,"steps":12,"trace":"1cb53e993fb28f559da2b050"}
+{"file":"flows/command/doc/quarry/quarry.sky","test":"a cut stone is on the pile","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"b4f3d1ecd2d21335fc3dddb9"}
+{"file":"flows/command/doc/quarry/quarry.sky","test":"a cut stone is on the pile","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"62dbdff364eb66dd6ba9bc41"}
+{"file":"flows/command/doc/quarry/quarry.sky","test":"a cut stone is on the pile","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"881028c9acb1721c8557d094"}
+{"file":"flows/command/doc/quarry/quarry.sky","test":"a cut stone is on the pile","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"2f42516d53846854ca9e90e5"}
+{"file":"flows/command/doc/quarry/quarry.sky","test":"a cut stone is on the pile","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"6f8eddd69178e3c211b4a498"}
+{"file":"flows/command/doc/quarry/quarry.sky","test":"a cut stone is on the pile","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"e76d7be4f49de8762d466ea2"}
 {"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":1,"broken":null,"steps":31,"trace":"84f25faa82bcc31efeb2d623"}
 {"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":2,"broken":null,"steps":31,"trace":"1ea85280e9335f9bf7c5ffec"}
 {"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":3,"broken":null,"steps":23,"trace":"f6a38a1588f6f07e1fd11c4a"}

@@ -539,9 +539,9 @@ When a line does not hold, the test says what it found there:
 
 ```text
 error: "two buys drop the stock": expected stock == 4
-  --> stock.sky:27:3
+  --> stock.sky:30:3
    |
-27 |   expect stock == 4
+30 |   expect stock == 4
    |   ^^^^^^
    = stock is 3
 ```
@@ -586,6 +586,25 @@ bench "the words of a page are counted" for each (count in [100, 1_000, 10_000])
 ```
 
 `skelpy bench app.sky` measures it. Where ten times the words take ten times as long, a book takes as long as its pages; where they take a hundred times as long, the program stops being quick some day, and it is better known before ([How fast it is](reference.md#how-fast-it-is)).
+
+## Comments that are read
+
+What a comment just above a declaration says, `skelpy doc` puts on a page, with its signature, what the compiler knows of it, and a test that names it:
+
+```sky
+// The cents of one part, when an amount is cut in parts: the first ones have the cent more that is left over.
+//
+// The parts add up to the whole, which `cents / parts` alone does not.
+export pure part(cents: Int, parts: Int, nth: Int) -> Int {
+  cents / parts + if nth < cents % parts { 1 } else { 0 }
+}
+
+test "ten cents in three parts" {
+  expect (0..3).map(|nth| part(10, 3, nth)) == [4, 3, 3]
+}
+```
+
+So a comment says what a thing is for and what it promises, to one who will use it and not read it. How it works is said inside, beside the line it is about. An example is a test: it stays right, as it runs. `skelpy doc app.sky part` prints the same on the terminal, `skelpy doc shop.tax.vat` says what a package gives, and `skelpy doc --check` says what is exported with no comment ([The pages of a program](reference.md#the-pages-of-a-program)).
 
 ## Personal data
 

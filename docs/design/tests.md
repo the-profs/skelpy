@@ -1,6 +1,6 @@
 # Tests
 
-Status: built in part, on main and not released yet, step D7 of the [foundation roadmap](../foundation-roadmap.md): [tests for all the values of a kind](#for-all-the-values-of-a-kind), a simulation of [what other systems answer](#while-another-system-answers), [calls made at the same moment](#calls-made-at-the-same-moment), and [benches](#how-fast-it-is), are built. How a test is written is in the [reference](../reference.md#tests).
+Status: built, on main and not released yet, step D7 of the [foundation roadmap](../foundation-roadmap.md): [tests for all the values of a kind](#for-all-the-values-of-a-kind), a simulation of [what other systems answer](#while-another-system-answers), [calls made at the same moment](#calls-made-at-the-same-moment), and [benches](#how-fast-it-is). How a test is written is in the [reference](../reference.md#tests).
 
 A test is a block of the language, beside what it tests, and runs in a world of its own that starts from nothing. So it needs no library, no server, and no order between two of them, and every rule of the program, its invariants among them, is held after each of its lines. `--simulate` runs the same test as a server would, many times, with what one meets between two lines. A bench is written as a test is, and says how long some of its lines take.
 

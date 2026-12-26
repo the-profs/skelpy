@@ -1,0 +1,1 @@
+test "a book is taxed less" { expect of_books(100) == 4 }

@@ -553,6 +553,33 @@
       }
     },
     {
+      "name": "doc",
+      "title": "What a declaration says",
+      "description": "What is said of a declaration or a module, by its name, `orders.place` or `orders`: its signature, the comment above it, what the compiler knows of it, who may call an effect and what changes a value, and a test that shows it in use. It reads the packages the program uses too: name one, `shop.tax`, before you use what it gives. Without name, every file with what it declares, a line for each: read it before you change a program you have not seen.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "name": {
+            "type": "string",
+            "description": "A declaration, `orders.place`, or `place` alone, or a module or a package by its name."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "surface",
       "title": "What a screen receives",
       "description": "The contract of a screen, which no one writes: each name it reads and where it lives (on the server and kept current, a flow and its view, the address, the window, presence, the device only, a text, the window's state), what of it is a person's and what is a copy that may be old; each pure the window runs; each effect it may call, who may, and what that changes; and the screens it opens. Without screen, every screen.",

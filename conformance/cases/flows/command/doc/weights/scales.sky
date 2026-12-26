@@ -1,0 +1,4 @@
+// What a scale shows.
+
+// A weight as a scale shows it, `1500` as `1.5 kg`.
+export pure shown(grams: Int) -> Text { "{grams / 1000}.{grams % 1000 / 100} kg" }

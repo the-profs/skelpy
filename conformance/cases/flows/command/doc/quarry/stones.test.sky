@@ -1,0 +1,4 @@
+// The first weight that one hand does not hold.
+test "a kilogram is still a pebble" for each ((grams, size) in [(999, Pebble), (1000, Pebble), (1001, Block)]) {
+  expect size_of(grams) == size
+}

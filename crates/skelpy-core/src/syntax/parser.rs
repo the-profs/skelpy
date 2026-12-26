@@ -4,9 +4,9 @@
 use super::ast;
 use super::ast::{
     Action, Alias, Arg, Base, CallPurpose, CallRef, Daily, Else, Expr, ExprKind, Field, FieldValue, ForHead, Form,
-    GateCall, Item, ItemKind, KindParam, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param,
-    Part, PartName, Path, Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Ui,
-    UiKind, Unop, WasName, WidgetEvent,
+    GateCall, Item, ItemKind, KindParam, Lines, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned,
+    Param, Part, PartName, Path, Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind,
+    Ui, UiKind, Unop, WasName, WidgetEvent,
 };
 use super::ast::{FUNCTION, NO_NAME, SELF, Signature, TUPLE};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, lex_view, prec, read_source};
@@ -738,7 +738,7 @@ fn dotted(e: &Expr) -> Option<String> {
 }
 
 fn item(span: Span, kind: ItemKind) -> Item {
-    Item { span, kind, exported: false }
+    Item { span, kind, exported: false, lines: Lines::default() }
 }
 
 fn stmt(span: Span, kind: StmtKind) -> Stmt {
@@ -975,7 +975,9 @@ impl Parser {
     fn program(&mut self) -> Vec<Item> {
         let mut items = Vec::new();
         self.each(|p| {
-            items.push(p.item()?);
+            let first = p.peek().span.line;
+            let item = p.item()?;
+            items.push(Item { lines: Lines { first, last: p.line_before(0) }, ..item });
             Ok(())
         });
         items
@@ -1102,12 +1104,16 @@ impl Parser {
 
     // Whether the token n ahead starts on the line where the token before it ends.
     fn on_line_at(&self, n: isize) -> bool {
+        self.peek_at(n).span.line == self.line_before(n)
+    }
+
+    // The line that the word before the one `n` words on ends on.
+    fn line_before(&self, n: isize) -> u32 {
         let before = self.peek_at(n - 1);
-        let end = match &before.kind {
+        match &before.kind {
             TokKind::Str { end, .. } => *end,
             _ => before.span.line,
-        };
-        self.peek_at(n).span.line == end
+        }
     }
 
     fn on_line(&self) -> bool {
@@ -2711,7 +2717,14 @@ impl Parser {
 
     fn setup(&mut self, view: &ViewHead) -> Vec<Item> {
         let mut lines = SetupLines::default();
-        self.each(|p| p.setup_line(view, &mut lines));
+        self.each(|p| {
+            let (first, had) = (p.peek().span.line, lines.items.len());
+            p.setup_line(view, &mut lines)?;
+            for item in &mut lines.items[had..] {
+                item.lines = Lines { first, last: p.line_before(0) };
+            }
+            Ok(())
+        });
         let SetupLines { mut items, params, allow, locals, presence, own, was, outside } = lines;
         let params = params.unwrap_or_default();
         let kind = if view.screen {

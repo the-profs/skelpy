@@ -1,9 +1,12 @@
+// How many are left.
 export shared stock = 5
 
+// How many there would be after one more is bought, which a window says before anyone buys.
 export pure after_buy() -> Int {
   stock - 1
 }
 
+// Takes one from what is left.
 export effect buy() {
   allow anyone
   stock <- stock - 1

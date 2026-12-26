@@ -13,6 +13,7 @@ view Register(Order) {
 
 shared orders = []
 
+// The order that is worth the least.
 export flow rows(orders) as Register limit 1 sort total
 
 effect place() {

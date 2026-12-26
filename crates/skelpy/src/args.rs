@@ -268,6 +268,29 @@ pub const COMMANDS: &[Command<'static>] = &[
         ],
     },
     Command {
+        name: "doc",
+        program: true,
+        args: "[name]",
+        min: 0,
+        max: 1,
+        help: "write the pages of a program or a package: what the comment above each declaration says, who may use it and what changes it, and the tests that name it; with a name, print what is said of that one",
+        flags: &[
+            Flag {
+                name: "--out",
+                kind: Kind::Text,
+                value: Some("<folder>"),
+                help: "where to write the pages; doc/ beside the program",
+            },
+            Flag { name: "--json", kind: Kind::Switch, value: None, help: "print it all as JSON, and write nothing" },
+            Flag {
+                name: "--check",
+                kind: Kind::Switch,
+                value: None,
+                help: "write nothing, and exit 1 when something exported has no comment above it, or a comment names what is not there",
+            },
+        ],
+    },
+    Command {
         name: "surface",
         program: true,
         args: "[Screen]",

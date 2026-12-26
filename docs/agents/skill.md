@@ -8,7 +8,7 @@ metadata:
 
 # Writing Skelpy
 
-What is unlike other languages, and how to work, for skelpy {{version}}. Skelpy is new, and you have likely seen little of it: do not write it from what other languages do.
+What is unlike other languages, and how to work, for skelpy {{version}}. You have likely seen little Skelpy: do not write it from what other languages do.
 
 ## The loop
 
@@ -22,7 +22,7 @@ Each step is a tool of the skelpy MCP server, or a command without one.
 
 Never make a mistake go away by weakening a rule: an `allow`, a view, a `personal` mark, a `secret`. It says that the program would leak or break: mend where the value goes.
 
-Ask what a screen receives and may call, do not guess: `surface`; and `why`, for how a value reaches a screen or which events made it.
+Ask, do not guess: `doc`, for what a program or a package declares, and of one name its rules and a test; `surface`, for what a screen receives and may call; `why`, for how a value reaches a screen or which events made it.
 
 ## Files and modules
 
@@ -32,15 +32,16 @@ Ask what a screen receives and may call, do not guess: `surface`; and `why`, for
 - Modules do not import each other in a circle, and none imports the entry. When two need each other, the one that asks sends a message and names what runs after, `after 0.ms seats.take(course) key id then admitted(id) else waiting(id)`.
 - Move a declaration or a whole module with `move`, or `skelpy move orders.place billing`: it rewrites every file that names it, and writes the `was` that keeps the log readable. To rename, write the new name and `was` with the old one, `shared bookings: List[Booking] = [] was orders`.
 - The tests of `orders.sky` are in it, or beside it in `orders.test.sky`, which sees its private names.
-- A package is brought by `use shop.tax { vat }` once `skelpy add` has installed it. Its files, in `packages/`, are not yours to change.
+- A comment just above a declaration says what it is for: `doc` shows it.
+- A package is brought by `use shop.tax { vat }` once `skelpy add` has installed it. Do not change its files, in `packages/`.
 - The log outlives the code. A record that has rows and whose fields change says how the old rows become new ones, `migrate Order 1 -> 2 { urgent: false }` (`reference/types/a-record-that-changes`). Before a new version runs on a log, `check` with `log`, or `skelpy check --log <file.log>`, says what of it would be lost.
 
 ## Values
 
 - A number is of one kind and never changes it without a word: `Int` counts, `Decimal` is for a rate or a quantity, `Float` for a measure, `u8` to `i128` for bits, and money is `Money[eur]`, in cents, `500 eur` for 5.00, never a `Float`. `Decimal.of(n)` goes from one to another; `a.divide(b, 4, "half_even")` and `price.times(rate, "half_even")` say how they round.
-- Time is not a number. `now` is a `Time`, `10.min` a `Duration`, and `now - made > 10.min` compares two of them; `(now - made) / 1.min` is an `Int`. A day is a `Date`, `due + 30`; an hour of it a `TimeOfDay`, `"09:30"`; a time zone a `Zone`, `"Europe/Rome"`; the day or the hour of an instant is of a zone, `now.in_zone("Europe/Rome").date()`, and `day.at(opens, place)` is an hour of a day. One typed or worked out is an `Option`: `Zone.parse(typed)`, `Date.of_parts(year, month, day)`.
+- `now` is a `Time`, `10.min` a `Duration`, and `now - made > 10.min` compares two of them; `(now - made) / 1.min` is an `Int`. A day is a `Date`, `due + 30`; an hour of it a `TimeOfDay`, `"09:30"`; a time zone a `Zone`, `"Europe/Rome"`; the day or the hour of an instant is of a zone, `now.in_zone("Europe/Rome").date()`, and `day.at(opens, place)` is an hour of a day. One typed or worked out is an `Option`: `Zone.parse(typed)`, `Date.of_parts(year, month, day)`.
 - `Map[Text, Int]`, written `["tea": 250]`, and `Set[Id]`, made by `Set.of([])`, are values: an effect writes an entry, `prices["tea"] <- 250`, or `drop prices["tea"]`, and `open <- open.with(id)` of a set. What changes row by row is a `List` of records with an `Id`. A tuple, `(1, "tea")`, is read by `pair.0`.
-- A record is a value, and another is made from it: `Order { ..order, total: 3 }`.
+- A record is a value, copied with a change: `Order { ..order, total: 3 }`.
 - `Json.read[Order](text)` reads a text of JSON as a kind, a `Result` whose `err` says what is wrong, and `Json.write(order)` writes one. JSON whose form is not known is a `Json`, an enum to match, `Json.Object(fields)` (`reference/types/json`).
 - A hash is `text.bytes().sha256()`. An effect checks a signature, `key.verify(message, seal, "ed25519")`, or a code, `hook.verify(body, code, "hmac_sha256")` (`reference/types/hashes-and-signatures`).
 - What may be missing is an `Option`: a row read by its id, `orders[id]`, a field of it, `orders[id].total`, and an entry of a map. It is tested before it is used, `if orders[id] is some(order) { ... }`, and a condition is a `Bool`: `allow admins[caller] is some`, never `allow admins[caller]`. There is no `null`, `!`, or `==` of an `Option`; `orders[id].total.default(0)` gives a value instead.
@@ -77,5 +78,3 @@ A program that runs is read through its server, never by opening its log: the on
 3. The state changes only by an effect the program has, `server_call`, as the operator; `map` says which effect changes what. A person is forgotten with `server_forget`. Each first asks the person, with what it will do, and runs only on their yes, once. After a no, stop: do not call it again, nor reach the same change another way.
 4. Read again what it did.
 5. When no effect does it, change the program, not its data: write the effect, check, test, show the map, and `check` with the `log`. Then `skelpy dev --take-over`, or the built server with `--take-over`, takes the place of the one that runs without stopping it.
-
-Without the server, the operator runs `skelpy status`, `skelpy why`, `skelpy call`, `skelpy forget`.

@@ -342,8 +342,8 @@ pub struct Linked {
 pub struct Brought {
     /// The name that the file gives to each thing it imports by its name, by what the program knows the thing as.
     pub names: HashMap<String, String>,
-    /// What the file calls each module that it imports whole.
-    pub modules: Vec<String>,
+    /// What the file calls each module that it imports whole, and the module.
+    pub modules: Vec<(String, String)>,
 }
 
 /// The files of a program linked into one.
@@ -700,7 +700,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Linked {
             seen.insert(file.clone(), of);
             let by_name = names.names.iter().filter(|(name, _)| names.origin.get(*name).is_some_and(Option::is_some));
             let by_name = by_name.map(|(name, decl)| (full(decl), name.to_string())).collect();
-            let modules = aliases.iter().map(|(alias, _, _)| alias.clone()).collect();
+            let modules = aliases.iter().map(|(alias, module, _)| (alias.clone(), module.clone())).collect();
             brought.insert(file, Brought { names: by_name, modules });
         }
         let first = unit.path.is_empty()

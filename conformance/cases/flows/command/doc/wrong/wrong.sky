@@ -1,0 +1,6 @@
+// Two names here are wrong, `tables.of_none` and `chairs.many`, and `chairs` is no module: `it.may.be`, `wrong.sky`.
+
+import tables as of_wood
+
+// How many legs: `of_wood.legs` of them, `tables.legs`, and not `of_wood.arms`.
+export pure legs() -> Int { of_wood.legs() }

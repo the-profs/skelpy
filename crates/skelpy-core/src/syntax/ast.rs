@@ -1258,6 +1258,18 @@ pub struct Item {
     pub kind: ItemKind,
     /// Whether it is exported.
     pub exported: bool,
+    /// The lines it is written on.
+    pub lines: Lines,
+}
+
+/// The lines of a file that a declaration is written on, from 1, none of the comments above it: a view's are all those of
+/// its file, and one that no file writes has none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lines {
+    /// The first, 0 when it has none.
+    pub first: u32,
+    /// The last.
+    pub last: u32,
 }
 
 /// The texts of a view's languages, as the reading of a program's files finds them: the name of the set, the files
