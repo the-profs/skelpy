@@ -51,7 +51,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "text",
-        r"^unterminated string$| is not an escape: |^an empty hole$|^a (\{|\}) in a text |^a hole of a text holds no comment$|^a text is in the hole of another |^\\u\{.*\} is not a character$",
+        r#"^a text is not closed on its line$| is not an escape: |^an empty hole$|^a (\{\{?|\}) in a text |^a text between """ |^the """ that closes |^a line starts before the """ |^a hole of a text holds no comment$|^a text is in the hole of another |^\\u\{.*\} is not a character$"#,
         None,
     ),
     (
@@ -483,6 +483,10 @@ mod tests {
             ("\\q is not an escape: a text knows \\n", "text"),
             ("an empty hole", "text"),
             ("a } in a text closes nothing", "text"),
+            ("a {{ in a text is not closed", "text"),
+            ("a text between \"\"\" is not closed on its line", "text"),
+            ("the \"\"\" that closes a text of several lines is not at the end of one", "text"),
+            ("a line starts before the \"\"\" that closes its text", "text"),
             ("\\u{d800} is not a character", "text"),
         ] {
             assert_eq!(kind_of(reason), Some(kind), "{reason}");

@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+  import app { shout, title }
+  allow anyone
+  derived said = title("""
+    {
+      "name": "Deep", "size": [8, 5],
+      "tiles": ["Wall", "{{shout("water")}}"]
+    }
+    """)
+</skelpy>
+
+<template>
+  <h1>{said}</h1>
+</template>

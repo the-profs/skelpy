@@ -1474,8 +1474,8 @@ number-view-text-nothing-inline ::= int (line-space currency (inline-space? "." 
 after-int-view-text-nothing-inline ::= "." inline-space? name | "." inline-space? after-int-word line-space? arguments-view-text-inline (line-space? "for" inline-space name)?
 # atom(view_text, NOTHING), inline
 atom-view-text-nothing-inline ::= view-text | literal-view-text-nothing-inline | name | "history" | "presence" | call-view-text-inline | bracketed-view-text-inline
-view-text ::= "'" ([^'\\{}] | escape | "\\'" | text-hole)* "'" | "\"" (text-char | escape | text-hole)* "\"" | "r'" ([^\n\r'\\] | "\\" [^\n\r])* "'" | pattern
-text-char ::= [^"\\{}]
+view-text ::= "'" ([^\n'\\{}] | escape | "\\'" | text-hole)* "'" | "\"" (text-char | escape | text-hole)* "\"" | "r'" ([^\n\r'\\] | "\\" [^\n\r])* "'" | pattern
+text-char ::= [^\n"\\{}]
 pattern ::= "r\"" ([^\n\r"\\] | "\\" [^\n\r])* "\""
 # literal(view_text, NOTHING), inline
 literal-view-text-nothing-inline ::= "true" | "false" | "anyone" | "none" | "some" inline-space? "(" inline-space? expr-view-text-nothing-inline inline-space? ")"

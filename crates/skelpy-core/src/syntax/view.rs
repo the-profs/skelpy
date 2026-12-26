@@ -5,7 +5,7 @@
 
 use super::ast;
 use super::ast::{Action, Arg, Attr, El, Expr, ExprKind, Item, ItemKind, Model, On, Part, Slot, Ui, UiKind};
-use super::lexer::{check_order, hole_end, read_source};
+use super::lexer::{Tok, check_order, hole_end, lex, lex_view, read_source};
 use super::parser::{
     ViewHead, js_space, js_trim, on_stack, parse_action_at, parse_condition_at, parse_expr_at, parse_for_at,
     parse_on_at, parse_setup, unpack_drawn,
@@ -67,16 +67,19 @@ pub fn parse_view(text: &str, file: &Arc<str>) -> Result<Vec<Item>> {
     on_stack(|| read_view(text, file, None))
 }
 
-/// Every piece of code a view holds, its setup and what its template binds, each with its place in the file: `skelpy
-/// move` renames what a view names with them, as it does in a module.
+/// The words of the code a view holds, of its setup and then of each piece its template binds, at their places in the
+/// file: `skelpy move` renames what a view names with them, as it does in a module.
 ///
 /// # Errors
 ///
 /// The mistakes of the view, as `parse_view` says them.
-pub fn view_code(text: &str, file: &Arc<str>) -> Result<Vec<(String, Span)>> {
+pub fn view_code(text: &str, file: &Arc<str>) -> Result<Vec<Vec<Tok>>> {
     let pieces = Pieces::default();
     on_stack(|| read_view(text, file, Some(&pieces)))?;
-    Ok(pieces.into_inner().unwrap_or_default())
+    let pieces = pieces.into_inner().unwrap_or_default();
+    // The setup, which is the first, is written as a module is.
+    let words = |(n, (src, at)): (usize, &(String, Span))| if n == 0 { lex(src, at) } else { lex_view(src, at) };
+    pieces.iter().enumerate().map(words).collect()
 }
 
 fn read_view(text: &str, file: &Arc<str>, pieces: Option<&Pieces>) -> Result<Vec<Item>> {

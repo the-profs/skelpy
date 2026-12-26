@@ -184,7 +184,9 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
         ("(" | "," | "=", "/", _) => "a pattern is written r\"\\d+\"",
         (_, "#", _) => "a comment starts with //",
         (_, ";", _) => "a line ends where it ends, with nothing to close it",
-        (_, "'" | "`", _) => "a text is between double quotes, \"tea\"",
+        (_, "'" | "`", _) => {
+            "a text is between double quotes, \"tea\", or, with quotes in it or of several lines, between \"\"\""
+        }
         (_, "fn" | "func" | "function" | "def" | "fun", _) => {
             "pure f(a: Int) -> Int { a + 1 } gives a value, and effect f(a: Int) { ... } changes the state"
         }

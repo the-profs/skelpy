@@ -223,7 +223,7 @@ mod on_a_line {
     #[test]
     fn a_currency_is_on_the_line_where_its_value_ends() {
         assert!(matches!(init("shared p = f(\n1\n) eur"), ExprKind::Currency { .. }));
-        assert!(matches!(init("shared p = \"a\nb\" eur"), ExprKind::Currency { .. }));
+        assert!(matches!(init("shared p = \"\"\"\na\n\"\"\" eur"), ExprKind::Currency { .. }));
         assert!(parse("shared p = f(1)\neur", None).is_err());
     }
 

@@ -742,26 +742,40 @@ test "what a line says" {
 
 ## text
 
-A text is written between two `"`, with a `\` before what would mean something else there.
+A text is written between two `"`, on one line, with a `\` before what would mean something else there. One of several lines, or with many quotes and braces of its own, is written between two `"""`, where each character is as it is written.
 
-- **`unterminated string`.** The text goes on to the end of the file: a `"` is missing, or one inside it is to be written `\"`.
+- **`a text is not closed on its line`.** A `"` is missing at its end. One inside a text is written `\"`.
 - **`\d is not an escape`.** A text knows `\n`, `\r`, `\t`, `\\`, `\"`, `\{`, `\}`, and `\u{e9}`, a character by its number in Unicode. A `\` that is meant is written twice, `"C:\\maps"`, and a pattern has its own quotes, `r"\d+"`, where every `\` stays as it is ([pattern](#pattern)).
-- **`a { in a text is not closed`,** and **`a } in a text closes nothing`.** Braces make a hole, which shows a value: a brace that is meant is written `\{` or `\}`.
+- **`a { in a text is not closed`,** and **`a } in a text closes nothing`.** Braces make a hole, which shows a value: a brace that is meant is written `\{` or `\}`. A hole ends on the line of its text.
+- **`the """ that closes a text of several lines is not at the end of one`.** The text is the lines between the one that ends with `"""` and the one that starts with it.
+- **`a line starts before the """ that closes its text`.** What is before that `"""` is taken away from each line, so that a text may stand as far in as the lines around it. A line that starts before it has less to take away: move it in, or that `"""` out.
+- **`a {{ in a text is not closed`.** A brace is a brace between `"""`, and a hole has two, `{{name}}`.
 - **`an empty hole`.** A hole shows something: `"{n}"`.
 - **`a hole of a text holds no comment`.** Name the value before the text, on a line that has the comment.
 
 ```sky wrong
 pure folder(name: Text) -> Text { "C:\maps\{name}" }
 pure css(name: Text, color: Text) -> Text { ".{name} { color: {color} }" }
+pure level(name: Text) -> Text { "{
+  "name": {name}
+}" }
 ```
 
 ```sky
 pure folder(name: Text) -> Text { "C:\\maps\\{name}" }
-pure css(name: Text, color: Text) -> Text { ".{name} \{ color: {color} \}" }
+pure css(name: Text, color: Text) -> Text { """.{{name}} { color: {{color}} }""" }
+pure level(name: Text) -> Text {
+  """
+  {
+    "name": "{{name}}"
+  }
+  """
+}
 
 test "what they show" {
   expect folder("north") == "C:\\maps\\north"
   expect css("sea", "teal") == ".sea \{ color: teal \}"
+  expect level("Cave").lines() == ["\{", "  \"name\": \"Cave\"", "\}"]
 }
 ```
 

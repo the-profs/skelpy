@@ -258,9 +258,30 @@ A number is shown by its digits, `{rate}` as `0.22`; a `Float` as its shortest d
 
 A `Text` is characters of Unicode one after another: letters of every language, signs, spaces, and ends of lines. Its places are counted in characters, from 0.
 
-It is written between `"`, and may run over lines. `\n` is the end of a line, `\t` a tab, and `\r` the character that Windows writes before the end of a line; `\\`, `\"`, `\{`, and `\}` stand for themselves; and `\u{e9}` is the character of that number in Unicode, one to six digits of base 16, `é`. Any other letter after `\` is a mistake ([text](errors.md#text)).
+It is written between `"`, on one line. `\n` is the end of a line, `\t` a tab, and `\r` the character that Windows writes before the end of a line; `\\`, `\"`, `\{`, and `\}` stand for themselves; and `\u{e9}` is the character of that number in Unicode, one to six digits of base 16, `é`. Any other letter after `\` is a mistake ([text](errors.md#text)).
 
 `{...}` is a hole, in any text that is a value, and shows the value of an expression: `{n} left` in a template, `reject "only {left} left"` in an effect, or `let line = "{qty} x {name}"`. What is in a hole is written as it is anywhere, a text in it too: `"{names.join(", ")}."`. A hole shows a number, a text, a `Bool`, an amount, a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tag, or an `Id`; a value that may be missing is tested with `is some(name)` first, a record is shown by its fields, a list, a tuple, a map, a set, or a `Result` by what it holds, and a secret is never shown. A refusal does not show a personal value, since whoever called reads it. A brace that is not a hole is written `\{` or `\}`; one that is not closed, or that closes nothing, is a mistake. A text that is a name and not a value, as the name of a test, an input's hint, or a file to download, has no holes.
+
+A text of several lines, or one with quotes and braces of its own, is written between `"""`. All of it is as it is written, a `"`, a `\`, and a brace too, and a hole has two braces, `{{name}}`:
+
+```sky
+pure level(name: Text, wide: Int) -> Text {
+  """
+  {
+    "name": "{{name}}",
+    "size": [{{wide}}, 5]
+  }
+  """
+}
+
+test "a level as an editor writes it" {
+  expect level("Cave", 8).lines() == ["\{", "  \"name\": \"Cave\",", "  \"size\": [8, 5]", "\}"]
+  expect """the "low" road""" == "the \"low\" road"
+  expect """C:\maps\{old}""" == "C:\\maps\\\{old\}"
+}
+```
+
+It is the lines between the one that ends with `"""` and the one that starts with it. What is before that last `"""` is taken away from each line, so the text stands as far in as the lines around it, and the end of its own last line is not of it. On one line it is what is between the two, `"""the "low" road"""`. Of more quotes together the last three close it, `"""say "hi""""`, and of more braces the last two open a hole, `{{{n}}}`; two braces that are of the text are shown by a hole, `{{"\{\{"}}`. A template has none: a view names it in its setup.
 
 | Method | Gives |
 | --- | --- |
@@ -1183,10 +1204,10 @@ pure names(json: Json) -> List[Text] {
 test "a cave is JSON" {
   let cave = Cave { name: "Deep", size: (8, 5), tiles: [Wall, Water(2, 0.5)], best: some(90.s) }
   let text = Json.write(cave)
-  expect text == "\{\"best\":\"PT1M30S\",\"name\":\"Deep\",\"size\":[8,5],\"tiles\":[\"Wall\",\{\"Water\":[2,0.5]\}]\}"
+  expect text == """{"best":"PT1M30S","name":"Deep","size":[8,5],"tiles":["Wall",{"Water":[2,0.5]}]}"""
   expect Json.read[Cave](text) == ok(cave)
   expect title(text) == "Deep, of 2 tiles"
-  expect title("\{\"name\": \"Deep\", \"size\": [8, 5], \"tiles\": [\"Lava\"]\}") == "item 1 of tiles of the JSON is \"Lava\", which is not a tag of Tile"
+  expect title("""{"name": "Deep", "size": [8, 5], "tiles": ["Lava"]}""") == "item 1 of tiles of the JSON is \"Lava\", which is not a tag of Tile"
   expect Json.read[Json](text) is ok(json) and names(json) == ["best", "name", "size", "tiles", "Water"]
 }
 ```

@@ -405,8 +405,8 @@ fraction ::= digits "." digits exponent? | digits exponent
 exponent ::= [Ee] [+\-]? digits
 # atom(text, NOTHING)
 atom-text-nothing ::= text | literal-text-nothing | name | "history" | "presence" | call-text | bracketed-text
-text ::= "\"" (text-char | escape | hole)* "\"" | pattern
-text-char ::= [^"\\{}]
+text ::= "\"" (text-char | escape | hole)* "\"" | long-text | pattern
+text-char ::= [^\n"\\{}]
 escape ::= "\\" (["\\nrt{}] | by-number)
 by-number ::= "u{" hex hex? hex? hex? hex? hex? "}"
 hex ::= [0-9A-Fa-f]
@@ -897,6 +897,10 @@ line-name-64 ::= ([0-9A-Z_a-km-z] line-name-1 | [l] line-name-47)?
 line-text-line-name-for-line-on-line-inline ::= range-text-record-match-expression-inline | if-line-text-on-line-inline | (line-name inline-space? "=" inline-space? full-text-inline | "let" inline-space let-name-inline inline-space? "=" inline-space? full-text-inline | "let" (inline-space "none" | inline-space "some" | inline-space ("some" | "ok" | "err") line-space? "(" inline-space? shape-text-name-inline inline-space? ")" | inline-space (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name line-space? "(" inline-space? shape-text-name-inline (inline-space? "," inline-space? shape-text-name-inline)* (inline-space? ",")? inline-space? ")" | capital-name line-space? "(" inline-space? shape-text-name-inline (inline-space? "," inline-space? shape-text-name-inline)* (inline-space? ",")? inline-space? ")") | inline-space? "(" inline-space? shape-text-name-inline inline-space? "," inline-space? shape-text-name-inline (inline-space? "," inline-space? shape-text-name-inline)* (inline-space? ",")? inline-space? ")" | inline-space record-name-inline inline-space? "{" (inline-space? shape-field-text-inline (inline-space? "," inline-space? shape-field-text-inline)* (inline-space? ",")?)? inline-space? "}") inline-space? "=" inline-space? full-text-inline inline-space "else" inline-space? maybe-block-text-inline | "var" inline-space name (inline-space? ":" inline-space? type-inline)? inline-space? "=" inline-space? full-text-inline | "return" line-space full-text-inline | "while" (inline-space? function-text-nothing-inline | inline-space range-text-nothing-unary-inline) inline-space? maybe-block-text-inline | "break" | "continue" | for-line-text-inline) (line-space on-line-text-inline)?
 # range(text, record(text), unary(text, record(text))), inline
 range-text-record-unary-inline ::= or-text-record-unary-inline (line-space? ".." inline-space? or-text-record-unary-inline)?
+long-text ::= "\"\"\"" long-line "\""* "\"\"\"" | "\"\"\"" [\t ]* "\n" (long-line "\n")* [\t ]* "\"\"\""
+long-line ::= (long-marks ([^\n"{] | long-hole))* long-marks
+long-marks ::= "\""? "\""? ("{" "\"" "\""?)* "{"?
+long-hole ::= "{{" inline-space? full-text-inline inline-space? "}}"
 pattern ::= "r\"" ([^\n\r"\\] | "\\" [^\n\r])* "\""
 # literal(text, NOTHING)
 literal-text-nothing ::= "true" | "false" | "anyone" | "none" | "some" space? "(" space? expr-text-nothing space? ")"
@@ -1395,7 +1399,9 @@ statement-name-53 ::= ([0-9A-Z_a-hj-z] statement-name-1 | [i] statement-name-74)
 statement-name-74 ::= ([0-9A-Z_a-km-z] statement-name-1 | [l] statement-name-54)?
 # path(statement_name)
 path-statement-name ::= statement-name (space? "." space? field-name | line-space? "[" space? value space? "]")* | ("key" | "then" | "session" | "close" | "gate") (space? "." space? field-name (space? "." space? field-name | line-space? "[" space? value space? "]")*)?
-plain ::= "\"" (text-char | escape)* "\""
+plain ::= "\"" (text-char | escape)* "\"" | long-plain
+long-plain ::= "\"\"\"" long-plain-line "\""* "\"\"\"" | "\"\"\"" [\t ]* "\n" (long-plain-line "\n")* [\t ]* "\"\"\""
+long-plain-line ::= (long-marks [^\n"{])* long-marks
 # acting(name)
 acting-name ::= name (space? "." space? name)* line-space? arguments-text space? "as" space name (space "in" space postfix-text-record)?
 if-statement ::= "if" space condition space? statements (space? "else" (space if-statement | space? statements))?

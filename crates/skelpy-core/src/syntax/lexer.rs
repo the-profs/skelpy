@@ -133,7 +133,7 @@ pub fn lex(source: &str, at: &Span) -> Result<Vec<Tok>> {
 /// # Errors
 ///
 /// As `lex`.
-pub fn lex_view(source: &str, at: &Span) -> Result<Vec<Tok>> {
+pub(super) fn lex_view(source: &str, at: &Span) -> Result<Vec<Tok>> {
     let chars: Vec<char> = source.chars().collect();
     Lexer::new(&chars, at, true).toks(false)
 }
@@ -144,7 +144,7 @@ pub fn lex_view(source: &str, at: &Span) -> Result<Vec<Tok>> {
 /// # Errors
 ///
 /// What is wrong in a text or a number inside it.
-pub fn hole_end(markup: &[char], at: &Span) -> Result<Option<usize>> {
+pub(super) fn hole_end(markup: &[char], at: &Span) -> Result<Option<usize>> {
     let mut lexer = Lexer::new(markup, at, true);
     lexer.bump();
     match lexer.toks(true) {
@@ -165,13 +165,15 @@ struct Lexer<'a> {
     single: bool,
     // In how many holes what is read is.
     holes: u32,
+    // Whether what is read is in a hole of a text that ends on its line, so the hole does too.
+    on_line: bool,
     // Whether a hole was left open: what is read ended in it, or what comes next cannot be in one.
     ran_out: bool,
 }
 
 impl<'a> Lexer<'a> {
     fn new(chars: &'a [char], at: &'a Span, single: bool) -> Lexer<'a> {
-        Lexer { chars, i: 0, line: at.line, col: at.col, at, single, holes: 0, ran_out: false }
+        Lexer { chars, i: 0, line: at.line, col: at.col, at, single, holes: 0, on_line: false, ran_out: false }
     }
 
     fn here(&self) -> Span {
@@ -211,11 +213,15 @@ impl<'a> Lexer<'a> {
         let mut out = Vec::new();
         let mut braces = 0;
         while let Some(ch) = self.see(0) {
+            let start = self.here();
+            if ch == '\n' && in_hole && self.on_line {
+                self.ran_out = true;
+                return Err(not_closed(start, "{"));
+            }
             if matches!(ch, ' ' | '\t' | '\r' | '\n') {
                 self.bump();
                 continue;
             }
-            let start = self.here();
             if ch == '/' && self.see(1) == Some('/') {
                 if in_hole {
                     return Err(CompileError::new(start, "a hole of a text holds no comment")
@@ -242,18 +248,14 @@ impl<'a> Lexer<'a> {
                 // Nothing asks for a text after a value, `"{n" + 1`: this is the quote that was to close the text around.
                 if in_hole && braces == 0 && out.last().is_some_and(Tok::is_value) {
                     self.ran_out = true;
-                    return Err(not_closed(start));
+                    return Err(not_closed(start, "{"));
                 }
-                let kind = self.text(quote).map_err(|err| {
-                    let line = err.span.line;
-                    if in_hole || line <= start.line {
-                        return err;
-                    }
-                    CompileError::new(start.clone(), "unterminated string").help(format!(
-                        "close it with {quote}, or, when it is of several lines, mend line {line}: {}",
-                        err.reason
-                    ))
-                })?;
+                if self.run('"') >= 3 {
+                    let kind = self.long_text()?;
+                    out.push(tok(start, kind));
+                    continue;
+                }
+                let kind = self.text(quote)?;
                 out.push(tok(start, kind));
             } else if ch == 'r'
                 && let Some(quote) = self.opens_text(1)
@@ -286,35 +288,32 @@ impl<'a> Lexer<'a> {
         }
         if in_hole && self.see(0).is_none() {
             self.ran_out = true;
-            return Err(not_closed(self.here()));
+            return Err(not_closed(self.here(), "{"));
         }
         out.push(Tok { span: self.here(), kind: TokKind::Eof, written: in_hole.then(|| "}".into()) });
         Ok(out)
     }
 
-    // A text, from the quote that opens it to the one that closes it.
+    // A text, from the quote that opens it to the one that closes it, on its line: a quote that is forgotten is a mistake
+    // of the line that has it, and of no other.
     fn text(&mut self, quote: char) -> Result<TokKind> {
         let start = self.here();
         self.bump();
-        let (mut s, mut lit, mut parts) = (String::new(), String::new(), Vec::new());
+        let mut made = Made::default();
         loop {
-            let Some(ch) = self.see(0).filter(|ch| *ch != '\\' || self.see(1).is_some()) else {
+            let ends = |ch: Option<char>| matches!(ch, None | Some('\n'));
+            let Some(ch) = self.see(0).filter(|ch| *ch != '\n' && (*ch != '\\' || !ends(self.see(1)))) else {
                 self.ran_out = true;
-                return Err(CompileError::new(start, "unterminated string"));
+                return Err(CompileError::new(start, "a text is not closed on its line")
+                    .help(format!("close it with {quote}; one of several lines is between \"\"\"")));
             };
             if ch == quote {
                 break;
             }
             let ch = match ch {
                 '{' => {
-                    let (src, toks) = self.hole()?;
-                    if !lit.is_empty() {
-                        parts.push(StrPart::Lit(std::mem::take(&mut lit)));
-                    }
-                    s.push('{');
-                    s.push_str(&src);
-                    s.push('}');
-                    parts.push(StrPart::Hole { src, toks });
+                    let (src, toks) = self.hole("{")?;
+                    made.hole(src, toks);
                     continue;
                 }
                 '}' => {
@@ -327,15 +326,106 @@ impl<'a> Lexer<'a> {
                 '\\' => self.escape(quote)?,
                 ch => ch,
             };
-            s.push(ch);
-            lit.push(ch);
+            made.add(ch);
             self.bump();
         }
         self.bump();
-        if !lit.is_empty() {
-            parts.push(StrPart::Lit(lit));
+        Ok(made.text(self.line))
+    }
+
+    // A text between `"""`, on one line, or on the lines between the one that opens it and the one that closes it. All of
+    // it is as it is written, a quote, a `\`, and a brace too: a hole of it has two braces, `{{name}}`.
+    fn long_text(&mut self) -> Result<TokKind> {
+        let start = self.here();
+        if self.single {
+            return Err(CompileError::new(start, "a text between \"\"\" is not written in a template")
+                .help("name it in the setup, and show it by its name"));
         }
-        Ok(TokKind::Str { s, parts, end: self.line })
+        self.go(3);
+        let mut made = Made::default();
+        let spaces = self.chars[self.i..].iter().take_while(|ch| matches!(ch, ' ' | '\t')).count();
+        if self.on_line || self.see(spaces) != Some('\n') {
+            if self.long_line(&mut made)?.is_some() {
+                return Ok(made.text(self.line));
+            }
+            self.ran_out = self.see(0).is_none();
+            return Err(CompileError::new(start, "a text between \"\"\" is not closed on its line")
+                .help("close it with \"\"\", or, when it is of several lines, start it on the line after"));
+        }
+        self.go(spaces + 1);
+        let mut lines = Vec::new();
+        // What is before the `"""` that closes it is before each line of it too, and is not of the text.
+        let margin = loop {
+            let before = self.past(|ch| matches!(ch, ' ' | '\t'));
+            if self.run('"') >= 3 {
+                self.go(3);
+                break before;
+            }
+            let (at, mut line) = (self.here(), Made::default());
+            if let Some(at) = self.long_line(&mut line)? {
+                return Err(CompileError::new(
+                    at,
+                    "the \"\"\" that closes a text of several lines is not at the end of one",
+                )
+                .help("write it on a line of its own, under the text"));
+            }
+            if self.see(0).is_none() {
+                self.ran_out = true;
+                return Err(CompileError::new(start, "a text between \"\"\" is not closed")
+                    .help("close it with \"\"\" on a line of its own"));
+            }
+            self.bump();
+            lines.push((at, before, line));
+        };
+        for (n, (at, before, line)) in lines.into_iter().enumerate() {
+            if n > 0 {
+                made.add('\n');
+            }
+            match before.strip_prefix(&margin) {
+                Some(more) => more.chars().for_each(|ch| made.add(ch)),
+                None if line.is_empty() => {}
+                None => {
+                    return Err(CompileError::new(at, "a line starts before the \"\"\" that closes its text").help(
+                        "what is before that \"\"\" is taken away from each line, so each has the same before it",
+                    ));
+                }
+            }
+            made.join(line);
+        }
+        Ok(made.text(self.line))
+    }
+
+    // The rest of a line of a text between `"""`: where the `"""` is that ends it, when one does, which is gone past. Of
+    // more quotes together the last three are the ones that end it, and of more braces the last two open a hole.
+    fn long_line(&mut self, made: &mut Made) -> Result<Option<Span>> {
+        while let Some(ch) = self.see(0).filter(|ch| *ch != '\n') {
+            let many = if matches!(ch, '"' | '{') { self.run(ch) } else { 1 };
+            let own = match ch {
+                '"' if many >= 3 => many - 3,
+                '{' if many >= 2 => many - 2,
+                _ => many,
+            };
+            (0..own).for_each(|_| made.add(ch));
+            self.go(own);
+            if own < many && ch == '"' {
+                let at = self.here();
+                self.go(3);
+                return Ok(Some(at));
+            } else if own < many {
+                let (src, toks) = self.hole("{{")?;
+                made.hole(src, toks);
+            }
+        }
+        Ok(None)
+    }
+
+    // How many of a character are here, one after another.
+    fn run(&self, of: char) -> usize {
+        self.chars[self.i..].iter().take_while(|ch| **ch == of).count()
+    }
+
+    fn go(&mut self, many: usize) {
+        (0..many).for_each(|_| self.bump());
     }
 
     // A pattern, from the `r` before its quotes to the one that closes it, which no `\` is before. All of it is as it is
@@ -401,19 +491,23 @@ impl<'a> Lexer<'a> {
         })
     }
 
-    // A hole of a text, from its `{` to its `}`: what it holds, as written and as tokens. The texts in it are texts as
-    // any other, with holes of their own.
-    fn hole(&mut self) -> Result<(String, Vec<Tok>)> {
+    // A hole of a text, from the `{`, or the `{{`, that opens it to what closes it: what it holds, as written and as
+    // tokens. The texts in it are texts as any other, with holes of their own.
+    fn hole(&mut self, opened: &'static str) -> Result<(String, Vec<Tok>)> {
+        let not_closed = |at| not_closed(at, opened);
         let open = self.here();
         if self.holes == HOLES {
             return Err(CompileError::new(open, format!("a text is in the hole of another {HOLES} deep at most"))
                 .help("name the text inside with let"));
         }
-        self.bump();
+        self.go(opened.len());
         let from = self.i;
+        let around = self.on_line;
+        self.on_line |= opened == "{";
         self.holes += 1;
         let read = self.toks(true);
         self.holes -= 1;
+        self.on_line = around;
         // Past a `}` that was forgotten the quotes turn over: what is code is read as text, and the other way round. So a
         // mistake found on a line after this one is most likely of this hole.
         let toks =
@@ -421,16 +515,74 @@ impl<'a> Lexer<'a> {
         if toks.len() == 1 && self.line > open.line {
             return Err(not_closed(open));
         } else if toks.len() == 1 {
-            return Err(CompileError::new(open, "an empty hole").help("say what it shows, or write \\{\\} for braces"));
+            let braces = if opened == "{" { ", or write \\{\\} for braces" } else { "" };
+            return Err(CompileError::new(open, "an empty hole").help(format!("say what it shows{braces}")));
+        } else if self.run('}') < opened.len() {
+            return Err(not_closed(open));
         }
         let src = self.chars[from..self.i].iter().collect();
-        self.bump();
+        self.go(opened.len());
         Ok((src, toks))
     }
 }
 
-fn not_closed(hole: Span) -> CompileError {
-    CompileError::new(hole, "a { in a text is not closed").help("close it with }, or write \\{ for a brace")
+fn not_closed(hole: Span, opened: &str) -> CompileError {
+    let help = if opened == "{" {
+        "close it with }, or write \\{ for a brace"
+    } else {
+        "close it with }}, or show the braces, {{\"\\{\\{\"}}"
+    };
+    CompileError::new(hole, format!("a {opened} in a text is not closed")).help(help)
+}
+
+// What a text is made of, as it is read.
+#[derive(Default)]
+struct Made {
+    s: String,
+    // What comes after the last hole.
+    lit: String,
+    parts: Vec<StrPart>,
+}
+
+impl Made {
+    fn is_empty(&self) -> bool {
+        self.s.is_empty()
+    }
+
+    fn add(&mut self, ch: char) {
+        self.s.push(ch);
+        self.lit.push(ch);
+    }
+
+    fn hole(&mut self, src: String, toks: Vec<Tok>) {
+        self.end_lit();
+        self.s.push('{');
+        self.s.push_str(&src);
+        self.s.push('}');
+        self.parts.push(StrPart::Hole { src, toks });
+    }
+
+    fn join(&mut self, after: Made) {
+        for part in after.parts {
+            match part {
+                StrPart::Lit(text) => text.chars().for_each(|ch| self.add(ch)),
+                StrPart::Hole { src, toks } => self.hole(src, toks),
+            }
+        }
+        after.lit.chars().for_each(|ch| self.add(ch));
+    }
+
+    fn end_lit(&mut self) {
+        if !self.lit.is_empty() {
+            self.parts.push(StrPart::Lit(std::mem::take(&mut self.lit)));
+        }
+    }
+
+    // The text, which ends on this line.
+    fn text(mut self, end: u32) -> TokKind {
+        self.end_lit();
+        TokKind::Str { s: self.s, parts: self.parts, end }
+    }
 }
 
 // A token that is no number.
@@ -647,7 +799,7 @@ mod tests {
             (r#""{Point { x: 1 }}" b"#, "<{Point { x : 1 }}> b"),
             (r#""{t.find(r"[{"]}\"")}""#, "ERR"),
             (r#""{t.find(r"\"}")}" b"#, r#"<{t . find ( r<\"}> )}> b"#),
-            ("\"a\n{b}\" c", "<a\n{b}> c"),
+            ("\"a\n{b}\" c", "ERR"),
             (r#"r"\d{2}" rs r "a""#, r"r<\d{2}> rs r <a>"),
         ] {
             let got = lex(text, &Span::at(1, 1, None)).map_or_else(|_| "ERR".to_owned(), |toks| words(&toks));
@@ -659,6 +811,50 @@ mod tests {
         let markup: Vec<char> = r"{f('\}')} and {".chars().collect();
         assert_eq!(hole_end(&markup, &Span::at(1, 1, None)), Ok(Some(8)));
         assert_eq!(hole_end(&markup[..5], &Span::at(1, 1, None)), Ok(None));
+    }
+
+    #[test]
+    fn a_text_between_three_quotes_is_as_it_is_written() {
+        for (text, read) in [
+            // On one line. The last three quotes together close it, and the last two braces open a hole.
+            (r#""""{"a": "\d", "b": {}}""" c"#, r#"<{"a": "\\d", "b": {}}> c"#),
+            (r#""""say "hi"""" b"#, r#"<say "hi"> b"#),
+            ("\"\"\"\"\"\" b", "<> b"),
+            (r#""""{"n": {{f("a")}}}""" b"#, r#"<{"n": {f ( <a> )}}> b"#),
+            (r#""""{{{n}}}""" b"#, "<{{n}}> b"),
+            (r#""""{{Point { x: 1 }}}""""#, "<{Point { x : 1 }}>"),
+            (r#""{"""a"b"""} c" d"#, r#"<{<a"b>} c> d"#),
+            // On the lines between, without what the last has before it, and without the end of the one before that.
+            ("\"\"\"\n  a\n    b\n\n  c\n  \"\"\" d", "<a\n  b\n\nc> d"),
+            ("\"\"\"  \n{\n  \"n\": {{n}},\n}\n\"\"\".length()", "<{\n  \"n\": {n},\n}> . length ( )"),
+            ("\"\"\"\n   \n \n  \"\"\"", "< \n>"),
+            ("\"\"\"\n\"\"\" a", "<> a"),
+            ("\"\"\"\n\ta\n\t{{f(\n1)}}\n\t\"\"\"", "<a\n{f ( 1 )}>"),
+        ] {
+            let toks = lex(text, &Span::at(1, 1, None)).unwrap_or_else(|err| panic!("{text}: {err:?}"));
+            assert_eq!(words(&toks), read.replace("\\\\", "\\"), "{text}");
+        }
+        // What is in a hole is where it is in the file.
+        let toks = lex("\"\"\"\n  a {{b}}\n  \"\"\" c", &Span::at(1, 1, None)).expect("it reads");
+        let TokKind::Str { parts, end, .. } = &toks[0].kind else { panic!("a text") };
+        let Some(StrPart::Hole { toks: inside, .. }) = parts.last() else { panic!("a hole") };
+        assert_eq!((inside[0].span.line, inside[0].span.col, *end), (2, 7, 3));
+        assert_eq!((toks[1].span.line, toks[1].span.col), (3, 7));
+        for (text, said) in [
+            ("a \"\"\"b", "1:3 a text between \"\"\" is not closed on its line"),
+            ("a \"\"\"b\nc\"\"\"", "1:3 a text between \"\"\" is not closed on its line"),
+            ("a \"\"\"\nb", "1:3 a text between \"\"\" is not closed"),
+            ("a \"\"\"\n  b\"\"\"", "2:4 the \"\"\" that closes a text of several lines is not at the end of one"),
+            ("a \"\"\"\n    b\n c\n  \"\"\"", "3:2 a line starts before the \"\"\" that closes its text"),
+            ("a \"\"\"\n\tb\n  \"\"\"", "2:2 a line starts before the \"\"\" that closes its text"),
+            ("\"\"\"a {{b\"\"\"", "1:6 a {{ in a text is not closed"),
+            ("\"\"\"a {{b}\"\"\"", "1:6 a {{ in a text is not closed"),
+            ("\"\"\"a {{ }}\"\"\"", "1:6 an empty hole"),
+        ] {
+            assert_eq!(mistake(text), said, "{text}");
+        }
+        let view = lex_view("\"\"\"a\"\"\"", &Span::at(1, 1, None)).expect_err("a template");
+        assert_eq!(view.reason, "a text between \"\"\" is not written in a template");
     }
 
     #[test]
@@ -675,8 +871,13 @@ mod tests {
         let too_deep = mistake(&deep(HOLES + 1));
         assert!(too_deep.ends_with("a text is in the hole of another 50 deep at most"), "{too_deep}");
         for (text, said) in [
-            ("x \"abc", "1:3 unterminated string"),
-            ("x \"abc\\", "1:3 unterminated string"),
+            ("x \"abc", "1:3 a text is not closed on its line"),
+            ("x \"abc\\", "1:3 a text is not closed on its line"),
+            ("x \"abc\ny\"", "1:3 a text is not closed on its line"),
+            ("x \"abc\\\ny\"", "1:3 a text is not closed on its line"),
+            ("\"a {b\n}\"", "1:4 a { in a text is not closed"),
+            ("\"a {\"\"\"\nb\n\"\"\"}\"", "1:5 a text between \"\"\" is not closed on its line"),
+            ("\"a {\"\"\"b {{f(\n1)}}\"\"\"}\"", "1:4 a { in a text is not closed"),
             ("\"a}\"", "1:3 a } in a text closes nothing"),
             ("\"a {}\"", "1:4 an empty hole"),
             ("\"a { }\"", "1:4 an empty hole"),

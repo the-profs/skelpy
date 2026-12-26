@@ -376,6 +376,24 @@
 {"file":"flows/command/lists/lists.sky","test":"places","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"20b6262b51aa2d2b397ace78"}
 {"file":"flows/command/lists/lists.sky","test":"places","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"0a17fbfbae12269e15d2e367"}
 {"file":"flows/command/lists/lists.sky","test":"places","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"5b5b25abc85cee10a5d68dc9"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a level is written as an editor writes it","nodes":2,"seed":1,"broken":null,"steps":7,"trace":"302aa31cc9ecacdf106a5af6"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a level is written as an editor writes it","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"fecb70b5db05c0800786681d"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a level is written as an editor writes it","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"fecb70b5db05c0800786681d"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a level is written as an editor writes it","nodes":3,"seed":1,"broken":null,"steps":11,"trace":"aa205ce73897669d8b036341"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a level is written as an editor writes it","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"646b22bf063877aa76e5c8c7"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a level is written as an editor writes it","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"1fd72f84b3afd78109ff6762"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a page has its holes, and its lines as they are","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"048c6f4b24e1861f9e410663"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a page has its holes, and its lines as they are","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"fa01477b4e358f495f3cb3b0"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a page has its holes, and its lines as they are","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"fa01477b4e358f495f3cb3b0"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a page has its holes, and its lines as they are","nodes":3,"seed":1,"broken":null,"steps":9,"trace":"4cf9e43260ff58f9677506e9"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a page has its holes, and its lines as they are","nodes":3,"seed":2,"broken":null,"steps":9,"trace":"db1b0dd74e3df16a433e3944"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"a page has its holes, and its lines as they are","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"9515bb2a6b0f439985cdb929"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"the \"last\" quotes and braces","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"c8c0dc77c3c5be5e2fa46a8c"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"the \"last\" quotes and braces","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"4bacfef9af4b7b9618eb8d61"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"the \"last\" quotes and braces","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"4bacfef9af4b7b9618eb8d61"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"the \"last\" quotes and braces","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"64b4b73929c68678cee2e708"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"the \"last\" quotes and braces","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"ffb32f4de1a9b02ecf5c271c"}
+{"file":"flows/command/long-texts/manual/app.sky","test":"the \"last\" quotes and braces","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"56808a24a3095240bd1f6bc5"}
 {"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"09e38109dc3833db3e24f423"}
 {"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"9ec2da9c20e7240a82ce14e1"}
 {"file":"flows/command/mcp-work/shop/app.sky","test":"one is bought","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"aa3fec6c2eb257d43d96b7b2"}

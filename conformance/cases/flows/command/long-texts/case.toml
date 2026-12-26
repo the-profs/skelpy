@@ -1,0 +1,43 @@
+about = "Texts between \"\"\": a level of a game as JSON, a page with holes, and the last quotes and braces of many, in a module and in the setup of a view; and what is said of one that is not closed, that is closed at the end of a line, whose line starts before the one that closes it, or whose hole is left open"
+
+[[step]]
+run = ["test", "manual/app.sky"]
+stdout = "manual/app.sky: ok\n3 tests in 1 program\n"
+
+[[step]]
+run = ["check", "manual/app.sky"]
+stdout = "manual/app.sky: ok (1 screen, 0 effects)\n"
+
+[[step]]
+run = ["check", "open.sky"]
+exit = 1
+stderr = "error: a text between \"\"\" is not closed on its line\n --> open.sky:1:24\n  |\n1 | pure level() -> Text { \"\"\"{\"name\": \"Deep\" }\n  |                        ^\n  = help: close it with \"\"\", or, when it is of several lines, start it on the line after\n  = see: skelpy explain text\n"
+
+[[step]]
+run = ["check", "last.sky"]
+exit = 1
+stderr = "error: the \"\"\" that closes a text of several lines is not at the end of one\n --> last.sky:3:19\n  |\n3 |   {\"name\": \"Deep\"}\"\"\"\n  |                   ^\n  = help: write it on a line of its own, under the text\n  = see: skelpy explain text\n"
+
+[[step]]
+run = ["check", "margin.sky"]
+exit = 1
+stderr = "error: a line starts before the \"\"\" that closes its text\n --> margin.sky:4:3\n  |\n4 |   \"name\": \"Deep\"\n  |   ^\n  = help: what is before that \"\"\" is taken away from each line, so each has the same before it\n  = see: skelpy explain text\n"
+
+[[step]]
+run = ["check", "hole.sky"]
+exit = 1
+stderr = "error: a {{open}} in a text is not closed\n --> hole.sky:1:47\n  |\n1 | pure level(name: Text) -> Text { \"\"\"{\"name\": \"{{open}}name}\"}\"\"\" }\n  |                                               ^\n  = help: close it with }}, or show the braces, {{open}}\"\\{\\{\"}}\n  = see: skelpy explain text\n"
+
+[[step]]
+run = ["check", "quotes.sky"]
+exit = 1
+stderr = "error: expected an expression, found '\n --> quotes.sky:1:24\n  |\n1 | pure level() -> Text { '''{\"name\": \"Deep\"}''' }\n  |                        ^\n  = help: a text is between double quotes, \"tea\", or, with quotes in it or of several lines, between \"\"\"\n  = see: skelpy explain syntax\n"
+
+[[step]]
+run = ["move", "manual", "shout", "voices"]
+files = { "manual/Home.skyview" = "<skelpy setup screen home>\n  import app { title }\n  import voices { shout }\n  allow anyone\n  derived said = title(\"\"\"\n    {\n      \"name\": \"Deep\", \"size\": [8, 5],\n      \"tiles\": [\"Wall\", \"{{open}}shout(\"water\")}}\"]\n    }\n    \"\"\")\n</skelpy>\n\n<template>\n  <h1>{said}</h1>\n</template>\n", "manual/voices.sky" = "export pure shout(word: Text) -> Text { word.upper() }\n" }
+stdout = "shout moved to voices.sky\nHome.skyview: names them in voices.sky\n"
+
+[[step]]
+run = ["test", "manual/app.sky"]
+stdout = "manual/app.sky: ok\n3 tests in 1 program\n"

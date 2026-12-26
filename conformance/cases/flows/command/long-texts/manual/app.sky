@@ -1,0 +1,60 @@
+// Texts between """: a level of a game as JSON, a page of a manual, and what is asked of a model.
+
+record Cave { name: Text, size: (Int, Int), tiles: List[Text] }
+
+export pure title(text: Text) -> Text {
+  match Json.read[Cave](text) {
+    ok(cave) -> "{cave.name}, of {cave.tiles.length()} tiles"
+    err(why) -> why
+  }
+}
+
+export pure shout(word: Text) -> Text { word.upper() }
+
+pure page(tool: Text, uses: List[Text]) -> Text {
+  let list = uses.map(|use_| "- {use_}").join("\n")
+  """
+  # {{tool}}
+
+  Write {{tool.lower()}} between "quotes", as in C:\tools\{name}.
+  {{list}}
+
+    {{{uses.length()}}} uses, {{if uses.length() > 1 { "more than one" } else { """not "many" """ }}}
+  """
+}
+
+test "a level is written as an editor writes it" {
+  let cave = """
+    {
+      "name": "Deep",
+      "size": [8, 5],
+      "tiles": ["Wall", "Water"]
+    }
+    """
+  expect title(cave) == "Deep, of 2 tiles"
+  expect cave.lines().length() == 5 and cave.starts_with("\{\n  \"name\"")
+  expect title("""{"name": "Low", "size": [1, 1], "tiles": []}""") == "Low, of 0 tiles"
+  expect title("""{"name": "Low"}""") == "the JSON has no size, which Cave asks for"
+}
+
+test "a page has its holes, and its lines as they are" {
+  let written = page("Saw", ["wood", "bone"])
+  expect written.lines() == [
+    "# Saw", "", "Write saw between \"quotes\", as in C:\\tools\\\{name\}.", "- wood", "- bone", "",
+    "  \{2\} uses, more than one",
+  ]
+  expect page("Saw", []).ends_with("not \"many\" ")
+}
+
+test """the "last" quotes and braces""" {
+  let n = 7
+  expect """say "hi"""" == "say \"hi\"" and """"""  == ""
+  expect """{{{n}}}""" == "\{7\}" and """{"n": {{n}}}""" == "\{\"n\": 7\}"
+  expect """{{"\{\{"}}""" == "\{\{" and """\d+\n""" == "\\d+\\n"
+  let nothing = """
+    """
+  let one = """
+
+    """
+  expect nothing == "" and one == ""
+}

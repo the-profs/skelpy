@@ -17,7 +17,7 @@ use skelpy_core::package::manifest::FRONT;
 use skelpy_core::package::read::{manifest_in, read_all_units, read_units, resolve_program};
 use skelpy_core::package::{Failure, Overlay, Tree};
 use skelpy_core::syntax::ast::{Alias, Interface, Item, ItemKind};
-use skelpy_core::syntax::lexer::{StrPart, Tok, TokKind, lex, lex_view};
+use skelpy_core::syntax::lexer::{StrPart, Tok, TokKind, lex};
 use skelpy_core::syntax::parser::{item_kind, parse};
 use skelpy_core::syntax::view::{parse_view, view_code};
 use skelpy_core::text::own_name;
@@ -114,8 +114,8 @@ fn tokens(text: &str, file: &str) -> Out<Vec<Tok>> {
     let mut out = Vec::new();
     if is_view(file) {
         let name: Arc<str> = file.into();
-        for (src, at) in view_code(text, &name).map_err(|err| MoveError::Said(shown(&err, file)))? {
-            walk(lex_view(&src, &at), &mut out)?;
+        for words in view_code(text, &name).map_err(|err| MoveError::Said(shown(&err, file)))? {
+            walk(Ok(words), &mut out)?;
         }
     } else {
         walk(lex(text, &Span::at(1, 1, None)), &mut out)?;

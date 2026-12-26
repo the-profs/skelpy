@@ -292,7 +292,7 @@ import-name ::= name (space "as" space name)?
 widget ::= "import" space "widget" space capital-name space "from" space? script-path (space? "{" (space? widget-part (space? "," space? widget-part | space widget-part)* (space? ",")?)? space? "}")?
 capital-name ::= [A-Z] [0-9A-Z_a-z]*
 script-path ::= "\"" (text-char | escape)* ".js\""
-text-char ::= [^"\\{}]
+text-char ::= [^\n"\\{}]
 escape ::= "\\" (["\\nrt{}] | by-number)
 by-number ::= "u{" hex hex? hex? hex? hex? hex? "}"
 hex ::= [0-9A-Fa-f]
@@ -664,7 +664,7 @@ fraction ::= digits "." digits exponent? | digits exponent
 exponent ::= [Ee] [+\-]? digits
 # atom(text, record(text))
 atom-text-record ::= text | literal-text-record | record-text | name | "history" | "presence" | call-text | bracketed-text
-text ::= "\"" (text-char | escape | hole)* "\"" | pattern
+text ::= "\"" (text-char | escape | hole)* "\"" | long-text | pattern
 hole ::= "{" inline-space? full-text-inline inline-space? "}"
 inline-space ::= [\t-\n\r ]+
 # full(text), inline
@@ -1152,6 +1152,10 @@ line-name-64 ::= ([0-9A-Z_a-km-z] line-name-1 | [l] line-name-47)?
 line-text-line-name-for-line-on-line-inline ::= range-text-record-match-expression-inline | if-line-text-on-line-inline | (line-name inline-space? "=" inline-space? full-text-inline | "let" inline-space let-name-inline inline-space? "=" inline-space? full-text-inline | "let" (inline-space "none" | inline-space "some" | inline-space ("some" | "ok" | "err") line-space? "(" inline-space? shape-text-name-inline inline-space? ")" | inline-space (name inline-space? "." (inline-space? name inline-space? ".")* inline-space? capital-name line-space? "(" inline-space? shape-text-name-inline (inline-space? "," inline-space? shape-text-name-inline)* (inline-space? ",")? inline-space? ")" | capital-name line-space? "(" inline-space? shape-text-name-inline (inline-space? "," inline-space? shape-text-name-inline)* (inline-space? ",")? inline-space? ")") | inline-space? "(" inline-space? shape-text-name-inline inline-space? "," inline-space? shape-text-name-inline (inline-space? "," inline-space? shape-text-name-inline)* (inline-space? ",")? inline-space? ")" | inline-space record-name-inline inline-space? "{" (inline-space? shape-field-text-inline (inline-space? "," inline-space? shape-field-text-inline)* (inline-space? ",")?)? inline-space? "}") inline-space? "=" inline-space? full-text-inline inline-space "else" inline-space? maybe-block-text-inline | "var" inline-space name (inline-space? ":" inline-space? type-inline)? inline-space? "=" inline-space? full-text-inline | "return" line-space full-text-inline | "while" (inline-space? function-text-nothing-inline | inline-space range-text-nothing-unary-inline) inline-space? maybe-block-text-inline | "break" | "continue" | for-line-text-inline) (line-space on-line-text-inline)?
 # range(text, record(text), unary(text, record(text))), inline
 range-text-record-unary-inline ::= or-text-record-unary-inline (line-space? ".." inline-space? or-text-record-unary-inline)?
+long-text ::= "\"\"\"" long-line "\""* "\"\"\"" | "\"\"\"" [\t ]* "\n" (long-line "\n")* [\t ]* "\"\"\""
+long-line ::= (long-marks ([^\n"{] | long-hole))* long-marks
+long-marks ::= "\""? "\""? ("{" "\"" "\""?)* "{"?
+long-hole ::= "{{" inline-space? full-text-inline inline-space? "}}"
 pattern ::= "r\"" ([^\n\r"\\] | "\\" [^\n\r])* "\""
 # literal(text, record(text))
 literal-text-record ::= "true" | "false" | "anyone" | "none" | "some" space? "(" space? expr-text-record space? ")"
@@ -1371,7 +1375,9 @@ line-start-text ::= text | bracketed-text
 # line(text, line_name, for_line(text), on_line(text))
 line-text-line-name-for-line-on-line ::= range-text-record-match-expression | if-line-text-on-line | (line-name space? "=" space? full-text | "let" space let-name space? "=" space? full-text | "let" (space "none" | space "some" | space ("some" | "ok" | "err") line-space? "(" space? shape-text-name space? ")" | space (name space? "." (space? name space? ".")* space? capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")") | space? "(" space? shape-text-name space? "," space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | space record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}") space? "=" space? full-text space "else" space? maybe-block-text | "var" space name (space? ":" space? type)? space? "=" space? full-text | "return" line-space full-text | "while" (space? function-text-nothing | space range-text-nothing-unary) space? maybe-block-text | "break" | "continue" | for-line-text) (line-space on-line-text)?
 value ::= full-text
-plain ::= "\"" (text-char | escape)* "\""
+plain ::= "\"" (text-char | escape)* "\"" | long-plain
+long-plain ::= "\"\"\"" long-plain-line "\""* "\"\"\"" | "\"\"\"" [\t ]* "\n" (long-plain-line "\n")* [\t ]* "\"\"\""
+long-plain-line ::= (long-marks [^\n"{])* long-marks
 # template(slot)
 template-slot ::= "<template" markup-space? ">" view-space? element-slot-attributes view-space? "</template" markup-space? ">"
 # element(slot, attributes)
@@ -2294,7 +2300,7 @@ number-view-text-nothing-inline ::= int (line-space currency (inline-space? "." 
 after-int-view-text-nothing-inline ::= "." inline-space? name | "." inline-space? after-int-word line-space? arguments-view-text-inline (line-space? "for" inline-space name)?
 # atom(view_text, NOTHING), inline
 atom-view-text-nothing-inline ::= view-text | literal-view-text-nothing-inline | name | "history" | "presence" | call-view-text-inline | bracketed-view-text-inline
-view-text ::= "'" ([^'\\{}] | escape | "\\'" | text-hole)* "'" | "\"" (text-char | escape | text-hole)* "\"" | "r'" ([^\n\r'\\] | "\\" [^\n\r])* "'" | pattern
+view-text ::= "'" ([^\n'\\{}] | escape | "\\'" | text-hole)* "'" | "\"" (text-char | escape | text-hole)* "\"" | "r'" ([^\n\r'\\] | "\\" [^\n\r])* "'" | pattern
 # literal(view_text, NOTHING), inline
 literal-view-text-nothing-inline ::= "true" | "false" | "anyone" | "none" | "some" inline-space? "(" inline-space? expr-view-text-nothing-inline inline-space? ")"
 # call(view_text), inline

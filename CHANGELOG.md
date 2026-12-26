@@ -7,6 +7,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 ### Added
 
 - `Json.read[Cave](text)` reads a text of JSON as a kind the program names, and says what is wrong with one that is not of it, and where; `Json.write(cave)` writes a value; and `Json` is JSON of any form, an enum that a `match` takes apart ([reference](docs/reference.md#json), [design](docs/design/library.md#json), [json](docs/errors.md#json)). A widget gives an event a value of any kind that JSON is read as, a list or a record too, and an answer may be a list of any length, where 1000 items were the most.
+- A text between `"""` is as it is written, a quote, a `\`, and a brace too, on one line or on several, and a hole of it has two braces, `{{name}}` ([reference](docs/reference.md#texts), [design](docs/design/library.md#texts), [text](docs/errors.md#text)): `Json.read[Cave]("""{"name": "Deep"}""")`. A JSON, a statement of SQL, or a page in a program had a `\` before each quote and brace of it, and none of its lines could stand in with the program.
 - Hashes, codes under a key, and checks of signatures ([reference](docs/reference.md#hashes-and-signatures), [design](docs/design/library.md#hashes-and-signatures), [signature](docs/errors.md#signature)): `bytes.sha256()`, `bytes.sha512()`, `bytes.hmac_sha256(key)`, and in an effect `key.verify(message, signature, "ed25519")`, or of ECDSA with P-256 or P-384, of RSA, or of HMAC. A secret checks a code too, `hook.verify(body, code, "hmac_sha256")`. A program could be sure of a message only through a `gate`, so what another system signs its own way, and the token of an identity provider, were out of its reach.
 - `bytes.base64_url()` and `Bytes.of_base64_url(text)`, the base64 of tokens and addresses ([reference](docs/reference.md#bytes)).
 - `Time.of_unix(seconds)` and `time.unix()`, the seconds since 1970 that most systems count ([reference](docs/reference.md#time-and-the-calendar)).
@@ -104,6 +105,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- A text between `"` ends on its line, and one of several lines is written between `"""` ([text](docs/errors.md#text)). A quote that was forgotten was found on another line, at the next quote of the file, and what was said was of that line.
 - A `Time` in JSON is its text, `"2026-12-25T09:30:00.000Z"`, and a `Duration` is as ISO 8601 writes it, `"PT1H30M"`: in what a service is sent, what a widget is given, and what `skelpy person` prints. Both were a number of milliseconds, and are read from no number now; a service that counts seconds is read as an `Int`, and `Time.of_unix(seconds)` is the `Time`. An amount is read as it is written, `{"amount": "12.50", "currency": "EUR"}`, and not from a number of cents.
 - A name in the answer of a service that no field has is passed by; it failed the call, so a service that added one stopped the program. What is wrong with an answer is said in the server's log by its place and the kind that was asked for, and not by what the service said.
 - A `Float` is written out in about a third of the time, and a `Decimal` in half.

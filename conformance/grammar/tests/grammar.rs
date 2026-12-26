@@ -52,6 +52,8 @@ static RULES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ),
         ("header", r" is not a header of HTTP a key is sent in$"),
         ("character", r" is not a character$"),
+        ("on-its-line", r#"^a \{ in a text is not closed$|^a text between """ is not closed on its line$"#),
+        ("margin", r#"^a line starts before the """ that closes its text$"#),
         ("pattern", r#"^expected a string$|, found r".*"$"#),
         ("link", r" is an address of the web, mailto:, or a path, and not |^an animation does not set an address$"),
         ("setup-end", r"<skelpy setup>|</skelpy>"),
