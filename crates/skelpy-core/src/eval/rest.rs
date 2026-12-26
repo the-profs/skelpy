@@ -537,8 +537,7 @@ impl Machine {
             Op::Message { dst, name, first, n } => {
                 let args = self.take_all(at, first, n);
                 // Its `allow` is run by another machine, of the same steps.
-                run.hooks.spent(self.given - self.left);
-                self.given = self.left;
+                self.spend(run.hooks);
                 let made = run.hooks.message(&code.strs[name as usize], args, run.names)?;
                 self.left = self.left.min(run.hooks.steps());
                 self.given = self.left;

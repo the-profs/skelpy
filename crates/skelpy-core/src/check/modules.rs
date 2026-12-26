@@ -77,7 +77,8 @@ pub const fn works_unnamed(kind: &ItemKind) -> bool {
     )
 }
 
-const STORED_FREE: &[&str] = &["test", "migrate", "every", "use", "import", "invariant", "sheet", "texts", "tenant"];
+const STORED_FREE: &[&str] =
+    &["test", "bench", "migrate", "every", "use", "import", "invariant", "sheet", "texts", "tenant"];
 
 // The declarations whose kind is the word that starts them.
 const EXPORT_WORDS: &[&str] =
@@ -1285,14 +1286,15 @@ impl Resolver<'_> {
                 e.name = canonical(&module, &e.name);
             }
             ItemKind::Test(test) => {
-                if let Some(all) = &mut test.all {
-                    for one in &mut all.values {
+                if let Some(with) = &mut test.with {
+                    for one in &mut with.values {
+                        one.shape.iter_mut().for_each(|shape| self.shape(shape));
                         match &mut one.of {
                             ast::Among::Kind(kind) => self.ty(kind),
                             ast::Among::List(list) => self.expr(list),
                         }
                     }
-                    all.where_.iter_mut().for_each(|where_| self.expr(where_));
+                    with.where_.iter_mut().for_each(|where_| self.expr(where_));
                 }
                 self.stmts(&mut test.body);
             }

@@ -89,6 +89,7 @@ const ITEM_WORDS: &[&str] = &[
     "component",
     "use",
     "test",
+    "bench",
     "export",
     "import",
     "interface",
@@ -701,6 +702,16 @@ fn lets(whole: &str, parts: Vec<PartName>) -> Vec<Stmt> {
     parts.into_iter().map(line).collect()
 }
 
+// An expression that reads the names some lines give.
+fn knowing(named: &[Stmt], expr: Expr) -> Result<Expr> {
+    if named.is_empty() {
+        return Ok(expr);
+    }
+    let span = expr.span.clone();
+    let value = stmt(span.clone(), StmtKind::Result(expr));
+    holding(span, ExprKind::Block(named.iter().cloned().chain([value]).collect()))
+}
+
 // A field of a value, as the parser reads it: the checker finds the record it is of.
 fn field(of: Expr, name: String, at: Span) -> ExprKind {
     ExprKind::Field { a: Box::new(of), name, at: Some(at), rec: None, blank: None, base: Base::There }
@@ -799,7 +810,13 @@ pub fn item_kind(item: &ItemKind) -> &'static str {
         ItemKind::Screen(_) => "screen",
         ItemKind::Flow(ast::Flow { .. }) => "flow",
         ItemKind::Enum(ast::Enum { .. }) => "enum",
-        ItemKind::Test(ast::Test { .. }) => "test",
+        ItemKind::Test(test) => {
+            if test.bench {
+                "bench"
+            } else {
+                "test"
+            }
+        }
         ItemKind::Component(ast::Component { .. }) => "component",
         ItemKind::OldScreen(_) => "old-screen",
         ItemKind::OldComponent { .. } => "old-component",
@@ -852,6 +869,7 @@ pub fn stmt_kind(stmt: &StmtKind) -> &'static str {
         StmtKind::Drop(_) => "drop",
         StmtKind::At { .. } => "at",
         StmtKind::AtOnce { .. } => "atOnce",
+        StmtKind::Measure { .. } => "measure",
         StmtKind::GateCall { .. } => "gateCall",
         StmtKind::Result(_) => "result",
         StmtKind::QueueFull { .. } => "queueFull",
@@ -1306,7 +1324,7 @@ impl Parser {
                 "gate" => return self.gate_item(),
                 "component" => return self.component(),
                 "use" => return self.use_item(),
-                "test" => return self.test(),
+                "test" | "bench" => return self.test(),
                 _ => {}
             }
         }
@@ -2300,57 +2318,98 @@ impl Parser {
         err
     }
 
+    // A test, or a bench, which is written as one.
     fn test(&mut self) -> Result<Item> {
-        let span = self.eat_kw("test")?;
+        let bench = self.is_id("bench");
+        let span = self.eat_kw(if bench { "bench" } else { "test" })?;
         let name = self.eat_str()?;
-        let all = if self.is_kw("for") || self.is_sym("(") { Some(self.for_all()?) } else { None };
-        self.lines_of = "a test";
-        let body = self.stmts()?;
-        Ok(item(span, ItemKind::Test(ast::Test { name, all, body })))
+        let (with, mut body) = if self.is_kw("for") || self.is_sym("(") {
+            let (with, named) = self.tried_with(bench)?;
+            (Some(with), named)
+        } else {
+            (None, Vec::new())
+        };
+        self.lines_of = if bench { "a bench" } else { "a test" };
+        body.extend(self.stmts()?);
+        Ok(item(span, ItemKind::Test(ast::Test { bench, name, with, body })))
     }
 
-    // What a test is tried with: `for all (seats in 1..20, price: Money[eur]) where price > 0 eur`.
-    fn for_all(&mut self) -> Result<ast::ForAll> {
-        const WRITTEN: &str = "for all (seats: Int, price: Money[eur]) { ... }";
+    // Whether the lines read now are those of a test, or of a bench.
+    fn in_test(&self) -> bool {
+        matches!(self.lines_of, "a test" | "a bench")
+    }
+
+    // What a test is tried with: `for all (seats in 1..20, price: Money[eur]) where price > 0 eur`, or `for each (seats
+    // in [1, 20])`; and the lines that name what its values hold, `(roman, value) in [("IV", 4)]`.
+    fn tried_with(&mut self, bench: bool) -> Result<(ast::TriedWith, Vec<Stmt>)> {
+        const ALL: &str = "for all (seats: Int, price: Money[eur]) { ... }";
+        const EACH: &str = "for each (seats in [1, 20]) { ... }";
         let here = self.peek().span.clone();
-        if !self.is_kw("for") || !matches!(&self.peek_at(1).kind, TokKind::Id(word) if word == "all") {
-            return fail_help(&here, "a test of more values than one says for all, and names them", WRITTEN);
-        }
+        let word = if self.is_kw("for") { self.word_at(1) } else { None };
+        let each = match word {
+            Some("each") => true,
+            Some("all") if !bench => false,
+            Some("all") => return fail_help(&here, "a bench is measured with each of the values it names", EACH),
+            _ if bench => {
+                return fail_help(&here, "a bench of more values than one says for each, and names them", EACH);
+            }
+            _ => {
+                let said = "a test of more values than one says for all, or for each, and names them";
+                return fail_help(&here, said, ALL);
+            }
+        };
+        let written = if each { EACH } else { ALL };
         self.i += 2;
         if !self.is_sym("(") || self.sym_at(1, ")") {
             let found = Parser::desc(self.peek_at(isize::from(self.is_sym("("))));
-            let said = format!("expected the values a test is for in parentheses, found {found}");
-            return fail_help(&self.peek().span, said, WRITTEN);
+            let said = format!("expected the values it is for in parentheses, found {found}");
+            return fail_help(&self.peek().span, said, written);
         }
+        // The names of what a value holds, made again from it wherever they are read.
+        let mut named: Vec<Stmt> = Vec::new();
         let values = self.bracketed(|p| {
             p.eat_sym("(")?;
-            let values = p.listed(")", Parser::tried)?;
+            let values = p.listed(")", |p| p.tried(each, &mut named))?;
             p.eat_sym(")")?;
             Ok(values)
         })?;
         let where_ = if self.is_id("where") {
             self.i += 1;
-            Some(self.condition()?)
+            Some(knowing(&named, self.condition()?)?)
         } else {
             None
         };
-        Ok(ast::ForAll { values, where_ })
+        Ok((ast::TriedWith { each, values, where_ }, named))
     }
 
-    fn tried(&mut self) -> Result<ast::Tried> {
+    fn tried(&mut self, each: bool, named: &mut Vec<Stmt>) -> Result<ast::Tried> {
         let span = self.peek().span.clone();
-        let name = self.eat_id()?;
+        let Binder { name, shape, parts } = self.binder()?;
         let of = if self.is_kw("in") {
             self.eat_kw("in")?;
-            ast::Among::List(self.expr()?)
+            let mut list = self.expr()?;
+            if let ExprKind::Range { from, to } = &mut list.kind {
+                for end in [from, to] {
+                    **end = knowing(named, std::mem::replace(end, plain(span.clone(), ExprKind::None)))?;
+                }
+                ast::Among::List(list)
+            } else {
+                ast::Among::List(knowing(named, list)?)
+            }
+        } else if self.is_sym(":") && each {
+            let said = format!("for each goes through a list, and {name} names a kind");
+            return fail_help(&span, said, format!("{name} in [...], or for all ({name}: ...), which chooses some"));
         } else if self.is_sym(":") {
             self.eat_sym(":")?;
             ast::Among::Kind(self.ty()?)
         } else {
             let said = format!("expected what {name} is one of, found {}", Parser::desc(self.peek()));
-            return fail_help(&self.peek().span, said, format!("its kind, {name}: Int, or a list, {name} in 1..20"));
+            let list = format!("a list, {name} in [1, 20]");
+            let written = if each { list } else { format!("its kind, {name}: Int, or a list, {name} in 1..20") };
+            return fail_help(&self.peek().span, said, written);
         };
-        Ok(ast::Tried { name, span, of })
+        named.extend(lets(&name, parts));
+        Ok(ast::Tried { name, shape, span, of })
     }
 
     fn every(&mut self) -> Result<Item> {
@@ -2793,6 +2852,7 @@ impl Parser {
                 "replica",
                 "every",
                 "test",
+                "bench",
                 "migrate",
                 "screen",
                 "component",
@@ -2973,7 +3033,7 @@ impl Parser {
             return self.guard(span, shape, expr, is_value).map(Some);
         }
         if !is_value
-            && self.lines_of == "a test"
+            && self.in_test()
             && let Some(part) = shape.asks()
         {
             return fail_help(&part.span, may_not_be(part), let_in_test(&shape, &expr));
@@ -2994,7 +3054,7 @@ impl Parser {
             let help = format!("let {} = {}", show_shape(&shape), show_expr(&of));
             return fail_help(&otherwise, said, help);
         }
-        if !is_value && self.lines_of == "a test" {
+        if !is_value && self.in_test() {
             return fail_help(
                 &otherwise,
                 "a test goes through all of its lines, and an else of a let leaves them",
@@ -3276,7 +3336,7 @@ impl Parser {
                 let span = self.eat_kw("forget")?;
                 return Ok(stmt(span, StmtKind::Forget(self.expr()?)));
             }
-            Some("return") if self.lines_of != "a test" => return self.return_line(),
+            Some("return") if !self.in_test() => return self.return_line(),
             // What the lines of a pure do, and those of an effect or of a test do not.
             Some(word @ ("var" | "while" | "return" | "break" | "continue")) => {
                 let help = match word {
@@ -3388,6 +3448,10 @@ impl Parser {
         if id.as_deref() == Some("at") && self.is_id_at(1, "once") && self.sym_at(2, "{") {
             self.i += 2;
             return Ok(stmt(t.span, StmtKind::AtOnce { body: self.stmts()? }));
+        }
+        if id.as_deref() == Some("measure") && self.sym_at(1, "{") {
+            self.i += 1;
+            return Ok(stmt(t.span, StmtKind::Measure { body: self.stmts()? }));
         }
         if id.as_deref() == Some("queue") && self.a_queue_is_full() {
             self.i += 1;
@@ -4037,7 +4101,7 @@ impl Parser {
 
     // What stands between two brackets, one or more with a comma between two, up to `close`, which is not read. A comma
     // may stand after the last, so that each can have a line of its own.
-    fn listed<T>(&mut self, close: &str, one: impl Fn(&mut Parser) -> Result<T>) -> Result<Vec<T>> {
+    fn listed<T>(&mut self, close: &str, mut one: impl FnMut(&mut Parser) -> Result<T>) -> Result<Vec<T>> {
         let first = one(self)?;
         self.listed_after(vec![first], close, one)
     }
@@ -4047,7 +4111,7 @@ impl Parser {
         &mut self,
         mut all: Vec<T>,
         close: &str,
-        one: impl Fn(&mut Parser) -> Result<T>,
+        mut one: impl FnMut(&mut Parser) -> Result<T>,
     ) -> Result<Vec<T>> {
         while self.is_sym(",") {
             self.eat_sym(",")?;

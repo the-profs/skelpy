@@ -92,13 +92,16 @@ pub(crate) struct Testing {
     /// The time the calls of `at once` that are made began at: the clock moves a second with the first of them, and not
     /// with the others, which are made at the same moment.
     pub(crate) at_once: Option<i64>,
+    /// Whether its lines are measured, and nothing is held between them that a server does not hold.
+    pub(crate) measured: bool,
 }
 
 impl Testing {
     /// What a server that started again keeps of it, which is what the test knows and not what the server held.
     pub(crate) fn again(&self) -> Testing {
-        let Testing { called, posed, line, kept: _, at_once } = self;
-        Testing { called: called.clone(), posed: posed.clone(), line: *line, kept: Vec::new(), at_once: *at_once }
+        let Testing { called, posed, line, kept: _, at_once, measured } = self;
+        let (called, posed) = (called.clone(), posed.clone());
+        Testing { called, posed, line: *line, kept: Vec::new(), at_once: *at_once, measured: *measured }
     }
 }
 
@@ -151,17 +154,17 @@ impl Tests {
     }
 
     /// Each test run: those that did not hold, in their order. One for all the values of its kinds is run with those of
-    /// the first seeds, so it finds the same each time.
+    /// the first seeds, so it finds the same each time, and one for each of some with every one of them.
     #[must_use]
     pub fn run(&self, ids: Ids) -> Vec<Failed> {
         let tests = &self.c.tests;
         let once = |at: usize| -> Option<Stopped> {
-            let frame = tests[at].all.is_none().then(|| vec![Value::None; tests[at].slots])?;
+            let frame = tests[at].with.is_none().then(|| vec![Value::None; tests[at].slots])?;
             self.world(ids).run_test(at, frame).err()
         };
         let many = |at: usize| -> Option<Stopped> {
-            tests[at].all.as_ref()?;
-            let (_, (stopped, _)) = first_of(VALUES as usize, |nth| {
+            let runs = tests[at].with.as_ref()?.runs(self, VALUES as usize);
+            let (_, (stopped, _)) = first_of(runs, |nth| {
                 let seed = 1 + u32::try_from(nth).unwrap_or(u32::MAX - 1);
                 let run = |frame| Some((self.world(Ids::Seeded(seed)).run_test(at, frame).err()?, Vec::new()));
                 self.with_values(at, seed, run)
@@ -254,6 +257,9 @@ impl World {
     /// # Errors
     /// The first that does not, with what it reads.
     pub(crate) fn holds_after(&mut self, line: &St) -> Result<(), Thrown> {
+        if self.test.measured {
+            return Ok(());
+        }
         self.holds().map_err(|broken| broken.after(&format!("line {}", line.span.line)))
     }
 

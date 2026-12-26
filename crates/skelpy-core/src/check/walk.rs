@@ -5,8 +5,8 @@ use super::each::{Asked, asked, written};
 use crate::errors::Span;
 use crate::syntax::ast;
 use crate::syntax::ast::{
-    Action, After, Else, Expr, ExprKind, ForAll, Item, ItemKind, Part, Pattern, Reply, Shape, Step, Stmt, StmtKind, Ui,
-    UiKind, Wait,
+    Action, After, Else, Expr, ExprKind, Item, ItemKind, Part, Pattern, Reply, Shape, Step, Stmt, StmtKind, TriedWith,
+    Ui, UiKind, Wait,
 };
 use std::collections::BTreeSet;
 
@@ -686,7 +686,7 @@ pub fn each_ui_mut(ui: &mut [Ui], visit: &mut impl FnMut(&mut Ui)) {
 }
 
 /// The blocks a statement holds: the two branches of an `if`, and the body of a `for`, of a `while`, of `at`, of
-/// `at once`, of a gate's call, and of `queue ... full`.
+/// `at once`, of `measure`, of a gate's call, and of `queue ... full`.
 #[must_use]
 pub fn inner_blocks(stmt: &Stmt) -> Vec<&Vec<Stmt>> {
     match &stmt.kind {
@@ -696,6 +696,7 @@ pub fn inner_blocks(stmt: &Stmt) -> Vec<&Vec<Stmt>> {
         | StmtKind::While { body, .. }
         | StmtKind::At { body, .. }
         | StmtKind::AtOnce { body }
+        | StmtKind::Measure { body }
         | StmtKind::GateCall { body, .. }
         | StmtKind::QueueFull { body, .. } => {
             vec![body]
@@ -713,6 +714,7 @@ pub fn inner_blocks_mut(stmt: &mut Stmt) -> Vec<&mut Vec<Stmt>> {
         | StmtKind::While { body, .. }
         | StmtKind::At { body, .. }
         | StmtKind::AtOnce { body }
+        | StmtKind::Measure { body }
         | StmtKind::GateCall { body, .. }
         | StmtKind::QueueFull { body, .. } => {
             vec![body]
@@ -818,8 +820,8 @@ pub fn item_exprs<'a>(item: &'a Item, visit: &mut impl FnMut(&'a Expr)) {
             reads.iter().filter_map(|read| read.key.as_ref()).for_each(&mut *visit);
             each_stmt(body, &mut |stmt| stmt_exprs(stmt).into_iter().for_each(&mut *visit));
         }
-        ItemKind::Test(ast::Test { all, body, .. }) => {
-            all.iter().flat_map(ForAll::exprs).for_each(&mut *visit);
+        ItemKind::Test(ast::Test { with, body, .. }) => {
+            with.iter().flat_map(TriedWith::exprs).for_each(&mut *visit);
             each_stmt(body, &mut |stmt| stmt_exprs(stmt).into_iter().for_each(&mut *visit));
         }
         ItemKind::Component(ast::Component { own: body, .. }) => {
@@ -878,8 +880,8 @@ pub fn item_exprs_mut(item: &mut Item, visit: &mut impl FnMut(&mut Expr)) {
             reads.iter_mut().filter_map(|read| read.key.as_mut()).for_each(&mut *visit);
             each_stmt_mut(body, &mut |stmt| stmt_exprs_mut(stmt).into_iter().for_each(&mut *visit));
         }
-        ItemKind::Test(ast::Test { all, body, .. }) => {
-            all.iter_mut().flat_map(ForAll::exprs_mut).for_each(&mut *visit);
+        ItemKind::Test(ast::Test { with, body, .. }) => {
+            with.iter_mut().flat_map(TriedWith::exprs_mut).for_each(&mut *visit);
             each_stmt_mut(body, &mut |stmt| stmt_exprs_mut(stmt).into_iter().for_each(&mut *visit));
         }
         ItemKind::Component(ast::Component { own: body, .. }) => {

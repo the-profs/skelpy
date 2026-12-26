@@ -1,0 +1,11 @@
+test "a kind" for each (count: Int) {
+  expect count == 1
+}
+
+test "neither" (count in [1]) {
+  expect count > 0
+}
+
+test "what may not be there" for each (some(count) in [some(1)]) {
+  expect count > 0
+}

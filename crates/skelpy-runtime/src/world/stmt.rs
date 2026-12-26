@@ -224,6 +224,11 @@ impl World {
                 let value = value.as_ref().map(|value| self.eval(value, frame, mode, caller)).transpose()?;
                 return Err(Thrown::Gave(value.unwrap_or(Value::None)));
             }
+            Sk::Measure(lines) => self.run_stmts(lines, frame, session, caller, mode)?,
+            // The last line of what a bench measures: worked out, and let go.
+            Sk::Result(value) if mode == Mode::Test => {
+                self.eval(value, frame, mode, caller)?;
+            }
             Sk::Result(value) => {
                 let value = self.eval(value, frame, mode, caller)?;
                 self.turn.result = given(value)?;

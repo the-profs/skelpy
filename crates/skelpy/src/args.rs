@@ -2,6 +2,7 @@
 //! `skelpy --help` and `skelpy <command> --help` say it; and the reading of a command's words against it.
 
 use skelpy_core::errors::suggest::nearest;
+use skelpy_core::value::time::parse_duration;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -9,7 +10,8 @@ use std::path::Path;
 #[derive(Debug)]
 pub struct Usage(pub String);
 
-/// The kind of a flag's value: none, a text, an instant, a port, an address, or a whole number from 1.
+/// The kind of a flag's value: none, a text, an instant, a length of time, a port, an address, or a whole
+/// number from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// A flag that takes no value.
@@ -20,6 +22,8 @@ pub enum Kind {
     Instant,
     /// A port, from 0 to 65535.
     Port,
+    /// A length of time, `2s`.
+    Duration,
     /// An address, `https://example.com`.
     Url,
     /// A whole number from 1.
@@ -360,6 +364,40 @@ pub const COMMANDS: &[Command<'static>] = &[
         ],
     },
     Command {
+        name: "bench",
+        program: true,
+        args: "",
+        min: 0,
+        max: 0,
+        help: "measure the benches of a program, or of every program under a folder: how long the lines of each take, and how many steps",
+        flags: &[
+            Flag {
+                name: "--only",
+                kind: Kind::Text,
+                value: Some("<module | words>"),
+                help: "measure the benches of that module alone, and those whose name says these words",
+            },
+            Flag {
+                name: "--time",
+                kind: Kind::Duration,
+                value: Some("<time>"),
+                help: "how long a bench is measured with each of its values; 1s",
+            },
+            Flag {
+                name: "--against",
+                kind: Kind::Text,
+                value: Some("<file>"),
+                help: "say what changed since the measure that --json printed in this file",
+            },
+            Flag {
+                name: "--json",
+                kind: Kind::Switch,
+                value: None,
+                help: "print what the benches came to as JSON, each with its values, times, steps, and bytes logged",
+            },
+        ],
+    },
+    Command {
         name: "build",
         program: true,
         args: "",
@@ -544,6 +582,7 @@ pub fn flag_value(name: &str, kind: Kind, value: &str) -> Result<String, Usage> 
     let quoted = || skelpy_core::value::json::Json::Text(value.to_string()).line();
     let fine = match kind {
         Kind::Instant => instant(value),
+        Kind::Duration => parse_duration(value).is_some_and(|ms| ms > 0),
         Kind::Port => digits(value, 5) && value.parse::<u32>().is_ok_and(|port| port <= 65535),
         Kind::Url => ["http://", "https://"]
             .iter()
@@ -556,6 +595,7 @@ pub fn flag_value(name: &str, kind: Kind, value: &str) -> Result<String, Usage> 
     }
     let what = match kind {
         Kind::Instant => "an instant such as 2026-12-05T10:00:00Z",
+        Kind::Duration => "a length of time such as 2s or 500ms",
         Kind::Port => "a port from 0 to 65535",
         Kind::Url => "an address such as https://example.com",
         _ => "a whole number from 1",

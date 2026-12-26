@@ -37,6 +37,8 @@ pub struct Machine {
     // The steps the hooks gave last, and those left of them.
     pub(super) given: u64,
     pub(super) left: u64,
+    /// The steps it took since it was made.
+    pub taken: u64,
 }
 
 /// The most places of frames, and of calls, a machine keeps between runs: a run that went deeper gives them back.
@@ -128,8 +130,16 @@ impl Machine {
         let mut run = Run { code, hooks, names };
         let ran = step(&mut self.left, u64::from(f.enters))
             .and_then(|()| self.exec(&mut run, At { func, base: 0, walk: 0 }, 0));
-        run.hooks.spent(self.given - self.left);
+        self.spend(run.hooks);
         ran
+    }
+
+    // The hooks are told of the steps taken since they gave some.
+    pub(super) fn spend(&mut self, hooks: &mut dyn Hooks) {
+        let taken = self.given - self.left;
+        self.given = self.left;
+        self.taken += taken;
+        hooks.spent(taken);
     }
 
     /// The value of a condition of the code given its arguments, and, when it holds, the values of the names it binds,

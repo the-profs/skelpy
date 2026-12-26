@@ -8,8 +8,8 @@ use super::types::{Ask, is_kind};
 use super::walk::{children, holds_lines, inner_blocks, inner_uis, stmt_exprs, ui_exprs};
 use crate::errors::{Found, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
-    self, Among, Expr, ExprKind, ForAll, Implement, Item, ItemKind, KindParam, NO_NAME, Param, SELF, Shape, Stmt,
-    StmtKind, Tried, Ui, UiKind,
+    self, Among, Expr, ExprKind, Implement, Item, ItemKind, KindParam, NO_NAME, Param, SELF, Shape, Stmt, StmtKind,
+    Tried, TriedWith, Ui, UiKind,
 };
 use crate::syntax::parser::item_kind;
 use crate::syntax::show::{is_held, written_name};
@@ -160,7 +160,7 @@ fn check_item(names: &Names, item: &Item, found: &mut Found) -> HashSet<String> 
             scope.ui(&screen.ui);
         }
         ItemKind::Test(test) => {
-            test.all.iter().for_each(|all| scope.tried(all));
+            test.with.iter().for_each(|with| scope.tried(with));
             scope.stmts(&test.body);
         }
         ItemKind::Invariant(invariant) => scope.expr(&invariant.expr),
@@ -224,7 +224,7 @@ fn names_of_a_gate(gate: &ast::Gate, span: &Span, found: &mut Found) -> Result<(
 }
 
 fn declare(names: &mut Names, items: &[Item], found: &mut Found) {
-    let mut tests: HashMap<&str, &Span> = HashMap::new();
+    let mut tests: HashMap<(&str, &str), &Span> = HashMap::new();
     // A purpose is read only after `for`, so its name is apart from the names of values.
     let mut purposes: HashMap<&str, &Span> = HashMap::new();
     for item in items {
@@ -253,15 +253,16 @@ fn declare(names: &mut Names, items: &[Item], found: &mut Found) {
             | ItemKind::Retired(_)
             | ItemKind::LogKeep(_) => continue,
             ItemKind::Test(test) => {
-                if let Some(first) = tests.get(test.name.as_str()) {
+                let kind = item_kind(&item.kind);
+                if let Some(first) = tests.get(&(kind, test.name.as_str())) {
                     found.err(
                         &item.span,
-                        format!("a test named \"{}\" is already on line {}", test.name, first.line),
+                        format!("a {kind} named \"{}\" is already on line {}", test.name, first.line),
                         None,
                     );
                     continue;
                 }
-                tests.insert(&test.name, &item.span);
+                tests.insert((kind, &test.name), &item.span);
                 continue;
             }
             _ => {}
@@ -511,14 +512,22 @@ impl Scoped<'_, '_> {
     }
 
     // What a test is tried with, each value read by those after it.
-    fn tried(&mut self, all: &ForAll) {
-        for Tried { name, span, of } in &all.values {
+    fn tried(&mut self, with: &TriedWith) {
+        for Tried { name, shape, span, of } in &with.values {
             if let Among::List(list) = of {
                 self.expr(list);
             }
             self.make(name, span, "parameter", true, false);
+            // The names of a shape are made by a `let` each, first in the test, and here they are held to the others
+            // that it is tried with.
+            for part in shape.as_deref().map(Shape::names).unwrap_or_default() {
+                if self.has_written(&part.name, false) {
+                    self.make(&part.name, &part.at, "parameter", false, false);
+                }
+                self.scopes.last_mut().expect("a scope").written.insert(part.name, true);
+            }
         }
-        all.where_.iter().for_each(|where_| self.expr(where_));
+        with.where_.iter().for_each(|where_| self.expr(where_));
     }
 
     fn stmts(&mut self, body: &[Stmt]) {

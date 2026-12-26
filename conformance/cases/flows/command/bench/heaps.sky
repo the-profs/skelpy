@@ -1,0 +1,62 @@
+secret judge = http("https://judge.example.com", env("JUDGE_KEY")) keeps nothing
+
+shared heaps: Map[Int, Int] = [3: 5]
+shared moves = 0
+
+invariant moves >= 0
+
+pure start(count: Int) -> Map[Int, Int] {
+  (0..count).fold([:], |all, heap| all.with(heap, 5))
+}
+
+pure sorted(numbers: List[Int]) -> List[Int] {
+  numbers.sort()
+}
+
+effect take(heap: Int, stones: Int) locks moves {
+  allow anyone
+  let some(left) = heaps[heap] else { reject "there is no such heap" }
+  if left < stones {
+    reject "it has fewer stones"
+  }
+  heaps[heap] <- left - stones
+  moves <- moves + 1
+}
+
+effect judged(judge: secret, heap: Int) {
+  allow anyone
+  let said = judge.get("/heaps/{heap}")
+  if said != "fair" {
+    reject "it was not fair"
+  }
+  drop heaps[heap]
+}
+
+test "stones are taken" {
+  take(3, 2) as anna
+  expect heaps[3] == some(3)
+}
+
+bench "numbers are put in order" for each (order in ["rising", "falling"], count in [5, 40]) where count > 5 or order == "rising" {
+  let numbers = if order == "rising" { (0..count).map(|n| n) } else { (0..count).map(|n| 0 - n) }
+  measure { sorted(numbers) }
+}
+
+bench "stones are taken" for each (count in [10, 1_000]) {
+  heaps = start(count)
+  measure { take(3, 2) as anna }
+  expect heaps[3] == some(3)
+  expect moves == 1
+}
+
+bench "a heap is judged" {
+  judge.get(_) -> "fair"
+  measure {
+    at once {
+      take(3, 1) as anna
+      take(3, 1) as bruno
+    }
+    judged(3) as anna
+  }
+  expect heaps[3] is none
+}

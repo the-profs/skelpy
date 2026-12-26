@@ -1045,7 +1045,9 @@ impl Modules<'_> {
                 let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
                 self.found.err(
                     &item.span,
-                    format!("a test file holds tests, the pures they use, and imports, and not {article} {kind}"),
+                    format!(
+                        "a test file holds tests, benches, the pures they use, and imports, and not {article} {kind}"
+                    ),
                     Some(format!("declare it in {base}.sky")),
                 );
             }

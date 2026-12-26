@@ -11,7 +11,7 @@ _module_3: (items _module_2)?
 _module_4: END_COMMENT?
 items: item _items_1
 _items_1: (NEW_LINE item)*
-item: "export" SPACE declaration | declaration | "export" SPACE import | import | use | test | migrate | every | tenant | retired | invariant | log_keep | implement
+item: "export" SPACE declaration | declaration | "export" SPACE import | import | use | test | bench | migrate | every | tenant | retired | invariant | log_keep | implement
 declaration: shared | replica | record_declaration | enum | interface | view_declaration | message | pure | effect | flow | secret | gate | purpose | relation
 shared: "shared" SPACE NAME _shared_1 _module_2 "=" _module_2 value _shared_2
 _shared_1: (_module_2 ":" _module_2 type)?
@@ -878,7 +878,7 @@ statements_on_line: statement _statements_on_line_1 _statements_on_line_2 | "ret
 _statements_on_line_1: (LINE_SPACE statement_on_line)*
 _statements_on_line_2: (LINE_SPACE "return")?
 statement: keyword_statement | for_statement | named_statement_statement_name_line_start
-keyword_statement: "allow" SPACE value | "reject" SPACE text | "forget" SPACE value | "return" LINE_SPACE value | after | "stop" SPACE qname _module_2 arguments_text | "drop" SPACE path_statement_name | "at" SPACE _keyword_statement_1 _module_2 statements | "gate" LINE_SPACE qname SPACE "key" _module_2 plain _module_2 statements | "queue" SPACE qname SPACE "full" _module_2 statements | "let" SPACE let_name _module_2 "=" _module_2 _keyword_statement_2 | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 value SPACE "else" _module_2 statements | if_statement | match_statement | "session" LINE_SPACE NAME | "close" LINE_SPACE "session" SPACE NAME | "database" LINE_SPACE qname _keyword_statement_3 | answered | tell | "expect" SPACE _keyword_statement_4
+keyword_statement: "allow" SPACE value | "reject" SPACE text | "forget" SPACE value | "return" LINE_SPACE value | after | "stop" SPACE qname _module_2 arguments_text | "drop" SPACE path_statement_name | "at" SPACE _keyword_statement_1 _module_2 statements | "measure" _module_2 statements | "gate" LINE_SPACE qname SPACE "key" _module_2 plain _module_2 statements | "queue" SPACE qname SPACE "full" _module_2 statements | "let" SPACE let_name _module_2 "=" _module_2 _keyword_statement_2 | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 value SPACE "else" _module_2 statements | if_statement | match_statement | "session" LINE_SPACE NAME | "close" LINE_SPACE "session" SPACE NAME | "database" LINE_SPACE qname _keyword_statement_3 | answered | tell | "expect" SPACE _keyword_statement_4
 _keyword_statement_1: DURATION | "once"
 _keyword_statement_2: value | acting_name
 _keyword_statement_3: SPACE "from" _module_2 plain | _module_2 plain
@@ -1054,13 +1054,20 @@ _import_name_1: (SPACE "as" SPACE NAME)?
 use: "use" SPACE qname _use_2
 _use_1: (_module_2 import_names)?
 _use_2: (SPACE "as" SPACE NAME | _module_2 "{" _use_1 _module_2 "}")?
-test: "test" _module_2 plain _test_1 _module_2 statements
-_test_1: (_module_2 for_all)?
+test: "test" _module_2 plain _test_2 _module_2 statements
+_test_1: for_all | for_each
+_test_2: (_module_2 _test_1)?
 for_all: "for" SPACE "all" _module_2 "(" _module_2 tried _for_all_1 _type_2 _module_2 ")" _for_all_2
 _for_all_1: (_module_2 "," _module_2 tried)*
 _for_all_2: (_module_2 "where" SPACE condition)?
-tried: NAME _tried_1
+tried: item_name _tried_1
 _tried_1: _module_2 ":" _module_2 type | SPACE "in" SPACE value
+for_each: "for" SPACE "each" _module_2 "(" _module_2 from_list _for_each_1 _type_2 _module_2 ")" _for_all_2
+_for_each_1: (_module_2 "," _module_2 from_list)*
+from_list: _from_list_1 "in" SPACE value
+_from_list_1: NAME SPACE | "(" _module_2 part_name _module_2 "," _module_2 part_name _item_name_1 _type_2 _module_2 ")" _module_2 | record_name _module_2 part_fields _module_2
+bench: "bench" _module_2 plain _bench_1 _module_2 statements
+_bench_1: (_module_2 for_each)?
 migrate: "migrate" SPACE qname SPACE INT _module_2 "->" _module_2 INT _migrate_1 _module_2 "{" _migrate_3 _module_2 "}"
 _migrate_1: (_module_2 parameters)?
 _migrate_2: value | changed_fields

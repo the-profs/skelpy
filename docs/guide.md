@@ -562,7 +562,7 @@ test "the parts add up to the whole" for all (cents in 0..100_000, parts in 1..3
 }
 ```
 
-When a value breaks it, the smallest that does is said: without the cent more of the first parts, `with cents = 1` and `with parts = 2` ([Tests](reference.md#a-test-for-all-the-values-of-a-kind)).
+When a value breaks it, the smallest that does is said: without the cent more of the first parts, `with cents = 1` and `with parts = 2` ([Tests](reference.md#a-test-for-all-the-values-of-a-kind)). The examples that are known stand in a table, `for each ((cents, parts, first) in [(10, 3, 4), (9, 3, 3)])`, and the test is run with each ([Tests](reference.md#a-test-for-each-of-some-values)).
 
 A rule that must always hold is written once, as an `invariant`, and every test checks it after each line:
 
@@ -571,6 +571,21 @@ invariant slots.count(|s| s.seats_left < 0) == 0
 ```
 
 A test runs one line after another, with each message delivered at once. A server does not: a message waits while the server is busy or stopped, two people act at the same time, a message comes twice. `skelpy test app.sky --simulate` runs each test a thousand times with those things happening between its lines, chosen by a seed, and checks the invariants after each step. A bank, a model, or a database that the program asks answers late there, and the server may stop before it hears the answer, so a test finds a payment that is made twice ([What other systems are asked](reference.md#what-other-systems-are-asked)). And `at once { book(slot) as anna  book(slot) as luigi }` makes two calls at the same moment, in any order, so a test finds the last seat that is sold to both ([Calls made at the same moment](reference.md#calls-made-at-the-same-moment)). When a seed breaks a rule, it says which, with the steps, and `--seed` replays it. A test that needs one thing done before the next says so with an `expect`, which waits for the messages that can be delivered: "Anna's booking is confirmed" before "Anna cancels".
+
+A `bench` is written as a test is, and says how long some of its lines take, with each of the sizes it names:
+
+```sky
+pure words(text: Text) -> Map[Text, Int] {
+  text.split(" ").fold([:], |all, word| all.with(word, all[word].default(0) + 1))
+}
+
+bench "the words of a page are counted" for each (count in [100, 1_000, 10_000]) {
+  let page = (0..count).map(|at| "word{at % 500}").join(" ")
+  measure { words(page) }
+}
+```
+
+`skelpy bench app.sky` measures it. Where ten times the words take ten times as long, a book takes as long as its pages; where they take a hundred times as long, the program stops being quick some day, and it is better known before ([How fast it is](reference.md#how-fast-it-is)).
 
 ## Personal data
 

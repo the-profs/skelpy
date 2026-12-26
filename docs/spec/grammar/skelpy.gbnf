@@ -9,7 +9,7 @@ bom ::= "\uFEFF"
 space ::= ([\t-\n\r ] | comment)+
 comment ::= "//" [^\n\r]* [\n\r]
 items ::= item (new-line item)*
-item ::= "export" space declaration | declaration | "export" space import | import | use | test | migrate | every | tenant | retired | invariant | log-keep | implement
+item ::= "export" space declaration | declaration | "export" space import | import | use | test | bench | migrate | every | tenant | retired | invariant | log-keep | implement
 declaration ::= shared | replica | record-declaration | enum | interface | view-declaration | message | pure | effect | flow | secret | gate | purpose | relation
 shared ::= "shared" space name (space? ":" space? type)? space? "=" space? value (space was)?
 name ::= [A-Z_gj-kqux-z] name-1 | [a] name-2 | [b] name-3 | [c] name-4 | [d] name-5 | [e] name-6 | [f] name-7 | [h] name-8 | [i] name-9 | [l] name-10 | [m] name-11 | [n] name-12 | [o] name-13 | [p] name-14 | [r] name-15 | [s] name-16 | [t] name-17 | [v] name-18 | [w] name-19
@@ -1276,7 +1276,7 @@ size ::= int "." ("kib" | "mib")
 statements ::= "{" (space? statements-on-line (new-line statements-on-line)*)? space? "}"
 statements-on-line ::= statement (line-space statement-on-line)* (line-space "return")? | "return"
 statement ::= keyword-statement | for-statement | named-statement-statement-name-line-start
-keyword-statement ::= "allow" space value | "reject" space text | "forget" space value | "return" line-space value | after | "stop" space qname space? arguments-text | "drop" space path-statement-name | "at" space (duration | "once") space? statements | "gate" line-space qname space "key" space? plain space? statements | "queue" space qname space "full" space? statements | "let" space let-name space? "=" space? (value | acting-name) | "let" (space "none" | space "some" | space ("some" | "ok" | "err") line-space? "(" space? shape-text-name space? ")" | space (name space? "." (space? name space? ".")* space? capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")") | space? "(" space? shape-text-name space? "," space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | space record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}") space? "=" space? value space "else" space? statements | if-statement | match-statement | "session" line-space name | "close" line-space "session" space name | "database" line-space qname (space "from" space? plain | space? plain) | answered | tell | "expect" space ("failure" space qname | "reject" space? plain | value)
+keyword-statement ::= "allow" space value | "reject" space text | "forget" space value | "return" line-space value | after | "stop" space qname space? arguments-text | "drop" space path-statement-name | "at" space (duration | "once") space? statements | "measure" space? statements | "gate" line-space qname space "key" space? plain space? statements | "queue" space qname space "full" space? statements | "let" space let-name space? "=" space? (value | acting-name) | "let" (space "none" | space "some" | space ("some" | "ok" | "err") line-space? "(" space? shape-text-name space? ")" | space (name space? "." (space? name space? ".")* space? capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | capital-name line-space? "(" space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")") | space? "(" space? shape-text-name space? "," space? shape-text-name (space? "," space? shape-text-name)* (space? ",")? space? ")" | space record-name space? "{" (space? shape-field-text (space? "," space? shape-field-text)* (space? ",")?)? space? "}") space? "=" space? value space "else" space? statements | if-statement | match-statement | "session" line-space name | "close" line-space "session" space name | "database" line-space qname (space "from" space? plain | space? plain) | answered | tell | "expect" space ("failure" space qname | "reject" space? plain | value)
 after ::= "after" (space duration space | space? "(" space? value space? ")" space?) qname space? arguments-text (space? "in" space postfix-text-record)? (space "key" space starting-text-record-statement-name-text)? (space "then" space qname space? arguments-text)? (space "else" space ("nothing" | qname space? arguments-text))?
 # starting(text, record(text), statement_name, text)
 starting-text-record-statement-name-text ::= range-text-record-leading-4
@@ -1718,9 +1718,12 @@ lower-name-59 ::= ([0-9_a-km-z] lower-name-7 | [l] lower-name-50)?
 import-names ::= import-name (space? "," space? import-name)* (space? ",")?
 import-name ::= name (space "as" space name)?
 use ::= "use" space qname (space "as" space name | space? "{" (space? import-names)? space? "}")?
-test ::= "test" space? plain (space? for-all)? space? statements
+test ::= "test" space? plain (space? (for-all | for-each))? space? statements
 for-all ::= "for" space "all" space? "(" space? tried (space? "," space? tried)* (space? ",")? space? ")" (space? "where" space condition)?
-tried ::= name (space? ":" space? type | space "in" space value)
+tried ::= item-name (space? ":" space? type | space "in" space value)
+for-each ::= "for" space "each" space? "(" space? from-list (space? "," space? from-list)* (space? ",")? space? ")" (space? "where" space condition)?
+from-list ::= (name space | "(" space? part-name space? "," space? part-name (space? "," space? part-name)* (space? ",")? space? ")" space? | record-name space? part-fields space?) "in" space value
+bench ::= "bench" space? plain (space? for-each)? space? statements
 migrate ::= "migrate" space qname space int space? "->" space? int (space? parameters)? space? "{" (space? (value | changed-fields))? space? "}"
 changed-fields ::= record-field-text (new-line record-field-text | space? "," space? record-field-text)* (space? ",")?
 every ::= "every" space duration (space "at" space? time-of-day (space? "in" space? plain)?)? space? "{" space? qname (space? arguments-text)? space? "}"

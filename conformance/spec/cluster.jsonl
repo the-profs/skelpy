@@ -28,6 +28,12 @@
 {"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"05458c85038afe431719e05d"}
 {"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":3,"seed":2,"broken":null,"steps":17,"trace":"60446ddae958c77154dac188"}
 {"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"154ddd09d9612b09defc423d"}
+{"file":"flows/command/bench/heaps.sky","test":"stones are taken","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"b76fce221b4fd32e7e75be92"}
+{"file":"flows/command/bench/heaps.sky","test":"stones are taken","nodes":2,"seed":2,"broken":null,"steps":6,"trace":"34c50cc9886658d5772c0d36"}
+{"file":"flows/command/bench/heaps.sky","test":"stones are taken","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"114d1ebfe7f2af33ee299a7f"}
+{"file":"flows/command/bench/heaps.sky","test":"stones are taken","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"4ca23d908ae3d99d7d5553d7"}
+{"file":"flows/command/bench/heaps.sky","test":"stones are taken","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"4a501a982cd2d54d7eb540ad"}
+{"file":"flows/command/bench/heaps.sky","test":"stones are taken","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"8b321a35f603425278cb6bcc"}
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":2,"seed":1,"broken":null,"steps":75,"trace":"f3ae8ab8272f1eeab2868a1c"}
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":2,"seed":2,"broken":null,"steps":74,"trace":"7dcf2e15ac40c690b70b9c97"}
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":2,"seed":3,"broken":null,"steps":70,"trace":"0add126ef3aec6029374bbf1"}
@@ -304,6 +310,66 @@
 {"file":"flows/command/for-all/late.sky","test":"the last number is the one that was said last","nodes":3,"seed":1,"broken":null,"steps":23,"trace":"0fa4189666bc6827ff571fdc"}
 {"file":"flows/command/for-all/late.sky","test":"the last number is the one that was said last","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"532eeaf1483d540fe67ee199"}
 {"file":"flows/command/for-all/late.sky","test":"the last number is the one that was said last","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"613531eee7fd455bc35036f2"}
+{"file":"flows/command/for-each/app.sky","test":"roman numbers are read","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"b6cce45c06479947227125f7"}
+{"file":"flows/command/for-each/app.sky","test":"roman numbers are read","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"68d7076ff07b552abd2ee47e"}
+{"file":"flows/command/for-each/app.sky","test":"roman numbers are read","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"68d7076ff07b552abd2ee47e"}
+{"file":"flows/command/for-each/app.sky","test":"roman numbers are read","nodes":3,"seed":1,"broken":null,"steps":9,"trace":"3ce66b103a90fee440d83402"}
+{"file":"flows/command/for-each/app.sky","test":"roman numbers are read","nodes":3,"seed":2,"broken":null,"steps":9,"trace":"24348cdb38bddc15a7cce43d"}
+{"file":"flows/command/for-each/app.sky","test":"roman numbers are read","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"6ea8fc3fe453c4794103e9ce"}
+{"file":"flows/command/for-each/app.sky","test":"each of them, by each of those before it","nodes":2,"seed":1,"broken":null,"steps":4,"trace":"148695882756f49225ce53e4"}
+{"file":"flows/command/for-each/app.sky","test":"each of them, by each of those before it","nodes":2,"seed":2,"broken":null,"steps":4,"trace":"5be82354cb59724813b80745"}
+{"file":"flows/command/for-each/app.sky","test":"each of them, by each of those before it","nodes":2,"seed":3,"broken":null,"steps":4,"trace":"5be82354cb59724813b80745"}
+{"file":"flows/command/for-each/app.sky","test":"each of them, by each of those before it","nodes":3,"seed":1,"broken":null,"steps":8,"trace":"7ec87ac7da7cbf84e6618c31"}
+{"file":"flows/command/for-each/app.sky","test":"each of them, by each of those before it","nodes":3,"seed":2,"broken":null,"steps":8,"trace":"f313db189745fbd10e1ca8d2"}
+{"file":"flows/command/for-each/app.sky","test":"each of them, by each of those before it","nodes":3,"seed":3,"broken":null,"steps":8,"trace":"d455231e62d867ece8afb70e"}
+{"file":"flows/command/for-each/app.sky","test":"each has all the stones to start with","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"07eacb8b819792845a19fca8"}
+{"file":"flows/command/for-each/app.sky","test":"each has all the stones to start with","nodes":2,"seed":2,"broken":null,"steps":6,"trace":"957c94df92bd27626fcaa455"}
+{"file":"flows/command/for-each/app.sky","test":"each has all the stones to start with","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"04114f64cc10dd49e7948fa2"}
+{"file":"flows/command/for-each/app.sky","test":"each has all the stones to start with","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"6e07d80e46dc783ca653a6c2"}
+{"file":"flows/command/for-each/app.sky","test":"each has all the stones to start with","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"797eeae9697d1f9c2f5a6e99"}
+{"file":"flows/command/for-each/app.sky","test":"each has all the stones to start with","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"2920311270f46570f9da5e20"}
+{"file":"flows/command/for-each/app.sky","test":"a list in an order is as long as it was","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"1a82517145eaa037c68efca8"}
+{"file":"flows/command/for-each/app.sky","test":"a list in an order is as long as it was","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"e69a633ff38ee2c1ce14700e"}
+{"file":"flows/command/for-each/app.sky","test":"a list in an order is as long as it was","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"e69a633ff38ee2c1ce14700e"}
+{"file":"flows/command/for-each/app.sky","test":"a list in an order is as long as it was","nodes":3,"seed":1,"broken":null,"steps":7,"trace":"4237e9a96d6513262913db7a"}
+{"file":"flows/command/for-each/app.sky","test":"a list in an order is as long as it was","nodes":3,"seed":2,"broken":null,"steps":7,"trace":"589878e832adf54a9081d362"}
+{"file":"flows/command/for-each/app.sky","test":"a list in an order is as long as it was","nodes":3,"seed":3,"broken":null,"steps":7,"trace":"e389ac41ec574f68431c8ee8"}
+{"file":"flows/command/for-each/app.sky","test":"a hundred is written with a letter of its own","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"25880d349f70f04607602dcb"}
+{"file":"flows/command/for-each/app.sky","test":"a hundred is written with a letter of its own","nodes":2,"seed":2,"broken":"expected number(roman) == value","steps":5,"trace":"7466a32eb80ccf489c317167"}
+{"file":"flows/command/for-each/app.sky","test":"a hundred is written with a letter of its own","nodes":2,"seed":3,"broken":"expected number(roman) == value","steps":5,"trace":"7466a32eb80ccf489c317167"}
+{"file":"flows/command/for-each/app.sky","test":"a hundred is written with a letter of its own","nodes":3,"seed":1,"broken":null,"steps":9,"trace":"f48efc8eb5d3747e74e77acf"}
+{"file":"flows/command/for-each/app.sky","test":"a hundred is written with a letter of its own","nodes":3,"seed":2,"broken":"expected number(roman) == value","steps":9,"trace":"23d5892000755672f0a31fb9"}
+{"file":"flows/command/for-each/app.sky","test":"a hundred is written with a letter of its own","nodes":3,"seed":3,"broken":"expected number(roman) == value","steps":9,"trace":"8aec3d8fd36e60d8a899033e"}
+{"file":"flows/command/for-each/app.sky","test":"a card is worth its rank","nodes":2,"seed":1,"broken":null,"steps":6,"trace":"03b18632d68fc1378ce06039"}
+{"file":"flows/command/for-each/app.sky","test":"a card is worth its rank","nodes":2,"seed":2,"broken":"expected worth == rank","steps":6,"trace":"05ac5bf858c3a11d7c4511e8"}
+{"file":"flows/command/for-each/app.sky","test":"a card is worth its rank","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"05ac5bf858c3a11d7c4511e8"}
+{"file":"flows/command/for-each/app.sky","test":"a card is worth its rank","nodes":3,"seed":1,"broken":null,"steps":10,"trace":"04b6791794380610f0113902"}
+{"file":"flows/command/for-each/app.sky","test":"a card is worth its rank","nodes":3,"seed":2,"broken":"expected worth == rank","steps":10,"trace":"908f50ede627f0aaf41b985b"}
+{"file":"flows/command/for-each/app.sky","test":"a card is worth its rank","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"8c51287046f8214b2742908e"}
+{"file":"flows/command/for-each/app.sky","test":"a call that is refused","nodes":2,"seed":1,"broken":null,"steps":8,"trace":"10dd369a59ffe04e20535760"}
+{"file":"flows/command/for-each/app.sky","test":"a call that is refused","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"0ae620d400110407a0bf376e"}
+{"file":"flows/command/for-each/app.sky","test":"a call that is refused","nodes":2,"seed":3,"broken":"take was refused: reject \"at most five\"","steps":4,"trace":"ed34c77fd416e06ff5979f65"}
+{"file":"flows/command/for-each/app.sky","test":"a call that is refused","nodes":3,"seed":1,"broken":null,"steps":12,"trace":"43b7ace84b3b7254a10d0200"}
+{"file":"flows/command/for-each/app.sky","test":"a call that is refused","nodes":3,"seed":2,"broken":null,"steps":10,"trace":"b1cc38e05671f8eee98afcc8"}
+{"file":"flows/command/for-each/app.sky","test":"a call that is refused","nodes":3,"seed":3,"broken":"take was refused: reject \"at most five\"","steps":6,"trace":"65d1046e212bc99a21e63846"}
+{"file":"flows/command/for-each/app.sky","test":"none of them","nodes":2,"seed":1,"broken":"this holds of none of the values, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"none of them","nodes":2,"seed":2,"broken":"this holds of none of the values, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"none of them","nodes":2,"seed":3,"broken":"this holds of none of the values, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"none of them","nodes":3,"seed":1,"broken":"this holds of none of the values, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"none of them","nodes":3,"seed":2,"broken":"this holds of none of the values, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"none of them","nodes":3,"seed":3,"broken":"this holds of none of the values, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"no list to go through","nodes":2,"seed":1,"broken":"a list here is empty, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"no list to go through","nodes":2,"seed":2,"broken":"a list here is empty, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"no list to go through","nodes":2,"seed":3,"broken":"a list here is empty, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"no list to go through","nodes":3,"seed":1,"broken":"a list here is empty, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"no list to go through","nodes":3,"seed":2,"broken":"a list here is empty, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"no list to go through","nodes":3,"seed":3,"broken":"a list here is empty, so nothing is tried","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"more than are gone through","nodes":2,"seed":1,"broken":"for each goes through 100000 values at most, and here are more","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"more than are gone through","nodes":2,"seed":2,"broken":"for each goes through 100000 values at most, and here are more","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"more than are gone through","nodes":2,"seed":3,"broken":"for each goes through 100000 values at most, and here are more","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"more than are gone through","nodes":3,"seed":1,"broken":"for each goes through 100000 values at most, and here are more","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"more than are gone through","nodes":3,"seed":2,"broken":"for each goes through 100000 values at most, and here are more","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
+{"file":"flows/command/for-each/app.sky","test":"more than are gone through","nodes":3,"seed":3,"broken":"for each goes through 100000 values at most, and here are more","steps":0,"trace":"e3b0c44298fc1c149afbf4c8"}
 {"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":1,"broken":null,"steps":51,"trace":"1fc706affce33cb40bfcd811"}
 {"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":2,"broken":null,"steps":40,"trace":"db46ad3997c5e4880f72292a"}
 {"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":3,"broken":null,"steps":41,"trace":"7ab2f7865987cc42f50ee17f"}

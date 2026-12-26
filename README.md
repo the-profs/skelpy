@@ -362,6 +362,7 @@ cargo run --release -p skelpy -- dev examples/bistro/bistro.sky
 | `skelpy dev <file.sky>` | Run the program and serve its screens while you write it |
 | `skelpy check <file.sky>` | Compile and list every mistake; `--db` asks the databases too, `--fix` applies the sure edits |
 | `skelpy test [file.sky \| folder]` | Run the tests; `--simulate` runs them with a network that misbehaves |
+| `skelpy bench [file.sky \| folder]` | Measure the benches: how long the lines of each take, and how that grows with what they are given |
 | `skelpy map <file.sky>` | Print the program's rules in plain words; `--field Record.field` says who sees one field, `--diff old.sky` what changed |
 | `skelpy surface <file.sky> [Screen]` | Print what a screen receives and may call, and where each value lives |
 | `skelpy why <file.sky> [Screen] <name>` | Say how a value reaches a screen, or which events of the log made it |

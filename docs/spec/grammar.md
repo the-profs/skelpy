@@ -143,7 +143,7 @@ A `.sky` file is a module: its declarations, each on a line of its own.
 ```ebnf
 module := bom? space? (items space?)? end_comment?
 items = item (/ item)*
-item = "export"? declaration | "export"? import | use | test | migrate | every | tenant | retired | invariant
+item = "export"? declaration | "export"? import | use | test | bench | migrate | every | tenant | retired | invariant
   | log_keep | implement
 declaration = shared | replica | record_declaration | enum | interface | view_declaration | message | pure | effect
   | flow | secret | gate | purpose | relation
@@ -210,9 +210,12 @@ effect_clause = "locks" qname ("[" name "]")? | "reads" qname ("[" value "]")? |
   | "commits" size | "waits" duration | "steps" int
 every = "every" duration ("at" time_of_day ("in" plain)?)? "{" qname arguments(text)? "}"
 time_of_day := "\"" ([01] [0-9] | "2" [0-3]) ":" [0-5] [0-9] "\""
-test = "test" plain for_all? statements
+test = "test" plain (for_all | for_each)? statements
+bench = "bench" plain for_each? statements
 for_all = "for" "all" "(" tried ("," tried)* ","? ")" ("where" condition)?
-tried = name (":" type | "in" value)
+for_each = "for" "each" "(" from_list ("," from_list)* ","? ")" ("where" condition)?
+tried = item_name (":" type | "in" value)
+from_list = item_name "in" value
 type = qname ("[" type ("," type)* ","? "]")? | "(" type ("," type)+ ","? ")" | "pure" "(" type ("," type)* ","? ")" "->" type
 parameters = "(" (parameter ("," parameter)* ","?)? ")"
 parameter = (name | "personal" name "of" name) ":" ("secret" | type)
@@ -240,7 +243,7 @@ gate = "gate" name "secret" name "key" name ":" type ("keep" duration)? was? "{"
 
 ## Statements
 
-The body of an effect or of a test is statements, each on a line of its own, or after another on its line when it
+The body of an effect, a test, or a bench is statements, each on a line of its own, or after another on its line when it
 cannot be read as going on from it. A `return` with no value is the last of its line, since what followed it would be its
 value.
 
@@ -257,6 +260,7 @@ keyword_statement = "allow" value
   | "stop" qname arguments(text)
   | "drop" path(statement_name)
   | "at" (duration | "once") statements
+  | "measure" statements
   | "gate" ~ qname "key" plain statements
   | "queue" qname "full" statements
   | "let" let_name "=" (value | acting(name)) | "let" let_asked(text) "=" value "else" statements
@@ -613,8 +617,8 @@ refused, with the mistake that says which.
 | `order` | No character changes the order a line is shown in, U+202A to U+202E and U+2066 to U+2069 |
 | `name` | A name is said once in a shape, between the bars of a function, but for `_`, which names nothing, and not in one of the shapes that `\|` parts; where a shape names the parts of what is there, no `is some(name)` inside names another as a part is named, and no line there changes the part |
 | `shape` | A field is said once in the shape of a record, a text there has no hole, and what `is` asks is not a value alone nor what always holds: `is (3)` is `== 3`, and `is (a, _)` asks nothing |
-| `let-else` | The lines of the `else` of a `let` end by leaving those around them, its shape is not one that always holds, it is no line of a test, and no case of a `match` that is one line |
-| `return` | A `return` is a line of an effect or of a pure, and not of a test, which goes through all of its lines |
+| `let-else` | The lines of the `else` of a `let` end by leaving those around them, its shape is not one that always holds, it is no line of a test or a bench, and no case of a `match` that is one line |
+| `return` | A `return` is a line of an effect or of a pure, and not of a test or a bench, which goes through all of its lines |
 | `after-question` | What follows a `?` on its line is not the start of a value, `a ? b`, but the `[` that touches it, `rows[0]?[1]`, nor the `as` of the call before it: a statement after it starts a line of its own |
 | `two-minuses` | A line does not end with `--`: what the second turns the sign of is on its line |
 | `depth` | An expression, or a block, is nested at most 200 deep, and a text in the holes of others at most 50 |

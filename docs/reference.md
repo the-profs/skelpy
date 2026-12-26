@@ -16,6 +16,7 @@ skelpy move [file.sky | folder] <from> <to>
 skelpy mcp [folder] [--remote <url>]
 skelpy agents [folder] [--check]
 skelpy test [file.sky | folder] [--only <module | words>] [--json] [--simulate [--runs <n>] [--seed <seed>] [--nodes <n>]]
+skelpy bench [file.sky | folder] [--only <module | words>] [--time <time>] [--against <file>] [--json]
 skelpy graph [file.sky | folder]
 skelpy build [file.sky | folder] [--host] [--runtime <folder>]
 skelpy call [file.sky | folder] <effect> [arguments...] [--remote <url>] [--in <id>] [--data <folder>]
@@ -60,9 +61,13 @@ A command of a program takes the program first: its `.sky` file, its folder, whe
 
 ### Running the tests
 
-`test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `release/`, `node_modules/`, and hidden folders. It says each program, each test that does not hold with its line and what was found there ([Tests](#tests)), then how many tests ran in how many programs; a program that does not compile is said, and the others run. A test `for all (...)` runs with a hundred values, the same each time ([Tests](#a-test-for-all-the-values-of-a-kind)). It exits 1 when a test fails, when a program does not compile, or when there was no test to run. `--json` prints it as one document.
+`test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `release/`, `node_modules/`, and hidden folders. It says each program, each test that does not hold with its line and what was found there ([Tests](#tests)), then how many tests ran in how many programs; a program that does not compile is said, and the others run. A test `for all (...)` runs with a hundred values, the same each time ([Tests](#a-test-for-all-the-values-of-a-kind)), and one `for each (...)` with each value it names. It exits 1 when a test fails, when a program does not compile, or when there was no test to run. `--json` prints it as one document.
 
 `test --simulate` runs each test a thousand times, or `--runs` times, each time with what a server meets between the lines of the test, chosen by a seed ([the generator of a seed](spec/seed.md)): the messages of `after` with a key delayed and delivered in another order, a message delivered a second time by its key, the clock moving on by up to a second, the server stopping and starting again from its log between two commits, what it asks of [other systems](#what-other-systems-are-asked) answered late, and the calls that a test makes [at once](#calls-made-at-the-same-moment) made in any order. After each step every `invariant` must hold, and a message delivered again must change nothing. Before each `expect` the messages that can be delivered are, in an order the seed chooses, so an `expect` checks what the program ends in; `expect reject` and `expect failure` check the answer of the call before them, as always. A test that breaks is said with its seed, the rule it broke, its last steps, and the command that replays it: `--seed <seed>` runs that seed alone and says each step. Two people who act at once have no order between them, as messages of two intents have none, so a test that needs Anna's booking to be confirmed before Luigi asks says so with an `expect` before Luigi's line; a simulation finds a test that leans on an order the server does not promise. A test that holds a time to the millisecond says it with `at`. With `--nodes 3` each test runs on three nodes of a cluster ([Many nodes](#many-nodes)): a person's window stays on a node the seed chooses, a line of no person runs at any, each call runs on the node of its domain, a gate's message taken there once for its key and a `queue ... full` holding that node's queue, the state a test starts from, `stock = 0`, is put where it is held, each row of a collection on the node of its row, and between two lines a node delivers what it sent itself, by the pass a server makes or one message alone, and the network loses, repeats, and reorders the messages and the copies between the nodes, starts a node again from its log, and leaves a node without answer for a while. Before each `expect` every message and copy arrives, and the check reads the state as the windows of the node the call ran on see it, with `history` that node's log; every invariant holds of what each node's windows see. The nodes reach the same databases.
+
+### Running the benches
+
+`bench` measures the `bench` blocks of one program, or of every program that `test` finds under a folder, and says for each, with each of its values, how long a turn of what it measures takes and how many steps it computes ([How fast it is](#how-fast-it-is)). Each is measured for a second, or for `--time`, as `--time 200ms`, and all those of a program take turns. `--only` measures those of one module, or whose names hold some words. `--json` prints one document, `{ "ok": true, "benches": [{ "file", "bench", "with", "nanoseconds": { "median", "low", "high" }, "steps", "logged", "turns" }], "programs": 1, "failures": [], "errors": [] }`, and `--against <file>` compares with one printed before, which adds a `before` to each. It exits 1 when a bench stops, when a program does not compile, or when there was none to measure, and not when one is slower than it was. `skelpy test` runs no bench.
 
 ### Reports
 
@@ -134,7 +139,7 @@ What the commands and a server read of the environment, and the files that are b
 
 These start a line of an effect or a value, or go on from one, and are the only words a program cannot use as a name; one written where a name goes is refused as a word of the language. A field is read after a dot, so any word names one, these too: `record Booking { for: Id, in: Date, message: Text }`, and `booking.for`. A line of a test does not start with `session anna`, `close session anna`, or `gate name` unless it is that form.
 
-Other words are words only where a form puts them, and names everywhere else: those an item starts with, `shared`, `replica`, `record`, `enum`, `view`, `message`, `flow`, `pure`, `effect`, `secret`, `gate`, `test`, `migrate`, `every`, `export`, and `use`, on a line that starts with one and goes on as that item does; `screen`, `local`, `own`, and `derived` in the setup of a view; `personal` before a field of a record; `failure` after `expect`; `go` before a screen, and `back`, in the action of an event and after `tell`; the nodes of a screen written before 3.9 (`column`, `row`, `text`, `button`, `input`, `scroll`, `table`, `cell`, `layer`) and the options of its input (`label`, `check`, `hint`, `placeholder`), which `skelpy check --fix` reads to move it to a view, `key`, `limit`, `where`, `sort`, and `locks` in their forms, `at` before a duration and after the duration of `every`, `import`, `interface`, and `implement` where an item starts, `self` as the first parameter of a pure of these two and `Self` as a kind in them, `was` after a `shared`, a record's or an enum's name, an effect's header, a secret's source, or a gate's header, and in the setup of a screen's view, and `queue` before `name full`, `purpose`, `retired`, and `log keep` where an item starts, `tenant` and `relation` where an item starts and `outside tenant` and `across tenants` after an effect's header or in a screen's setup, `keep` after a field's kind, `commits`, `waits`, and `steps` in an effect's header, and `keeps nothing`, `forget`, and `waits` after the address of a model or a service. What is asked of a list, `map`, `fold`, `sum`, `first`, is a method, whose names are of no one: a pure or a parameter may be called so. `ok(x)` and `err(x)` are a `Result` unless the program has a pure or an effect of that name. So `record Line { text: Text, key: Text, limit: Int }` compiles. A name that something is bound to, as in `is some(found)`, is not a keyword.
+Other words are words only where a form puts them, and names everywhere else: those an item starts with, `shared`, `replica`, `record`, `enum`, `view`, `message`, `flow`, `pure`, `effect`, `secret`, `gate`, `test`, `bench`, `migrate`, `every`, `export`, and `use`, on a line that starts with one and goes on as that item does; `screen`, `local`, `own`, and `derived` in the setup of a view; `personal` before a field of a record; `failure` after `expect`; `go` before a screen, and `back`, in the action of an event and after `tell`; the nodes of a screen written before 3.9 (`column`, `row`, `text`, `button`, `input`, `scroll`, `table`, `cell`, `layer`) and the options of its input (`label`, `check`, `hint`, `placeholder`), which `skelpy check --fix` reads to move it to a view, `key`, `limit`, `where`, `sort`, and `locks` in their forms, `at` before a duration and after the duration of `every`, `all` and `each` after the `for` of a test, `measure` before the block of a bench, `import`, `interface`, and `implement` where an item starts, `self` as the first parameter of a pure of these two and `Self` as a kind in them, `was` after a `shared`, a record's or an enum's name, an effect's header, a secret's source, or a gate's header, and in the setup of a screen's view, and `queue` before `name full`, `purpose`, `retired`, and `log keep` where an item starts, `tenant` and `relation` where an item starts and `outside tenant` and `across tenants` after an effect's header or in a screen's setup, `keep` after a field's kind, `commits`, `waits`, and `steps` in an effect's header, and `keeps nothing`, `forget`, and `waits` after the address of a model or a service. What is asked of a list, `map`, `fold`, `sum`, `first`, is a method, whose names are of no one: a pure or a parameter may be called so. `ok(x)` and `err(x)` are a `Result` unless the program has a pure or an effect of that name. So `record Line { text: Text, key: Text, limit: Int }` compiles. A name that something is bound to, as in `is some(found)`, is not a keyword.
 
 The grammar of the language is written in [its specification](spec/grammar.md), and published from it for constrained decoding, as GBNF for llama.cpp and as Lark, so a model that writes through such a decoder writes a program that parses. A part of a form said to be on a line, a currency, `keep` and `for` of a field, `for` after a call, `by` after a block, or the text and the arguments of a gesture, is on the line where what comes before it ends, the last line of a text that runs over lines.
 
@@ -1712,7 +1717,7 @@ export import billing.invoices { Invoice }      // in billing.sky: gives Invoice
 - An enum's tags are named by its module too, so two files may have a tag `Open` each. A file reaches another's as `orders.Open`, or `orders.Status.Open`, also in a test of its kind, `is orders.Open`, or brings it with its enum, `import orders { Status }`; brought next to another `Open`, it is `Status.Open`. A window shows a tag as its own name, `Open`, and the log writes it by its module, `orders.Open`, and not by its enum. So a tag of another enum named the same later changes nothing of what the log holds, and an enum that moves with `was` does not leave in its module another with a tag of a name they share.
 - `use` brings a package in any file, in the forms of `import`; see [Files](#files).
 - `skelpy graph` prints each file of a program and what it imports.
-- A test file beside a module, `orders.test.sky` beside `orders.sky` (or beside the entry), holds tests, the pures they use, and what it brings with `import` and `use`. `skelpy test` reads it as part of that module, so its tests see the module's private names; it is not part of the program that runs, and not a program of its own. `skelpy test --only orders` runs the tests of that module alone, and those whose name says the word.
+- A test file beside a module, `orders.test.sky` beside `orders.sky` (or beside the entry), holds tests, benches, the pures they use, and what it brings with `import` and `use`. `skelpy test` reads it as part of that module, so its tests see the module's private names; it is not part of the program that runs, and not a program of its own. `skelpy test --only orders` runs the tests of that module alone, and those whose name says the word.
 - `skelpy dev` runs the program as its files are written: within a third of a second of a change of what any of them holds, `sky.json`, a view's files, a package read by its path, and `app.css` among them, and not when a file is only written again as it was, the new program takes the place of the one that runs, in the same process, on the same log, as a new version does ([an update](#an-update)), and each window is drawn anew with what it held where it was. A mistake is said on the terminal and over the page of every window, with its line, until it is mended, and the program before goes on meanwhile; an import that nothing uses yet is said on the terminal alone, and the program runs with it. The log is opened by the new program as a server that starts opens it: a change it is not read with, as a record whose fields changed with no `migrate`, is refused so, the log untouched and the program before going on; one that comes with its `migrate` runs it then, once, and a program from before it does not open the log again. The log stays this process's between the two programs. A call that waits for another system, of a window, of the operator, of a gate, or of the clock, goes on in the new program: it is run again from its start with the answers it has, as it is when they come, so what it asked is not asked twice, unless the program now says that system otherwise, or asks something else; and one whose effect the new program no longer has, or that no longer takes what it was given, fails with `unavailable`. A node of a cluster is not reloaded. `skelpy build` carries every file. `skelpy test` on a folder runs each program in it once, and not its modules as programs of their own.
 
 ## Views
@@ -2063,7 +2068,7 @@ A `test` runs on a world of its own, line after line, and after each line every 
 - **What a model or a service answers.** A test reaches no system, whatever keys the environment holds. `bank.get("/rate") -> 7` says what is answered when the program asks so, from that line on; the later of two lines that hold of one request is the one. `_` is any path, any prompt, or any value sent, and a value says the request whole, so `bank.post("/charges", Charge { ... }) -> "taken"` answers only that. The answer is a `Text`, or a value sent as JSON; `status 402`, from 400 to 599, which fails the call as that status does; or `nothing`, for one that is not reached. A request that no line holds of fails the call, and the test says which line to write. One at `memory://` that no line holds of answers what it is sent, as it does wherever the program runs.
 - **A database** of PostgreSQL, MySQL, or SQLite is the one the test gives: `database shop "create table items (id blob primary key, name text)"` makes a new one by its statements, and `database shop from "shop.sql"` by those of a file, read beside the test's file when the program loads. It is a file of SQLite in a folder of its own, removed when the test ends, whatever the program's database is, so what only PostgreSQL or MySQL reads is checked by `skelpy check --db`. `connect("memory://...")` needs none. A connection given no database fails the call.
 - **A test that does not hold** says its line, what was expected, what each value of the line was, how the call before it ended, and what the server's log would say. Of two long values that are not equal it says where they part, `they differ: at [7].piece, "rook" is not "pawn"`. `skelpy test --json` prints one document, `{ "ok": false, "tests": 9, "programs": 2, "failures": [{ "test", "file", "line", "col", "reason", "found" }], "errors": [] }`, with the `seed` and the `steps` of a failure under `--simulate`, and in `errors` the mistakes of the programs that do not compile.
-- A test file, `orders.test.sky` beside `orders.sky`, holds tests and what they use ([Modules](#modules)). It may repeat what its module brings with `import` or `use`, which is brought once.
+- A test file, `orders.test.sky` beside `orders.sky`, holds tests, benches, and what they use ([Modules](#modules)). It may repeat what its module brings with `import` or `use`, which is brought once.
 
 ### A test for all the values of a kind
 
@@ -2103,6 +2108,44 @@ error: "the boxes hold every item, and one fewer would not": expected many == 0 
 - **A kind is tried up to its ends,** so `a + b` of any two `Int`s is found to pass 64 bits. Where a value is never so large, the test says which are meant, `a in 0..1_000_000`.
 - **What breaks it is said by the smallest that was found.** The values that broke it are made smaller, item by item and number by number, for as long as the same line stops for the same reason, and those left are said first, `with items = 0`. `--simulate` says the seed too, and `--seed` replays it with the same values.
 - **A `where` that few values are of** leaves the test with none: when it holds of none in 1000 tries the test stops, and says so. What a value can be is better said by what it is chosen from, `size in 1..50`, and the `where` left to what holds between two.
+
+### A test for each of some values
+
+```sky
+pure number(roman: Text) -> Int {
+  var sum = 0
+  var before = 0
+  for letter in roman.chars().reverse() {
+    let value = match letter {
+      "I" -> 1
+      "V" -> 5
+      "X" -> 10
+      "L" -> 50
+      "C" -> 100
+      _ -> 0
+    }
+    sum = if value < before { sum - value } else { sum + value }
+    before = value
+  }
+  sum
+}
+
+test "roman numbers are read" for each ((roman, value) in [("IV", 4), ("IX", 9), ("XLII", 42), ("XCIX", 99)]) {
+  expect number(roman) == value
+}
+
+test "a letter stands at most three times" for each (letter in ["I", "X", "C"], times in 1..4) {
+  expect number(letter.repeat(times)) == times * number(letter)
+}
+```
+
+One `for each (...)` is run with every value of its lists, for the examples that are known: the table of a specification, the edges of a rule, each tag of an enum. One [`for all`](#a-test-for-all-the-values-of-a-kind) is run with values that are chosen, for what is right of all of them.
+
+- **Each value is a run of its own,** from the start of the program, in the order they are written. Of several lists, each value of the first is tried with each of the second, and so on. A list may read the values before it, `(n in 1..5, m in [n, n * 2])`, and `where` leaves some out.
+- **A value may be named by its parts,** `(roman, value)` or `Card { suit, rank }`, as in a `for` ([shapes](#shapes)).
+- **The first that breaks it is said** before what was found, `with (roman, value) = ("XCIX", 99)`, and the others are not run.
+- **At most 100000 are gone through,** with those that the `where` leaves out. A list that is empty stops the test, since nothing was tried.
+- **`--simulate` takes them in turn,** the first value with the seed 1, so a thousand runs try each of ten values with a hundred seeds.
 
 ### What other systems are asked
 
@@ -2176,6 +2219,65 @@ test "the last copy is paid once" {
 - **`skelpy test` makes them in the order they are written, and `--simulate` in any,** the next while those before it wait: for another system, for their queue, or for their answer to be sent. With `--nodes` each window is at a node of its own. The clock moves a second with the first of them, and a millisecond with each of the others.
 - **How they ended is said after the block,** by a line for each that was not done, `expect reject "sold out"` or `expect failure busy`, whichever it was. One that no line says stops the test. Which of them was first is not known, so what follows is what is so in every order.
 - **So a test finds what two do to each other.** The one above holds as it is run, and breaks under `--simulate`: both see the last copy, both pay, and one is told that it is sold out. An effect that takes the copy first, and has a message ask for the money, `after 0.ms charge(sale) key sale else give_back(sale)`, holds in every order.
+
+### How fast it is
+
+```sky
+record Card {
+  suit: Text
+  rank: Int
+}
+
+shared heaps: Map[Int, Int] = [:]
+
+pure dealt(count: Int) -> List[Card] {
+  (0..count).map(|at| Card { suit: "leaves", rank: (at * 7919) % 1000 })
+}
+
+pure start(count: Int) -> Map[Int, Int] {
+  (0..count).fold([:], |all, heap| all.with(heap, 5))
+}
+
+effect take(heap: Int, stones: Int) {
+  allow anyone
+  let some(left) = heaps[heap] else { reject "there is no such heap" }
+  if left < stones { reject "it has fewer stones" }
+  heaps[heap] <- left - stones
+}
+
+bench "a hand is put in order" for each (cards in [5, 52, 1000]) {
+  let hand = dealt(cards)
+  measure { hand.sort_by(|card| card.rank) }
+}
+
+bench "stones are taken" for each (count in [10, 1000]) {
+  heaps = start(count)
+  measure { take(3, 2) as anna }
+  expect heaps[3] == some(3)
+}
+```
+
+A `bench` says how long some lines of the program take, and how that grows with what they are given ([design](design/tests.md#how-fast-it-is)). `skelpy bench board.sky` says:
+
+```
+board.sky: about 5 s
+  a hand is put in order
+    cards = 5       502 ns     496 to 505      9 steps
+    cards = 52     5.10 µs   5.05 to 5.15    131 steps
+    cards = 1000    107 µs     106 to 110   3501 steps
+  stones are taken
+    count = 10     3.68 µs   3.62 to 3.90   17 steps   300 bytes logged
+    count = 1000   11.3 µs   11.2 to 11.9   29 steps   300 bytes logged
+2 benches in 1 program
+```
+
+- **`measure { ... }`** holds the lines whose time is taken, once in each bench. They are what a program does: calls of effects, `at 5.min { ... }`, `at once { ... }`, a `let`, an `if`, and on the last line a value, which is worked out and let go. What a test says of what was done, `expect`, and what it starts from, `session` or `heaps = ...`, stand outside it ([bench](errors.md#bench)).
+- **The lines before it are run once,** and each turn starts from the state they left, whatever the turn before wrote: the heap above has its five stones each time. The lines after it say what is so once a turn has run.
+- **`for each`** names the sizes it is measured with, as [in a test](#a-test-for-each-of-some-values). A bench of one size says little; one of three says whether a hand of twice the cards takes twice as long.
+- **What is said** is the time that half of the turns take no more than, and how far apart the five rounds of it were; the steps, how much the program computes, which are the same on every machine and in every run; and how much a turn adds to the log.
+- **It is the program that is measured,** the whole of a call with its `allow`, its queue, its commit, and its event as the log holds it, and not the disk, the network, or a window. Another system answers at once what the bench says it does. No `invariant` is checked between the lines, as on a server.
+- **It is run once as a test first,** with every line held, so a bench whose call is refused stops and says so, and no time is given for lines that did nothing.
+- **To see what a change does,** measure before it, `skelpy bench --json > before.json`, and after it, `skelpy bench --against before.json`: each row ends with `as before`, `1.40 times as long, 5.10 µs before`, or `2.10 times as fast, 5.10 µs before`. It is `as before` unless every round of the one was slower than every round of the other. Measure both on the same machine, with nothing else running: when every row changes alike, it is the machine that did.
 
 ## The log
 

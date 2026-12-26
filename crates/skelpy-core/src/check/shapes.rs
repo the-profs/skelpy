@@ -10,9 +10,11 @@ use super::walk::{
     each_stmt, each_ui, free_names, idents, inner_blocks, stmt_exprs, walk_expr, walk_item, walk_own, walk_stmts,
 };
 use crate::errors::suggest::did_you_mean;
-use crate::errors::{CompileError, Result, Span, fail, fail_help};
-use crate::syntax::ast::{Expr, ExprKind, FieldValue, ForAll, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
-use crate::syntax::parser::stmt_kind;
+use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
+use crate::syntax::ast::{
+    Expr, ExprKind, FieldValue, Item, ItemKind, Path, Step, Stmt, StmtKind, Test, TriedWith, UiKind,
+};
+use crate::syntax::parser::{item_kind, stmt_kind};
 use crate::syntax::show::{quoted, show_expr, show_type};
 use std::collections::{BTreeSet, HashMap};
 
@@ -24,6 +26,7 @@ fn not_in_effect(kind: &str) -> Option<&'static str> {
         "answers" => "a test says what a model or a service answers",
         "expect" => "a test says what is so; an effect refuses what is not, `if not so { reject \"why\" }`",
         "at" => "a test goes on at another time; an effect sends a message that comes then, `after 5.min remind(id)`",
+        "measure" => "a bench takes the time of a block, `bench \"...\" { measure { ... } }`",
         "atOnce" => "a test makes calls at the same moment; an effect calls one after another, in one commit",
         "gateCall" => "a test says what another system sends to a gate",
         "queueFull" => "a test says that a queue is full",
@@ -50,6 +53,62 @@ fn not_in_test(kind: &str) -> Option<&'static str> {
         "forget" => "an effect forgets a person, `forget caller`; a test calls the effect",
         _ => return None,
     })
+}
+
+// What is measured of a bench: one block of its lines, `measure { ... }`, which holds what the program does. What it
+// starts from is on the lines before it, and what is so once it has run after it. Its last line, or the last one of each
+// branch of its last `if`, may be a value alone, which is worked out and let go: the lines that are.
+fn measured<'a>(prog: &Program, at: &Span, test: &'a Test) -> Result<Vec<&'a Stmt>> {
+    fn values<'a>(body: &'a [Stmt], found: &mut Vec<&'a Stmt>) {
+        match body.last() {
+            Some(last) if matches!(last.kind, StmtKind::Result(_)) => found.push(last),
+            Some(Stmt { kind: StmtKind::If { then, els, .. }, .. }) => {
+                values(then, found);
+                values(els, found);
+            }
+            _ => {}
+        }
+    }
+    const WRITTEN: &str = "measure { ... } around the lines whose time is taken";
+    let outer: Vec<&Stmt> = test.body.iter().filter(|line| matches!(line.kind, StmtKind::Measure { .. })).collect();
+    let mut inner = Ok(());
+    each_stmt(&test.body, &mut |stmt| {
+        if matches!(stmt.kind, StmtKind::Measure { .. }) && !outer.iter().any(|one| std::ptr::eq(*one, stmt)) {
+            first(&mut inner, || {
+                fail_help(&stmt.span, "a measure is a line of its bench, and in no other block", WRITTEN)
+            });
+        }
+    });
+    inner?;
+    let body = match outer[..] {
+        [Stmt { kind: StmtKind::Measure { body }, .. }] => body,
+        [_, second, ..] => {
+            let help = "write another bench for it";
+            return fail_help(&second.span, "a bench measures one block, and this is the second", help);
+        }
+        _ => return fail_help(at, "a bench measures a block of its lines, and this one measures none", WRITTEN),
+    };
+    let mut wrong = Ok(());
+    each_stmt(body, &mut |stmt| {
+        let starts = matches!(&stmt.kind, StmtKind::Assign { name, .. }
+            if prog.shared.contains(name) || prog.secret(name).is_some());
+        let help = match stmt_kind(&stmt.kind) {
+            "expect" | "expectFailure" | "expectReject" => "say it after the block",
+            "session" | "close" | "database" | "answers" | "queueFull" => "say it on a line before the block",
+            _ if starts => "say it on a line before the block",
+            _ => return,
+        };
+        let said = "a measure holds what the program does, and no other line of a bench";
+        first(&mut wrong, || fail_help(&stmt.span, said, help));
+    });
+    wrong?;
+    if body.is_empty() {
+        let help = "measure { sorted(cards) }";
+        return fail_help(&outer[0].span, "a measure holds the lines whose time is taken", help);
+    }
+    let mut found = Vec::new();
+    values(body, &mut found);
+    Ok(found)
 }
 
 // The effect a line of a test calls, and who it says calls it, whether or not it names what the call gives.
@@ -145,13 +204,9 @@ fn first(found: &mut Result<()>, check: impl FnOnce() -> Result<()>) {
     }
 }
 
-/// Checks that each statement is one the program can carry out, where it is written.
-///
-/// # Errors
-///
-/// The first statement that is not.
-#[allow(clippy::too_many_lines)]
-pub fn check_shapes(prog: &Program) -> Result<()> {
+/// Checks that each statement is one the program can carry out, where it is written, and adds the first of each item
+/// that is not to `found`.
+pub fn check_shapes(prog: &Program, found: &mut Found) {
     // The names a screen keeps for its own window: what an effect may change with `=`.
     let mut window_names: Vec<String> = Vec::new();
     for item in &prog.items {
@@ -165,163 +220,183 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
         }
     }
     for item in &prog.items {
-        let mut found = Ok(());
-        match &item.kind {
-            ItemKind::Effect(effect) => {
-                foreign_words(&effect.body)?;
-                let mut made: BTreeSet<String> = effect.params.iter().map(|param| param.name.clone()).collect();
-                each_stmt(&effect.body, &mut |stmt| {
-                    first(&mut found, || {
-                        if let StmtKind::Let { name, .. } = &stmt.kind {
-                            made.insert(name.clone());
-                        }
-                        if let StmtKind::Assign { name, .. } = &stmt.kind {
-                            assignment(prog, name, &stmt.span, &window_names, &made)?;
-                        }
-                        let kind = stmt_kind(&stmt.kind);
-                        if let Some(why) = not_in_effect(kind) {
-                            let said = match kind {
-                                "expectFailure" => "expect failure",
-                                "expectReject" => "expect reject",
-                                "answers" => "an answer of another system",
-                                "at" => "another time",
-                                "atOnce" => "at once",
-                                "gateCall" => "a message of a gate",
-                                "queueFull" => "a full queue",
-                                other => other,
-                            };
-                            return fail_help(&stmt.span, format!("{said} cannot be in an effect"), why);
-                        }
-                        statement(prog, stmt)?;
-                        if let StmtKind::Allow(expr) = &stmt.kind {
-                            no_effect_call(prog, expr, None)?;
-                        }
-                        if let StmtKind::For { item, body, .. } = &stmt.kind {
-                            for_body(item, body)?;
-                        }
-                        Ok(())
-                    });
+        found.attempt(item_shapes(prog, item, &window_names));
+    }
+    found.attempt(effect_cycles(prog));
+}
+
+// The first statement of an item that the program cannot carry out where it is.
+#[allow(clippy::too_many_lines)]
+fn item_shapes(prog: &Program, item: &Item, window_names: &[String]) -> Result<()> {
+    let mut found = Ok(());
+    match &item.kind {
+        ItemKind::Effect(effect) => {
+            foreign_words(&effect.body)?;
+            let mut made: BTreeSet<String> = effect.params.iter().map(|param| param.name.clone()).collect();
+            each_stmt(&effect.body, &mut |stmt| {
+                first(&mut found, || {
+                    if let StmtKind::Let { name, .. } = &stmt.kind {
+                        made.insert(name.clone());
+                    }
+                    if let StmtKind::Assign { name, .. } = &stmt.kind {
+                        assignment(prog, name, &stmt.span, window_names, &made)?;
+                    }
+                    let kind = stmt_kind(&stmt.kind);
+                    if let Some(why) = not_in_effect(kind) {
+                        let said = match kind {
+                            "expectFailure" => "expect failure",
+                            "expectReject" => "expect reject",
+                            "answers" => "an answer of another system",
+                            "at" => "another time",
+                            "atOnce" => "at once",
+                            "gateCall" => "a message of a gate",
+                            "queueFull" => "a full queue",
+                            other => other,
+                        };
+                        return fail_help(&stmt.span, format!("{said} cannot be in an effect"), why);
+                    }
+                    statement(prog, stmt)?;
+                    if let StmtKind::Allow(expr) = &stmt.kind {
+                        no_effect_call(prog, expr, None)?;
+                    }
+                    if let StmtKind::For { item, body, .. } = &stmt.kind {
+                        for_body(item, body)?;
+                    }
+                    Ok(())
                 });
-                std::mem::replace(&mut found, Ok(()))?;
-                results(&effect.body, true)?;
-                early_ends(prog, &effect.body, &mut Changed::default())?;
-            }
-            ItemKind::Test(test) => {
-                test.all.iter().try_for_each(|all| tried(prog, all))?;
-                // `stock = 5` says what the state starts from, before anything happens to it; afterwards only effects
-                // change it.
-                let mut acted: Option<u32> = None;
-                each_stmt(&test.body, &mut |stmt| {
-                    first(&mut found, || {
-                        if let StmtKind::Result(value) = &stmt.kind {
-                            if let ExprKind::Method { recv, .. } = &value.kind
-                                && let ExprKind::Name(name) = &recv.kind
-                                && let Some(help) = prog.import_of(name)
-                            {
-                                return fail_help(&recv.span, format!("unknown name {name}"), help);
-                            }
-                            return fail_help(
-                                &stmt.span,
-                                "a value on a line of its own does nothing in a test",
-                                "check it: expect ...",
-                            );
-                        }
-                        let kind = stmt_kind(&stmt.kind);
-                        if let Some(why) = not_in_test(kind) {
-                            return fail_help(&stmt.span, format!("{kind} cannot be in a test"), why);
-                        }
-                        if let StmtKind::Write { path, .. } | StmtKind::Drop(path) = &stmt.kind {
-                            return fail_help(
-                                &stmt.span,
-                                format!("a test does not write {}: an effect does", path.root),
-                                format!(
-                                    "say what the test starts from on its first lines, {} = value, or call an effect that writes it",
-                                    path.root
-                                ),
-                            );
-                        }
-                        if let StmtKind::Assign { name, .. } = &stmt.kind
-                            && (prog.shared.contains(name) || prog.secret(name).is_some())
-                            && let Some(line) = acted
-                        {
-                            return fail_help(
-                                &stmt.span,
-                                format!(
-                                    "{name} = sets what the test starts from, and line {line} has already called an effect"
-                                ),
-                                format!("move it above line {line}"),
-                            );
-                        }
-                        if let StmtKind::GateCall { name, key, body } = &stmt.kind {
-                            message_of_a_gate(prog, &stmt.span, name, key, body)?;
-                        }
-                        if let StmtKind::AtOnce { body } = &stmt.kind {
-                            made_at_once(prog, &stmt.span, body)?;
-                        }
-                        if let StmtKind::QueueFull { name, .. } = &stmt.kind
-                            && !prog.shared.contains(name)
-                        {
-                            return Err(CompileError {
-                                help: did_you_mean(name, prog.shared.keys()),
-                                ..CompileError::new(
-                                    stmt.span.clone(),
-                                    format!("{name} is not shared state, and has no queue"),
-                                )
-                            });
-                        }
-                        let acts = matches!(
-                            stmt.kind,
-                            StmtKind::GateCall { .. }
-                                | StmtKind::At { .. }
-                                | StmtKind::AtOnce { .. }
-                                | StmtKind::QueueFull { .. }
-                        ) || called(prog, stmt).is_some();
-                        if acted.is_none() && acts {
-                            acted = Some(stmt.span.line);
-                        }
-                        statement(prog, stmt)
-                    });
-                });
-                std::mem::replace(&mut found, Ok(()))?;
-            }
-            ItemKind::View(view) => {
-                if let Some(allow) = &view.allow {
-                    no_effect_call(prog, allow, None)?;
-                }
-            }
-            ItemKind::Message(message) => {
-                if let Some(allow) = &message.allow {
-                    no_effect_call(prog, allow, None)?;
-                }
-            }
-            ItemKind::Screen(screen) => {
-                if let Some(allow) = &screen.allow {
-                    no_effect_call(prog, allow, None)?;
-                }
-            }
-            ItemKind::Invariant(invariant) => {
-                no_effect_call(prog, &invariant.expr, Some("an invariant reads the state and does not change it"))?;
-            }
-            _ => {}
+            });
+            std::mem::replace(&mut found, Ok(()))?;
+            results(&effect.body, true)?;
+            early_ends(prog, &effect.body, &mut Changed::default())?;
         }
-        // A new identity is made, and a total published, by an effect, which the log keeps; what is read again at each
-        // start does neither.
-        if matches!(
-            item.kind,
-            ItemKind::Shared(_)
-                | ItemKind::View(_)
-                | ItemKind::Message(_)
-                | ItemKind::Flow(_)
-                | ItemKind::Migrate(_)
-                | ItemKind::Invariant(_)
-        ) {
-            walk_item(item, &mut |e| first(&mut found, || reject_of_an_effect(prog, e)));
+        ItemKind::Test(test) => {
+            let of = item_kind(&item.kind);
+            test.with.iter().try_for_each(|with| tried(prog, with, of))?;
+            let values = if test.bench { measured(prog, &item.span, test)? } else { Vec::new() };
+            // `stock = 5` says what the state starts from, before anything happens to it; afterwards only effects
+            // change it.
+            let mut acted: Option<u32> = None;
+            each_stmt(&test.body, &mut |stmt| {
+                first(&mut found, || {
+                    if values.iter().any(|value| std::ptr::eq(*value, stmt)) {
+                        return Ok(());
+                    }
+                    if let StmtKind::Result(value) = &stmt.kind {
+                        if let ExprKind::Method { recv, .. } = &value.kind
+                            && let ExprKind::Name(name) = &recv.kind
+                            && let Some(help) = prog.import_of(name)
+                        {
+                            return fail_help(&recv.span, format!("unknown name {name}"), help);
+                        }
+                        return fail_help(
+                            &stmt.span,
+                            format!("a value on a line of its own does nothing in a {of}"),
+                            if test.bench {
+                                "check it, expect ..., or measure what works it out, as the last line of the measure"
+                            } else {
+                                "check it: expect ..."
+                            },
+                        );
+                    }
+                    let kind = stmt_kind(&stmt.kind);
+                    if let Some(why) = not_in_test(kind) {
+                        return fail_help(&stmt.span, format!("{kind} cannot be in a {of}"), why);
+                    }
+                    if kind == "measure" && !test.bench {
+                        let why = "a bench takes the time of a block: bench \"...\" { measure { ... } }";
+                        return fail_help(&stmt.span, "measure cannot be in a test", why);
+                    }
+                    if let StmtKind::Write { path, .. } | StmtKind::Drop(path) = &stmt.kind {
+                        return fail_help(
+                            &stmt.span,
+                            format!("a {of} does not write {}: an effect does", path.root),
+                            format!(
+                                "say what the {of} starts from on its first lines, {} = value, or call an effect that writes it",
+                                path.root
+                            ),
+                        );
+                    }
+                    if let StmtKind::Assign { name, .. } = &stmt.kind
+                        && (prog.shared.contains(name) || prog.secret(name).is_some())
+                        && let Some(line) = acted
+                    {
+                        return fail_help(
+                            &stmt.span,
+                            format!(
+                                "{name} = sets what the {of} starts from, and line {line} has already called an effect"
+                            ),
+                            format!("move it above line {line}"),
+                        );
+                    }
+                    if let StmtKind::GateCall { name, key, body } = &stmt.kind {
+                        message_of_a_gate(prog, &stmt.span, name, key, body)?;
+                    }
+                    if let StmtKind::AtOnce { body } = &stmt.kind {
+                        made_at_once(prog, &stmt.span, body)?;
+                    }
+                    if let StmtKind::QueueFull { name, .. } = &stmt.kind
+                        && !prog.shared.contains(name)
+                    {
+                        return Err(CompileError {
+                            help: did_you_mean(name, prog.shared.keys()),
+                            ..CompileError::new(
+                                stmt.span.clone(),
+                                format!("{name} is not shared state, and has no queue"),
+                            )
+                        });
+                    }
+                    let acts = matches!(
+                        stmt.kind,
+                        StmtKind::GateCall { .. }
+                            | StmtKind::At { .. }
+                            | StmtKind::AtOnce { .. }
+                            | StmtKind::Measure { .. }
+                            | StmtKind::QueueFull { .. }
+                    ) || called(prog, stmt).is_some();
+                    if acted.is_none() && acts {
+                        acted = Some(stmt.span.line);
+                    }
+                    statement(prog, stmt)
+                });
+            });
             std::mem::replace(&mut found, Ok(()))?;
         }
-        // Why a call was refused is the window's: a screen reads it, as it reads what is pending.
-        refusals(item)?;
+        ItemKind::View(view) => {
+            if let Some(allow) = &view.allow {
+                no_effect_call(prog, allow, None)?;
+            }
+        }
+        ItemKind::Message(message) => {
+            if let Some(allow) = &message.allow {
+                no_effect_call(prog, allow, None)?;
+            }
+        }
+        ItemKind::Screen(screen) => {
+            if let Some(allow) = &screen.allow {
+                no_effect_call(prog, allow, None)?;
+            }
+        }
+        ItemKind::Invariant(invariant) => {
+            no_effect_call(prog, &invariant.expr, Some("an invariant reads the state and does not change it"))?;
+        }
+        _ => {}
     }
-    effect_cycles(prog)
+    // A new identity is made, and a total published, by an effect, which the log keeps; what is read again at each
+    // start does neither.
+    if matches!(
+        item.kind,
+        ItemKind::Shared(_)
+            | ItemKind::View(_)
+            | ItemKind::Message(_)
+            | ItemKind::Flow(_)
+            | ItemKind::Migrate(_)
+            | ItemKind::Invariant(_)
+    ) {
+        walk_item(item, &mut |e| first(&mut found, || reject_of_an_effect(prog, e)));
+        std::mem::replace(&mut found, Ok(()))?;
+    }
+    // Why a call was refused is the window's: a screen reads it, as it reads what is pending.
+    refusals(item)
 }
 
 fn refusals(item: &Item) -> Result<()> {
@@ -847,17 +922,17 @@ fn drop_path(prog: &Program, path: &Path) -> Result<()> {
     Ok(())
 }
 
-// What a test is tried with is chosen before the test starts, from values and pures.
-fn tried(prog: &Program, all: &ForAll) -> Result<()> {
+// What a test or a bench is tried with is chosen before it starts, from values and pures.
+fn tried(prog: &Program, with: &TriedWith, of: &str) -> Result<()> {
     let mut found = Ok(());
-    for e in all.exprs() {
+    for e in with.exprs() {
         walk_expr(e, &mut |e| first(&mut found, || reject_of_an_effect(prog, e)));
         let read = idents(e).into_iter().find(|name| prog.shared.contains(name) || prog.secret(name).is_some());
         if let Some(name) = read.or_else(|| read_by_pures(prog, e).first().map(ToString::to_string)) {
             return fail_help(
                 &e.span,
-                format!("{name} is read here, and what a test is tried with is chosen before it starts"),
-                format!("choose it from values and pures alone, and read {name} on a line of the test"),
+                format!("{name} is read here, and what a {of} is tried with is chosen before it starts"),
+                format!("choose it from values and pures alone, and read {name} on a line of the {of}"),
             );
         }
     }

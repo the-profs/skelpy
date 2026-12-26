@@ -1420,7 +1420,7 @@ impl<'a> Checker<'a> {
             }
         }
         let bodies = prog.effects.keys().map(|name| &prog.effect(name).expect("an effect").body).chain(
-            prog.tests.iter().filter_map(|at| match &prog.items[*at].kind {
+            prog.tests.iter().chain(&prog.benches).filter_map(|at| match &prog.items[*at].kind {
                 ItemKind::Test(test) => Some(&test.body),
                 _ => None,
             }),
@@ -1889,9 +1889,9 @@ impl<'a> Checker<'a> {
     }
 
     // What a test is tried with, each value read by those after it, and by nothing the program has as it runs.
-    fn tried(&mut self, all: &'a ast::ForAll) -> Ordered<Ty> {
+    fn tried(&mut self, with: &'a ast::TriedWith) -> Ordered<Ty> {
         let mut scope = Scope::default();
-        for one in &all.values {
+        for one in &with.values {
             let t = match &one.of {
                 ast::Among::Kind(kind) => {
                     let said = |wrong: &SType| {
@@ -1911,9 +1911,10 @@ impl<'a> Checker<'a> {
                     self.item_of(&listed, &list.span)
                 }
             };
+            let t = self.shaped(one.shape.as_deref(), t);
             scope.set(one.name.clone(), t);
         }
-        if let Some(where_) = &all.where_ {
+        if let Some(where_) = &with.where_ {
             self.need(where_, &mut scope, &boolean());
         }
         scope.own
@@ -1922,8 +1923,8 @@ impl<'a> Checker<'a> {
     fn test(&mut self, test: &'a ast::Test) {
         // What a test can ask of the run so far, which the runtime puts in scope for it and nowhere else.
         let mut scope = self.globals();
-        if let Some(all) = &test.all {
-            scope.own = self.tried(all);
+        if let Some(with) = &test.with {
+            scope.own = self.tried(with);
         }
         scope.set("presence", rec("Presence"));
         scope.set("history", rec("History"));
@@ -2320,6 +2321,11 @@ impl<'a> Checker<'a> {
             }
             // What its calls give is read after it.
             StmtKind::AtOnce { body } => self.stmts(body, scope, in_effect),
+            StmtKind::Measure { body } => self.stmts(body, &mut scope.inner(), in_effect),
+            // The value of what a bench measures is worked out, and let go.
+            StmtKind::Result(value) if self.in_test => {
+                self.expr(value, scope);
+            }
             StmtKind::Result(value) => self.gives_back(value, scope),
             StmtKind::Return(value) => self.returned(value.as_ref(), &stmt.span, scope),
             StmtKind::Expect(expr) => {

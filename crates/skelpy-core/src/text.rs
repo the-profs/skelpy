@@ -39,10 +39,16 @@ pub fn trim(text: &str) -> &str {
 /// So many of a thing, in words: `1 event`, `2 events`, `2 people`.
 #[must_use]
 pub fn counted(n: usize, word: &str) -> String {
-    match (n, word) {
-        (1, _) => format!("1 {word}"),
-        (_, "person") => format!("{n} people"),
-        _ => format!("{n} {word}s"),
+    if n == 1 { format!("1 {word}") } else { format!("{n} {}", many(word)) }
+}
+
+/// The word for more than one of a thing: `events`, `benches`, `people`.
+#[must_use]
+pub fn many(word: &str) -> String {
+    match word {
+        "person" => "people".into(),
+        _ if word.ends_with("ch") => format!("{word}es"),
+        _ => format!("{word}s"),
     }
 }
 

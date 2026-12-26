@@ -144,13 +144,14 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("keyboard", r"is not reached by the keyboard|changes the order the keyboard goes in", None),
     (
         "test-values",
-        r"^a test of more values than one says for all|^expected (the values a test is for|what \S+ is one of)|, and what a test is tried with is chosen before it starts$|^no value of .+ is made for a test$",
+        r"^a (test|bench) of more values than one says for |^a bench is measured with each of |^for each goes through a list, and |^expected (the values it is for in|what \S+ is one of)|, and what a (test|bench) is tried with is chosen before it starts$|^no value of .+ is made for a test$",
         None,
     ),
-    ("test-state", r"^a test does not write |sets what the test starts from, and line ", None),
+    ("test-state", r"^a (test|bench) does not write |sets what the (test|bench) starts from, and line ", None),
+    ("bench", r"^a bench measures |^a measure (holds|is a line of) |^measure cannot be in ", None),
     (
         "test-line",
-        r" cannot be in (an effect|a test)$|^a value on a line of its own does nothing in a test$|is not a (model or a service|gate) of this program$|^a message of \S+ (makes one call, and this one makes |does not call |calls as )| is not shared state, and has no queue$| is not asked \S+\(|^history\.of takes an effect, |^a call made at once says |^at once (holds calls|is of two calls)| is what a call made at once gives|is no database of SQL, but |, and a test says what a secret of env holds$| is no status a system fails with",
+        r" cannot be in (an effect|a test|a bench)$|^a value on a line of its own does nothing in a (test|bench)$|is not a (model or a service|gate) of this program$|^a message of \S+ (makes one call, and this one makes |does not call |calls as )| is not shared state, and has no queue$| is not asked \S+\(|^history\.of takes an effect, |^a call made at once says |^at once (holds calls|is of two calls)| is what a call made at once gives|is no database of SQL, but |, and a test says what a secret of env holds$| is no status a system fails with",
         None,
     ),
     ("unused-import", r"^nothing in this file uses ", None),
@@ -166,7 +167,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("no-allow", r" must start with allow$| must allow$", None),
     (
         "name-taken",
-        r" of that name would hide it$|, and an? .+ cannot take its name$| is already (declared|a name of this file)| is given twice as a | is a tag of .+ and of | here, and the tag of |^a test named .+ is already on line ",
+        r" of that name would hide it$|, and an? .+ cannot take its name$| is already (declared|a name of this file)| is given twice as a | is a tag of .+ and of | here, and the tag of |^a (test|bench) named .+ is already on line ",
         None,
     ),
     ("two-rows", r"^effect \S+ touches ", None),
@@ -450,9 +451,23 @@ mod tests {
             ("due is Date, and an input of type=\"time\" gives an hour of the day, 09:30", "wrong-kind"),
             ("effect light has no method default", "unknown-name"),
             ("fill waits for shop, and the then of a write does not run it", "effect-in-place"),
+            ("status is a field of the rows, and a parameter of that name would hide it", "name-taken"),
+            ("tax is already a pure, and a parameter of that name would hide it", "name-taken"),
+            ("Order is already a name of this file", "name-taken"),
+            ("caller is made by the language, and a let cannot take its name", "name-taken"),
+        ] {
+            assert_eq!(kind_of(reason), Some(kind), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_mistake_of_a_test_or_of_a_bench_has_its_page() {
+        for (reason, kind) in [
             ("an answer of another system cannot be in an effect", "test-line"),
-            ("a test of more values than one says for all, and names them", "test-values"),
-            ("expected the values a test is for in parentheses, found n", "test-values"),
+            ("a test of more values than one says for all, or for each, and names them", "test-values"),
+            ("a bench is measured with each of the values it names", "test-values"),
+            ("for each goes through a list, and n names a kind", "test-values"),
+            ("expected the values it is for in parentheses, found n", "test-values"),
             ("expected what n is one of, found )", "test-values"),
             ("stock is read here, and what a test is tried with is chosen before it starts", "test-values"),
             ("no value of Replica[Int] is made for a test", "test-values"),
@@ -463,14 +478,15 @@ mod tests {
             ("strip is not a gate of this program", "test-line"),
             ("stok is not shared state, and has no queue", "test-line"),
             ("history.of takes an effect, and is how many times it was called", "test-line"),
+            ("a bench measures a block of its lines, and this one measures none", "bench"),
+            ("a measure holds what the program does, and no other line of a bench", "bench"),
+            ("a measure is a line of its bench, and in no other block", "bench"),
+            ("measure cannot be in a test", "bench"),
+            ("allow cannot be in a bench", "test-line"),
             ("at once holds calls, and nothing else", "test-line"),
             ("at once is of two calls or more", "test-line"),
             ("a call made at once says whose window makes it", "test-line"),
             ("go is what a call made at once gives, and is known once each has ended", "test-line"),
-            ("status is a field of the rows, and a parameter of that name would hide it", "name-taken"),
-            ("tax is already a pure, and a parameter of that name would hide it", "name-taken"),
-            ("Order is already a name of this file", "name-taken"),
-            ("caller is made by the language, and a let cannot take its name", "name-taken"),
         ] {
             assert_eq!(kind_of(reason), Some(kind), "{reason}");
         }

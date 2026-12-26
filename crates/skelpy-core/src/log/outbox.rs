@@ -27,7 +27,7 @@ fn line_of(job: &Crossing) -> Line {
 
 /// The messages that wait. Each lookup is kept ordered by the messages' numbers, which are given in the order they
 /// come, so a message comes in or goes out at the cost of a path through each, and not of a walk through the box.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Outbox {
     // The messages by their numbers, which are given in the order they come, so the box is read in that order.
     jobs: BTreeMap<JobId, Crossing>,

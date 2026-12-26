@@ -1,0 +1,33 @@
+about = "a test for each of some values runs with each, in the order of its lists, and says the first that breaks it; --simulate takes them in turn, a seed each"
+
+[[step]]
+run = ["test", "app.sky"]
+exit = 1
+stdout = "10 tests in 1 program, 6 failed\n"
+stderr = "error: \"a hundred is written with a letter of its own\": expected number(roman) == value\n  --> app.sky:66:3\n   |\n66 |   expect number(roman) == value\n   |   ^^^^^^\n   = with (roman, value) = (\"C\", 100)\n   = number(roman) is 0\n   = value is 100\n\nerror: \"a card is worth its rank\": expected worth == rank\n  --> app.sky:71:3\n   |\n71 |   expect worth == rank\n   |   ^^^^^^\n   = with Card { suit, rank } = { rank: 0, suit: \"ash\" }\n   = worth is 1\n   = rank is 0\n\nerror: \"a call that is refused\": take was refused: reject \"at most five\"\n  --> app.sky:75:3\n   |\n75 |   take(count) as anna\n   |   ^^^^\n   = with count = 6\n   = help: if it should, say so on the next line: expect reject \"at most five\"\n\nerror: \"none of them\": this holds of none of the values, so nothing is tried\n  --> app.sky:78:58\n   |\n78 | test \"none of them\" for each (count in 1..4) where count > 10 {\n   |                                                          ^\n\nerror: \"no list to go through\": a list here is empty, so nothing is tried\n  --> app.sky:82:40\n   |\n82 | test \"no list to go through\" for each (count in 5..5) {\n   |                                        ^^^^^\n\nerror: \"more than are gone through\": for each goes through 100000 values at most, and here are more\n  --> app.sky:86:60\n   |\n86 | test \"more than are gone through\" for each (a in 0..1_000, b in 0..1_000) {\n   |                                                            ^\n   = help: for all chooses some of the values instead of going through every one\n"
+
+[[step]]
+run = ["test", "app.sky", "--only", "stones", "--json"]
+stdout = "{\"ok\":true,\"tests\":1,\"programs\":1,\"failures\":[],\"errors\":[]}\n"
+
+[[step]]
+run = ["test", "app.sky", "--only", "refused", "--simulate", "--runs", "20"]
+exit = 1
+stdout = "1 test in 1 program, 1 failed\n"
+stderr = "error: \"a call that is refused\", with seed 3: take was refused: reject \"at most five\"\n  --> app.sky:75:3\n   |\n75 |   take(count) as anna\n   |   ^^^^\n   = with count = 6\n   = help: if it should, say so on the next line: expect reject \"at most five\"\n  the last steps:\n    the server stops and starts again from its log\n    line 75\n  replay it: skelpy test app.sky --simulate --seed 3\n"
+
+[[step]]
+run = ["test", "app.sky", "--only", "refused", "--simulate", "--nodes", "2", "--runs", "20"]
+exit = 1
+stdout = "1 test in 1 program, 1 failed\n"
+stderr = "error: \"a call that is refused\", with seed 3: take was refused: reject \"at most five\"\n  --> app.sky:75:3\n   |\n75 |   take(count) as anna\n   |   ^^^^\n   = with count = 6\n   = help: if it should, say so on the next line: expect reject \"at most five\"\n  the last steps:\n    copy a to b: 0\n    lose the copy of b to a\n    copy b to a: 0\n    line 75 at node b\n  replay it: skelpy test app.sky --simulate --nodes 2 --seed 3\n"
+
+[[step]]
+run = ["check", "wrong.sky"]
+exit = 1
+stderr = "error: stones is read here, and what a test is tried with is chosen before it starts\n --> wrong.sky:3:48\n  |\n3 | test \"a value of the state\" for each (count in [1, stones]) {\n  |                                                ^\n  = help: choose it from values and pures alone, and read stones on a line of the test\n  = see: skelpy explain test-values\n\nerror: high is already made here, and a parameter of that name would hide it\n --> wrong.sky:7:64\n  |\n7 | test \"a name that is there\" for each ((low, high) in [(1, 2)], high in [3]) {\n  |                                                                ^^^^\n  = help: use another name for the parameter\n  = see: skelpy explain name-taken\n\nerror: (low, high) is not a shape of Int\n  --> wrong.sky:11:40\n   |\n11 | test \"what may not be there\" for each ((low, high) in [1, 2]) {\n   |                                        ^\n   = see: skelpy explain shape\n\n3 errors\n"
+
+[[step]]
+run = ["check", "unread.sky"]
+exit = 1
+stderr = "error: for each goes through a list, and count names a kind\n --> unread.sky:1:25\n  |\n1 | test \"a kind\" for each (count: Int) {\n  |                         ^^^^^\n  = help: count in [...], or for all (count: ...), which chooses some\n  = see: skelpy explain test-values\n\nerror: a test of more values than one says for all, or for each, and names them\n --> unread.sky:5:16\n  |\n5 | test \"neither\" (count in [1]) {\n  |                ^\n  = help: for all (seats: Int, price: Money[eur]) { ... }\n  = see: skelpy explain test-values\n\nerror: some(count) may not be what is there, and a name is given to what always is\n --> unread.sky:9:40\n  |\n9 | test \"what may not be there\" for each (some(count) in [some(1)]) {\n  |                                        ^^^^\n  = help: ask for it with a match, or with is: if found is some(count) { ... }\n  = see: skelpy explain shape\n\n3 errors\n"

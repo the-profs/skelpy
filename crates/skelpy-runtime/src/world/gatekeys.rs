@@ -43,12 +43,14 @@ impl Hasher for Placed {
 type Hashes = HashSet<u128, BuildHasherDefault<Placed>>;
 
 // The keys of one hour, and when it starts.
+#[derive(Clone)]
 struct Hour {
     start: i64,
     keys: Vec<u128>,
 }
 
 // One gate's keys: how long it keeps them, each key taken, and the same by the hour, the oldest first.
+#[derive(Clone)]
 struct Gate {
     keep: i64,
     taken: Hashes,
@@ -117,6 +119,7 @@ fn hour_of(at: i64) -> i64 {
 }
 
 /// The keys taken, by gate and by the hour.
+#[derive(Clone)]
 pub(crate) struct GateKeys {
     gates: HashMap<String, Gate>,
     // When the first hour of any gate is due: before it, letting go looks at nothing.

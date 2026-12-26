@@ -1,0 +1,88 @@
+record Card {
+  suit: Text
+  rank: Int
+}
+
+enum Order {
+  Rising
+  Falling
+}
+
+shared stones = 12
+
+pure number(roman: Text) -> Int {
+  var sum = 0
+  var before = 0
+  for letter in roman.chars().reverse() {
+    let value = match letter {
+      "I" -> 1
+      "V" -> 5
+      "X" -> 10
+      _ -> 0
+    }
+    sum = if value < before { sum - value } else { sum + value }
+    before = value
+  }
+  sum
+}
+
+pure sorted(numbers: List[Int], order: Order) -> List[Int] {
+  match order {
+    Rising -> numbers.sort()
+    Falling -> numbers.sort_by(|n| 0 - n)
+  }
+}
+
+effect take(count: Int) {
+  allow anyone
+  if count > 5 {
+    reject "at most five"
+  }
+  stones <- stones - count
+}
+
+test "roman numbers are read" for each ((roman, value) in [("IV", 4), ("IX", 9), ("XIV", 14)]) {
+  expect number(roman) == value
+}
+
+test "each of them, by each of those before it" for each (
+  low in 0..3,
+  high in [low, low + 2],
+  (first, _) in [(low, high), (high, low)],
+) where low != high {
+  expect first == low or first == high
+}
+
+test "each has all the stones to start with" for each (count in [1, 5, 3]) {
+  take(count) as anna
+  expect stones == 12 - count
+}
+
+test "a list in an order is as long as it was" for each (order in [Rising, Falling], size in [0, 1, 40]) {
+  expect sorted((0..size).map(|n| n * 7 % 11), order).length() == size
+}
+
+test "a hundred is written with a letter of its own" for each ((roman, value) in [("XX", 20), ("C", 100), ("CX", 110)]) {
+  expect number(roman) == value
+}
+
+test "a card is worth its rank" for each (Card { suit, rank } in [Card { suit: "oak", rank: 3 }, Card { suit: "ash", rank: 0 }]) {
+  let worth = if suit == "ash" { 1 } else { rank }
+  expect worth == rank
+}
+
+test "a call that is refused" for each (count in 4..9) {
+  take(count) as anna
+}
+
+test "none of them" for each (count in 1..4) where count > 10 {
+  expect count > 0
+}
+
+test "no list to go through" for each (count in 5..5) {
+  expect count > 0
+}
+
+test "more than are gone through" for each (a in 0..1_000, b in 0..1_000) {
+  expect a + b >= 0
+}

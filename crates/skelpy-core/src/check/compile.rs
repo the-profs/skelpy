@@ -122,8 +122,9 @@ fn check_starts(prog: &Program) -> Result<()> {
 }
 
 // A pure, `min`, or `max` called on the last line of an effect is the effect's result, as any other expression there
-// is: a line that reads as a call is one of an effect, and only the program says which of the two the name is. A call of
-// an effect that gives a result is one too, in an effect that says it gives one: what it gave is named, and given.
+// is, and on the last line of what a bench measures the value it works out: a line that reads as a call is one of an
+// effect, and only the program says which of the two the name is. A call of an effect that gives a result is one too,
+// in an effect that says it gives one: what it gave is named, and given.
 fn settle_results(prog: &mut Program) {
     // The call of an effect as a line of its own, and what it gave.
     fn called(span: &Span, name: String, args: Vec<ast::Expr>) -> (ast::Stmt, ast::Expr) {
@@ -202,6 +203,12 @@ fn settle_results(prog: &mut Program) {
             asked(&mut effect.body, true);
         }
         if let ItemKind::Test(test) = &mut item.kind {
+            // What a bench measures may end with a value, and in a test no line is one.
+            for line in &mut test.body {
+                if let StmtKind::Measure { body } = &mut line.kind {
+                    last(body, &pures, None);
+                }
+            }
             asked(&mut test.body, false);
         }
     }
@@ -430,7 +437,7 @@ fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
     }
     found.attempt(check_turns(&prog));
     found.attempt(check_made(&prog));
-    found.attempt(check_shapes(&prog));
+    check_shapes(&prog, found);
     check_asked(&prog, found);
     found.attempt(check_secrets(&prog));
     check_pures(&prog, found);
@@ -597,7 +604,7 @@ fn check_was_tags(prog: &mut Program) -> Result<()> {
 fn held_at_once(item: &Item) -> usize {
     match &item.kind {
         ItemKind::Effect(effect) => effect.params.len() + places_of(&effect.body),
-        ItemKind::Test(test) => test.all.as_ref().map_or(0, |all| all.values.len()) + places_of(&test.body),
+        ItemKind::Test(test) => test.with.as_ref().map_or(0, |with| with.values.len()) + places_of(&test.body),
         _ => {
             let mut most = 0;
             item_exprs(item, &mut |e| most = most.max(places(e)));
@@ -830,7 +837,13 @@ fn index_items(items: Vec<Item>) -> Result<Program> {
             ItemKind::Secret(_) => prog.secrets.push(at),
             ItemKind::Purpose(one) => prog.purposes.insert(one.name.clone(), at),
             ItemKind::Component(one) => prog.components.insert(one.name.clone(), at),
-            ItemKind::Test(_) => prog.tests.push(at),
+            ItemKind::Test(test) => {
+                if test.bench {
+                    prog.benches.push(at);
+                } else {
+                    prog.tests.push(at);
+                }
+            }
             ItemKind::Invariant(_) => prog.invariants.push(at),
             _ => {}
         }

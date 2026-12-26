@@ -1,0 +1,31 @@
+shared stones = 12
+
+pure half(count: Int) -> Int {
+  count / 2
+}
+
+effect take(count: Int) {
+  allow anyone
+  stones <- stones - count
+}
+
+bench "nothing is measured" {
+  take(5) as anna
+}
+
+bench "what is said around it" {
+  measure {
+    stones = 4
+    take(3) as anna
+    expect stones == 1
+  }
+}
+
+bench "two of them" {
+  measure { half(12) }
+  measure { half(13) }
+}
+
+test "how long it takes" {
+  measure { take(5) as anna }
+}

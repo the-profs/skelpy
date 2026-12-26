@@ -1,0 +1,8 @@
+bench "three moves" {
+  measure {
+    take(3, 1) as anna
+    take(3, 1) as bruno
+    take(3, 1) as anna
+  }
+  expect heaps[3] == some(2)
+}

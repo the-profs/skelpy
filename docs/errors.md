@@ -1953,7 +1953,7 @@ flow by_title(posts) as PostRow limit 20 sort title
 
 ## test-values
 
-A test for more values than one says so after its name, `for all (...)`, and names each: one of a kind, `boxes: Int`, or one of a list, `size in 1..20`. They are chosen before the test starts, so a list and a `where` are worked out from values and pures: they read no `shared` value, no secret, and nothing that an effect does. A value that a program makes only as it runs, a function or a `Replica`, is chosen for no test: the test takes what it is worked out from, and works it out on a line of its own ([Tests](reference.md#a-test-for-all-the-values-of-a-kind)).
+A test for more values than one says so after its name, and names each: `for all (...)` chooses some, of a kind, `boxes: Int`, or of a list, `size in 1..20`, and `for each (...)` goes through lists, `size in [1, 12]`, which is what a `bench` takes. They are chosen before the test starts, so a list and a `where` are worked out from values and pures: they read no `shared` value, no secret, and nothing that an effect does. A value that a program makes only as it runs, a function or a `Replica`, is chosen for no test: the test takes what it is worked out from, and works it out on a line of its own ([for all](reference.md#a-test-for-all-the-values-of-a-kind), [for each](reference.md#a-test-for-each-of-some-values)).
 
 ```sky wrong
 shared room = 12
@@ -2059,6 +2059,50 @@ test "a card is refused" {
   bank.post("/charges", _) -> status 402
   pay(500) as anna
   expect failure unavailable
+}
+```
+
+## bench
+
+A bench measures one block of its lines, `measure { ... }`, which stands among them and in no other block. It holds what the program does, calls of effects, and on its last line a value, which is worked out: what the bench starts from, `cards = 52` or `session anna`, and what other systems answer are said on lines before it, and what is so once it has run, `expect`, on lines after it. A test has no `measure`: `skelpy test` says whether a program is right, and `skelpy bench` how long it takes ([How fast it is](reference.md#how-fast-it-is)).
+
+```sky wrong
+shared hands: List[List[Int]] = []
+
+pure sorted(cards: List[Int]) -> List[Int] {
+  cards.sort()
+}
+
+effect deal(cards: List[Int]) locks hands {
+  allow anyone
+  hands <- hands + [sorted(cards)]
+}
+
+bench "a hand is dealt" {
+  measure {
+    hands = []
+    deal([7, 2, 9]) as anna
+    expect hands == [[2, 7, 9]]
+  }
+}
+```
+
+```sky
+shared hands: List[List[Int]] = []
+
+pure sorted(cards: List[Int]) -> List[Int] {
+  cards.sort()
+}
+
+effect deal(cards: List[Int]) locks hands {
+  allow anyone
+  hands <- hands + [sorted(cards)]
+}
+
+bench "a hand is dealt" {
+  hands = []
+  measure { deal([7, 2, 9]) as anna }
+  expect hands == [[2, 7, 9]]
 }
 ```
 

@@ -19,11 +19,12 @@ use crate::operate::{
 };
 use crate::paths::{leaves, relative, resolve, written_with_slashes};
 use crate::processing::{processing_of, processing_text};
+use crate::programs::{Part, Programs};
 use crate::reader::Reader;
 use crate::security::program_report;
 use crate::status::status_lines;
 use crate::surface::{Surface, surfaces_of, surfaces_text};
-use crate::test::{self, Simulate};
+use crate::test::{Simulate, test};
 use crate::why::why_reaches;
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::render::{AGENT, render_errors};
@@ -629,10 +630,10 @@ impl McpServer {
         };
         let asked = get(args, "simulate") == Some(&Json::Bool(true));
         let simulated = Simulate::of(asked, count("runs")?, count("seed")?, count("nodes")?).map_err(Fault::Tool)?;
-        let mut report = test::Report::to(Reader::agent(&self.root), str_of(args, "only"));
-        report.programs(&target, simulated.as_ref()).map_err(Fault::Tool)?;
-        let found = report.json();
-        Ok((report.reader.lines(), Some(found)))
+        let mut programs = Programs::new(Part::Tests, Reader::agent(&self.root), str_of(args, "only"));
+        test(&mut programs, &target, simulated.as_ref()).map_err(Fault::Tool)?;
+        let found = programs.json(None);
+        Ok((programs.reader.lines(), Some(found)))
     }
 
     // Declarations, or a module, moved to another file.

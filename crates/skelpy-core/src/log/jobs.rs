@@ -15,6 +15,7 @@ pub type JobId = u64;
 
 // A job that waits, when it is to run, which is later than the job says once it could not, how many times it could not,
 // and whether its call waits now.
+#[derive(Clone)]
 struct Held {
     job: PendingJob,
     due: i64,
@@ -23,7 +24,7 @@ struct Held {
 }
 
 /// The jobs that wait. The lookups are kept ordered by the jobs' numbers.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Jobs {
     held: BTreeMap<JobId, Held>,
     next: JobId,

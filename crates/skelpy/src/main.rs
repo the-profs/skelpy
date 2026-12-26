@@ -15,6 +15,7 @@ macro_rules! eprintln {
 
 mod agents;
 mod args;
+mod bench;
 mod build;
 mod check;
 mod confirm;
@@ -33,6 +34,7 @@ mod paths;
 mod person;
 mod place;
 mod processing;
+mod programs;
 mod promise;
 mod reaches;
 mod reader;
@@ -149,6 +151,7 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
     match name {
         "add" => return packages::add(&parsed),
         "agents" => return agents::run(&parsed),
+        "bench" => return bench::run(&parsed),
         "build" => return build::run(&parsed),
         "check" => return check::run(&parsed),
         "dev" => return dev::run(&parsed),

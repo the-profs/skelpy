@@ -271,6 +271,8 @@ pub struct Program {
     pub version: HashMap<String, i64>,
     /// The tests.
     pub tests: Vec<usize>,
+    /// The benches.
+    pub benches: Vec<usize>,
     /// The rules of the state.
     pub invariants: Vec<usize>,
     /// The pures, those that call one another together, each after the ones it calls (`pure::rounds`), once they are asked

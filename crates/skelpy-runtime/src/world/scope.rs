@@ -266,6 +266,7 @@ fn history(st: &State) -> Value {
 
 /// What an aggregate read, for a `declassify` of it: the collection, what it adds up, the rows that went into it, and
 /// whether one of them makes more than half of it.
+#[derive(Clone)]
 pub(crate) struct Aggregated {
     collection: String,
     shown: String,
@@ -276,7 +277,7 @@ pub(crate) struct Aggregated {
 /// What `declassify` keeps: what each aggregate read, by the expression; the rows of each release by its collection and
 /// what it added up, `people@<hash>`, each row `key:value`, the hash of the key it answers to and of its value; and when
 /// each collection was last released.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Releases {
     pub(crate) aggregates: HashMap<u32, Aggregated>,
     pub(crate) past: HashMap<String, Vec<HashSet<String>>>,

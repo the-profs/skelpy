@@ -966,6 +966,11 @@ pub enum StmtKind {
         /// The calls, each of a window, or a message of a gate.
         body: Vec<Stmt>,
     },
+    /// `measure { sorted(cards) }`: the lines of a bench whose time is taken.
+    Measure {
+        /// The lines.
+        body: Vec<Stmt>,
+    },
     /// `gate name key "k" { }`.
     GateCall {
         /// The gate.
@@ -1825,27 +1830,33 @@ impl Gate {
     }
 }
 
-/// `test "name" { body }`, or `test "name" for all (n: Int) { body }`.
+/// `test "name" { body }`, or `test "name" for all (n: Int) { body }`; and `bench "name" { body }`, whose body measures a
+/// block of its lines.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Test {
+    /// Whether it is a bench.
+    pub bench: bool,
     /// Its name.
     pub name: String,
     /// The values it is tried with, when it is of more than one run.
-    pub all: Option<ForAll>,
+    pub with: Option<TriedWith>,
     /// Its body.
     pub body: Vec<Stmt>,
 }
 
-/// What a test is tried with, `for all (seats in 1..20, price: Money[eur]) where price > 0 eur`.
+/// What a test is tried with: any of the values, `for all (seats in 1..20, price: Money[eur]) where price > 0 eur`, or
+/// each of those of its lists, `for each (seats in [1, 20])`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ForAll {
+pub struct TriedWith {
+    /// Whether it is each of them, and not any.
+    pub each: bool,
     /// Its values, at least one, each of which may read those before it.
     pub values: Vec<Tried>,
     /// What holds of them.
     pub where_: Option<Expr>,
 }
 
-impl ForAll {
+impl TriedWith {
     /// What it is worked out from, in order: the lists, and what holds of the values.
     pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
         let lists =
@@ -1864,8 +1875,11 @@ impl ForAll {
 /// A value that a test is tried with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tried {
-    /// Its name.
+    /// Its name, or the text of the shape that names what it holds.
     pub name: String,
+    /// That shape, `(roman, value) in [("IV", 4), ("IX", 9)]`, whose names the lists after it, the `where`, and the
+    /// lines of the test read, each through a `let` of its own.
+    pub shape: Option<Box<Shape>>,
     /// Where it is named.
     pub span: Span,
     /// What it is one of.

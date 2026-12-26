@@ -1,0 +1,53 @@
+about = "skelpy bench measures the lines of each bench with each of the values it names, and says its steps and what it logs, the same in every run, beside its time, which is not; one that stops is said as a test is"
+
+[[step]]
+run = ["bench", "heaps.sky", "--time", "1ms"]
+stdout = "heaps.sky\n  numbers are put in order\n    order = \"rising\", count = 5{{text}} to {{text}} 9 steps\n    order = \"rising\", count = 40{{text}} to {{text}} 101 steps\n    order = \"falling\", count = 40{{text}} to {{text}} 101 steps\n  stones are taken\n    count = 10{{text}} to {{text}} 18 steps   390 bytes logged\n    count = 1000{{text}} to {{text}} 30 steps   390 bytes logged\n  a heap is judged\n    {{text}} to {{text}} 34 steps   1122 bytes logged\n  three moves\n    {{text}} to {{text}} 36 steps   1170 bytes logged\n4 benches in 1 program\n"
+
+[[step]]
+run = ["bench", "heaps.sky", "--time", "1ms", "--only", "three", "--json"]
+stdout = "{\"ok\":true,\"benches\":[{\"file\":\"heaps.sky\",\"bench\":\"three moves\",\"with\":{},\"nanoseconds\":{\"median\":{{text}},\"low\":{{text}},\"high\":{{text}}},\"steps\":36,\"logged\":1170,\"turns\":{{int}}}],\"programs\":1,\"failures\":[],\"errors\":[]}\n"
+
+[[step]]
+run = ["bench", "heaps.sky", "--time", "1ms", "--only", "in order", "--against", "before.json"]
+stdout = "heaps.sky\n  numbers are put in order\n    order = \"rising\", count = 5{{text}} to {{text}} 9 steps   {{text}} times as long, 2.00 ns before, 12 steps before\n    order = \"rising\", count = 40{{text}} to {{text}} 101 steps   as before\n    order = \"falling\", count = 40{{text}} to {{text}} 101 steps   {{text}} times as fast, 8000 s before, 40 bytes logged before\n1 bench in 1 program\n"
+
+[[step]]
+run = ["test", "heaps.sky"]
+stdout = "heaps.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["bench", "stops.sky", "--time", "1ms"]
+exit = 1
+stdout = "stops.sky\n  a call that is refused\n    count = 4{{text}} to {{text}} 5 steps   242 bytes logged\n  what is so once it has run\n2 benches in 1 program, 2 failed\n"
+stderr = "error: \"a call that is refused\": take was refused: reject \"at most five\"\n  --> stops.sky:12:13\n   |\n12 |   measure { take(count) as anna }\n   |             ^^^^\n   = with count = 6\n   = help: if it should, say so on the next line: expect reject \"at most five\"\n\nerror: \"what is so once it has run\": expected stones == 6\n  --> stops.sky:17:3\n   |\n17 |   expect stones == 6\n   |   ^^^^^^\n   = stones is 7\n"
+
+[[step]]
+run = ["bench", "stops.sky", "--time", "1ms", "--only", "once it has run", "--json"]
+exit = 1
+stdout = "{\"ok\":false,\"benches\":[],\"programs\":1,\"failures\":[{\"bench\":\"what is so once it has run\",\"file\":\"stops.sky\",\"line\":17,\"col\":3,\"reason\":\"expected stones == 6\",\"found\":[\"stones is 7\"]}],\"errors\":[]}\n"
+
+[[step]]
+run = ["bench", "heaps.sky", "--only", "nowhere"]
+exit = 1
+stderr = "no bench in heaps.sky is of a module nowhere, or says it in its name\n"
+
+[[step]]
+run = ["bench", "heaps.sky", "--time", "0s"]
+exit = 2
+stderr = "skelpy: --time takes a length of time such as 2s or 500ms, and \"0s\" is not one\n\nusage: skelpy bench [file.sky | folder]\n\n  measure the benches of a program, or of every program under a folder: how long the lines of each take, and how many steps\n\n  --only <module | words>   measure the benches of that module alone, and those whose name says these words\n  --time <time>             how long a bench is measured with each of its values; 1s\n  --against <file>          say what changed since the measure that --json printed in this file\n  --json                    print what the benches came to as JSON, each with its values, times, steps, and bytes logged\n"
+
+[[step]]
+run = ["bench", "heaps.sky", "--against", "heaps.sky"]
+exit = 1
+stderr = "skelpy: heaps.sky is not JSON: \"s\" at line 1, column 1\n"
+
+[[step]]
+run = ["bench", "heaps.sky", "--against", "sky.json"]
+exit = 1
+stderr = "skelpy: cannot read sky.json: {{text}}\n"
+
+[[step]]
+run = ["check", "wrong.sky"]
+exit = 1
+stderr = "error: a bench measures a block of its lines, and this one measures none\n  --> wrong.sky:12:1\n   |\n12 | bench \"nothing is measured\" {\n   | ^^^^^\n   = help: measure { ... } around the lines whose time is taken\n   = see: skelpy explain bench\n\nerror: a measure holds what the program does, and no other line of a bench\n  --> wrong.sky:18:12\n   |\n18 |     stones = 4\n   |            ^\n   = help: say it on a line before the block\n   = see: skelpy explain bench\n\nerror: a bench measures one block, and this is the second\n  --> wrong.sky:26:3\n   |\n26 |   measure { half(13) }\n   |   ^^^^^^^\n   = help: write another bench for it\n   = see: skelpy explain bench\n\nerror: measure cannot be in a test\n  --> wrong.sky:30:3\n   |\n30 |   measure { take(5) as anna }\n   |   ^^^^^^^\n   = help: a bench takes the time of a block: bench \"...\" { measure { ... } }\n   = see: skelpy explain bench\n\n4 errors\n"

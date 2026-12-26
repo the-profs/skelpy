@@ -7,6 +7,7 @@
 //! `forget` takes a person away, `session` keeps the windows, and `test` runs the tests.
 
 mod awaited;
+mod bench;
 mod call;
 mod checkpoint;
 mod clock;
@@ -37,6 +38,7 @@ mod tried;
 mod upgrade;
 pub mod window;
 
+pub use bench::{Cost, Measured};
 pub use call::{Kept, Outcome, Woken};
 pub use disk::Copied;
 pub use journal::{Root, SealedAway};
@@ -216,6 +218,7 @@ pub(crate) enum Touched {
 }
 
 /// The state of a program and its history.
+#[derive(Clone)]
 pub(crate) struct State {
     /// Each shared value, by its place among the program's shared names.
     pub(crate) shared: Vec<Value>,
@@ -604,13 +607,70 @@ impl World {
     // A world of a program, whose code is made once for all of its worlds, with the name its messages are sent from,
     // as a node of a cluster when it is one.
     fn made(prog: Arc<Program>, c: Arc<Compiled>, ids: Ids, origin: String, node: Option<Box<node::Node>>) -> World {
+        let count = c.shared.len();
+        let st = State::new(&prog, &c);
+        let mut world = World::around(st, prog, c, ids, origin, node);
+        world.st.copies = world.node.as_ref().map(|node| node.copies(&world.c.shared));
+        let gates: Vec<Arc<str>> = world.prog.gates().map(|(_, gate)| Arc::from(gate.name.as_str())).collect();
+        for name in gates {
+            let id = gate_id(&name);
+            world.st.gates.push((name, id));
+        }
+        world.every = clock::jobs(&world.c, world.st.time);
+        // A start is worked out as any value of the program is, with its pures and the versions of its records; the
+        // checker has seen to it that the pures it calls read no state.
+        for at in 0..count {
+            let value = world.start_of(at);
+            world.st.shared[at] = world.start_here(at, value);
+        }
+        world
+    }
+
+    /// Another world that stands where this one does and goes on apart from it, reaching the same systems: a bench
+    /// takes each of its turns on one. Of a world whose calls have all ended, and that has no log on disk.
+    pub(crate) fn standing(&self) -> World {
+        let (prog, c, origin) = (self.prog.clone(), self.c.clone(), self.origin.clone());
+        let mut world = World {
+            rel: self.rel.clone(),
+            keys: self.keys.clone(),
+            next_id: self.next_id,
+            gate_keys: self.gate_keys.clone(),
+            usage: self.usage.clone(),
+            sent: self.sent.clone(),
+            every: self.every.clone(),
+            placed: self.placed.clone(),
+            closing: self.closing.clone(),
+            dropping: self.dropping.clone(),
+            retries: self.retries.clone(),
+            deliveries: self.deliveries.clone(),
+            last_crossing: self.last_crossing.clone(),
+            opened: self.opened,
+            begun: self.begun,
+            delivery: self.delivery,
+            test: self.test.again(),
+            outside: self.outside.sharing(),
+            ..World::around(self.st.clone(), prog, c, self.ids, origin, None)
+        };
+        world.logs.echo = self.logs.echo;
+        world
+    }
+
+    // A world of a program around a state, which has not gone on from it.
+    fn around(
+        st: State,
+        prog: Arc<Program>,
+        c: Arc<Compiled>,
+        ids: Ids,
+        origin: String,
+        node: Option<Box<node::Node>>,
+    ) -> World {
         let gate_keys = gatekeys::GateKeys::new(&prog);
         let opened = opening(ids);
         let count = c.shared.len();
         let effect_texts = c.effect_at.keys().map(|name| (name.clone(), Value::text(&**name))).collect();
         let screen = c.screens.first().map_or_else(|| Arc::from("Page"), |screen| screen.name.clone());
-        let mut world = World {
-            st: State::new(&prog, &c),
+        World {
+            st,
             prog,
             c,
             turn: Turn::default(),
@@ -688,21 +748,7 @@ impl World {
             looked: None,
             node,
             outside: crate::outside::Outside::default(),
-        };
-        world.st.copies = world.node.as_ref().map(|node| node.copies(&world.c.shared));
-        let gates: Vec<Arc<str>> = world.prog.gates().map(|(_, gate)| Arc::from(gate.name.as_str())).collect();
-        for name in gates {
-            let id = gate_id(&name);
-            world.st.gates.push((name, id));
         }
-        world.every = clock::jobs(&world.c, world.st.time);
-        // A start is worked out as any value of the program is, with its pures and the versions of its records; the
-        // checker has seen to it that the pures it calls read no state.
-        for at in 0..count {
-            let value = world.start_of(at);
-            world.st.shared[at] = world.start_here(at, value);
-        }
-        world
     }
 
     /// The program.

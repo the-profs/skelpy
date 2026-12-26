@@ -1,8 +1,8 @@
 # Tests
 
-Status: built in part, on main and not released yet, step D7 of the [foundation roadmap](../foundation-roadmap.md): [tests for all the values of a kind](#for-all-the-values-of-a-kind), a simulation of [what other systems answer](#while-another-system-answers), and [calls made at the same moment](#calls-made-at-the-same-moment), are built. How a test is written is in the [reference](../reference.md#tests).
+Status: built in part, on main and not released yet, step D7 of the [foundation roadmap](../foundation-roadmap.md): [tests for all the values of a kind](#for-all-the-values-of-a-kind), a simulation of [what other systems answer](#while-another-system-answers), [calls made at the same moment](#calls-made-at-the-same-moment), and [benches](#how-fast-it-is), are built. How a test is written is in the [reference](../reference.md#tests).
 
-A test is a block of the language, beside what it tests, and runs in a world of its own that starts from nothing. So it needs no library, no server, and no order between two of them, and every rule of the program, its invariants among them, is held after each of its lines. `--simulate` runs the same test as a server would, many times, with what one meets between two lines.
+A test is a block of the language, beside what it tests, and runs in a world of its own that starts from nothing. So it needs no library, no server, and no order between two of them, and every rule of the program, its invariants among them, is held after each of its lines. `--simulate` runs the same test as a server would, many times, with what one meets between two lines. A bench is written as a test is, and says how long some of its lines take.
 
 ## For all the values of a kind
 
@@ -49,3 +49,19 @@ A program is asked by many, and its author tries it alone. An effect that holds 
 - **They are one moment for the clock.** A test's clock moves a second with each call, and a call waits for its queue no longer than its effect lets it, a second when it says nothing. Five calls that each took a second would have had the last refused as `busy`, by a test's clock and by no server. So the clock moves a second with the first of them, and no more than a millisecond with each of the others, by which the log tells them apart.
 
 **A gate's message is sent again.** A server has a window's call wait for its queue, and tells another system at once that it is `busy`, which then sends its message again. So does a simulation, by the same key, and the message is taken once.
+
+## How fast it is
+
+`bench "a hand is put in order" for each (cards in [5, 52, 1000]) { let hand = dealt(cards)  measure { hand.sort_by(|card| card.rank) } }` says how long the lines of `measure` take, with each of three hands.
+
+Whoever writes a program guesses where its time goes, and is wrong as often as not. The profilers and the libraries of benches of other languages are tools beside the language, each with its own way to be started, to keep a compiler from leaving out what nothing reads, and to be set up again for each turn. Here the language runs the program, so it knows what a turn is, what it wrote, and how to put it back.
+
+- **It is a test around one block.** What it starts from, who calls, and what another system answers are said as in a test, so whoever can write a test can write a bench, and the case of a test that is slow is measured by copying its lines. What is measured is the block and nothing around it. A value on its last line is worked out though nothing reads it.
+- **Each turn starts from the same state.** A call that adds a row would add it to a longer list at each turn, and the time would say how many turns there were. The state is persistent, so a turn is given the one before the first at the cost of a count, and what a turn wrote is let go. What only the first call of a server pays, what an effect compiles or an index makes once, is paid before the first turn that counts.
+- **It takes a list of sizes.** One time says little: 107 µs may be much or nothing. Three say how it grows, and that is what decides whether a program goes on working when it holds ten times as much. So `for each` stands in the first line, as in a test, and is one form for both. `for all` does not, since a size that is chosen anew cannot be compared with the one of yesterday.
+- **It says a time and a count.** The time is what matters, and is of one machine in one moment. The steps are those that an effect's `steps` bounds, and are the same on every machine and in every run: a change that takes as many steps as before and more time is a change of Skelpy or of the machine, and one that takes twice the steps is one of the program. What a turn logs is what the disk of a server is given, which the time leaves out.
+- **It says how far off it may be.** A machine is slow for a while, when it does something else. The benches of a program take turns, five rounds of each, so that such a while falls on one round of every one, and not on every round of one. The time said is the median, which a few turns that were interrupted do not move, and beside it stand the lowest and the highest of the five rounds. A change is said only where the rounds of the one measure and those of the other do not meet.
+- **It holds, or is not measured.** A call that is refused is a fast one. So a bench is run once as the test that it is, with its `expect` and every `invariant`, before any time is taken.
+- **It has no bound that fails it.** `measure at most 5.ms` would be right on the machine of whoever wrote it, and break on another, or on a day when that one is busy. A bound on what an effect computes is a rule of the program, and is `steps` in its header.
+
+**What it leaves out** is what a server does beside the program: the log on a disk, the network, the windows and what each is sent. Those are Skelpy's, the same for every program, and are measured by the benches of this repository ([limits](../limits.md)).

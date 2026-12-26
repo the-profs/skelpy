@@ -263,7 +263,7 @@ pub fn settle_tenant(prog: &mut Program) -> Result<()> {
         });
     }
     // A test says which organisation each call of an effect of one runs in.
-    for &at in &prog.tests {
+    for &at in prog.tests.iter().chain(&prog.benches) {
         let ItemKind::Test(test) = &prog.items[at].kind else { continue };
         let needs_place = |found: &mut Found, name: &str, given: bool, span: &Span| {
             if prog.effect(name).is_some_and(|effect| effect.place.is_none() && effect.name != "forget") && !given {

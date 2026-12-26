@@ -1,0 +1,18 @@
+shared stones = 12
+
+effect take(count: Int) {
+  allow anyone
+  if count > 5 {
+    reject "at most five"
+  }
+  stones <- stones - count
+}
+
+bench "a call that is refused" for each (count in [4, 6, 8]) {
+  measure { take(count) as anna }
+}
+
+bench "what is so once it has run" {
+  measure { take(5) as anna }
+  expect stones == 6
+}

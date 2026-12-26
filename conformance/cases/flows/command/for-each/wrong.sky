@@ -1,0 +1,13 @@
+shared stones = 12
+
+test "a value of the state" for each (count in [1, stones]) {
+  expect count > 0
+}
+
+test "a name that is there" for each ((low, high) in [(1, 2)], high in [3]) {
+  expect low < high
+}
+
+test "what may not be there" for each ((low, high) in [1, 2]) {
+  expect low < high
+}

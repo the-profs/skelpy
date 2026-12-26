@@ -2,7 +2,7 @@
 //! `every`, a screen's start values, and a message's `allow` to a function of the evaluator's code, and each statement
 //! to a step whose names are places in a frame, so a call reads its names without looking them up.
 
-use super::tried::{AllCode, Known};
+use super::tried::{Known, WithCode};
 use skelpy_core::check::effects::Touched;
 use skelpy_core::check::personal::{personal_locks, shortest_keep};
 use skelpy_core::check::program::{Program, QueueNeed};
@@ -170,6 +170,8 @@ pub(crate) enum Sk {
     },
     /// `at once { ... }`: the calls, each a line of its own or in the block of its gate's message.
     AtOnce(Vec<St>),
+    /// `measure { ... }`: the lines whose time a bench takes.
+    Measure(Vec<St>),
     GateCall {
         name: Arc<str>,
         key: String,
@@ -238,11 +240,11 @@ pub(crate) struct EffectCode {
     pub(crate) keep: Option<i64>,
 }
 
-/// A test: its name, its lines, and how many places its frame has.
+/// A test or a bench: its name, what it is tried with, its lines, and how many places its frame has.
 #[derive(Debug)]
 pub(crate) struct TestCode {
     pub(crate) name: String,
-    pub(crate) all: Option<AllCode>,
+    pub(crate) with: Option<WithCode>,
     pub(crate) body: Vec<St>,
     pub(crate) slots: usize,
 }
@@ -297,6 +299,7 @@ pub(crate) struct Compiled {
     pub(crate) effects: Vec<EffectCode>,
     pub(crate) effect_at: HashMap<Arc<str>, usize>,
     pub(crate) tests: Vec<TestCode>,
+    pub(crate) benches: Vec<TestCode>,
     known: Option<Arc<Known>>,
     pub(crate) invariants: Vec<InvariantCode>,
     pub(crate) everies: Vec<EveryCode>,
@@ -331,6 +334,7 @@ impl Compiled {
             effects: Vec::new(),
             effect_at: HashMap::new(),
             tests: Vec::new(),
+            benches: Vec::new(),
             known: None,
             invariants: Vec::new(),
             everies: Vec::new(),
@@ -351,12 +355,9 @@ impl Compiled {
             compiled.effect_at.insert(made.name.clone(), at);
             compiled.effects.push(made);
         }
-        for at in &prog.tests {
+        for at in prog.tests.iter().chain(&prog.benches) {
             if let ItemKind::Test(test) = &prog.item(*at).kind {
-                let mut scope = Scope::default();
-                let all = test.all.as_ref().map(|all| AllCode::new(prog, all, &mut compiled, &mut scope));
-                let body = compiled.block(prog, &test.body, &mut scope, true);
-                compiled.tests.push(TestCode { name: test.name.clone(), all, body, slots: scope.max });
+                compiled.test(prog, test);
             }
         }
         for at in &prog.invariants {
@@ -415,6 +416,16 @@ impl Compiled {
             || compiled.effects.iter().any(|effect| effect.params.iter().any(|param| param.personal.is_some()));
         compiled.sources = super::scope::sources(prog, &compiled);
         compiled
+    }
+
+    // A test, or a bench, whose lines are compiled as those of a test are.
+    fn test(&mut self, prog: &Program, test: &ast::Test) {
+        let mut scope = Scope::default();
+        let with = test.with.as_ref().map(|with| WithCode::new(prog, with, self, &mut scope));
+        let body = self.block(prog, &test.body, &mut scope, true);
+        let code = TestCode { name: test.name.clone(), with, body, slots: scope.max };
+        let all = if test.bench { &mut self.benches } else { &mut self.tests };
+        all.push(code);
     }
 
     fn effect<'p>(&mut self, prog: &'p Program, effect: &'p ast::Effect, touched: &mut Touched<'p>) -> EffectCode {
@@ -629,6 +640,7 @@ impl Compiled {
                     Sk::At { ms, body: self.block(prog, body, scope, in_test) }
                 }
                 StmtKind::AtOnce { body } => Sk::AtOnce(self.block(prog, body, scope, in_test)),
+                StmtKind::Measure { body } => Sk::Measure(self.block(prog, body, scope, in_test)),
                 StmtKind::GateCall { name, key, body } => Sk::GateCall {
                     name: name.as_str().into(),
                     key: key.clone(),

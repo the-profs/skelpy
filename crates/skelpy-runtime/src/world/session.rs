@@ -50,7 +50,7 @@ pub(crate) struct Session {
 }
 
 /// The windows, in the order they opened, each found by its name.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Sessions {
     order: Vec<Option<(Arc<str>, Session)>>,
     at: Map<Arc<str>, usize>,

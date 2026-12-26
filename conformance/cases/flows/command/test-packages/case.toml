@@ -11,7 +11,7 @@ stdout = "app/app.sky: ok (0 screens, 2 effects)\n"
 [[step]]
 run = ["test", "odd"]
 exit = 1
-stderr = "error: a test file holds tests, the pures they use, and imports, and not an effect\n --> odd/app.test.sky:3:8\n  |\n3 | effect more() {\n  |        ^^^^\n  = help: declare it in app.sky\n"
+stderr = "error: a test file holds tests, benches, the pures they use, and imports, and not an effect\n --> odd/app.test.sky:3:8\n  |\n3 | effect more() {\n  |        ^^^^\n  = help: declare it in app.sky\n"
 
 [[step]]
 run = ["test"]
