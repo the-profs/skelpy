@@ -58,7 +58,7 @@ stderr = "error: by_day is drawn with other arguments too, and s-scroll does not
 [[step]]
 run = ["check", "name-alone"]
 exit = 1
-stderr = "error: by_day takes 1 argument, found 0\n --> name-alone/Home.skyview:7:120\n  |\n7 |     <b s-for=\"d in by_day('mon') key d.id\">{d.day}</b><i s-for=\"d in by_day('tue') key d.id\">{d.day}</i><p s-if=\"first(by_day) { r in true } is some(r)\">{r.day}</p>\n  |                                                                                                                        ^^^^^^\n  = help: by_day(on: Text)\n  = see: skelpy explain arguments\n"
+stderr = "error: by_day takes 1 argument, found 0\n --> name-alone/Home.skyview:7:114\n  |\n7 |     <b s-for=\"d in by_day('mon') key d.id\">{d.day}</b><i s-for=\"d in by_day('tue') key d.id\">{d.day}</i><p s-if=\"by_day.first() is some(r)\">{r.day}</p>\n  |                                                                                                                  ^^^^^^\n  = help: by_day(on: Text)\n  = see: skelpy explain arguments\n"
 
 [[step]]
 run = ["check", "form-missing"]

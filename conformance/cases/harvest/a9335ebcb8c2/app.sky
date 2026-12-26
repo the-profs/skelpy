@@ -11,6 +11,6 @@
       }
       effect all() locks customers {
         allow caller == operator
-        published <- declassify(sum(customers) { c in c.spent })
+        published <- declassify(customers.sum(|c| c.spent))
       }
     

@@ -12,7 +12,7 @@
 <template>
   <main class="page">
     <h1>{t.notes}</h1>
-    <p class="count">{t.count(count(app.all) { n in true })}</p>
+    <p class="count">{t.count(app.all.count())}</p>
     <form s-form @submit="app.add(draft, stars)">
       <label>Text <input s-model="draft" /></label>
       <label>Stars <input s-model="stars" inputmode="numeric" /></label>

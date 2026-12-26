@@ -258,21 +258,6 @@ pub enum ExprKind {
         /// What it is asked to be.
         pattern: Pattern,
     },
-    /// `fold(list, init) { acc, item in body }`.
-    Fold {
-        /// The list.
-        list: Box<Expr>,
-        /// The start.
-        init: Box<Expr>,
-        /// The name of what is carried.
-        acc: String,
-        /// The name of each item.
-        item: String,
-        /// The shapes the program wrote for what is carried and for each item, as `shape` of a `Map`.
-        shapes: [Option<Box<Shape>>; 2],
-        /// What each step gives.
-        body: Box<Expr>,
-    },
     /// `if cond { a } else { b }`.
     If {
         /// The condition.
@@ -332,25 +317,6 @@ pub enum ExprKind {
         /// The field of those rows that names the row.
         by: Option<String>,
     },
-    /// `map`, `sum`, `count`, `mean`, `first`, and `last`, with their block.
-    Map {
-        /// The list.
-        list: Box<Expr>,
-        /// The name of each row.
-        item: String,
-        /// The shape the program wrote for it, `(id, total)`, when it names what it holds and not it.
-        shape: Option<Box<Shape>>,
-        /// What each row gives.
-        body: Box<Expr>,
-        /// The aggregate, or a map.
-        agg: Option<Aggregate>,
-        /// The start of a sum.
-        init: Option<Box<Expr>>,
-        /// The field `first` and `last` order by.
-        by: Option<String>,
-        /// The rows read.
-        where_: Option<Box<Expr>>,
-    },
     /// `Order { qty: 1 }`, and `Order { ..order, qty: 1 }`.
     Record {
         /// The record.
@@ -367,8 +333,8 @@ pub enum ExprKind {
         /// The currency, in capitals.
         cur: String,
     },
-    /// Lines between braces that give a value: the body of a pure or of a function, a branch, or what a `map` does with
-    /// each. One of a single value is that value itself, so a block always holds more.
+    /// Lines between braces that give a value: the body of a pure or of a function, or a branch. One of a single value is
+    /// that value itself, so a block always holds more.
     Block(Vec<Stmt>),
     /// `|a, b| a + b`, a function.
     Lambda(Box<Lambda>),
@@ -624,35 +590,6 @@ impl Shape {
             ShapeKind::Tuple(_) | ShapeKind::Record(..) => self.parts().into_iter().find_map(Shape::asks),
             ShapeKind::Either(all) if all.iter().any(|one| one.asks().is_none()) => None,
             _ => Some(self),
-        }
-    }
-}
-
-/// An aggregate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Aggregate {
-    /// `sum`.
-    Sum,
-    /// `count`.
-    Count,
-    /// `mean`.
-    Mean,
-    /// `first`.
-    First,
-    /// `last`.
-    Last,
-}
-
-impl Aggregate {
-    /// Its name.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Aggregate::Sum => "sum",
-            Aggregate::Count => "count",
-            Aggregate::Mean => "mean",
-            Aggregate::First => "first",
-            Aggregate::Last => "last",
         }
     }
 }

@@ -23,10 +23,10 @@ effect leave(from: Date) {
 
 effect told() -> List[Text] locks days {
   allow anyone
-  map(days) { one in "{one.name} on {one.day}" }
+  days.map(|one| "{one.name} on {one.day}")
 }
 
 effect kept() -> List[Holiday] locks years {
   allow anyone
-  fold(years, []) { all, year in all + year.days }
+  years.fold([], |all, year| all + year.days)
 }

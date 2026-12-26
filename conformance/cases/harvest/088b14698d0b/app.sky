@@ -12,7 +12,7 @@ effect add(turn: Int, name: Text) {
 shared out = 0
 effect pick() {
   allow anyone
-  if first(line) { w in true } is some(x) {
+  if line.first() is some(x) {
     out <- x.turn
   }
 }

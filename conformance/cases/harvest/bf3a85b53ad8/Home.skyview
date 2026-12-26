@@ -1,7 +1,7 @@
 <skelpy setup screen>
   import app
   local name = ""
-  derived left = 20 - count(app.all) { b in true }
+  derived left = 20 - app.all.count()
   derived label = "{left} seats left for {name}"
 </skelpy>
 

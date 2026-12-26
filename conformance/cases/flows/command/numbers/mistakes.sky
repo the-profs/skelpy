@@ -24,7 +24,7 @@ pure meeting(a: Money[eur], b: Money[usd]) -> Decimal { a.divide(b, 2, "down") }
 pure left(a: Money[eur]) -> Money[eur] { a % 3 }
 pure unsaid(a: Money[eur], b: Money[eur]) -> Decimal { a.divide(b) }
 pure scaled(a: Money[eur], r: Float) -> Money[eur] { a * r }
-pure middle(rates: List[Decimal]) -> Option[Decimal] { mean(rates) { r in r } }
+pure middle(rates: List[Decimal]) -> Option[Decimal] { rates.mean() }
 pure near(a: Decimal) -> Decimal { a.round(2, "nearest") }
 pure asked(a: Float) -> Float { a.sine() }
 pure read(a: Text) -> Option[u8] { u8.read(a) }

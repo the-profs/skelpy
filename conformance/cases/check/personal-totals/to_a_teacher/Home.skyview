@@ -4,6 +4,6 @@
 
 <template>
   <main>
-    <p>{sum(rows) { r in mark_of(r.id) }}</p>
+    <p>{rows.sum(|r| mark_of(r.id))}</p>
   </main>
 </template>

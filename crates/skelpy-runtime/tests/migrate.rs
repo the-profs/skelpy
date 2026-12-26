@@ -165,7 +165,7 @@ migrate Line 2 -> 3 {
 }
 
 migrate Order 1 -> 2 (id: Id, lines: List[Line], best: Option[Line], named: Map[Text, (Int, Line)], paid: Paid) {
-  Order { id: id, lines: append(lines, Line { id: id, total: sum(lines, 0 eur) { l in l.total }, count: 2 }), best: best, named: named, paid: paid }
+  Order { id: id, lines: append(lines, Line { id: id, total: lines.sum(|l| l.total), count: 2 }), best: best, named: named, paid: paid }
 }
 
 shared orders: List[Order] = []

@@ -292,18 +292,30 @@ fn a_match_of_a_tuple_written_there_reads_it_as_one_of_a_name() {
     assert_eq!(given(&prog, "apart", &args), given(&prog, "named", &args));
 }
 
-// What a `?` ends is the pure it is in, from inside the loops it is in and no others, wherever that pure is written.
+// What a `?` ends is the pure it is in, from inside the loops it is in, or the function it is in, and no other.
 #[test]
-fn a_question_mark_ends_its_own_pure_from_inside_its_loops() {
+fn a_question_mark_ends_its_own_pure_from_inside_its_loops_and_its_own_function() {
     let prog = program(
         "pure one(n: Int) -> Result[Int, Text] { if n > 9 { err(\"{n} is over\") } else { ok(n) } }
-        pure total(xs: List[Int]) -> Result[Int, Text] { ok(sum(xs) { x in one(x)? }) }
-        pure listed(xs: List[Int]) -> Result[List[Int], Text] { ok(map(xs) { x in one(x)? }) }
-        pure folded(xs: List[Int]) -> Result[Int, Text] { ok(fold(xs, 0) { all, x in all + one(x)? }) }
-        pure deep(xss: List[List[Int]]) -> Result[Int, Text] { ok(sum(xss) { xs in fold(xs, 0) { all, x in all + one(x)? } }) }
-        pure started(xs: List[Int]) -> Option[Int] { some(sum(xs, xs[1]?) { x in x }) }
+        pure total(xs: List[Int]) -> Result[Int, Text] {
+          var sum = 0
+          for x in xs { sum = sum + one(x)? }
+          ok(sum)
+        }
+        pure listed(xs: List[Int]) -> Result[List[Int], Text] {
+          var all: List[Int] = []
+          for x in xs { all = all + [one(x)?] }
+          ok(all)
+        }
+        pure folded(xs: List[Int]) -> Result[Int, Text] { xs.fold(ok(0), |all, x| ok(all? + one(x)?)) }
+        pure deep(xss: List[List[Int]]) -> Result[Int, Text] {
+          var sum = 0
+          for xs in xss { for x in xs { sum = sum + one(x)? } }
+          ok(sum)
+        }
+        pure started(xs: List[Int]) -> Option[Int] { some((xs[1]? + xs.sum())) }
         pure each(xss: List[List[Int]]) -> List[Int] {
-          map(xss) { xs in total(xs).default(0 - 1) + listed(xs).default([0]).length() + folded(xs).default(100) + started(xs).default(1000) }
+          xss.map(|xs| total(xs).default(0 - 1) + listed(xs).default([0]).length() + folded(xs).default(100) + started(xs).default(1000))
         }
         pure whole(xss: List[List[Int]]) -> (List[Int], Result[Int, Text]) { (each(xss), deep(xss)) }",
     )

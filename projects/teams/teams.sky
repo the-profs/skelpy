@@ -81,7 +81,7 @@ effect join(person: Id) {
 effect add_member(number: Text) locks members {
   allow anyone
   let some(person) = Id.parse(number) else { reject "a number is 32 letters and digits" }
-  if count(members) { m in m.person == person } > 0 {
+  if members.count(|m| m.person == person) > 0 {
     reject "already a member"
   }
   after 0.ms join(person)
@@ -104,4 +104,4 @@ effect finish(id: Id) locks projects {
 }
 
 // No project is without a title.
-invariant count(projects) { p in p.title == "" } == 0
+invariant projects.count(|p| p.title == "") == 0

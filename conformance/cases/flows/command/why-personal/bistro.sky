@@ -35,7 +35,7 @@ export effect forget_me() {
 test "a table for two, and none for thirteen" {
   session anna
   book("Anna", 2, "by the window") as anna
-  expect count(bookings) { b in true } == 1
+  expect bookings.length() == 1
   book("Anna", 13, "") as anna
   expect reject "from 1 to 12 seats"
 }

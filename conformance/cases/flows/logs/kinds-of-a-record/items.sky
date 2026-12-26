@@ -33,11 +33,11 @@ pure named(found: Option[Item]) -> Text { if found is some(item) { item.name } e
 export effect add(names: List[Text]) {
   allow anyone
   let id = Id.new()
-  let rows = map(names) { name in Item { name: name, price: name.length(), open: true } }
+  let rows = names.map(|name| Item { name: name, price: name.length(), open: true })
   pages[id] <- Page { id: id, rows: rows, best: best(rows, |row| row.price) }
 }
 
 export effect said() -> List[Text] locks pages {
   allow anyone
-  map(pages) { page in "{page.rows.length()} {named(page.best)}" }
+  pages.map(|page| "{page.rows.length()} {named(page.best)}")
 }

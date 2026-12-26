@@ -1,0 +1,58 @@
+// Conway's Game of Life, on one board that every window sees and changes: a cell is alive or it is not, and each
+// generation is worked out from the one before.
+
+// A glider, which walks across the board and comes back on the other side.
+export shared alive: Set[(Int, Int)] = Set.of([(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)])
+export shared generation = 0
+
+export pure side() -> Int { 12 }
+
+export pure cells() -> List[(Int, Int)] { (0..side() * side()).map(|n| (n % side(), n / side())) }
+
+// How many of the eight cells around one are alive, on a board whose edges meet.
+pure around(all: Set[(Int, Int)], x: Int, y: Int) -> Int {
+  let near = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
+  near.count(|(right, down)| all.has(((x + right + side()) % side(), (y + down + side()) % side())))
+}
+
+// A cell with three around it is alive next, and one with two stays as it is.
+pure next(all: Set[(Int, Int)]) -> Set[(Int, Int)] {
+  Set.of(cells().filter(|(x, y)| match around(all, x, y) {
+    3 -> true
+    2 -> all.has((x, y))
+    _ -> false
+  }))
+}
+
+export pure row(y: Int) -> Text {
+  (0..side()).fold("", |line, x| line + if alive.has((x, y)) { "#" } else { "." })
+}
+
+export effect step() {
+  allow anyone
+  alive <- next(alive)
+  generation <- generation + 1
+}
+
+export effect turn(x: Int, y: Int) {
+  allow anyone
+  let cell = (x, y)
+  alive <- if alive.has(cell) { alive.without(cell) } else { alive.with(cell) }
+}
+
+test "three in a row turn over, and turn back" {
+  alive = Set.of([(4, 5), (5, 5), (6, 5)])
+  step() as anna
+  expect alive == Set.of([(5, 4), (5, 5), (5, 6)])
+  step() as anna
+  expect row(5) == "....###....." and generation == 2
+}
+
+test "a glider is the same after four generations, one cell further" {
+  let first = alive
+  step() as anna
+  step() as anna
+  step() as anna
+  step() as anna
+  expect alive == Set.of(first.list().map(|(x, y)| (x + 1, y + 1)))
+}

@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock};
 use regex::Regex;
 use skelpy_core::syntax::ast::{Item, ItemKind};
 use skelpy_core::syntax::lexer::{KEYWORDS, PREC};
-use skelpy_core::syntax::parser::{AGGREGATES, NOT_CURRENCIES, parse};
+use skelpy_core::syntax::parser::{NOT_CURRENCIES, parse};
 use skelpy_core::syntax::view::{EVENTS, FORBIDDEN, NAMED, VOID, parse_icon, parse_view};
 use skelpy_core::value::time::UNITS;
 use skelpy_grammar::core::{Node, effective};
@@ -274,7 +274,6 @@ fn says_the_words_of_the_language_and_the_other_lists_as_the_lexer_and_the_parse
     let texts = |name: &str| sorted(literals(&written[name].body));
     assert_eq!(texts("keyword"), sorted(KEYWORDS));
     assert_eq!(texts("unit"), sorted(UNITS.map(|(unit, _)| unit)));
-    assert_eq!(texts("aggregate_name"), sorted(AGGREGATES));
     assert_eq!(texts("event_name"), sorted(EVENTS));
     let Written::Diff { minus, .. } = &written["currency"].body else { panic!("currency is a word without texts") };
     let three = KEYWORDS.iter().filter(|k| k.len() == 3 && k.bytes().all(|b| b.is_ascii_lowercase()));

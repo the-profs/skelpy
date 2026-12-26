@@ -10,5 +10,5 @@ shared n = 0
 flow all(rs) as V limit 5
 effect e() {
  allow anyone
- n <- fold(all, 0) { acc, r in acc + 1 }
+ n <- all.fold(0, |acc, r| acc + 1)
 }

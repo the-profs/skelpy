@@ -10,7 +10,7 @@ stdout = "Effects\n- place(id: Id, total: Int, paid: Bool)\n  allowed when: anyo
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- count(recent) { o in true }: the count of flow recent, worked out on the server over every row the window may see, and sent as the one value, kept current\n- sum(recent) { o in o.total where o.paid }: the sum of flow recent, worked out on the server over every row the window may see, and sent as the one value, kept current\n- count(mine) { o in true }: the count of flow mine, worked out on the server over every row the window may see, and sent as the one value, kept current\n\nCalls\n- nothing\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- recent.count(): the count of flow recent, worked out on the server over every row the window may see, and sent as the one value, kept current\n- recent.filter(|o| o.paid).sum(|o| o.total): the sum of flow recent, worked out on the server over every row the window may see, and sent as the one value, kept current\n- mine.count(): the count of flow mine, worked out on the server over every row the window may see, and sent as the one value, kept current\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

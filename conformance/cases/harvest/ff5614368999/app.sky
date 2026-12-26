@@ -12,10 +12,10 @@ effect add(turn: Int, name: Text) {
 shared out = ""
 effect pick(least: Int) locks line {
   allow anyone
-  let a = first(line) { w in w.turn >= least } by turn
-  let b = last(line) { w in w.turn >= least } by turn
-  let c = first(line) { w in w.turn >= least }
-  let d = last(line) { w in w.turn > 100 }
+  let a = line.filter(|w| w.turn >= least).min_by(|one| one.turn)
+  let b = line.filter(|w| w.turn >= least).max_by(|one| one.turn)
+  let c = line.find(|w| w.turn >= least)
+  let d = line.filter(|w| w.turn > 100).last()
   out <- "{a is some} {b is some} {c is some} {d is some}"
   if a is some(x) {
     if b is some(y) {

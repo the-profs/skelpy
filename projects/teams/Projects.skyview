@@ -19,7 +19,7 @@
       <label>New project <input s-model="title" /></label>
       <button type="button" @click="add_project(title)">add</button>
     </form>
-    <p>{count(mine) { m in true }} members</p>
+    <p>{mine.count()} members</p>
     <form class="row" s-form>
       <label>Number of a person <input s-model="number" /></label>
       <button type="button" @click="add_member(number)">add member</button>

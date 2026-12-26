@@ -2,5 +2,5 @@
   props(xs: List[Int])
 </skelpy>
 <template>
-  <p>{sum(xs) { x in x where x > limit }}</p>
+  <p>{xs.filter(|x| x > limit).sum()}</p>
 </template>

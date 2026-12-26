@@ -1,25 +1,29 @@
 //! The compiler of an expression to the operations of a function (`code`).
 
 use super::code::{
-    Code, CopyCode, Func, HeldCode, NO_FIELD, Op, OutsideCode, PhraseCode, Piece, QueryCode, RecordCode, RelationCode,
-    Shape, Src, place,
+    Code, CopyCode, Func, HeldCode, Op, OutsideCode, PhraseCode, Piece, QueryCode, RecordCode, RelationCode, Shape,
+    Src, place,
 };
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
-use super::{Read, Site, Stop, Totalled};
+use super::{Read, Site, Stop};
 use super::{cost, direct, live};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::check::walk::{children, free_names, inner_blocks, stmt_exprs, walk_own};
 use crate::syntax::ast::{
-    Aggregate, Base, Expr, ExprKind, FieldValue, Lambda, Part, Pattern, SType, Stmt, StmtKind, Unop, copied_from,
+    Base, Expr, ExprKind, FieldValue, Lambda, Part, Pattern, SType, Stmt, StmtKind, Unop, copied_from,
 };
-use crate::syntax::show::{show_expr, show_written};
+use crate::syntax::show::show_written;
 use crate::text::own_name;
 use crate::value::func;
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
+
+mod chain;
+
+use chain::Chain;
 
 /// The most parts the body of a pure has to be written where it is called, and how many pures deep, and how long a
 /// function may be before no more is: a small pure costs no call, and a function stays of a size.
@@ -101,12 +105,6 @@ enum Over {
     Numbers { at: u16, to: Src },
 }
 
-// What is asked of each row of a list: a function written there, which is a part of the loop, or one in a place.
-enum Test<'e> {
-    Here(&'e Lambda),
-    Held(u16),
-}
-
 // What a `?` or a `return` ends: a pure written here, whose value goes to `dst` and whose code goes on at its end, or
 // the function; and how many loops and maps are around that.
 #[derive(Clone, Copy)]
@@ -149,6 +147,7 @@ pub(crate) fn places(e: &Expr) -> usize {
         ExprKind::Match(one) => 2 + places(&one.of) + places(&one.body),
         ExprKind::Block(lines) => places_of(lines),
         ExprKind::Lambda(it) => it.params.len() + places(&it.body),
+        ExprKind::Method { .. } if let Some(chain) = Chain::of(e) => chain.places(),
         ExprKind::List(items) => 2 + items.len().min(PART) + inner(),
         ExprKind::Entries(entries) => 2 + 2 * entries.len().min(PART) + inner(),
         // Each value a tag holds has a place, one that is given no name too.
@@ -727,8 +726,9 @@ impl Builder<'_> {
             StmtKind::Each { item, list, body, .. } => {
                 let before = self.next;
                 let outside = (self.loops, self.gathers);
-                let over = self.over(list, "for");
-                let breaks = self.each(item, over, None, |builder| {
+                let gone = self.goes_over(&Chain::walked(list, body), "for");
+                let breaks = self.turns(&gone, |builder, value| {
+                    builder.scope.push((item.clone(), Held::At(value)));
                     let inside = (builder.loops, builder.gathers);
                     builder.turns.push(Turn { inside, outside, breaks: Vec::new(), nexts: Vec::new() });
                     builder.lines(body, None);
@@ -1067,10 +1067,6 @@ impl Builder<'_> {
                 let rows = u32::try_from(rows.unwrap_or(crate::bounds::DECLASSIFY_ROWS)).unwrap_or(u32::MAX);
                 self.op(Op::Declassify { dst, src, site, rows });
             }
-            ExprKind::Fold { list, init, acc, item, body, .. } => self.fold(list, init, acc, item, body, dst),
-            ExprKind::Map { list, item, body, agg, init, by, where_, .. } => {
-                self.map(e, list, item, body, *agg, init.as_deref(), by.as_deref(), where_.as_deref(), dst);
-            }
             ExprKind::Unop { op, a } => {
                 let src = self.src(a);
                 self.op(match op {
@@ -1176,9 +1172,10 @@ impl Builder<'_> {
                     self.fail(format!("unknown pure {name}"));
                 }
             }
-            ExprKind::Method { recv, name, args, kind, purpose, .. } => {
-                self.method(recv, name, args, kind.as_deref(), purpose.is_some(), dst);
-            }
+            ExprKind::Method { recv, name, args, kind, purpose, .. } => match Chain::of(e) {
+                Some(chain) => self.chain(e, &chain, dst),
+                None => self.method(recv, name, args, kind.as_deref(), purpose.is_some(), dst),
+            },
             ExprKind::Block(lines) => self.lines(lines, Some(dst)),
             ExprKind::Lambda(it) => self.function(it, dst),
             ExprKind::Apply { of, args } => {
@@ -1307,27 +1304,16 @@ impl Builder<'_> {
         made
     }
 
-    // A loop: `body` for each row `where_` holds of, with the row named.
-    fn each<T>(&mut self, item: &str, over: Over, where_: Option<&Expr>, body: impl FnOnce(&mut Self) -> T) -> T {
+    // A loop: `body` for each row.
+    fn each<T>(&mut self, over: Over, body: impl FnOnce(&mut Self) -> T) -> T {
         let (before, names) = (self.next, self.scope.len());
-        self.scope.push((item.to_string(), Held::At(self.row(over))));
         // The loop goes on to its next row at its end, so a row costs no step of the machine to go back.
         let first = match over {
             Over::Walk => self.op(Op::Jump(0)),
             Over::Numbers { at, to } => self.op(Op::UnlessBin { op: Bin::Lt, a: Src::Slot(at), b: to, to: 0 }),
         };
         let top = self.here();
-        let made = self.before_rows(over, |builder| {
-            let mut unless = Vec::new();
-            if let Some(where_) = where_ {
-                builder.when(where_, &mut unless);
-                // A name a `where` finds is the `where`'s own.
-                builder.scope.truncate(names + 1);
-            }
-            let made = body(builder);
-            builder.patch_all(unless);
-            made
-        });
+        let made = self.before_rows(over, body);
         match over {
             Over::Walk => {
                 self.patch(first);
@@ -1341,227 +1327,6 @@ impl Builder<'_> {
         self.scope.truncate(names);
         self.next = before;
         made
-    }
-
-    fn fold(&mut self, list: &Expr, init: &Expr, acc: &str, item: &str, body: &Expr, dst: u16) {
-        let over = self.over(list, "fold");
-        let carried = self.slot();
-        self.before_rows(over, |builder| builder.into(init, carried));
-        self.scope.push((acc.to_string(), Held::At(Src::Slot(carried))));
-        self.each(item, over, None, |builder| builder.into(body, carried));
-        self.scope.pop();
-        self.op(Op::Move { dst, src: Src::Take(carried) });
-    }
-
-    // Whether what is asked of each row holds of one: the code goes on when it does, and elsewhere when it does not.
-    fn holds(&mut self, test: &Test, row: Src, unless: &mut Vec<usize>) {
-        let (before, names) = (self.next, self.scope.len());
-        match test {
-            Test::Here(it) => {
-                let param = it.params.first().map_or("", |param| &param.name);
-                self.scope.push((param.to_string(), Held::At(row)));
-                if ends_early(&it.body) {
-                    let held = self.slot();
-                    self.written(&it.body, held);
-                    unless.push(self.op(Op::Unless { src: Src::Take(held), to: 0 }));
-                } else {
-                    self.when(&it.body, unless);
-                }
-            }
-            Test::Held(func) => {
-                let given = self.slot();
-                self.op(Op::Move { dst: given, src: row });
-                self.op(Op::Apply { dst: given, func: Src::Slot(*func), first: given, n: 1 });
-                unless.push(self.op(Op::Unless { src: Src::Take(given), to: 0 }));
-            }
-        }
-        self.scope.truncate(names);
-        self.next = before;
-    }
-
-    // `filter`, `find`, `any`, and `all` of a list, each a loop over it, which ends as soon as what it gives is known.
-    fn asked_of_each(&mut self, name: &str, list: &Expr, test: &Expr, dst: u16) {
-        let over = self.over(list, name);
-        let test = if let ExprKind::Lambda(it) = &test.kind {
-            Test::Here(it)
-        } else {
-            let func = self.slot();
-            self.before_rows(over, |builder| builder.into(test, func));
-            Test::Held(func)
-        };
-        let row = self.row(over);
-        if name == "filter" {
-            self.op(Op::Gather);
-            self.gathers += 1;
-            self.each("", over, None, |builder| {
-                let mut unless = Vec::new();
-                builder.holds(&test, row, &mut unless);
-                builder.op(Op::KeepValue(row));
-                builder.patch_all(unless);
-            });
-            self.op(Op::Gathered { dst });
-            self.gathers -= 1;
-            return;
-        }
-        let (yes, no) = (self.constant(Value::Bool(true)), self.constant(Value::Bool(false)));
-        let found = self.each("", over, None, |builder| {
-            let mut unless = Vec::new();
-            builder.holds(&test, row, &mut unless);
-            // The first that does not hold ends an `all`, and the first that does the others.
-            let on = (name == "all").then(|| builder.op(Op::Jump(0)));
-            if name == "all" {
-                builder.patch_all(std::mem::take(&mut unless));
-            }
-            builder.op(match name {
-                "find" => Op::Some { dst, src: row },
-                "any" => Op::Move { dst, src: yes },
-                _ => Op::Move { dst, src: no },
-            });
-            builder.leave(u16::from(matches!(over, Over::Walk)), 0);
-            let found = builder.op(Op::Jump(0));
-            on.into_iter().chain(unless).for_each(|at| builder.patch(at));
-            found
-        });
-        let src = match name {
-            "find" => self.constant(Value::None),
-            "any" => no,
-            _ => yes,
-        };
-        self.op(Op::Move { dst, src });
-        self.patch(found);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn map(
-        &mut self,
-        e: &Expr,
-        list: &Expr,
-        item: &str,
-        body: &Expr,
-        agg: Option<Aggregate>,
-        init: Option<&Expr>,
-        by: Option<&str>,
-        where_: Option<&Expr>,
-        dst: u16,
-    ) {
-        // A count, or a sum from a start the program writes, that no `declassify` releases keeps no rows: it is worked
-        // out as the rows go by, in their order, with the start first as the first build adds it.
-        let start = match init {
-            None => Some(self.constant(Value::Int(0))),
-            Some(init) => self.fixed(init),
-        };
-        let streamed = match agg {
-            _ if self.released.contains(&e.id) => None,
-            Some(Aggregate::Count) => Some((self.constant(Value::Int(0)), false)),
-            Some(Aggregate::Sum) => start.map(|start| (start, true)),
-            _ => None,
-        };
-        if let Some((start, sum)) = streamed {
-            self.streamed(list, item, body, where_, start, sum, dst);
-            return;
-        }
-        if agg.is_none()
-            && where_.is_none()
-            && let Some(name) = row_field(item, body)
-        {
-            let list = self.src(list);
-            let text = self.code.str("map expects a list");
-            self.op(Op::ListOf { src: list, text });
-            let field = self.field(name);
-            self.op(Op::FieldsOf { dst, list, field });
-            return;
-        }
-        // Of an aggregate the rows are kept, which those of a walk are.
-        let over = if agg.is_none() {
-            self.over(list, "map")
-        } else {
-            self.walk(list, "map");
-            Over::Walk
-        };
-        self.op(Op::Gather);
-        self.gathers += 1;
-        self.each(item, over, where_, |builder| {
-            let value = builder.src(body);
-            // A map of values keeps no rows: only `first` and `last`, and an aggregate a `declassify` reads, need them.
-            builder.op(if agg.is_none() { Op::KeepValue(value) } else { Op::Keep(value) });
-        });
-        let totalled = |builder: &mut Self, mean: bool| {
-            let collection = name_of(list);
-            let site = Site { id: e.id, span: e.span.clone() };
-            builder.code.totals.push(Totalled { site, collection, shown: show_expr(e), mean });
-            builder.op(Op::Totalled(place(builder.code.totals.len() - 1)));
-        };
-        match agg {
-            None => {
-                self.op(Op::Gathered { dst });
-            }
-            Some(agg @ (Aggregate::First | Aggregate::Last)) => {
-                let by = by.map_or(NO_FIELD, |by| self.code.str(by.to_string()));
-                self.op(Op::Choose { dst, last: agg == Aggregate::Last, by });
-            }
-            Some(Aggregate::Count) => {
-                totalled(self, false);
-                self.op(Op::Count { dst });
-            }
-            Some(Aggregate::Mean) => {
-                totalled(self, true);
-                self.op(Op::Mean { dst });
-            }
-            Some(Aggregate::Sum) => {
-                totalled(self, false);
-                let start = match init {
-                    Some(init) => self.src(init),
-                    None => self.constant(Value::Int(0)),
-                };
-                self.op(Op::Sum { dst, start });
-            }
-        }
-        self.gathers -= 1;
-    }
-
-    // A count or a sum worked out as the rows go by: the total kept in a place of the frame, from its start.
-    #[allow(clippy::too_many_arguments)]
-    fn streamed(
-        &mut self,
-        list: &Expr,
-        item: &str,
-        body: &Expr,
-        where_: Option<&Expr>,
-        start: Src,
-        sum: bool,
-        dst: u16,
-    ) {
-        if where_.is_none()
-            && let Some(name) = row_field(item, body)
-            && let Src::Const(start) = start
-        {
-            let list = self.src(list);
-            let text = self.code.str("map expects a list");
-            self.op(Op::ListOf { src: list, text });
-            let field = self.field(name);
-            self.op(Op::FieldTotal { dst, list, start, field, sum });
-            return;
-        }
-        let over = self.over(list, "map");
-        let total = self.slot();
-        self.op(Op::Move { dst: total, src: start });
-        self.each(item, over, where_, |builder| {
-            let asks = matches!(body.kind, ExprKind::Binop { .. } | ExprKind::Is { .. } | ExprKind::Unop { .. });
-            if sum || !asks {
-                let src = builder.src(body);
-                builder.op(if sum { Op::AddTo { total, src } } else { Op::Tally { total, src } });
-                return;
-            }
-            // One more when the condition holds, which makes no truth of it first.
-            let names = builder.scope.len();
-            let mut unless = Vec::new();
-            builder.when(body, &mut unless);
-            builder.scope.truncate(names);
-            let src = builder.constant(Value::Bool(true));
-            builder.op(Op::Tally { total, src });
-            builder.patch_all(unless);
-        });
-        self.op(Op::Move { dst, src: Src::Take(total) });
     }
 
     fn call(&mut self, name: &str, args: &[Expr], dst: u16) {
@@ -1710,7 +1475,6 @@ impl Builder<'_> {
             return;
         }
         match (name, args, recv_name) {
-            ("filter" | "find" | "any" | "all", [test], _) => self.asked_of_each(name, recv, test, dst),
             ("default", [or], _) => self.otherwise(recv, or, dst),
             ("or_err", [mistake], _) => {
                 let held = self.slot();

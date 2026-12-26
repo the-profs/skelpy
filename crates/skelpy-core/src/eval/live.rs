@@ -93,7 +93,6 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::Phrase { dst, .. }
         | Op::IdNew { dst }
         | Op::Gathered { dst }
-        | Op::Choose { dst, .. }
         | Op::Count { dst }
         | Op::Mean { dst } => none().to(*dst),
         Op::Related { dst, first, .. } => none().all(*first, 3).to(*dst),
@@ -120,6 +119,8 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::Keep(src)
         | Op::KeepValue(src) => Does::of([Some(src), None]),
         Op::Server(_) | Op::Leave { .. } | Op::Gather | Op::Totalled(_) => none(),
+        // What it keeps, and what that goes by.
+        Op::Best { kept, value, key, .. } => Does::of([Some(value), Some(key)]).all(*kept, 2).writing(*kept, 2),
         Op::Tally { total, src } | Op::AddTo { total, src } => {
             Does { counts: Some(*total), ..Does::of([Some(src), None]) }
         }

@@ -5,7 +5,7 @@
 
 <template>
   <main class="sky-page">
-    <p>{count(recent) { o in true }}</p>
+    <p>{recent.count()}</p>
     <div class="sky-contents" s-for="o in recent key o.id">
       <p>{o.total}</p>
     </div>

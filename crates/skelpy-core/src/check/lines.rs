@@ -61,18 +61,6 @@ fn value(e: &Expr, around: &Around) -> Result<()> {
             block(lines, true, &e.span, &mut around)
         }
         ExprKind::Lambda(it) => inside(&it.body, true, false),
-        // What a `map` or a `fold` does with each is not the body of a loop, and has nothing to break.
-        ExprKind::Map { list, body, init, where_, .. } => {
-            value(list, around)?;
-            init.iter().try_for_each(|e| value(e, around))?;
-            inside(body, around.returns, false)?;
-            where_.iter().try_for_each(|e| inside(e, around.returns, false))
-        }
-        ExprKind::Fold { list, init, body, .. } => {
-            value(list, around)?;
-            value(init, around)?;
-            inside(body, around.returns, false)
-        }
         _ => children(e).into_iter().try_for_each(|child| value(child, around)),
     }
 }
@@ -308,7 +296,6 @@ fn never_gives(e: &Expr) -> bool {
         ExprKind::Lambda(_) => false,
         ExprKind::Binop { op, a, .. } if op == "and" || op == "or" => never_gives(a),
         ExprKind::Method { recv, .. } => never_gives(recv),
-        ExprKind::Map { list, .. } | ExprKind::Fold { list, .. } => never_gives(list),
         _ => children(e).into_iter().any(never_gives),
     }
 }
@@ -327,8 +314,6 @@ fn breaks_in(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Block(lines) => breaks(lines),
         ExprKind::Lambda(_) => false,
-        ExprKind::Map { list, init, .. } => breaks_in(list) || init.as_deref().is_some_and(breaks_in),
-        ExprKind::Fold { list, init, .. } => breaks_in(list) || breaks_in(init),
         _ => children(e).into_iter().any(breaks_in),
     }
 }

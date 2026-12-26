@@ -23,5 +23,5 @@ test "a person in two companies sees each in its own" {
 
 test "a company has a name" {
   open_company("") as anna
-  expect count(companies) { c in true } == 0
+  expect companies.length() == 0
 }

@@ -339,7 +339,7 @@ impl<'a> Checker<'a> {
         if !fits(&got, want) {
             let (at, got) = self.wrong_end(value, &got, |of| fits(of, want));
             let message = format!("{name} returns {}, found {}", show(want), show(got));
-            let help = self.turned(got, want);
+            let help = if want.kind == TyKind::Bool { self.asked_as(at, got) } else { self.turned(got, want) };
             self.err(&at.span, message, help);
         }
         got
@@ -447,6 +447,7 @@ impl<'a> Checker<'a> {
             Wanted::Said(_) | Wanted::Nothing => {
                 let want = want.expect("what it is to give");
                 let got = self.given(name, &it.body, got, &want);
+                told |= !fits(&got, &want);
                 refine(&want, &got).unwrap_or(want)
             }
         };

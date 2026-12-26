@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":38,\"col\":57,\"reason\":\"first has no where\",\"help\":\"its body says which rows it finds: first(rows) { r in r.paid }\",\"kind\":\"unknown-name\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":36,\"col\":29,\"reason\":\"first gives the first of all, and find the first that its function says yes of\",\"help\":\"orders.filter(|o| o.paid).find(|o| o.paid)\",\"kind\":\"arguments\",\"fix\":{\"title\":\"`first` to `find`\",\"edits\":[{\"line\":36,\"col\":55,\"endLine\":36,\"endCol\":60,\"text\":\"find\"}]}}]}\n"

@@ -16,5 +16,5 @@
 
  effect f() {
  allow anyone
- let x = fold(count, 0) { acc, n in acc }
+ let x = count.fold(0, |acc, n| acc)
  }

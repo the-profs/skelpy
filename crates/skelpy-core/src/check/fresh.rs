@@ -296,28 +296,6 @@ impl<'g> Locals<'g> {
                     locals.expr(&mut it.body);
                 });
             }
-            ExprKind::Fold { list, init, acc, item, body, .. } => {
-                self.expr(list);
-                self.expr(init);
-                self.inner(|locals| {
-                    locals.bind(acc);
-                    locals.bind(item);
-                    locals.expr(body);
-                });
-            }
-            ExprKind::Map { list, init, item, body, where_, .. } => {
-                self.expr(list);
-                if let Some(init) = init {
-                    self.expr(init);
-                }
-                self.inner(|locals| {
-                    locals.bind(item);
-                    locals.expr(body);
-                    if let Some(where_) = where_ {
-                        locals.expr(where_);
-                    }
-                });
-            }
             _ => {
                 for child in children_mut(e) {
                     self.expr(child);
@@ -513,7 +491,7 @@ mod tests {
     if keep(n) { return other(n) }
   }
   while add(n) < 10 { n = n + 1 }
-  sum([1]) { x in x }
+  [1].sum(|x| x * n)
 }",
         );
         assert_eq!(
@@ -530,14 +508,11 @@ mod tests {
   while add(n#1) < 10 {
     n#1 = n#1 + 1
   }
-  sum([1]) { x#1 in x#1 }
+  [1].sum(|x#1| x#1 * n#1)
 }"
         );
         // One with no lines is read as it is written.
-        assert_eq!(
-            pure("pure f(a: List[Int]) -> Int { sum(a) { x in x } + sum(a) { x in x } }"),
-            "sum(a) { x in x } + sum(a) { x in x }"
-        );
+        assert_eq!(pure("pure f(a: List[Int]) -> Int { a.sum() + a.sum() }"), "a.sum() + a.sum()");
     }
 
     #[test]
@@ -549,12 +524,12 @@ mod tests {
   if b is some(x) and x > 2 {
     let y = x
   }
-  let z = sum([1]) { x in x }
+  let z = [1].sum(|x| x + 1)
 }";
         let a = AGAIN;
         assert_eq!(
             lets(source),
-            vec!["y = x".to_string(), format!("y{a}1 = x{a}1"), format!("z = sum([1]) {{ x{a}2 in x{a}2 }}")]
+            vec!["y = x".to_string(), format!("y{a}1 = x{a}1"), format!("z = [1].sum(|x{a}2| x{a}2 + 1)")]
         );
     }
 }

@@ -490,12 +490,12 @@
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"39e1ddb8c40cf1050d1941d8"}
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"1b514a405974ccc60f49f7d2"}
 {"file":"flows/command/numbers/numbers.sky","test":"rows are added up, compared, and sorted by them","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"77e302c456a6008d5439d040"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":1,"broken":null,"steps":41,"trace":"a764197358125d20086f830c"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":2,"broken":null,"steps":38,"trace":"3bd2a36a70592a8fe47a790e"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":3,"broken":null,"steps":43,"trace":"5ae134986f9b906446e8347f"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":1,"broken":"expected before == 5","steps":55,"trace":"0478bce982908830a4ba3ff4"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":2,"broken":null,"steps":63,"trace":"3f977367caf6c5431a255158"}
-{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":3,"broken":null,"steps":54,"trace":"c952dce7036579aaff68b3a4"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":1,"broken":null,"steps":38,"trace":"72f24ffeb886339391c5b8d6"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":2,"broken":null,"steps":36,"trace":"e821ffbabdfb7a4948c94e56"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":2,"seed":3,"broken":null,"steps":40,"trace":"d7f1f0ffb8f989d578844773"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":1,"broken":"expected before == 5","steps":55,"trace":"995623764ecca27327918143"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":2,"broken":null,"steps":60,"trace":"d154f55d2d20a52f4faf47da"}
+{"file":"flows/command/options/forgotten.sky","test":"the others are counted once one of them is gone","nodes":3,"seed":3,"broken":null,"steps":50,"trace":"c5c3f8643b86e99a4adbe478"}
 {"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"af8afd1e5af7a7d833870bd3"}
 {"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"1a51998d32a667f05cedf2ee"}
 {"file":"flows/command/options/options.sky","test":"a field of a row that is there is some","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"6ac94ab85b9161897431aabc"}
@@ -592,12 +592,12 @@
 {"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":3,"seed":1,"broken":null,"steps":40,"trace":"d46088e1d4e7cb6e34799bba"}
 {"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":3,"seed":2,"broken":null,"steps":38,"trace":"49499345bf69b2aef83d28a2"}
 {"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":3,"seed":3,"broken":null,"steps":35,"trace":"90ffb1a0f21c13208874ae7a"}
-{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":1,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":22,"trace":"ba077e601499786fc5a6c718"}
-{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":2,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":16,"trace":"d0522c4591c79bf8df56d842"}
-{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":3,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":19,"trace":"9ca008e67317fb75778da847"}
-{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":1,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":27,"trace":"a91c2efed08772fed6f40890"}
-{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":2,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":21,"trace":"1547dbfdce7bbd14b78236ea"}
-{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":3,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":25,"trace":"3e392d2281d97b51bae2a719"}
+{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":1,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":22,"trace":"ba077e601499786fc5a6c718"}
+{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":2,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":16,"trace":"d0522c4591c79bf8df56d842"}
+{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":3,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":19,"trace":"9ca008e67317fb75778da847"}
+{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":1,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":27,"trace":"a91c2efed08772fed6f40890"}
+{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":2,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":21,"trace":"1547dbfdce7bbd14b78236ea"}
+{"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":3,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":25,"trace":"3e392d2281d97b51bae2a719"}
 {"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"a6560c802324a8a1cd240d06"}
 {"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"2857f1c9c902936bebd75f12"}
 {"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":2,"seed":3,"broken":null,"steps":18,"trace":"e4db8095ef688b387d02a630"}
@@ -796,6 +796,18 @@
 {"file":"flows/examples/bistro/bistro.sky","test":"a table for two, and none for thirteen","nodes":3,"seed":1,"broken":null,"steps":17,"trace":"50d4dddf538551e214d3d5e7"}
 {"file":"flows/examples/bistro/bistro.sky","test":"a table for two, and none for thirteen","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"90a41dacb5dd21db41737acd"}
 {"file":"flows/examples/bistro/bistro.sky","test":"a table for two, and none for thirteen","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"ad81a4bb0271473b9cf29985"}
+{"file":"flows/examples/life/life.sky","test":"three in a row turn over, and turn back","nodes":2,"seed":1,"broken":null,"steps":17,"trace":"2609adc1138a477a40ae2e52"}
+{"file":"flows/examples/life/life.sky","test":"three in a row turn over, and turn back","nodes":2,"seed":2,"broken":null,"steps":14,"trace":"f867fdba316fa7d1665ae3aa"}
+{"file":"flows/examples/life/life.sky","test":"three in a row turn over, and turn back","nodes":2,"seed":3,"broken":null,"steps":10,"trace":"efe8ecf471b78da0eaeaf747"}
+{"file":"flows/examples/life/life.sky","test":"three in a row turn over, and turn back","nodes":3,"seed":1,"broken":null,"steps":23,"trace":"fc15373434a9f65ab9d82212"}
+{"file":"flows/examples/life/life.sky","test":"three in a row turn over, and turn back","nodes":3,"seed":2,"broken":null,"steps":22,"trace":"1720ecf21fb1cd5b19370235"}
+{"file":"flows/examples/life/life.sky","test":"three in a row turn over, and turn back","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"1764689e362d21c000bdd395"}
+{"file":"flows/examples/life/life.sky","test":"a glider is the same after four generations, one cell further","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"b9495afe19eac2c46f58ccf8"}
+{"file":"flows/examples/life/life.sky","test":"a glider is the same after four generations, one cell further","nodes":2,"seed":2,"broken":null,"steps":18,"trace":"414a02ef449ed2646ac86520"}
+{"file":"flows/examples/life/life.sky","test":"a glider is the same after four generations, one cell further","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"47084c26f5360248185a4f9c"}
+{"file":"flows/examples/life/life.sky","test":"a glider is the same after four generations, one cell further","nodes":3,"seed":1,"broken":null,"steps":25,"trace":"acace8eabcd721f9a30cad28"}
+{"file":"flows/examples/life/life.sky","test":"a glider is the same after four generations, one cell further","nodes":3,"seed":2,"broken":null,"steps":24,"trace":"1af156d8e783caba5c94534d"}
+{"file":"flows/examples/life/life.sky","test":"a glider is the same after four generations, one cell further","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"3f35b2a1cc0861b3491440bc"}
 {"file":"flows/examples/notes/notes.sky","test":"a note is kept","nodes":2,"seed":1,"broken":null,"steps":8,"trace":"344ac0a9ed149bd7889ddfe0"}
 {"file":"flows/examples/notes/notes.sky","test":"a note is kept","nodes":2,"seed":2,"broken":null,"steps":6,"trace":"f8c06bbe0e2dd86c37e66f5c"}
 {"file":"flows/examples/notes/notes.sky","test":"a note is kept","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"99650f56da77410fdfd80489"}
@@ -1067,35 +1079,35 @@
 {"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":3,"seed":2,"broken":null,"steps":28,"trace":"7af57c7c88c46fb3c91b2ffd"}
 {"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":3,"seed":3,"broken":null,"steps":27,"trace":"91b21fe7b24d0eefb60c4dae"}
 {"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"b1c4f82add78e45d6a47c328"}
-{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected count(listed) { s in true } == 2","steps":16,"trace":"1670cc9ce08507c2d2a4bd5b"}
+{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected listed.length() == 2","steps":16,"trace":"1670cc9ce08507c2d2a4bd5b"}
 {"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"e1e32d2f17bbc7f06176c886"}
 {"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"aeecdd70ef1a3227cf8a5d2c"}
-{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected count(listed) { s in true } == 2","steps":20,"trace":"f5158ea2e21207e00dacdc30"}
-{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected count(listed) { s in true } == 2","steps":25,"trace":"16d0ee4936dc1fdd94bddcc3"}
+{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected listed.length() == 2","steps":20,"trace":"f5158ea2e21207e00dacdc30"}
+{"file":"harvest/40a8d0164207/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected listed.length() == 2","steps":25,"trace":"16d0ee4936dc1fdd94bddcc3"}
 {"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"695df59094277eec90408165"}
 {"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"84b37ca5836e3301dfea9f82"}
 {"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"69f6d7cec26841cd81e03b80"}
 {"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"1f893c65b0f59d9ee5e3407a"}
 {"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"a5158ab18f191f565aab0b5c"}
 {"file":"harvest/40a8d0164207/app.sky","test":"a database of its own for each test","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"f9845a894c5f1c92424fea02"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":1,"broken":"expected count(xs) { x in x > 0 } == 3","steps":3,"trace":"3e513f1e2cbf002bc9e58d02"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":2,"broken":"expected count(xs) { x in x > 0 } == 3","steps":3,"trace":"0abd9e24a76ae679fb09651e"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":3,"broken":"expected count(xs) { x in x > 0 } == 3","steps":3,"trace":"0abd9e24a76ae679fb09651e"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":3,"seed":1,"broken":"expected count(xs) { x in x > 0 } == 3","steps":7,"trace":"6f22ff4acd1c3e4fed208d92"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":3,"seed":2,"broken":"expected count(xs) { x in x > 0 } == 3","steps":7,"trace":"8d16769d4352efc7c0ad7d58"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":3,"seed":3,"broken":"expected count(xs) { x in x > 0 } == 3","steps":7,"trace":"ab309f6326066fb9334dd7c5"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":2,"seed":1,"broken":"expected fold(xs, 0) { acc, x in acc + x } == 4","steps":3,"trace":"60d8cf7ffe8d90a3c9929e2b"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":2,"seed":2,"broken":"expected fold(xs, 0) { acc, x in acc + x } == 4","steps":3,"trace":"970a2134a6621df64999c145"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":2,"seed":3,"broken":"expected fold(xs, 0) { acc, x in acc + x } == 4","steps":3,"trace":"970a2134a6621df64999c145"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":3,"seed":1,"broken":"expected fold(xs, 0) { acc, x in acc + x } == 4","steps":7,"trace":"330d575f299c39baa4296390"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":3,"seed":2,"broken":"expected fold(xs, 0) { acc, x in acc + x } == 4","steps":7,"trace":"8995f3dc24e9598b1303bd13"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":3,"seed":3,"broken":"expected fold(xs, 0) { acc, x in acc + x } == 4","steps":7,"trace":"58274157dac3d0db87f4de32"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":2,"seed":1,"broken":"expected sum(xs, 0) { x in x } == 4","steps":3,"trace":"15259475c6c4a69d646cc315"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":2,"seed":2,"broken":"expected sum(xs, 0) { x in x } == 4","steps":3,"trace":"eef0398a12566c51f73a4dd4"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":2,"seed":3,"broken":"expected sum(xs, 0) { x in x } == 4","steps":3,"trace":"eef0398a12566c51f73a4dd4"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":3,"seed":1,"broken":"expected sum(xs, 0) { x in x } == 4","steps":7,"trace":"8b70505e3d70046fa1361c23"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":3,"seed":2,"broken":"expected sum(xs, 0) { x in x } == 4","steps":7,"trace":"4d982ba894c562e75c5783ac"}
-{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":3,"seed":3,"broken":"expected sum(xs, 0) { x in x } == 4","steps":7,"trace":"e6cb7e3664f90e1e3361a36e"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":1,"broken":"expected xs.count(|x| x > 0) == 3","steps":3,"trace":"3e513f1e2cbf002bc9e58d02"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":2,"broken":"expected xs.count(|x| x > 0) == 3","steps":3,"trace":"0abd9e24a76ae679fb09651e"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":3,"broken":"expected xs.count(|x| x > 0) == 3","steps":3,"trace":"0abd9e24a76ae679fb09651e"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":3,"seed":1,"broken":"expected xs.count(|x| x > 0) == 3","steps":7,"trace":"6f22ff4acd1c3e4fed208d92"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":3,"seed":2,"broken":"expected xs.count(|x| x > 0) == 3","steps":7,"trace":"8d16769d4352efc7c0ad7d58"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":3,"seed":3,"broken":"expected xs.count(|x| x > 0) == 3","steps":7,"trace":"ab309f6326066fb9334dd7c5"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":2,"seed":1,"broken":"expected xs.fold(0, |acc, x| acc + x) == 4","steps":3,"trace":"60d8cf7ffe8d90a3c9929e2b"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":2,"seed":2,"broken":"expected xs.fold(0, |acc, x| acc + x) == 4","steps":3,"trace":"970a2134a6621df64999c145"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":2,"seed":3,"broken":"expected xs.fold(0, |acc, x| acc + x) == 4","steps":3,"trace":"970a2134a6621df64999c145"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":3,"seed":1,"broken":"expected xs.fold(0, |acc, x| acc + x) == 4","steps":7,"trace":"330d575f299c39baa4296390"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":3,"seed":2,"broken":"expected xs.fold(0, |acc, x| acc + x) == 4","steps":7,"trace":"8995f3dc24e9598b1303bd13"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"fold","nodes":3,"seed":3,"broken":"expected xs.fold(0, |acc, x| acc + x) == 4","steps":7,"trace":"58274157dac3d0db87f4de32"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":2,"seed":1,"broken":"expected xs.sum() == 4","steps":3,"trace":"15259475c6c4a69d646cc315"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":2,"seed":2,"broken":"expected xs.sum() == 4","steps":3,"trace":"eef0398a12566c51f73a4dd4"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":2,"seed":3,"broken":"expected xs.sum() == 4","steps":3,"trace":"eef0398a12566c51f73a4dd4"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":3,"seed":1,"broken":"expected xs.sum() == 4","steps":7,"trace":"8b70505e3d70046fa1361c23"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":3,"seed":2,"broken":"expected xs.sum() == 4","steps":7,"trace":"4d982ba894c562e75c5783ac"}
+{"file":"harvest/464feaa00bbf/app.sky","test":"sum","nodes":3,"seed":3,"broken":"expected xs.sum() == 4","steps":7,"trace":"e6cb7e3664f90e1e3361a36e"}
 {"file":"harvest/47350e85e8b3/app.sky","test":"a person claims and releases","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"f3eb5580ba02f092b9d4fb5f"}
 {"file":"harvest/47350e85e8b3/app.sky","test":"a person claims and releases","nodes":2,"seed":2,"broken":null,"steps":17,"trace":"8822d5ee3bcaeff92ce7171a"}
 {"file":"harvest/47350e85e8b3/app.sky","test":"a person claims and releases","nodes":2,"seed":3,"broken":null,"steps":19,"trace":"10e881d54c28e34cdf7ca54b"}
@@ -1192,12 +1204,12 @@
 {"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"b794b74b2b976d67b8a14f93"}
 {"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"afd13eef78d6988c2fdb135e"}
 {"file":"harvest/6ce487a33fe2/app.sky","test":"deliver","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"1b1fca506932a36bb29c5709"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":2,"seed":1,"broken":"expected count(listed) { s in true } == 2","steps":19,"trace":"41acaea474eef94530740357"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected count(listed) { s in true } == 2","steps":19,"trace":"57e05b7cd1723c66dce6e5d6"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":2,"seed":1,"broken":"expected listed.length() == 2","steps":19,"trace":"41acaea474eef94530740357"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected listed.length() == 2","steps":19,"trace":"57e05b7cd1723c66dce6e5d6"}
 {"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"3754f64ef4539e8380d8d1cc"}
 {"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":3,"seed":1,"broken":null,"steps":30,"trace":"f5188d69dd0d88e668f42ee4"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected count(listed) { s in true } == 2","steps":22,"trace":"51b24376b72f274085e39142"}
-{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected count(listed) { s in true } == 2","steps":26,"trace":"37af4a22722a4718df884770"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected listed.length() == 2","steps":22,"trace":"51b24376b72f274085e39142"}
+{"file":"harvest/6d408aaaa012/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected listed.length() == 2","steps":26,"trace":"37af4a22722a4718df884770"}
 {"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"94a3171159111a332c453ddb"}
 {"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"51e456d4515af3d14477d919"}
 {"file":"harvest/6d408aaaa012/app.sky","test":"a database of its own for each test","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"6423b538da5b1a4b5a34e7f5"}
@@ -1253,11 +1265,11 @@
 {"file":"harvest/8c5fc01f0a0b/app.sky","test":"a where keeps the rows an aggregate reads","nodes":3,"seed":2,"broken":null,"steps":30,"trace":"056164587494b13170816ecf"}
 {"file":"harvest/8c5fc01f0a0b/app.sky","test":"a where keeps the rows an aggregate reads","nodes":3,"seed":3,"broken":null,"steps":21,"trace":"d24dc51dcabd0525c03eacfc"}
 {"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"b1c4f82add78e45d6a47c328"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected count(listed) { s in true } == 2","steps":16,"trace":"1670cc9ce08507c2d2a4bd5b"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":2,"seed":2,"broken":"expected listed.length() == 2","steps":16,"trace":"1670cc9ce08507c2d2a4bd5b"}
 {"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":2,"seed":3,"broken":null,"steps":15,"trace":"e1e32d2f17bbc7f06176c886"}
 {"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"aeecdd70ef1a3227cf8a5d2c"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected count(listed) { s in true } == 2","steps":20,"trace":"f5158ea2e21207e00dacdc30"}
-{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected count(listed) { s in true } == 2","steps":25,"trace":"16d0ee4936dc1fdd94bddcc3"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":3,"seed":2,"broken":"expected listed.length() == 2","steps":20,"trace":"f5158ea2e21207e00dacdc30"}
+{"file":"harvest/8cc4614ae2c9/app.sky","test":"two sales","nodes":3,"seed":3,"broken":"expected listed.length() == 2","steps":25,"trace":"16d0ee4936dc1fdd94bddcc3"}
 {"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"695df59094277eec90408165"}
 {"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"84b37ca5836e3301dfea9f82"}
 {"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"69f6d7cec26841cd81e03b80"}
@@ -1348,12 +1360,12 @@
 {"file":"harvest/c4d17c07459a/app.sky","test":"a row is there or it is not","nodes":3,"seed":1,"broken":null,"steps":38,"trace":"9150bfe1e0adb78c6ab43d94"}
 {"file":"harvest/c4d17c07459a/app.sky","test":"a row is there or it is not","nodes":3,"seed":2,"broken":null,"steps":31,"trace":"9c018d8427081f47548de880"}
 {"file":"harvest/c4d17c07459a/app.sky","test":"a row is there or it is not","nodes":3,"seed":3,"broken":null,"steps":31,"trace":"572eff474bc4fad749c966aa"}
-{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":2,"seed":1,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":22,"trace":"ba077e601499786fc5a6c718"}
-{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":2,"seed":2,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":16,"trace":"d0522c4591c79bf8df56d842"}
-{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":2,"seed":3,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":19,"trace":"9ca008e67317fb75778da847"}
-{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":3,"seed":1,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":27,"trace":"a91c2efed08772fed6f40890"}
-{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":3,"seed":2,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":21,"trace":"1547dbfdce7bbd14b78236ea"}
-{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":3,"seed":3,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold","steps":25,"trace":"3e392d2281d97b51bae2a719"}
+{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":2,"seed":1,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":22,"trace":"ba077e601499786fc5a6c718"}
+{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":2,"seed":2,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":16,"trace":"d0522c4591c79bf8df56d842"}
+{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":2,"seed":3,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":19,"trace":"9ca008e67317fb75778da847"}
+{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":3,"seed":1,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":27,"trace":"a91c2efed08772fed6f40890"}
+{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":3,"seed":2,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":21,"trace":"1547dbfdce7bbd14b78236ea"}
+{"file":"harvest/cf06fdfc9e2f/app.sky","test":"a person claims and releases","nodes":3,"seed":3,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":25,"trace":"3e392d2281d97b51bae2a719"}
 {"file":"harvest/d0d1e5108119/app.sky","test":"a buy","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"86180432f0f862eb9388d6c4"}
 {"file":"harvest/d0d1e5108119/app.sky","test":"a buy","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"55882ae898fc562e4eb48bdb"}
 {"file":"harvest/d0d1e5108119/app.sky","test":"a buy","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"69af9ea834f87747ff5d7afa"}

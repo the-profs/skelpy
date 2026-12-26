@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":14,\"col\":22,\"reason\":\"declassify publishes a sum, a count, or a mean\",\"help\":\"declassify(sum(customers, 0 eur) { c in c.spent })\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":14,\"col\":22,\"reason\":\"declassify publishes a sum, a count, or a mean\",\"help\":\"declassify(customers.sum(|c| c.spent))\"}]}\n"

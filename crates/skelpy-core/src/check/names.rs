@@ -6,7 +6,7 @@
 use super::interfaces::{taking, without};
 use super::types::{Ask, is_kind};
 use super::walk::{children, holds_lines, inner_blocks, inner_uis, stmt_exprs, ui_exprs};
-use crate::errors::{CompileError, Result, Span};
+use crate::errors::{Found, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
     self, Expr, ExprKind, Implement, Item, ItemKind, KindParam, NO_NAME, Param, SELF, Shape, Stmt, StmtKind, Ui, UiKind,
 };
@@ -24,9 +24,8 @@ const BOUND: &[(&str, &str)] = &[
 ];
 const TENANT: (&str, &str) = ("tenant", "the organisation a call runs in");
 
-// `fold(xs, 0) { ... }` and its kin are forms of an expression, so a pure of one of these names would be read as the
-// form.
-const FORMS: &[&str] = &["fold", "map", "sum", "count", "min", "max"];
+// `min(a, b)` and `max(a, b)` are forms of an expression, so a pure of one of these names would be read as the form.
+const FORMS: &[&str] = &["min", "max"];
 
 struct Declared {
     kind: String,
@@ -42,14 +41,6 @@ impl Names {
     fn reserved(&self, name: &str) -> Option<&'static str> {
         self.reserved.iter().find(|(word, _)| *word == name).map(|(_, said)| *said)
     }
-}
-
-fn fail<T>(span: &Span, reason: impl Into<String>) -> Result<T> {
-    Err(CompileError::new(span.clone(), reason))
-}
-
-fn fail_help<T>(span: &Span, reason: impl Into<String>, help: impl Into<String>) -> Result<T> {
-    Err(CompileError::new(span.clone(), reason).help(help))
 }
 
 /// The article of a word, as a mistake says it: `an effect`, `a pure`.
@@ -87,101 +78,109 @@ pub fn declared_name(item: &ItemKind) -> Option<&str> {
     })
 }
 
+/// What the names of a file are: the mistakes of each, and those that an item gives something it makes and that something
+/// else has, which are what it makes for whatever reads the item after.
+pub struct Named {
+    /// Every mistake.
+    pub found: Found,
+    /// The names each item takes so, in the order of the items.
+    pub hidden: Vec<HashSet<String>>,
+}
+
 /// Each name means one thing, in the items of one file. `outside` holds the names a file sees from other files, by
 /// what they are, so a name made inside cannot take one.
-///
-/// # Errors
-///
-/// The first name that does not.
-pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -> Result<()> {
+#[must_use]
+pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -> Named {
     let mut reserved = BOUND.to_vec();
     if tenant {
         reserved.push(TENANT);
     }
     let mut names = Names { reserved, globals: HashMap::new() };
-    declare(&mut names, items)?;
+    let mut found = Found::default();
+    declare(&mut names, items, &mut found);
     for (name, kind) in outside {
         names.globals.entry(name.clone()).or_insert(Declared { kind: kind.clone(), span: Span::default() });
     }
-    for item in items {
-        let mut here = Scope::default();
-        let mut scope = Scoped { names: &names, scopes: vec![&mut here] };
-        if let ItemKind::Record(ast::Record { kinds, .. })
-        | ItemKind::Enum(ast::Enum { kinds, .. })
-        | ItemKind::Pure(ast::Pure { kinds, .. }) = &item.kind
-        {
-            scope.kinds(kinds)?;
-        }
-        match &item.kind {
-            ItemKind::Interface(one) => {
-                scope.make(SELF, &item.span, "kind taken", true, false)?;
-                for pure in &one.pures {
-                    scope.inner(|inner| inner.params(&pure.params))?;
-                }
-            }
-            ItemKind::Implement(one) => {
-                scope.whole(one)?;
-                scope.make(SELF, &one.of.span, "kind taken", true, false)?;
-                for pure in &one.pures {
-                    let ItemKind::Pure(pure) = &pure.kind else { continue };
-                    scope.inner(|inner| {
-                        inner.params(&pure.params)?;
-                        inner.expr(&pure.body)
-                    })?;
-                }
-            }
-            ItemKind::Pure(pure) => {
-                scope.params(&pure.params)?;
-                scope.expr(&pure.body)?;
-            }
-            ItemKind::Effect(effect) => {
-                scope.params(&effect.params)?;
-                scope.stmts(&effect.body)?;
-            }
-            ItemKind::Flow(flow) => {
-                scope.params(&flow.params)?;
-                if let Some(where_) = &flow.where_ {
-                    scope.expr(where_)?;
-                }
-            }
-            ItemKind::Component(component) => {
-                scope.params(&component.params)?;
-                scope.stmts(&component.own)?;
-                scope.ui(&component.ui)?;
-            }
-            ItemKind::Screen(screen) => {
-                scope.params(&screen.params)?;
-                scope.stmts(&screen.locals)?;
-                scope.stmts(&screen.presence)?;
-                scope.stmts(&screen.own)?;
-                if let Some(allow) = &screen.allow {
-                    scope.expr(allow)?;
-                }
-                scope.ui(&screen.ui)?;
-            }
-            ItemKind::Test(test) => scope.stmts(&test.body)?,
-            ItemKind::Invariant(invariant) => scope.expr(&invariant.expr)?,
-            // Without lines, what a start or a migration names inside it is read as it always was: a log knows a
-            // migration by what it says, and a name declared after it is no reason to change it.
-            ItemKind::Shared(ast::Shared { init: e, .. }) | ItemKind::Migrate(ast::Migrate { body: e, .. })
-                if holds_lines(e) =>
-            {
-                scope.expr(e)?;
-            }
-            ItemKind::View(ast::View { allow: Some(allow), .. })
-            | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => {
-                scope.expr(allow)?;
-            }
-            ItemKind::Gate(gate) => names_of_a_gate(gate, &item.span)?,
-            _ => {}
-        }
+    let hidden = items.iter().map(|item| check_item(&names, item, &mut found)).collect();
+    Named { found, hidden }
+}
+
+// The names that are made inside an item.
+fn check_item(names: &Names, item: &Item, found: &mut Found) -> HashSet<String> {
+    let (mut here, mut hidden) = (Scope::default(), HashSet::new());
+    let mut scope = Scoped { names, found, hidden: &mut hidden, scopes: vec![&mut here] };
+    if let ItemKind::Record(ast::Record { kinds, .. })
+    | ItemKind::Enum(ast::Enum { kinds, .. })
+    | ItemKind::Pure(ast::Pure { kinds, .. }) = &item.kind
+    {
+        scope.kinds(kinds);
     }
-    Ok(())
+    match &item.kind {
+        ItemKind::Interface(one) => {
+            scope.make(SELF, &item.span, "kind taken", true, false);
+            for pure in &one.pures {
+                scope.inner(|inner| inner.params(&pure.params));
+            }
+        }
+        ItemKind::Implement(one) => {
+            scope.whole(one);
+            scope.make(SELF, &one.of.span, "kind taken", true, false);
+            for pure in &one.pures {
+                let ItemKind::Pure(pure) = &pure.kind else { continue };
+                scope.inner(|inner| {
+                    inner.params(&pure.params);
+                    inner.expr(&pure.body);
+                });
+            }
+        }
+        ItemKind::Pure(pure) => {
+            scope.params(&pure.params);
+            scope.expr(&pure.body);
+        }
+        ItemKind::Effect(effect) => {
+            scope.params(&effect.params);
+            scope.stmts(&effect.body);
+        }
+        ItemKind::Flow(flow) => {
+            scope.params(&flow.params);
+            flow.where_.iter().for_each(|where_| scope.expr(where_));
+        }
+        ItemKind::Component(component) => {
+            scope.params(&component.params);
+            scope.stmts(&component.own);
+            scope.ui(&component.ui);
+        }
+        ItemKind::Screen(screen) => {
+            scope.params(&screen.params);
+            scope.stmts(&screen.locals);
+            scope.stmts(&screen.presence);
+            scope.stmts(&screen.own);
+            screen.allow.iter().for_each(|allow| scope.expr(allow));
+            scope.ui(&screen.ui);
+        }
+        ItemKind::Test(test) => scope.stmts(&test.body),
+        ItemKind::Invariant(invariant) => scope.expr(&invariant.expr),
+        // Without lines, what a start or a migration names inside it is read as it always was: a log knows a
+        // migration by what it says, and a name declared after it is no reason to change it.
+        ItemKind::Shared(ast::Shared { init: e, .. }) | ItemKind::Migrate(ast::Migrate { body: e, .. })
+            if holds_lines(e) =>
+        {
+            scope.expr(e);
+        }
+        ItemKind::View(ast::View { allow: Some(allow), .. })
+        | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => scope.expr(allow),
+        ItemKind::Gate(gate) => {
+            let told = names_of_a_gate(gate, &item.span, scope.found);
+            scope.found.attempt(told);
+        }
+        _ => {}
+    }
+    hidden
 }
 
 // A gate has a name the log can hold beside its keys, keeps those as long as another system may send a message again,
 // and names each parameter of a call once.
-fn names_of_a_gate(gate: &ast::Gate, span: &Span) -> Result<()> {
+fn names_of_a_gate(gate: &ast::Gate, span: &Span, found: &mut Found) -> Result<()> {
     // The log keeps the keys of the messages between effects under `cross`, beside the keys of the gates.
     if gate.name == "cross" {
         return fail_help(
@@ -189,6 +188,10 @@ fn names_of_a_gate(gate: &ast::Gate, span: &Span) -> Result<()> {
             "cross names the keys of the messages between effects in the log, and is not a gate's name",
             "gate payments ...",
         );
+    }
+    for call in &gate.calls {
+        let params: Vec<(&str, &Span)> = call.params.iter().map(|p| (p.name.as_str(), &p.span)).collect();
+        once(&params, "parameter", "", found);
     }
     // Another system sends a message again for days, so a gate keeps its keys a day at least; and a server
     // holds them as long as they are kept, so a year at most.
@@ -213,14 +216,10 @@ fn names_of_a_gate(gate: &ast::Gate, span: &Span) -> Result<()> {
             format!("gate {} ... keep 365.days", gate.name),
         );
     }
-    for call in &gate.calls {
-        let params: Vec<(&str, &Span)> = call.params.iter().map(|p| (p.name.as_str(), &p.span)).collect();
-        once(&params, "parameter", "")?;
-    }
     Ok(())
 }
 
-fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
+fn declare(names: &mut Names, items: &[Item], found: &mut Found) {
     let mut tests: HashMap<&str, &Span> = HashMap::new();
     // A purpose is read only after `for`, so its name is apart from the names of values.
     let mut purposes: HashMap<&str, &Span> = HashMap::new();
@@ -228,11 +227,12 @@ fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
         match &item.kind {
             ItemKind::Purpose(purpose) => {
                 if let Some(first) = purposes.get(purpose.name.as_str()) {
-                    return fail_help(
+                    found.err(
                         &item.span,
                         format!("{} is already declared as a purpose", purpose.name),
-                        format!("the first one is on line {}", first.line),
+                        Some(format!("the first one is on line {}", first.line)),
                     );
+                    continue;
                 }
                 purposes.insert(&purpose.name, &item.span);
                 continue;
@@ -250,10 +250,12 @@ fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
             | ItemKind::LogKeep(_) => continue,
             ItemKind::Test(test) => {
                 if let Some(first) = tests.get(test.name.as_str()) {
-                    return fail(
+                    found.err(
                         &item.span,
                         format!("a test named \"{}\" is already on line {}", test.name, first.line),
+                        None,
                     );
+                    continue;
                 }
                 tests.insert(&test.name, &item.span);
                 continue;
@@ -265,30 +267,30 @@ fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
             other => item_kind(other),
         };
         let name = declared_name(&item.kind).unwrap_or_default();
-        add(names, name, kind, &item.span)?;
+        found.attempt(add(names, name, kind, &item.span));
         match &item.kind {
             ItemKind::Enum(e) => {
                 let tags: Vec<(&str, &Span)> = e.tags.iter().map(|tag| (tag.name.as_str(), &tag.span)).collect();
-                once(&tags, "tag", &format!(" of {}", e.name))?;
+                once(&tags, "tag", &format!(" of {}", e.name), found);
             }
             ItemKind::Interface(one) => {
                 let pures: Vec<(&str, &Span)> = one.pures.iter().map(|pure| (pure.name.as_str(), &pure.span)).collect();
-                once(&pures, "pure", &format!(" of {}", one.name))?;
+                once(&pures, "pure", &format!(" of {}", one.name), found);
             }
             ItemKind::Record(record) => {
                 let fields: Vec<(&str, &Span)> = record.fields.iter().map(|f| (f.name.as_str(), &item.span)).collect();
-                once(&fields, "field", &format!(" of {}", record.name))?;
+                once(&fields, "field", &format!(" of {}", record.name), found);
             }
             ItemKind::View(view) => {
                 let read = view.lookups.iter().map(|lookup| (lookup.name.as_str(), &lookup.span));
                 let shown: Vec<(&str, &Span)> =
                     view.fields.iter().map(|field| (field.name.as_str(), &field.span)).chain(read).collect();
-                once(&shown, "field", &format!(" of {}", view.name))?;
+                once(&shown, "field", &format!(" of {}", view.name), found);
             }
             ItemKind::Message(message) => {
                 let shown: Vec<(&str, &Span)> =
                     message.fields.iter().map(|field| (field.name.as_str(), &field.span)).collect();
-                once(&shown, "field", &format!(" of {}", message.name))?;
+                once(&shown, "field", &format!(" of {}", message.name), found);
             }
             _ => {}
         }
@@ -298,13 +300,13 @@ fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
         let ItemKind::Enum(e) = &item.kind else { continue };
         for tag in &e.tags {
             if let Some(said) = names.reserved(&tag.name) {
-                return fail(&tag.span, format!("{} is {said}, and a tag cannot take its name", tag.name));
+                found.err(&tag.span, format!("{} is {said}, and a tag cannot take its name", tag.name), None);
+                continue;
             }
             let declared = Declared { kind: "tag".to_string(), span: tag.span.clone() };
             names.globals.entry(tag.name.clone()).or_insert(declared);
         }
     }
-    Ok(())
 }
 
 fn add(names: &mut Names, name: &str, kind: &str, span: &Span) -> Result<()> {
@@ -351,14 +353,13 @@ fn add(names: &mut Names, name: &str, kind: &str, span: &Span) -> Result<()> {
 }
 
 // A list of names that must differ from each other.
-fn once(names: &[(&str, &Span)], what: &str, of: &str) -> Result<()> {
+fn once(names: &[(&str, &Span)], what: &str, of: &str, found: &mut Found) {
     let mut seen = HashSet::new();
     for (name, span) in names {
         if !seen.insert(*name) {
-            return fail(span, format!("{name} is given twice as a {what}{of}"));
+            found.err(span, format!("{name} is given twice as a {what}{of}"), None);
         }
     }
-    Ok(())
 }
 
 // The names made in a scope, as the checker holds them, and as the program wrote them with whether a `let` may declare
@@ -372,6 +373,9 @@ struct Scope {
 // The scopes from the item's to the innermost, and the names declared at the top.
 struct Scoped<'a, 'b> {
     names: &'a Names,
+    found: &'b mut Found,
+    // The names taken here that something else has.
+    hidden: &'b mut HashSet<String>,
     scopes: Vec<&'b mut Scope>,
 }
 
@@ -389,17 +393,17 @@ impl Scoped<'_, '_> {
     // as the program wrote it, a local bound again (`fresh.rs`) by the name it was written with; a `let` alone may take
     // the place of a local that can be seen, which `fresh.rs` gave it a name of its own for, and not of a session or of
     // anything else made here.
-    fn make(&mut self, held: &str, span: &Span, what: &str, remember: bool, asks: bool) -> Result<()> {
+    fn make(&mut self, held: &str, span: &Span, what: &str, remember: bool, asks: bool) {
         let scope = self.scopes.last_mut().expect("a scope");
         // A value a `match` or a `?` reads, under a name no program writes, hides nothing and is hidden by nothing.
         if is_held(held) {
             scope.names.insert(held.to_string());
-            return Ok(());
+            return;
         }
         let name = written_name(held);
         // `_` is written where a name goes and none is wanted, as many times as that is.
         if name == NO_NAME {
-            return Ok(());
+            return;
         }
         let hides = if what == "variable" {
             self.has(held) || self.has_written(name, true)
@@ -407,10 +411,11 @@ impl Scoped<'_, '_> {
             self.has_written(name, false)
         };
         if let Some(said) = self.names.reserved(name) {
-            return fail_help(span, format!("{name} is {said}, and a {what} cannot take its name"), "use another name");
-        }
-        if let Some(global) = self.names.globals.get(name).filter(|_| !asks) {
-            return fail_help(
+            let reason = format!("{name} is {said}, and a {what} cannot take its name");
+            self.found.err(span, reason, Some("use another name".to_string()));
+        } else if let Some(global) = self.names.globals.get(name).filter(|_| !asks) {
+            self.hidden.insert(name.to_string());
+            self.found.err(
                 span,
                 format!(
                     "{name} is already {} {}, and {} {what} of that name would hide it",
@@ -418,108 +423,99 @@ impl Scoped<'_, '_> {
                     global.kind,
                     article(what)
                 ),
-                format!("use another name for the {what}"),
+                Some(format!("use another name for the {what}")),
             );
-        }
-        if hides {
-            return fail_help(
+        } else if hides {
+            self.found.err(
                 span,
                 format!("{name} is already made here, and a {what} of that name would hide it"),
-                format!("use another name for the {what}"),
+                Some(format!("use another name for the {what}")),
             );
         }
         if remember {
             let scope = self.scopes.last_mut().expect("a scope");
             scope.names.insert(held.to_string());
-            let again = matches!(
-                what,
-                "parameter" | "variable" | "loop variable" | "fold variable" | "map variable" | "function's variable"
-            );
+            let again = matches!(what, "parameter" | "variable" | "loop variable" | "function's variable");
             scope.written.insert(name.to_string(), again);
         }
-        Ok(())
     }
 
     // The names a shape gives. What reads one reads its place of the whole by now, so each is remembered as written
     // alone: a `let` inside may take it again, as it may a local's.
-    fn parts(&mut self, shape: Option<&Shape>, what: &str) -> Result<()> {
+    fn parts(&mut self, shape: Option<&Shape>, what: &str) {
         for part in shape.map(Shape::names).unwrap_or_default() {
-            self.make(&part.name, &part.at, what, false, false)?;
+            self.make(&part.name, &part.at, what, false, false);
             self.scopes.last_mut().expect("a scope").written.insert(part.name, true);
         }
-        Ok(())
     }
 
     // A scope inside this one, for a block, for what `inside` reads there.
-    fn inner<T>(&mut self, inside: impl FnOnce(&mut Scoped<'_, '_>) -> Result<T>) -> Result<T> {
+    fn inner(&mut self, inside: impl FnOnce(&mut Scoped<'_, '_>)) {
         let mut scope = Scope::default();
         let mut scopes: Vec<&mut Scope> = self.scopes.iter_mut().map(|scope| &mut **scope).collect();
         scopes.push(&mut scope);
-        let mut child = Scoped { names: self.names, scopes };
-        inside(&mut child)
+        inside(&mut Scoped { names: self.names, found: self.found, hidden: self.hidden, scopes });
     }
 
     // The kinds a declaration takes, each a name of its own beside the kinds that can be seen from there.
-    fn kinds(&mut self, kinds: &[KindParam]) -> Result<()> {
+    fn kinds(&mut self, kinds: &[KindParam]) {
         for KindParam { name, span, .. } in kinds {
             if is_kind(name) {
-                return fail_help(
+                self.found.err(
                     span,
                     format!("{name} is a kind of the language, and no kind taken has its name"),
-                    "choose another name, such as T",
+                    Some("choose another name, such as T".into()),
                 );
+                continue;
             }
-            self.make(name, span, "kind taken", true, false)?;
+            self.make(name, span, "kind taken", true, false);
         }
-        Ok(())
     }
 
     // The kinds an implementation takes, which are those of the kind it is for, whatever each is.
-    fn whole(&mut self, one: &Implement) -> Result<()> {
+    fn whole(&mut self, one: &Implement) {
         let is = |name: &str| is_kind(name) || self.names.globals.contains_key(name);
         if let Some(said) = one.kinds.iter().find(|kind| is(&kind.name)) {
             let (of, interface) = (&one.of.name, &one.interface.name);
             if let Some((reason, help)) = without(of, interface) {
-                return fail_help(&one.of.span, reason, help);
+                return self.found.err(&one.of.span, reason, Some(help));
             }
             let kinds = |also| taking(of, one.kinds.len(), also);
-            return fail_help(
+            return self.found.err(
                 &said.span,
                 format!(
                     "{interface} is implemented for every {of}, whatever it holds, and not for one of {}",
                     said.name
                 ),
-                format!(
+                Some(format!(
                     "implement {interface} for {of}{}, or for {of}{} where what it holds has it",
                     kinds(None),
                     kinds(Some(interface))
-                ),
+                )),
             );
         }
-        self.kinds(&one.kinds)
+        self.kinds(&one.kinds);
     }
 
-    fn params(&mut self, params: &[Param]) -> Result<()> {
+    fn params(&mut self, params: &[Param]) {
         for param in params {
             // `db: secret` is how an effect asks for the secret `db`, so it names a declared secret on purpose.
             let asks =
                 param.secret && self.names.globals.get(&param.name).is_some_and(|global| global.kind == "secret");
-            self.make(&param.name, &param.span, "parameter", true, asks)?;
+            self.make(&param.name, &param.span, "parameter", true, asks);
         }
-        Ok(())
     }
 
-    fn stmts(&mut self, body: &[Stmt]) -> Result<()> {
+    fn stmts(&mut self, body: &[Stmt]) {
         for stmt in body {
-            self.stmt(stmt)?;
+            self.stmt(stmt);
         }
-        Ok(())
     }
 
     // What a statement makes is made after its expressions are read, and each block it holds is a scope of its own.
-    fn stmt(&mut self, stmt: &Stmt) -> Result<()> {
+    fn stmt(&mut self, stmt: &Stmt) {
         for e in stmt_exprs(stmt) {
-            self.expr(e)?;
+            self.expr(e);
         }
         let made = match &stmt.kind {
             StmtKind::Let { name, .. } | StmtKind::Var { name, .. } => Some((name, "variable")),
@@ -531,103 +527,77 @@ impl Scoped<'_, '_> {
             _ => None,
         };
         if let Some((name, what)) = made {
-            self.make(name, &stmt.span, what, true, false)?;
+            self.make(name, &stmt.span, what, true, false);
         }
         for block in inner_blocks(stmt) {
             self.inner(|inner| {
                 // A `for` makes its row for its body.
                 if let StmtKind::For { item, .. } | StmtKind::Each { item, .. } = &stmt.kind {
-                    inner.make(item, &stmt.span, "loop variable", true, false)?;
+                    inner.make(item, &stmt.span, "loop variable", true, false);
                 }
-                inner.stmts(block)
-            })?;
+                inner.stmts(block);
+            });
         }
-        Ok(())
     }
 
-    fn expr(&mut self, e: &Expr) -> Result<()> {
+    fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::Fold { list, init, acc, item, shapes, body } => {
-                self.expr(list)?;
-                self.expr(init)?;
-                self.inner(|inner| {
-                    for (name, shape) in [acc, item].into_iter().zip(shapes) {
-                        inner.make(name, &e.span, "fold variable", true, false)?;
-                        inner.parts(shape.as_deref(), "fold variable")?;
-                    }
-                    inner.expr(body)
-                })
-            }
-            ExprKind::Map { list, init, item, shape, body, .. } => {
-                self.expr(list)?;
-                if let Some(init) = init {
-                    self.expr(init)?;
-                }
-                self.inner(|inner| {
-                    inner.make(item, &e.span, "map variable", true, false)?;
-                    inner.parts(shape.as_deref(), "map variable")?;
-                    inner.expr(body)
-                })
-            }
             ExprKind::Block(lines) => self.inner(|inner| inner.stmts(lines)),
             ExprKind::Lambda(it) => self.inner(|inner| {
                 for param in &it.params {
-                    inner.make(&param.name, &param.span, "function's variable", true, false)?;
-                    inner.parts(param.shape.as_deref(), "function's variable")?;
+                    inner.make(&param.name, &param.span, "function's variable", true, false);
+                    inner.parts(param.shape.as_deref(), "function's variable");
                 }
-                inner.expr(&it.body)
+                inner.expr(&it.body);
             }),
             ExprKind::Is { a, pattern } => {
-                self.expr(a)?;
+                self.expr(a);
                 // What a pattern names lasts for the rest of the `and` or the block it guards, so it is checked
                 // against what can be seen and is not kept: two tests in a row may name the same thing.
-                pattern.named().try_for_each(|name| self.make(name, &e.span, "held value", false, false))
+                pattern.named().for_each(|name| self.make(name, &e.span, "held value", false, false));
             }
-            ExprKind::Name(name) if written_name(name) == NO_NAME => fail_help(
+            ExprKind::Name(name) if written_name(name) == NO_NAME => self.found.err(
                 &e.span,
                 "_ stands where a name is not wanted, and names nothing",
-                "give what is read a name: |row| row.open",
+                Some("give what is read a name: |row| row.open".into()),
             ),
             _ => {
                 for child in children(e) {
-                    self.expr(child)?;
+                    self.expr(child);
                 }
-                Ok(())
             }
         }
     }
 
     // A `for` makes its row for its key and its children; each branch of an `if` is a scope of its own.
-    fn ui(&mut self, nodes: &[Ui]) -> Result<()> {
+    fn ui(&mut self, nodes: &[Ui]) {
         for node in nodes {
             if let UiKind::For { head, .. } = &node.kind {
                 // The row is made for the `for`'s key and its children; what it walks is read beside them, where no
                 // name a program writes there can be the row's.
                 self.inner(|row| {
-                    row.make(&head.item, &node.span, "loop variable", true, false)?;
-                    row.parts(head.shape.as_deref(), "loop variable")?;
+                    row.make(&head.item, &node.span, "loop variable", true, false);
+                    row.parts(head.shape.as_deref(), "loop variable");
                     for e in ui_exprs(node) {
-                        row.expr(e)?;
+                        row.expr(e);
                     }
                     for inner in inner_uis(node) {
-                        row.ui(inner)?;
+                        row.ui(inner);
                     }
-                    Ok(())
-                })?;
+                });
                 continue;
             }
             for e in ui_exprs(node) {
-                self.expr(e)?;
+                self.expr(e);
             }
             if let UiKind::If { then, els, .. } = &node.kind {
-                self.inner(|inner| inner.ui(then))?;
-                self.inner(|inner| inner.ui(els))?;
+                self.inner(|inner| inner.ui(then));
+                self.inner(|inner| inner.ui(els));
             } else {
                 for inner in inner_uis(node) {
-                    self.ui(inner)?;
+                    self.ui(inner);
                 }
             }
         }
-        Ok(())
     }
 }

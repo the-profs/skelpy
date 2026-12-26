@@ -103,7 +103,12 @@ impl World {
         next.keys = self.keys.clone();
         next.logs.echo = self.logs.echo;
         next.delivery.auto = self.delivery.auto;
-        next.st.starts.clone_from(&self.st.starts);
+        // What a test said its state starts from is in no event, and is what the events are folded over.
+        for (at, start) in self.st.starts.iter().enumerate() {
+            if let Some(start) = start {
+                next.start_at(at, start.clone());
+            }
+        }
         let root = self.root();
         // A world that stands on a checkpoint reads the events before it from its store, as a server started again does.
         let events = self.history().unwrap_or_else(|_| self.st.log.clone());

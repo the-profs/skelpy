@@ -14,7 +14,7 @@ shared carts: List[Cart] = []
 shared fee = 2
 replica quoted of fee = 2
 
-pure listed() -> Int { count(catalog) { p in true } }
+pure listed() -> Int { catalog.length() }
 
 effect stock(id: Id, price: Int) {
   allow anyone

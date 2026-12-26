@@ -8,6 +8,7 @@ use super::rows::{Among, Kept, paged, rows_of, sorted_upto};
 use super::tenant::kept;
 use skelpy_core::bounds::READ_STEPS;
 use skelpy_core::check::draws::{Around, Draw, Draws};
+use skelpy_core::check::each::{Each, total_of};
 use skelpy_core::check::given::Said;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::pure::read_by_pures;
@@ -17,7 +18,7 @@ use skelpy_core::eval::code::Code;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{Global, Hooks, Names, Stop};
 use skelpy_core::map::{Map, Set};
-use skelpy_core::syntax::ast::{self, Aggregate, Expr, ExprKind};
+use skelpy_core::syntax::ast::{self, Expr, ExprKind};
 use skelpy_core::value::personal::holds_personal;
 use skelpy_core::value::{Personal, Rec, Text, Value};
 use skelpy_core::wire::rows_name;
@@ -512,13 +513,8 @@ fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &
     for total in prog.totals.values().filter(|total| total.screen == screen.name) {
         let Some(flow) = flows.iter().position(|flow| *flow.name == *total.flow) else { continue };
         let own = free_names(&total.expr, &BTreeSet::new()).into_iter().filter(|name| *name != total.flow);
-        let args: &[Expr] = match &total.expr.kind {
-            ExprKind::Map { list, .. } => match &list.kind {
-                ExprKind::Rows { args, .. } => args,
-                _ => &[],
-            },
-            _ => &[],
-        };
+        let of = total_of(&total.expr).expect("a total");
+        let args: &[Expr] = if let ExprKind::Rows { args, .. } = &of.rows.kind { args.as_slice() } else { &[] };
         let by_pures = read_by_pures(prog, &total.expr).into_iter().map(str::to_string);
         out.totals.push(TotalCode {
             name: total.name.as_str().into(),
@@ -526,7 +522,7 @@ fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &
             args: args.iter().map(|arg| code.add(arg, &[])).collect(),
             func: code.add(&total.expr, &[]),
             reads: own.chain(by_pures).collect(),
-            adds: matches!(&total.expr.kind, ExprKind::Map { agg: Some(Aggregate::Sum | Aggregate::Count), .. }),
+            adds: of.what != Each::Mean,
         });
     }
     // The shared names the conditions of a screen's flows read, and the rows of a relation its views show a field to.

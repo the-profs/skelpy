@@ -34,7 +34,7 @@ implement Shape for Figure {
     match self {
       Dot -> Dot
       Square(side) -> Square(side * by)
-      Many(all) -> Many(map(all) { one in one.scaled(by) })
+      Many(all) -> Many(all.map(|one| one.scaled(by)))
     }
   }
 }
@@ -46,7 +46,7 @@ implement Named for Text {
 shared plots: List[Plot] = []
 shared drawn: List[Figure] = []
 
-invariant count(plots) { plot in plot.area() > 100 } == 0
+invariant plots.count(|plot| plot.area() > 100) == 0
 
 pure is_wide[T: Shape](side: T) -> Bool { side.area() > 1 }
 
@@ -65,7 +65,7 @@ pure most[T: Ordered](all: List[T]) -> Option[T] {
 }
 
 pure counted[K: Key](all: List[K]) -> Map[K, Int] {
-  fold(all, [:]) { out, one in out.with(one, out[one].default(0) + 1) }
+  all.fold([:], |out, one| out.with(one, out[one].default(0) + 1))
 }
 
 pure shown[T: Shown](all: List[T]) -> Text {
@@ -75,7 +75,7 @@ pure shown[T: Shown](all: List[T]) -> Text {
 }
 
 pure dot[T: Number](a: List[T], b: List[T]) -> T {
-  sum(0..a.length()) { at in a[at].default(0) * b[at].default(0) }
+  (0..a.length()).sum(|at| a[at].default(0) * b[at].default(0))
 }
 
 view PlotView(Plot) {
@@ -111,8 +111,8 @@ test "a pure of an interface is that of the kind it is given" {
   draw(Many([Square(1), Dot])) as anna
   expect total(plots) == 34
   expect plots.filter(is_wide).length() == 2
-  expect geo.largest(map(plots) { plot in plot }) is some(plot) and plot.name == "field"
-  expect map(plots) { plot in geo.titled(plot) } == ["large yard, 9 m2", "large field, 25 m2"]
+  expect geo.largest(plots.map(|plot| plot)) is some(plot) and plot.name == "field"
+  expect plots.map(|plot| geo.titled(plot)) == ["large yard, 9 m2", "large field, 25 m2"]
   expect drawn == [Many([Square(2), Dot])]
   expect Shape.area(Square(3)) == geo.Shape.area(Many([Square(3)]))
   expect Named.label("tea", "each") == "tea each"

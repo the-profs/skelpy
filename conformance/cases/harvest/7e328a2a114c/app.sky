@@ -15,6 +15,6 @@
     }
     effect sum() locks accts {
       allow anyone
-      total <- fold(accts, 0) { acc, a in acc + a.bal }
+      total <- accts.fold(0, |acc, a| acc + a.bal)
     }
   

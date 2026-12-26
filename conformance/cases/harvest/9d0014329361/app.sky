@@ -8,5 +8,5 @@ shared free = 0
 
 effect recount() {
   allow caller == operator
-  free <- count(seats) { s in not s.taken }
+  free <- seats.count(|s| not s.taken)
 }

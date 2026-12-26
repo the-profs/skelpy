@@ -2,6 +2,7 @@
 //! what of the server's state a window is sent for it. And a flow: what it filters and sorts by.
 
 use super::draws::{check_draws, is_on_device, name_rows};
+use super::each::{Totalled, total_of};
 use super::effects::reachable_pures;
 use super::expr::reject_of_an_effect;
 use super::given::Said;
@@ -15,9 +16,7 @@ use super::walk::{
 use crate::bounds::FLOW_ROWS_MOST;
 use crate::errors::{Found, Result, Span, fail, fail_help};
 use crate::ordered::Ordered;
-use crate::syntax::ast::{
-    self, Aggregate, Expr, ExprKind, ItemKind, Named, Stmt, StmtKind, TUPLE, Ui, UiKind, is_named,
-};
+use crate::syntax::ast::{self, Expr, ExprKind, ItemKind, Named, Stmt, StmtKind, TUPLE, Ui, UiKind, is_named};
 use crate::syntax::show::show_expr;
 use std::collections::{BTreeSet, HashSet};
 
@@ -416,7 +415,7 @@ fn seen_views(prog: &Program, screen: &ast::Screen) -> Vec<String> {
     out
 }
 
-// `count(open_orders) { o in true where o.paid }` on a screen: a sum, a count, or a mean of a flow is worked out on the
+// `open_orders.count(|o| o.paid)` on a screen: a sum, a count, or a mean of a flow is worked out on the
 // server over every row of the flow that the window may see, and not only those in its window, and the window receives
 // the one value and none of the rows. The node becomes a name the server fills. What it reads of a row is what the
 // view shows and nothing personal, since the rows it counts are not all the window's own; and the rest of what it
@@ -440,15 +439,14 @@ fn totals(
         made: &mut Vec<Total>,
         found: &mut Found,
     ) {
-        if let ExprKind::Map { agg: Some(agg @ (Aggregate::Sum | Aggregate::Count | Aggregate::Mean)), list, .. } =
-            &e.kind
-            && let Some(flow) = match &list.kind {
+        if let Some(of) = total_of(e)
+            && let Some(flow) = match &of.rows.kind {
                 ExprKind::Name(name) if !own.contains(name) => prog.flow(name).filter(|flow| flow.params.is_empty()),
                 ExprKind::Rows { flow, .. } => prog.flow(flow),
                 _ => None,
             }
         {
-            found.attempt(check_total(prog, flow, *agg, e, window));
+            found.attempt(check_total(prog, flow, &of, &e.span, window));
             let name = format!("{}#{screen}.{}", flow.name, made.len() + 1);
             let span = e.span.clone();
             let expr = std::mem::replace(e, Expr::new(span, ExprKind::Name(name.clone())));
@@ -469,9 +467,8 @@ fn totals(
     }
 }
 
-fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, window: &HashSet<String>) -> Result<()> {
-    let ExprKind::Map { list, item, body, where_, .. } = &e.kind else { unreachable!() };
-    let what = format!("{} of {}", agg.name(), flow.name);
+fn check_total(prog: &Program, flow: &ast::Flow, of: &Totalled, at: &Span, window: &HashSet<String>) -> Result<()> {
+    let what = format!("{} of {}", of.what.name(), flow.name);
     let Some(view) = prog.view(&flow.view) else { return Ok(()) };
     let Some(record) = prog.record(&view.of.name) else { return Ok(()) };
     let shown: HashSet<&str> = view
@@ -482,11 +479,17 @@ fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, windo
         .collect();
     let personal: HashSet<&str> =
         record.fields.iter().filter(|field| field.personal.is_some()).map(|field| field.name.as_str()).collect();
-    let parts: Vec<&Expr> = std::iter::once(body.as_ref()).chain(where_.as_deref()).collect();
     let mut fielded: HashSet<u32> = HashSet::new();
-    let mut bound: BTreeSet<String> = BTreeSet::from([item.clone()]);
     let mut found = Found::default();
-    for part in &parts {
+    // Each part of it, and the names that are its own.
+    let mut parts: Vec<(&Expr, BTreeSet<String>)> = Vec::new();
+    for one in &of.parts {
+        let Some((item, part)) = one.written() else {
+            let example = format!("{}.{}(|row| row.field)", show_expr(of.rows), one.what.name());
+            let wrong = format!("what a {what} reads of each row is written in it");
+            return fail_help(&one.by.span, wrong, example);
+        };
+        let mut bound = BTreeSet::from([item.to_string()]);
         walk_expr(part, &mut |node| {
             match &node.kind {
                 ExprKind::Is { pattern, .. } => bound.extend(pattern.named().cloned()),
@@ -494,7 +497,8 @@ fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, windo
                 _ => {}
             }
             let ExprKind::Field { a, name, .. } = &node.kind else { return };
-            if !matches!(&a.kind, ExprKind::Name(n) if n == item) {
+            // What a `map` made of a row was read there.
+            if !one.is_row || !matches!(&a.kind, ExprKind::Name(n) if n == item) {
                 return;
             }
             fielded.insert(a.id);
@@ -522,6 +526,7 @@ fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, windo
         });
         walk_expr(part, &mut |node| {
             if let ExprKind::Name(n) = &node.kind
+                && one.is_row
                 && n == item
                 && !fielded.contains(&node.id)
             {
@@ -532,14 +537,15 @@ fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, windo
                 );
             }
         });
+        parts.push((part, bound));
     }
     found.settle()?;
     let known = |name: &str| {
         window.contains(name) || name == "caller" || prog.shared.contains(name) || prog.tags.contains(name)
     };
     // What it reads that the server does not have of the window: a row it is drawn inside, or the rows of another flow.
-    let given = children(list).into_iter().map(|arg| (arg, BTreeSet::new()));
-    for (part, bound) in given.chain(parts.into_iter().map(|part| (part, bound.clone()))) {
+    let given = children(of.rows).into_iter().map(|arg| (arg, BTreeSet::new()));
+    for (part, bound) in given.chain(parts) {
         let mut other = free_names(part, &bound).into_iter().find(|name| !known(name));
         walk_expr(part, &mut |e| {
             if matches!(e.kind, ExprKind::Rows { .. }) || is_on_device(e) {
@@ -548,7 +554,7 @@ fn check_total(prog: &Program, flow: &ast::Flow, agg: Aggregate, e: &Expr, windo
         });
         if let Some(other) = other {
             return fail_help(
-                &e.span,
+                at,
                 format!("a {what} is worked out on the server for the window, and {other} is not the window's"),
                 "read the screen's parameters, its locals, and the shared values, and not a row of a for around it",
             );

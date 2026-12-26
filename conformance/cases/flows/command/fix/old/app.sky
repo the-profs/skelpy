@@ -1,5 +1,5 @@
 pure total(names: List<Text>, of: (Text) -> Int) -> Int {
-  sum(names) { name in of(name) }
+  names.sum(|name| of(name))
 }
 
 pure letters() -> Int { total(["ada", "bo"], |name| name.length()) }

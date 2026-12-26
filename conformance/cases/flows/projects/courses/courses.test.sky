@@ -4,11 +4,11 @@ import seats
 import enrolments
 
 pure admitted() -> Int {
-  count(enrolments.enrolments) { e in e.state == enrolments.Admitted }
+  enrolments.enrolments.count(|e| e.state == enrolments.Admitted)
 }
 
 pure waiting() -> Int {
-  count(enrolments.enrolments) { e in e.state == enrolments.Waiting }
+  enrolments.enrolments.count(|e| e.state == enrolments.Waiting)
 }
 
 test "a student enrols and takes a seat; the next one waits" {
@@ -25,8 +25,8 @@ test "a student enrols and takes a seat; the next one waits" {
   expect waiting() == 1
   expect seats.seats[course].left == 0
   let listed = enrolments.registrations(course) as operator
-  expect count(listed) { r in r.student == anna } == 1
-  expect count(listed) { r in true } == 1
+  expect listed.count(|r| r.student == anna) == 1
+  expect listed.length() == 1
 }
 
 test "a student holds one place in a course" {
@@ -57,16 +57,16 @@ test "a student who withdraws passes the seat to the first who waits" {
   expect waiting() == 1
   catalog.enrol(course, "Dario") as dario
   expect waiting() == 2
-  let mine = fold(enrolments.enrolments, anna) { found, e in if e.student == anna { e.id } else { found } }
+  let mine = enrolments.enrolments.fold(anna, |found, e| if e.student == anna { e.id } else { found })
   enrolments.withdraw(mine) as anna
   expect enrolments.enrolments[mine].state is enrolments.Withdrawn
   expect admitted() == 1
   expect waiting() == 1
-  expect count(enrolments.enrolments) { e in e.student == bruno and e.state == enrolments.Admitted } == 1
+  expect enrolments.enrolments.count(|e| e.student == bruno and e.state == enrolments.Admitted) == 1
   expect seats.seats[course].left == 0
   let listed = enrolments.registrations(course) as operator
-  expect count(listed) { r in r.student == bruno } == 1
-  expect count(listed) { r in r.student == anna } == 0
+  expect listed.count(|r| r.student == bruno) == 1
+  expect listed.count(|r| r.student == anna) == 0
 }
 
 test "the last to withdraw gives the seat back to the course" {
@@ -77,7 +77,7 @@ test "the last to withdraw gives the seat back to the course" {
   seats.add_seats(course, 1) as operator
   catalog.enrol(course, "Anna") as anna
   expect admitted() == 1
-  let mine = fold(enrolments.enrolments, anna) { found, e in if e.student == anna { e.id } else { found } }
+  let mine = enrolments.enrolments.fold(anna, |found, e| if e.student == anna { e.id } else { found })
   enrolments.withdraw(mine) as anna
   // The seat goes back by a job of the clock, which runs when the clock moves.
   at 1.s {
@@ -99,8 +99,8 @@ test "only the teacher of the course marks, and only a student admitted" {
   expect admitted() == 1
   catalog.enrol(course, "Bruno") as bruno
   expect waiting() == 1
-  let first = fold(enrolments.enrolments, anna) { found, e in if e.student == anna { e.id } else { found } }
-  let second = fold(enrolments.enrolments, bruno) { found, e in if e.student == bruno { e.id } else { found } }
+  let first = enrolments.enrolments.fold(anna, |found, e| if e.student == anna { e.id } else { found })
+  let second = enrolments.enrolments.fold(bruno, |found, e| if e.student == bruno { e.id } else { found })
   enrolments.mark(first, 8) as elena
   expect failure forbidden
   enrolments.mark(first, 11) as carla
@@ -125,7 +125,7 @@ test "a student forgotten keeps the place, and loses the name and the mark" {
   seats.add_seats(course, 1) as operator
   catalog.enrol(course, "Anna") as anna
   expect admitted() == 1
-  let mine = fold(enrolments.enrolments, anna) { found, e in if e.student == anna { e.id } else { found } }
+  let mine = enrolments.enrolments.fold(anna, |found, e| if e.student == anna { e.id } else { found })
   enrolments.mark(mine, 9) as carla
   forget_me() as anna
   expect forgotten anna

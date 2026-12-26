@@ -39,12 +39,12 @@ stderr = "error: secret crm waits for its service from 1.ms to 1.min, as a call 
 [[step]]
 run = ["check", "few.sky"]
 exit = 1
-stderr = "error: a declassify counts 3 rows at least, as fewer can be read back to one of them\n  --> few.sky:11:61\n   |\n11 |   total <- declassify(sum(guests) { g in g.name.length() }, 2)\n   |                                                             ^\n   = help: declassify(..., 3)\n   = fix: `2` to `3`; skelpy check --fix makes it\n   = see: skelpy explain bound\n"
+stderr = "error: a declassify counts 3 rows at least, as fewer can be read back to one of them\n  --> few.sky:11:56\n   |\n11 |   total <- declassify(guests.sum(|g| g.name.length()), 2)\n   |                                                        ^\n   = help: declassify(..., 3)\n   = fix: `2` to `3`; skelpy check --fix makes it\n   = see: skelpy explain bound\n"
 
 [[step]]
 run = ["check", "few.sky", "--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"few.sky\",\"line\":11,\"col\":61,\"reason\":\"a declassify counts 3 rows at least, as fewer can be read back to one of them\",\"help\":\"declassify(..., 3)\",\"kind\":\"bound\",\"fix\":{\"title\":\"`2` to `3`\",\"edits\":[{\"line\":11,\"col\":61,\"endLine\":11,\"endCol\":62,\"text\":\"3\"}]}}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"few.sky\",\"line\":11,\"col\":56,\"reason\":\"a declassify counts 3 rows at least, as fewer can be read back to one of them\",\"help\":\"declassify(..., 3)\",\"kind\":\"bound\",\"fix\":{\"title\":\"`2` to `3`\",\"edits\":[{\"line\":11,\"col\":56,\"endLine\":11,\"endCol\":57,\"text\":\"3\"}]}}]}\n"
 
 [[step]]
 run = ["explain", "bound"]

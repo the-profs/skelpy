@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":1,\"reason\":\"a test named \\\"t\\\" is already on line 4\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":1,\"reason\":\"a test named \\\"t\\\" is already on line 4\",\"kind\":\"name-taken\"}]}\n"

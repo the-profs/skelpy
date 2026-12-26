@@ -3,14 +3,15 @@
 
 use super::ast;
 use super::ast::{
-    Action, Aggregate, Alias, Arg, Base, CallPurpose, CallRef, Daily, Else, Expr, ExprKind, Field, FieldValue, ForHead,
-    Form, GateCall, Item, ItemKind, KindParam, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned,
-    Param, Part, PartName, Path, Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind,
-    Ui, UiKind, Unop, WasName, WidgetEvent,
+    Action, Alias, Arg, Base, CallPurpose, CallRef, Daily, Else, Expr, ExprKind, Field, FieldValue, ForHead, Form,
+    GateCall, Item, ItemKind, KindParam, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param,
+    Part, PartName, Path, Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Ui,
+    UiKind, Unop, WasName, WidgetEvent,
 };
 use super::ast::{FUNCTION, NO_NAME, SELF, Signature, TUPLE};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read_source};
 use super::show::{held_name, is_held, quoted, show_asked_shape, show_expr, show_kind, show_shape, show_type};
+use crate::check::each::Each;
 use crate::check::lines::never_ends;
 use crate::check::walk::{
     children, children_mut, inner_blocks, inner_blocks_mut, inner_uis_mut, stmt_exprs, stmt_exprs_mut, ui_exprs_mut,
@@ -23,9 +24,6 @@ use crate::value::number::Number;
 use crate::value::time::{UNITS, unit_ms};
 use std::collections::HashSet;
 use std::sync::Arc;
-
-/// The calls whose block, `count(rows) { r in r.paid }`, says what they do with each row.
-pub const AGGREGATES: &[&str] = &["fold", "map", "sum", "count", "mean", "first", "last"];
 
 /// Three small letters after an amount are its currency, `5 eur`, but for the words that may follow a value in a
 /// form: `shared n = 0 was old_n`, and `after 0.ms remind() in org key k`.
@@ -167,6 +165,22 @@ pub fn parse_kind(text: &str) -> Option<SType> {
     whole(text, &Span::at(1, 1, None), Parser::ty).ok()
 }
 
+/// The signature of a method of the library, with the kinds it takes, as that of a pure is written:
+/// `map[U](each: pure(T) -> U) -> List[U]`.
+///
+/// # Errors
+///
+/// The mistakes of its syntax.
+pub fn parse_signature(source: &str) -> Result<(Vec<KindParam>, Signature)> {
+    whole(source, &Span::at(1, 1, None), |p| {
+        let span = p.peek().span.clone();
+        let name = p.eat_id()?;
+        let (kinds, params) = (p.kind_params(&name)?, p.params()?);
+        p.eat_sym("->")?;
+        Ok((kinds, Signature { name, params, ret: p.ty()?, span }))
+    })
+}
+
 /// An expression of a view, read from its place.
 ///
 /// # Errors
@@ -240,16 +254,6 @@ fn whole<T>(source: &str, at: &Span, read: impl FnOnce(&mut Parser) -> Result<T>
     })
 }
 
-// A hole of a text, lexed where it stands, so a mistake in it is placed in the file.
-fn parse_expr_only(source: &str, at: &Span) -> Result<Expr> {
-    let mut parser = Parser::new(lex(source, at)?);
-    let e = parser.expr()?;
-    if !parser.eof() {
-        return Err(CompileError::new(parser.peek().span.clone(), "extra tokens in interpolation"));
-    }
-    Ok(e)
-}
-
 fn fail<T>(span: &Span, reason: impl Into<String>) -> Result<T> {
     Err(CompileError::new(span.clone(), reason))
 }
@@ -301,7 +305,7 @@ fn written_whole(part: &Expr) -> String {
             // The place of each item, by a name that neither of them has.
             let n = if of == "n" || at.contains('n') { "place" } else { "n" };
             format!(
-                "of a map, {map}; of a list, {of} = map(0..{of}.length()) {{ {n} in if {n} == {at} {{ value }} else {{ {of}[{n}].default(value) }} }}"
+                "of a map, {map}; of a list, {of} = (0..{of}.length()).map(|{n}| if {n} == {at} {{ value }} else {{ {of}[{n}].default(value) }})"
             )
         }
         ExprKind::Field { a, name, .. }
@@ -2586,7 +2590,7 @@ impl Parser {
             self.i += 1;
             lines.params = Some(self.params()?);
         } else if matches!(id.as_deref(), Some("own" | "derived")) {
-            // `derived total = sum(lines) { l in l.price }`, kept with the own values.
+            // `derived total = lines.sum(|l| l.price)`, kept with the own values.
             self.i += 1;
             let name = self.eat_id()?;
             let ty = self.said_kind()?;
@@ -2745,7 +2749,7 @@ impl Parser {
     fn for_source(&mut self, item: String) -> Result<ForHead> {
         let walked = self.postfix()?;
         let mut key = None;
-        if self.is_word("key") {
+        if self.is_id("key") {
             self.i += 1;
             key = Some(self.expr()?);
         }
@@ -2959,32 +2963,18 @@ impl Parser {
             p.bracketed(|p| {
                 p.open_lines()?;
                 let lines = if is_value || !p.is_sym("}") { p.lines_to_end()? } else { Vec::new() };
-                if p.is_id("where") {
-                    return fail_help(
-                        &p.peek().span,
-                        "where ends the lines of a map, and no line starts with it",
-                        "sum(rows) { r in r.total where r.paid }, or another name than where",
-                    );
-                }
                 p.eat_sym("}")?;
                 Ok(lines)
             })
         })
     }
 
-    // What a block does with each, after its `in`: its lines, up to its end or its `where`.
-    fn value_to_end(&mut self) -> Result<Expr> {
-        let span = self.peek().span.clone();
-        let lines = self.lines_to_end()?;
-        valued(&span, lines)
-    }
-
-    // The lines of a block, one or more, up to its end or its `where`.
+    // The lines of a block, one or more, up to its end.
     fn lines_to_end(&mut self) -> Result<Vec<Stmt>> {
         let mut lines = Vec::new();
         loop {
             let guard = self.value_line(&mut lines)?;
-            let ended = self.is_sym("}") || self.is_id("where");
+            let ended = self.is_sym("}");
             if let Some(guard) = guard {
                 let then = if ended { Vec::new() } else { self.enter(Parser::lines_to_end)? };
                 guard.over(then, &mut lines)?;
@@ -3333,12 +3323,10 @@ impl Parser {
                     as_ = Some(self.eat_id()?);
                     in_ = self.organisation()?;
                 }
-                // `count(rows) { r in ... }` is a form of an expression, and the line is a result, not a call.
-                let form = AGGREGATES.contains(&path.root.as_str()) && self.is_sym("{");
                 let name = path_name(&path);
                 // `helper.ask(prompt) for support` sends to another system, and is an expression.
                 let purpose = self.is_kw("for") && self.on_line();
-                if !form && !purpose && (as_.is_some() || !self.continues_expr()) {
+                if !purpose && (as_.is_some() || !self.continues_expr()) {
                     return Ok(stmt(path.span, StmtKind::Call { name, args, as_, in_ }));
                 }
             }
@@ -3789,10 +3777,21 @@ impl Parser {
             .into_iter()
             .map(|part| match part {
                 StrPart::Lit(s) => Ok(Part::Lit(s)),
-                StrPart::Hole { src, span } => Ok(Part::Expr(parse_expr_only(&src, &span)?)),
+                StrPart::Hole { src, span } => Ok(Part::Expr(self.hole(&src, &span)?)),
             })
             .collect::<Result<Vec<_>>>()?;
         Ok((s, parts))
+    }
+
+    // A hole of a text, lexed where it stands, so a mistake in it is placed in the file.
+    fn hole(&mut self, source: &str, at: &Span) -> Result<Expr> {
+        let mut parser = Parser::new(lex(source, at)?);
+        let e = parser.expr()?;
+        self.slips.append(&mut parser.slips);
+        if !parser.eof() {
+            return Err(CompileError::new(parser.peek().span.clone(), "extra tokens in interpolation"));
+        }
+        Ok(e)
     }
 
     fn path(&mut self) -> Result<Path> {
@@ -4587,6 +4586,11 @@ impl Parser {
         holding(span, ExprKind::Lambda(Box::new(ast::Lambda { params, body })))
     }
 
+    // Whether a function starts here as another language writes one, `{ x in x + 1 }`, or `{ x -> x + 1 }`.
+    fn is_closure(&self) -> bool {
+        self.is_sym("{") && self.is_id_tok(1) && (self.kw_at(2, "in") || self.sym_at(2, "->"))
+    }
+
     fn between_bars<T>(at: &Span) -> Result<T> {
         fail_help(at, "a function is written with what it is given between bars", "|x| x + 1")
     }
@@ -4606,6 +4610,15 @@ impl Parser {
     fn postfix(&mut self) -> Result<Expr> {
         let mut e = self.primary()?;
         loop {
+            // `xs.map { x in x + 1 }`, and `map(xs) { x in x + 1 }`.
+            if let ExprKind::Field { name, .. } | ExprKind::Method { name, .. } | ExprKind::Call { name, .. } = &e.kind
+                && Each::of(name).is_some()
+                && self.is_closure()
+                && self.on_line()
+                && !self.no_record
+            {
+                return Parser::between_bars(&self.peek().span);
+            }
             // A `(` or a `[` on a line of its own starts a value, a tuple or a map, and does not go on from this one.
             if self.is_sym("(") && self.on_line() {
                 if let ExprKind::Index { a, i } = &e.kind
@@ -4623,10 +4636,6 @@ impl Parser {
                 let args = self.args()?;
                 if foreign::function(&name) && self.is_sym("{") && self.on_line() {
                     return Parser::between_bars(&e.span);
-                }
-                if AGGREGATES.contains(&name.as_str()) && self.is_sym("{") {
-                    e = self.collection_block(&name, args, e.span)?;
-                    continue;
                 }
                 let (mut as_, mut in_) = (None, None);
                 if self.is_kw("as") {
@@ -4848,10 +4857,7 @@ impl Parser {
             TokKind::Id(name) if foreign::function(name) && self.is_id_tok(1) && self.on_line_at(1) => {
                 Parser::between_bars(&t.span)
             }
-            // `{ x in x + 1 }`, and `{ x -> x + 1 }`.
-            TokKind::Sym(s) if s == "{" && self.is_id_tok(1) && (self.kw_at(2, "in") || self.sym_at(2, "->")) => {
-                Parser::between_bars(&t.span)
-            }
+            TokKind::Sym(_) if self.is_closure() => Parser::between_bars(&t.span),
             TokKind::Id(name) => {
                 self.i += 1;
                 Ok(plain(t.span, ExprKind::Name(name.clone())))
@@ -5093,90 +5099,6 @@ impl Parser {
         let pattern = Pattern::Shape(Box::new(ast::Asks { held, shape, conditions: asks.len() }));
         asks.insert(0, holding(span, ExprKind::Is { a: Box::new(of), pattern })?);
         Ok(joined(asks, "and")?.expect("a shape that asks something"))
-    }
-
-    // The block of a `fold`, a `map`, or an aggregate, whose braces hold a record as any others do.
-    fn collection_block(&mut self, name: &str, args: Vec<Expr>, span: Span) -> Result<Expr> {
-        self.bracketed(|p| p.collection_in(name, args, span))
-    }
-
-    fn collection_in(&mut self, name: &str, mut args: Vec<Expr>, span: Span) -> Result<Expr> {
-        self.eat_sym("{")?;
-        if name == "fold" {
-            if args.len() != 2 {
-                return fail(&span, "fold takes a list and a start value");
-            }
-            let carried = self.binder()?;
-            self.eat_sym(",")?;
-            let at = self.peek().span.clone();
-            let each = self.binder()?;
-            if let Some(twice) = each.parts.iter().find(|one| carried.parts.iter().any(|held| held.name == one.name)) {
-                return fail(&at, format!("{} is named twice", twice.name));
-            }
-            self.eat_kw("in")?;
-            let mut body = Box::new(self.value_to_end()?);
-            unpack(&mut body, &carried.name, &carried.parts)?;
-            unpack(&mut body, &each.name, &each.parts)?;
-            self.eat_sym("}")?;
-            let init = Box::new(args.pop().expect("two"));
-            let list = Box::new(args.pop().expect("two"));
-            let shapes = [carried.shape, each.shape];
-            return holding(span, ExprKind::Fold { list, init, acc: carried.name, item: each.name, shapes, body });
-        }
-        if name == "sum" {
-            if args.is_empty() || args.len() > 2 {
-                return fail_help(
-                    &span,
-                    "sum takes a list, and a start when it adds Money",
-                    "sum(rows, 0 eur) { r in r.total }",
-                );
-            }
-        } else if args.len() != 1 {
-            return fail(&span, format!("{name} takes a list"));
-        }
-        let Binder { name: item, shape, parts } = self.binder()?;
-        self.eat_kw("in")?;
-        let mut body = Box::new(self.value_to_end()?);
-        unpack(&mut body, &item, &parts)?;
-        // A map, a sum, a count, or a mean reads the rows its `where` keeps.
-        let mut where_ = None;
-        if self.is_id("where") {
-            let at = self.peek().span.clone();
-            self.i += 1;
-            if name == "first" || name == "last" {
-                return fail_help(
-                    &at,
-                    format!("{name} has no where"),
-                    format!("its body says which rows it finds: {name}(rows) {{ r in r.paid }}"),
-                );
-            }
-            let mut kept = Box::new(self.expr()?);
-            unpack(&mut kept, &item, &parts)?;
-            where_ = Some(kept);
-        }
-        self.eat_sym("}")?;
-        let init = if args.len() > 1 { args.pop().map(Box::new) } else { None };
-        let list = Box::new(args.pop().expect("a list"));
-        let agg = match name {
-            "sum" => Some(Aggregate::Sum),
-            "count" => Some(Aggregate::Count),
-            "mean" => Some(Aggregate::Mean),
-            "first" => Some(Aggregate::First),
-            "last" => Some(Aggregate::Last),
-            _ => None,
-        };
-        if matches!(agg, Some(Aggregate::First | Aggregate::Last)) {
-            // `by turn` orders the rows that hold by a field of theirs; without it, they are in the collection's order.
-            let mut by = None;
-            if self.is_id("by") && self.on_line() {
-                self.i += 1;
-                by = Some(self.eat_field()?);
-            }
-            return holding(span, ExprKind::Map { list, item, shape, body, agg, init: None, by, where_: None });
-        }
-        // A map takes no start.
-        let init = if agg == Some(Aggregate::Sum) { init } else { None };
-        holding(span, ExprKind::Map { list, item, shape, body, agg, init, by: None, where_ })
     }
 
     // What a model's or a service's secret says after its address: that it keeps nothing of what it is sent, or the

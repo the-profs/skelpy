@@ -740,13 +740,13 @@ mod tests {
 
     #[test]
     fn a_mean_is_to_the_nearest_unit_a_half_up() {
-        assert_eq!(value("mean([1, 2]) { x in x }"), "some(2)");
-        assert_eq!(value("mean([1, 2, 2]) { x in x }"), "some(2)");
-        assert_eq!(value("mean([-1, -2]) { x in x }"), "some(-1)");
-        assert_eq!(value("mean([-1, -2, -2]) { x in x }"), "some(-2)");
-        assert_eq!(value("mean([100 eur, 200 eur]) { x in x }"), value("some(150 eur)"));
-        assert_eq!(value("mean([1 eur, 2 eur]) { x in x }"), value("some(2 eur)"));
-        assert_eq!(value("mean([1, 2, 3]) { x in x where x > 5 }"), "none");
+        assert_eq!(value("[1, 2].mean()"), "some(2)");
+        assert_eq!(value("[1, 2, 2].mean()"), "some(2)");
+        assert_eq!(value("[-1, -2].mean()"), "some(-1)");
+        assert_eq!(value("[-1, -2, -2].mean()"), "some(-2)");
+        assert_eq!(value("[100 eur, 200 eur].mean()"), value("some(150 eur)"));
+        assert_eq!(value("[1 eur, 2 eur].mean()"), value("some(2 eur)"));
+        assert_eq!(value("[1, 2, 3].filter(|x| x > 5).mean()"), "none");
     }
 
     #[test]
@@ -758,9 +758,9 @@ mod tests {
 pure both(b: Int, a: Int) -> Int {{ swap(a, b) - swap(b, a){pad} }}
 pure put(xs: List[Int], x: Int) -> List[Int] {{ if xs.length(){pad} > 2 {{ xs }} else {{ xs + [x, xs.length()] }} }}
 pure at(xs: List[Int], n: Int) -> Int {{ if xs[n{pad}] is some(x) and x > n {{ x }} else {{ n }} }}
-pure total(xs: List[Int], x: Int) -> Int {{ sum(xs) {{ y in at(xs, y) * x }}{pad} }}
+pure total(xs: List[Int], x: Int) -> Int {{ xs.sum(|y| at(xs, y) * x){pad} }}
 pure all(xs: List[Int]) -> Text {{
-  \"{{both(1, 2)}} {{put(put(put(xs, 7), 8), 9).length()}} {{fold(xs, 0) {{ x, y in x + total(xs, swap(y, x)) }}}} {{fold(xs, []) {{ a, x in put(a, at(xs, x)) }}.length()}}\"
+  \"{{both(1, 2)}} {{put(put(put(xs, 7), 8), 9).length()}} {{xs.fold(0, |x, y| x + total(xs, swap(y, x)))}} {{xs.fold([], |a, x| put(a, at(xs, x))).length()}}\"
 }}
 "
             )
@@ -940,18 +940,18 @@ pure all(xs: List[Int]) -> Text {{
         ];
         for list in lists {
             let rows = Value::List(list.into());
-            for what in ["sum(xs, 0) { x in BODY }", "sum(xs, 5 eur) { x in BODY }", "count(xs) { x in BODY }"] {
+            for what in ["xs.sum(|x| BODY)", "(5 eur + xs.sum(|x| BODY))", "xs.count(|x| BODY)"] {
                 let (one, steps) = both(&rows, what);
                 assert_eq!(one, steps, "{what} of {}", rows.show());
             }
-            let (one, steps) = both(&rows, "map(xs) { x in BODY }");
+            let (one, steps) = both(&rows, "xs.map(|x| BODY)");
             assert_eq!(one, steps, "map of {}", rows.show());
         }
     }
 
     #[test]
     fn a_map_keeps_the_rows_its_where_keeps_as_a_sum_does() {
-        assert_eq!(value("map([1, 2, 3, 4]) { x in x * 10 where x > 2 }"), "[30, 40]");
-        assert_eq!(value("map([1, 2]) { x in x where x > 5 }"), "[]");
+        assert_eq!(value("[1, 2, 3, 4].filter(|x| x > 2).map(|x| x * 10)"), "[30, 40]");
+        assert_eq!(value("[1, 2].filter(|x| x > 5)"), "[]");
     }
 }

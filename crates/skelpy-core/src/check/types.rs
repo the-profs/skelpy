@@ -18,6 +18,22 @@ pub fn is_kind(name: &str) -> bool {
     KINDS.contains(&name) || Number::of(name).is_some()
 }
 
+/// The kind of the language of a name that holds no other and is no number.
+#[must_use]
+pub fn plain(name: &str) -> Option<TyKind> {
+    Some(match name {
+        "Text" => TyKind::Text,
+        "Bool" => TyKind::Bool,
+        "Id" => TyKind::Id,
+        "Time" => TyKind::Time,
+        "Duration" => TyKind::Duration,
+        "Date" => TyKind::Date,
+        "Zoned" => TyKind::Zoned,
+        "Bytes" => TyKind::Bytes,
+        _ => return None,
+    })
+}
+
 /// An interface of the language: what its own kinds do, or some of them, which a declaration asks of a kind it takes,
 /// `T: Ordered`, and a program implements for none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

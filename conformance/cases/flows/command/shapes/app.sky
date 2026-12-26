@@ -23,13 +23,13 @@ pure turned(pair: ((Int, Int), Text)) -> Text {
 pure due(pages: List[(Page[Order], Int)]) -> Int {
   var sum = 0
   for (Page { rows, next: _ }, times) in pages {
-    sum = sum + sum(rows) { Order { total, state } in total * times where not done(state) }
+    sum = sum + rows.filter(|Order { total, state }| not done(state)).sum(|Order { total, state }| total * times)
   }
   sum
 }
 
 pure counted(rows: List[Order]) -> (Int, Int) {
-  fold(rows, (0, 0)) { (count, sum), Order { total } in (count + 1, sum + total) }
+  rows.fold((0, 0), |(count, sum), Order { total }| (count + 1, sum + total))
 }
 
 pure dear(rows: List[Order], least: Int) -> List[Order] { rows.filter(|Order { total }| total >= least) }
@@ -50,7 +50,7 @@ effect pay(id: Id) {
 
 effect price(names: List[Text]) {
   allow caller == operator
-  for (name, (cost, _)) in map(names) { name in (name, (name.length(), true)) } limit 5 {
+  for (name, (cost, _)) in names.map(|name| (name, (name.length(), true))) limit 5 {
     if cost == 0 { reject "a product has a name" }
   }
   for name in names limit 5 { prices[name] <- (name.length(), true) }

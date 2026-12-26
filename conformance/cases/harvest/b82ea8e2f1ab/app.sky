@@ -11,6 +11,6 @@
       }
       effect one(who: Id) locks customers {
         allow caller == operator
-        published <- declassify(fold(customers, 0) { acc, c in acc * 0 + c.spent })
+        published <- declassify(customers.fold(0, |acc, c| acc * 0 + c.spent))
       }
     

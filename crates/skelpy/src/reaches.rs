@@ -3,6 +3,7 @@
 //! what is a person's in it to that person alone. The map, its guarantees, and the record of processing say these ways.
 
 use crate::map::{flows, messages, screens, system_text, views};
+use skelpy_core::check::each::total_of;
 use skelpy_core::check::given::Said;
 use skelpy_core::check::program::{Program, Send, Total};
 use skelpy_core::check::replica::replica_record;
@@ -154,10 +155,12 @@ impl<'p> Ways<'p> {
     fn of_total(&mut self, total: &'p Total) {
         let prog = self.prog;
         let Some(view) = prog.flow(&total.flow).and_then(|flow| prog.view(&flow.view)) else { return };
-        let ExprKind::Map { item, body, where_, .. } = &total.expr.kind else { return };
         let mut read: BTreeSet<(String, String)> = BTreeSet::new();
-        for part in std::iter::once(&**body).chain(where_.as_deref()) {
-            total_reads(prog, view, item, (part, false), &mut read);
+        // What a `map` made of a row, the next function reads, and the row was read there.
+        for part in total_of(&total.expr).into_iter().flat_map(|of| of.parts).filter(|part| part.is_row) {
+            if let Some((item, part)) = part.written() {
+                total_reads(prog, view, item, (part, false), &mut read);
+            }
         }
         for (record, field) in read {
             self.add(&record, &field, None, To::Allowed, By::Total(total, view));
@@ -247,7 +250,7 @@ impl<'p> Ways<'p> {
                 if shown.is_empty() { vec![format!("{line}, which no flow shows")] } else { shown }
             }
             By::Total(total, view) => {
-                let what = format!("the {} of {} on {}", total.agg(), total.flow, total.screen);
+                let what = format!("the {} of {} on {}", total.says(), total.flow, total.screen);
                 vec![format!("{}, as {what}{alone}", to(view.allow.as_ref()))]
             }
             By::State(screen) => vec![format!("{} on {}", to(screen.allow.as_ref()), screen.name)],
@@ -319,7 +322,7 @@ impl<'p> Ways<'p> {
                 shown.collect()
             }
             By::Total(total, view) => {
-                let through = format!("the {} of flow {}{alone}", total.agg(), total.flow);
+                let through = format!("the {} of flow {}{alone}", total.says(), total.flow);
                 to(view.allow.as_ref()).into_iter().map(|reader| (reader, Some(through.clone()))).collect()
             }
             By::State(screen) => {

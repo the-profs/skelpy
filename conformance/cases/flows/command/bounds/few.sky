@@ -8,5 +8,5 @@ shared total = 0
 
 effect sum_up() locks guests {
   allow caller == operator
-  total <- declassify(sum(guests) { g in g.name.length() }, 2)
+  total <- declassify(guests.sum(|g| g.name.length()), 2)
 }

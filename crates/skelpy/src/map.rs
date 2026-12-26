@@ -1009,7 +1009,7 @@ fn screen_map(prog: &Program, screen: &ast::Screen) -> ScreenMap {
     let reads = prog.reads.get(&screen.name).into_iter().flat_map(Ordered::keys).map(str::to_string);
     let starts = prog.starts.get(&screen.name).into_iter().flatten().cloned();
     let totals = prog.totals.values().filter(|total| total.screen == screen.name);
-    let totals = totals.map(|total| format!("the {} of {}", total.agg(), total.flow));
+    let totals = totals.map(|total| format!("the {} of {}", total.says(), total.flow));
     let shows: BTreeSet<String> = reads.chain(starts).chain(totals).collect();
     ScreenMap {
         name: screen.name.clone(),

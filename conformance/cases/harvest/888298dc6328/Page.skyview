@@ -5,7 +5,7 @@
 
 <template>
   <main class="sky-page">
-    <p>{count(recent) { o in true }} orders, {sum(recent) { o in o.total where o.paid }} paid</p>
-    <p>{count(mine) { o in true }} mine</p>
+    <p>{recent.count()} orders, {recent.filter(|o| o.paid).sum(|o| o.total)} paid</p>
+    <p>{mine.count()} mine</p>
   </main>
 </template>

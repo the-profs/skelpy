@@ -5,7 +5,7 @@
 
 <template>
   <div class="sky-contents">
-    <p>{fold([label], 0) { acc, item in acc + 1 }}</p>
-    <p>{fold(map([label]) { item in item }, "") { acc, item in acc + item }}</p>
+    <p>{[label].fold(0, |acc, item| acc + 1)}</p>
+    <p>{[label].map(|item| item).fold("", |acc, item| acc + item)}</p>
   </div>
 </template>

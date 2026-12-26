@@ -11,7 +11,7 @@ stdout = "app.sky: ok\n1 test in 1 program\n"
 [[step]]
 run = ["check", "wrong.sky"]
 exit = 1
-stderr = "error: caller is the identity of whoever is calling, and a variable cannot take its name\n --> wrong.sky:6:3\n  |\n6 |   let caller = n\n  |   ^^^\n  = help: use another name\n  = see: skelpy explain name-taken\n"
+stderr = "error: caller is the identity of whoever is calling, and a variable cannot take its name\n --> wrong.sky:6:3\n  |\n6 |   let caller = n\n  |   ^^^\n  = help: use another name\n  = see: skelpy explain name-taken\n\nerror: stock is already a shared, and a variable of that name would hide it\n --> wrong.sky:7:3\n  |\n7 |   let stock = n\n  |   ^^^\n  = help: use another name for the variable\n  = see: skelpy explain name-taken\n\nerror: n is already made here, and a loop variable of that name would hide it\n --> wrong.sky:8:3\n  |\n8 |   for n in [1, 2] limit 2 {\n  |   ^^^\n  = help: use another name for the loop variable\n  = see: skelpy explain name-taken\n\n3 errors\n"
 
 [[step]]
 run = ["check", "key.sky"]

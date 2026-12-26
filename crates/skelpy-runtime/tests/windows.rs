@@ -86,9 +86,9 @@ const PAGE: &str = "<skelpy setup screen home>
   <p s-for=\"c in app.ours_last key c.id\">{c.label}</p>
   <p s-for=\"c in app.both key c.id\">{c.label}</p>
   <p s-for=\"c in app.both_last key c.id\">{c.label}</p>
-  <p>{sum(app.by_label) { c in c.n }} {count(app.ours) { c in true }} {sum(app.both) { c in c.n * c.n }}</p>
-  <p s-if=\"mean(app.odd) { c in c.n * 100 } is some(m)\">{m}</p>
-  <p>{count(app.plain) { c in true where c.n > 4 }}</p>
+  <p>{app.by_label.sum(|c| c.n)} {app.ours.count()} {app.both.sum(|c| c.n * c.n)}</p>
+  <p s-if=\"app.odd.mean(|c| c.n * 100) is some(m)\">{m}</p>
+  <p>{app.plain.count(|c| c.n > 4)}</p>
   </main>
 </template>
 ";
@@ -696,7 +696,7 @@ fn a_flow_drawn_in_each_row_of_another_has_the_rows_of_each_and_lets_go_of_those
 
 #[test]
 fn a_window_that_reads_its_own_rows_in_a_value_alone_is_not_sent_another_s() {
-    let body = "    <p s-if=\"first(app.mine) { r in true } is some(r)\">{r.title}</p>\n";
+    let body = "    <p s-if=\"app.mine.first() is some(r)\">{r.title}</p>\n";
     let mut world = World::new(compiled("mine", SLOTS, &page(body)), Ids::Seeded(5));
     world.logs.echo = false;
     for name in ["w", "x"] {
@@ -801,8 +801,8 @@ effect join(clinic: Id, personal name of caller: Text) for care {
   <main>
     <p s-for=\"p in by_name('') key p.id\">{p.name}</p>
     <p s-for=\"p in by_name('7') key p.id\">{p.name}</p>
-    <b>{count(by_name('')) { p in has(p.name, \"1\") and p.name != \"p001\" }}</b>
-    <i>{sum(by_name('7')) { p in if p.visits is some(visits) { visits } else { 100 } }}</i>
+    <b>{by_name('').count(|p| has(p.name, \"1\") and p.name != \"p001\")}</b>
+    <i>{by_name('7').sum(|p| if p.visits is some(visits) { visits } else { 100 })}</i>
   </main>
 </template>
 ";
@@ -1001,7 +1001,7 @@ fn a_window_shown_again_is_sent_nothing_when_nothing_changed_and_what_was_set_me
 
 #[test]
 fn a_window_knows_what_it_holds_of_a_presence_another_window_holds_true() {
-    let body = "    <p s-if=\"typing\">typing, {presence.count} of {count(app.all) { r in true }}</p>\n";
+    let body = "    <p s-if=\"typing\">typing, {presence.count} of {app.all.count()}</p>\n";
     let mut world = World::new(compiled("presence", SLOTS, &page(body)), Ids::Seeded(5));
     world.logs.echo = false;
     for name in ["w", "x"] {
@@ -1022,7 +1022,7 @@ fn a_window_knows_what_it_holds_of_a_presence_another_window_holds_true() {
 #[test]
 fn a_flow_is_drawn_for_each_item_of_a_list_the_view_writes_and_for_what_a_condition_finds() {
     use skelpy_core::wire::rows_name;
-    let body = "    <ul><li s-for=\"d in ['mon', 'tue']\"><b s-for=\"r in app.by_day(d) key r.id\">{r.title}</b></li></ul>\n    <p s-if=\"first(app.all) { r in true } is some(f)\"><i s-for=\"r in app.by_day(f.on) key r.id\">{r.title}</i></p>\n";
+    let body = "    <ul><li s-for=\"d in ['mon', 'tue']\"><b s-for=\"r in app.by_day(d) key r.id\">{r.title}</b></li></ul>\n    <p s-if=\"app.all.first() is some(f)\"><i s-for=\"r in app.by_day(f.on) key r.id\">{r.title}</i></p>\n";
     let mut world = World::new(compiled("days", SLOTS, &page(body)), Ids::Seeded(5));
     world.logs.echo = false;
     world.session("w", None);
@@ -1113,7 +1113,7 @@ export effect again(id: Id, n: Int) {{
     );
     let home =
         "<skelpy setup screen home>\n  outside tenant\n</skelpy>\n\n<template>\n  <main>home</main>\n</template>\n";
-    let screen = "<skelpy setup screen>\n  import app\n</skelpy>\n\n<template>\n  <main><p s-for=\"l in app.all key l.id\">{l.text} {l.n}</p>{sum(app.all) { l in l.n }}</main>\n</template>\n";
+    let screen = "<skelpy setup screen>\n  import app\n</skelpy>\n\n<template>\n  <main><p s-for=\"l in app.all key l.id\">{l.text} {l.n}</p>{app.all.sum(|l| l.n)}</main>\n</template>\n";
     let mut world = World::new(compiled_views("apart", &app, &[("Home", home), ("Page", screen)]), Ids::Seeded(5));
     world.logs.echo = false;
     let mut firsts: Vec<Value> = Vec::new();
@@ -1157,7 +1157,7 @@ export effect again(id: Id, n: Int) {{
 
 #[test]
 fn a_window_is_sent_the_totals_its_screen_reads_and_each_again_when_it_changes() {
-    let body = "    <p>{count(app.all) { r in true }} and {count(app.mine) { r in true where r.on == q }}</p>\n";
+    let body = "    <p>{app.all.count()} and {app.mine.count(|r| r.on == q)}</p>\n";
     let mut world = World::new(compiled("totals", SLOTS, &page(body)), Ids::Seeded(5));
     world.logs.echo = false;
     world.session("w", None);
@@ -1182,7 +1182,7 @@ fn a_window_is_sent_the_totals_its_screen_reads_and_each_again_when_it_changes()
 #[test]
 fn a_window_is_sent_the_total_of_a_flow_by_its_arguments() {
     let app = SLOTS.replace("as Row limit 50 where on == day", "as Row limit 2 where on == day");
-    let body = "    <p>{count(app.by_day(q)) { r in true }} of {count(app.all) { r in true }}</p>
+    let body = "    <p>{app.by_day(q).count()} of {app.all.count()}</p>
     <p s-for=\"r in app.all key r.id\">{app.by_day(r.on).length()}</p>\n";
     let mut world = World::new(compiled("total_by", &app, &page(body)), Ids::Seeded(5));
     world.logs.echo = false;
@@ -1229,7 +1229,7 @@ export effect call_it(id: Id, text: Text) {
 }
 ";
     let app = format!("{SLOTS}{more}");
-    let body = "    <p s-for=\"r in app.chosen key r.id\">{r.title}</p>\n    <p s-for=\"r in app.by_day(app.today()) key r.id\">{r.title}</p>\n    <p>{count(app.all) { r in app.is_long(r.id) }}</p>\n";
+    let body = "    <p s-for=\"r in app.chosen key r.id\">{r.title}</p>\n    <p s-for=\"r in app.by_day(app.today()) key r.id\">{r.title}</p>\n    <p>{app.all.count(|r| app.is_long(r.id))}</p>\n";
     let mut world = World::new(compiled("by_pures", &app, &page(body)), Ids::Seeded(5));
     world.logs.echo = false;
     puts(&mut world, &[("a", "mon"), ("b", "tue")]);
@@ -1324,9 +1324,9 @@ const TABLE: &str = "export shared prices: Map[Int, Int] = [:]
 export shared open: Set[Int] = Set.of([])
 effect fill(from: Int) {
   allow anyone
-  prices <- fold([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], prices) { tens, a in
-    fold([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], tens) { held, b in held.with(from + a * 10 + b, a) }
-  }
+  prices <- [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].fold(prices, |tens, a|
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].fold(tens, |held, b| held.with(from + a * 10 + b, a))
+  )
 }
 effect price(product: Int, cents: Int) {
   allow anyone
@@ -1531,7 +1531,7 @@ const SHOP_HOME: &str = "<skelpy setup screen home>
 
 <template>
   <main>
-  <p>{app.left} {was} {note} {typing} {presence.count} {presence.word.length()} {count(app.all) { r in true }}</p>
+  <p>{app.left} {was} {note} {typing} {presence.count} {presence.word.length()} {app.all.count()}</p>
   <p s-for=\"p in app.stock.entries()\">{p.0} {p.1}</p>
   <p s-for=\"t in app.tags.list()\">{t}</p>
   <div s-scroll=\"app.all\"><p s-for=\"o in app.all key o.id\">{o.title} {o.n}

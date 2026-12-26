@@ -242,6 +242,12 @@ impl Found {
         self.0.is_empty()
     }
 
+    /// Every mistake, as it was found.
+    #[must_use]
+    pub fn all(self) -> Vec<CompileError> {
+        self.0
+    }
+
     /// Every mistake found, each once, as one: the first, holding them all, those of a file together and in the order
     /// of its lines, and those of a line as they were found: what a mistake leaves unknown is said after it.
     ///

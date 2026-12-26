@@ -8,4 +8,4 @@ pure pc(order: Order) -> Int { if order is Order { state: Paid } { 1 } else { 2 
 pure ph(order: Order) -> Int { let Order { state: Paid, total } = order  total }
 pure pi(order: Order) -> Int { let some(x) = order.note  1 }
 pure pl(pair: (Int, Int)) -> Bool { pair is (a, 1 | a) }
-pure pn(pairs: List[(Int, Int)]) -> Int { fold(pairs, (0, 0)) { (a, b), (a, c) in (a, b) }.0 }
+pure pn(pairs: List[(Int, Int)]) -> Int { pairs.fold((0, 0), |(a, b), (a, c)| (a, b)).0 }

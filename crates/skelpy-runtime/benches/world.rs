@@ -194,7 +194,7 @@ fn table(bench: &mut Bench) {
     let source = "export shared prices: Map[Int, Int] = [:]
 effect fill(from: Int, by: List[Int]) {
   allow anyone
-  prices <- fold(by, prices) { held, n in held.with(from + n, n) }
+  prices <- by.fold(prices, |held, n| held.with(from + n, n))
 }
 effect price(product: Int, cents: Int) {
   allow anyone
@@ -476,7 +476,7 @@ fn room(bench: &mut Bench) {
     println!("room");
     let page = r#"<main><p s-for='m in app.last("a") key m.id'>{m.text}</p>
   <p s-for='m in app.top("a") key m.id'>{m.text}</p>
-  <p>{sum(app.top("a")) { m in m.n }}</p></main>"#;
+  <p>{app.top("a").sum(|m| m.n)}</p></main>"#;
     let cost = |rows: usize| {
         let mut world = world(with_page("room", ROOMS, page));
         let say = |world: &mut World, i: usize| {
@@ -729,10 +729,10 @@ effect add(k: Int) {
 }
 effect report(g: Int) -> Int locks items {
   allow anyone
-  let total = sum(items) { i in i.n * 2 + i.n % 7 where i.group == g }
-  let many = count(items) { i in i.n % 3 == 0 and i.group != g }
-  let picked = map(items) { i in i.n where i.n % 1000 == g }
-  total + many + sum(picked) { p in p }
+  let total = items.filter(|i| i.group == g).sum(|i| i.n * 2 + i.n % 7)
+  let many = items.count(|i| i.n % 3 == 0 and i.group != g)
+  let picked = items.filter(|i| i.n % 1000 == g).map(|i| i.n)
+  total + many + picked.sum()
 }
 ";
     let prog = with_page("compute", source, "<p>{app.seen}</p>");
@@ -767,11 +767,11 @@ effect add(k: Int) {
   let tenth = Decimal.of(k).divide(10, 1, \"down\")
   items[id] <- Item { id: id, n: k, f: Float.of(tenth), d: tenth, w: u32.of(k) }
 }
-effect whole() -> Int locks items { allow anyone  fold(items, 0) { acc, i in acc + i.n * 3 - 7 } }
-effect floats() -> Float locks items { allow anyone  fold(items, 0) { acc, i in acc + i.f * 3 - 7 } }
-effect decimals() -> Decimal locks items { allow anyone  fold(items, 0) { acc, i in acc + i.d * 3 - 7 } }
-effect bits() -> u32 locks items { allow anyone  fold(items, 0) { acc, i in acc ^ i.w * 3 + 7 } }
-effect sines() -> Float locks items { allow anyone  fold(items, 0) { acc, i in acc + i.f.sin() } }
+effect whole() -> Int locks items { allow anyone  items.fold(0, |acc, i| acc + i.n * 3 - 7) }
+effect floats() -> Float locks items { allow anyone  items.fold(0, |acc, i| acc + i.f * 3 - 7) }
+effect decimals() -> Decimal locks items { allow anyone  items.fold(0, |acc, i| acc + i.d * 3 - 7) }
+effect bits() -> u32 locks items { allow anyone  items.fold(0, |acc, i| acc ^ i.w * 3 + 7) }
+effect sines() -> Float locks items { allow anyone  items.fold(0, |acc, i| acc + i.f.sin()) }
 export shared seen = 0
 ";
     let mut world = world(with_page("numbers", source, "<p>{app.seen}</p>"));
@@ -815,17 +815,17 @@ effect add(k: Int) {
   items[id] <- Item { id: id, n: k, made: now - k * 1.min }
 }
 effect fill(keys: List[(Int, Int)]) { allow anyone  table <- Map.of(keys) }
-effect whole() -> Int locks items { allow anyone  fold(items, 0) { acc, i in acc + i.n * 3 - 7 } }
-effect old() -> Duration locks items { allow anyone  fold(items, 0.ms) { acc, i in acc + (now - i.made) / 2 } }
-effect hours() -> Int locks items { allow anyone  fold(items, 0) { acc, i in acc + i.made.in_zone(\"Europe/Rome\").hour() } }
+effect whole() -> Int locks items { allow anyone  items.fold(0, |acc, i| acc + i.n * 3 - 7) }
+effect old() -> Duration locks items { allow anyone  items.fold(0.ms, |acc, i| acc + (now - i.made) / 2) }
+effect hours() -> Int locks items { allow anyone  items.fold(0, |acc, i| acc + i.made.in_zone(\"Europe/Rome\").hour()) }
 effect by_day() -> Map[Date, Int] locks items {
   allow anyone
-  fold(items, [:]) { all, i in all.with(i.made.in_zone(\"Europe/Rome\").date(), i.n) }
+  items.fold([:], |all, i| all.with(i.made.in_zone(\"Europe/Rome\").date(), i.n))
 }
-effect grouped() -> Map[Int, Int] locks items { allow anyone  fold(items, [:]) { all, i in all.with(i.n, i.n) } }
+effect grouped() -> Map[Int, Int] locks items { allow anyone  items.fold([:], |all, i| all.with(i.n, i.n)) }
 effect asked(keys: List[Int]) -> Int {
   allow anyone
-  fold(keys, 0) { acc, k in if table[k] is some(n) { acc + n } else { acc } }
+  keys.fold(0, |acc, k| if table[k] is some(n) { acc + n } else { acc })
 }
 export shared seen = 0
 ";
@@ -874,16 +874,16 @@ fn work(bench: &mut Bench) {
 export shared seen = 0
 pure step(n: Int) -> Int { if n % 2 == 0 { n / 2 } else { n * 3 + 1 } }
 pure kind(n: Int) -> Text { if n % 15 == 0 { \"both\" } else { if n % 5 == 0 { \"five\" } else { if n % 3 == 0 { \"three\" } else { \"none\" } } } }
-effect appended(xs: List[Int]) -> Int { allow anyone  fold(xs, []) { all, x in append(all, x * 2) }.length() }
-effect joined(xs: List[Int]) -> Int { allow anyone  fold(xs, []) { all, x in all + [x, x + 1] }.length() }
+effect appended(xs: List[Int]) -> Int { allow anyone  xs.fold([], |all, x| append(all, x * 2)).length() }
+effect joined(xs: List[Int]) -> Int { allow anyone  xs.fold([], |all, x| all + [x, x + 1]).length() }
 effect counted(xs: List[Int]) -> Int {
   allow anyone
-  let by = fold(xs, [:]) { all, x in all.with(x % 100, if all[x % 100] is some(n) { n + 1 } else { 1 }) }
+  let by = xs.fold([:], |all, x| all.with(x % 100, if all[x % 100] is some(n) { n + 1 } else { 1 }))
   by.length()
 }
-effect called(xs: List[Int]) -> Int { allow anyone  fold(xs, 0) { all, x in all + step(x) } }
-effect made(xs: List[Int]) -> Int { allow anyone  map(xs) { x in Item { id: caller, n: x, even: x % 2 == 0 } }.length() }
-effect chosen(xs: List[Int]) -> Int { allow anyone  count(xs) { x in kind(x) == \"five\" } }
+effect called(xs: List[Int]) -> Int { allow anyone  xs.fold(0, |all, x| all + step(x)) }
+effect made(xs: List[Int]) -> Int { allow anyone  xs.map(|x| Item { id: caller, n: x, even: x % 2 == 0 }).length() }
+effect chosen(xs: List[Int]) -> Int { allow anyone  xs.count(|x| kind(x) == \"five\") }
 ";
     let mut world = world(with_page("work", source, "<p>{app.seen}</p>"));
     for effect in ["appended", "joined", "counted", "called", "made", "chosen"] {
@@ -1060,7 +1060,7 @@ effect add_line(order: Id, price: Int) locks orders[order] {
   allow anyone
   let id = Id.new()
   lines[id] <- Line { id: id, price: price }
-  let total = sum(lines, 0) { l in l.price }
+  let total = lines.sum(|l| l.price)
   if orders[order] is some(o) {
     orders[order] <- Order { id: order, total: total }
   }

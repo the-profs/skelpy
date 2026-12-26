@@ -4,6 +4,6 @@
 
 <template>
   <main>
-    <p>{count(rows) { r in true where length_of(r.id) > 3 }}</p>
+    <p>{rows.count(|r| length_of(r.id) > 3)}</p>
   </main>
 </template>

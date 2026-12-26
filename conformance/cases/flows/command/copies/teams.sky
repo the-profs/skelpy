@@ -50,7 +50,7 @@ effect finish(project: Id, task: Id) locks projects[project] {
   if tasks[task] is some(t) {
     tasks[task] <- Task { ..t, done: true }
   }
-  let n = count(tasks) { t in t.done }
+  let n = tasks.count(|t| t.done)
   if projects[project] is some(p) {
     projects[project] <- Project { ..p, done: n }
   }
@@ -61,11 +61,11 @@ test "tasks of a project in a company" {
   let acme = start("Acme") as anna
   let p = add_project("site") as anna in acme
   let q = add_project("app") as anna in acme
-  let t = first(tasks) { x in x.project == p }
+  let t = tasks.find(|x| x.project == p)
   if t is some(found) {
     finish(p, found.id) as anna in acme
   }
   expect projects[p].done == 1
   expect projects[q].done == 0
-  expect count(tasks) { x in x.done } == 1
+  expect tasks.count(|x| x.done) == 1
 }

@@ -36,12 +36,12 @@ effect missed(id: Id, since: Time) { allow anyone }
 
 effect show() -> Text locks holds {
   allow anyone
-  "{sum(holds) { h in h.open }}, {expired} expired, {told} told"
+  "{holds.sum(|h| h.open)}, {expired} expired, {told} told"
 }
 
 effect kept() -> Bool locks holds {
   allow anyone
-  if last is some(t) and count(holds) { h in h.made == t and h.seen.length() == 2 } == 1 { true } else { false }
+  if last is some(t) and holds.count(|h| h.made == t and h.seen.length() == 2) == 1 { true } else { false }
 }
 
 migrate Hold 1 -> 2 (id: Id, made: Time, seen: List[Time], until: Option[Time]) {

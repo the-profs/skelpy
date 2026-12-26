@@ -10,7 +10,7 @@ shared last = ""
 shared total = 0
 effect sum_up() locks guests {
   allow caller == operator
-  if declassify(mean(guests) { g in g.name.length() }) is some(m) {
+  if declassify(guests.mean(|g| g.name.length())) is some(m) {
     total <- m
   }
 }

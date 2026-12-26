@@ -118,7 +118,7 @@ test "what a match reads of a person's is gone with them" {
     none -> expect false
   }
   leave() as anna
-  expect sum(people) { p in match p.born { day if day < Date.of(2000, 1, 1) -> 1, _ -> 0 } } == 0
+  expect people.sum(|p| match p.born { day if day < Date.of(2000, 1, 1) -> 1, _ -> 0 }) == 0
 }
 
 // One case runs and not the other, so the key of the message is one in both.

@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":8,\"col\":30,\"reason\":\"a count of recent reads the fields of o, and not the whole row\",\"help\":\"o.field\",\"kind\":\"screen-total\"},{\"file\":\"Page.skyview\",\"line\":8,\"col\":35,\"reason\":\"a count of recent reads the fields of o, and not the whole row\",\"help\":\"o.field\",\"kind\":\"screen-total\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":8,\"col\":26,\"reason\":\"a count of recent reads the fields of o, and not the whole row\",\"help\":\"o.field\",\"kind\":\"screen-total\"},{\"file\":\"Page.skyview\",\"line\":8,\"col\":31,\"reason\":\"a count of recent reads the fields of o, and not the whole row\",\"help\":\"o.field\",\"kind\":\"screen-total\"}]}\n"

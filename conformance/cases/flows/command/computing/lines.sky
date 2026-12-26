@@ -33,10 +33,10 @@ pure still(n: Int) -> Int {
 
 pure hidden(items: List[Int]) -> Int {
   var sum = 0
-  let all = map(items) { item in
+  let all = items.map(|item| {
     sum = sum + item
     item
-  }
+  })
   sum
 }
 

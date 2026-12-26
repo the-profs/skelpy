@@ -183,7 +183,7 @@ fn a_person_s_field_read_from_a_database_does_not_reach_the_log_in_the_clear() {
     )
     .expect("rows");
     drop(db);
-    let source = "purpose support \"Helping\"\n\nrecord Customer {\n  id: Id\n  personal email of id: Text for support\n}\n\nsecret crm = sqlite(\"crm.db\")\nshared n = 0\n\neffect count_them(crm: secret) {\n  allow anyone\n  let rows = crm.query[Customer](\"select id, email from customers\")\n  n <- count(rows) { r in true }\n}\n";
+    let source = "purpose support \"Helping\"\n\nrecord Customer {\n  id: Id\n  personal email of id: Text for support\n}\n\nsecret crm = sqlite(\"crm.db\")\nshared n = 0\n\neffect count_them(crm: secret) {\n  allow anyone\n  let rows = crm.query[Customer](\"select id, email from customers\")\n  n <- rows.length()\n}\n";
     let prog = compiled(source);
     let path = base.join("app.sky.log");
     let mut world = World::open(&prog, &path, Ids::Seeded(1)).expect("made");

@@ -1,6 +1,7 @@
 //! The one place that knows where an expression holds others, where a statement and a node of a screen hold
 //! expressions, and which hold blocks or nodes of their own: each walk of the checker reads the program through these.
 
+use super::each::{Asked, asked, written};
 use crate::errors::Span;
 use crate::syntax::ast;
 use crate::syntax::ast::{
@@ -42,13 +43,6 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
         }
         ExprKind::List(xs) | ExprKind::Tuple(xs) | ExprKind::Tag { args: xs, .. } => out.extend(xs),
         ExprKind::Entries(entries) => out.extend(entries.iter().flat_map(|(key, value)| [key, value])),
-        ExprKind::Fold { list, init, body, .. } => out.extend([&**list, &**init, &**body]),
-        ExprKind::Map { list, init, body, where_, .. } => {
-            out.push(list);
-            out.extend(init.as_deref());
-            out.push(body);
-            out.extend(where_.as_deref());
-        }
         ExprKind::If { cond, then, els } => out.extend([&**cond, &**then, &**els]),
         ExprKind::Related { who, row, rows, .. } => {
             out.extend([&**who, &**row]);
@@ -108,13 +102,6 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
         }
         ExprKind::List(xs) | ExprKind::Tuple(xs) | ExprKind::Tag { args: xs, .. } => out.extend(xs.iter_mut()),
         ExprKind::Entries(entries) => out.extend(entries.iter_mut().flat_map(|(key, value)| [key, value])),
-        ExprKind::Fold { list, init, body, .. } => out.extend([&mut **list, &mut **init, &mut **body]),
-        ExprKind::Map { list, init, body, where_, .. } => {
-            out.push(list);
-            out.extend(init.as_deref_mut());
-            out.push(body);
-            out.extend(where_.as_deref_mut());
-        }
         ExprKind::If { cond, then, els } => out.extend([&mut **cond, &mut **then, &mut **els]),
         ExprKind::Related { who, row, rows, .. } => {
             out.extend([&mut **who, &mut **row]);
@@ -146,8 +133,6 @@ pub fn shapes(e: &Expr) -> Vec<&Shape> {
     match &e.kind {
         ExprKind::Match(one) => one.cases.iter().map(|case| &case.shape).collect(),
         ExprKind::Is { pattern: Pattern::Shape(asks), .. } => vec![&asks.shape],
-        ExprKind::Map { shape, .. } => shape.as_deref().into_iter().collect(),
-        ExprKind::Fold { shapes, .. } => shapes.iter().filter_map(|shape| shape.as_deref()).collect(),
         ExprKind::Lambda(it) => it.params.iter().filter_map(|param| param.shape.as_deref()).collect(),
         _ => Vec::new(),
     }
@@ -158,8 +143,6 @@ pub fn shapes_mut(e: &mut Expr) -> Vec<&mut Shape> {
     match &mut e.kind {
         ExprKind::Match(one) => one.cases.iter_mut().map(|case| &mut case.shape).collect(),
         ExprKind::Is { pattern: Pattern::Shape(asks), .. } => vec![&mut asks.shape],
-        ExprKind::Map { shape, .. } => shape.as_deref_mut().into_iter().collect(),
-        ExprKind::Fold { shapes, .. } => shapes.iter_mut().filter_map(|shape| shape.as_deref_mut()).collect(),
         ExprKind::Lambda(it) => it.params.iter_mut().filter_map(|param| param.shape.as_deref_mut()).collect(),
         _ => Vec::new(),
     }
@@ -252,7 +235,7 @@ pub fn idents(e: &Expr) -> BTreeSet<String> {
     out
 }
 
-/// The names an expression reads that it does not bind itself, as a fold or a map binds its items, in order.
+/// The names an expression reads that it does not bind itself, as a function binds what it is given, in order.
 #[must_use]
 pub fn free_names(expr: &Expr, bound: &BTreeSet<String>) -> Vec<String> {
     free_places(expr, bound).into_iter().map(|(name, _)| name.to_string()).collect()
@@ -273,20 +256,6 @@ pub fn free_places<'a>(expr: &'a Expr, bound: &BTreeSet<String>) -> Vec<(&'a str
             } else {
                 vec![(n, &expr.span)]
             }
-        }
-        ExprKind::Fold { list, init, acc, item, body, .. } => {
-            let mut out = free_places(list, bound);
-            out.extend(free_places(init, bound));
-            out.extend(free_places(body, &with(&[acc, item])));
-            out
-        }
-        ExprKind::Map { list, init, body, where_, item, .. } => {
-            let inner = with(&[item]);
-            let mut out = free_places(list, bound);
-            out.extend(init.iter().flat_map(|init| free_places(init, bound)));
-            out.extend(free_places(body, &inner));
-            out.extend(where_.iter().flat_map(|where_| free_places(where_, &inner)));
-            out
         }
         ExprKind::Match(one) => {
             let mut out = free_places(&one.of, bound);
@@ -741,9 +710,18 @@ pub fn expr_names(e: &Expr) -> Vec<(&str, &Expr)> {
     match &e.kind {
         ExprKind::Is { a, pattern } => pattern.named().map(|found| (found.as_str(), &**a)).collect(),
         ExprKind::Match(one) => one.held.iter().map(|held| (held.as_str(), &one.of)).collect(),
-        ExprKind::Map { list, item, .. } => vec![(item, list)],
-        ExprKind::Fold { list, init, acc, item, body, .. } => vec![(item, list), (acc, list), (acc, init), (acc, body)],
-        _ => Vec::new(),
+        // A function a method of a list is given is given each of its values, and one of a fold what it carries too.
+        _ => {
+            let Some(Asked { list, by: Some(by), start, .. }) = asked(e) else { return Vec::new() };
+            let Some(it) = written(by) else { return Vec::new() };
+            match (it.params.as_slice(), start) {
+                ([carried, item], Some(start)) => {
+                    vec![(&item.name, list), (&carried.name, list), (&carried.name, start), (&carried.name, &it.body)]
+                }
+                ([item], _) => vec![(&item.name, list)],
+                _ => Vec::new(),
+            }
+        }
     }
 }
 

@@ -11,7 +11,7 @@ stdout = "table.sky: \"an entry is written and taken away\" holds in 20 runs\nta
 [[step]]
 run = ["check", "mistakes.sky"]
 exit = 1
-stderr = "error: with takes a key and a value: a value of prices is Int, found Text\n --> mistakes.sky:7:16\n  |\n7 |   prices[k] <- v\n  |                ^\n  = see: skelpy explain wrong-kind\n\nerror: without takes a key: a key of prices is Text, found Int\n  --> mistakes.sky:12:15\n   |\n12 |   drop prices[k]\n   |               ^\n   = see: skelpy explain wrong-kind\n\n2 errors\n"
+stderr = "error: with takes Text and Int: value is Int, found Text\n --> mistakes.sky:7:16\n  |\n7 |   prices[k] <- v\n  |                ^\n  = see: skelpy explain wrong-kind\n\nerror: without takes Text, found Int\n  --> mistakes.sky:12:15\n   |\n12 |   drop prices[k]\n   |               ^\n   = see: skelpy explain wrong-kind\n\n2 errors\n"
 
 [[step]]
 run = ["check", "shapes.sky"]

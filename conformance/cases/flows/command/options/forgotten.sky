@@ -9,7 +9,6 @@ record Person {
 shared people: List[Person] = []
 shared before = 0
 shared years = 0
-shared eldest = 0
 
 effect join(personal born of caller: Date, n: Int) {
   allow anyone
@@ -23,21 +22,14 @@ effect leave() {
 
 effect count_before() locks people {
   allow anyone
-  let held = count(people) { p in p.born < Date.of(2000, 1, 1) }
+  let held = people.count(|p| p.born < Date.of(2000, 1, 1))
   before <- declassify(held)
 }
 
 effect add_years() locks people {
   allow anyone
-  let all = sum(people) { p in p.born.year() - 1900 }
+  let all = people.sum(|p| p.born.year() - 1900)
   years <- declassify(all)
-}
-
-effect find_eldest() locks people {
-  allow anyone
-  if first(people) { p in true } by born is some(found) {
-    eldest <- found.n
-  }
 }
 
 test "the others are counted once one of them is gone" {
@@ -50,8 +42,7 @@ test "the others are counted once one of them is gone" {
   leave() as anna
   count_before() as gaia
   expect before == 5
-  find_eldest() as gaia
-  expect eldest == 2
+  expect people.min_by(|p| p.born) is some(eldest) and eldest.n == 2
   at 2.min {
     add_years() as gaia
     expect years == 465

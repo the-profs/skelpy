@@ -17,7 +17,7 @@ implement Sided for Sheet {
   pure area(self) -> Float { self.w * self.h }
 }
 
-pure total[T: Shape](all: List[T]) -> Float { sum(all) { one in one.area() } }
+pure total[T: Shape](all: List[T]) -> Float { all.sum(|one| one.area()) }
 pure any_area[T](x: T) -> Float { x.area() }
 pure of_notes(all: List[Note]) -> Float { total(all) }
 pure of_a_shape(all: List[Shape]) -> Float { total(all) }

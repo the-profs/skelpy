@@ -333,16 +333,6 @@ pub fn expr_json(e: &crate::syntax::ast::Expr, how: Fields, before: &Renames) ->
             }
             node("is", vec![("a", sub(a)), ("pattern", Json::Object(said))])
         }
-        ExprKind::Fold { list, init, acc, item, body, .. } => node(
-            "fold",
-            vec![
-                ("list", sub(list)),
-                ("init", sub(init)),
-                ("acc", name_of(acc)),
-                ("item", name_of(item)),
-                ("body", sub(body)),
-            ],
-        ),
         ExprKind::If { cond, then, els } => {
             node("if", vec![("cond", sub(cond)), ("then", sub(then)), ("else", sub(els))])
         }
@@ -369,14 +359,6 @@ pub fn expr_json(e: &crate::syntax::ast::Expr, how: Fields, before: &Renames) ->
             maybe(&mut fields, "rows", rows.as_deref().map(sub));
             maybe(&mut fields, "by", by.as_deref().map(text));
             node("related", fields)
-        }
-        ExprKind::Map { list, item, body, agg, init, by, where_, .. } => {
-            let mut fields = vec![("list", sub(list)), ("item", name_of(item)), ("body", sub(body))];
-            maybe(&mut fields, "agg", agg.map(|agg| text(agg.name())));
-            maybe(&mut fields, "init", init.as_deref().map(sub));
-            maybe(&mut fields, "by", by.as_deref().map(text));
-            maybe(&mut fields, "where", where_.as_deref().map(sub));
-            node("map", fields)
         }
         ExprKind::Record { name, fields, .. } => {
             let mut fields: Vec<_> = fields.iter().collect();

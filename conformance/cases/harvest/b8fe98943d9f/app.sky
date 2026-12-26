@@ -13,17 +13,17 @@
     }
     effect publish_total() locks customers {
       allow caller == operator
-      let n = sum(customers, 0 eur) { customer in customer.spent }
+      let n = customers.sum(|customer| customer.spent)
       published <- declassify(n)
     }
     effect publish_city() locks customers {
       allow caller == operator
-      published <- declassify(sum(customers, 0 eur) { customer in
+      published <- declassify(customers.sum(|customer|
         if customer.city == "rome" {
           customer.spent
         } else {
           0 eur
         }
-      })
+      ))
     }
   

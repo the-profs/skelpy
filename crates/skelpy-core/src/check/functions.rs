@@ -139,12 +139,11 @@ impl Places<'_> {
             ExprKind::Method { recv, args, .. } => {
                 self.value(recv, false)?;
                 let takes = self.is(recv, |kind| matches!(kind, TyKind::List(_)));
-                args.iter().try_for_each(|arg| self.value(arg, takes))
-            }
-            ExprKind::Fold { list, init, body, .. } => {
-                self.value(list, false)?;
-                self.value(init, true)?;
-                self.value(body, true)
+                args.iter().try_for_each(|arg| match &arg.kind {
+                    // One written where a list takes it is called there and then, as the lines of a loop are run.
+                    ExprKind::Lambda(it) if takes => self.value(&it.body, true),
+                    _ => self.value(arg, takes),
+                })
             }
             _ => children(e).into_iter().try_for_each(|child| self.value(child, false)),
         }

@@ -8,7 +8,7 @@
   <main>
     <label>Search <input s-model="search" /></label>
     <p s-if="found.length() == 0">Nothing found</p>
-    <p s-else>{found.length()} of {count(lines_of(trimmed(search))) { l in true }}, {sum(lines_of(trimmed(search))) { l in l.price }}</p>
+    <p s-else>{found.length()} of {lines_of(trimmed(search)).count()}, {lines_of(trimmed(search)).sum(|l| l.price)}</p>
     <ul>
       <li s-for="line in all key line.id">{line.of}: {lines_of(line.of).length()}</li>
     </ul>

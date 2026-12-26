@@ -199,7 +199,7 @@ fn every_program_of_the_cases_and_every_text_of_the_grammar_is_read_as_the_recor
 // the assertions of the first build's tests of the grammar.
 mod on_a_line {
     use skelpy_core::syntax::ast;
-    use skelpy_core::syntax::ast::{Aggregate, ExprKind, Item, ItemKind, Stmt, StmtKind};
+    use skelpy_core::syntax::ast::{ExprKind, Item, ItemKind, Stmt, StmtKind};
     use skelpy_core::syntax::parser::parse;
 
     fn first(source: &str) -> Item {
@@ -245,9 +245,9 @@ mod on_a_line {
     }
 
     #[test]
-    fn first_and_last_with_their_block_are_a_line_of_their_own() {
-        let StmtKind::Result(expr) = &body("first(xs) { r in r.ok } by turn")[0].kind else { panic!() };
-        assert!(matches!(&expr.kind, ExprKind::Map { agg: Some(Aggregate::First), by: Some(by), .. } if by == "turn"));
+    fn what_is_asked_of_a_list_is_a_line_of_its_own() {
+        let StmtKind::Result(expr) = &body("xs.filter(|r| r.ok).min_by(|one| one.turn)")[0].kind else { panic!() };
+        assert!(matches!(&expr.kind, ExprKind::Method { name, args, .. } if name == "min_by" && args.len() == 1));
     }
 
     #[test]

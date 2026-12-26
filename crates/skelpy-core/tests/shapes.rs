@@ -78,7 +78,7 @@ fn a_tag_alone_and_an_ok_alone_take_whatever_they_hold() {
     let text = "pure read(s: State) -> Int { match s { Open | Paid -> 0, Late(n, some) -> n, Late -> 7, Sent -> 1 } }
         pure done(r: Result[Int, Text]) -> Bool { match r { ok -> true, err -> false } }
         pure p() -> (List[Int], Bool, Bool) {
-          (map([Open, Late(3, some(\"a\")), Late(3, none), Sent(\"b\")]) { s in read(s) }, done(ok(1)), done(err(\"no\")))
+          ([Open, Late(3, some(\"a\")), Late(3, none), Sent(\"b\")].map(|s| read(s)), done(ok(1)), done(err(\"no\")))
         }";
     assert_eq!(gives(text), "([0, 3, 7, 1], true, false)");
 }
@@ -93,12 +93,15 @@ fn a_name_goes_where_a_shape_that_always_holds_does() {
             "var all = 0\n for Pair { left: (a, b), right: Order { total } } in [Pair { left: (1, 2), right: order(4, Open) }] { all = all + a + b + total }\n all",
             "7",
         ),
-        ("sum([order(3, Paid), order(4, Open)]) { Order { total, state } in total where state is Paid | Sent }", "3"),
+        (
+            "[order(3, Paid), order(4, Open)].filter(|Order { total, state }| state is Paid | Sent).sum(|Order { total, state }| total)",
+            "3",
+        ),
         ("[order(3, Paid), order(4, Open)].filter(|Order { total }| total > 3).length()", "1"),
-        ("let (n, all) = fold([5, 6], (0, 0)) { (n, all), x in (n + 1, all + x) }\n n * 100 + all", "211"),
-        ("fold([(1, 2), (3, 4)], (0, 0)) { (a, b), (c, d) in (a + d, b + c) }.0", "6"),
+        ("let (n, all) = [5, 6].fold((0, 0), |(n, all), x| (n + 1, all + x))\n n * 100 + all", "211"),
+        ("[(1, 2), (3, 4)].fold((0, 0), |(a, b), (c, d)| (a + d, b + c)).0", "6"),
         // The name of a part again, in a `let` inside, is what it is bound to there.
-        ("sum([(1, 2)]) { (a, b) in let a = a + b\n a + sum([10]) { c in b + c } }", "15"),
+        ("[(1, 2)].sum(|(a, b)| { let a = a + b\n a + [10].sum(|c| b + c) })", "15"),
     ] {
         assert_eq!(gives(&format!("pure p() -> Int {{ {body} }}")), gives_, "{body}");
     }
@@ -124,9 +127,9 @@ fn the_lines_after_a_let_with_an_else_read_what_it_names() {
             "var all = 0\n for one in [some(1), none, some(3)] { let some(n) = one else { break }\n all = all + n }\n all",
             "1",
         ),
-        // Of the lines of a function, which it ends, and of those of a `map`, of which it ends the pure.
+        // Of the lines of a function, which it ends, and not the pure that is in.
         ("[some(1), none].filter(|one| { let some(n) = one else { return false }\n n == 1 }).length()", "1"),
-        ("sum([some(1), none]) { one in let some(n) = one else { return 9 }\n n }", "9"),
+        ("[some(1), none].sum(|one| { let some(n) = one else { return 9 }\n n })", "10"),
         // An `else` may do more than leave, and leave in more ways than one.
         (
             "var tried = 0\n for one in [none, some(5)] { let some(n) = one else { tried = tried + 1\n if tried > 3 { break } else { continue } }\n return n + tried }\n 0",
@@ -216,7 +219,7 @@ fn a_mistake_of_a_shape_says_what_to_write() {
             "let Order { state: Paid, id } = o else { ... }",
         ),
         (
-            "sum([o]) { Order { state: Paid, id } in id } == 1",
+            "[o].sum(|Order { state: Paid, id }| id) == 1",
             &format!("Paid {NAMED}"),
             "ask for it with a match, or with is: if found is (Order { state: Paid, id }) { ... }",
         ),
@@ -224,18 +227,18 @@ fn a_mistake_of_a_shape_says_what_to_write() {
         ("let ((a, b), a) = ((1, 1), 2)\n a == b", "a is named twice", ""),
         ("let (a) = 1\n a == 1", "one name is bound without parentheses", "a"),
         ("[o].any(|Pair { left }| left.0 == 1)", "Pair { left } is not a shape of Order", ""),
-        ("sum([o]) { Order { ttal } in ttal } == 1", "Order has no field ttal", "did you mean `total`?"),
+        ("[o].sum(|Order { ttal }| ttal) == 1", "Order has no field ttal", "did you mean `total`?"),
         (
-            "fold([1], (0, 0)) { (a, b, c), x in (a, b) } == (0, 0)",
+            "[1].fold((0, 0), |(a, b, c), x| (a, b)) == (0, 0)",
             "(a, b, c) takes a tuple of 3, and this is (Int, Int)",
             "",
         ),
-        ("fold([(1, 2)], (0, 0)) { (a, b), (a, c) in (a, b) } == (0, 0)", "a is named twice", ""),
+        ("[(1, 2)].fold((0, 0), |(a, b), (a, c)| (a, b)) == (0, 0)", "a is named twice", ""),
         // A part of a shape hides no more than a name given alone does.
         (
-            "sum([(1, 2)]) { (a, b) in a + sum([10]) { b in b } } == 1",
-            "b is already made here, and a map variable of that name would hide it",
-            "use another name for the map variable",
+            "[(1, 2)].sum(|(a, b)| a + [10].sum(|b| b)) == 1",
+            "b is already made here, and a function's variable of that name would hide it",
+            "use another name for the function's variable",
         ),
         (
             "[1].any(|n| [(1, 2)].any(|(n, _)| n == 1))",
@@ -243,8 +246,8 @@ fn a_mistake_of_a_shape_says_what_to_write() {
             "",
         ),
         (
-            "fold([(1, 2)], 0) { all, (o, _) in all + o } == 1",
-            "o is already made here, and a fold variable of that name would hide it",
+            "[(1, 2)].fold(0, |all, (o, _)| all + o) == 1",
+            "o is already made here, and a function's variable of that name would hide it",
             "",
         ),
         (
@@ -253,8 +256,8 @@ fn a_mistake_of_a_shape_says_what_to_write() {
             "",
         ),
         (
-            "sum([(1, 2)]) { (order, _) in order } == 1",
-            "order is already a pure, and a map variable of that name would hide it",
+            "[(1, 2)].sum(|(order, _)| order) == 1",
+            "order is already a pure, and a function's variable of that name would hide it",
             "",
         ),
     ] {

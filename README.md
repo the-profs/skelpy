@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
 </p>
 
-Skelpy is a language for applications where several people look at the same data. A `.sky` file holds the data, what may change it, the tests, and the rules on who may see what. A `.skyview` file beside it holds a screen, in HTML with any CSS, Tailwind included, as a Vue file does. The server, the live updates between them, and the checks are Skelpy's: the compiler checks every rule before the program runs.
+Skelpy is a programming language in which the server and the screens are one program. A `.sky` file holds the data, what is worked out from it, what may change it, the tests, and the rules on who may see what. A `.skyview` file beside it holds a screen, in HTML with any CSS, Tailwind included, as a Vue file does. The server, the live updates between them, and the checks are Skelpy's: the compiler checks every rule before the program runs.
 
 ```sky
 export shared stock = 5
@@ -49,9 +49,102 @@ Open that program in two windows and buy in one. The other one shows the new sto
 - **A log you can replay.** Every commit is one event in a log, so you can see the state at any instant, copy the log, and restore it.
 - **Built to be written by AI too.** `skelpy mcp` serves the language, its documentation, and its checker to an AI agent.
 
-## A tour in one program
+## A program in one page
 
-[`examples/bistro`](examples/bistro) is a small restaurant. Guests book a table, each guest's name stays their own, a note is shown only to the guest who wrote it, and everyone sees how full the evening is without receiving anyone's booking. `bistro.sky` holds the data and the rules:
+[`examples/life`](examples/life) is Conway's Game of Life: a board of cells, each alive or not, from which the next generation is worked out. Every window sees the same board, and may turn a cell. `life.sky` holds the board and its rules:
+
+```sky
+// A glider, which walks across the board and comes back on the other side.
+export shared alive: Set[(Int, Int)] = Set.of([(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)])
+export shared generation = 0
+
+export pure side() -> Int { 12 }
+
+export pure cells() -> List[(Int, Int)] { (0..side() * side()).map(|n| (n % side(), n / side())) }
+
+// How many of the eight cells around one are alive, on a board whose edges meet.
+pure around(all: Set[(Int, Int)], x: Int, y: Int) -> Int {
+  let near = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
+  near.count(|(right, down)| all.has(((x + right + side()) % side(), (y + down + side()) % side())))
+}
+
+// A cell with three around it is alive next, and one with two stays as it is.
+pure next(all: Set[(Int, Int)]) -> Set[(Int, Int)] {
+  Set.of(cells().filter(|(x, y)| match around(all, x, y) {
+    3 -> true
+    2 -> all.has((x, y))
+    _ -> false
+  }))
+}
+
+export pure row(y: Int) -> Text {
+  (0..side()).fold("", |line, x| line + if alive.has((x, y)) { "#" } else { "." })
+}
+
+export effect step() {
+  allow anyone
+  alive <- next(alive)
+  generation <- generation + 1
+}
+
+export effect turn(x: Int, y: Int) {
+  allow anyone
+  let cell = (x, y)
+  alive <- if alive.has(cell) { alive.without(cell) } else { alive.with(cell) }
+}
+
+test "three in a row turn over, and turn back" {
+  alive = Set.of([(4, 5), (5, 5), (6, 5)])
+  step() as anna
+  expect alive == Set.of([(5, 4), (5, 5), (5, 6)])
+  step() as anna
+  expect row(5) == "....###....." and generation == 2
+}
+
+test "a glider is the same after four generations, one cell further" {
+  let first = alive
+  step() as anna
+  step() as anna
+  step() as anna
+  step() as anna
+  expect alive == Set.of(first.list().map(|(x, y)| (x + 1, y + 1)))
+}
+```
+
+and `Board.skyview` the screen, styled by its own `life.css` (left out here):
+
+```skyview
+<!-- Board.skyview -->
+<skelpy setup screen>
+  import life { alive, cells, generation, side, step, turn }
+</skelpy>
+
+<template>
+  <main class="life">
+    <h1>Generation {generation}</h1>
+    <div class="board" style="--side: {side()}">
+      <button s-for="(x, y) in cells() key (x, y)" :aria-pressed="alive.has((x, y))" aria-label="{x}, {y}" @click="turn(x, y)"></button>
+    </div>
+    <p>{alive.length()} cells are alive</p>
+    <button @click="step()">Next</button>
+  </main>
+</template>
+```
+
+Here is what each part does.
+
+| In the program | What happens |
+| --- | --- |
+| `shared alive` | The board is on the server, and each window has the last one committed. When a cell turns, a window is sent that cell, and not the board. |
+| `pure next` | What a `pure` works out, it works out from what it is given, and changes nothing. Its kinds are known before the program runs. |
+| `near.count(\|...\| ...)` | What is asked of a list is a method that takes a function: `filter`, `map`, `find`, `any`, `all`, `count`, `sum`, `fold`. A chain of them goes over the list once. |
+| `match` | One case for each value. Leave out `_`, and the program does not compile: the compiler says which value has no case. |
+| `effect step` | A transaction. It writes all that it writes, as one event of the log, or nothing. `allow` says who may call it. |
+| `test` | The test runs with `skelpy test`. `skelpy test --simulate` runs it a thousand times, each time with messages delayed, reordered, or delivered twice, and the server stopped and started again, in between. |
+
+## A program that knows people
+
+When a program holds something about a person, the compiler knows whose it is. [`examples/bistro`](examples/bistro) is a small restaurant. Guests book a table, each guest's name stays their own, a note is shown only to the guest who wrote it, and everyone sees how full the evening is without receiving anyone's booking. `bistro.sky` holds the data and the rules:
 
 ```sky
 record Booking {
@@ -89,7 +182,7 @@ export effect forget_me() {
 test "a table for two, and none for thirteen" {
   session anna
   book("Anna", 2, "by the window") as anna
-  expect count(bookings) { b in true } == 1
+  expect bookings.length() == 1
   book("Anna", 13, "") as anna
   expect reject "from 1 to 12 seats"
 }
@@ -108,7 +201,7 @@ and `Home.skyview` the screen, styled by its own `bistro.css` (left out here):
 
 <template>
   <main class="bistro">
-    <h1>{count(tonight) { b in true }} tables booked, {sum(tonight) { b in b.seats }} seats</h1>
+    <h1>{tonight.count()} tables booked, {tonight.sum(|b| b.seats)} seats</h1>
     <form s-form @submit="book(name, seats, note)">
       <label>Your name <input s-model="name" /></label>
       <label>Seats <input s-model="seats" inputmode="numeric" /></label>
@@ -126,17 +219,14 @@ and `Home.skyview` the screen, styled by its own `bistro.css` (left out here):
 </template>
 ```
 
-Here is what each part does.
-
 | In the program | What happens |
 | --- | --- |
 | `personal name of id` | The name belongs to the guest. It never reaches another window, the log keeps it sealed with the guest's own key, and `forget caller` deletes that key, so no copy or backup can be read for it either. |
 | `view Table` | A window receives only the fields a view lists. The name is not one of them, so no screen can show it. |
 | `note to id` | The note reaches the window of the guest who wrote it. Every other window gets an empty slot. |
 | `flow tonight ... limit 20` | A window receives at most 20 rows, and only the rows that change are sent again. |
-| `count(tonight)`, `sum(tonight)` | The server works out these totals over every booking and sends only the numbers. |
-| `allow anyone`, `reject` | `allow` says who may call an effect. A refusal is an answer the caller sees, and nothing is written. |
-| `test` | The test runs with `skelpy test`. `skelpy test --simulate` runs it a thousand times, each time with messages delayed, reordered, or delivered twice, and the server stopped and started again, in between. |
+| `tonight.count()`, `tonight.sum(...)` | The server works out these totals over every booking and sends only the numbers. |
+| `reject` | A refusal is an answer the caller sees, and nothing is written. |
 
 ## The compiler stops the leaks
 
@@ -289,6 +379,7 @@ cargo run --release -p skelpy -- dev examples/bistro/bistro.sky
 
 ## More examples
 
+- [`examples/life/life.sky`](examples/life/life.sky): the Game of Life above, worked out with methods on lists and sets.
 - [`examples/stock/stock.sky`](examples/stock/stock.sky): the program at the top of this page, with a local panel, presence, a preview, and tests.
 - [`examples/register/register.sky`](examples/register/register.sky): a list of records, a view that hides a field, and a second screen.
 - [`examples/rooms/rooms.sky`](examples/rooms/rooms.sky): forms, refusals shown in place, and a URL for each screen.
@@ -298,9 +389,11 @@ cargo run --release -p skelpy -- dev examples/bistro/bistro.sky
 
 ## Status
 
-The latest release is [0.6.0](https://github.com/the-profs/skelpy/releases/tag/v0.6.0): Skelpy rebuilt in Rust on a runtime of its own, one binary of about 20 MB for Linux on x64 and ARM, macOS, and Windows, faster at every measure, with a log kept in a store of its own that takes the logs of every earlier version over, and the browser's window compiled to WebAssembly. 0.5.0 before it brought organisations kept apart, with a person in more than one; permissions as relationships, with roles as data and a person's value shown to a relation of its row for a purpose; and a program on many nodes, its rows spread by their `Id`, its calls sent where their domain is, and a copy of the others on each; and 0.4.0 screens and components written as views, personal data sealed with a key for each person, what a window receives and why, and screens the keyboard reaches. On `main`, not released yet: every kind known before the program runs, a local declared again as in Rust, an order with its lines written in one transaction, an effect that asks another system and then writes, a log whose old segments are archived and sealed, with a retention the program declares, and the bounds a program writes where they apply, a flow's rows, a commit, a wait, and the rows of a `declassify`, each within a line no program crosses, the first steps of the rules made flexible ([foundation roadmap](docs/foundation-roadmap.md), C1 to C6). The [changelog](CHANGELOG.md) lists it all.
+The latest release is [0.6.0](https://github.com/the-profs/skelpy/releases/tag/v0.6.0): Skelpy rebuilt in Rust on a runtime of its own, one binary of about 20 MB for Linux on x64 and ARM, macOS, and Windows, with a log kept in a store of its own and the browser's window compiled to WebAssembly.
 
-Skelpy suits applications where people share live data: bookings, orders, classes, shared lists, back offices. It is a poor fit for a brochure site, a batch job with no interface, or an app that is mostly local animation with no shared data.
+On `main`, not released yet, the language computes: every kind is known before the program runs; numbers of every size, decimals that are exact, days, instants, bytes, tuples, maps, and sets; `Result`, `?`, and `match`; loops, functions, and pures that call themselves, with their steps counted; enums whose tags hold values, kinds that are taken, and interfaces; and what is asked of a list, written one way. The [foundation roadmap](docs/foundation-roadmap.md) says each step, and the [changelog](CHANGELOG.md) lists it all.
+
+Skelpy is at its best where several windows look at data that changes: a board, a game by turns, a stock, a timetable, a queue, a shared list, a back office. It is a poor fit for a site of pages that never change, a batch job with no interface, or an app that is mostly local animation with no shared data.
 
 ## Documentation
 

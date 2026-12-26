@@ -8,8 +8,8 @@
       <p s-for="row in page.rows key row.id">{row.text} {row.words}</p>
       <p s-if="page.best is Picked(found, at)">{found.text} at {at}</p>
     </article>
-    <p>{sum(newest) { p in p.size + p.rows.length() }}</p>
-    <p>{count(newest) { p in p.rows.any(|row| row.words > 3) }}</p>
+    <p>{newest.sum(|p| p.size + p.rows.length())}</p>
+    <p>{newest.count(|p| p.rows.any(|row| row.words > 3))}</p>
     <p s-if="top is some(note)">{note.text}</p>
   </main>
 </template>

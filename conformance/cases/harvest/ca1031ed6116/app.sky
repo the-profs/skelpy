@@ -12,7 +12,7 @@
     }
     effect publish() locks customers {
       allow caller == operator
-      if declassify(mean(customers) { c in c.spent where c.vip }) is some(m) {
+      if declassify(customers.filter(|c| c.vip).mean(|c| c.spent)) is some(m) {
         published <- m
       }
     }

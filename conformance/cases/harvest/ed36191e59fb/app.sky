@@ -1,5 +1,5 @@
 shared rows: List[Int] = []
 effect e() {
   allow anyone
-  reject "rows {count(rows) { r in r > 0 }}"
+  reject "rows {rows.count(|r| r > 0)}"
 }

@@ -6,6 +6,6 @@
 
 <template>
   <main class="sky-page">
-    <p>{count(recent) { o in o.total >= least }}</p>
+    <p>{recent.count(|o| o.total >= least)}</p>
   </main>
 </template>

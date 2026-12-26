@@ -24,7 +24,7 @@ export flow rows(tickets) as Row
 export pure length_of(id: Id) -> Int { if tickets[id] is some(t) { t.note.length() } else { 0 } }
 export pure mark_of(id: Id) -> Int { if tickets[id] is some(t) { t.mark } else { 0 } }
 export pure own_length(who: Id) -> Int {
-  sum(tickets) { t in t.note.length() where t.owner == who }
+  tickets.filter(|t| t.owner == who).sum(|t| t.note.length())
 }
 export pure days_of(id: Id) -> Int { if tickets[id] is some(t) { t.days } else { 0 } }
 

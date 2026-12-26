@@ -95,9 +95,8 @@ fn a_loop_gathers_the_notes_of_one_person_and_no_others() {
     refused(&gathers("if t.owner == who { continue }"), of_others);
     refused(&gathers("if t.days == 0 { continue }"), of_others);
     // The same as one expression.
-    let one = |test: &str| {
-        into_own("", &format!("fold(tickets, \"\") {{ all, t in if {test} {{ all + t.note }} else {{ all }} }}"))
-    };
+    let one =
+        |test: &str| into_own("", &format!("tickets.fold(\"\", |all, t| if {test} {{ all + t.note }} else {{ all }})"));
     passes(&one("t.owner == caller"));
     refused(&one("t.owner != caller"), of_others);
 }
@@ -126,9 +125,9 @@ fn what_a_turn_keeps_is_not_of_the_row_of_the_next() {
     );
     refused(
         &shifts(
-            "fold(rows, (\"\", [])) { was, t in
+            "rows.fold((\"\", []), |was, t|
     (t.note, was.1 + [Ticket { id: t.id, owner: t.owner, note: was.0, days: 0 }])
-  }.1",
+  ).1",
         ),
         of_another,
     );
@@ -249,7 +248,7 @@ fn a_function_reads_a_note_for_whoever_calls_it() {
     let tidies = "pure tidied(text: Text, by: pure(Text) -> Text) -> Text { by(by(text)) }";
     passes(&into_own(tidies, "tidied(own.note, |text| text.trim())"));
     refused(
-        &into_own(tidies, "tidied(own.note, |text| text + fold(tickets, \"\") { all, t in all + t.note })"),
+        &into_own(tidies, "tidied(own.note, |text| text + tickets.fold(\"\", |all, t| all + t.note))"),
         "is made from that of t.owner",
     );
     // A record it makes is held to the rule of any other.
@@ -260,6 +259,55 @@ fn a_function_reads_a_note_for_whoever_calls_it() {
 }",
         "note is written as personal data of to, and is made from that of t.owner",
     );
+}
+
+// What a `filter` or a `find` asks of whose a row is, is known of the rows it gives, wherever they are read.
+#[test]
+fn the_rows_that_are_asked_to_be_of_one_person_are_that_person_s() {
+    let mine = "tickets.filter(|t| t.owner == caller)";
+    let joined = "fold(\"\", |all, t| all + t.note)";
+    for value in [
+        &format!("{mine}.{joined}"),
+        &format!("{mine}.filter(|t| t.days > 3).{joined}"),
+        &format!("{mine}.map(|t| t.note).fold(\"\", |all, note| all + note)"),
+        &format!("tickets.filter(|t| t.days > 3 and t.owner == caller).{joined}"),
+        &format!("if true {{ let rows = {mine}  rows.{joined} }} else {{ \"\" }}"),
+        &format!("if {mine}.first() is some(t) {{ t.note }} else {{ \"\" }}"),
+        &format!("if {mine}.max_by(|t| t.days) is some(t) {{ t.note }} else {{ \"\" }}"),
+        "if tickets.find(|t| t.owner == caller) is some(t) { t.note } else { \"\" }",
+    ] {
+        passes(&into_own("", value));
+    }
+    // Some of them are someone else's.
+    for value in [
+        &format!("tickets.filter(|t| t.owner != caller).{joined}"),
+        &format!("tickets.filter(|t| t.days > 3).{joined}"),
+        &format!("tickets.filter(|t| t.owner == caller or t.days > 3).{joined}"),
+        &format!("tickets.filter(|t| {{ if t.days > 3 {{ return true }}\n t.owner == caller }}).{joined}"),
+        &format!("({mine} + tickets).{joined}"),
+        &format!(
+            "{mine}.map(|t| tickets.filter(|o| o.days == t.days).fold(\"\", |all, o| all + o.note)).fold(\"\", |all, one| all + one)"
+        ),
+        "if tickets.find(|t| t.days > 3) is some(t) { t.note } else { \"\" }",
+    ] {
+        refused(&into_own("", value), "is made from that of");
+    }
+    // In the lines of a pure, of whoever it is given.
+    let lines = |lines: &str| {
+        let pure = format!("pure notes(who: Id) -> Text {{\n  var all = \"\"\n  {lines}\n  all\n}}");
+        into_own(&pure, "notes(caller)")
+    };
+    passes(&lines("for t in tickets.filter(|t| t.owner == who) { all = all + t.note }"));
+    passes(&lines("let rows = tickets.filter(|t| t.owner == who)\n  for t in rows { all = all + t.note }"));
+    refused(&lines("for t in tickets.filter(|t| t.days > 3) { all = all + t.note }"), "is made from that of");
+    refused(
+        &lines(
+            "var rows = tickets.filter(|t| t.owner == who)\n  for n in 0..2 {\n    for t in rows { all = all + t.note }\n    rows = tickets\n  }",
+        ),
+        "is made from that of",
+    );
+    // And what is theirs is not for everyone.
+    refused(&into_open("", &format!("{mine}.sum(|t| t.note.length())")), NEEDS);
 }
 
 #[test]
@@ -283,7 +331,7 @@ pure odd(t: Ticket, n: Int) -> Int { if n == 0 { t.note.length() } else { even(t
 }";
     passes(&into_own(finds, "note_of(id, 3)"));
     refused(
-        &into_own(finds, "fold(tickets, \"\") { all, t in all + note_of(t.id, 3) }"),
+        &into_own(finds, "tickets.fold(\"\", |all, t| all + note_of(t.id, 3))"),
         "is made from that of tickets[t.id].owner",
     );
 }
@@ -654,7 +702,7 @@ fn what_a_pure_gives_is_read_once_however_many_call_it() {
     let deep = calls(30);
     soon(&into_own(&deep, "said30(own)"), None);
     soon(
-        &into_own(&deep, "fold(tickets, \"\") { all, t in said30(t) }"),
+        &into_own(&deep, "tickets.fold(\"\", |all, t| said30(t))"),
         Some("note is written as personal data of tickets[id].owner, and is made from that of t.owner"),
     );
     // Ten that each call all of them.

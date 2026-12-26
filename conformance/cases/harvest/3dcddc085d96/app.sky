@@ -40,7 +40,7 @@ export replica quoted of deposit = 1000 eur
 export flow open_slots(slots) as SlotCard limit 12 sort label
 
 // No slot gives more seats than it has: the tests check it after each line, and skelpy test --simulate after each step.
-invariant count(slots) { s in s.seats_left < 0 } == 0
+invariant slots.count(|s| s.seats_left < 0) == 0
 export flow mine(bookings) as Mine limit 1 where id == caller
 
 // The host opens a slot with a number of seats.

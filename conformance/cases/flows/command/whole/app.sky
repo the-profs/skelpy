@@ -39,7 +39,7 @@ effect move(from: Id, to: Id, amount: Money[eur]) locks accounts {
   }
 }
 
-invariant count(accounts) { account in account.held < 0 eur } == 0
+invariant accounts.count(|account| account.held < 0 eur) == 0
 
 test "an amount leaves one account and is in the other" {
   session anna
@@ -54,6 +54,6 @@ test "an amount leaves one account and is in the other" {
   move(hers, his, 1 eur) as bruno
   expect failure forbidden
   move(hers, hers, 6 eur) as anna
-  expect sum(accounts, 0 eur) { account in account.held } == 10 eur
+  expect accounts.sum(|account| account.held) == 10 eur
   expect moves.length() == 2
 }

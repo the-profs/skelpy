@@ -1,6 +1,7 @@
 //! The mistakes of syntax of a file, told together: a mistake hides what is after it in its own declaration, line of a
 //! setup, or element, and no other, and what follows one is not told as another.
 
+use skelpy_core::check::compile::compile;
 use skelpy_core::errors::Result;
 use skelpy_core::syntax::ast::Item;
 use skelpy_core::syntax::parser::parse;
@@ -90,6 +91,40 @@ fn a_mistake_that_is_read_past_is_told_with_those_that_are_not() {
     let source = "pure a(n: Int) -> Bool { n == 1 && n == 2 }\npure b( { 1 }\npure c(n: Int) -> Bool { !n }\n";
     let lines: Vec<String> = module(source).iter().map(|said| said[..1].to_string()).collect();
     assert_eq!(lines, ["1", "2", "3"]);
+}
+
+#[test]
+fn a_mistake_in_a_hole_of_a_text_is_told_as_one_outside_is() {
+    let source = "pure a() -> Text { \"{of(|xs: List<Int>| 1)}\" }";
+    assert_eq!(module(source), ["1:34 a kind takes what it holds in brackets, not in < >"]);
+}
+
+// Each name that takes the place of another is said where it is made, and nothing that is so only because of it.
+#[test]
+fn each_name_that_hides_another_is_told_and_is_read_as_what_it_is_made_for() {
+    let source = "record Card { id: Id  face: Text  worth: Int }
+shared deck: List[Card] = []
+pure c() -> Int { 1 }
+pure high(c: Card) -> Bool { c.worth > 3 }
+pure all() -> List[Card] { deck.filter(|c| c.worth > 3) }
+effect add(c: Card, now: Int, now: Int) locks deck {
+  allow anyone
+  let worth = c.worth
+  deck[c.id] <- c
+}
+";
+    let hides = |what: &str| format!("c is already a pure, and a {what} of that name would hide it");
+    let now = "now is the time of the event an effect makes, and a parameter cannot take its name";
+    assert_eq!(
+        told(parse(source, None).and_then(compile).map(|_| Vec::new())),
+        [
+            format!("4:11 {}", hides("parameter")),
+            format!("5:41 {}", hides("function's variable")),
+            format!("6:12 {}", hides("parameter")),
+            format!("6:21 {now}"),
+            format!("6:31 {now}"),
+        ]
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 
       shared owners: List[Id] = []
-      pure mine(who: Id) -> Bool { count(owners) { o in o == who } > 0 }
+      pure mine(who: Id) -> Bool { owners.count(|o| o == who) > 0 }
       effect claim() locks owners {
         allow not mine(caller)
         owners <- append(owners, caller)
@@ -8,6 +8,6 @@
       test "claim" {
         session anna
         claim() as anna
-        expect count(owners) { o in true } == 1
+        expect owners.length() == 1
       }
     

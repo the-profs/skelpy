@@ -1,7 +1,7 @@
 <skelpy setup screen home>
   import app
 
-  local left = count(app.offers) { seat in true }
+  local left = app.offers.count()
   local top = app.dear()
   local alone = offline
   presence busy = pending app.add

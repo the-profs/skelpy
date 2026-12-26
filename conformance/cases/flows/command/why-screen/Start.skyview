@@ -15,7 +15,7 @@
         <button type="button" @click="go Projects() in m.company">open</button>
       </li>
     </ul>
-    <p s-if="count(mine) { m in true } == 0">You are in no company yet.</p>
+    <p s-if="mine.count() == 0">You are in no company yet.</p>
     <form class="row" s-form>
       <label>New company <input s-model="name" /></label>
       <button type="button" @click="open_company(name)">make</button>

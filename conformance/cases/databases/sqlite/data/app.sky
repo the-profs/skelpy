@@ -107,7 +107,7 @@ test "what is written comes back the same, and a query finds it" {
   add(9, Date.of(9999, 12, 31), Date.of(1, 1, 1), photo, at, -36.hours) as operator
   expect done == 1 and refused == 0
   let rows = found(Date.of(9999, 12, 31), photo, at, -36.hours) as operator
-  expect sum(rows) { v in v.id } == 9
+  expect rows.sum(|v| v.id) == 9
   let nine = visit(9) as operator
   expect nine is some(v) and v.photo == photo and v.at == at and v.took == -36.hours and v.died is some(d) and d.year() == 1
 }

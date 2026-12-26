@@ -35,12 +35,12 @@ effect bump() {
 
 effect peek() outside tenant {
   allow anyone
-  let n = count(items) { p in true }
+  let n = items.length()
 }
 
 effect all() across tenants {
   allow anyone
-  let n = count(items) { p in true }
+  let n = items.length()
 }
 
 effect make(title: Text) {

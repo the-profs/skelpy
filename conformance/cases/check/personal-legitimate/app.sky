@@ -66,7 +66,7 @@ effect late_band(who: Id, personal band of who: Text) {
 }
 effect import_people(lines: List[Line]) locks people {
   allow caller == operator
-  people <- map(lines) { l in Person { id: l.who, salary: l.salary, band: "", friend: l.who } }
+  people <- lines.map(|l| Person { id: l.who, salary: l.salary, band: "", friend: l.who })
 }
 effect import_later(lines: List[Line]) {
   allow caller == operator
@@ -82,5 +82,5 @@ effect no() {
 }
 effect publish() locks people {
   allow caller == operator
-  total <- declassify(sum(people) { p in p.salary where p.salary > 10 })
+  total <- declassify(people.filter(|p| p.salary > 10).sum(|p| p.salary))
 }

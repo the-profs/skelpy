@@ -39,7 +39,7 @@ pub struct Draw<'u> {
 enum Apart {
     // An own value or a state of the window, on the device alone.
     Device(String),
-    // A name of the expression that reads the rows, `day` of `map(days) { day in by_day(day).length() }`.
+    // A name of the expression that reads the rows, `day` of `days.map(|day| by_day(day).length())`.
     Inside(String),
 }
 

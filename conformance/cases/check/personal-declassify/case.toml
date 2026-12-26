@@ -3,7 +3,7 @@ about = "a total that is published reads the rows and the state: no value the ca
 [[step]]
 run = ["check", "brought.sky"]
 exit = 1
-stderr = "error: declassify reads who, which the call brings, and could single one person out of the total\n --> brought.sky:9:42\n  |\n9 |   total <- declassify(sum(people) { p in if p.id == who { 0 } else { p.salary } })\n  |                                          ^^\n  = help: read the fields of the row and the state, and publish one total for everyone\n  = see: skelpy explain personal-leak\n"
+stderr = "error: declassify reads who, which the call brings, and could single one person out of the total\n --> brought.sky:9:38\n  |\n9 |   total <- declassify(people.sum(|p| if p.id == who { 0 } else { p.salary }))\n  |                                      ^^\n  = help: read the fields of the row and the state, and publish one total for everyone\n  = see: skelpy explain personal-leak\n"
 
 [[step]]
 run = ["check", "an_id.sky"]

@@ -7,7 +7,7 @@
 
 <template>
   <main class="bistro">
-    <h1>{count(tonight) { b in true }} tables booked, {sum(tonight) { b in b.seats }} seats</h1>
+    <h1>{tonight.count()} tables booked, {tonight.sum(|b| b.seats)} seats</h1>
     <form s-form @submit="book(name, seats, note)">
       <label>Your name <input s-model="name" /></label>
       <label>Seats <input s-model="seats" inputmode="numeric" /></label>

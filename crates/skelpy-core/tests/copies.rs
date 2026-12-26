@@ -53,8 +53,8 @@ fn a_record_written_from_another_has_its_other_fields_and_leaves_it_as_it_is() {
             "(Int, Int)",
             "(10, 0)",
         ),
-        ("map([made(1), made(2)]) { one in Order { ..one, total: one.total * 10 }.total }", "List[Int]", "[10, 20]"),
-        ("fold([1, 2, 3], made(0)) { all, n in Order { ..all, total: all.total + n } }.total", "Int", "6"),
+        ("[made(1), made(2)].map(|one| Order { ..one, total: one.total * 10 }.total)", "List[Int]", "[10, 20]"),
+        ("[1, 2, 3].fold(made(0), |all, n| Order { ..all, total: all.total + n }).total", "Int", "6"),
         // Of another kind taken.
         (
             "let page = Page { rows: [1, 2], next: 3, size: 4 }\n let shown = Page { ..page, rows: [\"a\"] }\n (shown.rows, shown.next.default(0), shown.size)",
@@ -63,7 +63,7 @@ fn a_record_written_from_another_has_its_other_fields_and_leaves_it_as_it_is() {
         ),
         // Of a kind that holds its own.
         (
-            "let leaf = Tree { size: 1, below: [] }\n let top = Tree { ..leaf, below: [leaf, Tree { ..leaf, size: 5 }] }\n sum(top.below) { one in one.size } + top.size",
+            "let leaf = Tree { size: 1, below: [] }\n let top = Tree { ..leaf, below: [leaf, Tree { ..leaf, size: 5 }] }\n top.below.sum(|one| one.size) + top.size",
             "Int",
             "7",
         ),

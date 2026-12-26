@@ -6,5 +6,5 @@ shared people: List[Person] = []
 shared total = 0
 effect others(who: Id) locks people {
   allow anyone
-  total <- declassify(sum(people) { p in if p.id == who { 0 } else { p.salary } })
+  total <- declassify(people.sum(|p| if p.id == who { 0 } else { p.salary }))
 }

@@ -2,4 +2,4 @@ export record Line {
   qty: Int
 }
 
-export pure total(ls: List[Line]) -> Int { sum(ls, 0) { l in l.qty } }
+export pure total(ls: List[Line]) -> Int { ls.sum(|l| l.qty) }

@@ -21,7 +21,7 @@ tenant Org members Member
 
 effect stamp() -> Int across tenants locks orgs {
   allow caller == operator
-  count(orgs) { o in true }
+  orgs.length()
 }
 
 effect sweep(id: Id) across tenants {

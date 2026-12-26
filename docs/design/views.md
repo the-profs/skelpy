@@ -104,7 +104,7 @@ A screen is a file of the same shape, whose setup says `screen`:
 
 <template>
   <main class="mx-auto max-w-xl space-y-4 p-6">
-    <h1 class="text-2xl font-bold">{count(tonight) { b in true }} tables booked</h1>
+    <h1 class="text-2xl font-bold">{tonight.count()} tables booked</h1>
     <form s-form class="grid gap-2">
       <label>Your name <input s-model="name" /></label>
       <label>Seats <input s-model="seats" inputmode="numeric" /></label>
@@ -142,7 +142,7 @@ A button whose call is refused and does nothing that a person can see is the wor
 
 The contract of a screen is computed, and printed so a person, an auditor, or an agent can read it ([roadmap](../roadmap.md) 4.3). `skelpy surface Home` lists each name the screen reads and where it lives: on the server only, in the window (`local`), on the device only (`own`), kept current (a flow), personal and whose, a copy that may be old, a text of a language; and each effect it may call, with what that effect changes. `skelpy why Home b.name` says through which view, `allow`, and flow a value reaches the screen. Under `skelpy dev` a patch carries its cause, the effect, its caller, and what changed, so the page can say why it changed.
 
-A value worked out from others and named in the setup, `derived total = sum(lines) { l in l.price }`, is read only, worked out again where it is read, on the device, or on the server for a total of a flow, and keeps the marks of what it reads, personal or a copy; it is Vue's `computed`, and the last thing a view-model held.
+A value worked out from others and named in the setup, `derived total = lines.sum(|l| l.price)`, is read only, worked out again where it is read, on the device, or on the server for a total of a flow, and keeps the marks of what it reads, personal or a copy; it is Vue's `computed`, and the last thing a view-model held.
 
 ## What a view imports
 

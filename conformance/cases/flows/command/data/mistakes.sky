@@ -32,7 +32,7 @@ pure paired() -> (Int, Text) { (1, 2) }
 pure three() -> (Int, Text) { (1, "a", 2) }
 pure shown() -> Text { "{prices} {(1, 2)}" }
 pure ordered() -> Bool { (1, 2) < (3, 4) }
-pure summed() -> Date { sum(holds) { h in h.day } }
+pure summed() -> Date { holds.sum(|h| h.day) }
 effect triple() {
   allow anyone
   let (a, b) = (1, 2, 3)

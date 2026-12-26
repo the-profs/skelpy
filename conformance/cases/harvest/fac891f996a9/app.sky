@@ -62,5 +62,5 @@ effect open_room(title: Text) {
 
 effect tally() -> Int locks logs {
   allow anyone
-  count(logs) { r in true }
+  logs.length()
 }

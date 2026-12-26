@@ -100,7 +100,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("owned-field", r" reaches (only )?the window of ", None),
     (
         "screen-total",
-        r"^a (sum|count|mean) of \S+ (is worked out|reads the fields)|, and a (sum|count|mean) of \S+ reads what the view shows$|would tell the window something of rows that are not its own$",
+        r"^a (sum|count|mean) of \S+ (is worked out|reads the fields)|^what a (sum|count|mean) reads of each row |, and a (sum|count|mean) of \S+ reads what the view shows$|would tell the window something of rows that are not its own$",
         None,
     ),
     (
@@ -145,13 +145,13 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("module-state", r"only its effects write it|is written only by its own effects", None),
     (
         "personal-leak",
-        r"a personal value needs a personal field|, and written alone it would give another person what is |is written as personal data of .*, and is made from that of |is written as a person's, and |^\S+ writes \S+ as a person's, and takes it in a message|^a message runs as the clock, and |, and which row changes would tell others something of it$|, and rows of it were written whole since \S+ was made$|^the allow of \S+ reads \S+, which reaches only |^declassify (tests|reads) | reaches only the window of .*, would tell the others something of it$|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to (a window|whoever sends to gate \S+)|a personal value is not written to a database|^when a message is due is kept in the log as it is, |, and what a caller sends is the caller's|which is personal| is a person's only as a (field|parameter) that names whose it is$| is personal, and (the order of the rows|which rows a window gets)",
+        r"a personal value needs a personal field|, and written alone it would give another person what is |is written as personal data of .*, and is made from that of |is written as a person's, and |^\S+ writes \S+ as a person's, and takes it in a message|^a message runs as the clock, and |, and which row changes would tell others something of it$|, and rows of it were written whole since \S+ was made$|^the allow of \S+ reads \S+, which reaches only |^declassify (tests|reads) |^what declassify reads of each row | reaches only the window of .*, would tell the others something of it$|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to (a window|whoever sends to gate \S+)|a personal value is not written to a database|^when a message is due is kept in the log as it is, |, and what a caller sends is the caller's|which is personal| is a person's only as a (field|parameter) that names whose it is$| is personal, and (the order of the rows|which rows a window gets)",
         None,
     ),
     ("no-allow", r" must start with allow$| must allow$", None),
     (
         "name-taken",
-        r" of that name would hide it$|, and an? .+ cannot take its name$| is already (declared|a name of this file)| is given twice as a | is a tag of .+ and of | here, and the tag of ",
+        r" of that name would hide it$|, and an? .+ cannot take its name$| is already (declared|a name of this file)| is given twice as a | is a tag of .+ and of | here, and the tag of |^a test named .+ is already on line ",
         None,
     ),
     ("two-rows", r"^effect \S+ touches ", None),
@@ -191,7 +191,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "arguments",
-        r" takes \d+ arguments?, found | needs [a-z_, ]+$|^\S+ is given twice$|^\S+ of \S+ is (not )?an action$",
+        r" takes \d+ arguments?, found |^count says which it counts, |^(length|first) (says|gives) .+, and (count|find) | needs [a-z_, ]+$|^\S+ is given twice$|^\S+ of \S+ is (not )?an action$",
         Some(r"^if expression needs else$"),
     ),
     (
@@ -207,7 +207,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("no-field", r" has no field |^\(.+\) has no \d+$|^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",
-        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|^\S+ names a value of the lines it is in, and no item starts with it$|, and takes no block$|^a tuple is of two (kinds|values) or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order| is said by its name, and what a call is given goes by its place$|^a record is written with its name$|^what a record is written from |, with no field changed$|^\.\.\S.* gives nothing, as each field of |^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a function is written with what it is given between bars$|^a condition names what it finds with is some$|^where ends the lines of a map, | after a value on its line is a currency, and |^a model or a service keeps nothing of what |^a model forgets nothing on request|^the path where a service deletes a person |^what a secret says after its address |^the address of a (model|service) is written in the program, |^asking a model again |^a service does once what is posted |is not a header of HTTP a key is sent in$",
+        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|^\S+ names a value of the lines it is in, and no item starts with it$|, and takes no block$|^a tuple is of two (kinds|values) or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order| is said by its name, and what a call is given goes by its place$|^a record is written with its name$|^what a record is written from |, with no field changed$|^\.\.\S.* gives nothing, as each field of |^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a function is written with what it is given between bars$|^a condition names what it finds with is some$| after a value on its line is a currency, and |^a model or a service keeps nothing of what |^a model forgets nothing on request|^the path where a service deletes a person |^what a secret says after its address |^the address of a (model|service) is written in the program, |^asking a model again |^a service does once what is posted |is not a header of HTTP a key is sent in$",
         Some(r"^expected (a List|[A-Z].*|\(.+\)|pure\(.+), found "),
     ),
     (
@@ -239,7 +239,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
         "wrong-kind",
-        r", found |^\S+ is written from another |^\S+ starts as .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|, which has no order to sort by$|^bytes are read by a position, | is not indexed$| is one value, and is written whole$| is a set, whose values have none of their own$|, and a control (holds a Text, |is bound to )|, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^the branches of an if are | gives no result$",
+        r", found |^\S+ is written from another |^(\S+ starts as|a fold starts from) .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|, which has no order to sort by$|^bytes are read by a position, | is not indexed$| is one value, and is written whole$| is a set, whose values have none of their own$|, and a control (holds a Text, |is bound to )|, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^the branches of an if are | gives no result$",
         None,
     ),
 ];
@@ -383,6 +383,11 @@ mod tests {
             ),
             ("the choice \"Opne\" of state is not a Status", "wrong-kind"),
             ("total starts as Int and goes on with Text", "wrong-kind"),
+            ("a fold starts from Int and goes on with Text", "wrong-kind"),
+            ("count says which it counts, and length how many there are", "arguments"),
+            ("first gives the first of all, and find the first that its function says yes of", "arguments"),
+            ("what declassify reads of each row is written in it", "personal-leak"),
+            ("what a sum reads of each row is written in it", "screen-total"),
             ("line is Item here, and it says Int", "wrong-kind"),
             ("pure(Int) -> Bool is asked for here, and this function takes 2", "wrong-kind"),
             ("n is Int, and only a function is called", "wrong-kind"),
@@ -403,7 +408,6 @@ mod tests {
             ("the kind of a function starts with pure", "syntax"),
             ("a function is written with what it is given between bars", "syntax"),
             ("a condition names what it finds with is some", "syntax"),
-            ("where ends the lines of a map, and no line starts with it", "syntax"),
             ("cut after a value on its line is a currency, and 2 cut an amount of it", "syntax"),
             ("a range ends before its last number", "syntax"),
             ("\"Host\" is not a header of HTTP a key is sent in", "syntax"),

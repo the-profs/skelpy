@@ -260,7 +260,7 @@ effect by_other_name(who: Id, full: Text) -> Text {
 
 effect import_people(lines: List[Line]) locks people {
   allow anyone
-  people <- map(lines) { l in Person { id: l.who, name: l.text } }
+  people <- lines.map(|l| Person { id: l.who, name: l.text })
 }
 
 effect written_and_dropped(who: Id, name: Text) {
@@ -560,15 +560,15 @@ effect join(salary: Int) {
 }
 effect publish() locks people {
   allow anyone
-  total <- declassify(sum(people) { p in p.salary })
+  total <- declassify(people.sum(|p| p.salary))
 }
 effect publish_most() locks people {
   allow anyone
-  other <- declassify(sum(people) { p in p.salary where p.salary < 900 })
+  other <- declassify(people.filter(|p| p.salary < 900).sum(|p| p.salary))
 }
 effect publish_count() locks people {
   allow anyone
-  other <- declassify(count(people) { p in p.salary > 0 })
+  other <- declassify(people.count(|p| p.salary > 0))
 }
 ";
 

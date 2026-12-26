@@ -19,7 +19,7 @@ record Topic {
 implement Labelled for Note { pure label(self) -> Text for help { self.body } }
 implement Labelled for Topic { pure label(self) -> Text { self.name } }
 
-pure labels[T: Labelled](all: List[T]) -> List[Text] { map(all) { one in one.label() } }
+pure labels[T: Labelled](all: List[T]) -> List[Text] { all.map(|one| one.label()) }
 
 shared notes: List[Note] = []
 shared topics: List[Topic] = []

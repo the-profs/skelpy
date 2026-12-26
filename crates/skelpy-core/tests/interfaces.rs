@@ -53,15 +53,15 @@ implement Shape for Rect {
   pure area(self) -> Float { self.w * self.h }
 }
 implement Shape for Group[T: Shape] {
-  pure area(self) -> Float { sum(self.items) { one in one.area() } }
-  pure scaled(self, by: Float) -> Self { Group { items: map(self.items) { one in one.scaled(by) } } }
+  pure area(self) -> Float { self.items.sum(|one| one.area()) }
+  pure scaled(self, by: Float) -> Self { Group { items: self.items.map(|one| one.scaled(by)) } }
 }
 implement Shape for Figure {
   pure area(self) -> Float {
     match self { Dot -> 0.0, Square(side) -> side * side, Many(all) -> total(all) }
   }
   pure scaled(self, by: Float) -> Self {
-    match self { Dot -> Dot, Square(side) -> Square(side * by), Many(all) -> Many(map(all) { one in one.scaled(by) }) }
+    match self { Dot -> Dot, Square(side) -> Square(side * by), Many(all) -> Many(all.map(|one| one.scaled(by))) }
   }
 }
 implement Named for Circle { pure label(self, unit: Text) -> Text { \"circle of {self.area()} {unit}\" } }
@@ -71,7 +71,7 @@ implement Named for Map[K: Key, V: Named] {
     if self.values().first() is some(one) { one.label(unit) } else { \"none\" }
   }
 }
-pure total[T: Shape](all: List[T]) -> Float { sum(all) { one in one.area() } }
+pure total[T: Shape](all: List[T]) -> Float { all.sum(|one| one.area()) }
 pure largest[T: Shape](all: List[T]) -> Option[T] {
   var found: Option[T] = none
   for one in all {
@@ -102,7 +102,7 @@ fn a_pure_of_an_interface_is_that_of_the_kind_it_is_given() {
         // One of an interface, or one that asks for it, given as a function.
         ("Float { applied(Circle { r: 1 }, Shape.area) + applied([Circle { r: 1 }], total) }", "6"),
         ("Float { applied([Circle { r: 1 }], |all| total(all)) }", "3"),
-        ("List[Float] { map([Dot, Square(3)]) { one in one.area() } }", "[0, 9]"),
+        ("List[Float] { [Dot, Square(3)].map(|one| one.area()) }", "[0, 9]"),
     ] {
         assert_eq!(gives(&format!("{SHAPES}pure p() -> {body}")), what, "{body}");
     }
@@ -155,7 +155,7 @@ pure dot[T: Number](a: List[T], b: List[T]) -> T {
   for at in 0..a.length() { out = out + a[at].default(0) * b[at].default(0) }
   out
 }
-pure mean_of[T: Number](all: List[T]) -> Option[T] { if all == [] { none } else { some(sum(all) { one in one }) } }
+pure mean_of[T: Number](all: List[T]) -> Option[T] { if all == [] { none } else { some(all.sum()) } }
 enum Suit { Hearts, Spades }
 ";
     for (body, what) in [
@@ -521,7 +521,7 @@ record Note {{ id: Id, owner: Id, personal body of owner: Text for help }}
 record Topic {{ id: Id, name: Text }}
 implement Labelled for Note {{ pure label(self) -> Text for help {{ self.body }} }}
 implement Labelled for Topic {{ pure label(self) -> Text {{ self.name }} }}
-pure labels[T: Labelled](all: List[T]) -> List[Text] {{ map(all) {{ one in one.label() }} }}
+pure labels[T: Labelled](all: List[T]) -> List[Text] {{ all.map(|one| one.label()) }}
 shared notes: List[Note] = []
 shared topics: List[Topic] = []
 shared shown: List[Text] = []
@@ -583,8 +583,8 @@ effect add(personal pay of caller: Int) { allow anyone
   notes[caller] <- Note { id: caller, owner: caller, level: 1, pay: pay } }
 ";
     let effect = |body: &str| {
-        let effect = "effect publish() -> Int locks notes { allow anyone\n declassify(sum(notes) { p in ";
-        mistakes(&format!("{published}{effect}{body} }}) }}")).into_iter().map(|(said, _)| said).collect::<Vec<_>>()
+        let effect = "effect publish() -> Int locks notes { allow anyone\n declassify(notes.sum(|p| ";
+        mistakes(&format!("{published}{effect}{body})) }}")).into_iter().map(|(said, _)| said).collect::<Vec<_>>()
     };
     let (method, call) = (effect("p.pay + p.weigh(p)"), effect("p.pay + weigh(p, p)"));
     assert_eq!(method, call.iter().map(|said| said.replace("weigh", "Weighed.weigh")).collect::<Vec<_>>());
@@ -597,9 +597,9 @@ fn a_kind_that_is_known_late_is_known_where_an_interface_asks_for_it() {
 record Room { nightly: Int }
 implement Priced for Room { pure price(self) -> Int { self.nightly } }
 pure cheapest(all: List[Room]) -> Option[Room] {
-  fold(all, none) { best, room in
+  all.fold(none, |best, room|
     if best is some(held) and held.price() <= room.price() { best } else { some(room) }
-  }
+  )
 }
 pure p() -> Option[Room] { cheapest([Room { nightly: 90 }, Room { nightly: 40 }]) }";
     assert_eq!(gives(priced), "some({ nightly: 40 })");
@@ -608,7 +608,7 @@ record Page[T: Shown] { rows: List[T] }
 pure left() -> Either[Int, Text] { Left(1) }
 pure p() -> Page[Int] { Page { rows: [] } }";
     assert_eq!(gives(shown), "{ rows: [] }");
-    let summed = "pure total[T: Number](all: List[T]) -> T { fold(all, 0) { sum, x in sum + x } }
+    let summed = "pure total[T: Number](all: List[T]) -> T { all.fold(0, |sum, x| sum + x) }
 pure more[T: Number](all: List[T], a: T) -> T {
   var out = 0
   for x in all { out = out + x }
@@ -619,7 +619,7 @@ pure p() -> (Int, Float, Decimal) { (total([1, 2]), total([1.5e0, 2]), more([1.5
     // A method of a value that nothing says the kind of names no pure.
     let unknown = "interface Priced { pure price(self) -> Int }
 implement Priced for Int { pure price(self) -> Int { self } }
-pure p() -> Int { count([]) { one in one.price() > 1 } }";
+pure p() -> Int { [].count(|one| one.price() > 1) }";
     assert_eq!(
         mistakes(unknown),
         [(

@@ -4,6 +4,6 @@
 
 <template>
   <main>
-    <p>{sum(rows) { r in if r.mark is some(mark) { mark } else { 0 } where r.days > 0 }}</p>
+    <p>{rows.filter(|r| r.days > 0).sum(|r| if r.mark is some(mark) { mark } else { 0 })}</p>
   </main>
 </template>

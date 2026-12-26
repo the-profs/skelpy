@@ -23,7 +23,7 @@ effect two(shop: secret, id: Int) -> Int {
 effect note(shop: secret, id: Int) {
   allow anyone
   let found = shop.query[Product]("select id, name, price_cents as price, note from products where id = $1", id)
-  after 0.ms record_seen(count(found) { p in p.id > 0 })
+  after 0.ms record_seen(found.count(|p| p.id > 0))
 }
 effect record_seen(n: Int) {
   allow caller == clock

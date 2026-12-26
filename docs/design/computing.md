@@ -6,7 +6,7 @@ A pure was one expression, and its loops were `map`, `fold`, and `sum`, each ove
 
 ## Lines
 
-- **The last line is the value,** in each pair of braces that gives one: a pure, a function, a branch, a case, the block of a `map` or a `fold`. So a pure of one expression is a pure of one line, and nothing written before is written otherwise.
+- **The last line is the value,** in each pair of braces that gives one: a pure, a function, a branch, a case. So a pure of one expression is a pure of one line, and nothing written before is written otherwise.
 - **A `var` is a name for a value, and not a place.** Two names never hold one thing that changes: `var b = a` and then `b = b + [1]` leaves `a` as it was. There are no references, so nothing that a pure is given changes under whoever gave it.
 - **It costs what a place would.** The machine knows of each name where it is read last, and moves the value out of it there; a list, a map, or a text that nothing else holds is then changed where it is. A list built an item at a time, or a text a piece at a time, costs what is added, and not the square of it.
 - **A `var` is changed by lines, and not inside a value.** `f(if a { n = 1  2 } else { 3 })` would hide a change in an argument, where its order would have to be known to read it. A block that gives a value may have a `var` of its own.

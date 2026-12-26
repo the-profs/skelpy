@@ -31,7 +31,7 @@ effect add(personal spent of caller: Int) {
 }
 effect publish() locks customers {
   allow anyone
-  total <- declassify(sum(customers, 0) { c in c.spent }, 10)
+  total <- declassify(customers.sum(|c| c.spent), 10)
 }
 ";
 
@@ -50,7 +50,7 @@ fn a_declassify_that_moved_a_line_is_no_change_of_the_bounds() {
 #[test]
 fn a_declassify_that_counts_another_number_is_said_by_the_diff() {
     let before = folder("ten", TOTALS);
-    let after = folder("twenty", &TOTALS.replace("}, 10)", "}, 20)"));
+    let after = folder("twenty", &TOTALS.replace("c.spent), 10)", "c.spent), 20)"));
     let (ok, said) = skelpy(&after, &["map", "app.sky", "--diff", before.join("app.sky").to_str().unwrap()]);
     assert!(ok, "{said}");
     assert!(said.contains("20 rows"), "{said}");
@@ -59,7 +59,7 @@ fn a_declassify_that_counts_another_number_is_said_by_the_diff() {
 // What a pure publishes is said of the effect that calls it, however far down: it is the effect that lets it out.
 #[test]
 fn a_declassify_of_a_pure_is_said_of_the_effect_that_calls_it() {
-    let total = "declassify(sum(customers, 0) { c in c.spent }, 10)";
+    let total = "declassify(customers.sum(|c| c.spent), 10)";
     let pures = format!("pure all_spent() -> Int {{ {total} }}\npure twice() -> Int {{ all_spent() * 2 }}\n");
     let by_a_pure = folder("pure", &(pures.clone() + &TOTALS.replace(total, "twice()")));
     let (ok, said) = skelpy(&by_a_pure, &["map", "app.sky"]);
@@ -68,7 +68,8 @@ fn a_declassify_of_a_pure_is_said_of_the_effect_that_calls_it() {
         said.contains("  bounds: the declassify in all_spent counts 10 rows at least\n  declassifies a value\n"),
         "{said}"
     );
-    let fewer = folder("pure-fewer", &(pures.replace("}, 10)", "}, 5)") + &TOTALS.replace(total, "twice()")));
+    let fewer =
+        folder("pure-fewer", &(pures.replace("c.spent), 10)", "c.spent), 5)") + &TOTALS.replace(total, "twice()")));
     let (ok, said) = skelpy(&fewer, &["map", "app.sky", "--diff", by_a_pure.join("app.sky").to_str().unwrap()]);
     assert!(ok, "{said}");
     assert!(said.contains("the declassify in all_spent counts 5 rows at least"), "{said}");
@@ -135,7 +136,7 @@ interface Counted { pure times(self) -> Int }
 implement Counted for Int { pure times(self) -> Int { self } }
 implement Counted for Text { pure times(self) -> Int { self.length() } }
 shared notes: List[Note] = []
-pure paid[T: Counted](by: T) -> Int for support { by.times() * declassify(sum(notes) { one in one.pay }, 10) }
+pure paid[T: Counted](by: T) -> Int for support { by.times() * declassify(notes.sum(|one| one.pay), 10) }
 effect add(personal pay of caller: Int) for support {
   allow anyone
   notes[caller] <- Note { id: caller, owner: caller, pay: pay }

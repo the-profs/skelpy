@@ -4,6 +4,6 @@
 
 <template>
   <main>
-    <p>{count(recent) { o in o.owner == caller }} are mine</p>
+    <p>{recent.count(|o| o.owner == caller)} are mine</p>
   </main>
 </template>

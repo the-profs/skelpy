@@ -12,7 +12,7 @@ effect add(turn: Int, name: Text) {
 shared out = 0
 effect pick() locks line {
   allow anyone
-  if first(line) { w in true } by id is some(x) {
+  if line.min_by(|one| one.id) is some(x) {
     out <- x.turn
   }
 }

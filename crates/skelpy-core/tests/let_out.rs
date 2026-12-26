@@ -153,7 +153,7 @@ fn a_name_of_a_line_of_a_value_is_sent_for_what_it_was_made_from() {
         z = z + \"x\"
       }
       helper.ask(z) for support",
-        "let z = fold([p.likes], \"\") { all, one in all + one }  helper.ask(z) for support",
+        "let z = [p.likes].fold(\"\", |all, one| all + one)  helper.ask(z) for support",
     ] {
         let program = asks(&format!("if p.days > 0 {{ {lines} }} else {{ \"\" }}"));
         refused(&program, "helper.ask(...) sends Person.likes, which is kept for ads, for support");
@@ -169,6 +169,31 @@ fn a_name_of_a_line_of_a_value_is_sent_for_what_it_was_made_from() {
                 .replace("= p.likes", "= p.note"),
         );
     }
+}
+
+#[test]
+fn a_row_that_is_chosen_among_many_is_sent_for_the_field_that_is_read() {
+    let locks = |value: &str| asks(value).replace("for support, ads {", "for support, ads locks people {");
+    let ask = |of: &str, field: &str| {
+        locks(&format!("if {of} is some(q) {{ helper.ask(q.{field}) for support }} else {{ \"\" }}"))
+    };
+    for of in [
+        "people.find(|q| q.days > 3)",
+        "people.filter(|q| q.days > 3).first()",
+        "people.min_by(|q| q.days)",
+        "some(if p.days > 3 { p } else { people.max_by(|q| q.days).default(p) })",
+    ] {
+        passes(&ask(of, "note"));
+        refused(&ask(of, "likes"), "helper.ask(...) sends Person.likes, which is kept for ads, for support");
+        // What chose it is told with it.
+        let by_likes = ask(&of.replace("q.days", "q.likes.length()"), "note");
+        refused(&by_likes, "helper.ask(...) sends Person.likes, which is kept for ads, for support");
+    }
+    let made = |field: &str| {
+        locks(&format!("helper.ask(people.map(|q| q.{field}).fold(\"\", |all, one| all + one)) for support"))
+    };
+    passes(&made("note"));
+    refused(&made("likes"), "helper.ask(...) sends Person.likes, which is kept for ads, for support");
 }
 
 const PEOPLE: &str = "record Person {
@@ -222,33 +247,33 @@ effect publish({given}) locks people locks bosses {{
 
 #[test]
 fn a_pure_publishes_what_an_effect_may() {
-    for program in publishes("", "sum(people) { p in p.pay }", "") {
+    for program in publishes("", "people.sum(|p| p.pay)", "") {
         passes(&program);
         let least = "a declassify counts 3 rows at least, as fewer can be read back to one of them";
         let few = |program: &str| {
-            program.replace("p.pay })", "p.pay }, 2)").replace("declassify(total)", "declassify(total, 2)")
+            program.replace("p.pay))", "p.pay), 2)").replace("declassify(total)", "declassify(total, 2)")
         };
         refused(&few(&program), least);
         passes(&few(&program).replace(", 2)", ", 10)"));
         refused(
-            &program.replace("sum(people) { p in p.pay }", "sum(people) { p in 1 }"),
+            &program.replace("people.sum(|p| p.pay)", "people.sum(|p| 1)"),
             "declassify needs a personal aggregate",
         );
         refused(
-            &program.replace("sum(people)", "sum(people.filter(|p| p.city == \"Rome\"))"),
+            &program.replace("people.sum(", "(people + people).sum("),
             "declassify adds up a collection that the effect locks",
         );
     }
     // What a pure is given is what the call brings: which rows, and which one to weigh.
     for total in
-        ["sum(people) { p in p.pay where p.pay > n }", "sum(people) { p in if p.id == who { p.pay } else { 1000 } }"]
+        ["people.filter(|p| p.pay > n).sum(|p| p.pay)", "people.sum(|p| if p.id == who { p.pay } else { 1000 })"]
     {
         for program in publishes("who, n", total, "") {
             refused(&program, "which the call brings, and could single one person out of the total");
         }
     }
     let rows = format!(
-        "{PEOPLE}pure all(rows: List[Person]) -> Int {{ declassify(sum(rows) {{ p in p.pay }}) }}
+        "{PEOPLE}pure all(rows: List[Person]) -> Int {{ declassify(rows.sum(|p| p.pay)) }}
 effect publish() locks people {{
   allow anyone
   told <- all(people)
@@ -259,13 +284,13 @@ effect publish() locks people {{
 
 #[test]
 fn only_an_effect_publishes() {
-    let [_, by_a_pure, _] = publishes("", "sum(people) { p in p.pay }", "pure twice() -> Int { all() * 2 }");
+    let [_, by_a_pure, _] = publishes("", "people.sum(|p| p.pay)", "pure twice() -> Int { all() * 2 }");
     let view = "\nview Of(Boss) {\n  allow anyone\n  id\n  rate\n}\n";
     for (item, told) in [
         ("flow high(bosses) as Of where rate > twice()", "twice publishes a total with declassify"),
         ("invariant all() < 100", "all publishes a total with declassify"),
         ("shared first: Int = all()", "all publishes a total with declassify"),
-        ("invariant declassify(sum(people) { p in p.pay }) < 100", "declassify"),
+        ("invariant declassify(people.sum(|p| p.pay)) < 100", "declassify"),
     ] {
         refused(&format!("{by_a_pure}{view}{item}"), told);
         refused(&format!("{by_a_pure}{view}{item}"), "is only available inside an effect");
@@ -274,7 +299,7 @@ fn only_an_effect_publishes() {
 
 #[test]
 fn a_total_singles_out_no_one_by_what_names_them() {
-    let pay = |test: &str| format!("sum(people) {{ p in if {test} {{ p.pay }} else {{ 1000 }} }}");
+    let pay = |test: &str| format!("people.sum(|p| if {test} {{ p.pay }} else {{ 1000 }})");
     let singles = |total: &str, rest: &str, tested: &str| {
         for program in publishes("", total, rest) {
             refused(&program, &format!("declassify tests {tested}, "));
@@ -291,8 +316,11 @@ fn a_total_singles_out_no_one_by_what_names_them() {
     singles(&pay("bosses[p.id] is some(b)"), "", "p.id");
     singles(&pay("rates[p.id] is some"), "", "p.id");
     singles(&pay("match bosses[p.id] { some(b) -> true, none -> false }"), "", "p.id");
-    singles("sum(people) { p in p.pay where bosses[p.id] is some }", "", "p.id");
-    singles("sum(people) { p in if boss is some(b) { p.pay * [p.id: 1][b].default(0) } else { 0 } }", "", "b");
+    singles("people.filter(|p| bosses[p.id] is some).sum(|p| p.pay)", "", "p.id");
+    // One a function of a map finds is asked for by the name the next gives it.
+    singles("people.map(|p| (p.pay, bosses[p.id])).filter(|(_, b)| b is some).sum(|(pay, _)| pay)", "", "p.id");
+    singles("people.filter(|p| p.pay > 3).map(|p| bosses[p.id]).count(|b| b is some)", "", "p.id");
+    singles("people.sum(|p| if boss is some(b) { p.pay * [p.id: 1][b].default(0) } else { 0 })", "", "b");
     // In a pure it calls too, and in one that gives the row it finds.
     singles(&pay("leads(p)"), "pure leads(p: Person) -> Bool { bosses[p.id] is some }", "p.id");
     singles(&pay("found(p.id) is some"), "pure found(id: Id) -> Option[Boss] { bosses[id] }", "id");
@@ -317,8 +345,8 @@ fn a_total_singles_out_no_one_by_what_names_them() {
         &pay("(p.home == Home { street: \"Main\" })"),
         &pay("bosses[p.id] is some(b) and b.rate > 3"),
         &pay("match bosses[p.id] { some(b) -> b.rate > 3, none -> false }"),
-        "sum(people) { p in p.pay * rates[p.id].default(1) }",
-        "sum(people) { p in p.pay * rates[p.id].default(0) where rates[p.id] is some }",
+        "people.sum(|p| p.pay * rates[p.id].default(1))",
+        "people.filter(|p| rates[p.id] is some).sum(|p| p.pay * rates[p.id].default(0))",
     ] {
         for program in publishes("", total, "") {
             passes(&program);
@@ -345,7 +373,7 @@ view Row(Ticket) {
 export flow rows(tickets) as Row
 export pure length_of(id: Id) -> Int { if tickets[id] is some(t) { t.note.length() } else { 0 } }
 export pure days_of(id: Id) -> Int { if tickets[id] is some(t) { t.days } else { 0 } }
-export pure own_length(who: Id) -> Int { sum(tickets) { t in t.note.length() where t.owner == who } }
+export pure own_length(who: Id) -> Int { tickets.filter(|t| t.owner == who).sum(|t| t.note.length()) }
 effect clear() locks tickets {
   allow caller == operator
   tickets <- []
@@ -373,10 +401,10 @@ effect clear() locks tickets {
             Err(Failure::Said(why)) => panic!("{why}"),
         }
     };
-    let found = shown("length_of", "sum(rows) { r in length_of(r.id) }").expect("let through");
+    let found = shown("length_of", "rows.sum(|r| length_of(r.id))").expect("let through");
     assert!(found.contains("what length_of reads is personal, and a sum of rows would tell the window"), "{found}");
     // What is no person's, and the caller's own.
-    assert_eq!(shown("days_of, own_length", "sum(rows) { r in days_of(r.id) + own_length(caller) }"), None);
+    assert_eq!(shown("days_of, own_length", "rows.sum(|r| days_of(r.id) + own_length(caller))"), None);
 }
 
 #[test]

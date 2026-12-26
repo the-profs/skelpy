@@ -12,6 +12,7 @@ pub mod decided;
 mod declassify;
 pub mod domain;
 pub mod draws;
+pub mod each;
 pub mod effects;
 mod endless;
 pub mod expand;

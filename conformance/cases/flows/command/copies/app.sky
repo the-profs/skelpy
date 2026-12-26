@@ -10,8 +10,8 @@ shared orders: List[Order] = []
 
 pure blank(id: Id) -> Order { Order { id: id, owner: id, total: 0, note: none } }
 pure dearer(order: Order) -> Order { Order { ..order, total: order.total + 1 } }
-pure noted(rows: List[Order]) -> List[Order] { map(rows) { order in Order { ..order, note: "seen" } } }
-pure turned(page: Page[Int]) -> Page[Text] { Page { ..page, rows: map(page.rows) { n in "{n}" } } }
+pure noted(rows: List[Order]) -> List[Order] { rows.map(|order| Order { ..order, note: "seen" }) }
+pure turned(page: Page[Int]) -> Page[Text] { Page { ..page, rows: page.rows.map(|n| "{n}") } }
 pure twice(pair: (Order, Int)) -> Order { Order { ..pair.0, total: pair.1 } }
 
 effect add(total: Int) -> Id {

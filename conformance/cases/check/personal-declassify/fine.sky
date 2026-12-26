@@ -7,5 +7,5 @@ shared total = 0
 shared least = 100
 effect all() locks people {
   allow anyone
-  total <- declassify(sum(people) { p in p.salary where p.salary > least }, 10)
+  total <- declassify(people.filter(|p| p.salary > least).sum(|p| p.salary), 10)
 }

@@ -51,7 +51,7 @@ pure listed(tree: Tree) -> List[Int] {
 }
 
 test "a tag holds others of its enum" {
-  expect listed(fold([5, 2, 8, 2, 9], Leaf) { tree, n in with(tree, n) }) == [2, 5, 8, 9]
+  expect listed([5, 2, 8, 2, 9].fold(Leaf, |tree, n| with(tree, n))) == [2, 5, 8, 9]
 }
 
 effect draw(shape: Shape) -> Int {
@@ -97,18 +97,18 @@ effect leave() {
 test "an order keeps how it was paid" {
   session anna
   place(8 eur, Voucher("spring", 10 eur)) as anna
-  expect map(orders) { o in change(o).default(0 eur) } == [2 eur]
-  expect count(orders) { o in o.paid is Voucher } == 1
-  expect count(orders) { o in o.paid is Voucher(code, _) and code == "autumn" } == 0
+  expect orders.map(|o| change(o).default(0 eur)) == [2 eur]
+  expect orders.count(|o| o.paid is Voucher) == 1
+  expect orders.count(|o| o.paid is Voucher(code, _) and code == "autumn") == 0
 }
 
 test "what a tag holds of a person's is gone with them" {
   session anna
   pay(8 eur, "4242") as anna
-  expect count(orders) { o in match o.paid { ByCard(card) -> card.number == "4242", _ -> false } } == 1
+  expect orders.count(|o| match o.paid { ByCard(card) -> card.number == "4242", _ -> false }) == 1
   leave() as anna
-  expect count(orders) { o in match o.paid { ByCard(card) -> card.number == "4242", _ -> false } } == 0
-  expect count(orders) { o in o.paid is ByCard } == 1
+  expect orders.count(|o| match o.paid { ByCard(card) -> card.number == "4242", _ -> false }) == 0
+  expect orders.count(|o| o.paid is ByCard) == 1
 }
 
 effect send(crm: secret, shape: Shape) -> Shape {

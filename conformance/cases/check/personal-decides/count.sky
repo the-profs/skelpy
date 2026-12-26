@@ -7,6 +7,6 @@ export shared over = false
 shared n = 0
 effect how_many(g: Int) locks people {
   allow anyone
-  let rich = map(people) { p in p.id where p.salary > g }
+  let rich = people.filter(|p| p.salary > g).map(|p| p.id)
   for one in rich limit 100 { n <- n + 1 }
 }

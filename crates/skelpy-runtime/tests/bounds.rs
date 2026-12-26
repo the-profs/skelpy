@@ -269,11 +269,11 @@ effect add(personal spent of caller: Int) {
 }
 effect publish_ten() locks customers {
   allow anyone
-  total <- declassify(sum(customers, 0) { c in c.spent }, 10)
+  total <- declassify(customers.sum(|c| c.spent), 10)
 }
 effect publish() locks customers {
   allow anyone
-  total <- declassify(sum(customers, 0) { c in c.spent })
+  total <- declassify(customers.sum(|c| c.spent))
 }
 ";
 
@@ -425,7 +425,7 @@ fn a_bound_past_its_line_does_not_compile_and_its_kind_is_bound() {
             "secret crm waits for its service from 1.ms to 1.min, as a call that waits holds its caller's window",
         ),
         (
-            TOTALS.replace("c.spent }, 10)", "c.spent }, 2)"),
+            TOTALS.replace("c.spent), 10)", "c.spent), 2)"),
             "a declassify counts 3 rows at least, as fewer can be read back to one of them",
         ),
         (effect(" commits 64.kib waits 2.s commits 128.kib"), "an effect says once how much it commits"),
@@ -444,7 +444,7 @@ fn a_bound_past_its_line_does_not_compile_and_its_kind_is_bound() {
         effect(" commits 1.mib waits 1.ms"),
         format!("{model} waits 5.min\n"),
         format!("{service} waits 60.s\n"),
-        TOTALS.replace("c.spent }, 10)", "c.spent }, 3)"),
+        TOTALS.replace("c.spent), 10)", "c.spent), 3)"),
     ] {
         compiled(&source);
     }
@@ -531,7 +531,7 @@ fn a_release_that_differs_from_the_last_by_two_rows_changed_and_one_come_differs
 #[test]
 fn a_release_of_a_call_that_did_not_commit_does_not_hold_back_the_next() {
     let program = format!(
-        "{TOTALS}effect publish_and_refuse() locks customers {{\n  allow anyone\n  total <- declassify(sum(customers, 0) {{ c in c.spent }})\n  reject \"not now\"\n}}\n"
+        "{TOTALS}effect publish_and_refuse() locks customers {{\n  allow anyone\n  total <- declassify(customers.sum(|c| c.spent))\n  reject \"not now\"\n}}\n"
     );
     let mut world = world_of(compiled(&program));
     world.session("anna", None);
@@ -588,10 +588,8 @@ fn every_bound_past_its_line_is_said_at_its_number_with_the_edit_that_mends_it()
     );
     let flow = "record Item {\n  id: Id\n}\nview Card(Item) {\n  allow anyone\n  id\n}\nshared items: List[Item] = []\nexport flow all(items) as Card limit 1001\n";
     assert_eq!(edits(&refused(flow)), vec![(9, 38, "1001".into(), "1000".into())]);
-    let two = TOTALS.replace(
-        "c.spent }, 10)\n",
-        "c.spent }, 2)\n  total <- declassify(sum(customers, 0) { c in c.spent }, 2000000)\n",
-    );
+    let two =
+        TOTALS.replace("c.spent), 10)\n", "c.spent), 2)\n  total <- declassify(customers.sum(|c| c.spent), 2000000)\n");
     let err = refused(&two);
     assert_eq!(err.all.len(), 2, "{err:?}");
     assert_eq!(kind_of(&err.all[1].reason), Some("bound"), "{}", err.all[1].reason);
@@ -690,7 +688,7 @@ view Card(Item) {{
 }}
 shared items: List[Item] = []
 export flow worked(items) as Card where work(n) >= 0 sort n
-export flow again(items) as Card where work(n) >= 0 and tags.any(|tag| tag > 2) and count(tags) {{ tag in tag > 1 }} == 2 sort n
+export flow again(items) as Card where work(n) >= 0 and tags.any(|tag| tag > 2) and tags.count(|tag| tag > 1) == 2 sort n
 effect add(n: Int) steps 1_000 {{
   allow anyone
   let id = Id.new()
@@ -743,7 +741,7 @@ pure tree(id: Id, deep: Int) -> Option[Node] {
 }
 pure square(n: Int) -> List[List[Int]] {
   let row = 0..n
-  map(row) { i in row }
+  row.map(|i| row)
 }
 effect keep_tree(deep: Int) {
   allow anyone

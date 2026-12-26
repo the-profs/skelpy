@@ -4,6 +4,7 @@
 //! goes to says, `personal name of who`, and is never the key of one. What a value is made from is followed through
 //! each `let`, `var`, field, pure, function, and effect a call runs, and not by its name.
 
+use super::each::{self, Asked, Each, written};
 use super::expr::waits_on;
 use super::personal::personal_of;
 use super::program::Program;
@@ -13,7 +14,7 @@ use super::types::TyKind;
 use super::walk::children;
 use super::whose::shown;
 use crate::errors::{Result, Span, fail_help};
-use crate::syntax::ast::{self, Expr, ExprKind, Path, Step, Stmt, StmtKind};
+use crate::syntax::ast::{self, Expr, ExprKind, Lambda, Path, Step, Stmt, StmtKind};
 use crate::syntax::show::{show_expr, show_type};
 use crate::value::tree::Tree;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -69,14 +70,14 @@ const PARTS_MANY: usize = 1024;
 
 type Origins = BTreeSet<Origin>;
 
-// A value: what it came from, but for what sits in a person's field of a record it holds, which is apart; whether it is
-// what it came from itself, whose fields are then parts of it; and whether it is a function that files what it is given,
-// in such a field of a record it makes.
+// A value: what it is itself, or one of, whose fields are then parts of it; what else it came from, as what decided which
+// it is; apart, what sits in a person's field of a record it holds; and whether it is a function that files what it is
+// given, in such a field of a record it makes.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Made {
+    itself: Origins,
     plain: Origins,
     filed: Origins,
-    itself: bool,
     files: bool,
 }
 
@@ -85,11 +86,10 @@ impl Adds for Made {
         Made::default()
     }
 
-    // It came from all that both did, and is one of them.
+    // It is one of them.
     fn add(&mut self, other: &Made) -> bool {
         let before = self.clone();
-        let first = self.plain.is_empty() && self.filed.is_empty();
-        self.itself = other.itself && (first || self.itself);
+        self.itself.extend(other.itself.iter().cloned());
         self.plain.extend(other.plain.iter().cloned());
         self.filed.extend(other.filed.iter().cloned());
         self.files |= other.files;
@@ -99,46 +99,52 @@ impl Adds for Made {
 
 impl Made {
     fn origin(origin: Origin) -> Made {
-        Made { plain: BTreeSet::from([origin]), itself: true, ..Made::default() }
+        Made { itself: BTreeSet::from([origin]), ..Made::default() }
     }
 
     // A value made from others: it came from all they came from.
     fn of(all: impl IntoIterator<Item = Made>) -> Made {
-        let mut out = Made::default();
-        for one in all {
-            out.plain.extend(one.plain);
-            out.filed.extend(one.filed);
-            out.files |= one.files;
-        }
-        out
+        all.into_iter().fold(Made::default(), Made::decided)
+    }
+
+    // The same value, which another decided: which of several it is, or how many it holds.
+    fn decided(mut self, by: Made) -> Made {
+        self.plain.extend(by.itself);
+        self.plain.extend(by.plain);
+        self.filed.extend(by.filed);
+        self.files |= by.files;
+        self
+    }
+
+    // What it came from, and holds as no person's.
+    fn open(&self) -> Origins {
+        self.itself.union(&self.plain).cloned().collect()
     }
 
     // All it came from, wherever it holds it.
     fn from(&self) -> Origins {
-        self.plain.union(&self.filed).cloned().collect()
+        self.open().union(&self.filed).cloned().collect()
     }
 
-    // What it came from, held as no person's.
-    fn bare(&self) -> Made {
-        Made { plain: self.from(), filed: Origins::new(), ..self.clone() }
+    // The same, and none of it as a person's.
+    fn bare(mut self) -> Made {
+        self.plain.append(&mut self.filed);
+        self
     }
 
     // The same, given to a function that files what it is given.
     fn given_to_files(self) -> Made {
-        Made { filed: self.from(), itself: false, ..self }
+        Made { itself: Origins::new(), plain: self.open(), filed: self.from(), files: self.files }
     }
 
     fn part(&self, step: &str) -> Made {
-        if self.itself {
-            return Made { plain: self.plain.iter().map(|one| one.part(step)).collect(), ..self.clone() };
-        }
-        self.clone()
+        Made { itself: self.itself.iter().map(|one| one.part(step)).collect(), ..self.clone() }
     }
 
     // The same, from parts no further in than `long`, which is made less until they are few.
     fn of_few(self, long: &mut usize) -> Made {
         let mut out = self.of_parts(*long);
-        while out.plain.len() + out.filed.len() > PARTS_MANY && *long > 0 {
+        while out.itself.len() + out.plain.len() + out.filed.len() > PARTS_MANY && *long > 0 {
             *long -= 1;
             out = self.of_parts(*long);
         }
@@ -147,9 +153,10 @@ impl Made {
 
     // What was made from a part was made from the larger one that holds it, and is not that one itself.
     fn of_parts(&self, long: usize) -> Made {
-        let (plain, filed) = (parts(&self.plain, long), parts(&self.filed, long));
-        let itself = self.itself && plain == self.plain && filed == self.filed;
-        Made { plain, filed, itself, files: self.files }
+        let (itself, larger): (Origins, Origins) = self.itself.iter().cloned().partition(|one| one.path.len() <= long);
+        let mut plain = parts(&self.plain, long);
+        plain.extend(parts(&larger, long));
+        Made { itself, plain, filed: parts(&self.filed, long), files: self.files }
     }
 
     // What an origin of a body is where the body was given this value.
@@ -399,19 +406,19 @@ impl<'a> Sent<'a> {
                 self.call(name, args, &stmt.span, names, does);
             }
             StmtKind::Write { path, expr, .. } => {
-                let mut made = self.made(expr, names);
+                let made = self.made(expr, names);
                 if self.of_a_person(path) {
                     // The Id a row is found by, or that says whose it is, names the person, and the log keeps it.
+                    let mut open = made.open();
                     for step in &path.steps {
                         if let Step::Index(i) = step {
                             let who = self.made(i, names).from();
-                            made.plain.retain(|one| !who.contains(one));
+                            open.retain(|one| !who.contains(one));
                         }
                     }
-                    does.files.extend(made.from());
-                } else {
-                    does.files.extend(made.filed);
+                    does.files.extend(open);
                 }
+                does.files.extend(made.filed);
             }
             StmtKind::Result(expr) => {
                 let made = self.made(expr, names);
@@ -452,13 +459,13 @@ impl<'a> Sent<'a> {
         let Some(callee) = self.prog.effect(name) else { return };
         for (param, arg) in callee.params.iter().filter(|param| !param.secret).zip(args) {
             let made = self.made(arg, names);
-            does.files.extend(made.filed);
+            does.files.extend(made.filed.iter().cloned());
             if param.personal.is_some() {
-                does.files.extend(made.plain);
+                does.files.extend(made.open());
             } else {
                 // What is in a person's field of a record a message carries is sealed there.
                 let at = Some(arg.span.clone());
-                does.keep(&made.plain, Kept::Message(name.to_string(), param.name.clone()), at);
+                does.keep(&made.open(), Kept::Message(name.to_string(), param.name.clone()), at);
             }
         }
     }
@@ -573,8 +580,8 @@ impl<'a> Sent<'a> {
                         // The Id that says whose the field is names the person, and the log keeps it.
                         let who = fields.iter().position(|one| one.name == *subject);
                         let who = who.map(|at| values[at].from()).unwrap_or_default();
-                        let (kept, filed) = made.from().into_iter().partition(|one| who.contains(one));
-                        (made.plain, made.filed) = (kept, filed);
+                        let (plain, filed) = made.from().into_iter().partition(|one| who.contains(one));
+                        made = Made { itself: Origins::new(), plain, filed, files: made.files };
                     }
                     all.push(made);
                 }
@@ -582,35 +589,12 @@ impl<'a> Sent<'a> {
             }
             ExprKind::If { cond, then, els } => {
                 let (cond, inner) = self.asked(cond, names);
-                Made::of([cond, self.made(then, &inner), self.made(els, names)])
+                let mut one = self.made(then, &inner);
+                one.add(&self.made(els, names));
+                one.decided(cond)
             }
             ExprKind::Is { .. } => self.asked(e, names).0,
             ExprKind::Binop { op, .. } if op == "and" => self.asked(e, names).0,
-            ExprKind::Map { list, item, init, body, where_, .. } => {
-                let of = self.made(list, names);
-                let mut inner = names.clone();
-                inner.put(item.clone(), of.part(ITEM));
-                let mut all = vec![self.made(body, &inner)];
-                // A map holds what its body makes of each item, and an aggregate what its rows were.
-                all.extend(where_.as_deref().map(|where_| self.made(where_, &inner)));
-                all.extend(init.as_deref().map(|init| self.made(init, names)));
-                Made::of(all)
-            }
-            ExprKind::Fold { list, init, acc, item, body, .. } => {
-                let (of, mut carried) = (self.made(list, names), self.made(init, names));
-                let mut inner = names.clone();
-                inner.put(item.clone(), of.part(ITEM));
-                if let Some(known) = self.carried.get(&acc.as_ptr().addr()) {
-                    carried.add(known);
-                }
-                inner.put(acc.clone(), carried.clone());
-                while carried.add(&self.made(body, &inner)) {
-                    inner.put(acc.clone(), carried.clone());
-                }
-                self.carried.insert(acc.as_ptr().addr(), carried.clone());
-                // How many items there are is in what it carries.
-                Made::of([of, carried])
-            }
             ExprKind::Call { name, args, .. } | ExprKind::Preview { name, args } if self.prog.pures.contains(name) => {
                 let Some(pure) = self.prog.pure(name) else { return Made::default() };
                 let given: Vec<Made> = args.iter().map(|arg| self.made(arg, names)).collect();
@@ -635,9 +619,8 @@ impl<'a> Sent<'a> {
                 let mut made = self.gives(&it.body, &inner);
                 let is_given = |one: &Origin| (0..it.params.len()).any(|at| one.root == given(at).root);
                 made.files |= made.filed.iter().any(is_given);
-                made.plain.retain(|one| !is_given(one));
-                made.filed.retain(|one| !is_given(one));
-                Made { itself: false, ..made }
+                let kept = |from: Origins| from.into_iter().filter(|one| !is_given(one)).collect();
+                Made { itself: Origins::new(), plain: kept(made.open()), filed: kept(made.filed), files: made.files }
             }
             ExprKind::Block(lines) => {
                 let picked: HashSet<u32> = picks(lines).into_iter().map(|e| e.id).collect();
@@ -659,7 +642,45 @@ impl<'a> Sent<'a> {
                 }
                 if made.len() == 1 { made.remove(0) } else { Made::of(made) }
             }
-            _ => Made::of(children(e).into_iter().map(|child| self.made(child, names)).collect::<Vec<_>>()),
+            _ => {
+                if let Some(asked) = each::asked(e)
+                    && let Some(it) = asked.by.and_then(written)
+                {
+                    return self.of_each(&asked, it, names);
+                }
+                Made::of(children(e).into_iter().map(|child| self.made(child, names)).collect::<Vec<_>>())
+            }
+        }
+    }
+
+    // What a method makes of the values of a list with the function written in it.
+    fn of_each(&mut self, asked: &Asked, it: &Lambda, names: &Names) -> Made {
+        let of = self.made(asked.list, names);
+        let mut inner = names.clone();
+        if let (Each::Fold, Some(start), [acc, item]) = (asked.what, asked.start, it.params.as_slice()) {
+            let mut carried = self.made(start, names);
+            inner.put(item.name.clone(), of.part(ITEM));
+            let place = acc.name.as_ptr().addr();
+            if let Some(known) = self.carried.get(&place) {
+                carried.add(known);
+            }
+            inner.put(acc.name.clone(), carried.clone());
+            while carried.add(&self.gives(&it.body, &inner)) {
+                inner.put(acc.name.clone(), carried.clone());
+            }
+            self.carried.insert(place, carried.clone());
+            // How many values there are is in what it carries.
+            return Made::of([of, carried]);
+        }
+        for param in &it.params {
+            inner.put(param.name.clone(), of.part(ITEM));
+        }
+        let made = self.gives(&it.body, &inner);
+        match asked.what {
+            Each::Filter => of.decided(made),
+            Each::Find | Each::MinBy | Each::MaxBy => of.part(ITEM).decided(made),
+            // A map holds what its function makes of each value, and a sum, a count, and a mean are made of that.
+            _ => Made::of([made]),
         }
     }
 }
@@ -752,21 +773,11 @@ fn here(from: &Origins, given: &Given) -> Origins {
 }
 
 fn given_to(made: &Made, given: &Given) -> Made {
+    // What a value it was given already held in a person's field it holds there still.
+    let there = |one: &Origin| given.get(&one.root).map_or_else(|| Made::origin(one.clone()), |of| of.at(&one.path));
     let mut out = Made { filed: here(&made.filed, given), files: made.files, ..Made::default() };
-    for one in &made.plain {
-        match given.get(&one.root) {
-            // What a value it was given already held in a person's field it holds there still.
-            Some(value) => {
-                let value = value.at(&one.path);
-                out.plain.extend(value.plain);
-                out.filed.extend(value.filed);
-                out.files |= value.files;
-            }
-            None => {
-                out.plain.insert(one.clone());
-            }
-        }
+    for one in &made.itself {
+        out.add(&there(one));
     }
-    out.itself = made.itself && made.plain.iter().all(|one| given.get(&one.root).is_none_or(|value| value.itself));
-    out
+    made.plain.iter().fold(out, |out, one| out.decided(there(one)))
 }

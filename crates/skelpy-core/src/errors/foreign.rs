@@ -53,14 +53,15 @@ pub fn value(name: &str) -> Option<&'static str> {
 #[must_use]
 pub fn method(name: &str) -> Option<&'static str> {
     Some(match name {
-        "len" | "size" | "count" => "xs.length() says how many there are, and count(xs) { x in x > 1 } how many hold",
-        "map" => "map(xs) { x in x + 1 }",
+        "len" | "size" | "count" => "xs.length() says how many there are, and xs.count(|x| x > 1) how many hold",
+        "map" => "xs.map(|x| x + 1)",
         "filter" => "xs.filter(|x| x > 1)",
         "find" => "xs.find(|x| x > 1) is an Option of the first it finds",
-        "reduce" | "fold" => "fold(xs, 0) { total, x in total + x }",
-        "sum" => "sum(xs) { x in x }",
-        "min" => "min(a, b) is the least of two, and fold(xs, first) { least, x in min(least, x) } of a list",
-        "max" => "max(a, b) is the most of two, and fold(xs, first) { most, x in max(most, x) } of a list",
+        "reduce" | "fold" => "xs.fold(0, |total, x| total + x)",
+        "sum" => "xs.sum(), or xs.sum(|x| x + 1)",
+        "mean" | "average" | "avg" => "xs.mean() is an Option of it, as a list may be empty",
+        "min" => "min(a, b) is the least of two, and xs.min_by(|x| x) that of a list, an Option",
+        "max" => "max(a, b) is the most of two, and xs.max_by(|x| x) that of a list, an Option",
         "any" | "some" | "exists" | "every" | "all" => {
             "xs.any(|x| x > 1) says whether one does, and xs.all(|x| x > 1) whether each does"
         }
@@ -94,9 +95,7 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
         }
         ("?", "?", _) => "what may be missing has a value to take its place: a.default(0)",
         (_, "?", _) => "one of two values is an if: if a { 1 } else { 2 }",
-        (_, "=", ">") | (_, "->", _) => {
-            "a block names each value before `in`, map(xs) { x in x + 1 }, and a function between bars, |x| x + 1"
-        }
+        (_, "=", ">") | (_, "->", _) => "a function names what it takes between bars, |x| x + 1",
         (_, "#", _) => "a comment starts with //",
         (_, ";", _) => "a line ends where it ends, with nothing to close it",
         (_, "'" | "`", _) => "a text is between double quotes, \"tea\"",
@@ -162,7 +161,16 @@ mod tests {
             ("pure f(a: Bool) -> Int { a ? 1 : 2 }", "if a { 1 } else { 2 }"),
             ("pure f(a: Option[Int]) -> Int { a ?? 1 }", "a.default(0)"),
             ("enum S { A, B }\npure f(a: S) -> Int { switch a { A -> 1 } }", "match state {"),
-            ("pure f(xs: List[Int]) -> List[Int] { map(xs) { x -> x + 1 } }", "{ x in x + 1 }"),
+            ("pure f(xs: List[Int]) -> List[Int] { xs.map(x -> x + 1) }", "|x| x + 1"),
+            ("pure f(xs: List[Int]) -> List[Int] { map(xs, |x| x + 1) }", "xs.map(|x| x + 1)"),
+            ("pure f(xs: List[Int]) -> List[Int] { xs.map { x in x + 1 } }", "|x| x + 1"),
+            ("pure f(xs: List[Int]) -> List[Int] { map(xs) { x -> x + 1 } }", "|x| x + 1"),
+            ("pure f(xs: List[Int]) -> Int { sum(xs) }", "xs.sum()"),
+            ("pure f(xs: List[Int]) -> Option[Int] { first(xs + xs) }", "(xs + xs).first()"),
+            ("pure f(xs: List[Int]) -> Int { count(xs) }", "xs.length()"),
+            ("pure f(xs: List[Int]) -> Option[Int] { xs.first(|x| x > 1) }", "xs.find(|x| x > 1)"),
+            ("pure f(xs: List[Int]) -> Option[Int] { xs.last(|x| x > 1) }", "xs.filter(|x| x > 1).last()"),
+            ("pure f(xs: List[Int]) -> Int { xs.length(|x| x > 1) }", "xs.count(|x| x > 1)"),
             ("# a\nshared a = 1", "//"),
             ("shared a = 'tea'", "double quotes"),
             ("fn f(a: Int) -> Int { a }", "pure f"),
@@ -170,7 +178,7 @@ mod tests {
             ("effect f() {\n  allow anyone\n  while true { }\n}", "limit 20"),
             ("effect f() {\n  allow anyone\n  var n = 1\n}", "let names a value"),
             ("pure f() -> Int { mut n = 1 n }", "var total = 1"),
-            ("pure f(xs: List[Int]) -> List[Int] { filter(xs, |x: Int| x > 1) }", "xs.filter(|x| x > 1)"),
+            ("pure f(xs: List[Int]) -> List[Int] { filter(xs, |x| x > 1) }", "xs.filter(|x| x > 1)"),
             ("pure f(xs: List[Int]) -> List[Int] { xs.filter(x => x > 1) }", "|x| x + 1"),
             ("pure f(a: Int) -> Int { if a > 1 { 1 } elif a > 2 { 2 } else { 3 } }", "else if"),
             ("pure f() -> Int { 1_ }", "1_000"),

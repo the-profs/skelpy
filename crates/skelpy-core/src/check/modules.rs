@@ -626,9 +626,8 @@ pub fn link_modules(mut units: Vec<Unit>) -> Linked {
         }
         let checked: Vec<Item> =
             unit.items.iter().filter(|item| !matches!(item.kind, ItemKind::Import { .. })).cloned().collect();
-        if let Err(err) = check_names(&checked, &outside, kept_apart) {
-            linker.errors.extend(err.into_each());
-        }
+        let told = check_names(&checked, &outside, kept_apart);
+        linker.errors.extend(told.found.all());
         drop(checked);
 
         let interfaces = seen_interfaces(&names, &aliases, &exports);
@@ -650,7 +649,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Linked {
             packages: &packages,
             kinds: Vec::new(),
             whose: None,
-            fields: HashSet::new(),
+            made: HashSet::new(),
             linker: &mut linker,
         };
         unit.items.iter().for_each(|item| resolver.makes(item));
@@ -658,11 +657,17 @@ pub fn link_modules(mut units: Vec<Unit>) -> Linked {
         // that its screen is.
         let mut items = Vec::new();
         let mut imports = Vec::new();
+        let mut hidden = told.hidden.into_iter();
         for item in std::mem::take(&mut unit.items) {
             if matches!(item.kind, ItemKind::Import { .. }) {
                 imports.push(item);
             } else {
-                items.push(resolver.item(item));
+                let hidden = hidden.next().unwrap_or_default();
+                // What it takes the name of is not said to be brought in for nothing: it may be what is meant.
+                for name in &hidden {
+                    resolver.note(name);
+                }
+                items.push(resolver.item(item, hidden));
             }
         }
         let used_from = std::mem::take(&mut resolver.used_from);
@@ -828,9 +833,10 @@ struct Resolver<'a> {
     kinds: Vec<KindParam>,
     // The kind that the implementation being read is for, which `Self` names there.
     whose: Option<SType>,
-    // The fields that the migration being read reads, each of a row as it was. A record had a field before the file had
-    // another thing of its name, so within the migration the name is the field's.
-    fields: HashSet<String>,
+    // The names that are what the declaration being read makes of them, whatever else this file has of that name: the
+    // fields that a migration reads, each of a row as it was, which a record had before the file had another thing of
+    // its name; and one that takes the name of another, a mistake that is said, after which it is read as it is meant.
+    made: HashSet<String>,
     linker: &'a mut Linker,
 }
 
@@ -1074,7 +1080,7 @@ impl Resolver<'_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn item(&mut self, mut item: Item) -> Item {
+    fn item(&mut self, mut item: Item, hidden: HashSet<String>) -> Item {
         let span = item.span.clone();
         let module = self.module.clone();
         self.kinds = match &item.kind {
@@ -1095,7 +1101,7 @@ impl Resolver<'_> {
         {
             self.asks(kinds);
         }
-        self.fields = if let ItemKind::Migrate(step) = &item.kind { self.reads(step) } else { HashSet::new() };
+        self.made = if let ItemKind::Migrate(step) = &item.kind { self.reads(step) } else { hidden };
         match &mut item.kind {
             ItemKind::Shared(shared) => {
                 shared.name = canonical(&module, &shared.name);
@@ -1300,7 +1306,7 @@ impl Resolver<'_> {
     }
 
     fn is_module(&self, alias: &str) -> bool {
-        self.alias(alias).is_some() && !self.names.has(alias) && !self.fields.contains(alias)
+        self.alias(alias).is_some() && !self.names.has(alias) && !self.made.contains(alias)
     }
 
     // Notes the fields that a step of a migration makes, before any step is read: they are written in any order.
@@ -1548,7 +1554,7 @@ impl Resolver<'_> {
 
     // What a name alone reads.
     fn named(&mut self, name: &str, span: &Span) -> ExprKind {
-        if self.fields.contains(name) {
+        if self.made.contains(name) {
             return ExprKind::Name(name.to_string());
         }
         // `offline` in a view is the state of its window, which no name of the view hides.

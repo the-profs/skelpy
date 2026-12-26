@@ -346,34 +346,6 @@ pub fn expr_value(e: &Expr) -> Value {
             }
             node("is", fields)
         }
-        ExprKind::Fold { list, init, acc, item, body, .. } => node(
-            "fold",
-            vec![
-                ("list", expr_value(list)),
-                ("init", expr_value(init)),
-                ("acc", text(acc)),
-                ("item", text(item)),
-                ("body", expr_value(body)),
-            ],
-        ),
-        ExprKind::Map { list, item, body, agg, init, by, where_, .. } => {
-            let mut fields = vec![
-                ("list", expr_value(list)),
-                ("item", text(item)),
-                ("body", expr_value(body)),
-                ("agg", text(agg.map_or("", |agg| agg.name()))),
-            ];
-            if let Some(init) = init {
-                fields.push(("init", expr_value(init)));
-            }
-            if let Some(by) = by {
-                fields.push(("by", text(by)));
-            }
-            if let Some(where_) = where_ {
-                fields.push(("where", expr_value(where_)));
-            }
-            node("map", fields)
-        }
         ExprKind::Call { name, args, .. } => node("call", vec![("name", text(name)), ("args", exprs(args))]),
         ExprKind::Method { recv, name, args, .. } => {
             node("method", vec![("recv", expr_value(recv)), ("name", text(name)), ("args", exprs(args))])
@@ -535,27 +507,6 @@ pub fn expr_of(v: &Value) -> Expr {
             };
             ExprKind::Is { a: boxed("a"), pattern }
         }
-        "fold" => ExprKind::Fold {
-            list: boxed("list"),
-            init: boxed("init"),
-            acc: text_at("acc", "acc"),
-            item: text_at("item", "item"),
-            shapes: [None, None],
-            body: boxed("body"),
-        },
-        "map" => ExprKind::Map {
-            list: boxed("list"),
-            item: text_at("item", "item"),
-            shape: None,
-            body: boxed("body"),
-            agg: aggregate_of(&text_at("agg", "")),
-            init: v.field("init").map(|init| Box::new(expr_of(init))),
-            by: match v.field("by") {
-                Some(Value::Text(by)) => Some(by.to_string()),
-                _ => None,
-            },
-            where_: v.field("where").map(|where_| Box::new(expr_of(where_))),
-        },
         "call" => ExprKind::Call { name: text_at("name", ""), args: args("args"), as_: None, in_: None },
         "method" => ExprKind::Method {
             recv: boxed("recv"),
@@ -641,17 +592,4 @@ fn parts_of(parts: Option<&Value>) -> Vec<Part> {
             _ => Part::Expr(part.field("e").map_or_else(|| expr_of(&Value::None), expr_of)),
         })
         .collect()
-}
-
-// The aggregate of a `map`, by its name.
-fn aggregate_of(name: &str) -> Option<crate::syntax::ast::Aggregate> {
-    use crate::syntax::ast::Aggregate;
-    match name {
-        "sum" => Some(Aggregate::Sum),
-        "count" => Some(Aggregate::Count),
-        "mean" => Some(Aggregate::Mean),
-        "first" => Some(Aggregate::First),
-        "last" => Some(Aggregate::Last),
-        _ => None,
-    }
 }

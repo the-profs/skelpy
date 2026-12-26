@@ -4,6 +4,6 @@
 
 <template>
   <main>
-    <p>{sum(rows) { r in doubled(r.days) where doubled(r.days) > 3 }}</p>
+    <p>{rows.filter(|r| doubled(r.days) > 3).sum(|r| doubled(r.days))}</p>
   </main>
 </template>

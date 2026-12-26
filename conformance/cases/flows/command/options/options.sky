@@ -70,11 +70,11 @@ effect found(big: Bool) -> Option[Int] {
 }
 
 pure over(of: Map[Text, Int], price: Int) -> List[Text] {
-  map(of.entries()) { (product, each) in product where each > price }
+  of.entries().filter(|(product, each)| each > price).map(|(product, each)| product)
 }
-pure sum_of(of: Map[Text, Int]) -> Int { fold(of.entries(), 0) { total, (product, price) in total + price } }
+pure sum_of(of: Map[Text, Int]) -> Int { of.entries().fold(0, |total, (product, price)| total + price) }
 pure all_pairs(of: Map[Text, Int]) -> Int {
-  sum(of.entries()) { (one, price) in count(of.entries()) { (other, less) in less < price and other != one } }
+  of.entries().sum(|(one, price)| of.entries().count(|(other, less)| less < price and other != one))
 }
 pure shown(of: Option[Option[Int]]) -> Text {
   if of is some(held) { if held is some(n) { "{n}" } else { "held none" } } else { "none" }

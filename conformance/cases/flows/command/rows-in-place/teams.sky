@@ -61,7 +61,7 @@ effect keep(label: Text) locks items {
 
 effect labels() -> Text locks items {
   allow anyone
-  fold(items, "") { text, i in text + i.label }
+  items.fold("", |text, i| text + i.label)
 }
 
 test "the rows of an organisation keep the order it wrote them in" {

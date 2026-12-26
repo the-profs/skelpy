@@ -77,7 +77,7 @@ export effect add(names: List[Text], change: Change[Int, Text]) {
   allow anyone
   let id = Id.new()
   let item = Id.new()
-  let rows = map(names) { name in Item { id: item, name: name, price: 3 } }
+  let rows = names.map(|name| Item { id: item, name: name, price: 3 })
   pages[id] <- paged(id, rows, price)
   last <- change
 }
@@ -94,7 +94,7 @@ export effect said() -> Change[Int, Text] {
 
 export effect prices() -> List[List[Int]] locks pages {
   allow anyone
-  map(pages) { page in mapped(page.rows, price) }
+  pages.map(|page| mapped(page.rows, price))
 }
 
 view PageView(Page[Item]) {
@@ -127,7 +127,7 @@ test "a record of any kind is kept, and read by its fields" {
   session anna
   add(["a", "bcd"], Moved(1, "up")) as anna
   expect pages.length() == 1
-  expect sum(pages) { page in sum(page.rows) { item in item.price } } == 6
+  expect pages.sum(|page| page.rows.sum(|item| item.price)) == 6
   expect last == Moved(1, "up")
   add([], Same) as anna
   expect pages.length() == 2

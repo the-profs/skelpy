@@ -14,6 +14,7 @@
 //! given, `t.owner`, and each call says where those are.
 
 use super::domain::fresh_names;
+use super::each::{self, Each, of_one, written};
 use super::expr::makes_id;
 use super::personal::personal_of;
 use super::program::Program;
@@ -21,7 +22,7 @@ use super::pure::{comes_back, pure_fields, pure_reads, rounds};
 use super::through::{Adds, Reads, Through, leaving, picks, read};
 use super::types::{Ty, TyKind};
 use super::walk::{children, each_stmt, walk_expr};
-use crate::syntax::ast::{Expr, ExprKind, Path, Pattern, Step, Stmt, StmtKind, Unop};
+use crate::syntax::ast::{Expr, ExprKind, Lambda, Match, Path, Pattern, Step, Stmt, StmtKind, Unop};
 use crate::syntax::show::show_expr;
 use crate::value::tree::Tree;
 use std::cell::RefCell;
@@ -63,6 +64,27 @@ struct Held {
     people: People,
     number: usize,
     reads: Vec<(String, Option<usize>)>,
+    values: Values,
+}
+
+// What is known of each value that a list or an `Option` holds, whichever it is and if it holds one: the places that name
+// one person, as `t.owner` and `caller` in `tickets.filter(|t| t.owner == caller)`.
+type Values = Rc<Vec<(Of, Of)>>;
+
+// A place, of the value itself, `.owner`, or of the program.
+#[derive(Clone, Debug)]
+enum Of {
+    Value(String),
+    Place(String),
+}
+
+impl Of {
+    fn at(&self, value: &str) -> String {
+        match self {
+            Of::Value(rest) => format!("{value}{rest}"),
+            Of::Place(place) => place.clone(),
+        }
+    }
 }
 
 // What the reading of a program goes on with, wherever it is in it: the number of each name bound, one after the other as
@@ -75,6 +97,8 @@ struct Reading {
     // What each fold was found to carry, by the number of what carries it and the last write before it: a fold inside
     // another is read again from what is known of it, and so as often as they are deep, and not twice for each.
     carried: HashMap<(usize, usize), People>,
+    // What is known of each value of the last list that a function was given the values of, by the expression that makes it.
+    values: Option<(u32, Values)>,
     // Of each body being read, the innermost last, the expressions that say what it gives by ending before its last line,
     // and whose values those read so far were made from.
     ends: Vec<(HashSet<u32>, People)>,
@@ -256,7 +280,7 @@ impl<'a> Known<'a> {
     }
 
     fn hold(&mut self, name: &str, place: Option<Place>, people: People, number: usize) {
-        self.names.put(name.to_string(), Held { place, people, number, reads: Vec::new() });
+        self.names.put(name.to_string(), Held { place, people, number, reads: Vec::new(), values: Values::default() });
     }
 
     /// What is known inside an effect that this one calls, whose names are its own; a message runs as the clock.
@@ -561,18 +585,6 @@ impl<'a> Known<'a> {
                 self.people(b);
                 None
             }
-            ExprKind::Map { list, item, init, body, where_, .. } => {
-                let of = self.people(list);
-                let mut inner = self.clone();
-                let number = inner.give(item, None, of.clone());
-                let mut out = both(of, init.as_deref().map_or_else(People::nothing, |init| self.people(init)));
-                if let Some(where_) = where_ {
-                    let asked = inner.asked(where_);
-                    (out, inner) = (both(out, asked.people), asked.yes);
-                }
-                left_of(both(out, inner.people(body)), number - 1)
-            }
-            ExprKind::Fold { list, init, acc, item, body, .. } => self.folding(list, init, acc, item, body).0,
             ExprKind::Call { name, args, .. } | ExprKind::Preview { name, args } if self.prog.pures.contains(name) => {
                 let out = args.iter().map(|arg| self.people(arg)).fold(People::nothing(), both);
                 // What a pure gives that is no person's by its kind was read of no one inside it.
@@ -600,7 +612,73 @@ impl<'a> Known<'a> {
                 });
                 out
             }
-            _ => children(e).into_iter().fold(People::nothing(), |out, child| both(out, self.people(child))),
+            _ => self.asked_of_each(e).unwrap_or_else(|| {
+                children(e).into_iter().fold(People::nothing(), |out, child| both(out, self.people(child)))
+            }),
+        }
+    }
+
+    // Whose what a method makes of the values of a list is, by the function written in it; none of what is no such method.
+    fn asked_of_each(&self, e: &Expr) -> Option<People> {
+        let each::Asked { what, list, by: Some(by), start } = each::asked(e)? else { return None };
+        if let Some(start) = start.filter(|_| what == Each::Fold) {
+            let it = written(by).filter(|it| it.params.len() == 2)?;
+            return Some(self.folding(list, start, it).0);
+        }
+        let (item, body) = of_one(by)?;
+        let mut items = self.items(list);
+        items.go_on(what, item, body);
+        self.reading.borrow_mut().values = Some((e.id, items.values()));
+        Some(items.seen_from_outside())
+    }
+
+    // What is known of each value that a list or an `Option` holds, whose people were just found.
+    fn values(&self, e: &Expr) -> Values {
+        match &e.kind {
+            ExprKind::Name(n) => self.names.get(n).map(|held| Rc::clone(&held.values)).unwrap_or_default(),
+            // One of the values of a list.
+            ExprKind::Method { recv, name, args, .. }
+                if matches!(name.as_str(), "first" | "last") && args.is_empty() =>
+            {
+                self.values(recv)
+            }
+            _ => match &self.reading.borrow().values {
+                Some((list, values)) if *list == e.id => Rc::clone(values),
+                _ => Values::default(),
+            },
+        }
+    }
+
+    // A value that a list or an `Option` holds is under a name now, so there is one.
+    fn holds(&mut self, values: &Values, name: &str) {
+        if values.is_empty() {
+            return;
+        }
+        let Some(place) = self.names.get(name).and_then(|held| held.place.clone()) else { return };
+        for (a, b) in values.iter() {
+            self.equal(a.at(&place.text), b.at(&place.text));
+        }
+    }
+
+    // The values of a list, one after the other, past the functions written where it is made that keep some of them and
+    // make others: `orders.filter(|o| o.owner == caller)`.
+    fn items(&self, list: &Expr) -> Items<'a> {
+        if let Some(each::Asked { what: what @ (Each::Filter | Each::Map), list: before, by: Some(by), .. }) =
+            each::asked(list)
+            && let Some((item, body)) = of_one(by)
+        {
+            let mut items = self.items(before);
+            items.go_on(what, item, body);
+            self.part(list, &items.seen_from_outside());
+            return items;
+        }
+        Items {
+            of: self.people(list),
+            place: None,
+            first: usize::MAX,
+            values: self.values(list),
+            outside: self.clone(),
+            known: self.clone(),
         }
     }
 
@@ -662,18 +740,19 @@ impl<'a> Known<'a> {
 
     // Whose what a fold gives is, and what is known inside its step: what it carries was made from the start, and from what
     // the steps before made of the items they read, which are not the one this step reads.
-    fn folding(&self, list: &Expr, init: &Expr, acc: &str, item: &str, body: &Expr) -> (People, Known<'a>) {
-        let (of, mut carried) = (self.people(list), self.people(init));
-        let mut inner = self.clone();
+    fn folding(&self, list: &Expr, start: &Expr, it: &Lambda) -> (People, Known<'a>) {
+        let (acc, item) = (&it.params[0].name, &it.params[1].name);
+        let (mut items, mut carried) = (self.items(list), self.people(start));
         let place = (self.number(acc), self.written.values().copied().max().unwrap_or(0));
         carried.add(self.reading.borrow().carried.get(&place).unwrap_or(&People::nothing()));
-        let number = inner.carries(acc, carried.clone());
-        inner.give(item, None, of.clone());
-        while carried.add(&left_of(inner.people(body), number)) {
+        items.first = items.first.min(place.0);
+        let mut inner = items.inside(item);
+        inner.carries(acc, carried.clone());
+        while carried.add(&left_of(inner.gives(&it.body), items.first - 1)) {
             inner.carries(acc, carried.clone());
         }
         self.reading.borrow_mut().carried.insert(place, carried.clone());
-        (both(of, carried), inner)
+        (both(items.seen_from_outside(), carried), inner)
     }
 
     // A name that holds one value after another, and so is in no place.
@@ -684,7 +763,7 @@ impl<'a> Known<'a> {
     }
 
     // Inside a `match`: whose what it matches is, and what is known where its cases are.
-    fn matched(&self, one: &crate::syntax::ast::Match) -> (People, Known<'a>) {
+    fn matched(&self, one: &Match) -> (People, Known<'a>) {
         let of = self.people(&one.of);
         let mut inner = self.clone();
         if let Some(held) = &one.held {
@@ -694,7 +773,7 @@ impl<'a> Known<'a> {
     }
 
     // Inside a function, whose parameters are what a call gives it.
-    fn function(&self, it: &crate::syntax::ast::Lambda) -> Known<'a> {
+    fn function(&self, it: &Lambda) -> Known<'a> {
         let mut inner = self.clone();
         for param in &it.params {
             inner.param(&param.name);
@@ -722,10 +801,17 @@ impl<'a> Known<'a> {
             let who = self.who(&Expr::new(value.span.clone(), ExprKind::Name(name.to_string())));
             Rc::make_mut(&mut self.unused).extend(who);
         }
+        let values = self.values(value);
+        // Past a `?` there is a value.
+        if let ExprKind::Try(of) = &value.kind {
+            self.holds(&self.values(of), name);
+        }
         let Some(held) = self.names.get(name).cloned() else { return };
+        let held = Held { values, ..held };
         if let Some(place) = &held.place {
             self.made(place, value);
         }
+        self.names.put(name.to_string(), held.clone());
         if self.prog.types.get(&value.id).is_some_and(|t| matches!(t.kind, TyKind::Func(..))) {
             let reads = self.reads_when_called(value);
             self.names.put(name.to_string(), Held { reads, ..held });
@@ -820,7 +906,13 @@ impl<'a> Known<'a> {
     /// A name bound to each item of a list, one after the other.
     pub(super) fn bind(&mut self, item: &str, list: &Expr) {
         let people = self.people(list);
+        self.bind_known(item, list, people);
+    }
+
+    // The same, of a list whose people were just found.
+    fn bind_known(&mut self, item: &str, list: &Expr, people: People) {
         self.give(item, None, people);
+        self.holds(&self.values(list), item);
     }
 
     /// What a condition says where it holds, and where it does not: the names it finds, and the people it says are one.
@@ -829,16 +921,19 @@ impl<'a> Known<'a> {
         let people = match &cond.kind {
             ExprKind::Is { a, pattern } => {
                 let people = self.people(a);
-                match pattern {
+                if let Pattern::Tag(_, names) = pattern {
                     // What a tag holds is in a place of its own.
-                    Pattern::Tag(_, names) => {
-                        let place = self.place(a);
-                        for (at, name) in names.iter().enumerate().filter(|(_, name)| !name.is_empty()) {
-                            let place = place.as_ref().map(|place| place.field(&at.to_string()));
-                            yes.give(name, place, people.clone());
-                        }
+                    let place = self.place(a);
+                    for (at, name) in names.iter().enumerate().filter(|(_, name)| !name.is_empty()) {
+                        let place = place.as_ref().map(|place| place.field(&at.to_string()));
+                        yes.give(name, place, people.clone());
                     }
-                    _ => pattern.named().for_each(|name| yes.given(name, a, people.clone())),
+                } else {
+                    let values = self.values(a);
+                    for name in pattern.named() {
+                        yes.given(name, a, people.clone());
+                        yes.holds(&values, name);
+                    }
                 }
                 people
             }
@@ -892,32 +987,33 @@ impl<'a> Known<'a> {
                 let asked = self.asked(a);
                 if op == "and" { asked.yes } else { asked.no }.each(b, visit);
             }
-            ExprKind::Map { list, item, init, body, where_, .. } => {
-                self.each(list, visit);
-                if let Some(init) = init {
-                    self.each(init, visit);
-                }
-                let mut inner = self.clone();
-                inner.bind(item, list);
-                if let Some(where_) = where_ {
-                    inner.each(where_, visit);
-                    inner = inner.asked(where_).yes;
-                }
-                inner.each(body, visit);
-            }
-            ExprKind::Fold { list, init, acc, item, body, .. } => {
-                self.each(list, visit);
-                self.each(init, visit);
-                self.folding(list, init, acc, item, body).1.each(body, visit);
-            }
             ExprKind::Lambda(it) => self.function(it).each(&it.body, visit),
             ExprKind::Block(lines) => self.lines(lines, &mut |e, known, _| known.each(e, visit)),
             _ => {
+                let given = self.given_each(e);
                 for child in children(e) {
-                    self.each(child, visit);
+                    match &given {
+                        // A function given the values of a list is read with what is known of them.
+                        Some((by, body, inner)) if by.id == child.id => {
+                            visit(child, self);
+                            inner.each(body, visit);
+                        }
+                        _ => self.each(child, visit),
+                    }
                 }
             }
         }
+    }
+
+    // The function written in a method that goes over a list, its body, and what is known there.
+    fn given_each<'e>(&self, e: &'e Expr) -> Option<(&'e Expr, &'e Expr, Known<'a>)> {
+        let each::Asked { what, list, by: Some(by), start } = each::asked(e)? else { return None };
+        if let Some(start) = start.filter(|_| what == Each::Fold) {
+            let it = written(by).filter(|it| it.params.len() == 2)?;
+            return Some((by, &it.body, self.folding(list, start, it).1));
+        }
+        let (item, body) = of_one(by)?;
+        Some((by, body, self.items(list).inside(item)))
     }
 
     // Each value of the lines of a block, with what is known where it stands, and whose it is. The outermost lines are
@@ -946,6 +1042,72 @@ impl<'a> Known<'a> {
             through
         };
         read(&mut Lines { through: &through, seen, of: PhantomData }, lines, &mut known);
+    }
+}
+
+/// One value of a list after the other, past the functions written over it so far: whose the list is, and what is known of
+/// the value that goes on.
+pub(super) struct Items<'a> {
+    of: People,
+    // Where the value is; none when it is in no place yet, as one no function was given, or a `map` worked out.
+    place: Option<Place>,
+    // The number of the first name bound to one of them, which no one outside sees.
+    first: usize,
+    // What is known of each value before the first function is given one.
+    values: Values,
+    // What is known around, whose names each function sees beside its own, and here.
+    outside: Known<'a>,
+    known: Known<'a>,
+}
+
+impl<'a> Items<'a> {
+    /// The rows a name is bound to, one after the other, with what is known of them.
+    pub(super) fn of_rows(known: Known<'a>, row: &str) -> Items<'a> {
+        let held = known.names.get(row).expect("the row");
+        let (of, place, first) = (held.people.clone(), held.place.clone(), held.number);
+        Items { of, place, first, values: Values::default(), outside: known.clone(), known }
+    }
+
+    /// What is known inside a function given the value under a name.
+    pub(super) fn inside(&mut self, item: &str) -> Known<'a> {
+        let mut inner = self.known.clone();
+        self.first = self.first.min(inner.give(item, self.place.clone(), self.of.clone()));
+        inner.holds(&std::mem::take(&mut self.values), item);
+        inner
+    }
+
+    /// Goes on past a function given the value under a name: with those it says yes of, or with what it makes of each.
+    pub(super) fn go_on(&mut self, what: Each, item: &str, body: &Expr) {
+        let inner = self.inside(item);
+        self.place = if what == Each::Map { inner.place(body) } else { inner.root(item) };
+        // What is learnt of a condition is learnt of its last line, and not where a `return` says yes before it.
+        let people = if matches!(what, Each::Filter | Each::Find) && leaving(body).is_empty() {
+            let asked = inner.asked(body);
+            self.known = asked.yes;
+            asked.people
+        } else {
+            let people = inner.gives(body);
+            self.known = inner;
+            people
+        };
+        self.known.names = self.outside.names.clone();
+        self.of = both(std::mem::take(&mut self.of), people);
+    }
+
+    // What is known of each value that goes on, past the names of the functions.
+    fn values(&self) -> Values {
+        let Some(place) = &self.place else { return Values::default() };
+        let said = |text: &String| match text.strip_prefix(&place.text) {
+            Some(rest) if !rest.starts_with(|c: char| in_a_name(c) || c == '#') => Some(Of::Value(rest.to_string())),
+            _ => (newest(text) < self.first).then(|| Of::Place(text.clone())),
+        };
+        let learnt = &self.known.same[self.outside.same.len()..];
+        Rc::new(learnt.iter().filter_map(|(a, b)| Some((said(a)?, said(b)?))).collect())
+    }
+
+    // Whose the values are, where none of the names bound to one of them is in sight.
+    fn seen_from_outside(&self) -> People {
+        left_of(self.of.clone(), self.first.saturating_sub(1))
     }
 }
 
@@ -993,8 +1155,8 @@ impl<'a, 'e, S: FnMut(&'e Expr, &Known<'a>, &People)> Reads<'e> for Lines<'_, 'a
         left_of(people, number)
     }
 
-    fn item(&mut self, name: &'e str, _: &'e Expr, people: People, known: &mut Known<'a>) {
-        known.give(name, None, people);
+    fn item(&mut self, name: &'e str, list: &'e Expr, people: People, known: &mut Known<'a>) {
+        known.bind_known(name, list, people);
     }
 }
 

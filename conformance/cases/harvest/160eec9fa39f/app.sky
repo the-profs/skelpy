@@ -51,17 +51,17 @@ pure read(id: Id) -> Text { id.short() }
 pure ends(xs: List[Int]) -> List[Option[Int]] { [xs.first(), xs.last()] }
 pure longer(xs: List[Int], x: Int) -> List[Int] { append(xs, x) + [xs.length()] }
 pure at(xs: List[Int], i: Int) -> Option[Int] { xs[i] }
-pure total(xs: List[Int]) -> Int { sum(xs) { x in x } }
-pure over(xs: List[Int], x: Int) -> Int { count(xs) { y in y > x } }
-pure middle(xs: List[Int]) -> Option[Int] { mean(xs) { x in x } }
-pure tens(xs: List[Int]) -> List[Int] { map(xs) { x in x * 10 where x > 2 } }
-pure folded(xs: List[Int]) -> Int { fold(xs, 1) { acc, x in acc * 2 + x } }
+pure total(xs: List[Int]) -> Int { xs.sum() }
+pure over(xs: List[Int], x: Int) -> Int { xs.count(|y| y > x) }
+pure middle(xs: List[Int]) -> Option[Int] { xs.mean() }
+pure tens(xs: List[Int]) -> List[Int] { xs.filter(|x| x > 2).map(|x| x * 10) }
+pure folded(xs: List[Int]) -> Int { xs.fold(1, |acc, x| acc * 2 + x) }
 
-pure value(lines: List[Line]) -> Money[eur] { sum(lines, 0 eur) { l in l.price * l.qty where l.stage is Paid } }
-pure average(lines: List[Line]) -> Option[Money[eur]] { mean(lines) { l in l.price } }
-pure cheapest(lines: List[Line]) -> Option[Line] { first(lines) { l in l.qty > 0 } by price }
-pure dearest(lines: List[Line]) -> Option[Line] { last(lines) { l in true } by price }
-pure latest(lines: List[Line]) -> Option[Line] { last(lines) { l in l.stage is Shipped } }
+pure value(lines: List[Line]) -> Money[eur] { lines.filter(|l| l.stage is Paid).sum(|l| l.price * l.qty) }
+pure average(lines: List[Line]) -> Option[Money[eur]] { lines.mean(|l| l.price) }
+pure cheapest(lines: List[Line]) -> Option[Line] { lines.filter(|l| l.qty > 0).min_by(|one| one.price) }
+pure dearest(lines: List[Line]) -> Option[Line] { lines.max_by(|one| one.price) }
+pure latest(lines: List[Line]) -> Option[Line] { lines.filter(|l| l.stage is Shipped).last() }
 pure named(lines: List[Line], id: Id) -> Text {
   if lines[id] is some(found) and found.qty > 1 { found.name } else { "none" }
 }
@@ -73,4 +73,4 @@ pure field_of(l: Option[Line]) -> Option[Int] { if l is some(found) { some(found
 pure is_none(l: Option[Line]) -> List[Bool] { [l is none, l is some] }
 pure first_name(lines: List[Line]) -> Text { if lines.first() is some(l) { add_name(l.name) } else { label } }
 pure add_name(t: Text) -> Text { "{t} of {start}" }
-pure everything() -> Int { count(kept) { l in true } + start }
+pure everything() -> Int { kept.length() + start }

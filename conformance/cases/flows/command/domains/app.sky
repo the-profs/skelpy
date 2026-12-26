@@ -33,7 +33,7 @@ effect add_line(order: Id, product: Text, price: Int) locks orders[order] {
 
 effect recount(order: Id) locks orders[order] {
   allow anyone
-  let total = sum(lines, 0) { l in l.price }
+  let total = lines.sum(|l| l.price)
   if orders[order] is some(o) {
     orders[order] <- Order { id: order, owner: o.owner, total: total }
   }
@@ -48,7 +48,7 @@ replica all_lines of lines = []
 
 effect report() reads all_lines {
   allow anyone
-  count(all_lines) { l in true }
+  all_lines.length()
 }
 
 test "an order with its lines" {
@@ -59,10 +59,10 @@ test "an order with its lines" {
   add_line(p, "milk", 1) as anna
   recount(o) as anna
   expect orders[o].total == 7
-  expect count(lines) { l in l.order == o } == 2
-  expect count(lines) { l in true } == 4
+  expect lines.count(|l| l.order == o) == 2
+  expect lines.length() == 4
   shut(o) as anna
   expect orders[o] is none
-  expect count(lines) { l in true } == 2
-  expect count(lines) { l in l.order == p } == 2
+  expect lines.length() == 2
+  expect lines.count(|l| l.order == p) == 2
 }

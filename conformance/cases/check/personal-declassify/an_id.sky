@@ -8,5 +8,5 @@ shared boss: Option[Id] = none
 pure is_boss(p: Person) -> Bool { if boss is some(b) { p.id == b } else { false } }
 effect most() locks people {
   allow anyone
-  total <- declassify(sum(people) { p in if is_boss(p) { p.salary } else { 0 } })
+  total <- declassify(people.sum(|p| if is_boss(p) { p.salary } else { 0 }))
 }

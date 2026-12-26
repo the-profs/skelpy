@@ -47,7 +47,7 @@ effect bump(order: Id, line: Id) locks orders[order] {
 
 effect labels(order: Id) -> Text locks orders[order] {
   allow anyone
-  fold(lines, "") { text, l in text + l.label }
+  lines.fold("", |text, l| text + l.label)
 }
 
 test "the lines of an order keep the order it wrote them in" {

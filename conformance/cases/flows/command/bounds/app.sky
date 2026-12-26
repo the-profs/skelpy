@@ -26,7 +26,7 @@ effect book(name: Text, seats: Int) commits 256.kib waits 5.s {
 
 effect sum_up() locks guests {
   allow caller == operator
-  total <- declassify(sum(guests) { g in g.name.length() }, 10)
+  total <- declassify(guests.sum(|g| g.name.length()), 10)
 }
 
 effect status(crm: secret) {

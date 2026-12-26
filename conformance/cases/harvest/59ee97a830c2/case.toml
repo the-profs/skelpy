@@ -10,7 +10,7 @@ stdout = "Effects\n\nState\n- orders: List[Order]\n  changed by: nothing\n  show
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Shop, at /, open to anyone\n\nReads\n- count(mine) { o in true }: the count of flow mine, worked out on the server over every row the window may see, and sent as the one value, kept current\n\nCalls\n- nothing\n"
+stdout = "Screen Shop, at /, open to anyone\n\nReads\n- mine.count(): the count of flow mine, worked out on the server over every row the window may see, and sent as the one value, kept current\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

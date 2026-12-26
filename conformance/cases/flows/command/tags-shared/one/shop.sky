@@ -15,5 +15,5 @@ export effect add(status: Status) {
 
 export effect paid() -> Int locks orders {
   allow anyone
-  count(orders) { o in o.status is Paid(_) }
+  orders.count(|o| o.status is Paid(_))
 }

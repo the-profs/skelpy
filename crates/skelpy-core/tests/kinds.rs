@@ -84,7 +84,7 @@ fn what_a_test_writes_says_the_kind() {
 // first.
 #[test]
 fn the_edit_of_a_bare_result_does_not_depend_on_the_order_of_the_pures() {
-    let a = "pure a() -> Int { count(b()) { x in x > 0 } }\n";
+    let a = "pure a() -> Int { b().count(|x| x > 0) }\n";
     let b = "pure b() -> List { [1, 2] }\n";
     let before = check(&format!("{b}{a}"));
     let after = check(&format!("{a}{b}"));

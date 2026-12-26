@@ -21,7 +21,7 @@ test "what forget leaves" {
   add("hello", 300 eur) as anna
   add("hi", 200 eur) as bruno
   forget_me() as anna
-  expect count(notes) { n in n.body.length() > 0 } == 1
-  expect sum(notes, 0 eur) { n in n.spent } == 200 eur
-  expect count(notes) { n in n.body == "" and n.tags == [] } == 1
+  expect notes.count(|n| n.body.length() > 0) == 1
+  expect notes.sum(|n| n.spent) == 200 eur
+  expect notes.count(|n| n.body == "" and n.tags == []) == 1
 }

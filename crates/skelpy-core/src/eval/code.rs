@@ -212,12 +212,13 @@ pub(crate) enum Op {
     Gather,
     /// The row the innermost walk is at and a value are kept.
     Keep(Src),
-    /// A value is kept, without its row: a map that gives its values and no aggregate of them.
+    /// A value is kept, without its row.
     KeepValue(Src),
     /// The values kept, as a list.
     Gathered { dst: u16 },
-    /// The row `first` or `last` chooses, by the field when there is one.
-    Choose { dst: u16, last: bool, by: u32 },
+    /// A value in the place of the one kept, with what it goes by in the next, when it goes before it, or after it for the
+    /// `last`. One whose key was forgotten comes after every one that has one.
+    Best { kept: u16, value: Src, key: Src, last: bool },
     /// The rows kept are told to the hooks as an aggregate's.
     Totalled(u32),
     /// How many of the values kept hold.
@@ -231,15 +232,15 @@ pub(crate) enum Op {
     /// A value added to the total kept in a place.
     AddTo { total: u16, src: Src },
     /// A count of the rows of a list whose field holds, or a sum of their field from the constant `start`, worked out in
-    /// one step over the rows as the list keeps them: a `count` or a `sum` whose body reads a field of the row and
-    /// nothing else, as most do, which then costs no step of the machine for each row.
+    /// one step over the rows as the list keeps them: a `count` or a `sum` whose function reads a field of the row and
+    /// nothing else, as most do, or that is given none, which then costs no step of the machine for each row.
     FieldTotal { dst: u16, list: Src, start: u32, field: u32, sum: bool },
-    /// The field of each row of a list, as a list, in one step: a `map` whose body reads a field of the row and nothing
+    /// The field of each row of a list, as a list, in one step: a `map` whose function reads a field of the row and nothing
     /// else.
     FieldsOf { dst: u16, list: Src, field: u32 },
 }
 
-/// No field to order by.
+/// No field: the values themselves.
 pub(crate) const NO_FIELD: u32 = u32::MAX;
 
 /// A function: its operations, and how many places its frame has, the first its parameters.

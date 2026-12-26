@@ -104,7 +104,7 @@ pure fee(heat: Int) -> Int {
     + 5
 }
 
-pure adults(least: Int) -> Int { count(people.filter(|person| person.age >= least)) { p in true } }
+pure adults(least: Int) -> Int { people.filter(|person| person.age >= least).length() }
 
 // What a function gives of each of the three.
 pure scaled(factor: Int) -> Int {
@@ -119,7 +119,7 @@ effect read(sensor: Text, heat: Int) locks readings {
   allow anyone
   let id = Id.new()
   readings[id] <- Reading { id: id, sensor: sensor, heat: heat }
-  hottest <- sorted(map(readings) { r in r.heat } + [heat], by(Down)).first().default(heat)
+  hottest <- sorted(readings.map(|r| r.heat) + [heat], by(Down)).first().default(heat)
 }
 
 effect join(age: Int) {

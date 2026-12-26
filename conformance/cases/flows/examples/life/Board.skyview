@@ -1,0 +1,15 @@
+<skelpy setup screen home>
+  import life { alive, cells, generation, side, step, turn }
+  style "life.css"
+</skelpy>
+
+<template>
+  <main class="life">
+    <h1>Generation {generation}</h1>
+    <div class="board" style="--side: {side()}">
+      <button s-for="(x, y) in cells() key (x, y)" :aria-pressed="alive.has((x, y))" aria-label="{x}, {y}" @click="turn(x, y)"></button>
+    </div>
+    <p>{alive.length()} cells are alive</p>
+    <button @click="step()">Next</button>
+  </main>
+</template>

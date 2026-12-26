@@ -32,7 +32,7 @@ flow by_rate(readings) as ReadingRow limit 20 sort rate desc
 
 // A checksum over the bytes of a frame, as a device's protocol works one out.
 pure crc(bytes: List[u8]) -> u16 {
-  fold(bytes, 0xffff) { sum, byte in step(step(step(step(step(step(step(step(sum ^ u16.of(byte)))))))))}
+  bytes.fold(0xffff, |sum, byte| step(step(step(step(step(step(step(step(sum ^ u16.of(byte))))))))))
 }
 pure step(sum: u16) -> u16 { if sum & 1 == 1 { sum >> 1 ^ 0xa001 } else { sum >> 1 } }
 
@@ -155,13 +155,13 @@ test "rows are added up, compared, and sorted by them" {
   read(2.5, 0.10, 1, 1, 0, -1)
   read(-0.5, 0.25, 2, 18446744073709551615, 340282366920938463463374607431768211455, 32767)
   read(1e3, 0.05, 4, 0, 1, -32768)
-  expect sum(readings) { r in r.level } == 1002
-  expect sum(readings) { r in r.rate } == 0.4 and total == 0.4
-  expect mean(readings) { r in r.level } is some(middle) and middle == 334
-  expect mean(readings) { r in r.flags } is some(flag) and flag == 2
-  expect first(readings) { r in true } by level is some(low) and low.level == -0.5
-  expect last(readings) { r in true } by serial is some(high) and high.serial == 18446744073709551615
-  expect fold(readings, 0) { acc, r in acc + r.rate } == 0.4
-  expect map(readings) { r in r.shift }.length() == 3
+  expect readings.sum(|r| r.level) == 1002
+  expect readings.sum(|r| r.rate) == 0.4 and total == 0.4
+  expect readings.mean(|r| r.level) is some(middle) and middle == 334
+  expect readings.mean(|r| r.flags) is some(flag) and flag == 2
+  expect readings.min_by(|one| one.level) is some(low) and low.level == -0.5
+  expect readings.max_by(|one| one.serial) is some(high) and high.serial == 18446744073709551615
+  expect readings.fold(0, |acc, r| acc + r.rate) == 0.4
+  expect readings.map(|r| r.shift).length() == 3
   expect register == 0b1010_0111 and ledger == 400 eur
 }

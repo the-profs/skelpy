@@ -4,6 +4,6 @@
 
 <template>
   <main>
-    <p>{count(notes) { n in true }} notes</p>
+    <p>{notes.count()} notes</p>
   </main>
 </template>

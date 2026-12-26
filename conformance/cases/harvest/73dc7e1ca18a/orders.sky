@@ -13,6 +13,6 @@ export effect place(qty: Int) {
 
 pure double(n: Int) -> Int { n * true }
 
-export pure placed() -> Int { count(orders) { o in o.qty > 0 } }
+export pure placed() -> Int { orders.count(|o| o.qty > 0) }
 
 export pure label() -> Text { "orders" }

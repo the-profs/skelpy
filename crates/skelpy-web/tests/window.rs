@@ -331,6 +331,7 @@ fn every_expression_of_the_screens_reads_back_as_it_was_sent() {
     let mut seen = 0;
     for (folder, entry) in [
         ("examples/bistro", "bistro.sky"),
+        ("examples/life", "life.sky"),
         ("examples/notes", "notes.sky"),
         ("examples/register", "register.sky"),
         ("examples/rooms", "rooms.sky"),
@@ -521,7 +522,7 @@ fn a_window_makes_records_and_gives_a_component_values_of_its_kinds() {
         &[
             (
                 "app.sky",
-                "export record Fig {\n  n: Int\n}\nexport interface Shape {\n  pure area(self) -> Int\n}\nimplement Shape for Fig {\n  pure area(self) -> Int { self.n * self.n }\n}\nexport pure grown(one: Fig) -> Fig { Fig { n: one.n + 1 } }\nexport pure total[T: Shape](all: List[T]) -> Int { sum(all) { one in one.area() } }\n",
+                "export record Fig {\n  n: Int\n}\nexport interface Shape {\n  pure area(self) -> Int\n}\nimplement Shape for Fig {\n  pure area(self) -> Int { self.n * self.n }\n}\nexport pure grown(one: Fig) -> Fig { Fig { n: one.n + 1 } }\nexport pure total[T: Shape](all: List[T]) -> Int { all.sum(|one| one.area()) }\n",
             ),
             (
                 "Page.skyview",
@@ -625,7 +626,7 @@ export effect on_close() { allow anyone  mark <- 70 }
 </skelpy>
 <template>
   <main>
-    <p>{limit} {app.limit}, {typing} {app.typing} {count(presence.typing) { t in t }}</p>
+    <p>{limit} {app.limit}, {typing} {app.typing} {presence.typing.count(|t| t)}</p>
     <p s-for=\"line in app.all key line.id\">{line.tag} {app.line}</p>
     <p s-if=\"app.all[0] is some(mark)\">{mark.tag} {app.mark}</p>
     <Card :limit=\"limit\" @close=\"limit = 'closed'\" />
@@ -708,7 +709,7 @@ export effect add(tag: Text, of: Text) { allow anyone  let id = Id.new()  items[
   <main>
     <input aria-label=\"search\" s-model=\"q\" />
     <p s-if=\"named(q).length() == 0\">nothing</p>
-    <p s-else>{shown} of {count(named(q)) { l in true }}, {fold(named(q), \"\") { all, l in all + \"+\" + l.tag }}</p>
+    <p s-else>{shown} of {named(q).count()}, {named(q).fold(\"\", |all, l| all + \"+\" + l.tag)}</p>
     <i s-for=\"line in named(q) key line.id\">{line.tag}:{within(line.tag).length()}</i>
     <u s-if=\"named('a').first() is some(one)\">{one.tag} has {within(one.tag).length()}<s s-for=\"in_it in within(one.tag) key in_it.id\">{in_it.tag}</s></u>
     <b s-if=\"named('a').first() is some(one) and within(one.tag).last() is some(last)\">last {last.tag} {within(last.tag).length()}</b>
@@ -721,7 +722,7 @@ export effect add(tag: Text, of: Text) { allow anyone  let id = Id.new()  items[
   props(of: Text)
 </skelpy>
 <template>
-  <em>{of}={sum(named(of)) { l in l.tag.length() }}</em>
+  <em>{of}={named(of).sum(|l| l.tag.length())}</em>
 </template>
 ";
     let files = [("app.sky", app), ("Page.skyview", page), ("Badge.skyview", badge)];

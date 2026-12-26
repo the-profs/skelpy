@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Count.skyview\",\"line\":8,\"col\":33,\"reason\":\"note reaches only the window of author, and a count of all_posts would tell the window something of rows that are not its own\",\"help\":\"show the rows to those it reaches alone, allow caller == author in view PostRow\",\"kind\":\"owned-field\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Count.skyview\",\"line\":8,\"col\":29,\"reason\":\"note reaches only the window of author, and a count of all_posts would tell the window something of rows that are not its own\",\"help\":\"show the rows to those it reaches alone, allow caller == author in view PostRow\",\"kind\":\"owned-field\"}]}\n"

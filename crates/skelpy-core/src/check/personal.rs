@@ -2,13 +2,14 @@
 //! on each field it reads the record it is read from, so the passes here that read it run after it and ask the record.
 
 use super::declassify::{check_declassify, check_declassify_in};
+use super::each::{Totalled, total_of};
 use super::personal_effect::{check_effect, check_pure, check_steps};
 use super::program::{Mode, Program, QueueNeed, Total};
 use super::sent::Sent;
 use super::typecheck::carries_personal;
 use super::types::Whose;
 use super::walk::{children, inner_blocks, walk_expr, walk_expr_mut, walk_stmts_mut};
-use super::whose::Known;
+use super::whose::{Items, Known};
 use crate::errors::{Found, Result, Span, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, ItemKind, Owned, Step, Stmt, StmtKind};
 use crate::syntax::show::show_type;
@@ -455,23 +456,28 @@ fn check_flow(prog: &Program, flow: &ast::Flow, span: &Span) -> Result<()> {
     Ok(())
 }
 
+// The row that a total reads, which no program names.
+const ROW: &str = "|row|";
+
 // A total of a flow counts rows that are not all the window's own, and what it reads of its row was held to what the view
 // shows them all (`screen::check_total`). What it reads elsewhere, through a pure or in a row it finds, is held to the same:
 // nothing that is a person's but the caller's own, nor what the view shows only to some.
 fn check_total(prog: &Program, total: &Total) -> Result<()> {
-    let ExprKind::Map { agg: Some(agg), item, body, where_, .. } = &total.expr.kind else { return Ok(()) };
+    let Some(Totalled { what, parts, .. }) = total_of(&total.expr) else { return Ok(()) };
     let Some(flow) = prog.flow(&total.flow) else { return Ok(()) };
     let Some(view) = prog.view(&flow.view) else { return Ok(()) };
-    let what = format!("{} of {}", agg.name(), total.flow);
+    let what = format!("{} of {}", what.name(), total.flow);
     let mut known = Known::new(prog);
-    known.param(item);
+    known.param(ROW);
     for field in view.fields.iter().filter(|field| reaches_each_window(prog, flow, view, &field.name)) {
-        known.opens(item, &field.name);
+        known.opens(ROW, &field.name);
     }
+    let mut rows = Items::of_rows(known, ROW);
     let owned = |name: &str| view.owned.iter().any(|one| one.name == name);
-    for part in where_.as_deref().into_iter().chain([&**body]) {
-        let asked = known.asked(part);
-        if !known.all_callers(&asked.people)
+    for one in parts {
+        let Some((item, part)) = one.written() else { continue };
+        let known = rows.inside(item);
+        if !known.all_callers(&known.people(part))
             && let Some((e, read)) = personal_part(prog, part)
         {
             return fail_help(
@@ -488,7 +494,7 @@ fn check_total(prog: &Program, total: &Total) -> Result<()> {
                 open.insert(e.id);
             }
         });
-        known = asked.yes;
+        rows.go_on(one.what, item, part);
         if let Some(name) = reads_field(prog, part, &view.of.name, &owned, &open, &mut BTreeSet::new()) {
             let whom = show_owned(view.owned.iter().find(|one| one.name == name).expect("an owned field"));
             return fail_help(

@@ -5,6 +5,6 @@
 
 <template>
   <main class="sky-page">
-    <p>{count(all) { o in o.qty > 0 }}</p>
+    <p>{all.count(|o| o.qty > 0)}</p>
   </main>
 </template>

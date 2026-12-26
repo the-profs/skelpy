@@ -620,41 +620,15 @@ pub(crate) fn mean(values: &mut Vec<Value>) -> Result<Value, Stop> {
     Ok(Value::Some(Arc::new(held(result, "mean", kind)?)))
 }
 
-/// The row of `first` or `last`: of the rows whose body holds, the one with the smallest field `by` (or the largest),
-/// the earliest of those that tie (or the latest); without `by`, the first or the last in order.
-pub(crate) fn chosen(
-    rows: &[Value],
-    held: &[Value],
-    last: bool,
-    by: Option<&str>,
-    left: &mut u64,
-) -> Result<Value, Stop> {
-    let mut best: Option<(&Value, Value)> = None;
-    for (row, holds) in rows.iter().zip(held) {
-        if !holds.is_truthy() {
-            continue;
-        }
-        let Some(by) = by else {
-            if last || best.is_none() {
-                best = Some((row, Value::None));
-            }
-            continue;
-        };
-        let key = row.reveal().field(by).map_or(Value::None, |key| key.reveal().clone());
-        step(left, best.as_ref().map_or(0, |(_, best_key)| compared(&key, best_key)))?;
-        let better = match &best {
-            None => true,
-            // A row whose field was forgotten comes after every row that has one, whichever is asked for.
-            Some((_, best_key)) if unknown(&[&key]) => last && unknown(&[best_key]),
-            Some((_, best_key)) if unknown(&[best_key]) => true,
-            Some((_, best_key)) if last => order(&key, best_key)?.is_ge(),
-            Some((_, best_key)) => order(&key, best_key)?.is_lt(),
-        };
-        if better {
-            best = Some((row, key));
-        }
+/// Whether the value of a key goes before the one kept with another: the least of them, or the `last` of the greatest,
+/// and past every one that has a key, one whose key was forgotten.
+pub(crate) fn goes_before(key: &Value, kept: &Value, last: bool) -> Result<bool, Stop> {
+    match (unknown(&[key]), unknown(&[kept])) {
+        (true, of_kept) => Ok(last && of_kept),
+        (false, true) => Ok(true),
+        (false, false) if last => Ok(order(key, kept)?.is_ge()),
+        (false, false) => Ok(order(key, kept)?.is_lt()),
     }
-    Ok(best.map_or(Value::None, |(row, _)| Value::Some(Arc::new(row.clone()))))
 }
 
 /// A method of the library asked of a value with these arguments, each revealed; none when the value is not of a

@@ -1,4 +1,4 @@
 
   export shared n = 1
   
-  pure q(total: Int) -> Int { fold([1], 0) { total, x in total + x } }
+  pure q(total: Int) -> Int { [1].fold(0, |total, x| total + x) }

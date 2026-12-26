@@ -102,7 +102,7 @@ test "a number written comes back the same, and a query finds it" {
   add(9, 0.30000000000000004, 0.12345678901234567890123456789012345678, 255, 9223372036854775809, some(18446744073709551616)) as operator
   expect done == 1
   let found = by_numbers(0.30000000000000004, 0.12345678901234567890123456789012345678, 255, 9223372036854775809) as operator
-  expect sum(found) { g in g.id } == 9
+  expect found.sum(|g| g.id) == 9
   let nine = good(9) as operator
   expect nine is some(g) and g.serial == 9223372036854775809 and g.rate == 0.12345678901234567890123456789012345678 and g.hash is some(h) and h == 18446744073709551616
 }

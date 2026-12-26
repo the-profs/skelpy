@@ -183,7 +183,7 @@ fn what_another_language_writes_in_the_lines_of_a_pure_is_said_with_what_is_writ
 
 #[test]
 fn the_kind_of_a_function_starts_with_pure() {
-    let text = "pure f(xs: List[Int], g: (Int) -> Int) -> Int { sum(xs) { x in g(x) } }";
+    let text = "pure f(xs: List[Int], g: (Int) -> Int) -> Int { xs.sum(|x| g(x)) }";
     let err = refused(&[("s.sky", text)]);
     assert_eq!(err.reason, "the kind of a function starts with pure");
     assert!(matches!(&err.replace[..], [Replace::Text { old, text, .. }] if old == "(" && text == "pure("));
@@ -277,9 +277,9 @@ fn a_method_of_another_kind_is_said_to_be_of_it_and_is_never_changed_for_one_nea
 
 #[test]
 fn a_name_that_is_not_wanted_is_not_read() {
-    let sum = |body: &str| format!("pure f(xs: List[(Int, Int)]) -> Int {{ sum(xs) {{ (_, n) in {body} }} }}");
+    let sum = |body: &str| format!("pure f(xs: List[(Int, Int)]) -> Int {{ xs.sum(|(_, n)| {body}) }}");
     let help = "give what is read a name: |row| row.open";
-    wrong_and_right(&sum("_"), "1:59: _ stands where a name is not wanted, and names nothing", help, &sum("n"));
+    wrong_and_right(&sum("_"), "1:55: _ stands where a name is not wanted, and names nothing", help, &sum("n"));
 }
 
 // A name of a module is one thing and a name of the entry another, though they are spelled alike: what a module's pure

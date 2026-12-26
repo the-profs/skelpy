@@ -23,5 +23,5 @@ effect add(state: Stage) {
 
 effect said() -> List[Stage] locks orders {
   allow anyone
-  map(orders) { order in order.state }
+  orders.map(|order| order.state)
 }

@@ -9,7 +9,7 @@
 <template>
   <main>
     <h1>{t.title()}</h1>
-    <p>{stock} {left()} {count(mine) { o in true }}</p>
+    <p>{stock} {left()} {mine.count()}</p>
     <input s-model="qty" aria-label="qty" />
     <input s-model="note" aria-label="note" />
     <button type="button" @click="buy(qty, note)">buy</button>

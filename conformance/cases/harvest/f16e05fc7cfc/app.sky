@@ -17,7 +17,7 @@ record Claim {
 shared pools: List[Pool] = []
 shared claims: List[Claim] = []
 
-invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0
+invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0
 
 effect open(size: Int) -> Id {
   allow caller == operator

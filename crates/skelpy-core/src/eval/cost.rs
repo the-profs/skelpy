@@ -76,7 +76,7 @@ fn weight(op: &Op, code: &Code) -> u64 {
         | Op::Keep(_)
         | Op::KeepValue(_)
         | Op::Gathered { .. }
-        | Op::Choose { .. }
+        | Op::Best { .. }
         | Op::Totalled(_)
         | Op::Count { .. }
         | Op::Mean { .. }

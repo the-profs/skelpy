@@ -21,11 +21,11 @@ gate stripe secret stripe_key key event: Text {
 every 1.day { tick() }
 
 pure total_of(xs: List[Order]) -> Money[eur] {
-  fold(xs, 0 eur) { sum, o in sum + o.total }
+  xs.fold(0 eur, |sum, o| sum + o.total)
 }
 
 pure totals(xs: List[Order]) -> List[Money[eur]] {
-  map(xs) { o in o.total }
+  xs.map(|o| o.total)
 }
 
 export pure size(n: Int) -> Text {

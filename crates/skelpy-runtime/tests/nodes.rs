@@ -21,6 +21,9 @@ fn compiled(text: &str) -> Arc<Program> {
 // Each test of a program holds on two and on three nodes, whatever the seed.
 fn holds_on_nodes(text: &str) {
     let prog = compiled(text);
+    for run in World::simulate(&prog, 40, 1) {
+        assert_eq!(run.broken, None, "{} on one server", run.test);
+    }
     for nodes in [2, 3] {
         for run in World::simulate_cluster(&prog, 40, 1, nodes).expect("it is placed") {
             if let Some(broken) = run.broken {
@@ -460,4 +463,30 @@ fn a_job_that_asks_a_service_runs_once_on_the_node_of_its_rows() {
         let said = rows.iter().find(|row| row.field("id") == Some(&id)).and_then(|row| row.field("said"));
         assert_eq!(said, Some(&Value::text(if at == 0 { "p1" } else { "" })));
     }
+}
+
+// What a test says its state starts from is in no event: a server that stopped before anything was written came back
+// with what the program starts from, and the test ended in what neither of the two starts makes.
+#[test]
+fn what_a_test_starts_from_is_there_after_a_stop_of_the_server() {
+    holds_on_nodes(
+        r#"
+        record Box { id: Id, weight: Int }
+        shared stock = 5
+        shared boxes: List[Box] = []
+        effect take() locks stock { allow anyone  stock <- stock - 1 }
+        effect add(weight: Int) locks boxes { allow anyone  boxes <- append(boxes, Box { id: Id.new(), weight: weight }) }
+        test "a number" {
+          stock = 9
+          take() as anna
+          take() as anna
+          expect stock == 7
+        }
+        test "the rows of a list" {
+          boxes = [Box { id: Id.new(), weight: 3 }, Box { id: Id.new(), weight: 4 }]
+          add(5) as anna
+          expect boxes.sum(|box| box.weight) == 12
+        }
+        "#,
+    );
 }

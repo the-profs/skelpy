@@ -58,15 +58,15 @@ pub struct Total {
     pub screen: String,
     /// The flow.
     pub flow: String,
-    /// The aggregate.
+    /// The total itself.
     pub expr: Expr,
 }
 
 impl Total {
-    /// The name of the aggregate: `sum`, `count`, or `mean`.
+    /// What it says of the rows: `sum`, `count`, or `mean`.
     #[must_use]
-    pub fn agg(&self) -> &'static str {
-        if let ExprKind::Map { agg: Some(agg), .. } = &self.expr.kind { agg.name() } else { "" }
+    pub fn says(&self) -> &str {
+        if let ExprKind::Method { name, .. } = &self.expr.kind { name } else { "" }
     }
 }
 

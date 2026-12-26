@@ -10,7 +10,7 @@ stdout = "Effects\n- place(id: Id, total: Int, paid: Bool)\n  allowed when: anyo
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- recent: rows of orders through view OrderRow: id, total, paid; open to anyone; every row, at most 2, kept current\n- count(recent) { o in true }: the count of flow recent, worked out on the server over every row the window may see, and sent as the one value, kept current\n\nCalls\n- nothing\n"
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- recent: rows of orders through view OrderRow: id, total, paid; open to anyone; every row, at most 2, kept current\n- recent.count(): the count of flow recent, worked out on the server over every row the window may see, and sent as the one value, kept current\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

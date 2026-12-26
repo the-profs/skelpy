@@ -13,7 +13,7 @@
 <template>
   <main>
     <h1>{t.title}</h1>
-    <p>{count(all) { r in r.seats >= least }} {typing}</p>
+    <p>{all.count(|r| r.seats >= least)} {typing}</p>
     <label>Search <input s-model="search" /></label>
     <label>Least <input type="number" s-model="least" /></label>
     <select s-model="language" aria-label="Language"><option value="it">it</option><option value="en">en</option></select>

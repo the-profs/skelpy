@@ -35,11 +35,11 @@ implement Priced for Order {
 pure large(order: Order) -> Bool { order.total > 100 }
 
 export pure largest(all: List[Order]) -> Option[Order] {
-  last(all) { order in large(order) } by total
+  all.filter(|order| large(order)).max_by(|one| one.total)
 }
 
 export pure said(card: Card) -> Text { if card.note is some(note) { note } else { "for {card.total}" } }
 
-export pure most[T: Priced](all: List[T]) -> Int { sum(all) { one in one.price() } }
+export pure most[T: Priced](all: List[T]) -> Int { all.sum(|one| one.price()) }
 
 export pure cost(order: Order) -> Int { match order { Order { total } -> total } }

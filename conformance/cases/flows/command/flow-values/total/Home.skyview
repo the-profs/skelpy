@@ -5,6 +5,6 @@
 
 <template>
   <main>
-    <p s-for="line in all key line.id">{count(lines_of(line.of)) { l in true }}</p>
+    <p s-for="line in all key line.id">{lines_of(line.of).count()}</p>
   </main>
 </template>

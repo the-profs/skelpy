@@ -137,7 +137,7 @@ struct Named {
 struct Drawing {
     seed: u64,
     names: Vec<Named>,
-    // Where the names a line may set begin: those of the function, the map, or the pure it is in.
+    // Where the names a line may set begin: those of the function or the pure it is in.
     own: usize,
     looping: bool,
     gives: Kind,
@@ -203,11 +203,12 @@ impl Drawing {
         drawn
     }
 
-    // The block of a map or of a function, whose lines set no name around it.
-    fn inside<T>(&mut self, names: Vec<(String, Kind)>, draw: impl FnOnce(&mut Self) -> T) -> T {
-        let outer = (std::mem::replace(&mut self.own, self.names.len()), std::mem::replace(&mut self.looping, false));
-        let drawn = self.with(names, draw);
-        (self.own, self.looping) = outer;
+    // The block of a function, whose lines set no name around it, and which a `return` in it ends.
+    fn function(&mut self, names: Vec<(String, Kind)>, gives: Kind) -> Block {
+        let outer = (self.own, self.looping, self.gives, self.tries, self.again);
+        (self.own, self.looping, self.gives, self.tries, self.again) = (self.names.len(), false, gives, false, false);
+        let drawn = self.with(names, |it| it.block(gives));
+        (self.own, self.looping, self.gives, self.tries, self.again) = outer;
         drawn
     }
 
@@ -438,7 +439,7 @@ impl Drawing {
                 4 => {
                     let list = Box::new(self.value(Kind::List));
                     let item = self.fresh(false);
-                    let body = self.inside(vec![(item.clone(), Kind::Int)], |it| it.block(Kind::Int));
+                    let body = self.function(vec![(item.clone(), Kind::Int)], Kind::Int);
                     E::Sum(list, item, body)
                 }
                 5 => {
@@ -447,7 +448,7 @@ impl Drawing {
                     let names = self.with(vec![(sum.clone(), Kind::Int)], |it| (sum, it.fresh(false)));
                     let (sum, item) = names;
                     let bound = vec![(sum.clone(), Kind::Int), (item.clone(), Kind::Int)];
-                    let body = self.inside(bound, |it| it.block(Kind::Int));
+                    let body = self.function(bound, Kind::Int);
                     E::Fold(list, from, sum, item, body)
                 }
                 6 | 7 => match self.seen(Kind::Func, false) {
@@ -483,16 +484,13 @@ impl Drawing {
                 5 => {
                     let list = Box::new(self.value(Kind::List));
                     let item = self.fresh(false);
-                    let body = self.inside(vec![(item.clone(), Kind::Int)], |it| it.block(Kind::Int));
+                    let body = self.function(vec![(item.clone(), Kind::Int)], Kind::Int);
                     E::Map(list, item, body)
                 }
                 6 => {
                     let list = Box::new(self.value(Kind::List));
                     let item = self.fresh(false);
-                    let outer = (self.gives, self.tries, self.again);
-                    (self.gives, self.tries, self.again) = (Kind::Bool, false, false);
-                    let body = self.inside(vec![(item.clone(), Kind::Int)], |it| it.block(Kind::Bool));
-                    (self.gives, self.tries, self.again) = outer;
+                    let body = self.function(vec![(item.clone(), Kind::Int)], Kind::Bool);
                     E::Filter(list, Box::new(E::Function(item, body)))
                 }
                 _ => E::Values(Box::new(self.value(Kind::Map))),
@@ -518,10 +516,7 @@ impl Drawing {
             }
             Kind::Func => {
                 let param = self.fresh(false);
-                let outer = (self.gives, self.tries, self.again);
-                (self.gives, self.tries, self.again) = (Kind::Int, false, false);
-                let body = self.inside(vec![(param.clone(), Kind::Int)], |it| it.block(Kind::Int));
-                (self.gives, self.tries, self.again) = outer;
+                let body = self.function(vec![(param.clone(), Kind::Int)], Kind::Int);
                 E::Function(param, body)
             }
         }
@@ -721,6 +716,20 @@ impl Text {
         self.call(name, args);
     }
 
+    // What a method makes of a list with the function written in it.
+    fn over(&mut self, list: &E, name: &str, from: Option<&E>, takes: &str, body: &Block) {
+        self.put("(");
+        self.value(list);
+        let _ = write!(self.0, ").{name}(");
+        if let Some(from) = from {
+            self.value(from);
+            self.put(", ");
+        }
+        let _ = write!(self.0, "|{takes}| ");
+        self.block("", body);
+        self.put(")");
+    }
+
     fn value(&mut self, e: &E) {
         match e {
             E::Int(n) if *n < 0 => {
@@ -788,22 +797,14 @@ impl Text {
                 self.value(key);
                 self.put("]");
             }
-            E::Map(list, item, body) => {
-                self.call("map", &[list]);
-                self.put(" ");
-                self.block(&format!(" {item} in"), body);
-            }
+            E::Map(list, item, body) => self.over(list, "map", None, item, body),
             E::Sum(list, item, body) => {
                 self.put("(");
-                self.call("sum", &[list]);
-                self.put(" ");
-                self.block(&format!(" {item} in"), body);
+                self.over(list, "sum", None, item, body);
                 self.put(" % 997)");
             }
             E::Fold(list, from, sum, item, body) => {
-                self.call("fold", &[list, from]);
-                self.put(" ");
-                self.block(&format!(" {sum}, {item} in"), body);
+                self.over(list, "fold", Some(from), &format!("{sum}, {item}"), body);
             }
             E::Filter(list, keep) => self.method(list, "filter", &[keep]),
             E::Function(param, body) => {
@@ -1021,6 +1022,13 @@ impl<'p> Reading<'p> {
         }
     }
 
+    // What the function written in a method gives, which sees the names around it.
+    fn over(&mut self, given: Names<'p>, body: &'p Block) -> Result<V<'p>, Leave<'p>> {
+        let mut names = self.names.clone();
+        names.extend(given);
+        self.called(names, body)
+    }
+
     fn apply(&mut self, function: &V<'p>, arg: i64) -> Result<V<'p>, Leave<'p>> {
         let V::Func(function) = function else { panic!("a function") };
         let mut names = function.2.clone();
@@ -1110,14 +1118,14 @@ impl<'p> Reading<'p> {
             E::Map(list, item, body) => {
                 let mut out = Vec::new();
                 for n in self.value(list)?.list() {
-                    out.push(self.within(vec![(item.as_str(), V::Int(n))], |it| it.block(body))?.int());
+                    out.push(self.over(vec![(item.as_str(), V::Int(n))], body)?.int());
                 }
                 V::List(out)
             }
             E::Sum(list, item, body) => {
                 let mut sum = 0;
                 for n in self.value(list)?.list() {
-                    sum += self.within(vec![(item.as_str(), V::Int(n))], |it| it.block(body))?.int();
+                    sum += self.over(vec![(item.as_str(), V::Int(n))], body)?.int();
                 }
                 small(sum)
             }
@@ -1125,8 +1133,7 @@ impl<'p> Reading<'p> {
                 let list = self.value(list)?.list();
                 let mut held = self.value(from)?;
                 for n in list {
-                    let names = vec![(sum.as_str(), held), (item.as_str(), V::Int(n))];
-                    held = self.within(names, |it| it.block(body))?;
+                    held = self.over(vec![(sum.as_str(), held), (item.as_str(), V::Int(n))], body)?;
                 }
                 held
             }

@@ -5,7 +5,7 @@
 
 <template>
   <main class="sky-page">
-    <p>{sum(open_orders) { o in o.total }}</p>
+    <p>{open_orders.sum(|o| o.total)}</p>
     <div class="sky-contents" s-for="o in open_orders key o.id">
       <p>{o.total}</p>
     </div>

@@ -1,113 +1,339 @@
 //! The library as the checker knows it (docs/reference.md, "The library"): every method of each kind, and what a kind
 //! is asked of itself, `Date.of(2026, 12, 25)`, with what each takes and gives. What is not here does not compile.
+//!
+//! Each is declared as a pure of a program is, `map[U](each: pure(T) -> U) -> List[U]`, and a call of it is read as one of
+//! such a pure is: what it is asked of and what it is given say what the kinds it takes stand for.
 
-use super::types::{Ty, TyKind};
-use crate::syntax::ast::{Expr, ExprKind};
-use crate::value::number::{Number, ROUNDINGS, Width};
+use super::types::{Ty, TyKind, plain};
+use crate::syntax::ast::{Expr, ExprKind, FUNCTION, KindParam, SELF, SType, TUPLE};
+use crate::syntax::parser::{parse_kind, parse_signature};
+use crate::value::number::{Number, ROUNDINGS};
 use crate::value::time::parse_clock;
 use crate::zones::Zone;
+use std::sync::OnceLock;
 
 /// What a method takes.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Takes {
-    /// An `Int`.
-    Int,
-    /// A `Text`.
-    Text,
+    /// A value of a kind, or a function.
+    Kind(Ty),
     /// How a result is rounded, written.
     Rounding,
-    /// A value of the kind the method is asked of.
-    Same,
-    /// A `Decimal`.
-    Decimal,
     /// A share in whole parts of a hundred, or a `Decimal` of them.
     Share,
     /// The name of a zone, `Europe/Rome`.
     Zone,
     /// A time of day, `09:30`.
     Clock,
-    /// A key of the map, or what the set holds.
-    Key,
-    /// A value of the map.
-    Item,
-    /// A list of what a kind made of one holds.
-    Items,
-    /// A function that says yes or no of each value the list holds.
-    Test,
 }
 
-/// What a method gives, of the kind it is asked of.
-#[derive(Clone, Copy)]
-pub(super) enum Gives {
-    Bool,
-    Int,
-    Decimal,
-    Text,
-    Time,
-    Duration,
-    Date,
-    Zoned,
-    Bytes,
-    Same,
-    OptOfItem,
-    OptOfSame,
-    OptOfText,
-    ListOfSame,
-    ListOfKeys,
-    ListOfItems,
-    ListOfEntries,
-    ListOfBytes,
+/// A method. One name may be of two, which take as many values as the other does not.
+#[derive(Debug)]
+pub(super) struct Method {
+    /// Its name.
+    pub(super) name: String,
+    /// The kinds it takes: those of what it is asked of, the `T` of a `List[T]`, and its own.
+    pub(super) kinds: Vec<KindParam>,
+    /// What it is asked of.
+    pub(super) of: Ty,
+    /// What it is given.
+    pub(super) takes: Vec<Takes>,
+    /// The name of each value it is given.
+    pub(super) names: Vec<String>,
+    /// What it gives.
+    pub(super) gives: Ty,
 }
 
-/// A method: its name, what it takes, and what it gives. One name may be of two, which take as many values as the other
-/// does not.
-pub(super) type Method = (&'static str, &'static [Takes], Gives);
-
-fn byte() -> Ty {
-    Ty::of(TyKind::Number(Number::Fixed(Width::U8)))
+/// What is asked of a kind: its methods as they are written, a line for each. One is read when a program first asks for
+/// it, so that a program pays for what it uses.
+pub(super) struct Asked {
+    of: &'static str,
+    written: &'static str,
+    lines: OnceLock<Vec<Line>>,
 }
 
-impl Takes {
-    /// What it takes, as a mistake says it.
-    pub(super) fn name(self) -> &'static str {
-        match self {
-            Takes::Int => "Int",
-            Takes::Text => "Text",
-            Takes::Rounding => "rounding",
-            Takes::Same => "a value of its kind",
-            Takes::Decimal => "Decimal",
-            Takes::Share => "Int or Decimal",
-            Takes::Zone => "the Text of a zone",
-            Takes::Clock => "the Text of a time of day",
-            Takes::Key => "a key",
-            Takes::Item => "a value",
-            Takes::Items => "a List",
-            Takes::Test => "a function that gives a Bool",
-        }
+struct Line {
+    name: &'static str,
+    written: &'static str,
+    read: OnceLock<Method>,
+}
+
+const fn asked_of(of: &'static str, written: &'static str) -> Asked {
+    Asked { of, written, lines: OnceLock::new() }
+}
+
+// The methods of each kind of value. `Self` is the kind of what one is asked of, where it is not one alone.
+static OF_VALUES: [Asked; 14] = [
+    asked_of(
+        "Text",
+        "contains(part: Text) -> Bool
+        length() -> Int
+        trim() -> Text
+        lower() -> Text
+        upper() -> Text
+        starts_with(start: Text) -> Bool
+        ends_with(end: Text) -> Bool
+        bytes() -> Bytes",
+    ),
+    asked_of(
+        "List[T]",
+        "length() -> Int
+        first() -> Option[T]
+        last() -> Option[T]
+        filter(test: pure(T) -> Bool) -> List[T]
+        map[U](each: pure(T) -> U) -> List[U]
+        find(test: pure(T) -> Bool) -> Option[T]
+        any(test: pure(T) -> Bool) -> Bool
+        all(test: pure(T) -> Bool) -> Bool
+        count(test: pure(T) -> Bool) -> Int
+        sum() -> T
+        sum[U](each: pure(T) -> U) -> U
+        mean() -> Option[T]
+        mean[U](each: pure(T) -> U) -> Option[U]
+        fold[A](start: A, next: pure(A, T) -> A) -> A
+        min_by[Key: Ordered](key: pure(T) -> Key) -> Option[T]
+        max_by[Key: Ordered](key: pure(T) -> Key) -> Option[T]",
+    ),
+    asked_of(
+        "Money",
+        "percent(share: Share, how: Rounding) -> Self
+        times(by: Decimal, how: Rounding) -> Self
+        divide(by: Self, places: Int, how: Rounding) -> Decimal
+        divide(by: Share, how: Rounding) -> Self
+        split(parts: Int) -> List[Self]",
+    ),
+    asked_of("Id", "short() -> Text"),
+    asked_of(
+        "Int",
+        "abs() -> Self
+        count_ones() -> Int
+        leading_zeros() -> Int
+        trailing_zeros() -> Int
+        rotate_left(by: Int) -> Self
+        rotate_right(by: Int) -> Self
+        wrapping_add(other: Self) -> Self
+        wrapping_sub(other: Self) -> Self
+        wrapping_mul(other: Self) -> Self",
+    ),
+    asked_of(
+        "Decimal",
+        "abs() -> Decimal
+        divide(by: Decimal, places: Int, how: Rounding) -> Decimal
+        round(places: Int, how: Rounding) -> Decimal
+        fixed(places: Int) -> Text",
+    ),
+    asked_of(
+        "Float",
+        "abs() -> Float
+        floor() -> Float
+        ceil() -> Float
+        trunc() -> Float
+        round() -> Float
+        sqrt() -> Float
+        cbrt() -> Float
+        pow(to: Float) -> Float
+        exp() -> Float
+        ln() -> Float
+        log2() -> Float
+        log10() -> Float
+        sin() -> Float
+        cos() -> Float
+        tan() -> Float
+        asin() -> Float
+        acos() -> Float
+        atan() -> Float
+        atan2(other: Float) -> Float
+        sinh() -> Float
+        cosh() -> Float
+        tanh() -> Float
+        hypot(other: Float) -> Float
+        fixed(places: Int) -> Text",
+    ),
+    asked_of("Time", "in_zone(zone: Zone) -> Zoned"),
+    asked_of("Duration", "abs() -> Duration"),
+    asked_of(
+        "Date",
+        "year() -> Int
+        month() -> Int
+        day() -> Int
+        weekday() -> Int
+        plus_months(many: Int) -> Date
+        plus_years(many: Int) -> Date
+        at(clock: Clock, zone: Zone) -> Zoned
+        start(zone: Zone) -> Zoned",
+    ),
+    asked_of(
+        "Zoned",
+        "time() -> Time
+        date() -> Date
+        hour() -> Int
+        minute() -> Int
+        second() -> Int
+        weekday() -> Int
+        offset() -> Duration
+        zone() -> Text
+        plus_days(many: Int) -> Zoned
+        plus_months(many: Int) -> Zoned
+        plus_years(many: Int) -> Zoned",
+    ),
+    asked_of(
+        "Bytes",
+        "length() -> Int
+        slice(start: Int, end: Int) -> Bytes
+        list() -> List[u8]
+        hex() -> Text
+        base64() -> Text
+        text() -> Option[Text]",
+    ),
+    asked_of(
+        "Map[K, V]",
+        "length() -> Int
+        has(key: K) -> Bool
+        with(key: K, value: V) -> Map[K, V]
+        without(key: K) -> Map[K, V]
+        keys() -> List[K]
+        values() -> List[V]
+        entries() -> List[(K, V)]",
+    ),
+    asked_of(
+        "Set[T]",
+        "length() -> Int
+        has(item: T) -> Bool
+        with(item: T) -> Set[T]
+        without(item: T) -> Set[T]
+        within(other: Set[T]) -> Bool
+        list() -> List[T]",
+    ),
+];
+
+// What a kind is asked of itself, by its name.
+static OF_KINDS: [Asked; 7] = [
+    asked_of("Time", "parse(typed: Text) -> Option[Time]"),
+    asked_of("Duration", "parse(typed: Text) -> Option[Duration]"),
+    asked_of(
+        "Date",
+        "of(year: Int, month: Int, day: Int) -> Date
+        parse(typed: Text) -> Option[Date]",
+    ),
+    asked_of("Zoned", "parse(typed: Text) -> Option[Zoned]"),
+    asked_of(
+        "Bytes",
+        "of(items: List[u8]) -> Bytes
+        of_hex(typed: Text) -> Option[Bytes]
+        of_base64(typed: Text) -> Option[Bytes]",
+    ),
+    asked_of("Map", "of[K, V](entries: List[(K, V)]) -> Map[K, V]"),
+    asked_of("Set", "of[T](items: List[T]) -> Set[T]"),
+];
+
+impl Asked {
+    fn kind(&self) -> &'static str {
+        self.of.split('[').next().unwrap_or_default()
     }
 
-    /// The one kind it takes of a value asked of this kind; none when a value is held to more than a kind.
-    pub(super) fn kind(self, recv: &Ty) -> Option<Ty> {
-        let place = |at: usize| recv.holds().get(at).map_or_else(Ty::any, |of| (*of).clone());
-        Some(match self {
-            Takes::Int => Ty::of(TyKind::Number(Number::Int)),
-            Takes::Text | Takes::Zone | Takes::Clock => Ty::of(TyKind::Text),
-            Takes::Same => Ty::of(recv.kind.clone()),
-            Takes::Decimal => Ty::of(TyKind::Number(Number::Decimal)),
-            Takes::Key => place(0),
-            Takes::Item => place(1),
-            Takes::Items => Ty::list(match &recv.kind {
-                TyKind::Bytes => byte(),
-                TyKind::Map(key, value) => Ty::of(TyKind::Tuple(vec![(**key).clone(), (**value).clone()])),
-                _ => place(0),
-            }),
-            Takes::Test => Ty::func(vec![place(0).with_marks([&recv.marks])], Ty::of(TyKind::Bool)),
-            Takes::Rounding | Takes::Share => return None,
+    fn lines(&self) -> &[Line] {
+        self.lines.get_or_init(|| {
+            let named = |written: &'static str| {
+                let written = written.trim();
+                let name = written.split(['[', '(']).next().unwrap_or_default();
+                Line { name, written, read: OnceLock::new() }
+            };
+            self.written.lines().map(named).collect()
         })
     }
 
+    fn read(&self, written: &str) -> Method {
+        let kind = parse_kind(self.of).expect("a kind of the library");
+        let mut held: Vec<KindParam> = kind.args.iter().map(|arg| KindParam::named(&arg.name)).collect();
+        if held.is_empty() && self.written.contains(SELF) {
+            held.push(KindParam::named(SELF));
+        }
+        // Where a kind holds none, `Self` is all that is known of what is asked.
+        let of =
+            if kind.args.is_empty() { held.first().map_or_else(Ty::any, Ty::taken) } else { kind_of(&kind, &held) };
+        let (own, one) = parse_signature(written).expect("a method of the library");
+        let kinds: Vec<KindParam> = held.into_iter().chain(own).collect();
+        let (names, takes) = one.params.into_iter().map(|param| (param.name, takes(&param.ty, &kinds))).unzip();
+        Method { name: one.name, takes, names, gives: kind_of(&one.ret, &kinds), of, kinds }
+    }
+
+    fn named(&self, name: &str) -> impl Iterator<Item = &Method> {
+        self.lines()
+            .iter()
+            .filter(move |line| line.name == name)
+            .map(|line| line.read.get_or_init(|| self.read(line.written)))
+    }
+
+    /// The method of a name, for a call that gives this many values: the first of the name when none takes as many.
+    pub(super) fn method(&self, name: &str, given: usize) -> Option<&Method> {
+        self.named(name).find(|one| one.takes.len() == given).or_else(|| self.named(name).next())
+    }
+
+    /// The names of its methods, each once.
+    pub(super) fn names(&self) -> Vec<&'static str> {
+        let mut names: Vec<&str> = self.lines().iter().map(|line| line.name).collect();
+        names.dedup();
+        names
+    }
+}
+
+fn takes(ty: &SType, kinds: &[KindParam]) -> Takes {
+    match ty.name.as_str() {
+        "Rounding" => Takes::Rounding,
+        "Share" => Takes::Share,
+        "Zone" => Takes::Zone,
+        "Clock" => Takes::Clock,
+        _ => Takes::Kind(kind_of(ty, kinds)),
+    }
+}
+
+// A kind as the library writes it, which are those of the language, and the ones a method takes.
+fn kind_of(ty: &SType, kinds: &[KindParam]) -> Ty {
+    if let Some(kind) = kinds.iter().find(|kind| kind.name == ty.name) {
+        return Ty::taken(kind);
+    }
+    let mut held: Vec<Ty> = ty.args.iter().map(|arg| kind_of(arg, kinds)).collect();
+    if let Some(kind) = Number::of(&ty.name).map(TyKind::Number).or_else(|| plain(&ty.name)) {
+        return Ty::of(kind);
+    }
+    if ty.name == TUPLE {
+        return Ty::of(TyKind::Tuple(held));
+    }
+    let last = held.pop().expect("a kind that holds one");
+    match (ty.name.as_str(), held.pop()) {
+        (FUNCTION, one) => Ty::func(held.into_iter().chain(one).collect(), last),
+        ("Map", Some(key)) => Ty::map(key, last),
+        ("Set", None) => Ty::set(last),
+        ("Option", None) => Ty::opt(last),
+        ("List", None) => Ty::list(last),
+        (name, _) => unreachable!("{name} is no kind of the library"),
+    }
+}
+
+impl Takes {
+    /// The kind a value it takes is of; none when it is held to more than a kind.
+    pub(super) fn kind(&self) -> Option<Ty> {
+        match self {
+            Takes::Kind(kind) => Some(kind.clone()),
+            Takes::Zone | Takes::Clock => Some(Ty::of(TyKind::Text)),
+            Takes::Rounding | Takes::Share => None,
+        }
+    }
+
+    /// What it takes, as a mistake says it, where a kind it takes is `shown`.
+    pub(super) fn said(&self, shown: impl Fn(&Ty) -> String) -> String {
+        match self {
+            Takes::Kind(kind) => return shown(kind),
+            Takes::Rounding => "rounding",
+            Takes::Share => "Int or Decimal",
+            Takes::Zone => "the Text of a zone",
+            Takes::Clock => "the Text of a time of day",
+        }
+        .to_string()
+    }
+
     /// What is wrong with a value written in the program that is of the kind and is not one it takes, with the help.
-    pub(super) fn written(self, given: &Expr) -> Option<(String, String)> {
+    pub(super) fn written(&self, given: &Expr) -> Option<(String, String)> {
         let ExprKind::Text(text) = &given.kind else { return None };
         match self {
             Takes::Zone if Zone::of(text).is_none() => Some((
@@ -127,205 +353,37 @@ impl Takes {
     }
 }
 
-/// What a method of the library gives, asked of a value of this kind.
-pub(super) fn gives(what: Gives, recv: &Ty) -> Ty {
-    let place = |at: usize| recv.holds().get(at).map_or_else(Ty::any, |of| (*of).clone());
-    let text = || Ty::of(TyKind::Text);
-    match what {
-        Gives::Bool => Ty::of(TyKind::Bool),
-        Gives::Int => Ty::of(TyKind::Number(Number::Int)),
-        Gives::Decimal => Ty::of(TyKind::Number(Number::Decimal)),
-        Gives::Text => text(),
-        Gives::Time => Ty::of(TyKind::Time),
-        Gives::Duration => Ty::of(TyKind::Duration),
-        Gives::Date => Ty::of(TyKind::Date),
-        Gives::Zoned => Ty::of(TyKind::Zoned),
-        Gives::Bytes => Ty::of(TyKind::Bytes),
-        Gives::Same => recv.clone(),
-        Gives::OptOfItem => Ty::opt(place(0)),
-        Gives::OptOfSame => Ty::opt(recv.clone()),
-        Gives::OptOfText => Ty::opt(text()),
-        Gives::ListOfSame => Ty::list(recv.clone()),
-        Gives::ListOfKeys => Ty::list(place(0)),
-        Gives::ListOfItems => Ty::list(place(1)),
-        Gives::ListOfEntries => Ty::list(Ty::of(TyKind::Tuple(vec![place(0), place(1)]))),
-        Gives::ListOfBytes => Ty::list(byte()),
-    }
-}
-
 /// The methods of a kind of value.
-#[allow(clippy::too_many_lines)]
-pub(super) fn library(kind: &TyKind) -> Option<&'static [Method]> {
-    use Takes as T;
-    const TEXT: &[Method] = &[
-        ("contains", &[T::Text], Gives::Bool),
-        ("length", &[], Gives::Int),
-        ("trim", &[], Gives::Text),
-        ("lower", &[], Gives::Text),
-        ("upper", &[], Gives::Text),
-        ("starts_with", &[T::Text], Gives::Bool),
-        ("ends_with", &[T::Text], Gives::Bool),
-        ("bytes", &[], Gives::Bytes),
-    ];
-    const LIST: &[Method] = &[
-        ("length", &[], Gives::Int),
-        ("first", &[], Gives::OptOfItem),
-        ("last", &[], Gives::OptOfItem),
-        ("filter", &[T::Test], Gives::Same),
-        ("find", &[T::Test], Gives::OptOfItem),
-        ("any", &[T::Test], Gives::Bool),
-        ("all", &[T::Test], Gives::Bool),
-    ];
-    const MONEY: &[Method] = &[
-        ("percent", &[T::Share, T::Rounding], Gives::Same),
-        ("times", &[T::Decimal, T::Rounding], Gives::Same),
-        ("divide", &[T::Same, T::Int, T::Rounding], Gives::Decimal),
-        ("divide", &[T::Share, T::Rounding], Gives::Same),
-        ("split", &[T::Int], Gives::ListOfSame),
-    ];
-    const WHOLE: &[Method] = &[
-        ("abs", &[], Gives::Same),
-        ("count_ones", &[], Gives::Int),
-        ("leading_zeros", &[], Gives::Int),
-        ("trailing_zeros", &[], Gives::Int),
-        ("rotate_left", &[T::Int], Gives::Same),
-        ("rotate_right", &[T::Int], Gives::Same),
-        ("wrapping_add", &[T::Same], Gives::Same),
-        ("wrapping_sub", &[T::Same], Gives::Same),
-        ("wrapping_mul", &[T::Same], Gives::Same),
-    ];
-    const DECIMAL: &[Method] = &[
-        ("abs", &[], Gives::Same),
-        ("divide", &[T::Same, T::Int, T::Rounding], Gives::Same),
-        ("round", &[T::Int, T::Rounding], Gives::Same),
-        ("fixed", &[T::Int], Gives::Text),
-    ];
-    const FLOAT: &[Method] = &[
-        ("abs", &[], Gives::Same),
-        ("floor", &[], Gives::Same),
-        ("ceil", &[], Gives::Same),
-        ("trunc", &[], Gives::Same),
-        ("round", &[], Gives::Same),
-        ("sqrt", &[], Gives::Same),
-        ("cbrt", &[], Gives::Same),
-        ("pow", &[T::Same], Gives::Same),
-        ("exp", &[], Gives::Same),
-        ("ln", &[], Gives::Same),
-        ("log2", &[], Gives::Same),
-        ("log10", &[], Gives::Same),
-        ("sin", &[], Gives::Same),
-        ("cos", &[], Gives::Same),
-        ("tan", &[], Gives::Same),
-        ("asin", &[], Gives::Same),
-        ("acos", &[], Gives::Same),
-        ("atan", &[], Gives::Same),
-        ("atan2", &[T::Same], Gives::Same),
-        ("sinh", &[], Gives::Same),
-        ("cosh", &[], Gives::Same),
-        ("tanh", &[], Gives::Same),
-        ("hypot", &[T::Same], Gives::Same),
-        ("fixed", &[T::Int], Gives::Text),
-    ];
-    const ID: &[Method] = &[("short", &[], Gives::Text)];
-    const TIME: &[Method] = &[("in_zone", &[T::Zone], Gives::Zoned)];
-    const DURATION: &[Method] = &[("abs", &[], Gives::Same)];
-    const DATE: &[Method] = &[
-        ("year", &[], Gives::Int),
-        ("month", &[], Gives::Int),
-        ("day", &[], Gives::Int),
-        ("weekday", &[], Gives::Int),
-        ("plus_months", &[T::Int], Gives::Same),
-        ("plus_years", &[T::Int], Gives::Same),
-        ("at", &[T::Clock, T::Zone], Gives::Zoned),
-        ("start", &[T::Zone], Gives::Zoned),
-    ];
-    const ZONED: &[Method] = &[
-        ("time", &[], Gives::Time),
-        ("date", &[], Gives::Date),
-        ("hour", &[], Gives::Int),
-        ("minute", &[], Gives::Int),
-        ("second", &[], Gives::Int),
-        ("weekday", &[], Gives::Int),
-        ("offset", &[], Gives::Duration),
-        ("zone", &[], Gives::Text),
-        ("plus_days", &[T::Int], Gives::Same),
-        ("plus_months", &[T::Int], Gives::Same),
-        ("plus_years", &[T::Int], Gives::Same),
-    ];
-    const BYTES: &[Method] = &[
-        ("length", &[], Gives::Int),
-        ("slice", &[T::Int, T::Int], Gives::Same),
-        ("list", &[], Gives::ListOfBytes),
-        ("hex", &[], Gives::Text),
-        ("base64", &[], Gives::Text),
-        ("text", &[], Gives::OptOfText),
-    ];
-    const MAP: &[Method] = &[
-        ("length", &[], Gives::Int),
-        ("has", &[T::Key], Gives::Bool),
-        ("with", &[T::Key, T::Item], Gives::Same),
-        ("without", &[T::Key], Gives::Same),
-        ("keys", &[], Gives::ListOfKeys),
-        ("values", &[], Gives::ListOfItems),
-        ("entries", &[], Gives::ListOfEntries),
-    ];
-    const SET: &[Method] = &[
-        ("length", &[], Gives::Int),
-        ("has", &[T::Key], Gives::Bool),
-        ("with", &[T::Key], Gives::Same),
-        ("without", &[T::Key], Gives::Same),
-        ("within", &[T::Same], Gives::Bool),
-        ("list", &[], Gives::ListOfKeys),
-    ];
-    Some(match kind {
-        TyKind::Text => TEXT,
-        TyKind::List(_) => LIST,
-        TyKind::Money(_) => MONEY,
-        TyKind::Id => ID,
-        TyKind::Number(Number::Decimal) => DECIMAL,
-        TyKind::Number(Number::Float) => FLOAT,
-        TyKind::Number(_) => WHOLE,
-        TyKind::Time => TIME,
-        TyKind::Duration => DURATION,
-        TyKind::Date => DATE,
-        TyKind::Zoned => ZONED,
-        TyKind::Bytes => BYTES,
-        TyKind::Map(..) => MAP,
-        TyKind::Set(_) => SET,
-        _ => return None,
-    })
+pub(super) fn library(kind: &TyKind) -> Option<&'static Asked> {
+    named(
+        &OF_VALUES,
+        match kind {
+            TyKind::Text => "Text",
+            TyKind::List(_) => "List",
+            TyKind::Money(_) => "Money",
+            TyKind::Id => "Id",
+            TyKind::Number(Number::Decimal) => "Decimal",
+            TyKind::Number(Number::Float) => "Float",
+            TyKind::Number(_) => "Int",
+            TyKind::Time => "Time",
+            TyKind::Duration => "Duration",
+            TyKind::Date => "Date",
+            TyKind::Zoned => "Zoned",
+            TyKind::Bytes => "Bytes",
+            TyKind::Map(..) => "Map",
+            TyKind::Set(_) => "Set",
+            _ => return None,
+        },
+    )
 }
 
-/// The method of a name among those of a kind, for a call that gives this many values: the first of the name when none
-/// takes as many.
-pub(super) fn method_of(all: &'static [Method], name: &str, given: usize) -> Option<&'static Method> {
-    let mut named = all.iter().filter(|(one, _, _)| *one == name);
-    named.clone().find(|(_, takes, _)| takes.len() == given).or_else(|| named.next())
+fn named(all: &'static [Asked], name: &str) -> Option<&'static Asked> {
+    all.iter().find(|one| one.kind() == name)
 }
 
 /// The kinds whose values have a method, by their names, for one asked of a value of another kind.
 pub(super) fn kinds_with(method: &str) -> Vec<&'static str> {
-    let any = Ty::any;
-    [
-        ("Text", TyKind::Text),
-        ("List", TyKind::List(Box::new(any()))),
-        ("Money", TyKind::Money(None)),
-        ("Id", TyKind::Id),
-        ("Int", TyKind::Number(Number::Int)),
-        ("Decimal", TyKind::Number(Number::Decimal)),
-        ("Float", TyKind::Number(Number::Float)),
-        ("Time", TyKind::Time),
-        ("Duration", TyKind::Duration),
-        ("Date", TyKind::Date),
-        ("Zoned", TyKind::Zoned),
-        ("Bytes", TyKind::Bytes),
-        ("Map", TyKind::Map(Box::new(any()), Box::new(any()))),
-        ("Set", TyKind::Set(Box::new(any()))),
-    ]
-    .into_iter()
-    .filter(|(_, kind)| library(kind).is_some_and(|all| all.iter().any(|(name, _, _)| *name == method)))
-    .map(|(name, _)| name)
-    .collect()
+    OF_VALUES.iter().filter(|of| of.lines().iter().any(|line| line.name == method)).map(Asked::kind).collect()
 }
 
 /// Whether a name is a kind that is asked something itself, `Id.new()`, `u8.of(x)`, `Date.parse(text)`.
@@ -333,25 +391,7 @@ pub(super) fn is_asked(name: &str) -> bool {
     name == "Id" || Number::of(name).is_some() || asked(name).is_some()
 }
 
-/// What a kind is asked of itself, by its name: the kind, open where what it is given says it, and what it has.
-pub(super) fn asked(name: &str) -> Option<(Ty, &'static [Method])> {
-    use Takes as T;
-    const TIME: &[Method] = &[("parse", &[T::Text], Gives::OptOfSame)];
-    const DATE: &[Method] = &[("of", &[T::Int, T::Int, T::Int], Gives::Same), ("parse", &[T::Text], Gives::OptOfSame)];
-    const BYTES: &[Method] = &[
-        ("of", &[T::Items], Gives::Same),
-        ("of_hex", &[T::Text], Gives::OptOfSame),
-        ("of_base64", &[T::Text], Gives::OptOfSame),
-    ];
-    const OF: &[Method] = &[("of", &[T::Items], Gives::Same)];
-    Some(match name {
-        "Time" => (Ty::of(TyKind::Time), TIME),
-        "Duration" => (Ty::of(TyKind::Duration), TIME),
-        "Date" => (Ty::of(TyKind::Date), DATE),
-        "Zoned" => (Ty::of(TyKind::Zoned), TIME),
-        "Bytes" => (Ty::of(TyKind::Bytes), BYTES),
-        "Map" => (Ty::map(Ty::any(), Ty::any()), OF),
-        "Set" => (Ty::set(Ty::any()), OF),
-        _ => return None,
-    })
+/// What a kind is asked of itself, by its name.
+pub(super) fn asked(name: &str) -> Option<&'static Asked> {
+    named(&OF_KINDS, name)
 }

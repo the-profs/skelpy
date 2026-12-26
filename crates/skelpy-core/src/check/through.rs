@@ -5,6 +5,7 @@
 //! each `var` the loop changes. And a pure gives what its last line does, or what a `return` or a `?` ends it with: what
 //! decides which of them is reached is in what it gives.
 
+use super::each::Each;
 use super::lines::never_ends;
 use super::walk::{children, inner_blocks, stmt_exprs};
 use crate::syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
@@ -367,15 +368,13 @@ pub(super) fn guards(e: &Expr) -> Vec<&Expr> {
     match &e.kind {
         ExprKind::If { cond, .. } => vec![cond],
         ExprKind::Binop { op, a, .. } if op == "and" || op == "or" => vec![a],
-        ExprKind::Fold { list, .. } => vec![list],
-        // What an Option or a Result has instead is worked out when it holds nothing, and what is asked of each item of a
+        // What an Option or a Result has instead is worked out when it holds nothing, and what is asked of each value of a
         // list as often as it has some.
         ExprKind::Method { recv, name, .. }
-            if matches!(name.as_str(), "default" | "or_err" | "filter" | "find" | "any" | "all") =>
+            if matches!(name.as_str(), "default" | "or_err") || Each::of(name).is_some() =>
         {
             vec![recv]
         }
-        ExprKind::Map { list, where_, .. } => std::iter::once(&**list).chain(where_.as_deref()).collect(),
         _ => Vec::new(),
     }
 }

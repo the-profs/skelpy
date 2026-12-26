@@ -7,11 +7,11 @@ record Order {
 
 shared orders: List[Order] = []
 
-pure paid_total() -> Int { sum(orders) { o in o.total where o.paid } }
-pure paid_count() -> Int { count(orders) { o in true where o.paid } }
-pure mean_total() -> Option[Int] { mean(orders) { o in o.total } }
-pure mean_paid() -> Option[Int] { mean(orders) { o in o.total where o.paid } }
-pure mean_price() -> Option[Money[eur]] { mean(orders) { o in o.price } }
+pure paid_total() -> Int { orders.filter(|o| o.paid).sum(|o| o.total) }
+pure paid_count() -> Int { orders.count(|o| o.paid) }
+pure mean_total() -> Option[Int] { orders.mean(|o| o.total) }
+pure mean_paid() -> Option[Int] { orders.filter(|o| o.paid).mean(|o| o.total) }
+pure mean_price() -> Option[Money[eur]] { orders.mean(|o| o.price) }
 pure shown(x: Option[Int]) -> Int { if x is some(n) { n } else { -1 } }
 pure cents(x: Option[Money[eur]]) -> Money[eur] { if x is some(n) { n } else { 0 eur } }
 
@@ -33,4 +33,4 @@ test "a where keeps the rows an aggregate reads" {
   expect cents(mean_price()) == 200 eur
 }
 
-pure p() -> Int { sum(orders) { o in o.total where o.total } }
+pure p() -> Int { orders.filter(|o| o.total).sum(|o| o.total) }

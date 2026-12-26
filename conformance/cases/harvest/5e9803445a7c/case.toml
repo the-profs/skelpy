@@ -10,7 +10,7 @@ stdout = "Effects\n- pay(order: Bill)\n  allowed when: caller == clock\n  run by
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Shop, at /, open to anyone\n\nReads\n- open_orders: rows of orders through view OrderRow: id, product, total, cost, note (to the person owner names only), address (personal data of owner, to that person only), price (a copy read from catalog, which may be old); open to anyone; rows where owner == caller, at most 20, kept current\n- sum(open_orders) { o in o.total }: the sum of flow open_orders, worked out on the server over every row the window may see, and sent as the one value, kept current\n\nCalls\n- nothing\n"
+stdout = "Screen Shop, at /, open to anyone\n\nReads\n- open_orders: rows of orders through view OrderRow: id, product, total, cost, note (to the person owner names only), address (personal data of owner, to that person only), price (a copy read from catalog, which may be old); open to anyone; rows where owner == caller, at most 20, kept current\n- open_orders.sum(|o| o.total): the sum of flow open_orders, worked out on the server over every row the window may see, and sent as the one value, kept current\n\nCalls\n- nothing\n"
 
 [[step]]
 run = ["processing","app.sky"]

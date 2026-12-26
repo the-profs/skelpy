@@ -83,7 +83,7 @@ effect rename(id: Id, title: Text) {
 
 effect count_items() -> Int locks items {
   allow anyone
-  count(items) { p in true }
+  items.length()
 }
 
 effect stamp_all() across tenants locks orgs {
@@ -121,7 +121,7 @@ test "two orgs are kept apart" {
   }
   let a = add_item("first") as anna in alpha
   let b = add_item("second") as bruno in beta
-  expect count(items) { p in true } == 2
+  expect items.length() == 2
   expect items[a].org == alpha
   let seen = count_items() as anna in alpha
   expect seen == 1
@@ -130,11 +130,11 @@ test "two orgs are kept apart" {
   expect items[b].title == "second"
   add_item("third") as anna in beta
   expect failure forbidden
-  expect count(items) { p in true } == 2
+  expect items.length() == 2
   // The operator sends a message into each organisation, which runs in it.
   stamp_all() as operator
   at 2.ms {
   }
-  expect count(items) { p in p.title == "stamped Alpha" and p.org == alpha } == 1
-  expect count(items) { p in p.title == "stamped Beta" and p.org == beta } == 1
+  expect items.count(|p| p.title == "stamped Alpha" and p.org == alpha) == 1
+  expect items.count(|p| p.title == "stamped Beta" and p.org == beta) == 1
 }

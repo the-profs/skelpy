@@ -4,6 +4,6 @@
 
 <template>
   <main>
-    <p>{count(rows) { r in tickets.any(|t| t.id == r.id and t.note == 'ill') }}</p>
+    <p>{rows.count(|r| tickets.any(|t| t.id == r.id and t.note == 'ill'))}</p>
   </main>
 </template>

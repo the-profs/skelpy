@@ -135,7 +135,7 @@ fn an_effect_writes_two_rows_of_a_list_that_it_holds_whole() {
 #[test]
 fn a_row_that_a_pure_finds_by_what_it_is_given_is_a_row_of_the_effect() {
     let pures = "pure held(of: Id) -> Int { if accounts[of] is some(one) { one.held } else { 0 } }
-pure most() -> Int { fold(accounts, 0) { top, one in max(top, one.held) } }
+pure most() -> Int { accounts.fold(0, |top, one| max(top, one.held)) }
 ";
     let effect = |of: &str| {
         format!(
@@ -263,7 +263,7 @@ fn a_file_that_names_a_module_it_does_not_import_is_told_to() {
 #[test]
 fn a_module_does_not_read_a_name_of_the_entry_for_its_own() {
     // `lines` is a list of the program's file, which the module does not see: its parameter is no such list.
-    let module = "export pure total(lines: List[Int]) -> Int { sum(lines) { n in n } }
+    let module = "export pure total(lines: List[Int]) -> Int { lines.sum() }
 export pure first(lines: Id) -> Id { let owner = lines  owner }
 ";
     let entry = "import sums
@@ -436,7 +436,7 @@ fn a_comma_may_stand_after_the_last_of_a_list() {
         "pure f() -> List[Int] { [1, 2,] }",
         "pure f() -> Map[Text, Int,] { [\"a\": 1,] }",
         "pure f() -> (Int, Int,) { (1, 2,) }",
-        "pure f(all: List[(Int, Int)]) -> Int { fold(all, 0,) { sum, (a, b,) in sum + a * b } }",
+        "pure f(all: List[(Int, Int)]) -> Int { all.fold(0, |sum, (a, b,)| sum + a * b,) }",
         "enum Shape { Dot, Rect(Int, Int,) }\npure f(s: Shape) -> Int { match s { Dot -> 0, Rect(a, b,) -> a * b } }",
         "pure first[T, U,](a: T, b: U, by: pure(T, U,) -> Int) -> Int { by(a, b,) }",
         "interface Sized { pure size(self,) -> Int }",

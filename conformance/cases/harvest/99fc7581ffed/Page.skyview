@@ -5,6 +5,6 @@
 
 <template>
   <main class="sky-page">
-    <p>{count(recent) { o in true }}</p>
+    <p>{recent.count()}</p>
   </main>
 </template>

@@ -107,7 +107,7 @@ pure put(t: Tree, n: Int) -> Tree {
   }
 }
 pure listed(t: Tree) -> List[Int] { match t { Leaf -> [], Node(l, n, r) -> listed(l) + [n] + listed(r) } }
-pure p(xs: List[Int]) -> List[Int] { listed(fold(xs, Leaf) { t, x in put(t, x) }) }";
+pure p(xs: List[Int]) -> List[Int] { listed(xs.fold(Leaf, |t, x| put(t, x))) }";
     let ints = |all: &[i64]| Value::List(all.iter().copied().map(Value::Int).collect());
     assert_eq!(gives(tree, &[ints(&[5, 2, 8, 2, 9, 1])]), "[1, 2, 5, 8, 9]");
     // A test asks of the tag alone, or names what it holds, also through an Option.

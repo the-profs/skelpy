@@ -23,5 +23,5 @@ effect add(title: Text, hours: Int) {
 
 effect shown() -> Text locks jobs {
   allow caller == operator
-  fold(jobs, "") { all, job in "{all}{job.title} {job.length} {job.urgent}. " }
+  jobs.fold("", |all, job| "{all}{job.title} {job.length} {job.urgent}. ")
 }

@@ -4,6 +4,6 @@
 
 <template>
   <main>
-    <p>{count(mine) { o in true }} are mine</p>
+    <p>{mine.count()} are mine</p>
   </main>
 </template>

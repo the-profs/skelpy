@@ -2,7 +2,7 @@
 //! these, each where it is kept, so nothing is copied only to be read.
 
 use super::Stop;
-use super::code::{Code, Shape as Asked, Src};
+use super::code::{Code, NO_FIELD, Shape as Asked, Src};
 use super::data;
 use super::library::{Bin, bin, sought, step};
 use super::machine::At;
@@ -86,7 +86,8 @@ pub(super) fn at_key(held: &Value, key: &Value, left: &mut u64) -> Result<Option
     data::at(held, key)
 }
 
-// A count of the rows whose field holds, or the sum of their field from a start.
+// A count of the rows whose field holds, or the sum of their field from a start; of no field, how many rows there are, or
+// the sum of the values themselves.
 pub(super) fn field_total(
     places: &mut [Known],
     code: &Code,
@@ -96,10 +97,16 @@ pub(super) fn field_total(
     sum: bool,
     left: &mut u64,
 ) -> Result<Value, Stop> {
-    let mut fields = Fields::new(code, field);
+    let mut fields = (field != NO_FIELD).then(|| Fields::new(code, field));
+    if !sum && fields.is_none() {
+        return Ok(Value::Int(i64::try_from(rows.len()).unwrap_or(i64::MAX)));
+    }
     let mut total = start.clone();
     for row in rows.runs().flatten() {
-        let held = fields.of(places, row)?;
+        let held = match &mut fields {
+            Some(fields) => fields.of(places, row)?,
+            None => row.reveal(),
+        };
         if !sum {
             if held.is_truthy()
                 && let Value::Int(n) = &mut total

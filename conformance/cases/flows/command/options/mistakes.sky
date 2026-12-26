@@ -36,5 +36,5 @@ effect lost() {
   said <- "a"
 }
 
-pure not_done(of: List[Row]) -> Int { count(of) { r in not r.done } }
-pure done(of: List[Row]) -> Int { sum(of) { r in 1 where r.done } }
+pure not_done(of: List[Row]) -> Int { of.count(|r| not r.done) }
+pure done(of: List[Row]) -> Int { of.filter(|r| r.done).sum(|r| 1) }

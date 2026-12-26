@@ -118,7 +118,7 @@ pub fn screen_surface(prog: &Program, name: &str, map: &ProgramMap) -> Option<Su
     for total in prog.totals.values().filter(|total| total.screen == name) {
         let says = format!(
             "the {} of flow {}, worked out on the server over every row the window may see, and sent as the one value, kept current",
-            total.agg(),
+            total.says(),
             total.flow
         );
         reads.add(Reached { name: show_written(&total.expr), lives: "total", says });

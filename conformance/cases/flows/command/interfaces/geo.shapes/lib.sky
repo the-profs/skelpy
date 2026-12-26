@@ -18,8 +18,8 @@ implement Shape for Hidden {
 }
 
 implement Shape for Group[T: Shape] {
-  pure area(self) -> Float { sum(self.items) { one in one.area() } }
-  pure scaled(self, by: Float) -> Self { Group { items: map(self.items) { one in one.scaled(by) } } }
+  pure area(self) -> Float { self.items.sum(|one| one.area()) }
+  pure scaled(self, by: Float) -> Self { Group { items: self.items.map(|one| one.scaled(by)) } }
 }
 
 implement Shape for Float {
@@ -27,5 +27,5 @@ implement Shape for Float {
   pure scaled(self, by: Float) -> Self { self * by }
 }
 
-export pure total[T: Shape + Ordered](all: List[T]) -> Float { sum(all) { one in one.area() } }
-export pure all_of[T: Shape](all: List[T]) -> Float { sum(all) { one in one.area() } + Hidden { r: 1.0 }.area() }
+export pure total[T: Shape + Ordered](all: List[T]) -> Float { all.sum(|one| one.area()) }
+export pure all_of[T: Shape](all: List[T]) -> Float { all.sum(|one| one.area()) + Hidden { r: 1.0 }.area() }

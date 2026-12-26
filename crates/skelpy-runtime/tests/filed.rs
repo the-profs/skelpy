@@ -23,7 +23,7 @@ shared books: List[Book] = []
 
 pure person(who: Id, name: Text) -> Person { Person { id: who, name: name } }
 pure twice(who: Id, name: Text) -> List[Person] { [person(who, name), person(who, "{name}!")] }
-pure once(who: Id, names: List[Text]) -> List[Person] { map(names) { name in person(who, name) } }
+pure once(who: Id, names: List[Text]) -> List[Person] { names.map(|name| person(who, name)) }
 pure two(who: Id, names: List[Text]) -> List[Person] { once(who, names) }
 pure three(who: Id, names: List[Text]) -> List[Person] { two(who, names) }
 pure four(who: Id, names: List[Text]) -> List[Person] { three(who, names) }
@@ -71,12 +71,12 @@ effect by_if(name: Option[Text]) {
 
 effect by_map(names: List[Text]) {
   allow anyone
-  books[caller].people <- map(names) { one in Person { id: caller, name: one } }
+  books[caller].people <- names.map(|one| Person { id: caller, name: one })
 }
 
 effect by_fold(names: List[Text]) {
   allow anyone
-  books[caller].people <- fold(names, []) { all, one in all + [Person { id: caller, name: one }] }
+  books[caller].people <- names.fold([], |all, one| all + [Person { id: caller, name: one }])
 }
 
 effect by_tuple(pair: (Int, Text)) {

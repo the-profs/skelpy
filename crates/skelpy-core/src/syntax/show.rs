@@ -8,6 +8,7 @@ use super::ast::{
 };
 use super::lexer::prec;
 use crate::bounds::whole_ms;
+use crate::check::each::is_start;
 use crate::text::own_name;
 use crate::value::Value;
 use crate::value::time::write_duration;
@@ -78,6 +79,18 @@ fn conditions(expr: &Expr) -> Option<Vec<&Expr>> {
 fn operand(expr: &Expr, least: u8, written: bool) -> String {
     let shown = show(expr, written);
     if binds(expr) < least { format!("({shown})") } else { shown }
+}
+
+/// Whether it binds as a value does, so that a field or a method is read of it with no parentheses around it.
+#[must_use]
+pub fn is_value(expr: &Expr) -> bool {
+    binds(expr) == VALUE
+}
+
+// What a method is given, without the zero that the checker gives a sum.
+fn given_by_the_program(method: &Expr, args: &[Expr], written: bool) -> String {
+    let args = args.iter().filter(|arg| !is_start(arg, method));
+    args.map(|arg| show(arg, written)).collect::<Vec<_>>().join(", ")
 }
 
 fn all(exprs: &[Expr], written: bool) -> String {
@@ -303,7 +316,7 @@ fn show(expr: &Expr, written: bool) -> String {
             "{}.{name}{}({}){}",
             operand(recv, VALUE),
             kind.as_ref().map_or_else(String::new, |kind| format!("[{}]", kind.name)),
-            all(args),
+            given_by_the_program(expr, args, written),
             purpose.as_ref().map_or_else(String::new, |purpose| format!(" for {}", purpose.name))
         ),
         ExprKind::Is { a, pattern } => {
@@ -386,34 +399,6 @@ fn show(expr: &Expr, written: bool) -> String {
             format!("{} in {}.{relation}{roles}", operand(who, 3), operand(row, VALUE))
         }
         ExprKind::Currency { a, cur } => format!("{} {}", operand(a, VALUE), cur.to_lowercase()),
-        ExprKind::Fold { list, init, acc, item, body, .. } => {
-            format!(
-                "fold({}, {}) {{ {}, {} in {}",
-                show_expr(list),
-                show_expr(init),
-                name(acc),
-                name(item),
-                to_end(body, "", written)
-            )
-        }
-        ExprKind::Map { list, item, body, agg, init, by, where_, .. } => {
-            let mut args = show_expr(list);
-            // The zero the checker gives a sum that says no start is at the place of the sum, and no program wrote it.
-            if let Some(init) = init.as_deref().filter(|init| init.span != expr.span) {
-                args = format!("{args}, {}", show_expr(init));
-            }
-            format!(
-                "{}({args}) {{ {} in {}{}",
-                agg.map_or("map", |agg| agg.name()),
-                name(item),
-                to_end(
-                    body,
-                    &where_.as_ref().map_or_else(String::new, |cond| format!("where {}", show_expr(cond))),
-                    written
-                ),
-                by.as_ref().map_or_else(String::new, |by| format!(" by {by}"))
-            )
-        }
         ExprKind::Pending(name) => format!("pending {name}"),
         ExprKind::Refusal(name) => format!("refusal {name}"),
         ExprKind::Offline => "offline".to_string(),
@@ -452,16 +437,6 @@ fn braced(value: &Expr, written: bool) -> String {
 fn next_value(value: &Expr, written: bool) -> String {
     let shown = show(value, written);
     if shown.starts_with('-') { format!("({shown})") } else { shown }
-}
-
-// What a `map` or a `fold` does with each, to the brace that ends it, with what comes before that.
-fn to_end(body: &Expr, before: &str, written: bool) -> String {
-    match &body.kind {
-        ExprKind::Block(lines) if before.is_empty() => format!("\n{}\n}}", inside(lines, written)),
-        ExprKind::Block(lines) => format!("\n{}\n  {}\n}}", inside(lines, written), before.replace('\n', "\n  ")),
-        _ if before.is_empty() => format!("{} }}", show(body, written)),
-        _ => format!("{} {before} }}", show(body, written)),
-    }
 }
 
 // Lines, each two spaces in.
@@ -846,7 +821,7 @@ mod tests {
     #[test]
     fn an_expression_is_shown_with_its_names_as_written_and_its_texts_as_they_are() {
         let a = AGAIN;
-        let source = "most(total) == \"5'11\" and sum(xs) { x in x } > 0";
+        let source = "most(total) == \"5'11\" and xs.sum(|x| x + 1) > 0";
         let mut expr = parse_expr_at(source, &crate::errors::Span::default()).expect("it parses");
         crate::check::walk::walk_expr_mut(&mut expr, &mut |e| {
             if let crate::syntax::ast::ExprKind::Name(name) | crate::syntax::ast::ExprKind::Call { name, .. } =
@@ -856,12 +831,12 @@ mod tests {
                 name.push(a);
                 name.push('1');
             }
-            if let crate::syntax::ast::ExprKind::Map { item, .. } = &mut e.kind {
-                item.push(a);
-                item.push('4');
+            if let crate::syntax::ast::ExprKind::Lambda(it) = &mut e.kind {
+                it.params[0].name.push(a);
+                it.params[0].name.push('4');
             }
         });
-        assert_eq!(show_written(&expr), "most(total) == \"5'11\" and sum(xs) { x in x } > 0");
+        assert_eq!(show_written(&expr), source);
         assert!(show_expr(&expr).contains(&format!("most{a}1(total{a}1)")));
     }
 
@@ -869,18 +844,18 @@ mod tests {
     #[test]
     fn what_a_tuple_holds_is_shown_by_the_names_the_program_gave_it() {
         for source in [
-            "sum(xs) { (x, y) in x + y }",
-            "sum(xs) { (x, _) in x.0 }",
+            "xs.sum(|(x, y)| x + y)",
+            "xs.sum(|(x, _)| x.0)",
             "xs.any(|(x, y): (Int, Int), z| x > z)",
             "if a { let (x, y) = pair\n x + y } else { pair.0 }",
             "if a { for (x, y) in xs { if x > y { return x } }\n 1 } else { 2 }",
             "if a { let ((x, _), Order { id, lines: (y, z) }) = pair\n x + y + z + id } else { pair.0 }",
-            "sum(xs) { Order { total, state: s } in total where s is Paid }",
-            "fold(xs, (0, 1)) { (a, b), shop.Order { qty } in (a + qty, b) }",
+            "xs.filter(|Order { state: s }| s is Paid).sum(|Order { total }| total)",
+            "xs.fold((0, 1), |(a, b), shop.Order { qty }| (a + qty, b))",
             "a and x is Paid | Sent(_) and b",
             "Order { ..order, total: 3 }",
             "[shop.Order { ..page.first, total: 3 }, Order { ..f(x), id: 1, note: none }]",
-            "sum(xs) { x in Order { ..Order { ..x[0], a: 1 }, b: 2 }.c }",
+            "xs.sum(|x| Order { ..Order { ..x[0], a: 1 }, b: 2 }.c)",
             "not (x.y is (1, some(n)) and n > 2) or f(x) is (Order { state: Paid, total })",
         ] {
             let expr = parse_expr_at(source, &crate::errors::Span::default()).expect("it parses");

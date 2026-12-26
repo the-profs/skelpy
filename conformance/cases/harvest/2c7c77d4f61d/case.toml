@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":3,\"reason\":\"all belongs to orders.sky, and only its effects write it\",\"help\":\"call an effect that orders exports\",\"kind\":\"module-state\"},{\"file\":\"Home.skyview\",\"line\":8,\"col\":15,\"reason\":\"orders.orders is a collection, and a screen reads its rows through a flow\",\"help\":\"flow ... (orders.orders) of a view, or a total that an effect keeps in a shared value\",\"kind\":\"screen-reads-collection\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":3,\"reason\":\"all belongs to orders.sky, and only its effects write it\",\"help\":\"call an effect that orders exports\",\"kind\":\"module-state\"},{\"file\":\"Home.skyview\",\"line\":8,\"col\":9,\"reason\":\"orders.orders is a collection, and a screen reads its rows through a flow\",\"help\":\"flow ... (orders.orders) of a view, or a total that an effect keeps in a shared value\",\"kind\":\"screen-reads-collection\"}]}\n"

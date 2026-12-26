@@ -12,7 +12,7 @@
     }
     effect publish() locks customers {
       allow caller == operator
-      if declassify(first(customers) { c in c.vip }) is some(m) {
+      if declassify(customers.find(|c| c.vip)) is some(m) {
         published <- 1
       }
     }

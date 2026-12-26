@@ -1,13 +1,14 @@
 //! What `declassify` publishes (docs/design/personal.md, "What declassify lets out").
 
+use super::each::{Each, Part, Totalled, total_of};
 use super::library::is_asked;
 use super::personal::personal_access;
 use super::program::Program;
 use super::through::picks;
 use super::types::{Ty, TyKind};
-use super::walk::{children, each_stmt, free_names, mentions_field, walk_expr, walk_stmts};
+use super::walk::{children, each_stmt, free_names, mentions_field, walk_expr, walk_expr_mut, walk_stmts};
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
-use crate::syntax::ast::{self, Aggregate, Bound, Expr, ExprKind, Stmt, StmtKind};
+use crate::syntax::ast::{self, Bound, Expr, ExprKind, Stmt, StmtKind};
 use crate::syntax::show::show_expr;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -57,7 +58,7 @@ fn totals<'a>(stmts: &'a [Stmt], parts: &[&'a Expr]) -> HashMap<&'a str, &'a Exp
     let mut named = |lines: &'a [Stmt]| {
         each_stmt(lines, &mut |line| {
             if let StmtKind::Let { name, expr, .. } = &line.kind
-                && matches!(expr.kind, ExprKind::Map { agg: Some(_), .. })
+                && total_of(expr).is_some()
             {
                 out.insert(name.as_str(), expr);
             }
@@ -113,33 +114,32 @@ fn check_totals(
 ) -> Result<()> {
     for expr in parts {
         let ExprKind::Declassify { expr: inner, .. } = &expr.kind else { continue };
-        let candidate = match &inner.kind {
-            ExprKind::Map { agg: Some(_), .. } => Some(inner.as_ref()),
-            ExprKind::Name(n) => sums.get(n.as_str()).copied(),
-            _ => None,
-        };
-        // A first or a last is one row, one person's, and not something of many.
-        let total = candidate.filter(|total| {
-            matches!(total.kind, ExprKind::Map { agg: Some(Aggregate::Sum | Aggregate::Count | Aggregate::Mean), .. })
-        });
-        let Some(total) = total else {
+        let named = if let ExprKind::Name(n) = &inner.kind { sums.get(n.as_str()).copied() } else { None };
+        let made = named.unwrap_or(inner);
+        // The one row that a `find` gives is one person's, and not something of many.
+        let Some(Totalled { rows, parts, .. }) = total_of(made) else {
             return fail_help(
                 &expr.span,
                 "declassify publishes a sum, a count, or a mean",
-                "declassify(sum(customers, 0 eur) { c in c.spent })",
+                "declassify(customers.sum(|c| c.spent))",
             );
         };
-        let ExprKind::Map { list, item, body, where_, .. } = &total.kind else { unreachable!() };
-        if let Some(help) = unlocked(list) {
+        if let Some(help) = unlocked(rows) {
             return fail_help(&expr.span, "declassify adds up a collection that the effect locks", help);
         }
-        let read: Vec<&Expr> = std::iter::once(&**body).chain(where_.as_deref()).collect();
-        if !read.iter().any(|part| mentions_personal_field(part, prog)) {
+        if let Some(held) = parts.iter().find(|part| part.written().is_none()) {
+            return fail_help(
+                &held.by.span,
+                "what declassify reads of each row is written in it",
+                "declassify(customers.sum(|c| c.spent))",
+            );
+        }
+        if !parts.iter().filter_map(Part::written).any(|(_, part)| mentions_personal_field(part, prog)) {
             return fail(&expr.span, "declassify needs a personal aggregate");
         }
-        of_many(prog, item, &read)?;
-        // The runtime is given the aggregate itself, so what it counts is what this line publishes.
-        published.insert(expr.id, total.clone());
+        of_many(prog, &parts)?;
+        // The runtime is given the total itself, so what it counts is what this line publishes.
+        published.insert(expr.id, made.clone());
     }
     Ok(())
 }
@@ -153,8 +153,8 @@ fn mentions_personal_field(expr: &Expr, prog: &Program) -> bool {
 
 // What each row adds to a total that is published reads the row and the state, and nothing the call brings: a parameter
 // says which row to add and which to leave out, and so does a test of an `Id`, which is one row's.
-fn of_many(prog: &Program, item: &str, parts: &[&Expr]) -> Result<()> {
-    for part in parts {
+fn of_many(prog: &Program, parts: &[Part]) -> Result<()> {
+    for (item, part) in parts.iter().filter_map(Part::written) {
         let brought = free_names(part, &BTreeSet::from([item.to_string()]))
             .into_iter()
             .find(|name| !prog.shared.contains(name) && !prog.tags.contains(name) && !is_asked(name) && name != "now");
@@ -166,20 +166,26 @@ fn of_many(prog: &Program, item: &str, parts: &[&Expr]) -> Result<()> {
             );
         }
     }
-    tests_no_one(prog, parts, &mut BTreeSet::new())
+    let (bodies, given) = Given::of(parts);
+    tests_no_one(prog, &bodies, &given, &mut BTreeSet::new())
 }
 
 // What names one person of all: an `Id`, a part of one, `p.id.short()`, or a text it is written in, a row that holds one,
 // which is itself and no other, and whether a row is found by one, `bosses[p.id] is some`, or `bosses[p.id]?`. What is in
 // the row found is the state's to say, as what is in the row itself is.
-fn tests_no_one<'a>(prog: &'a Program, parts: &[&'a Expr], read: &mut BTreeSet<String>) -> Result<()> {
+fn tests_no_one<'a>(
+    prog: &'a Program,
+    parts: &[&'a Expr],
+    given: &Given<'a>,
+    read: &mut BTreeSet<String>,
+) -> Result<()> {
     let kind = |e: &Expr| prog.types.get(&e.id);
     let is_id = |e: &Expr| kind(e).is_some_and(holds_id);
     // A row, or a tag, that has one in it.
     let names_one = |e: &Expr| kind(e).is_some_and(|ty| holds_id(ty) || prog.reached_by(ty).contains(&"Id"));
     let mut found: Option<(&Expr, &Expr)> = None;
     let mut called = Vec::new();
-    let looked_up = LookedUp::new(prog, parts, &Rc::default());
+    let looked_up = LookedUp::new(prog, parts, given, &Rc::default());
     let mut look = |e: &'a Expr| {
         let tested = match &e.kind {
             ExprKind::Binop { op, .. } if !matches!(op.as_str(), "and" | "or") => {
@@ -220,7 +226,7 @@ fn tests_no_one<'a>(prog: &'a Program, parts: &[&'a Expr], read: &mut BTreeSet<S
         if read.insert(name.clone())
             && let Some(pure) = prog.pure(&name)
         {
-            tests_no_one(prog, &[&pure.body], read)?;
+            tests_no_one(prog, &[&pure.body], &Given::default(), read)?;
         }
     }
     Ok(())
@@ -230,11 +236,57 @@ fn holds_id(ty: &Ty) -> bool {
     ty.kind == TyKind::Id || ty.holds().into_iter().any(holds_id)
 }
 
+// What each function of a total is given: which value of all that go through it, by its name there. The row is the first,
+// and a `map` makes another of it, which its function gives.
+#[derive(Clone, Default)]
+struct Given<'a> {
+    which: HashMap<&'a str, usize>,
+    made: Vec<&'a Expr>,
+}
+
+impl<'a> Given<'a> {
+    // What the functions of a total read, and what each is given.
+    fn of(parts: &[Part<'a>]) -> (Vec<&'a Expr>, Given<'a>) {
+        let mut out = Given::default();
+        let mut bodies = Vec::new();
+        for part in parts {
+            let Some((item, body)) = part.written() else { continue };
+            out.which.insert(item, out.made.len());
+            bodies.push(body);
+            if part.what == Each::Map {
+                out.made.push(body);
+            }
+        }
+        (bodies, out)
+    }
+
+    // What the value of a name was made by, unless it is the row.
+    fn made(&self, name: &str) -> Option<&'a Expr> {
+        self.which.get(name)?.checked_sub(1).map(|at| self.made[at])
+    }
+
+    // An expression as it is written, but that one value has one name wherever it is read.
+    fn shown(&self, e: &Expr) -> String {
+        let mut e = e.clone();
+        walk_expr_mut(&mut e, &mut |e| {
+            if let ExprKind::Name(name) = &mut e.kind
+                && let Some(which) = self.which.get(name.as_str())
+            {
+                *name = format!("|{which}|");
+            }
+        });
+        show_expr(&e)
+    }
+}
+
 // The rows that a body finds by an `Id`, `bosses[p.id]`.
 struct LookedUp<'a> {
     prog: &'a Program,
+    given: Given<'a>,
     // The names that hold one, each with its `Id`.
     names: HashMap<&'a str, &'a Expr>,
+    // What each name of a `let` holds.
+    held: HashMap<&'a str, &'a Expr>,
     // Those of which something is read, as they are written: the rest are asked only whether they are there.
     read: HashSet<String>,
     pures: Rc<Found<'a>>,
@@ -244,8 +296,10 @@ struct LookedUp<'a> {
 type Found<'a> = RefCell<HashMap<&'a str, Option<&'a Expr>>>;
 
 impl<'a> LookedUp<'a> {
-    fn new(prog: &'a Program, parts: &[&'a Expr], pures: &Rc<Found<'a>>) -> LookedUp<'a> {
-        let mut out = LookedUp { prog, names: HashMap::new(), read: HashSet::new(), pures: Rc::clone(pures) };
+    fn new(prog: &'a Program, parts: &[&'a Expr], given: &Given<'a>, pures: &Rc<Found<'a>>) -> LookedUp<'a> {
+        let (given, pures) = (given.clone(), Rc::clone(pures));
+        let mut out =
+            LookedUp { prog, given, names: HashMap::new(), held: HashMap::new(), read: HashSet::new(), pures };
         let mut names = HashSet::new();
         // A name is bound before it is read, so what one holds that another does is known in one pass.
         let mut bind = |e: &'a Expr| match &e.kind {
@@ -259,10 +313,11 @@ impl<'a> LookedUp<'a> {
                 }
             }
             ExprKind::Block(lines) => each_stmt(lines, &mut |line| {
-                if let StmtKind::Let { name, expr, .. } = &line.kind
-                    && let Some(by) = out.by(expr)
-                {
-                    out.names.insert(name, by);
+                if let StmtKind::Let { name, expr, .. } = &line.kind {
+                    out.held.insert(name, expr);
+                    if let Some(by) = out.by(expr) {
+                        out.names.insert(name, by);
+                    }
                 }
             }),
             _ => {}
@@ -279,7 +334,7 @@ impl<'a> LookedUp<'a> {
                             && let ExprKind::Try(of) = &expr.kind
                             && names.contains(name.as_str())
                         {
-                            out.read.insert(show_expr(of));
+                            out.read.insert(out.given.shown(of));
                         }
                     });
                     return;
@@ -290,7 +345,7 @@ impl<'a> LookedUp<'a> {
                 _ => return,
             };
             if out.by(row).is_some() {
-                out.read.insert(show_expr(if let ExprKind::Try(of) = &row.kind { of } else { row }));
+                out.read.insert(out.given.shown(if let ExprKind::Try(of) = &row.kind { of } else { row }));
             }
         };
         for part in parts {
@@ -303,8 +358,14 @@ impl<'a> LookedUp<'a> {
     fn by(&self, e: &'a Expr) -> Option<&'a Expr> {
         match &e.kind {
             ExprKind::Index { i, .. } => Some(&**i).filter(|i| self.prog.types.get(&i.id).is_some_and(holds_id)),
-            ExprKind::Name(n) => self.names.get(n.as_str()).copied(),
+            ExprKind::Name(n) => self.names.get(n.as_str()).copied().or_else(|| self.by(self.given.made(n)?)),
             ExprKind::Try(of) => self.by(of),
+            // What a tuple written elsewhere holds at a place, or a record in a field.
+            ExprKind::Field { a, name, .. } => match &self.written(a).kind {
+                ExprKind::Tuple(items) => self.by(items.get(name.parse::<usize>().ok()?)?),
+                ExprKind::Record { fields, .. } => self.by(&fields.iter().find(|field| field.name == *name)?.value),
+                _ => None,
+            },
             ExprKind::If { then, els, .. } => self.by(then).or_else(|| self.by(els)),
             ExprKind::Match(one) => self.by(&one.body),
             ExprKind::Block(lines) => picks(lines).into_iter().find_map(|value| self.by(value)),
@@ -314,7 +375,7 @@ impl<'a> LookedUp<'a> {
                     return *known;
                 }
                 self.pures.borrow_mut().insert(name, None);
-                let by = LookedUp::new(self.prog, &[&pure.body], &self.pures).by(&pure.body);
+                let by = LookedUp::new(self.prog, &[&pure.body], &Given::default(), &self.pures).by(&pure.body);
                 self.pures.borrow_mut().insert(name, by);
                 by
             }
@@ -322,9 +383,15 @@ impl<'a> LookedUp<'a> {
         }
     }
 
+    // What a name holds, where it is written.
+    fn written(&self, e: &'a Expr) -> &'a Expr {
+        let ExprKind::Name(name) = &e.kind else { return e };
+        self.held.get(name.as_str()).copied().or_else(|| self.given.made(name)).map_or(e, |made| self.written(made))
+    }
+
     // The `Id` by which a condition asks whether there is a row, of which nothing is read.
     fn only_whether(&self, of: &'a Expr) -> Option<&'a Expr> {
-        self.by(of).filter(|_| !self.read.contains(&show_expr(of)))
+        self.by(of).filter(|_| !self.read.contains(&self.given.shown(of)))
     }
 
     // Whether what is looked in is of the state, and not made to hold one `Id` and no other.

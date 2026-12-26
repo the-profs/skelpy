@@ -1,0 +1,44 @@
+about = "the program of examples/life, as it is in the repository: what check, graph, map, surface, processing, place, test, its simulation, and the check of its security report say of it"
+
+[[step]]
+run = ["check","."]
+stdout = "life.sky: ok (1 screen, 2 effects)\n"
+
+[[step]]
+run = ["graph","."]
+stdout = "life.sky\nBoard.skyview\n  import life { alive, cells, generation, side, step, turn }\n"
+
+[[step]]
+run = ["map","."]
+stdout = "Effects\n- step()\n  allowed when: anyone\n  run by: screen Board\n  changes: alive; generation\n- turn(x: Int, y: Int)\n  allowed when: anyone\n  run by: screen Board\n  changes: alive\n\nState\n- alive: Set[(Int, Int)]\n  changed by: step, turn\n  shown on: Board\n- generation: Int\n  changed by: step\n  shown on: Board\n\nScreens\n- Board, open to: anyone\n  shows: alive; generation\n  calls: turn; step\n\nGuarantees\n- alive reaches the windows of Board, and no other\n- generation reaches the windows of Board, and no other\n"
+
+[[step]]
+run = ["map",".","--json"]
+stdout = "{\n  \"effects\": [\n    {\n      \"name\": \"step\",\n      \"params\": [],\n      \"allow\": \"anyone\",\n      \"locks\": [],\n      \"refuses\": [],\n      \"changes\": [\n        \"alive\",\n        \"generation\"\n      ],\n      \"calls\": [],\n      \"schedules\": [],\n      \"copies\": [],\n      \"reads\": [],\n      \"writes\": [],\n      \"sends\": [],\n      \"forgets\": false,\n      \"declassifies\": false,\n      \"bounds\": [],\n      \"from\": [\n        \"screen Board\"\n      ]\n    },\n    {\n      \"name\": \"turn\",\n      \"params\": [\n        \"x: Int\",\n        \"y: Int\"\n      ],\n      \"allow\": \"anyone\",\n      \"locks\": [],\n      \"refuses\": [],\n      \"changes\": [\n        \"alive\"\n      ],\n      \"calls\": [],\n      \"schedules\": [],\n      \"copies\": [],\n      \"reads\": [],\n      \"writes\": [],\n      \"sends\": [],\n      \"forgets\": false,\n      \"declassifies\": false,\n      \"bounds\": [],\n      \"from\": [\n        \"screen Board\"\n      ]\n    }\n  ],\n  \"state\": [\n    {\n      \"name\": \"alive\",\n      \"type\": \"Set[(Int, Int)]\",\n      \"start\": \"Set.of([(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)])\",\n      \"changedBy\": [\n        \"step\",\n        \"turn\"\n      ],\n      \"shownOn\": [\n        \"Board\"\n      ]\n    },\n    {\n      \"name\": \"generation\",\n      \"type\": \"Int\",\n      \"start\": \"0\",\n      \"changedBy\": [\n        \"step\"\n      ],\n      \"shownOn\": [\n        \"Board\"\n      ]\n    }\n  ],\n  \"records\": [],\n  \"fields\": [],\n  \"screens\": [\n    {\n      \"name\": \"Board\",\n      \"allow\": \"anyone\",\n      \"shows\": [\n        \"alive\",\n        \"generation\"\n      ],\n      \"calls\": [\n        \"turn\",\n        \"step\"\n      ]\n    }\n  ],\n  \"flows\": [],\n  \"views\": [],\n  \"enums\": [],\n  \"pures\": [\n    {\n      \"name\": \"side\",\n      \"params\": [],\n      \"result\": \"Int\",\n      \"readBy\": [\n        \"screen Board\",\n        \"pure cells\",\n        \"pure around\",\n        \"pure row\"\n      ],\n      \"gives\": \"12\"\n    },\n    {\n      \"name\": \"cells\",\n      \"params\": [],\n      \"result\": \"List[(Int, Int)]\",\n      \"readBy\": [\n        \"screen Board\",\n        \"pure next\"\n      ],\n      \"gives\": \"(0..side() * side()).map(|n| (n % side(), n / side()))\"\n    },\n    {\n      \"name\": \"around\",\n      \"params\": [\n        \"all: Set[(Int, Int)]\",\n        \"x: Int\",\n        \"y: Int\"\n      ],\n      \"result\": \"Int\",\n      \"readBy\": [\n        \"pure next\"\n      ],\n      \"gives\": \"{\\n  let near = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]\\n  near.count(|(right, down)| all.has(((x + right + side()) % side(), (y + down + side()) % side())))\\n}\"\n    },\n    {\n      \"name\": \"next\",\n      \"params\": [\n        \"all: Set[(Int, Int)]\"\n      ],\n      \"result\": \"Set[(Int, Int)]\",\n      \"readBy\": [\n        \"effect step\"\n      ],\n      \"gives\": \"Set.of(cells().filter(|(x, y)| match around(all, x, y) { 3 -> true, 2 -> all.has((x, y)), _ -> false }))\"\n    }\n  ],\n  \"migrations\": [],\n  \"clock\": [],\n  \"gates\": [],\n  \"connections\": [],\n  \"invariants\": [],\n  \"guarantees\": [\n    \"alive reaches the windows of Board, and no other\",\n    \"generation reaches the windows of Board, and no other\"\n  ]\n}\n"
+
+[[step]]
+run = ["surface","."]
+stdout = "Screen Board, at /, open to anyone\n\nReads\n- generation: on the server, of kind Int; the window receives it whole, kept current, changed by step\n- alive: on the server, of kind Set[(Int, Int)]; the window receives it whole, kept current, changed by step, turn\n\nRuns\n- cells, run in the window\n- side, run in the window\n\nCalls\n- step(), allowed to anyone\n  changes alive, generation\n- turn(x: Int, y: Int), allowed to anyone\n  changes alive\n"
+
+[[step]]
+run = ["processing","."]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person exports what is held about a person; skelpy forget, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","."]
+stdout = "alive: group alive; a value of the whole program, one domain\ngeneration: group alive; a value of the whole program, one domain\n"
+
+[[step]]
+run = ["test","."]
+stdout = "life.sky: ok\n2 tests in 1 program\n"
+
+[[step]]
+run = ["test",".","--simulate","--runs","30"]
+timeout = 300
+stdout = "life.sky: \"three in a row turn over, and turn back\" holds in 30 runs\nlife.sky: \"a glider is the same after four generations, one cell further\" holds in 30 runs\n2 tests in 1 program\n"
+
+[[step]]
+run = ["security",".","--check","--runs","10"]
+timeout = 300
+exit = 1
+stderr = "missing: the manufacturer, its name and its address (security.manufacturer in sky.json)\nmissing: the intended purpose of the program (security.purpose)\nmissing: where a vulnerability is reported (security.contact), Annex I, Part II, 6\nmissing: the policy for disclosing vulnerabilities (security.disclosure), Annex I, Part II, 5\nmissing: the end of the support period, the last day security updates are given (security.support), Annex VII, 4\n"

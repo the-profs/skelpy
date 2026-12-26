@@ -49,7 +49,7 @@ fn carries_none(prog: &Program, e: &Expr) -> Result<()> {
     let name = own_name(&record);
     let given = if matches!(e.kind, ExprKind::Name(_)) { show_expr(e) } else { "one".to_string() };
     let many = if matches!(ty.kind, TyKind::List(_)) {
-        format!("map({given}) {{ row in {name}Sent(row) }}")
+        format!("{given}.map(|row| {name}Sent(row))")
     } else {
         format!("{name}Sent({given})")
     };

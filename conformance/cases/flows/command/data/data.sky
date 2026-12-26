@@ -27,7 +27,7 @@ pure halved(n: Int) -> (Int, Text) { (n / 2, "half of {n}") }
 pure late(made: Time, now_: Time, after_: Duration) -> Bool { now_ - made > after_ }
 
 pure spelled(words: List[Text]) -> Map[Text, Int] {
-  fold(words, [:]) { found, word in found.with(word, (if found[word] is some(n) { n } else { 0 }) + 1) }
+  words.fold([:], |found, word| found.with(word, (if found[word] is some(n) { n } else { 0 }) + 1))
 }
 
 effect come(day: Date, long: Duration, zone: Text) -> Id {
@@ -113,8 +113,8 @@ test "a length of time" {
   expect Duration.parse("1d 2h") is some(d) and d == 26.hours
   expect Duration.parse("2h 1d") is none
   expect max(1.min, 90.s) == 90.s
-  expect sum([1.min, 30.s]) { d in d } == 90.s
-  expect mean([1.min, 2.min]) { d in d } is some(m) and m == 90.s
+  expect [1.min, 30.s].sum() == 90.s
+  expect [1.min, 2.min].mean() is some(m) and m == 90.s
 }
 
 test "a day of the calendar" {
@@ -175,7 +175,7 @@ test "maps" {
   expect sizes.keys() == [Large, Small]
   expect sizes[Small] is some(n) and n == 1
   expect [(1, "a"): true][(1, "a")] is some(held) and held
-  expect sum(prices.entries()) { e in e.1 } == 650
+  expect prices.entries().sum(|e| e.1) == 650
 }
 
 test "sets" {

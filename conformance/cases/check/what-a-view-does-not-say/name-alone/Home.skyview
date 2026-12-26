@@ -4,6 +4,6 @@
 
 <template>
   <main>
-    <b s-for="d in by_day('mon') key d.id">{d.day}</b><i s-for="d in by_day('tue') key d.id">{d.day}</i><p s-if="first(by_day) { r in true } is some(r)">{r.day}</p>
+    <b s-for="d in by_day('mon') key d.id">{d.day}</b><i s-for="d in by_day('tue') key d.id">{d.day}</i><p s-if="by_day.first() is some(r)">{r.day}</p>
   </main>
 </template>

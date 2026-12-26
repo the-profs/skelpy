@@ -83,7 +83,7 @@ effect rename(id: Id, title: Text) {
 
 effect count_items() -> Int locks items {
   allow anyone
-  count(items) { p in true }
+  items.length()
 }
 
 effect stamp_all() across tenants locks orgs {

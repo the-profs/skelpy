@@ -69,7 +69,7 @@ fn a_pure_reads_a_row_that_has_what_it_reads() {
         // Through other pures, of a list of rows, and of what is given of it.
         (
             "pure big(all: List[Order]) -> List[Order] { all.filter(|o| o.total > 3) }
-export pure tots(all: List[Order]) -> Int { sum(big(all)) { o in o.total } }",
+export pure tots(all: List[Order]) -> Int { big(all).sum(|o| o.total) }",
             "{app.tots([o])} {app.tots([])}",
         ),
         ("export pure same(o: Order) -> Order { o }", "{app.same(o).total} {app.same(o) == o}"),
@@ -87,7 +87,7 @@ export pure keep(all: List[Order], f: pure(Order) -> Bool) -> List[Order] { all.
         (
             "interface Priced { pure price(self) -> Int }
 implement Priced for Order { pure price(self) -> Int { self.total } }
-export pure most[T: Priced](all: List[T]) -> Int { sum(all) { o in o.price() } }",
+export pure most[T: Priced](all: List[T]) -> Int { all.sum(|o| o.price()) }",
             "{app.most([o])}",
         ),
         ("export pure n(o: Order) -> Int { match o { Order { total } -> total } }", "{app.n(o)}"),
@@ -113,7 +113,7 @@ fn a_page_does_not_read_what_its_view_does_not_send() {
         (
             "interface Named { pure name(self) -> Text }
 implement Named for Order { pure name(self) -> Text { self.note } }
-export pure all[T: Named](of: List[T]) -> Int { sum(of) { o in o.name().length() } }",
+export pure all[T: Named](of: List[T]) -> Int { of.sum(|o| o.name().length()) }",
             "{app.all([o])}",
             "Named.name",
         ),
@@ -135,7 +135,7 @@ export pure all[T: Named](of: List[T]) -> Int { sum(of) { o in o.name().length()
         "with it, Order is written from another Order, and o is Short",
     );
     // Nor does it work out in the window, as a preview, what reads a collection, of which it has no more than the rows.
-    let all = "export pure all() -> Int { sum(orders) { o in o.note.length() } }
+    let all = "export pure all() -> Int { orders.sum(|o| o.note.length()) }
 export pure of(id: Id) -> Int { if orders[id] is some(o) { o.note.length() } else { 0 } }";
     for (drawn, of) in [("app.all()", "all"), ("app.of(o.id)", "of")] {
         for drawn in [format!("{{{drawn}}}"), format!("{{preview {drawn}}}")] {
@@ -214,6 +214,8 @@ export flow places(rooms) as Place limit 20";
         // A part that is a list is walked inside, and a name of a part is any the page does not have.
         ("(n, (said, all)) in app.pairs(2) key n", "{said}<i s-for=\"one in all key one\">{one} of {n}</i>"),
         ("(short, (_, all)) in app.pairs(2) key short", "<i s-for=\"n in all key n\">{n + short}</i>"),
+        // A key of two values, between parentheses.
+        ("(n, (said, _)) in app.pairs(2) key (n, said)", "{said}"),
     ] {
         passes(pairs, &each(head, drawn));
     }
@@ -248,16 +250,12 @@ export flow places(rooms) as Place limit 20";
 #[test]
 fn what_a_page_keeps_starts_from_what_the_server_has() {
     let more = "export shared seats = 3
-export pure phones(who: Id) -> Int { count(orders) { o in o.owner == who } }
+export pure phones(who: Id) -> Int { orders.count(|o| o.owner == who) }
 export pure left(asked: Int) -> Int { seats - asked }";
     let before = ", and a local or a presence starts before, on the server";
     let help = "an own value starts in the window, own name = ..., and a derived one follows what it reads";
     for (start, says, help) in [
-        (
-            "count(app.short) { o in true }",
-            format!("short is a flow, whose rows a window has once it is there{before}"),
-            help,
-        ),
+        ("app.short.count()", format!("short is a flow, whose rows a window has once it is there{before}"), help),
         ("offline", format!("offline is on the device{before}"), help),
         (
             "app.phones(caller)",
@@ -270,6 +268,6 @@ export pure left(asked: Int) -> Int { seats - asked }";
         }
     }
     assert!(page(more, "local x = app.left(1) + app.seats", "{x}").is_ok());
-    assert!(page(more, "own x = count(app.short) { o in true }", "{x}").is_ok());
+    assert!(page(more, "own x = app.short.count()", "{x}").is_ok());
     assert_eq!(kind_of(&format!("offline is on the device{before}")), Some("window-start"));
 }

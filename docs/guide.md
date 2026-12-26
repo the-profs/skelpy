@@ -121,7 +121,7 @@ export flow rows(orders) as Register limit 20
 
 A field that `Register` does not list cannot be named on that screen, and it is not in what the window receives. The full record stays on the server. No one writes what the screen receives: the compiler works it out from what its template reads, and a view's `allow` says who may read it.
 
-`flow` is a window over a `shared` collection: a view, a `where`, a `sort`, and a `limit`, the rows a window holds, 100 when it says none and at most 1000. The device receives that window, not the collection. Every flow names its view, and a row reaches a window only when the view's `allow` holds for it (`allow owner == caller` sends each person their own rows). A `where` and a `sort` read the fields the view shows, since a window learns which rows it is sent and in what order; the one exception is `owner == caller`, which only says which rows are the caller's own. A count, a sum, or a mean of a flow on a screen, `{count(open) { o in true }} open`, is worked out on the server over all the rows the window may see, and the window receives only the number.
+`flow` is a window over a `shared` collection: a view, a `where`, a `sort`, and a `limit`, the rows a window holds, 100 when it says none and at most 1000. The device receives that window, not the collection. Every flow names its view, and a row reaches a window only when the view's `allow` holds for it (`allow owner == caller` sends each person their own rows). A `where` and a `sort` read the fields the view shows, since a window learns which rows it is sent and in what order; the one exception is `owner == caller`, which only says which rows are the caller's own. A count, a sum, or a mean of a flow on a screen, `{open.count()} open`, is worked out on the server over all the rows the window may see, and the window receives only the number.
 
 ## Records, money, identity
 
@@ -179,7 +179,7 @@ test "a weight is priced to the cent, once it is still" {
   weigh(0b10, 200) as anna
   expect reject "wait for the scale"
   weigh(1, 312.5) as anna
-  expect sum(weighings, 0 eur) { w in w.total } == 477 eur
+  expect weighings.sum(|w| w.total) == 477 eur
 }
 ```
 
@@ -238,7 +238,7 @@ test "an hour begun is paid" {
   expect hours_paid(monday - 1.day, monday) == 0
   let resident = park("AB123CD", "centre") as anna
   let owed = leave(resident) as anna
-  expect owed == 0 eur and count(parked) { p in true } == 0
+  expect owed == 0 eur and parked.length() == 0
 }
 ```
 
@@ -249,148 +249,154 @@ test "an hour begun is paid" {
 A call that may fail for more than one reason gives a `Result`: `ok` of what was asked for, or `err` of why there is none. `?` gives what a `Result` or an `Option` holds, or ends the pure or the effect there with it, and `match` has a case for each value:
 
 ```sky
-enum Reason { NoTable, Full(Int) }
+enum Reason { NoShelf, Full(Int) }
 
-record Table {
+record Shelf {
   id: Id
-  seats: Int
-  taken: Int
+  room: Int
+  used: Int
 }
 
-shared tables: List[Table] = []
+shared shelves: List[Shelf] = []
 
-pure seated(table: Table, people: Int) -> Result[Int, Reason] {
-  let_in(table.seats - table.taken, people)
-}
-
-pure let_in(free: Int, people: Int) -> Result[Int, Reason] {
-  match free {
-    n if n < people -> err(Full(n))
-    n -> ok(n - people)
+pure left_after(shelf: Shelf, boxes: Int) -> Result[Int, Reason] {
+  match shelf.room - shelf.used {
+    free if free < boxes -> err(Full(free))
+    free -> ok(free - boxes)
   }
 }
 
-effect add_table(seats: Int) -> Id {
+effect build(room: Int) -> Id {
   allow anyone
   let id = Id.new()
-  tables[id] <- Table { id: id, seats: seats, taken: 0 }
+  shelves[id] <- Shelf { id: id, room: room, used: 0 }
   id
 }
 
-effect sit(id: Id, people: Int) -> Result[Int, Reason] {
+effect store(id: Id, boxes: Int) -> Result[Int, Reason] {
   allow anyone
-  let table = tables[id].or_err(NoTable)?
-  let left = seated(table, people)?
-  tables[id].taken <- table.taken + people
+  let shelf = shelves[id].or_err(NoShelf)?
+  let left = left_after(shelf, boxes)?
+  shelves[id].used <- shelf.used + boxes
   ok(left)
 }
 
-effect welcome(id: Id, people: Int) -> Text {
+effect deliver(id: Id, boxes: Int) -> Text {
   allow anyone
-  let left = sit(id, people)
+  let left = store(id, boxes)
   match left {
-    ok(0) -> "the last seats are yours"
-    ok(n) -> "{n} seats are left"
-    err(NoTable) -> "there is no such table"
-    err(Full(0)) -> "the table is full"
-    err(Full(free)) -> "only {free} are free"
+    ok(0) -> "the shelf is full now"
+    ok(n) -> "room for {n} more"
+    err(NoShelf) -> "there is no such shelf"
+    err(Full(0)) -> "the shelf is full"
+    err(Full(free)) -> "only {free} fit"
   }
 }
 
-test "a table fills" {
-  let table = add_table(4) as operator
-  let first = welcome(table, 3) as anna
-  expect first == "1 seats are left"
-  let second = welcome(table, 2) as marco
-  expect second == "only 1 are free"
-  expect sum(tables) { t in t.taken } == 3
+test "a shelf fills" {
+  let shelf = build(4) as anna
+  let first = deliver(shelf, 3) as anna
+  expect first == "room for 1 more"
+  let second = deliver(shelf, 2) as anna
+  expect second == "only 1 fit"
+  expect shelves.sum(|one| one.used) == 3
 }
 ```
 
-A tag may hold values, as `Full(Int)` holds how many seats were free, and a case reads them by a name or another shape. Leave out `err(Full(free))` and the program does not compile: `match` says the value it has no case for. Add a tag to `Reason`, and every `match` that must say something of it is a mistake until it does. A refusal the person reads is still a `reject`, which keeps nothing of what the call did; a `Result` is for the caller that goes on. [The reference](reference.md#match) has every shape a case takes.
+A tag may hold values, as `Full(Int)` holds how many boxes still fit, and a case reads them by a name or another shape. Leave out `err(Full(free))` and the program does not compile: `match` says the value it has no case for. Add a tag to `Reason`, and every `match` that must say something of it is a mistake until it does. A refusal the person reads is still a `reject`, which keeps nothing of what the call did; a `Result` is for the caller that goes on. [The reference](reference.md#match) has every shape a case takes.
 
 ## What a pure works out
 
 An effect decides and writes; what has to be worked out, a pure works out. Its braces hold lines, and the last is the value it gives:
 
 ```sky
-enum Plan { Monthly, Quarterly }
+enum Square { Plain, Letter(Int), Word(Int) }
 
-record Course {
-  id: Id
-  name: Text
-  price: Money[eur]
-  start: Date
-  hours: Int
-}
-
-record Bill {
-  id: Id
-  student: Id
-  total: Money[eur]
-  due: List[Date]
-}
-
-shared courses: List[Course] = []
-shared bills: List[Bill] = []
-
-pure dates(first: Date, plan: Plan, times: Int) -> List[Date] {
-  let step = match plan {
-    Monthly -> 1
-    Quarterly -> 3
-  }
-  var all: List[Date] = []
-  for n in 0..times { all = all + [first.plus_months(step * n)] }
-  all
-}
-
-pure total(taken: List[Course], discount: pure(Course) -> Bool) -> Money[eur] {
-  var sum = 0 eur
-  for course in taken {
-    if course.hours == 0 { continue }
-    let part = if discount(course) { course.price.percent(80, "half_even") } else { course.price }
-    sum = sum + part
-  }
-  sum
-}
-
-effect open_course(name: Text, price: Money[eur], start: Date, hours: Int) {
-  allow caller == operator
-  let id = Id.new()
-  courses[id] <- Course { id: id, name: name, price: price, start: start, hours: hours }
-}
-
-effect bill(student: Id, today: Date, plan: Plan, times: Int) locks courses {
-  allow caller == operator
-  let open = courses.filter(|course| course.start > today)
-  let id = Id.new()
-  bills[id] <- Bill {
-    id: id,
-    student: student,
-    total: total(open, |course| course.hours > 40),
-    due: dates(today, plan, times)
+pure worth(letter: Text) -> Int {
+  match letter {
+    "a" | "e" | "i" | "o" | "s" | "t" -> 1
+    "h" | "k" | "l" | "p" -> 4
+    _ -> 8
   }
 }
 
-test "a bill is worked out" {
-  session anna
-  open_course("Piano", 100 eur, Date.of(2026, 3, 1), 60) as operator
-  open_course("Choir", 50 eur, Date.of(2026, 3, 1), 20) as operator
-  open_course("Violin", 90 eur, Date.of(2025, 9, 1), 60) as operator
-  bill(anna, Date.of(2026, 1, 31), Monthly, 3) as operator
-  expect sum(bills, 0 eur) { b in b.total } == 130 eur
-  expect dates(Date.of(2026, 1, 31), Monthly, 3).last() is some(day) and day == Date.of(2026, 3, 31)
-  expect (1..5).filter(|n| n % 2 == 0) == [2, 4]
+pure score(tiles: List[Text], squares: List[Square], bonus: pure(Int) -> Int) -> Int {
+  var sum = 0
+  var times = 1
+  for at in 0..tiles.length() {
+    let tile = if tiles[at] is some(found) { worth(found) } else { continue }
+    match squares[at].default(Plain) {
+      Plain -> { sum = sum + tile }
+      Letter(n) -> { sum = sum + tile * n }
+      Word(n) -> {
+        sum = sum + tile
+        times = times * n
+      }
+    }
+  }
+  sum * times + bonus(tiles.length())
+}
+
+pure halvings(n: Int) -> Int {
+  var left = n
+  var turns = 0
+  while left > 1 {
+    left = left / 2
+    turns = turns + 1
+  }
+  turns
+}
+
+test "a word on the board" {
+  let sky = ["s", "k", "y"]
+  let board = [Letter(2), Plain, Word(3)]
+  expect score(sky, board, |length| if length > 6 { 50 } else { 0 }) == 42
+  expect score(sky, [], |_| 0) == 13
+  expect halvings(1000) == 9
 }
 ```
 
-A `var` changes and a `let` does not, and neither is a place in the state: `all = all + [day]` makes a list, and since nothing else holds the one before, it costs one item and not a copy. `for` goes over a list, and `0..times` is the list of the numbers from 0 up to `times`; `while left > 0 { ... }` goes on as long as its condition holds. `|course| course.hours > 40` is a function, given to `total` as its `discount`: it is asked of each course, and `total` does not know the rule. A function lives while a call runs, and is not kept in a row: what is kept is the reason, `Monthly`, and a `match` makes of it what to do.
+A `var` changes and a `let` does not, and neither is a place in the state. `for` goes over a list, and `0..n` is the list of the numbers from 0 up to `n`; `while left > 1 { ... }` goes on as long as its condition holds. `|length| if length > 6 { 50 } else { 0 }` is a function, given to `score` as its `bonus`: `score` asks it, and does not know the rule. A function lives while a call runs, and is not kept in a row: what is kept is the reason, a tag, and a `match` makes of it what to do.
+
+Most of what is asked of a list needs no loop. It is a method that takes a function, and one follows another:
+
+```sky
+record Track {
+  title: Text
+  album: Text
+  plays: Int
+  length: Duration
+}
+
+pure longest_played(tracks: List[Track], least: Int) -> Option[Track] {
+  tracks.filter(|track| track.plays >= least).max_by(|track| track.length)
+}
+
+pure plays_of(tracks: List[Track]) -> Map[Text, Int] {
+  tracks.fold([:], |sums, track| sums.with(track.album, sums[track.album].default(0) + track.plays))
+}
+
+test "an evening of music" {
+  let tracks = [
+    Track { title: "Rain", album: "Weather", plays: 12, length: 4.min },
+    Track { title: "Fog", album: "Weather", plays: 3, length: 9.min },
+    Track { title: "Rust", album: "Metals", plays: 7, length: 6.min }
+  ]
+  expect longest_played(tracks, 5) is some(track) and track.title == "Rust"
+  expect plays_of(tracks) == ["Metals": 7, "Weather": 15]
+  expect tracks.sum(|track| track.length) == 19.min
+  expect tracks.map(|track| track.title) == ["Rain", "Fog", "Rust"]
+  expect not tracks.any(|track| track.plays == 0)
+}
+```
+
+Beside them there are `find`, `all`, `count`, `mean`, and `min_by`. A chain goes over the list once, item by item, and stops as soon as the answer is known ([the reference](reference.md#lists)).
 
 A loop that never ends does not stop the server. A call may take ten million steps, each about a turn of a loop or a call of a pure, and one that takes more fails as `unavailable`, with nothing written and a line in the server's log. An effect that has more to do says so in its header, `steps 50_000_000`, up to a hundred million ([the reference](reference.md#steps)).
 
 ## One pure for every kind
 
-What finds the best of the courses finds the best of the rooms too. A pure, a record, and an enum may take a kind, a name between brackets, and each use says or finds what it is:
+What finds the largest of the rooms finds the longest of the words too. A pure, a record, and an enum may take a kind, a name between brackets, and each use says or finds what it is:
 
 ```sky
 record Room {
@@ -436,48 +442,40 @@ test "one podium, of rooms and of words" {
 When many pures need the same of a kind, it is said once, by an `interface`:
 
 ```sky
-interface Priced {
-  pure price(self) -> Int
+interface Shape {
+  pure area(self) -> Int
 }
 
-record Room {
-  name: Text
-  nightly: Int
+record Square {
+  side: Int
 }
 
-record Course {
-  title: Text
-  hours: Int
+record Frame {
+  outer: Square
+  inner: Square
 }
 
-implement Priced for Room {
-  pure price(self) -> Int { self.nightly }
+implement Shape for Square {
+  pure area(self) -> Int { self.side * self.side }
 }
 
-implement Priced for Course {
-  pure price(self) -> Int { self.hours * 20 }
+implement Shape for Frame {
+  pure area(self) -> Int { self.outer.area() - self.inner.area() }
 }
 
-pure bill[T: Priced](all: List[T]) -> Int { sum(all) { one in one.price() } }
+pure covered[T: Shape](all: List[T]) -> Int { all.sum(|one| one.area()) }
 
-pure cheapest[T: Priced](all: List[T]) -> Option[T] {
-  var found: Option[T] = none
-  for one in all {
-    if found is some(held) and held.price() <= one.price() { continue }
-    found = some(one)
-  }
-  found
-}
+pure smallest[T: Shape](all: List[T]) -> Option[T] { all.min_by(|one| one.area()) }
 
-test "a bill of rooms, and one of courses" {
-  let rooms = [Room { name: "Hall", nightly: 90 }, Room { name: "Attic", nightly: 40 }]
-  expect bill(rooms) == 130
-  expect bill([Course { title: "Bread", hours: 3 }]) == 60
-  expect cheapest(rooms) is some(room) and room.name == "Attic"
+test "squares, and the frames made of them" {
+  let squares = [Square { side: 3 }, Square { side: 2 }, Square { side: 5 }]
+  expect covered(squares) == 38
+  expect smallest(squares) is some(found) and found.side == 2
+  expect covered([Frame { outer: Square { side: 5 }, inner: Square { side: 3 } }]) == 16
 }
 ```
 
-`T: Priced` is any kind that says how it is `Priced`, so no caller of `bill` or `cheapest` gives it a function, and a list of what has no price does not compile. The language has four of its own: `T: Ordered` is compared with `<`, `T: Number` is added, `T: Shown` goes in a text, and `T: Key` is a key of a map ([the reference](reference.md#interfaces)).
+`T: Shape` is any kind that says how it is a `Shape`, so no caller of `covered` or `smallest` gives it a function, and a list of what has no area does not compile. The language has four of its own: `T: Ordered` is compared with `<`, `T: Number` is added, `T: Shown` goes in a text, and `T: Key` is a key of a map ([the reference](reference.md#interfaces)).
 
 ## Forms
 
@@ -547,7 +545,7 @@ A test reaches no model, no service, and no database of yours. It says what each
 A rule that must always hold is written once, as an `invariant`, and every test checks it after each line:
 
 ```sky fragment
-invariant count(slots) { s in s.seats_left < 0 } == 0
+invariant slots.count(|s| s.seats_left < 0) == 0
 ```
 
 A test runs one line after another, with each message delivered at once. A server does not: a message waits while the server is busy or stopped, two people act at the same time, a message comes twice. `skelpy test app.sky --simulate` runs each test a thousand times with those things happening between its lines, chosen by a seed, and checks the invariants after each step. When a seed breaks a rule, it says which, with the steps, and `--seed` replays it. A test that needs one thing done before the next says so with an `expect`, which waits for the messages that can be delivered: "Anna's booking is confirmed" before "Anna cancels".

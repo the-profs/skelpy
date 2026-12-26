@@ -1,0 +1,9 @@
+/* The board: a cell is a square, dark when it is alive. */
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #f4f6f8; color: #17202a; }
+.life { max-width: 26rem; margin: 2rem auto; padding: 0 1rem; display: grid; gap: 1rem; }
+.life h1 { font-size: 1.3rem; margin: 0; }
+.life p { margin: 0; }
+.board { display: grid; grid-template-columns: repeat(var(--side), 1fr); gap: 2px; }
+.board button { aspect-ratio: 1; padding: 0; border: 0; border-radius: 3px; background: #dde3ea; cursor: pointer; }
+.board button[aria-pressed="true"] { background: #1f7a5c; }
+.life > button { justify-self: start; font: inherit; padding: 0.5rem 1.2rem; border: 0; border-radius: 6px; background: #17202a; color: #fff; cursor: pointer; }

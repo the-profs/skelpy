@@ -94,7 +94,7 @@ A number that does not fit its place: one its kind does not hold, two of two kin
 
 - **`256 is larger than a u8 holds, 255`.** A number written takes the kind of its place, and that kind does not hold it. Write a number it holds, or declare a larger kind.
 - **`cannot * Decimal and Int`.** Both sides of an operator are of one kind. `Decimal.of(n)` gives an `Int` as a `Decimal`, and `Int.of(x)` stops the effect when `x` has digits after its point. A number written, `rate * 2`, needs neither. The count of a shift is an `Int`, whatever it shifts.
-- **`a division of Decimals is not exact, and says how it rounds`.** Ten over three has no last digit: `a.divide(b, 4, "half_even")` says how many digits are kept after the point and how the last is rounded. So does a mean, `sum(rows) { r in r.rate }.divide(Decimal.of(rows.length()), 4, "half_even")`.
+- **`a division of Decimals is not exact, and says how it rounds`.** Ten over three has no last digit: `a.divide(b, 4, "half_even")` says how many digits are kept after the point and how the last is rounded. So does a mean, `rows.sum(|r| r.rate).divide(Decimal.of(rows.length()), 4, "half_even")`.
 - **`a division of two amounts is not exact, and says how it rounds`.** How many times one amount goes in another is a number, `paid.divide(total, 4, "half_even")`, and an amount over a number is an amount, `gross.divide(1.22, "half_even")`, or parts that add back to it, `total.split(3)`.
 - **`an amount times a Decimal says how it rounds`.** An amount is a whole number of cents: `price.times(rate, "half_even")`, or `price.percent(22, "half_even")`. An amount is written so too, `1050 eur` and not `10.50 eur`, and it never meets a `Float`.
 - **`& is of the bits of whole numbers, and this is Decimal`.** `&`, `|`, `^`, `~`, `<<`, and `>>` work on an `Int` or a kind of a fixed size, and a kind without a sign takes no minus.
@@ -208,18 +208,20 @@ One that is worked out is known only when the program runs. `Date.parse(text)`, 
 A record that holds one of itself, by a field or through another record, can never be made: the first would need a second, and the second a third. So can no value of an enum whose every tag holds one of it. A `List`, a `Map`, a `Set`, and an `Option` may be empty, which ends it, and so does a tag that holds none.
 
 ```sky wrong
-record Person {
+record Folder {
   id: Id
-  boss: Person
+  name: Text
+  inside: Folder
 }
 
 enum Tree { Node(Tree, Int, Tree) }
 ```
 
 ```sky
-record Person {
+record Folder {
   id: Id
-  boss: Option[Id]
+  name: Text
+  inside: Option[Id]
 }
 
 enum Tree { Leaf, Node(Tree, Int, Tree) }
@@ -255,7 +257,7 @@ shared prices = ["tea": 300, "cocoa": 400]
 
 ## name-taken
 
-A name says one thing wherever it can be seen. A parameter, a row of a `for`, or a name of a flow, that is spelled as something seen from there would hide it, and a rule read from names, who may call an effect or which rows a flow keeps, would say something else than it looks to. In a flow, a parameter named as a field of its rows would make `where status == status` true of every row. A `let` may take the place of a local before it, `let total = total + 1`, and of nothing else.
+A name says one thing wherever it can be seen. A parameter, a row of a `for`, or a name of a flow, that is spelled as something seen from there would hide it, and a rule read from names, who may call an effect or which rows a flow keeps, would say something else than it looks to. In a flow, a parameter named as a field of its rows would make `where status == status` true of every row. A `let` may take the place of a local before it, `let total = total + 1`, and of nothing else. What a function is given has a name of its own too: with `shelf` a name of the lines around it, `shelves.sum(|one| one.used)`.
 
 A tag is a name of its enum, `Token.If`, and of the file by itself, `If`, when nothing else there has the name. Where another enum has a tag `If`, or a record is named so, it is written with its enum.
 
@@ -402,7 +404,7 @@ interface Priced {
 
 record Room { nightly: Int }
 
-pure total[T: Priced](all: List[T]) -> Int { sum(all) { one in one.price() } }
+pure total[T: Priced](all: List[T]) -> Int { all.sum(|one| one.price()) }
 
 pure stay(rooms: List[Room]) -> Int { total(rooms) }
 ```
@@ -418,7 +420,7 @@ implement Priced for Room {
   pure price(self) -> Int { self.nightly }
 }
 
-pure total[T: Priced](all: List[T]) -> Int { sum(all) { one in one.price() } }
+pure total[T: Priced](all: List[T]) -> Int { all.sum(|one| one.price()) }
 
 pure stay(rooms: List[Room]) -> Int { total(rooms) }
 ```
@@ -611,7 +613,7 @@ pure label(state: State) -> Text {
 
 ## shape
 
-A shape says what a value holds, and names it, in a case of a `match`, after `is`, in a `let` or a `for`, and in what a function or a `map` is given ([Shapes](reference.md#shapes)). It does not fit where it is.
+A shape says what a value holds, and names it, in a case of a `match`, after `is`, in a `let` or a `for`, and in what a function is given ([Shapes](reference.md#shapes)). It does not fit where it is.
 
 - **`some(n) is not a shape of State`.** The value never has that shape. The mistake names the kind the value is of; what an `Option` holds is in its `some`, `some(Paid)`.
 - **`(a, b) takes a tuple of 2, and this is (Int, Int, Int)`.** A shape of a tuple says each place, `_` for one that is not wanted.
@@ -776,7 +778,7 @@ The braces of a pure, of a function, of a branch, and of a case hold lines that 
 - a value on a line of its own before the last, which does nothing: nothing is changed by working a value out, and `pairs.with(key, value)` is a new map, which `pairs = pairs.with(key, value)` keeps;
 - a `let` or a `var` at the end of the lines of a loop, or of a branch that gives no value, which nothing can read: `let sum = sum + x` there makes a new `sum`, and `sum = sum + x` changes the one around it;
 - a name that is not a `var` changed, a parameter or a `let`, or a part of one: a `var` is given another value, `order = Order { ..order, total: 3 }`, `pairs = pairs.with(key, value)`;
-- a `var` changed inside a value, in what a `map`, a `fold`, or a function gives, or in an `if` that is a part of an expression: those give a value, and the line that takes it changes the `var`;
+- a `var` changed inside a value, in what a function gives, or in an `if` that is a part of an expression: those give a value, and the line that takes it changes the `var`;
 - a `while` that never ends, `while true` without a `break` or a `return`;
 - a line of an effect in a pure, a write, a `reject`, an `after`, or `limit` on a `for`, whose turns are counted in a pure; and a line of a pure in an effect, `var`, `while`, `return`: an effect changes the state, and calls a pure for what it has to work out.
 
@@ -867,7 +869,7 @@ effect restock(n: Int) {
 
 ## screen-reads-collection
 
-A window is never sent a collection: what it shows of the rows comes through a flow, which says the view each row is sent through and how many rows at most. A screen that reads `rows[id]`, `count(rows)`, or a pure that reads the collection does not compile, and neither does an `s-for` over one, `for over notes needs a flow`, nor a test of a relation, `caller in project.members`, which reads the rows of its collection. An `s-for` walks a flow, or a list the window has already: a field of a row, `note.tags`, a `local`, or what a map or a set of the program gives, `prices.entries()`.
+A window is never sent a collection: what it shows of the rows comes through a flow, which says the view each row is sent through and how many rows at most. A screen that reads `rows[id]`, `rows.length()`, or a pure that reads the collection does not compile, and neither does an `s-for` over one, `for over notes needs a flow`, nor a test of a relation, `caller in project.members`, which reads the rows of its collection. An `s-for` walks a flow, or a list the window has already: a field of a row, `note.tags`, a `local`, or what a map or a set of the program gives, `prices.entries()`.
 
 ```skyview wrong
 <!-- app.sky -->
@@ -885,7 +887,7 @@ export shared notes: List[Note] = []
 
 <template>
   <main>
-    <p>{count(notes) { n in true }} notes</p>
+    <p>{notes.count()} notes</p>
   </main>
 </template>
 ```
@@ -1029,7 +1031,7 @@ export flow offers(seats) as Offer limit 50
 <skelpy setup screen>
   import app { offers }
 
-  local left = count(offers) { seat in true }
+  local left = offers.count()
 </skelpy>
 
 <template>
@@ -1062,7 +1064,7 @@ export flow offers(seats) as Offer limit 50
 <skelpy setup screen>
   import app { offers }
 
-  derived left = count(offers) { seat in true }
+  derived left = offers.count()
 </skelpy>
 
 <template>
@@ -1139,7 +1141,7 @@ effect undo(who: Id) {
 
 ## must-lock
 
-An effect that walks every row of a collection, with `count`, `sum`, `fold`, or `map`, reads the rows of a relation, `caller in project.members`, or writes the collection whole, says so with `locks` in its header: it then holds the whole collection, and no other call changes it meanwhile.
+An effect that walks every row of a collection, with `filter`, `count`, or `sum`, reads the rows of a relation, `caller in project.members`, or writes the collection whole, says so with `locks` in its header: it then holds the whole collection, and no other call changes it meanwhile.
 
 ```sky wrong
 record Seat {
@@ -1152,7 +1154,7 @@ shared free = 0
 
 effect recount() {
   allow caller == operator
-  free <- count(seats) { s in not s.taken }
+  free <- seats.count(|s| not s.taken)
 }
 ```
 
@@ -1167,7 +1169,7 @@ shared free = 0
 
 effect recount() locks seats {
   allow caller == operator
-  free <- count(seats) { s in not s.taken }
+  free <- seats.count(|s| not s.taken)
 }
 ```
 
@@ -1640,7 +1642,7 @@ export flow recent(orders) as OrderRow limit 20
 
 <template>
   <main>
-    <p>{count(recent) { o in o.owner == caller }} are mine</p>
+    <p>{recent.count(|o| o.owner == caller)} are mine</p>
   </main>
 </template>
 ```
@@ -1670,7 +1672,7 @@ export flow mine(orders) as MyOrder limit 20
 
 <template>
   <main>
-    <p>{count(mine) { o in true }} are mine</p>
+    <p>{mine.count()} are mine</p>
   </main>
 </template>
 ```
@@ -1917,7 +1919,7 @@ record Order {
 shared orders: List<Order> = []
 
 pure kept(rows: List[Order], keep: (Int) -> Bool) -> Int {
-  count(rows) { order in keep(order.total) }
+  rows.count(|order| keep(order.total))
 }
 ```
 
@@ -1930,7 +1932,7 @@ record Order {
 shared orders: List[Order] = []
 
 pure kept(rows: List[Order], keep: pure(Int) -> Bool) -> Int {
-  count(rows) { order in keep(order.total) }
+  rows.count(|order| keep(order.total))
 }
 ```
 

@@ -123,7 +123,7 @@ fn a_break_and_a_continue_are_of_the_loop_they_are_in_and_a_return_of_the_pure()
 
 #[test]
 fn a_function_is_given_named_called_and_given_back() {
-    let text = "pure each(xs: List[Int], f: pure(Int) -> Int) -> List[Int] { map(xs) { x in f(x) } }
+    let text = "pure each(xs: List[Int], f: pure(Int) -> Int) -> List[Int] { xs.map(|x| f(x)) }
 pure adder(n: Int) -> pure(Int) -> Int { |x| x + n }
 pure double(x: Int) -> Int { x * 2 }
 pure p(xs: List[Int], n: Int) -> (List[Int], List[Int], List[Int], Bool, Bool, Option[Int]) {
@@ -187,7 +187,7 @@ fn a_number_in_what_a_var_holds_is_of_the_kind_a_later_line_says() {
   by = by.with(\"tea\", 1)
   all = all + [x]
   by = by.with(\"milk\", x)
-  (all, by, fold(all, 0) { sum, one in sum + one })
+  (all, by, all.fold(0, |sum, one| sum + one))
 }";
     let half = Value::Decimal(Decimal::parse("0.5").expect("a decimal"));
     assert_eq!(gives(text, &[half]), "([0, 0.5], [milk: 0.5, tea: 1], 0.5)");
@@ -297,7 +297,7 @@ fn what_holds_more_at_one_time_than_a_frame_does_is_refused_wherever_it_is_writt
 #[test]
 fn a_text_is_at_most_as_long_as_what_a_program_gives_however_it_is_made() {
     let too_long = "Said(\"a Text or a Bytes is at most 16.mib\")";
-    for twice in ["t + t", "\"{t}{t}\"", "fold([t, t], \"\") { all, one in all + one }"] {
+    for twice in ["t + t", "\"{t}{t}\"", "[t, t].fold(\"\", |all, one| all + one)"] {
         let text = format!(
             "pure p(n: Int) -> Int {{ var t = \"0123456789abcdef\"  for i in 0..n {{ t = {twice} }}  t.length() }}"
         );
@@ -384,7 +384,7 @@ pure p(n: Int) -> Int {{ var c = 0  for i in 0..n {{ let made = {what}  c = c + 
 #[test]
 fn a_key_looked_for_takes_the_halvings_of_how_many_there_are_and_a_row_reads_none_of_those_of_the_same_key() {
     let map = "pure p(n: Int) -> Int {
-  let held = Map.of(map(0..1000) { i in (i, i) })
+  let held = Map.of((0..1000).map(|i| (i, i)))
   var c = 0
   for i in 0..n { if held[i] is some(at) { c = c + 1 } }
   c
@@ -399,7 +399,7 @@ pure nth(n: Int) -> Id {{
   match Id.parse(\"{{1000000000000000 + n}}{{1000000000000000 + n}}\") {{ some(id) -> id, none -> nth(0) }}
 }}
 pure p(n: Int) -> Int {{
-  var held = map(0..1000) {{ i in Item {{ id: nth(i), n: i }} }}
+  var held = (0..1000).map(|i| Item {{ id: nth(i), n: i }})
   let first = nth(0)
   let last = nth(999)
   let one = Item {{ id: first, n: 7 }}

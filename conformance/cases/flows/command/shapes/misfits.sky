@@ -5,7 +5,7 @@ record Line { off: Int }
 pure pd(pair: (Int, Int)) -> Bool { pair is (1, 2, 3) }
 pure pe(order: Order) -> Bool { order is (Line { off: 2 }) }
 pure pg(pair: (Int, Int)) -> Int { let (a, b, c) = pair  a }
-pure pj(orders: List[Order]) -> Int { sum(orders) { Order { ttal } in ttal } }
+pure pj(orders: List[Order]) -> Int { orders.sum(|Order { ttal }| ttal) }
 pure pk(orders: List[Order]) -> List[Order] { orders.filter(|Line { off }| off > 1) }
 pure pm(state: State) -> Int { match state { Sent(a, b) -> 1, _ -> 2 } }
 pure po(pair: (Int, Int)) -> Bool { pair is (a, 1) or a > 2 }

@@ -17,7 +17,7 @@ stderr = "error: Card is a view, whose rows a window reads, and is not kept or s
 [[step]]
 run = ["check", "names.sky"]
 exit = 1
-stderr = "error: n is already made here, and a map variable of that name would hide it\n --> names.sky:4:61\n  |\n4 | pure pa(n: Int, all: List[(Int, Int)]) -> Int { sum(all) { (n, _) in n } }\n  |                                                             ^\n  = help: use another name for the map variable\n  = see: skelpy explain name-taken\n"
+stderr = "error: n is already made here, and a function's variable of that name would hide it\n --> names.sky:4:59\n  |\n4 | pure pa(n: Int, all: List[(Int, Int)]) -> Int { all.sum(|(n, _)| n) }\n  |                                                           ^\n  = help: use another name for the function's variable\n  = see: skelpy explain name-taken\n"
 
 [[step]]
 run = ["surface", "page/app.sky", "Home"]

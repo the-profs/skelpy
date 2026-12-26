@@ -30,7 +30,7 @@ shared total = 0
 effect sum_up(flag: Bool) locks guests {
   allow anyone
   if flag {
-    let s = sum(guests) { g in g.name.length() }
+    let s = guests.sum(|g| g.name.length())
     total <- 1
   }
   let s = 7
@@ -144,7 +144,7 @@ effect add(a: Option[Int], b: Option[Int]) {
   } else if b is some(x) {
     total <- total + x
   }
-  let step = sum([1, 2]) { i in i }
+  let step = [1, 2].sum()
   total <- total + step
 }
 ";

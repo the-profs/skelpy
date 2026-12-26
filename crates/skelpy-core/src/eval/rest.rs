@@ -3,11 +3,11 @@
 //! what is asked of the server or of the window. They are apart from the loop that runs a function (`machine`), which the
 //! processor then keeps what it needs of at hand.
 
-use super::code::{Code, CopyCode, NO_FIELD, Op, Piece, Src};
+use super::code::{Code, CopyCode, Op, Piece, Src};
 use super::data::{self, Ask};
 use super::library::{
-    Bin, Lib, bin, chosen, compared, depth, held_bytes, library, mean, of_kind, one, order, step, steps_of, unknown,
-    walked, whole, written,
+    Bin, Lib, bin, compared, depth, goes_before, held_bytes, library, mean, of_kind, one, order, step, steps_of,
+    unknown, walked, whole, written,
 };
 use super::machine::{At, Copied, Machine, Run};
 use super::read::{Fields, at_key, field_ref, field_total, is, read};
@@ -590,10 +590,22 @@ impl Machine {
                 let (_, each) = self.gathered.pop().expect("a map gathers");
                 put!(self, at, dst, Value::List(each.into()));
             }
-            Op::Choose { dst, last, by } => {
-                let (rows, held) = self.gathered.pop().expect("a map gathers");
-                let by = (by != NO_FIELD).then(|| &*code.strs[by as usize]);
-                put!(self, at, dst, chosen(&rows, &held, last, by, &mut self.left)?);
+            Op::Best { kept, value, key, last } => {
+                let key = get!(self, code, at, key).clone();
+                let best = at.base + usize::from(kept);
+                let better = match &self.frames[best..best + 2] {
+                    [Value::None, _] => true,
+                    [_, before] => {
+                        step!(self, compared(&key, before));
+                        goes_before(&key, before, last)?
+                    }
+                    _ => unreachable!("a value and its key"),
+                };
+                if better {
+                    let value = self.own(code, at, value)?;
+                    self.frames[best] = Value::Some(Arc::new(value));
+                    self.frames[best + 1] = key;
+                }
             }
             Op::Totalled(total) => {
                 let (rows, each) = self.gathered.last().expect("a map gathers");

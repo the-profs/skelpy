@@ -5,5 +5,5 @@ record R {
 shared rs: List[R] = []
 effect many() -> Int locks rs {
   allow anyone
-  count(rs) { r in r.n > 0 }
+  rs.count(|r| r.n > 0)
 }
